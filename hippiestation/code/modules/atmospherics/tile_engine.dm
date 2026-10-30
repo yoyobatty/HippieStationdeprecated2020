@@ -1,5 +1,6 @@
 // The tile atmos engine: SSair's turf processing done in one native call per atmos tick, in place of LINDA's
-// process_cell() and excited groups. The engine is tools/atmos_engine (Rust), built into hippie_atmos.dll.
+// process_cell(). The engine is tools/atmos_engine (Rust), built into hippie_atmos.dll. LINDA's excited groups stay,
+// with the engine saying which turfs join them, so rooms settle and fires spread and cool the way they always have.
 //
 // - Each turf's air stays the only copy of it. Every tick SSair packs the awake turfs and their neighbours into
 //   flat number lists, the engine works out the sharing between them from the tick's starting values, and SSair
@@ -16,7 +17,7 @@
 
 #define TILE_ENGINE_LIB (world.system_type == UNIX ? "./libhippie_atmos.so" : "hippie_atmos")
 /// The version of the lists passed back and forth; the library has to report this one
-#define TILE_ENGINE_VERSION 5
+#define TILE_ENGINE_VERSION 6
 /// Sharing passes per tick. LINDA's gas got further than one turf a tick; three passes matched how fast it spread and
 /// vented in the atmos bench (one pass vented about half as much to space in 90 seconds). -params
 /// "atmos-engine-passes=N" overrides it, for trying others.
@@ -24,10 +25,8 @@
 /// How many ticks in a row an awake turf has to be quiet before it sleeps. -params "atmos-engine-quiet=N" overrides it.
 #define TILE_ENGINE_QUIET_TICKS (SSair.tile_engine_quiet_ticks)
 /// Numbers per turf in the packed list after its gases: temperature, adjacent turf count, kind, awake, drawn overlay
-/// key, ticks since its last big share
+/// key, and its excited group's number this tick (0 for none)
 #define TILE_ENGINE_EXTRAS 6
-/// What tile_engine_calm says for a turf that just woke: it doesn't hold up the group it joins from being evened out
-#define TILE_ENGINE_CALM 1000
 
 /datum/controller/subsystem/air
 	/// TRUE when turfs are processed by the tile engine instead of LINDA
@@ -61,9 +60,6 @@
 	var/tile_engine_drawn = -1
 	/// times_fired when a reaction last happened here, so it stays awake
 	var/tile_engine_reacted = 0
-	/// Ticks since this turf last shared more than MINIMUM_AIR_TO_SUSPEND. A group of awake turfs that all got past
-	/// EXCITED_GROUP_BREAKDOWN_CYCLES gets evened out, like LINDA's excited groups did.
-	var/tile_engine_calm = TILE_ENGINE_CALM
 
 /datum/controller/subsystem/air/Initialize(timeofday)
 	. = ..()
@@ -109,7 +105,7 @@
 		settings += list(MINIMUM_MOLES_DELTA_TO_MOVE, MINIMUM_AIR_RATIO_TO_MOVE, MINIMUM_TEMPERATURE_DELTA_TO_SUSPEND, \
 			MINIMUM_TEMPERATURE_DELTA_TO_CONSIDER, MINIMUM_TEMPERATURE_TO_MOVE, OPEN_HEAT_TRANSFER_COEFFICIENT, HEAT_CAPACITY_VACUUM, \
 			MINIMUM_HEAT_CAPACITY, TCMB, R_IDEAL_GAS_EQUATION, CELL_VOLUME, MOLAR_ACCURACY, MINIMUM_MOLE_COUNT, \
-			MINIMUM_TEMPERATURE_START_SUPERCONDUCTION, M_CELL_WITH_RATIO, MINIMUM_AIR_TO_SUSPEND, EXCITED_GROUP_BREAKDOWN_CYCLES, \
+			MINIMUM_TEMPERATURE_START_SUPERCONDUCTION, M_CELL_WITH_RATIO, MINIMUM_AIR_TO_SUSPEND, \
 			text2num(world.params["atmos-engine-passes"]) || TILE_ENGINE_PASSES)
 		settings += length(gas_reactions)
 		for(var/datum/gas_reaction/reaction as anything in gas_reactions)
@@ -130,10 +126,6 @@
 		log_world("Atmos: running LINDA, the tile engine failed to start: [error]")
 		return
 	tile_engine = TRUE
-	// LINDA's excited groups from roundstart go, the engine doesn't use them
-	for(var/datum/excited_group/group as anything in excited_groups)
-		group.garbage_collect()
-	excited_groups.Cut()
 	log_world("Atmos: tile engine on, [tile_engine_gases] gases, [length(gas_reactions)] reactions")
 
 /// The engine's number for a planetary gas string's mix, adding it if it's new
@@ -171,6 +163,8 @@
 	var/list/turf/open/packed = list()
 	var/list/tiles = list()
 	var/list/pairs = list()
+	/// Excited group -> the number the engine knows it by this tick
+	var/list/group_numbers = list()
 
 	// Awake turfs first, so every index up to awake_count is one. Space and other air that never changes has
 	// nothing to work out, so it goes straight back to sleep (it's still packed as a neighbour below).
@@ -191,7 +185,13 @@
 		tiles[base + gases + 3] = T.planetary_atmos ? 3 + tile_engine_planetary(T.initial_gas_mix) : 0
 		tiles[base + gases + 4] = 1
 		tiles[base + gases + 5] = T.tile_engine_drawn
-		tiles[base + gases + 6] = T.active_hotspot ? 0 : T.tile_engine_calm // a fire keeps its group from being evened out
+		var/datum/excited_group/group = T.excited_group
+		if(group)
+			var/number = group_numbers[group]
+			if(!number)
+				number = length(group_numbers) + 1
+				group_numbers[group] = number
+			tiles[base + gases + 6] = number
 	var/awake_count = length(packed)
 	if(length(fixed))
 		for(var/turf/open/T as anything in fixed)
@@ -225,7 +225,13 @@
 				tiles[base + gases + 3] = kind
 				tiles[base + gases + 4] = 0
 				tiles[base + gases + 5] = neighbour.tile_engine_drawn
-				tiles[base + gases + 6] = TILE_ENGINE_CALM
+				var/datum/excited_group/group = neighbour.excited_group // a sleeping turf can still be in one
+				if(group)
+					var/number = group_numbers[group]
+					if(!number)
+						number = length(group_numbers) + 1
+						group_numbers[group] = number
+					tiles[base + gases + 6] = number
 			else if(j <= awake_count && j < i)
 				continue // an awake turf earlier on already paired with this one
 			pairs += i
@@ -290,7 +296,7 @@
 	count = result[at++]
 	for(var/k in 1 to count)
 		var/turf/open/woken = packed[result[at++]]
-		woken.tile_engine_calm = TILE_ENGINE_CALM
+		woken.tile_engine_quiet = 0
 		add_to_active(woken)
 
 	// Quiet awake turfs, sleeping the ones that have been quiet long enough. Reactions go first so a turf that's
@@ -323,8 +329,7 @@
 			continue
 		if(++T.tile_engine_quiet >= TILE_ENGINE_QUIET_TICKS)
 			T.tile_engine_quiet = 0
-			T.tile_engine_calm = TILE_ENGINE_CALM
-			T.excited = FALSE
+			T.excited = FALSE // still in its excited group, as with LINDA's sleep_active_turf()
 			sleepers += T
 	if(length(sleepers))
 		active_turfs -= sleepers
@@ -344,28 +349,38 @@
 		var/turf/open/T = packed[result[at++]]
 		T.consider_superconductivity(TRUE)
 
-	// Calm counts go up for every awake turf, and back to 0 for the ones that had a big share. A burning turf stays at
-	// 0, so its group isn't evened out while it burns and gets EXCITED_GROUP_BREAKDOWN_CYCLES after: LINDA's hotspots
-	// reset their excited group's cooldowns the same way. Evening out a group with a fire in it spread the fire's heat
-	// over the whole group at once and lit everything there was to burn.
-	for(var/i in 1 to awake_count)
-		var/turf/open/T = packed[i]
-		if(T.active_hotspot)
-			T.tile_engine_calm = 0
-		else if(T.tile_engine_calm < TILE_ENGINE_CALM)
-			T.tile_engine_calm++
+	// LINDA's excited groups, kept the way its process_cell() keeps them: a pair in two groups merges them, and a pair
+	// with air different enough joins up, in a new group if neither is in one. process_excited_groups() then evens
+	// groups out and dismantles them as it always has, and a hotspot resets its group's cooldowns itself, so a group
+	// isn't evened out while anything in it burns. Sleeping turfs stay in their groups and get evened out with them,
+	// which is how LINDA spreads a fire's heat over everywhere the fire reached.
+	count = result[at++]
+	for(var/k in 1 to count)
+		var/turf/open/A = packed[result[at]]
+		var/turf/open/B = packed[result[at + 1]]
+		at += 2
+		var/datum/excited_group/ours = A.excited_group
+		var/datum/excited_group/theirs = B.excited_group
+		if(ours && theirs)
+			if(ours != theirs)
+				ours.merge_groups(theirs)
+		else
+			var/datum/excited_group/joined = ours || theirs || new
+			if(!ours)
+				joined.add_turf(A)
+			if(!theirs)
+				joined.add_turf(B)
+	// LINDA's LAST_SHARE_CHECK: a big share resets its group's cooldowns, a smaller one keeps it from being dismantled
 	count = result[at++]
 	for(var/k in 1 to count)
 		var/turf/open/T = packed[result[at++]]
-		T.tile_engine_calm = 0
-
-	// Groups that just got evened out start counting again, and sleep next tick if nothing moves
+		T.excited_group?.reset_cooldowns()
 	count = result[at++]
 	for(var/k in 1 to count)
 		var/turf/open/T = packed[result[at++]]
-		if(T.excited)
-			T.tile_engine_calm = 0
-			T.tile_engine_quiet = TILE_ENGINE_QUIET_TICKS - 1
+		var/datum/excited_group/group = T.excited_group
+		if(group)
+			group.dismantle_cooldown = 0
 
 	// What's on a turf whose air changed feels its new temperature. LINDA exposed every active turf every tick, but
 	// all that does is check whether things there should start or stop reacting to the air (check_atmos_process()),
@@ -375,9 +390,22 @@
 		T.temperature_expose(air, air.temperature)
 	tile_engine_apply_ms += TICK_DELTA_TO_MS(TICK_USAGE_REAL - timer)
 
+// A breakdown wakes every turf in the group; under the tile engine they go back to sleep next tick if nothing moves,
+// as LINDA's do (it maxes out their significant_share_ticker)
+/datum/excited_group/self_breakdown(roundstart = FALSE, poke_turfs = FALSE)
+	. = ..()
+	if(poke_turfs && SSair.tile_engine)
+		for(var/turf/open/T as anything in turf_list)
+			T.tile_engine_quiet = TILE_ENGINE_QUIET_TICKS - 1
+
+/datum/excited_group/dismantle()
+	if(SSair.tile_engine)
+		for(var/turf/open/T as anything in turf_list)
+			T.tile_engine_quiet = 0
+	return ..()
+
 #undef TILE_ENGINE_LIB
 #undef TILE_ENGINE_VERSION
 #undef TILE_ENGINE_QUIET_TICKS
 #undef TILE_ENGINE_EXTRAS
-#undef TILE_ENGINE_CALM
 #undef TILE_ENGINE_PASSES

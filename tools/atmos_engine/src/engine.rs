@@ -51,20 +51,18 @@ pub struct Config {
 	pub min_mole_count: f64,
 	pub superconduct_temp: f64,
 	pub superconduct_heat_capacity: f64,
-	/// A share bigger than this keeps a group of tiles from being evened out (MINIMUM_AIR_TO_SUSPEND)
+	/// A share bigger than this resets its excited group's cooldowns (MINIMUM_AIR_TO_SUSPEND)
 	pub min_air_to_suspend: f64,
-	/// Ticks a group has to go without one before it's evened out (EXCITED_GROUP_BREAKDOWN_CYCLES)
-	pub breakdown_ticks: f64,
 	/// How many sharing passes a tick makes
 	pub sweeps: usize,
 }
 
 /// How many constants come after the per-gas lists in the settings list, in Config's order from min_moles_delta on
-const CONSTANTS: usize = 18;
+const CONSTANTS: usize = 17;
 
 impl Config {
 	/// Settings list layout: gas count G; G specific heats; G visible-mole thresholds (-1 for no overlay); the visible
-	/// step and state count; the 15 constants; then the reaction count and, per reaction, its minimum temperature,
+	/// step and state count; the CONSTANTS constants; then the reaction count and, per reaction, its minimum temperature,
 	/// minimum thermal energy, how many gases it needs, and that many (gas index from 1, minimum moles) pairs.
 	pub fn parse(data: &[f64]) -> Result<Config, String> {
 		let mut at = 0usize;
@@ -135,8 +133,7 @@ impl Config {
 			superconduct_temp: c[13],
 			superconduct_heat_capacity: c[14],
 			min_air_to_suspend: c[15],
-			breakdown_ticks: c[16],
-			sweeps: (c[17] as usize).clamp(1, 8),
+			sweeps: (c[16] as usize).clamp(1, 8),
 		})
 	}
 
@@ -212,10 +209,9 @@ fn mutable(kind: u32) -> bool {
 }
 
 /// One atmos tick. `tiles` has G + 6 numbers per tile: G moles, temperature, how many tiles it's atmos-adjacent to,
-/// kind, awake state, the overlay key DM last drew it with (-1 if none), and how many ticks since it last had a
-/// share bigger than MINIMUM_AIR_TO_SUSPEND. `pairs` are tile indices from 0, two per pair, each pair once and at
-/// least one of each pair awake. `planetary` has G moles and a temperature per planetary mix. Indices DM gets back
-/// count from 1.
+/// kind, awake state, the overlay key DM last drew it with (-1 if none), and a number for the LINDA excited group
+/// it's in this tick (0 for none). `pairs` are tile indices from 0, two per pair, each pair once and at least one of
+/// each pair awake. `planetary` has G moles and a temperature per planetary mix. Indices DM gets back count from 1.
 ///
 /// Writes these sections to `out`, each starting with how many entries follow:
 /// - changed tiles: index, how many gases it has, a gas index (from 1) and moles for each, temperature
@@ -225,8 +221,9 @@ fn mutable(kind: u32) -> bool {
 /// - awake tiles where a reaction's requirements are met
 /// - tiles whose gas overlays need redrawing: index, new overlay key
 /// - awake tiles hot enough to start conducting heat through walls
+/// - pairs whose excited groups LINDA would join up or merge: two tiles each, in the order they came in
 /// - awake tiles that had a share bigger than MINIMUM_AIR_TO_SUSPEND
-/// - tiles in groups that got evened out this tick
+/// - awake tiles that had a share bigger than MINIMUM_MOLES_DELTA_TO_MOVE
 pub fn tick(cfg: &Config, tiles: &[f64], pairs: &[usize], planetary: &[f64], out: &mut Vec<f64>) -> Result<(), String> {
 	let g = cfg.gases;
 	let stride = g + TILE_EXTRAS;
@@ -251,7 +248,7 @@ pub fn tick(cfg: &Config, tiles: &[f64], pairs: &[usize], planetary: &[f64], out
 	let mut kind = vec![0u32; n];
 	let mut awake = vec![NEIGHBOUR; n];
 	let mut drawn = vec![-1f64; n];
-	let mut calm = vec![0f64; n];
+	let mut group = vec![0usize; n];
 	for i in 0..n {
 		let row = &tiles[i * stride..(i + 1) * stride];
 		for gas in 0..g {
@@ -262,7 +259,7 @@ pub fn tick(cfg: &Config, tiles: &[f64], pairs: &[usize], planetary: &[f64], out
 		kind[i] = row[g + 2] as u32;
 		awake[i] = row[g + 3] as u8;
 		drawn[i] = row[g + 4];
-		calm[i] = row[g + 5];
+		group[i] = row[g + 5].max(0.0) as usize;
 		if kind[i] >= KIND_PLANETARY && (kind[i] - KIND_PLANETARY) as usize >= planets {
 			return Err(format!(
 				"tile {i} uses planetary mix {} of {planets}",
@@ -274,8 +271,9 @@ pub fn tick(cfg: &Config, tiles: &[f64], pairs: &[usize], planetary: &[f64], out
 	let mut biggest_share = vec![0f64; n];
 	let mut wind = vec![(0f64, usize::MAX); n];
 	let mut wake = vec![false; n];
-	// Awake tiles sharing with each other this tick, for evening out groups of them below
-	let mut linked: Vec<(usize, usize)> = Vec::new();
+	// Pairs LINDA's process_cell() would put in one excited group: tiles in two different groups merge them, and a
+	// tile not in one joins its neighbour's (or a new one) if compare() says their air is different enough
+	let mut group_pairs: Vec<(usize, usize)> = Vec::new();
 
 	// The sharing runs in a few passes, each from where the last one left off. LINDA re-archives a turf every time
 	// a neighbour shares with it, so within one of its ticks gas gets further than one turf; passes do the same
@@ -319,6 +317,18 @@ pub fn tick(cfg: &Config, tiles: &[f64], pairs: &[usize], planetary: &[f64], out
 			if awake[b] == NEIGHBOUR && awake[a] == NEIGHBOUR {
 				continue;
 			}
+			// Space and other fixed air join groups too, as they do in LINDA: evening out a group then averages in their
+			// vacuum, which is a lot of how LINDA's fires and breaches lose heat and gas
+			if sweep == 0 {
+				let joins = if group[a] != 0 && group[b] != 0 {
+					group[a] != group[b]
+				} else {
+					cfg.significant(&start[a * g..(a + 1) * g], temp[a], &start[b * g..(b + 1) * g], temp[b])
+				};
+				if joins {
+					group_pairs.push((a, b));
+				}
+			}
 			// A sleeping neighbour only joins in if the difference is worth it, like LINDA's compare(). Once it has, it
 			// keeps sharing in the later passes.
 			let sleeper = if awake[b] == NEIGHBOUR {
@@ -335,8 +345,6 @@ pub fn tick(cfg: &Config, tiles: &[f64], pairs: &[usize], planetary: &[f64], out
 				if mutable(kind[s]) {
 					wake[s] = true;
 				}
-			} else if b_mutable && sweep == 0 {
-				linked.push((a, b));
 			}
 
 			let our_coeff = 1.0 / (adjacent[a] + 1.0);
@@ -478,84 +486,6 @@ pub fn tick(cfg: &Config, tiles: &[f64], pairs: &[usize], planetary: &[f64], out
 		new_temp[i] = t.max(cfg.tcmb);
 	}
 
-	// Groups of awake tiles sharing with each other get evened out once none of them has had a share bigger than
-	// MINIMUM_AIR_TO_SUSPEND for breakdown_ticks ticks, like LINDA's excited group self_breakdown(): every tile gets
-	// the group's average, at the temperature their heat adds up to. That's how rooms settle instead of creeping
-	// together forever. DM keeps each tile's count of ticks since its last big share (calm).
-	let big: Vec<bool> = (0..n).map(|i| biggest_share[i] > cfg.min_air_to_suspend).collect();
-	let mut group: Vec<usize> = (0..n).collect();
-	fn root(group: &mut [usize], mut i: usize) -> usize {
-		while group[i] != i {
-			group[i] = group[group[i]];
-			i = group[i];
-		}
-		i
-	}
-	for &(a, b) in &linked {
-		let (ra, rb) = (root(&mut group, a), root(&mut group, b));
-		if ra != rb {
-			group[ra.max(rb)] = ra.min(rb);
-		}
-	}
-	let mut in_a_group = vec![false; n];
-	for &(a, b) in &linked {
-		in_a_group[a] = true;
-		in_a_group[b] = true;
-	}
-	let mut members: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
-	for i in 0..n {
-		if in_a_group[i] {
-			let r = root(&mut group, i);
-			members.entry(r).or_default().push(i);
-		}
-	}
-	let mut broke_down = Vec::new();
-	for tiles_in_group in members.values() {
-		let settled = tiles_in_group
-			.iter()
-			.all(|&i| !big[i] && calm[i] + 1.0 >= cfg.breakdown_ticks);
-		if !settled {
-			continue;
-		}
-		let mut sum = vec![0f64; g];
-		let mut energy = 0.0;
-		let mut group_heat_capacity = 0.0;
-		for &i in tiles_in_group {
-			let here = &moles[i * g..(i + 1) * g];
-			for gas in 0..g {
-				sum[gas] += here[gas];
-			}
-			let capacity = cfg.turf_heat_capacity(here);
-			energy += new_temp[i] * capacity;
-			group_heat_capacity += capacity;
-		}
-		let count = tiles_in_group.len() as f64;
-		for value in sum.iter_mut() {
-			*value /= count;
-			if cfg.quantize(*value) < cfg.min_mole_count {
-				*value = 0.0;
-			}
-		}
-		let average_temp = if group_heat_capacity > 0.0 {
-			energy / group_heat_capacity
-		} else {
-			cfg.tcmb
-		};
-		for &i in tiles_in_group {
-			if kind[i] >= KIND_PLANETARY {
-				// Planetary turfs just go back to the planet's air, as in self_breakdown()
-				let p = (kind[i] - KIND_PLANETARY) as usize;
-				moles[i * g..(i + 1) * g].copy_from_slice(&planetary[p * (g + 1)..p * (g + 1) + g]);
-				new_temp[i] = planetary[p * (g + 1) + g];
-			} else {
-				moles[i * g..(i + 1) * g].copy_from_slice(&sum);
-				new_temp[i] = average_temp;
-			}
-			broke_down.push(i);
-		}
-	}
-	broke_down.sort_unstable();
-
 	// Tiny leftovers go, the way garbage_collect() drops them, and nothing goes below zero
 	for i in 0..n {
 		if !mutable(kind[i]) {
@@ -656,12 +586,19 @@ pub fn tick(cfg: &Config, tiles: &[f64], pairs: &[usize], planetary: &[f64], out
 	}
 	out.push(superconduct.len() as f64);
 	out.extend(superconduct.iter().map(|&i| i as f64 + 1.0));
-	let had_big_share: Vec<usize> = (0..n)
-		.filter(|&i| big[i] && awake[i] != NEIGHBOUR && mutable(kind[i]))
-		.collect();
-	for list in [&had_big_share, &broke_down] {
-		out.push(list.len() as f64);
-		out.extend(list.iter().map(|&i| i as f64 + 1.0));
+	out.push(group_pairs.len() as f64);
+	for &(a, b) in &group_pairs {
+		out.push(a as f64 + 1.0);
+		out.push(b as f64 + 1.0);
+	}
+	// What LINDA's LAST_SHARE_CHECK does for a turf's excited group: a big share resets its cooldowns, a smaller one
+	// still keeps it from being dismantled
+	for threshold in [cfg.min_air_to_suspend, cfg.min_moles_delta] {
+		let shared: Vec<usize> = (0..n)
+			.filter(|&i| biggest_share[i] > threshold && awake[i] != NEIGHBOUR && mutable(kind[i]))
+			.collect();
+		out.push(shared.len() as f64);
+		out.extend(shared.iter().map(|&i| i as f64 + 1.0));
 	}
 	Ok(())
 }
@@ -691,7 +628,6 @@ mod tests {
 			293.15 + 400.0,             // superconduct_temp
 			moles_cellstandard * 0.005, // superconduct_heat_capacity
 			moles_cellstandard * 0.1,   // min_air_to_suspend
-			5.0,                        // breakdown_ticks
 			1.0,                        // sweeps
 		]);
 		// One reaction: gas 3 above 1 mole, over 400 K
@@ -715,44 +651,23 @@ mod tests {
 	}
 
 	#[test]
-	fn settled_groups_get_evened_out() {
-		let cfg = config();
-		let mut tiles = Vec::new();
-		for (amount, temperature) in [(100.0, 300.0), (101.0, 300.0), (102.0, 330.0)] {
-			let mut row = tile([amount, 0.0, 0.0], temperature, 2.0, KIND_TURF, AWAKE);
-			row[8] = 10.0; // calm for long enough
-			tiles.extend(row);
-		}
-		let mut out = Vec::new();
-		tick(&cfg, &tiles, &[0, 1, 1, 2], &[], &mut out).unwrap();
-		let r = parse(&out);
-		assert_eq!(r.changed.len(), 3);
-		let values: Vec<(f64, f64)> = r.changed.iter().map(|(_, moles, temperature)| (moles[0], *temperature)).collect();
-		// Heat: (100 * 300 + 101 * 300 + 102 * 330) / 303 = 310.10 K, give or take this tick's own sharing first
-		for (amount, temperature) in &values {
-			assert!((amount - 101.0).abs() < 1e-6, "every tile gets the average: {values:?}");
-			assert!(
-				(temperature - 310.10).abs() < 0.05,
-				"at the temperature their heat adds up to: {values:?}"
-			);
-			assert_eq!(*temperature, values[0].1, "all the same: {values:?}");
-		}
-		// The last section lists the tiles that got evened out
-		assert_eq!(&out[out.len() - 4..], &[3.0, 1.0, 2.0, 3.0]);
-	}
-
-	#[test]
-	fn busy_groups_are_left_alone() {
-		let cfg = config();
-		let mut tiles = Vec::new();
-		for amount in [100.0, 101.0] {
-			let mut row = tile([amount, 0.0, 0.0], 300.0, 1.0, KIND_TURF, AWAKE);
-			row[8] = 2.0; // not calm for long enough yet
-			tiles.extend(row);
-		}
-		let mut out = Vec::new();
-		tick(&cfg, &tiles, &[0, 1], &[], &mut out).unwrap();
-		assert_eq!(out[out.len() - 1], 0.0, "nothing evened out");
+	fn turfs_join_up_like_lindas_excited_groups() {
+		// Slot 8 is the tile's group number. Different enough and in no group: they join one. Alike and in no group:
+		// nothing. In two different groups: they merge, however alike. Already in the same group: nothing.
+		let grouped = |amount: f64, group: f64| {
+			let mut row = tile([amount, 0.0, 0.0], 293.15, 1.0, KIND_TURF, AWAKE);
+			row[8] = group;
+			row
+		};
+		assert_eq!(run(&[grouped(100.0, 0.0), grouped(50.0, 0.0)], &[0, 1]).group_pairs, vec![(0, 1)]);
+		assert!(run(&[grouped(100.0, 0.0), grouped(100.0, 0.0)], &[0, 1]).group_pairs.is_empty());
+		assert_eq!(run(&[grouped(100.0, 1.0), grouped(100.0, 2.0)], &[0, 1]).group_pairs, vec![(0, 1)]);
+		assert!(run(&[grouped(100.0, 1.0), grouped(50.0, 1.0)], &[0, 1]).group_pairs.is_empty());
+		// One in a group and one not: like two in no group, it's down to the difference
+		assert_eq!(run(&[grouped(100.0, 3.0), grouped(50.0, 0.0)], &[0, 1]).group_pairs, vec![(0, 1)]);
+		// Space joins like any turf, as in LINDA
+		let space = tile([0.0, 0.0, 0.0], 2.7, 4.0, KIND_SPACE, NEIGHBOUR);
+		assert_eq!(run(&[grouped(100.0, 0.0), space], &[0, 1]).group_pairs, vec![(0, 1)]);
 	}
 
 	struct Result {
@@ -761,6 +676,8 @@ mod tests {
 		wake: Vec<usize>,
 		quiet: Vec<usize>,
 		react: Vec<usize>,
+		group_pairs: Vec<(usize, usize)>,
+		shared: Vec<usize>,
 	}
 
 	fn run(tiles: &[Vec<f64>], pairs: &[usize]) -> Result {
@@ -771,42 +688,69 @@ mod tests {
 		parse(&out)
 	}
 
-	/// Reads tick()'s sections up to the reactions, with each changed tile's moles filled back out to all 3 gases
+	struct Reader<'a> {
+		out: &'a [f64],
+		at: usize,
+	}
+
+	impl Reader<'_> {
+		fn take(&mut self) -> f64 {
+			let value = self.out[self.at];
+			self.at += 1;
+			value
+		}
+
+		fn index(&mut self) -> usize {
+			self.take() as usize - 1
+		}
+
+		fn list(&mut self) -> Vec<usize> {
+			let count = self.take() as usize;
+			(0..count).map(|_| self.index()).collect()
+		}
+	}
+
+	/// Reads all of tick()'s sections, with each changed tile's moles filled back out to all 3 gases
 	fn parse(out: &[f64]) -> Result {
-		let mut at = 0;
-		let mut take = || {
-			let v = out[at];
-			at += 1;
-			v
-		};
+		let mut r = Reader { out, at: 0 };
 		let mut changed = Vec::new();
-		for _ in 0..take() as usize {
-			let i = take() as usize - 1;
+		for _ in 0..r.take() as usize {
+			let i = r.index();
 			let mut moles = vec![0.0; 3];
-			for _ in 0..take() as usize {
-				let gas = take() as usize - 1;
-				moles[gas] = take();
+			for _ in 0..r.take() as usize {
+				let gas = r.index();
+				moles[gas] = r.take();
 			}
-			let temperature = take();
+			let temperature = r.take();
 			changed.push((i, moles, temperature));
 		}
 		let mut wind = Vec::new();
-		for _ in 0..take() as usize {
-			wind.push((take() as usize - 1, take() as usize - 1, take()));
+		for _ in 0..r.take() as usize {
+			wind.push((r.index(), r.index(), r.take()));
 		}
-		let mut list = || {
-			let count = take() as usize;
-			(0..count).map(|_| take() as usize - 1).collect::<Vec<_>>()
-		};
-		let wake = list();
-		let quiet = list();
-		let react = list();
+		let wake = r.list();
+		let quiet = r.list();
+		let react = r.list();
+		for _ in 0..r.take() as usize {
+			r.take(); // overlays: index and key
+			r.take();
+		}
+		r.list(); // heat through walls
+		let mut group_pairs = Vec::new();
+		for _ in 0..r.take() as usize {
+			group_pairs.push((r.index(), r.index()));
+		}
+		r.list(); // big shares
+		let shared = r.list();
+		assert_eq!(r.at, out.len(), "read every section");
 		Result {
 			changed,
 			wind,
 			wake,
 			quiet,
 			react,
+			group_pairs,
+			shared,
 		}
 	}
 
@@ -827,6 +771,7 @@ mod tests {
 		assert!((a[0] - 40.0).abs() < 1e-6, "{a:?}");
 		assert_eq!(r.wind.len(), 1);
 		assert_eq!((r.wind[0].0, r.wind[0].1), (0, 1));
+		assert_eq!(r.shared, vec![0, 1], "both moved gas, so neither's group gets dismantled yet");
 	}
 
 	#[test]
