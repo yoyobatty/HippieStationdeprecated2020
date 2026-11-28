@@ -118,7 +118,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	if(QDELETED(target) || !delivery)
 		target = null
 		return
-	doorstep = bot.department_doorstep(delivery[1])
+	doorstep = delivery[1] == "kitchen" ? bot.department_doorstep("kitchen", /area/crew_quarters/kitchen) : bot.department_doorstep(delivery[1]) //the kitchen's a department only to the Cook's food crate (goals/recipe_engine.dm)
 	if(!doorstep || !bot.can_walk_lawfully_to(doorstep))
 		target = null
 
