@@ -189,6 +189,10 @@ GLOBAL_LIST_INIT(bot_desk_areas, list(
 	// officer was between jobs 60% of a shift, batch bm3_pairB 2026-11-28, wandering the halls)
 	"Security Officer" = list(/area/security/checkpoint/engineering, /area/security/checkpoint/medical, /area/security/checkpoint/science/research,
 		/area/security/checkpoint/supply, /area/security/checkpoint/customs, /area/security/checkpoint/auxiliary),
+	// Cargo's front office and the robotics lab: where a technician minds the desk between shuttles, and a roboticist sits between builds
+	// (between jobs 74% and 62% of a shift, batch bm3_pairB)
+	"Cargo Technician" = list(/area/quartermaster/office, /area/quartermaster/sorting),
+	"Roboticist" = list(/area/science/robotics/lab),
 ))
 /// When somebody last said over the radio that the HoP's desk is open.
 GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
