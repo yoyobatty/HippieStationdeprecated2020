@@ -44,6 +44,16 @@ GLOBAL_LIST_INIT(bot_bag_rubbish, typecacheof(list(/obj/item/trash, /obj/item/ci
 	var/kits = 0
 	var/botanist = work_role() == "Botanist"
 	var/keeps_a_slip = uses_slips() //foundation/slips.dm: its peel is kept, not binned
+	// What filled bags by the middle of a shift in batch bm3_pairD (2026-11-28), past what's above: empty beakers fetched brew after brew, grenade
+	// casings, a second stack of the same cable, a bucket it went to Botany for, a botanist's third and fourth bottle of nutrient. With the bag
+	// full, every pick-up set something down "for a moment": 3346 times in six shifts.
+	var/medic = (work_role() in list("Chemist", "Medical Doctor", "Chief Medical Officer", "Paramedic", "Geneticist", "Virologist"))
+	var/bucket_job = botanist || work_role() == "Janitor"
+	var/empty_beakers = 0
+	var/cases = 0
+	var/buckets = 0
+	var/nutrients = 0
+	var/list/stacks_seen = list()
 	for(var/obj/item/I in pack.contents)
 		if(keeps_a_slip && istype(I, /obj/item/grown/bananapeel))
 			keeps_a_slip = FALSE
@@ -72,6 +82,32 @@ GLOBAL_LIST_INIT(bot_bag_rubbish, typecacheof(list(/obj/item/trash, /obj/item/ci
 		if(istype(I, /obj/item/storage/firstaid))
 			if(++kits > 1)
 				.[I] = BOT_BAG_TABLE
+			continue
+		// Beakers with something in them stay: a brew, or somebody's order
+		if(istype(I, /obj/item/reagent_containers/glass/beaker))
+			if(!I.reagents?.total_volume && ++empty_beakers > (medic ? 3 : 1))
+				.[I] = BOT_BAG_TABLE
+			continue
+		var/obj/item/grenade/chem_grenade/case = I
+		if(istype(case) && case.stage == GRENADE_EMPTY && !length(case.beakers))
+			if(++cases > 2)
+				.[I] = BOT_BAG_TABLE
+			continue
+		if(istype(I, /obj/item/reagent_containers/glass/bucket))
+			if(++buckets > (bucket_job ? 1 : 0))
+				.[I] = BOT_BAG_TABLE
+			continue
+		var/obj/item/stack/stack = I
+		if(istype(stack))
+			var/kind = stack.merge_type || stack.type //cable of any colour is cable
+			if(kind in stacks_seen)
+				.[I] = BOT_BAG_TABLE //a second of the same: one's enough to be going on with
+			else
+				stacks_seen += kind
+			continue
+		if(botanist && istype(I, /obj/item/reagent_containers/glass/bottle/nutrient))
+			if(++nutrients > 2)
+				.[I] = BOT_BAG_TABLE //on Hydroponics' table, for the next tray
 			continue
 		if(I.tool_behaviour)
 			if(I.tool_behaviour in tools_seen)
