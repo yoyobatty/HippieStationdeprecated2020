@@ -854,3 +854,115 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 
 #undef BOT_QUESTIONS_MOST
 #undef BOT_QUESTION_RANGE
+
+// ---------------------------------------------------------------------------------------------
+// The Clown and the Mime: going where the crowd is
+// ---------------------------------------------------------------------------------------------
+// Their act (goals/civilians.dm perform) only began when somebody wandered within six tiles of one: 5% (Clown) and 2% (Mime) of a shift
+// at work, 80% between jobs, over 18 shifts. A performer goes to its audience. Every few minutes, when things are quiet, it goes to
+// one of the places the crew sit and talk (the bar most often, the theatre's stage, the cafeteria, the dormitories, the lounge), waits
+// a little for company, and puts the act on for whoever's there: the same horn and jokes, the same invisible wall. On the theatre's stage
+// with nobody in, it rehearses. Nothing here touches anybody: no pies, no peels, no one slipped (the user's rulings on griefing stand).
+
+/// The places a performer tours and how likely each is, by what the area's called.
+GLOBAL_LIST_INIT(bot_entertain_places, list("Bar" = 4, "Theatre" = 3, "Cafeteria" = 2, "Diner" = 2, "Dormitories" = 2, "Lounge" = 2,
+	"Library" = 1, "Medbay" = 1, "Primary Hallway" = 1))
+
+GLOBAL_LIST_INIT(bot_clown_rehearsals, list("practises a pratfall, carefully.", "tries out a funny walk.", "squeaks a shoe at nobody in particular.",
+	"honks softly at the mirror.", "juggles, and drops one."))
+
+/// A clear spot to put on a show in the places a performer goes to, or the scenario's own stops in an arena.
+/datum/bot_brain/proc/entertain_stops()
+	var/list/stops = list()
+	if(gym_run)
+		for(var/turf/T in gym_run.markers["E"])
+			stops += T
+		return stops
+	// A kind of place first (the halls are one, however many of them there are), then one of that kind's rooms
+	var/list/by_word = list()
+	for(var/area/A as anything in GLOB.sortedAreas)
+		if(!(A.type in GLOB.the_station_areas))
+			continue
+		for(var/word in GLOB.bot_entertain_places)
+			if(findtext(A.name, word))
+				LAZYADD(by_word[word], A)
+				break
+	var/list/options = list()
+	for(var/word in by_word)
+		options[word] = GLOB.bot_entertain_places[word]
+	var/tries = 0
+	while(length(options) && tries++ < 4)
+		var/word = pickweight(options)
+		var/area/where = pick(by_word[word])
+		by_word[word] -= where
+		if(!length(by_word[word]))
+			options -= word
+		var/list/spots = list()
+		for(var/turf/open/T in where)
+			if(T.z == owner.z && !T.density && !is_blocked_turf(T, TRUE) && !(locate(/obj/machinery/door) in T))
+				spots += T
+		if(length(spots) < 8)
+			continue
+		var/turf/spot = pick(spots)
+		if(in_bad_air(spot) || !can_walk_lawfully_to(spot))
+			continue
+		stops += spot
+		break
+	return stops
+
+/datum/bot_duty/entertain
+	name = "going where the crowd is"
+	jobs = list("Clown", "Mime")
+	pastime = TRUE //a show while the crew are dying is in poor taste, even for a clown
+	interval_min = 3000
+	interval_max = 6000
+
+/datum/bot_duty/entertain/try_start(datum/bot_brain/bot)
+	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
+		return FALSE
+	if(bot.owner.bot_life_sentence || bot.is_in_active_cell(bot.owner) || bot.gone_loud() || !(is_station_level(bot.owner.z) || bot.gym_run))
+		return FALSE
+	if(bot.work_role() == "Clown" && !bot.find_carried_tool(/obj/item/bikehorn))
+		return FALSE //no horn, no act (as the show itself says)
+	var/list/stops = bot.entertain_stops()
+	if(!length(stops))
+		return FALSE
+	var/turf/stop = stops[1]
+	bot_log(bot, "off to [get_area_name(stop, TRUE)] to find an audience")
+	bot_tally("entertainment tours")
+	return bot.assign_goal(new /datum/bot_goal/entertain(stop))
+
+/datum/bot_goal/entertain
+	lawful = TRUE
+	doing = "going to find an audience"
+
+/datum/bot_goal/entertain/New(turf/where)
+	. = ..()
+	target = where
+
+/datum/bot_goal/entertain/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/perform/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/wait_for_audience())
+	return list(S)
+
+/datum/bot_goal/entertain/on_success(datum/bot_brain/bot)
+	var/datum/bot_duty/perform/show = bot_duty_of(/datum/bot_duty/perform)
+	bot.continue_goal_chain(CALLBACK(show, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+
+/// A while stood about where they are, till somebody's in view to perform for. On the stage with nobody in, a bit of rehearsal.
+/datum/bot_step/paced/wait_for_audience
+	max_clicks = 10
+
+/datum/bot_step/paced/wait_for_audience/start(datum/bot_brain/bot)
+	return TRUE
+
+/datum/bot_step/paced/wait_for_audience/do_click(datum/bot_brain/bot)
+	var/datum/bot_duty/perform/show = bot_duty_of(/datum/bot_duty/perform)
+	if(clicks >= 1 && show.find_audience(bot))
+		return FALSE //somebody's there: the show goes on from here
+	if(findtext(get_area_name(bot.owner, TRUE), "Theatre") && !(clicks % 3))
+		bot.owner.emote("me", EMOTE_VISIBLE, bot.owner.mind?.miming ? pick(GLOB.bot_mime_acts) : pick(GLOB.bot_clown_rehearsals), TRUE)
+		bot_tally("rehearsals")
+	wait_for = rand(3 SECONDS, 5 SECONDS)
+	clicks++
+	return TRUE
