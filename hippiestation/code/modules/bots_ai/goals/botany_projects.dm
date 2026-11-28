@@ -157,11 +157,12 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	needed_cache_until = world.time + 30 SECONDS
 
 /// A recipe whose result this produce is, if any.
-/proc/bot_botany_recipe_of(obj/item/reagent_containers/food/snacks/grown/G)
-	if(!istype(G) || !G.seed)
+/proc/bot_botany_recipe_of(obj/item/G)
+	var/obj/item/seeds/sd = G?.bot_plant_seed()
+	if(!sd)
 		return null
 	for(var/datum/botany_recipe/R as anything in GLOB.bot_botany_recipes + GLOB.bot_botany_generated)
-		if(R.is_result(G.seed) && (length(R.genes) || R.use != "joke"))
+		if(R.is_result(sd) && (length(R.genes) || R.use != "joke"))
 			return R
 	return null
 
@@ -309,8 +310,9 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 /// Gets a packet of species S one way or another. Null while waiting (a tray is mutating).
 /datum/bot_brain/proc/obtain_species_goal(species)
 	var/datum/botany_project/P = botany_project
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in carried_produce())
-		if(G.seed && bot_seed_is_plain(G.seed, species))
+	for(var/obj/item/G in carried_produce())
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(sd && bot_seed_is_plain(sd, species))
 			return new /datum/bot_goal/botany_project_errand/extract_species(species)
 	var/obj/machinery/vending/hydroseeds/V = find_seed_vendor_for(species)
 	if(V)
@@ -406,8 +408,9 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 
 /datum/bot_brain/proc/carried_creations(datum/botany_recipe/R)
 	. = list()
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in owner.GetAllContents())
-		if(G.seed && R.is_result(G.seed))
+	for(var/obj/item/G in owner.GetAllContents())
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(sd && R.is_result(sd))
 			. += G
 
 /datum/bot_brain/proc/carried_disk_with(gene)
@@ -1015,8 +1018,9 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	if(!istype(T) || !bot.owner.Adjacent(T))
 		return FALSE
 	var/on_counter = 0
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
-		if(G.seed && P.recipe.is_result(G.seed))
+	for(var/obj/item/G in T.loc)
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(sd && P.recipe.is_result(sd))
 			on_counter++
 	var/list/mine = bot.carried_creations(P.recipe)
 	if(length(mine) <= keep || on_counter >= BOT_PROJECT_COUNTER_MAX)

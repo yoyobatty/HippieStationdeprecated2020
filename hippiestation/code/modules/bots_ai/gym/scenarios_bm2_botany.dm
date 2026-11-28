@@ -649,6 +649,7 @@
 		"#.N..R.........#",
 		"################")
 	time_limit = 420 SECONDS
+	var/had_ordinary = FALSE
 
 /datum/bot_scenario/botany/bm2/farmer_line/post_spawn()
 	..()
@@ -662,21 +663,18 @@
 	var/datum/L = the_line()
 	if(!L)
 		return BOT_GYM_PENDING
-	if(L.vars["generation"] < 1)
-		return BOT_GYM_PENDING
-	var/ordinary = 0
 	for(var/obj/machinery/hydroponics/H in placed["H"])
 		if(H.myseed && !(H in L.vars["trays"]))
-			ordinary++
-	if(!ordinary)
-		fail_reason = "all the trays went to the line: nothing for the kitchen"
-		return BOT_GYM_FAIL
+			had_ordinary = TRUE //a tray for the kitchen has been planted at some point
+	if(L.vars["generation"] < 1)
+		return BOT_GYM_PENDING
+	if(!had_ordinary)
+		if(L.vars["generation"] >= 2)
+			fail_reason = "all the trays went to the line: nothing for the kitchen"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
 	log_line("SWEEP farmer line: [L.vars["plantname"]] for [L.vars["stat"]] on [length(L.vars["trays"])] of [length(placed["H"])] trays, generation [L.vars["generation"]], the rest ordinary crops")
 	return BOT_GYM_PASS
-
-// ---------------------------------------------------------------------------------------------
-// Showing off
-// ---------------------------------------------------------------------------------------------
 
 /datum/bot_scenario/botany/bm2/hand_out
 	name = "bm2 botany: hands a prize crop to somebody close by"
@@ -1261,8 +1259,11 @@
 		logged_recipe = TRUE
 		log_line("SWEEP random project: [recipe.name] (base [recipe.base], [length(recipe.genes)] genes)")
 	var/obj/structure/table/T = first_placed("t")
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
-		if(G.seed && recipe.is_result(G.seed))
+	for(var/obj/item/G in T.loc)
+		if(!("seed" in G.vars)) //food, or a log or a bloom: both have the seed they grew from
+			continue
+		var/obj/item/seeds/sd = G.vars["seed"]
+		if(sd && recipe.is_result(sd))
 			log_line("SWEEP random project: [recipe.name] on the counter")
 			return BOT_GYM_PASS
 	if(!P && recipe)
@@ -1322,4 +1323,156 @@
 	if(L && L.vars["generation"] >= 1)
 		log_line("SWEEP two botanists: the line went through its generation, the other botanist's round left its trays alone")
 		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Crops that are not food: logs, cotton, blooms (/obj/item/grown)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/botany/bm2/harvest_logs
+	name = "bm2 botany: harvests steel caps, which come out as logs on the floor, into the bag"
+	desc = "A ripe tray of steel caps and a plant bag. The bag's harvest takes the food on the tile and leaves the logs on the floor; the botanist picks each log up and puts it away, and none are left at its feet."
+	layout = list(
+		"###########",
+		"#B..H.....#",
+		"###########")
+	time_limit = 60 SECONDS
+	time_lapse = 200
+
+/datum/bot_scenario/botany/bm2/harvest_logs/setup()
+	..()
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	plant(H, /obj/item/seeds/tower/steel)
+	H.age = 30
+	H.harvest = TRUE
+	H.myseed.set_yield(4)
+	H.update_icon()
+
+/datum/bot_scenario/botany/bm2/harvest_logs/post_spawn()
+	..()
+	pack(/obj/item/storage/bag/plants)
+
+/datum/bot_scenario/botany/bm2/harvest_logs/botany_check()
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	if(H.myseed)
+		return BOT_GYM_PENDING
+	var/carried = 0
+	for(var/obj/item/grown/log/steel/L in bot.GetAllContents())
+		carried++
+	var/loose = 0
+	for(var/obj/item/grown/log/steel/L in range(2, bot))
+		if(isturf(L.loc))
+			loose++
+	if(loose || carried < 4)
+		if(world.time > start_time + 40 SECONDS)
+			fail_reason = "[carried] steel logs on it and [loose] left on the floor"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	log_line("SWEEP logs: all [carried] steel logs picked up off the floor")
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/botany/bm2/project/steel_caps
+	name = "bm2 botany: mutates steel caps, a species whose crop is a log"
+	desc = "Tower caps are on the MegaSeed's shelf and mutate into steel caps. Buy them, mutate them, lock the steel caps, harvest the logs off the floor, put one through the seed extractor to have the species, and leave logs on the counter."
+	time_limit = 400 SECONDS
+
+/datum/bot_scenario/botany/bm2/project/steel_caps/make_recipe()
+	if(!hascall(brain, "species_recipe"))
+		return null
+	return call(brain, "species_recipe")(/obj/item/seeds/tower/steel)
+
+/datum/bot_scenario/botany/bm2/project/steel_caps/post_spawn()
+	..()
+	pack(/obj/item/shovel/spade)
+	pack(/obj/item/storage/bag/plants)
+	var/obj/item/reagent_containers/glass/beaker/bluespace/B = new(bot)
+	B.reagents.add_reagent(/datum/reagent/toxin/mutagen, 300)
+	bot.equip_to_slot_or_del(B, ITEM_SLOT_BACKPACK)
+
+/datum/bot_scenario/botany/bm2/project/steel_caps/botany_check()
+	if(!recipe)
+		fail_reason = "no way to steel caps: the botanist leaves logs and blooms alone"
+		return BOT_GYM_FAIL
+	var/obj/structure/table/T = first_placed("t")
+	for(var/obj/item/grown/log/steel/L in T.loc)
+		log_line("SWEEP logs: steel logs on the counter")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/bm2/breed_sunflowers
+	name = "bm2 botany: breeds sunflowers, whose crop is a bloom, not food"
+	desc = "A potency line on sunflowers: the blooms are picked up off the floor, read, the best one's seeds taken out through the extractor, and two generations later the line's potency is above where it started."
+	layout = list(
+		"###############",
+		"#B............#",
+		"#.H..H..H.....#",
+		"#.............#",
+		"#.N..Z..K..u..#",
+		"###############")
+	time_limit = 400 SECONDS
+
+/datum/bot_scenario/botany/bm2/breed_sunflowers/post_spawn()
+	..()
+	for(var/i in 1 to 3)
+		pack(/obj/item/seeds/sunflower)
+	pack(/obj/item/plant_analyzer)
+	pack(/obj/item/storage/bag/plants)
+	begin_line(/obj/item/seeds/sunflower, "potency", 3, 3)
+
+/datum/bot_scenario/botany/bm2/breed_sunflowers/botany_check()
+	if(!("botany_line" in brain.vars))
+		fail_reason = "no breeding line: botanists don't breed"
+		return BOT_GYM_FAIL
+	var/datum/L = the_line()
+	if(!L)
+		if(world.time > start_time + 20 SECONDS)
+			fail_reason = "never started a line"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	var/gens = L.vars["generation"]
+	var/best = L.vars["best_score"]
+	if(gens < 2 || isnull(best))
+		return BOT_GYM_PENDING
+	var/list/start = L.vars["start_stats"]
+	if(best <= start["potency"])
+		fail_reason = "[gens] generations and the best potency is [best], where sunflowers start at [start["potency"]]"
+		return BOT_GYM_FAIL
+	log_line("SWEEP breeding blooms: potency [start["potency"]] -> [best] in [gens] generations")
+	return BOT_GYM_PASS
+
+/// Each of the mutant species whose crop is not food, by run number: durathread, snap corn, moonflowers, novaflowers, bamboo, steel caps.
+/datum/bot_scenario/botany/bm2/project/nonfood_species
+	name = "bm2 botany: a species whose crop is a log, a bloom or cotton, from the shelf to the counter (run number picks it)"
+	desc = "Durathread, snap corn, moonflowers, novaflowers, bamboo and steel caps, one per run number: the parent bought off the shelf, mutated with 50u of mutagen, the result locked and harvested (the crop picked up off the floor by hand), and one left on the counter."
+	time_limit = 500 SECONDS
+	var/species
+
+/datum/bot_scenario/botany/bm2/project/nonfood_species/make_recipe()
+	if(!hascall(brain, "species_recipe"))
+		return null
+	var/list/all = list(/obj/item/seeds/cotton/durathread, /obj/item/seeds/corn/snapcorn, /obj/item/seeds/sunflower/moonflower, /obj/item/seeds/sunflower/novaflower, /obj/item/seeds/bamboo, /obj/item/seeds/tower/steel)
+	species = all[((run_index - 1) % length(all)) + 1]
+	return call(brain, "species_recipe")(species)
+
+/datum/bot_scenario/botany/bm2/project/nonfood_species/post_spawn()
+	..()
+	pack(/obj/item/shovel/spade)
+	pack(/obj/item/storage/bag/plants)
+	for(var/i in 1 to 2)
+		var/obj/item/reagent_containers/glass/beaker/bluespace/B = new(bot)
+		B.reagents.add_reagent(/datum/reagent/toxin/mutagen, 300)
+		bot.equip_to_slot_or_del(B, ITEM_SLOT_BACKPACK)
+
+/datum/bot_scenario/botany/bm2/project/nonfood_species/botany_check()
+	if(!recipe)
+		fail_reason = "no way to it: the botanist leaves logs, cotton and blooms alone"
+		return BOT_GYM_FAIL
+	var/obj/structure/table/T = first_placed("t")
+	for(var/obj/item/I in T.loc)
+		if(!("seed" in I.vars))
+			continue
+		var/obj/item/seeds/sd = I.vars["seed"]
+		if(sd && sd.type == species)
+			log_line("SWEEP non-food species: [recipe.name] on the counter")
+			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
