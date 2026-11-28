@@ -1302,3 +1302,132 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_step/paced/fix_floor/finish(datum/bot_brain/bot)
 	var/turf/open/floor/F = bot.current_goal?.target
 	return (istype(F) && F.intact && !F.broken && !F.burnt) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Cameras that are down
+// ---------------------------------------------------------------------------------------------
+// Every shift starts with some of the station's cameras dead (camera.dm Initialize(): 3% of the mapped ones are switched off, 5 to 12 in
+// the batch summaries' "cameras broken" at a minute in), and bombs, singularities and saboteurs add more. Nothing fixed one: the AI and
+// Security watched dark rooms for the whole shift. The engineers' old chore, the player's way (camera.dm): a screwdriver opens the panel,
+// the wirecutters mend the wires (which switches it back on and heals it; on a camera that's on they'd cut it), the screwdriver shuts it.
+
+/datum/bot_brain
+	var/cameras_fixed = 0
+
+/// The nearest dead camera this engineer has heard of (the AI's camera alarm, a dark screen at Security) or can see, that it can get to.
+/datum/bot_brain/proc/find_camera_to_fix()
+	repair_door_plan = null
+	var/list/found = list()
+	var/list/in_sight = view(7, owner)
+	for(var/obj/machinery/camera/C as anything in GLOB.cameranet.cameras)
+		if(QDELETED(C) || C.status || C.z != owner.z || !isturf(C.loc) || (C.flags_1 & NODECONSTRUCT_1))
+			continue
+		if(!(gym_run || is_station_level(C.z)) || (gym_run && get_area(C) != get_area(owner)))
+			continue
+		var/key = REF(C)
+		if(LAZYACCESS(machine_blocked, key) > world.time || taken_by_another(C))
+			continue
+		var/list/info = GLOB.bot_wreck_alarms[key]
+		if(!info)
+			info = list("since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
+			GLOB.bot_wreck_alarms[key] = info
+		if(world.time < info["since"] + info["notice"] && !(C in in_sight))
+			continue
+		if(in_bad_air(C) && !is_eva_ready())
+			continue
+		found[C] = get_dist(owner, C)
+	if(!length(found))
+		return null
+	var/tries = 0
+	for(var/obj/machinery/camera/C as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
+		if(gym_run || can_walk_lawfully_to(C))
+			return C
+		repair_door_plan = repair_doorstep(get_turf(C))
+		if(repair_door_plan)
+			return C
+		LAZYSET(machine_blocked, REF(C), world.time + 10 MINUTES)
+		if(++tries >= 3)
+			break
+	return null
+
+/datum/bot_duty/fix_cameras
+	name = "mending the cameras"
+	jobs = list("Station Engineer", "Chief Engineer")
+	interval_min = 300
+	interval_max = 900
+	priority = 4
+
+/datum/bot_duty/fix_cameras/try_start(datum/bot_brain/bot)
+	var/obj/machinery/camera/C = bot.find_camera_to_fix()
+	var/list/plan = bot.repair_door_plan
+	bot.repair_door_plan = null
+	return C ? bot.assign_goal(new /datum/bot_goal/fix_camera(C, plan)) : FALSE
+
+/datum/bot_goal/fix_camera
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "mending a camera"
+
+/datum/bot_goal/fix_camera/New(obj/machinery/camera/C, list/door_plan)
+	. = ..()
+	target = C
+	set_door_plan(door_plan)
+
+/datum/bot_goal/fix_camera/door_reason()
+	return "mend a camera"
+
+/datum/bot_goal/fix_camera/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = null
+
+/datum/bot_goal/fix_camera/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/fix_camera/S = new
+	S.steps = list(new /datum/bot_step/take_tool/screwdriver(), new /datum/bot_step/take_tool/wirecutters())
+	S.steps += steps_in()
+	S.steps += new /datum/bot_step/move_to()
+	S.steps += new /datum/bot_step/paced/fix_camera()
+	return list(S)
+
+/datum/bot_goal/fix_camera/on_success(datum/bot_brain/bot)
+	bot.cameras_fixed++
+	bot_tally("cameras mended")
+	bot_log(bot, "mended the camera at [bot_coord(get_turf(target))] ([get_area_name(target, TRUE)])")
+	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/fix_cameras), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+
+/datum/bot_goal/fix_camera/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+
+/datum/bot_strategy/fix_camera/is_feasible(datum/bot_brain/bot)
+	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/// The panel open, the wires mended, the panel shut.
+/datum/bot_step/paced/fix_camera
+	max_clicks = 6
+
+/datum/bot_step/paced/fix_camera/start(datum/bot_brain/bot)
+	var/obj/machinery/camera/C = bot.current_goal?.target
+	return istype(C) && !QDELETED(C) && bot.owner.Adjacent(C)
+
+/datum/bot_step/paced/fix_camera/do_click(datum/bot_brain/bot)
+	var/obj/machinery/camera/C = bot.current_goal?.target
+	var/mob/living/carbon/human/H = bot.owner
+	if(!istype(C) || QDELETED(C) || H.incapacitated() || !H.Adjacent(C))
+		return FALSE
+	H.face_atom(C)
+	if(C.status && !C.panel_open)
+		return FALSE //mended and shut
+	var/obj/item/tool
+	if(!C.panel_open || C.status)
+		tool = bot.find_carried_tool(/obj/item/screwdriver) //the panel open to get at the wires, or shut again once they're mended
+	else
+		tool = bot.find_carried_tool(/obj/item/wirecutters) //camera.dm wirecutter_act(): mended, and switched back on
+	if(!tool)
+		return FALSE
+	bot.use_tool_on(tool, C)
+	wait_for = 3
+	return TRUE
+
+/datum/bot_step/paced/fix_camera/finish(datum/bot_brain/bot)
+	var/obj/machinery/camera/C = bot.current_goal?.target
+	return (istype(C) && !QDELETED(C) && C.status && !C.panel_open) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
