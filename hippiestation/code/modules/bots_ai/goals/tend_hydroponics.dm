@@ -795,7 +795,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	var/obj/item/reagent_containers/glass/bottle/nutrient/N = bot.fertilizer_for(tray)
 	if(N && (tray.nutrilevel <= tray.maxnutri / 2 || bot.wrong_fertilizer(tray)))
 		if(bot.is_line_tray(tray))
-			bot_log(bot, "feeding the [plant] with [N] ([tray.nutrilevel]/[tray.maxnutri]) - it mutates every harvest on that, and the best gets bred on")
+			bot_log(bot, "feeding the [plant] with [N] ([tray.nutrilevel]/[tray.maxnutri]) - [bot.botany_line.final ? "the last crop of the line: no more mutation, and a bigger harvest" : "it mutates every harvest on that, and the best gets bred on"]")
 		else if(bot.wanted_mutmod(tray) == 1 && tray.mutmod != 1)
 			bot_log(bot, "the [plant] isn't bearing anything - switching it to [N] to shake its stats up")
 		else

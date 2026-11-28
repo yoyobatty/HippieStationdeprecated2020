@@ -1246,12 +1246,13 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 
 /// A brew Chemistry can make to order, added to its list the first time a line asks for it.
 /proc/bot_register_botany_brews()
-	if(!islist(GLOB.bot_brews))
+	var/list/brews = GLOB.vars["bot_brews"] //by name: Chemistry's list is another file's (goals/chem_lab.dm)
+	if(!islist(brews))
 		return
-	for(var/list/brew in GLOB.bot_brews)
+	for(var/list/brew in brews)
 		if(brew["label"] == "saltpetre")
 			return
-	GLOB.bot_brews += list(list("label" = "saltpetre", "reagent" = /datum/reagent/saltpetre, "kind" = "order", "form" = "beaker", "stages" = list(
+	brews += list(list("label" = "saltpetre", "reagent" = /datum/reagent/saltpetre, "kind" = "order", "form" = "beaker", "stages" = list(
 		list("add", list(/datum/reagent/potassium = 20, /datum/reagent/nitrogen = 20, /datum/reagent/oxygen = 60)),
 	)))
 
