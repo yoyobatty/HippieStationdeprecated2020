@@ -1577,17 +1577,17 @@
 	if(card)
 		card.registered_name = bot.real_name
 		card.assignment = "Station Engineer"
+	if(!bot.gloves) //an engineer has its insulated gloves on by the time anything's blown up (goals/engineer_gear.dm)
+		bot.equip_to_slot_or_del(new /obj/item/clothing/gloves/color/yellow(bot), ITEM_SLOT_GLOVES)
 	for(var/obj/machinery/camera/C in room)
 		if(C.status && brain.can_walk_lawfully_to(C))
 			camera = C
 			break
 	camera?.toggle_cam(null, 0)
-	apc = locate() in room
-	if(!apc)
-		for(var/obj/machinery/power/apc/A as anything in GLOB.apcs_list)
-			if(get_area(A) == room)
-				apc = A
-				break
+	for(var/obj/machinery/power/apc/A as anything in GLOB.apcs_list)
+		if(get_area(A) == room && brain.can_walk_lawfully_to(A)) //the engine room's own APC is behind the radiation shutters: not a way the engineer's ID goes
+			apc = A
+			break
 	apc?.deconstruct(FALSE)
 	if(apc)
 		log_line("APC [apc] at [apc.x],[apc.y] trouble [call("/proc/bot_apc_trouble")(apc)], gloves [brain.wears_insulated_gloves()], bad air [brain.in_bad_air(apc)], lawful [brain.can_walk_lawfully_to(apc)], needs allowed [apc.allowed(bot)]")
@@ -1599,9 +1599,13 @@
 		break
 	for(var/obj/machinery/M in room)
 		if(length(M.component_parts) && !istype(M, /obj/machinery/power) && !istype(M, /obj/machinery/atmospherics) && !istype(M, /obj/machinery/door) && !istype(M, /obj/machinery/computer) && brain.can_walk_lawfully_to(M))
-			machine_at = get_turf(M)
-			machine_path = M.type
+			var/turf/where = get_turf(M)
+			var/path = M.type
 			M.deconstruct(FALSE)
+			if(!(locate(/obj/structure/frame) in where)) //some leave nothing to rebuild (a machine with no parts): not this
+				continue
+			machine_at = where
+			machine_path = path
 			break
 	for(var/obj/machinery/atmospherics/pipe/simple/P in room)
 		if(!brain.can_walk_lawfully_to(P))
@@ -1700,3 +1704,113 @@
 	name = "station: an engineer in the real Engineering room mends a camera, the APC, a machine, a pipe and two floor tiles a blast took, no firelock (a measure)"
 	desc = "As the one with a firelock, without the destroyed firelock whose frame can cut a hall off from the rest of the room."
 	with_firelock = FALSE
+
+// ---------------------------------------------------------------------------------------------
+// Fire alarms that are broken (goals/engineering_projects.dm /datum/bot_duty/fix_firealarms)
+// ---------------------------------------------------------------------------------------------
+
+/// Letters: o a fire alarm, e a fire alarm circuit lying about, B the engineer.
+/datum/bot_scenario/duty/firealarm_down
+	name = "unnamed"
+	desc = "A fire alarm that's wrong. The engineer goes through the alarm's own build stages: the panel, the wires, the destroyed circuit, a new one, cable, the panel shut."
+	job = "Station Engineer"
+	time_limit = 240 SECONDS
+	kit_backpack = list(/obj/item/screwdriver, /obj/item/wirecutters, /obj/item/crowbar, /obj/item/multitool, /obj/item/stack/cable_coil)
+	layout = list(
+		"############",
+		"#B.........#",
+		"#.....o..e.#",
+		"############")
+
+/datum/bot_scenario/duty/firealarm_down/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/fix_firealarms")
+
+/datum/bot_scenario/duty/firealarm_down/setup()
+	for(var/turf/T in markers["e"])
+		new /obj/item/electronics/firealarm(T)
+	for(var/turf/T in markers["o"])
+		var/obj/machinery/firealarm/F = place("o", new /obj/machinery/firealarm(T))
+		break_it(F)
+
+/datum/bot_scenario/duty/firealarm_down/proc/break_it(obj/machinery/firealarm/F)
+	return
+
+/datum/bot_scenario/duty/firealarm_down/post_spawn()
+	..()
+	brain.diligence = 1
+	var/list/alarms = GLOB.vars["bot_wreck_alarms"]
+	if(islist(alarms))
+		for(var/obj/machinery/firealarm/F in placed["o"])
+			alarms[REF(F)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+
+/datum/bot_scenario/duty/firealarm_down/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/firealarm/F = first_placed("o")
+	return (F && !QDELETED(F) && !(F.stat & BROKEN) && F.buildstage == 2 && F.detecting && !F.panel_open) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/firealarm_down/cracked
+	name = "fire alarms: a cracked fire alarm gets its destroyed circuit pulled and a new one, cable and the panel shut"
+	desc = "A blast cracked the alarm (stat BROKEN). Screwdriver, wirecutters, crowbar (the destroyed circuit comes out and the break's mended), a circuit from where it lies, five cable, the screwdriver."
+
+/datum/bot_scenario/duty/firealarm_down/cracked/break_it(obj/machinery/firealarm/F)
+	F.obj_break("bomb")
+
+/datum/bot_scenario/duty/firealarm_down/detector_off
+	name = "fire alarms: a fire alarm with its detector disconnected is reconnected with a multitool"
+	desc = "Somebody put a multitool to the alarm's panel and disconnected its detector, so it never sees a fire. The engineer opens the panel, reconnects it and shuts the panel."
+
+/datum/bot_scenario/duty/firealarm_down/detector_off/break_it(obj/machinery/firealarm/F)
+	F.detecting = FALSE
+
+/datum/bot_scenario/duty/firealarm_down/gutted
+	name = "fire alarms: an alarm with no circuit in it gets one, then cable, and is shut"
+	desc = "A fire alarm assembly with its circuit gone (build stage 0). The engineer fits a circuit, wires it and shuts it up."
+
+/datum/bot_scenario/duty/firealarm_down/gutted/break_it(obj/machinery/firealarm/F)
+	F.buildstage = 0
+	F.panel_open = TRUE
+	F.update_icon()
+
+/// What the maps start with wrong that these duties would take on in the first minute: a fire alarm cracked, unfinished or with its detector
+/// off, a machine left cracked, a frame or a fitting that'd fit a gap. Should be nothing: anything here is a job every shift starts with.
+/// Run on the real maps: MAP=hippiestation, MAP=metastation, MAP=boxstation.
+/datum/bot_scenario/engineering_start_wrong
+	name = "engineering: the maps start with no cracked fire alarm, cracked machine, wrecked frame or pipe fitting for the engineers to take on"
+	desc = "Counts, on the station z-levels as the map loads them, fire alarms cracked or unfinished or with the detector off, machines cracked, and what the rebuild and pipe duties would take on. Fails if there's any."
+	job = "Station Engineer"
+	time_limit = 20 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B.G#",
+		"#####")
+
+/datum/bot_scenario/engineering_start_wrong/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/found = list()
+	for(var/obj/machinery/firealarm/F as anything in bot_instances_of(/obj/machinery/firealarm))
+		if(QDELETED(F) || !is_station_level(F.z))
+			continue
+		var/trouble = call("/proc/bot_firealarm_trouble")(F)
+		if(trouble)
+			found += "fire alarm in [get_area_name(F, TRUE)]: [trouble]"
+	for(var/path in list(/obj/structure/frame/machine, /obj/structure/frame/computer, /obj/machinery))
+		for(var/atom/A as anything in bot_instances_of(path))
+			if(QDELETED(A) || !is_station_level(A.z) || !isturf(A.loc))
+				continue
+			var/result = call("/proc/bot_rebuild_result")(A)
+			if(result)
+				found += "[A] in [get_area_name(A, TRUE)] -> [result]"
+	for(var/obj/item/pipe/P as anything in bot_instances_of(/obj/item/pipe))
+		if(QDELETED(P) || !isturf(P.loc) || !is_station_level(P.z))
+			continue
+		if(call("/proc/bot_pipe_joins")(P) && call("/proc/bot_pipe_takes")(P))
+			found += "[P] in [get_area_name(P, TRUE)] fits a gap in a line"
+	log_line("[length(found)] wrong at the start: [english_list(found.Copy(1, min(10, length(found) + 1)))]")
+	if(length(found))
+		fail_reason = "[length(found)] wrong at the start: [english_list(found.Copy(1, min(6, length(found) + 1)))]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
