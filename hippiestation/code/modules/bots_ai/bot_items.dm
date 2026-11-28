@@ -36,9 +36,21 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	human_pause(A) //bot_human.dm
 	if(QDELETED(A) || !owner.Adjacent(A))
 		return FALSE
+	if(beat_after_fresh_pickup() && (QDELETED(A) || !owner.Adjacent(A)))
+		return FALSE
 	owner.face_atom(A) //a player's click always turns them toward what they click
 	telemetry_clicked(A) //bot_telemetry.dm
 	A.attack_hand(owner)
+	return TRUE
+
+/// Something came into its hands this instant (a pickup, a draw, a craft's result, a machine handing a beaker back) and the next click would be
+/// in the same one: two inputs in one, the telemetry's instant_click. human_pause() leaves out the reaction for a click on what it clicked last
+/// (a cook crafting at a table and then serving on it: 34 in a gym run of the kitchen and botany suites, tools/bot_gym/tell_sources.py), so a
+/// beat here. TRUE if it waited: what it was clicking may have gone.
+/datum/bot_brain/proc/beat_after_fresh_pickup()
+	if(world.time - telemetry_last_pickup_time >= 2)
+		return FALSE
+	hand_beat() //bot_human.dm
 	return TRUE
 
 /datum/bot_brain
@@ -345,6 +357,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		hand_beat()
 		if(QDELETED(I) || QDELETED(A) || !owner.Adjacent(A) || owner.get_active_held_item() != I)
 			return FALSE
+	// Drawn by the caller in this instant (botany_ready(), say), or something else just came into its hands: still two inputs
+	if(beat_after_fresh_pickup() && (QDELETED(I) || QDELETED(A) || !owner.Adjacent(A) || owner.get_active_held_item() != I))
+		return FALSE
 	owner.face_atom(A)
 	telemetry_clicked(A) //bot_telemetry.dm
 	var/old_intent = owner.a_intent
