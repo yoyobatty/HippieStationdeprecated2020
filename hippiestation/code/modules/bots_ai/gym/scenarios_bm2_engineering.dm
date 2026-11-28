@@ -1814,3 +1814,28 @@
 		fail_reason = "[length(found)] wrong at the start: [english_list(found.Copy(1, min(6, length(found) + 1)))]"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// The repair duties are the engineering staff's, not only the engineers': an Atmospheric Technician spent 52% of a shift between jobs.
+/datum/bot_scenario/atmos_tech_repair_duties
+	name = "engineering: an Atmospheric Technician takes the repair duties too (APCs, frames, doors, firelocks, cameras, floors, fire alarms, pipes)"
+	desc = "Asks each repair duty whether it's the Atmospheric Technician's: all of them are, as they are the Station Engineers' (telecomms and the wiring walk stay the engineers')."
+	job = "Atmospheric Technician"
+	time_limit = 20 SECONDS
+	layout = list(
+		"#####",
+		"#B.G#",
+		"#####")
+
+/datum/bot_scenario/atmos_tech_repair_duties/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/missing = list()
+	for(var/name in list("apc_upkeep", "rebuild_machines", "finish_doors", "finish_firelocks", "fix_cameras", "lay_floors", "fix_firealarms", "fit_pipes"))
+		var/duty_path = text2path("/datum/bot_duty/[name]")
+		var/datum/bot_duty/D = duty_path ? bot_duty_of(duty_path) : null
+		if(!D?.applies_to(brain))
+			missing += name
+	if(length(missing))
+		fail_reason = "not the Atmospheric Technician's: [english_list(missing)]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

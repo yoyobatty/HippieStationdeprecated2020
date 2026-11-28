@@ -146,7 +146,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 
 /datum/bot_duty/apc_upkeep
 	name = "putting an APC right"
-	jobs = list("Station Engineer", "Chief Engineer")
+	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
 	interval_min = 300
 	interval_max = 900
 	priority = 6 //the room's dark: ahead of the lighting breakers (5)
@@ -670,7 +670,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 
 /datum/bot_duty/rebuild_machines
 	name = "putting a wrecked machine back"
-	jobs = list("Station Engineer", "Chief Engineer")
+	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
 	interval_min = 300
 	interval_max = 900
 	priority = 2
@@ -1222,7 +1222,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_duty/lay_floors
 	name = "putting the floor back"
-	jobs = list("Station Engineer", "Chief Engineer")
+	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
 	interval_min = 300
 	interval_max = 900
 	priority = 1
@@ -1394,7 +1394,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_duty/fix_cameras
 	name = "mending the cameras"
-	jobs = list("Station Engineer", "Chief Engineer")
+	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
 	interval_min = 300
 	interval_max = 900
 	priority = 4
@@ -1579,7 +1579,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_duty/finish_doors
 	name = "finishing a door frame"
-	jobs = list("Station Engineer", "Chief Engineer")
+	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
 	interval_min = 300
 	interval_max = 900
 	priority = 3
@@ -1980,7 +1980,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_duty/finish_firelocks
 	name = "putting a firelock back"
-	jobs = list("Station Engineer", "Chief Engineer")
+	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
 	interval_min = 300
 	interval_max = 900
 	priority = 3
@@ -2232,7 +2232,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_duty/fix_firealarms
 	name = "mending a fire alarm"
-	jobs = list("Station Engineer", "Chief Engineer")
+	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
 	interval_min = 300
 	interval_max = 900
 	priority = 3
