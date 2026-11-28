@@ -580,8 +580,23 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 /datum/bot_step/rinse_beaker/execute(datum/bot_brain/bot)
 	if(QDELETED(master) || !master.beaker)
 		return GOAL_STEP_SUCCESS
+	// The window's buttons, a moment apart: the leftovers down the drain, then eject. Both were done in the tick the step began, the beaker
+	// back in hand with something just put away for it (20 instant_swaps in a gym run of the chem suite, tools/bot_gym/tell_sources.py).
+	var/datum/bot_goal/synthesize_medicine/goal = bot.current_goal
+	var/hurry = istype(goal) && goal.recipe?["kind"] == "sabotage" //a superboom goes off by itself within the minute
+	if(!hurry)
+		bot.human_pause(master)
+	if(QDELETED(master) || !master.beaker)
+		return GOAL_STEP_SUCCESS
+	if(!bot.owner.Adjacent(master))
+		return GOAL_STEP_FAIL
+	bot.owner.face_atom(master)
 	bot.empty_master_beaker(master)
-	master.replace_beaker(bot.owner)
+	if(!hurry)
+		bot.human_pause(master)
+	if(QDELETED(master) || !master.beaker || !bot.owner.Adjacent(master))
+		return QDELETED(master) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
+	bot.press(master, "eject") //goals/reaction_planner.dm: replace_beaker(usr)
 	return GOAL_STEP_SUCCESS
 
 /// A case, a length of cable and a screwdriver, from wherever they can be had by the door.
