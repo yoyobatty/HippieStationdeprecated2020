@@ -357,3 +357,100 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 			names += "[B.name] x[B.required_count] ([B.reward])"
 	log_line("[length(GLOB.bounties_list)] bounties on the board, [items] for items, [fillable] it could fill: [english_list(names)]")
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Doctors going round the station (job_extras.dm ward_round)
+// ---------------------------------------------------------------------------------------------
+
+/// Measured: Medical Doctors were at work 13% of 353 bot-minutes over 18 shifts, between jobs 77%. W marks the stops a round makes in an arena.
+/datum/bot_scenario/duty/bm2_ward
+	job = "Medical Doctor"
+	time_limit = 90 SECONDS
+	max_goal_attempts = 20
+	strict_casualties = TRUE //it knows of the hurt only by what it sees, as in a round
+	var/mob/living/carbon/human/patient
+
+/datum/bot_scenario/duty/bm2_ward/setup()
+	duty_type = text2path("/datum/bot_duty/ward_round")
+
+/datum/bot_scenario/duty/bm2_ward/post_spawn()
+	patient = stand_in(first_marker("C"), "Pat Patient")
+	patient.apply_damage(30, BRUTE, BODY_ZONE_CHEST)
+
+/datum/bot_scenario/duty/bm2_ward/proc/patched_up()
+	return patient.getBruteLoss() <= 10 && patient.getFireLoss() <= 10
+
+/datum/bot_scenario/duty/bm2_ward/hurt_in_the_next_room
+	name = "ward round: with nobody to treat, the doctor goes round the rooms, sees somebody hurt in one, and patches them up"
+	desc = "A hurt crew member in a room the doctor can't see from where it's stood, and nobody calling for a doctor. It goes round its stops, sees them from the second, and bandages them: the one it had never seen is the one it treated."
+	kit_backpack = list(/obj/item/stack/medical/bruise_pack)
+	layout = list(
+		"######################",
+		"#B....#..............#",
+		"#.....#.....W....C...#",
+		"#....................#",
+		"######################")
+
+/datum/bot_scenario/duty/bm2_ward/hurt_in_the_next_room/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no ward round: the doctor stays where it is and the hurt crew member isn't seen"
+		return BOT_GYM_FAIL
+	if(!patched_up())
+		return BOT_GYM_PENDING
+	if(!bot_transcript_said("on my round"))
+		fail_reason = "patched up without the round finding them"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/bm2_ward/hurt_in_the_next_room/on_timeout()
+	fail_reason = ispath(duty_type) ? "never got to the hurt crew member in the next room" : "no ward round: the doctor stays where it is and the hurt crew member isn't seen"
+	return BOT_GYM_FAIL
+
+/// A look at where a round goes on the station's own map (not judged): three rounds' stops from Medbay, as areas.
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "where its stops are" 1
+/datum/bot_scenario/duty/bm2_ward/stops_look
+	name = "ward round: a look at where its stops are on the station's map (not judged)"
+	desc = "A doctor stood in Medbay on the station's own map asks for its stops three times over. They're logged as the rooms they are: none its own, none in maintenance, and each one a room it can walk to."
+	station_wide = TRUE
+	time_limit = 60 SECONDS
+	layout = list(
+		"#####",
+		"#B.C#",
+		"#####")
+
+/datum/bot_scenario/duty/bm2_ward/stops_look/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no ward round"
+		return BOT_GYM_FAIL
+	var/area/medbay = locate(/area/medical/medbay/central) in GLOB.sortedAreas
+	if(!medbay)
+		log_line("not applicable: this map has no Medbay")
+		return BOT_GYM_PASS
+	var/turf/start
+	for(var/turf/open/floor/T in medbay)
+		if(!is_blocked_turf(T, TRUE))
+			start = T
+			break
+	if(!start)
+		fail_reason = "no floor in Medbay"
+		return BOT_GYM_FAIL
+	bot.forceMove(start)
+	give_job_id(list(ACCESS_MEDICAL, ACCESS_MORGUE, ACCESS_SURGERY, ACCESS_CHEMISTRY, ACCESS_MAINT_TUNNELS))
+	brain.gym_run = null //a bot on the station, not in an arena
+	var/list/seen = list()
+	for(var/round in 1 to 3)
+		var/list/stops = call(brain, "ward_round_stops")()
+		var/list/names = list()
+		for(var/turf/T as anything in stops)
+			var/area/where = get_area(T)
+			names += where.name
+			if(istype(where, /area/medical) || istype(where, /area/maintenance))
+				fail_reason = "a round through [where.name]"
+		seen += "round [round]: [english_list(names)]"
+	log_line(jointext(seen, "; "))
+	brain.gym_run = src
+	return fail_reason ? BOT_GYM_FAIL : BOT_GYM_PASS
