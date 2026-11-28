@@ -11,6 +11,15 @@
 /// The places people go to sit down: the words in their area names.
 GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lounge", "Diner", "Kitchen"))
 
+/// An area's name as the bots read it for what kind of place it is. A bar the bartender has named off its sign ("Maltese Falcon":
+/// barsigns.dm set_sign() renames the area) is still the Bar to a crewman after a drink, a clown after an audience, an officer on patrol.
+/proc/bot_area_kind_name(area/A)
+	if(!A)
+		return ""
+	if(istype(A, /area/crew_quarters/bar) && !findtext(A.name, "Bar"))
+		return "[A.name] (Bar)"
+	return A.name
+
 /datum/bot_brain
 	/// When its break's over (0 when it isn't on one)
 	var/break_until = 0
@@ -244,7 +253,7 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 /datum/bot_brain/proc/order_at_the_bar(certain = FALSE)
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || (!certain && !on_break()))
 		return FALSE
-	if(!certain && (!findtext(get_area_name(owner, TRUE), "Bar") || !prob(40 + 40 * sociability)))
+	if(!certain && (!findtext(bot_area_kind_name(get_area(owner)), "Bar") || !prob(40 + 40 * sociability)))
 		return FALSE
 	var/mob/living/carbon/human/barkeep
 	for(var/mob/living/carbon/human/H in view(7, owner))

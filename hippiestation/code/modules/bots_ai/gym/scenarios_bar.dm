@@ -131,3 +131,63 @@
 		fail_reason = "walked off with the empty glass"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// The bar sign (barsigns.dm), dark at the start of a shift: the bartender puts it on, once, with a name off the sign's own list, at the sign.
+/// "n" is the floor below it: the sign's on the wall above.
+/datum/bot_scenario/duty/bar/names_the_bar
+	name = "bartender puts the dark bar sign on with a name off its list, at the sign"
+	desc = "The bar and a bar sign on its wall, dark as it is at the start of a shift. The bartender walks up to the sign, reads its list a few seconds, and picks a name: the sign shows it (chosen_sign). Before 2026-11-28 the sign stayed dark all shift on every shift with bot bartenders."
+	time_limit = 60 SECONDS
+	layout = list(
+		"###########",
+		"#O.b.s.tn.#",
+		"#B........#",
+		"###########")
+
+/datum/bot_scenario/duty/bar/names_the_bar/setup()
+	..()
+	for(var/turf/T in markers["n"])
+		place("N", new /obj/structure/sign/barsign(get_step(T, NORTH)))
+
+/datum/bot_scenario/duty/bar/names_the_bar/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/structure/sign/barsign/sign = first_placed("N")
+	if(!sign?.chosen_sign)
+		return BOT_GYM_PENDING
+	if(!(sign.chosen_sign.name in get_bar_names()))
+		fail_reason = "the sign shows [sign.chosen_sign.name], not a name off its list"
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("put the bar sign on")) //said at the sign, after the click (name_bar_sign: Adjacent() each click)
+		fail_reason = "the sign came on but not by the bartender's click"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A sign somebody's put on already is theirs: the bartender doesn't change it.
+/datum/bot_scenario/duty/bar/names_the_bar/already_on
+	name = "bartender leaves a bar sign somebody's already put on as it is"
+	desc = "The same bar with its sign already showing a name. The bartender gets on with the drinks and doesn't go and change it."
+	time_limit = 40 SECONDS
+	var/first_name
+
+/datum/bot_scenario/duty/bar/names_the_bar/already_on/setup()
+	..()
+	var/obj/structure/sign/barsign/sign = first_placed("N")
+	var/list/names = get_bar_names()
+	first_name = names[1]
+	sign.chosen_sign = sign.set_sign_by_name(first_name)
+
+/datum/bot_scenario/duty/bar/names_the_bar/already_on/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/structure/sign/barsign/sign = first_placed("N")
+	if(sign?.chosen_sign?.name != first_name)
+		fail_reason = "changed the sign from [first_name] to [sign?.chosen_sign?.name]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bar/names_the_bar/already_on/on_timeout()
+	if(bot_transcript_said("bar sign"))
+		fail_reason = "went to the sign though it was on"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

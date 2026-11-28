@@ -228,6 +228,8 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	// What somebody has asked for comes before stocking the bar (goals/orders.dm). Something it can't make - "a
 	// beer" - gets whatever it would have mixed next.
 	var/datum/bot_request/order = bot.next_bar_order()
+	if(!order && bot.start_naming_bar())
+		return TRUE
 	if(!order && bot.drinks_on_bar() >= BOT_BAR_COUNTER_TARGET)
 		return FALSE
 	var/datum/bot_drink/D = order?.detail
@@ -455,3 +457,106 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
 #undef BOT_BAR_COUNTER_TARGET
 #undef BOT_BAR_REACH
+
+// ---------------------------------------------------------------------------------------------
+// The bar's sign
+// ---------------------------------------------------------------------------------------------
+// The sign over the bar comes on dark at the start of a shift (barsigns.dm: "signoff") and stays dark until somebody with bar access clicks
+// it and picks a name off its list (pick_sign()). It's one of the first things a bartender does. Here it's done once a shift: the name one
+// the bartender likes, picked off the sign's own list, at the sign; and a talkative one says the bar's open. A sign somebody's already
+// named, or that's broken or opened up, is left as it is.
+
+/datum/bot_brain
+	/// The bar sign's been seen to this shift.
+	var/bar_sign_done = FALSE
+	/// The name it gives its bar, off the sign's list: picked the first time.
+	var/bar_name_pick
+
+/// A dark bar sign in this bot's bar that its ID works and it can walk up to, the nearest, or null. With none dark at all (or none it's
+/// allowed to set) the sign's seen to for the shift and it stops looking.
+/datum/bot_brain/proc/find_dark_bar_sign()
+	var/any = FALSE
+	var/list/signs = list()
+	for(var/obj/structure/sign/barsign/S as anything in bot_instances_of(/obj/structure/sign/barsign))
+		if(QDELETED(S) || !in_bar(S) || S.broken || S.panel_open || S.chosen_sign || !S.allowed(owner))
+			continue
+		any = TRUE
+		if(LAZYACCESS(bar_blocked, get_turf(S)) > world.time)
+			continue
+		signs[S] = get_dist(owner, S)
+	if(!any)
+		bar_sign_done = TRUE
+		return null
+	return nearest_reachable_bar_thing(signs)
+
+/// The bar sign put on, if it's still to do: TRUE if that's what it's gone to do.
+/datum/bot_brain/proc/start_naming_bar()
+	if(bar_sign_done)
+		return FALSE
+	var/obj/structure/sign/barsign/S = find_dark_bar_sign()
+	if(!S)
+		return FALSE
+	return assign_goal(new /datum/bot_goal/name_the_bar(S))
+
+/datum/bot_goal/name_the_bar
+	lawful = TRUE
+	doing = "putting the bar sign on"
+
+/datum/bot_goal/name_the_bar/New(obj/structure/sign/barsign/S)
+	. = ..()
+	target = S
+
+/datum/bot_goal/name_the_bar/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/bartender/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/name_bar_sign())
+	return list(S)
+
+/datum/bot_goal/name_the_bar/on_give_up(datum/bot_brain/bot)
+	var/turf/T = get_turf(target)
+	if(T)
+		LAZYSET(bot.bar_blocked, T, world.time + 3 MINUTES)
+
+/datum/bot_goal/name_the_bar/on_success(datum/bot_brain/bot)
+	bot.continue_bar_round()
+
+/// At the sign: the list read down for a few seconds (fifty-odd names), then the name clicked.
+/datum/bot_step/paced/name_bar_sign
+	max_clicks = 2
+	var/obj/structure/sign/barsign/sign
+	var/read = FALSE
+	var/named = FALSE
+
+/datum/bot_step/paced/name_bar_sign/start(datum/bot_brain/bot)
+	sign = bot.current_goal?.target
+	read = FALSE
+	named = FALSE
+	if(!istype(sign) || QDELETED(sign) || sign.chosen_sign || !bot.owner.Adjacent(sign))
+		bot_log(bot, "the bar sign's out of reach or already on ([sign ? sign.name : "gone"])")
+		return FALSE
+	return TRUE
+
+/datum/bot_step/paced/name_bar_sign/do_click(datum/bot_brain/bot)
+	if(QDELETED(sign) || sign.chosen_sign || !bot.owner.Adjacent(sign))
+		return FALSE
+	if(!read)
+		read = TRUE
+		bot.owner.face_atom(sign)
+		wait_for = rand(25, 60) //reading down the list
+		return TRUE
+	if(!bot.bar_name_pick)
+		bot.bar_name_pick = pick(get_bar_names())
+	bot.use_atom_answering(sign, "Bar Sign", bot.bar_name_pick)
+	named = !QDELETED(sign) && !!sign.chosen_sign
+	return FALSE
+
+/datum/bot_step/paced/name_bar_sign/finish(datum/bot_brain/bot)
+	bot.bar_sign_done = TRUE //whether or not it took: not walked back to again and again
+	if(!named)
+		bot_log(bot, "the bar sign didn't take [bot.bar_name_pick || "a name"]")
+		return GOAL_STEP_FAIL
+	var/bar_name = sign.chosen_sign.name
+	bot_log(bot, "put the bar sign on: [bar_name]")
+	bot_tally("bar sign put on")
+	if(prob(bot.sociability * 60))
+		bot.say_after_typing(";" + bot_fresh_pick(bot, list("[bar_name] is open!", "Bar's open.", "Bar's open, come and get a drink.", "[bar_name]'s open for business.")))
+	return GOAL_STEP_SUCCESS
