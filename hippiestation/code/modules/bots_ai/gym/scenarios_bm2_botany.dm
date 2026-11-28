@@ -33,6 +33,12 @@
 		return null
 	return brain.vars["botany_line"] || brain.vars["last_botany_line"]
 
+/// A copy of the arena's trays.
+/datum/bot_scenario/botany/bm2/proc/tray_list()
+	. = list()
+	for(var/obj/machinery/hydroponics/H in placed["H"])
+		. += H
+
 /// Starts a line the way the bot's own round would, but with its species, stat, trays and generations named.
 /datum/bot_scenario/botany/bm2/proc/begin_line(species, stat, trays, generations)
 	if(!hascall(brain, "start_breeding_line"))
@@ -114,7 +120,7 @@
 	pack(/obj/item/storage/bag/plants)
 	var/datum/L = begin_line(/obj/item/seeds/wheat, "potency", 3, 3)
 	if(L)
-		L.vars["trays"] = placed["H"].Copy()
+		L.vars["trays"] = tray_list()
 		L.vars["generation"] = 0
 
 /datum/bot_scenario/botany/bm2/keeps_best/botany_check()
@@ -739,7 +745,7 @@
 	pack(/obj/item/storage/bag/plants)
 	var/datum/L = begin_line(/obj/item/seeds/wheat, stat, 2, 3)
 	if(L)
-		L.vars["trays"] = placed["H"].Copy()
+		L.vars["trays"] = tray_list()
 		L.vars["generation"] = 0
 
 /datum/bot_scenario/botany/bm2/line_chems/saltpetre
@@ -814,5 +820,33 @@
 	for(var/obj/item/reagent_containers/glass/beaker/B in counter.contents + bot.GetAllContents())
 		if(B.reagents.get_reagent_amount(/datum/reagent/saltpetre) >= 20)
 			log_line("made [B] with [B.reagents.get_reagent_amount(/datum/reagent/saltpetre)]u of saltpetre")
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/bm2/project/two_hops
+	name = "bm2 botany: mutates bluespace tomatoes, two hops from the shelf"
+	desc = "Tomatoes mutate into blue tomatoes (one in three, with blood and killer tomatoes the dead ends) and blue tomatoes into bluespace ones: no hand-written list knew the second hop. Buy tomatoes, get blue ones, lock them, take their seeds, mutate those, lock the bluespace ones, harvest, leave some on the counter."
+	time_limit = 580 SECONDS
+
+/datum/bot_scenario/botany/bm2/project/two_hops/make_recipe()
+	if(!hascall(brain, "species_recipe"))
+		return null
+	return call(brain, "species_recipe")(/obj/item/seeds/tomato/blue/bluespace)
+
+/datum/bot_scenario/botany/bm2/project/two_hops/post_spawn()
+	..()
+	pack(/obj/item/shovel/spade)
+	var/obj/item/reagent_containers/glass/beaker/bluespace/B = new(bot)
+	B.reagents.add_reagent(/datum/reagent/toxin/mutagen, 300)
+	bot.equip_to_slot_or_del(B, ITEM_SLOT_BACKPACK)
+
+/datum/bot_scenario/botany/bm2/project/two_hops/botany_check()
+	if(!recipe)
+		fail_reason = "no projects out of the mutation graph: the botanist knows five hand-written species"
+		return BOT_GYM_FAIL
+	var/obj/structure/table/T = first_placed("t")
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
+		if(G.seed && G.seed.type == /obj/item/seeds/tomato/blue/bluespace)
+			log_line("SWEEP chain: bluespace tomatoes on the counter")
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
