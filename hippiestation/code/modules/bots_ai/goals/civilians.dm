@@ -654,6 +654,9 @@ GLOBAL_LIST_INIT(bot_captain_greetings, list(
 	return TRUE
 
 /datum/bot_step/paced/honk_at/finish(datum/bot_brain/bot)
+	var/obj/item/bikehorn/horn = bot.find_carried_tool(/obj/item/bikehorn)
+	if(horn && (horn in bot.owner.held_items))
+		bot.put_away(horn, allow_equip = FALSE) //back in the pocket or the bag, as after a show
 	if(!honks)
 		return GOAL_STEP_FAIL
 	var/mob/living/mark = bot.current_goal?.target
