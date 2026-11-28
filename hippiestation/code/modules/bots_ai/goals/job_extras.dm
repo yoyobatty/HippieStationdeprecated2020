@@ -832,7 +832,7 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 #define BOT_QUESTION_RANGE 5
 
 /datum/bot_step/paced/question_witnesses
-	max_clicks = 8
+	max_clicks = 20
 	var/list/asked
 	var/mob/living/carbon/human/suspect
 	var/mob/living/carbon/human/told_by
@@ -847,6 +847,12 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 	var/mob/living/carbon/human/body = bot.current_goal?.target
 	if(QDELETED(body) || suspect || length(asked) >= BOT_QUESTIONS_MOST)
 		return FALSE
+	// The scanner takes its time over a scan (scanner.dm sleeps three seconds a stage): it waits for the results before it says anything
+	var/obj/item/detective_scanner/scanner = bot.find_carried_tool(/obj/item/detective_scanner)
+	if(scanner?.scanning)
+		wait_for = 2 SECONDS
+		clicks++
+		return TRUE
 	var/mob/living/carbon/human/who
 	for(var/mob/living/carbon/human/H in view(BOT_QUESTION_RANGE, bot.owner))
 		if(H == bot.owner || H == body || H.stat != CONSCIOUS || (H in asked) || !H.bot_brain || H.bot_brain.gym_frozen)
@@ -1009,3 +1015,101 @@ GLOBAL_LIST_INIT(bot_clown_rehearsals, list("practises a pratfall, carefully.", 
 	wait_for = rand(3 SECONDS, 5 SECONDS)
 	clicks++
 	return TRUE
+
+// ---------------------------------------------------------------------------------------------
+// The Detective: writing it up
+// ---------------------------------------------------------------------------------------------
+// The forensic scanner keeps a log of everything it's scanned, and prints it as a paper report with the use-in-hand button
+// (scanner.dm attack_self(), ten seconds to print). A detective who's closed a case does that, and leaves the report on the desk in Security
+// for whoever wants it: what a person does with a record, instead of carrying it about or leaving it in the scanner for good.
+
+/// Off to print what it's scanned and leave it in Security: TRUE if it set off.
+/datum/bot_brain/proc/file_forensic_report()
+	var/obj/item/detective_scanner/scanner = find_carried_tool(/obj/item/detective_scanner)
+	if(!scanner || !length(scanner.log) || scanner.scanning || state != BOT_STATE_WANDER || current_goal)
+		return FALSE
+	if(!nearest_desk_in(/area/security))
+		return FALSE //nowhere to leave it: the scanner keeps its log
+	return assign_goal(new /datum/bot_goal/forensic_report(scanner))
+
+/datum/bot_goal/forensic_report
+	lawful = TRUE
+	doing = "writing up a case"
+	var/obj/item/detective_scanner/scanner
+	var/datum/weakref/report
+
+/datum/bot_goal/forensic_report/New(obj/item/detective_scanner/S)
+	. = ..()
+	scanner = S
+
+/datum/bot_goal/forensic_report/resolve_target(datum/bot_brain/bot)
+	target = QDELETED(scanner) ? null : bot.nearest_desk_in(/area/security)
+
+/datum/bot_goal/forensic_report/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/paced/print_report(), new /datum/bot_step/move_to(), new /datum/bot_step/leave_report())
+	return list(S)
+
+/datum/bot_goal/forensic_report/on_give_up(datum/bot_brain/bot)
+	scanner = null
+
+/datum/bot_goal/forensic_report/on_success(datum/bot_brain/bot)
+	scanner = null
+
+/// The scanner's button, and a wait for the paper to come out of it: it lands in a hand, or on the floor at its feet.
+/datum/bot_step/paced/print_report
+	max_clicks = 4
+
+/datum/bot_step/paced/print_report/start(datum/bot_brain/bot)
+	var/datum/bot_goal/forensic_report/G = bot.current_goal
+	return istype(G) && !QDELETED(G.scanner) && length(G.scanner.log) && !G.scanner.scanning
+
+/datum/bot_step/paced/print_report/do_click(datum/bot_brain/bot)
+	var/datum/bot_goal/forensic_report/G = bot.current_goal
+	if(!istype(G) || QDELETED(G.scanner))
+		return FALSE
+	switch(clicks)
+		if(0)
+			if(!bot.toggle_in_hand(G.scanner))
+				return FALSE
+			wait_for = 11 SECONDS //it prints in ten
+			clicks++
+			return TRUE
+		if(1)
+			var/obj/item/paper/found
+			for(var/obj/item/paper/P in bot.owner.held_items)
+				found = P
+				break
+			if(!found)
+				found = locate(/obj/item/paper) in get_turf(bot.owner)
+			if(!found)
+				return FALSE
+			if(isturf(found.loc) && !bot.try_pickup_target(found, TRUE))
+				return FALSE
+			G.report = WEAKREF(found)
+			bot_log(bot, "printed [found] off the scanner")
+			bot_tally("forensic reports printed")
+			wait_for = rand(5, 15)
+			clicks++
+			return TRUE
+	return FALSE
+
+/datum/bot_step/paced/print_report/finish(datum/bot_brain/bot)
+	var/datum/bot_goal/forensic_report/G = bot.current_goal
+	return (istype(G) && G.report?.resolve()) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+/// Down on the desk with a click, the way anything's put on a table, and a word.
+/datum/bot_step/leave_report/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/forensic_report/G = bot.current_goal
+	var/obj/item/paper/P = istype(G) ? G.report?.resolve() : null
+	var/atom/where = G?.target
+	if(QDELETED(P) || QDELETED(where) || !bot.owner.Adjacent(where) || !bot.ready_in_hand(P))
+		return GOAL_STEP_FAIL
+	bot.human_pause(where)
+	bot.use_item_on(P, where)
+	if(P.loc == bot.owner || (P in bot.owner.held_items))
+		return GOAL_STEP_FAIL //it's still in the hand: the desk wouldn't take it
+	bot_log(bot, "left [P] on the desk in [get_area_name(where, TRUE)]")
+	bot_tally("forensic reports filed")
+	bot_say(bot.owner, pick("Left the forensic report on the desk for Security.", "Case notes are on the desk, if anybody wants them.", "Report's on the desk. Prints and all."))
+	return GOAL_STEP_SUCCESS
