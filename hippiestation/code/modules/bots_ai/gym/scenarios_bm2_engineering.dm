@@ -1101,9 +1101,12 @@
 
 /// The airlock that stood there goes
 /datum/bot_scenario/duty/door_wreck/proc/wreck(turf/T)
+	// What its access is, read off one that's been asked; the door that's destroyed hasn't been used, so nothing's made its access up yet
+	var/obj/machinery/door/airlock/template = new door_type(null)
+	template.gen_access()
+	access_before = length(template.req_access) ? template.req_access.Copy() : (length(template.req_one_access) ? template.req_one_access.Copy() : list())
+	qdel(template)
 	var/obj/machinery/door/airlock/door = new door_type(T)
-	door.gen_access()
-	access_before = length(door.req_access) ? door.req_access.Copy() : (length(door.req_one_access) ? door.req_one_access.Copy() : list())
 	door.deconstruct(FALSE)
 
 /datum/bot_scenario/duty/door_wreck/post_spawn()
@@ -1203,9 +1206,11 @@
 		if(++i > length(picked))
 			break
 		var/door_path = picked[i]
-		var/obj/machinery/door/airlock/door = new door_path(T)
-		door.gen_access()
-		slots[T] = list(door_path, length(door.req_access) ? door.req_access.Copy() : (length(door.req_one_access) ? door.req_one_access.Copy() : list()))
+		var/obj/machinery/door/airlock/template = new door_path(null)
+		template.gen_access()
+		slots[T] = list(door_path, length(template.req_access) ? template.req_access.Copy() : (length(template.req_one_access) ? template.req_one_access.Copy() : list()))
+		qdel(template)
+		var/obj/machinery/door/airlock/door = new door_path(T) //never used, so its access isn't made up yet
 		door.deconstruct(FALSE)
 
 /datum/bot_scenario/duty/door_sweep/post_spawn()
@@ -1738,11 +1743,11 @@
 	desc = "A fire alarm that's wrong. The engineer goes through the alarm's own build stages: the panel, the wires, the destroyed circuit, a new one, cable, the panel shut."
 	job = "Station Engineer"
 	time_limit = 240 SECONDS
-	kit_backpack = list(/obj/item/screwdriver, /obj/item/wirecutters, /obj/item/crowbar, /obj/item/multitool, /obj/item/stack/cable_coil)
+	kit_backpack = list(/obj/item/screwdriver, /obj/item/wirecutters, /obj/item/crowbar, /obj/item/stack/cable_coil)
 	layout = list(
 		"############",
 		"#B.........#",
-		"#.....o..e.#",
+		"#.....o..eu#",
 		"############")
 
 /datum/bot_scenario/duty/firealarm_down/New()
@@ -1752,6 +1757,8 @@
 /datum/bot_scenario/duty/firealarm_down/setup()
 	for(var/turf/T in markers["e"])
 		new /obj/item/electronics/firealarm(T)
+	for(var/turf/T in markers["u"]) //no multitool in the pack: one's fetched for the detector
+		new /obj/item/multitool(T)
 	for(var/turf/T in markers["o"])
 		var/obj/machinery/firealarm/F = place("o", new /obj/machinery/firealarm(T))
 		break_it(F)
