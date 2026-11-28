@@ -166,6 +166,13 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		else
 			var/why = brain.vars["engine_missing"] || "?"
 			missing_counts[why] = (missing_counts[why] || 0) + 1
+	// What working out the whole menu costs, in the time of the server's tick (a tick is world.tick_lag deciseconds)
+	var/started = world.tick_usage
+	var/list/fresh = list()
+	for(var/datum/dish in book)
+		call(brain, "engine_next_action")(dish, prep, fresh)
+	var/used = world.tick_usage - started
+	log_line("CENSUS: planning all [length(book)] dishes takes about [used < 0 ? "more than a tick" : "[round(used * world.tick_lag * 10 / 100)] ms"]")
 	log_line("CENSUS: [ok] of [length(book)] dishes can be planned from the kitchen's own stock")
 	log_line("CENSUS doable: [english_list(doable)]")
 	var/list/lines = list()
@@ -441,3 +448,140 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 /datum/bot_scenario/kitchen/sweep/pantry/p4
 	name = "kitchen sweep from the pantry 4: dishes from raw stock, every fourth from the fourth"
 	part = 3
+
+// ---------------------------------------------------------------------------------------------
+// The cook's own round: orders, and what it puts on the menu
+// ---------------------------------------------------------------------------------------------
+
+/// A cook on its own round, as /datum/bot_scenario/duty/cook (scenarios_cook.dm): the duty's asked once a second while the bot's idle.
+/datum/bot_scenario/kitchen/duty
+	time_limit = 480 SECONDS
+	max_goal_attempts = 40
+	layout = list(
+		"###############",
+		"#R.p.u.t..b...#",
+		"#..........q..#",
+		"#H.K.M.N.s.B.C#",
+		"###############")
+	var/mob/living/carbon/human/customer
+
+/datum/bot_scenario/kitchen/duty/setup()
+	fridge_stock = list()
+	for(var/path in GLOB.bot_kitchen_produce)
+		for(var/i in 1 to 3)
+			fridge_stock += path
+	..()
+
+/datum/bot_scenario/kitchen/duty/make_goal()
+	return null
+
+/datum/bot_scenario/kitchen/duty/issue_goal()
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/cook)
+	if(D && D.try_start(brain))
+		goal_attempts++
+		log_line("cooking: started on [brain.current_goal ? brain.current_goal.type : "it"] (attempt [goal_attempts]/[max_goal_attempts])")
+
+/// What's out on the tables by what it is, for the dishes that are in the game's cookbook (none, in a build with no engine).
+/datum/bot_scenario/kitchen/duty/proc/dishes_out()
+	. = list()
+	var/list/book = GLOB.vars["bot_cookbook"]
+	if(!length(book))
+		return
+	for(var/char in list("t", "q", "b"))
+		for(var/turf/T in markers[char])
+			for(var/obj/item/I in T)
+				for(var/datum/dish in book)
+					if(istype(I, dish.vars["result"]))
+						.[I.type] = (.[I.type] || 0) + 1
+						break
+
+/datum/bot_scenario/kitchen/duty/order
+	name = "kitchen engine: the cook is asked for a burger and makes it, and says whose it is"
+	desc = "A customer at the counter asks for a burger. The cook says it's coming, starts on that rather than whatever it would have cooked, and when the burger is on the counter says it's the customer's."
+	time_limit = 240 SECONDS
+
+/datum/bot_scenario/kitchen/duty/order/post_spawn()
+	..()
+	customer = stand_in(first_marker("C"), "Casey Customer")
+	addtimer(CALLBACK(src, PROC_REF(ask)), 2 SECONDS)
+
+/datum/bot_scenario/kitchen/duty/order/proc/ask()
+	if(result != BOT_GYM_PENDING || QDELETED(customer))
+		return
+	log_line("customer: \"Can I get a burger please?\"")
+	customer.say("Can I get a burger please?")
+
+/datum/bot_scenario/kitchen/duty/order/issue_goal()
+	// Nothing of its own until it's been asked: the order is the first thing it cooks
+	if(world.time < start_time + 3 SECONDS)
+		return
+	..()
+
+/datum/bot_scenario/kitchen/duty/order/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_said_starting("Burger for Casey"))
+		return BOT_GYM_PENDING
+	for(var/type in dishes_out())
+		if(ispath(type, /obj/item/reagent_containers/food/snacks/burger))
+			return BOT_GYM_PASS
+	fail_reason = "said the burger was on the counter, and it isn't"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/kitchen/duty/menu
+	name = "kitchen engine: left to itself the cook puts a mix of dishes out, not the same one over and over"
+	desc = "A kitchen with its pantry and the produce a botanist delivers, and nobody asking for anything. The cook's own round has to put four different dishes from the game's menu out on the counter, and not a third of any one of them."
+	time_limit = 540 SECONDS
+
+/datum/bot_scenario/kitchen/duty/menu
+	/// Every kind of dish seen out on the counter so far
+	var/list/seen = list()
+	var/next_eaten = 0
+	var/next_note = 0
+
+/datum/bot_scenario/kitchen/duty/menu/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/out = dishes_out()
+	if(world.time >= next_note)
+		next_note = world.time + 30 SECONDS
+		var/list/menu = brain.vars["engine_menu"]
+		log_line("menu: [length(menu)] dishes it could make, [length(seen)] kinds seen out so far, missing '[brain.vars["engine_missing"]]', [brain.vars["engine_menu_note"]]")
+	for(var/type in out)
+		seen[type] = TRUE
+		if(out[type] > 2)
+			fail_reason = "a third [type] on the counter"
+			return BOT_GYM_FAIL
+	// The crew eats: a dish off the counter every quarter of a minute, so the cook has something to cook for
+	if(world.time >= next_eaten)
+		next_eaten = world.time + 15 SECONDS
+		for(var/char in list("t", "q", "b"))
+			for(var/turf/T in markers[char])
+				for(var/obj/item/reagent_containers/food/snacks/F in T)
+					if(is_type_in_list(F, list(/obj/item/reagent_containers/food/snacks/boiledegg, /obj/item/reagent_containers/food/snacks/meat/steak, /obj/item/reagent_containers/food/snacks/popcorn, /obj/item/reagent_containers/food/snacks/tatortot, /obj/item/reagent_containers/food/snacks/carrotfries, /obj/item/reagent_containers/food/snacks/deepfryholder)) || out[F.type])
+						qdel(F)
+						return BOT_GYM_PENDING
+	return length(seen) >= 4 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/kitchen/duty/restock
+	name = "kitchen engine: out of flour, milk, eggs and meat with nothing on the menu, the cook calls Cargo for a food crate"
+	desc = "A kitchen with its furniture and none of the stock. There's nothing the cook can make, so it asks Cargo for food over the radio, the way a player in its place would; Cargo's own order handling does the rest."
+	time_limit = 90 SECONDS
+	layout = list(
+		"###############",
+		"#..p.u.t..b...#",
+		"#.............#",
+		"#.....N.s.B...#",
+		"###############")
+
+/datum/bot_scenario/kitchen/duty/restock/post_spawn()
+	..()
+	GLOB.vars["bot_food_crate_asked"] = -1000000 //one ask does for the whole station, and the arenas on a server share it
+
+/datum/bot_scenario/kitchen/duty/restock/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "can we get some food"))
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
