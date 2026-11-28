@@ -1086,3 +1086,54 @@
 			log_line("made [C] with [round(C.reagents.total_volume, 0.1)]u of [R.name]")
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// A bartender put in the real bar, given a drink to mix (MAP=hippiestation, by name only): the dispensers, glasses and tables the map has.
+/datum/bot_scenario/real_bar_drink
+	name = "chem sweep: a bartender in the station's own bar mixes a long island iced tea with the plain goal (MAP=hippiestation)"
+	desc = "No arena: the bot is moved into the real bar with an ID that opens it, and is told to mix a long island iced tea (four spirits and a cola, across the booze and soda dispensers). The glass is on a table in the bar when it's done."
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	job = "Bartender"
+	station_wide = TRUE
+	time_limit = 200 SECONDS
+	max_goal_attempts = 1
+	var/area/bar
+	var/datum/bot_drink/drink
+
+/datum/bot_scenario/real_bar_drink/post_spawn()
+	..()
+	give_job_id(list(ACCESS_BAR, ACCESS_KITCHEN))
+	var/obj/machinery/chem_dispenser/drinks/D
+	for(var/obj/machinery/chem_dispenser/drinks/found in GLOB.machines)
+		if(istype(get_area(found), /area/crew_quarters/bar))
+			D = found
+			break
+	if(!D || !text2path("/datum/bot_drink/planned"))
+		return
+	bar = get_area(D)
+	for(var/datum/bot_drink/planned_drink as anything in call("/proc/bot_planned_drinks")(TRUE))
+		if(planned_drink.name == "long island iced tea")
+			drink = planned_drink
+	for(var/turf/open/T in bar)
+		if(!T.density && !is_blocked_turf(T, TRUE) && get_dist(T, D) <= 4 && !(locate(/obj/machinery) in T) && !(locate(/obj/structure/table) in T))
+			bot.forceMove(T)
+			break
+
+/datum/bot_scenario/real_bar_drink/make_goal()
+	if(!drink)
+		return null
+	return new /datum/bot_goal/mix_drink(drink)
+
+/datum/bot_scenario/real_bar_drink/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bar || !drink)
+		fail_reason = "no bar dispenser on this map, or no planner"
+		return BOT_GYM_FAIL
+	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in bar)
+		if(isturf(G.loc) && (locate(/obj/structure/table) in G.loc) && G.reagents.get_reagent_amount(drink.vars["reagent"]) >= 15)
+			log_line("a long island iced tea on [G.loc]: [round(G.reagents.get_reagent_amount(drink.vars["reagent"]), 0.1)]u")
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
