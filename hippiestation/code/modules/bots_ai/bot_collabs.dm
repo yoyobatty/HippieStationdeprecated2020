@@ -299,6 +299,14 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 		for(var/list/brew in GLOB.bot_brews)
 			if(brew["label"] == order["label"] && can_brew(brew))
 				return brew
+		// Not one of the hand-written brews: anything the game has a recipe for, worked out from what the dispenser pours (goals/reaction_planner.dm).
+		// An order names it by its label (the reagent's name) or says which reagent ("reagent" = a type).
+		var/reagent = order["reagent"] || GLOB.name2reagent[ckey(order["label"])]
+		var/list/planned = reagent ? planned_brew(reagent, "beaker") : null
+		if(planned)
+			planned["label"] = order["label"]
+			planned["kind"] = "order"
+			return planned
 	return null
 
 /// What a finished order means: off to whoever asked for it, in the beaker it was made in.
