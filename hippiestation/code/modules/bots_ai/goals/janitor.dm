@@ -193,17 +193,27 @@
 	if(!find_carried_tool(/obj/item/lightreplacer))
 		. += /obj/item/lightreplacer
 
+/// The JaniDrobe to gear up at: the nearest there's a way to, anywhere on this level. A janitor knows where its own closet is. It was
+/// looked for only within sixty tiles (BOT_JANITOR_REACH, how far it looks for mess), and a janitor off the arrivals shuttle was
+/// further than that: none found, and the next look five minutes on. Until then it mopped at a walk with no galoshes, and went over
+/// on its own wet floor (batches bm3_pairO/Q, 2026-11-28: galoshes on 5.4 to 16 minutes in for 10 of 12 janitors, up to 62 mop jobs
+/// before them, up to 32 slips a shift).
 /datum/bot_brain/proc/find_janidrobe(list/wanted)
-	var/obj/machinery/vending/best
-	var/best_dist
+	var/list/by_dist = list()
 	for(var/obj/machinery/vending/wardrobe/jani_wardrobe/V as anything in bot_instances_of(/obj/machinery/vending/wardrobe/jani_wardrobe))
-		if(!janitor_in_reach(V) || V.panel_open || (V.stat & (BROKEN|NOPOWER)) || !length(vendor_stock(V, wanted)))
+		if(QDELETED(V) || V.z != owner.z || (gym_run && get_area(V) != get_area(owner)))
 			continue
-		var/dist = get_dist(owner, V)
-		if(!best || dist < best_dist)
-			best = V
-			best_dist = dist
-	return best
+		if(V.panel_open || (V.stat & (BROKEN|NOPOWER)) || !length(vendor_stock(V, wanted)))
+			continue
+		by_dist[V] = get_dist(owner, V)
+	sortTim(by_dist, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE)
+	var/tries = 0
+	for(var/obj/machinery/vending/V as anything in by_dist)
+		if(can_walk_lawfully_to(V))
+			return V
+		if(++tries >= 3)
+			break
+	return null
 
 /// Water for the bucket: a tank or a sink, further afield than the botanist's version looks - the janitor's own tank
 /// is back in the closet, wherever on the station the bucket ran dry.
@@ -342,6 +352,7 @@
 	if(!mop)
 		return fetch(bot, "mop", /obj/item/mop)
 	if(mop.reagents.total_volume >= 1)
+		bot.stow_for_mopping(mop)
 		return GOAL_STEP_SUCCESS
 	var/obj/item/reagent_containers/glass/bucket/bucket = bot.fullest_carried_bucket()
 	if(!bucket)
@@ -354,7 +365,10 @@
 		if(bot.suspend_goal_for(new /datum/bot_goal/fill_bucket/janitor()))
 			return GOAL_STEP_PENDING
 		return GOAL_STEP_FAIL
-	return bot.wet_mop(mop, bucket) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	if(!bot.wet_mop(mop, bucket))
+		return GOAL_STEP_FAIL
+	bot.stow_for_mopping(mop)
+	return GOAL_STEP_SUCCESS
 
 /datum/bot_step/prepare_to_mop/proc/fetch(datum/bot_brain/bot, key, item_type)
 	if(key in tried)
@@ -450,6 +464,18 @@
 	bot_log(src, "no water to be had for the mop")
 	return FALSE
 
+/// Off to the mess with the mop and nothing else in its hands: the bucket back in the bag once the mop's wet, and what's still in them
+/// from another job (a welder, a first-aid kit, the light replacer) away, a thing at a time. The bucket went round in the other hand from
+/// the first dunk to the last stroke, and something from the job before in a sixth of it: both hands full in two thirds of the janitor's
+/// mopping windows, and the Turing judge's least human goal of all the everyday ones (batches bm3_pairO/Q, 2026-11-28: mop_mess 0.21,
+/// the bucket in the off hand 41% of the time, both_full 0.6-0.67 on the median).
+/datum/bot_brain/proc/stow_for_mopping(obj/item/mop/mop)
+	for(var/obj/item/I in owner.held_items)
+		if(I == mop || bot_keeps_in_hand(I))
+			continue
+		if(put_away(I, allow_equip = !istype(I, /obj/item/reagent_containers/glass/bucket))) //a bucket is never put on (bucket_off_head)
+			hand_beat()
+
 /// The bucket in the off hand and the mop dunked in it until it's full - 5u a dunk, 15u to the mop.
 /datum/bot_brain/proc/wet_mop(obj/item/mop/mop, obj/item/reagent_containers/glass/bucket/bucket)
 	if(!(bucket in owner.held_items) && !ready_in_hand(bucket))
@@ -480,11 +506,14 @@
 	max_clicks = 30
 	var/turf/spot
 	var/mopped = 0
+	/// The mop was just wetted from the bucket, which is still in a hand: back in the bag before the next stroke (stow_for_mopping()).
+	var/rewetted = FALSE
 
 /datum/bot_step/paced/mop_floor/start(datum/bot_brain/bot)
 	var/datum/bot_goal/mop_mess/G = bot.current_goal
 	spot = istype(G) ? G.spot : null
 	mopped = 0
+	rewetted = FALSE
 	return spot && get_dist(bot.owner, spot) <= 1
 
 /datum/bot_step/paced/mop_floor/do_click(datum/bot_brain/bot)
@@ -509,7 +538,13 @@
 		var/obj/item/reagent_containers/glass/bucket/bucket = bot.find_carried_tool(/obj/item/reagent_containers/glass/bucket)
 		if(!bucket || bucket.reagents.total_volume < 1)
 			return FALSE //dry: the next round goes for water
+		rewetted = TRUE
 		return bot.wet_mop(mop, bucket)
+	if(rewetted)
+		rewetted = FALSE
+		for(var/obj/item/reagent_containers/glass/bucket/B in bot.owner.held_items)
+			if(bot.put_away(B, allow_equip = FALSE))
+				return TRUE //a click of its own: the next stroke comes after
 	if(!bot.ready_in_hand(mop))
 		return FALSE
 	bot_log(bot, "mopping [spot] ([get_area_name(spot)])")
@@ -735,7 +770,10 @@
 		bot.human_pause(stop)
 		at++
 		tries = 0
-		wait_for = rand(8, 20)
+		// A proper look round the room, three to eight seconds of it, before the next. It was a second or two: the Turing judge's round windows
+		// had stops a second and a third long on the mean and two at the longest, a player's run to eight (batch bm3_pairQ, 2026-11-28:
+		// janitor_patrol 0.34, stop_len_mean and stop_len_max its strongest pulls after the walking).
+		wait_for = rand(30, 80)
 		return TRUE
 	if(bot.pursuing_kind)
 		wait_for = 8
