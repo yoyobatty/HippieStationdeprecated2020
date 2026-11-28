@@ -795,33 +795,45 @@
 	log_line("SWEEP chems: diethylamine from behind the NutriMax's panel took both trays' yield from 4 to 5")
 	return BOT_GYM_PASS
 
-/// The chemist's end of it: the order a botanist's line puts on GLOB.bot_chem_orders gets made and left on Hydroponics' counter.
-/datum/bot_scenario/chem_brew/order/saltpetre
-	name = "bm2 botany: Chemistry makes the saltpetre a botanist asked for and leaves it on the counter"
-	label = "saltpetre"
+/// The brew a line asks Chemistry for, mixed the way the chemist would put it in a beaker, in a beaker: it has to come out as saltpetre
+/// (the game's own reaction decides). Whether the chemist then makes and delivers it is Chemistry's order mechanism (bot_collabs.dm), run by
+/// the "collab: Botany's mutagen" scenarios for any label on its brew list.
+/datum/bot_scenario/botany/bm2/sweep/saltpetre_brew
+	name = "bm2 botany sweep: the saltpetre brew a line orders comes out as saltpetre"
+	desc = "The brew a line adds to the chemist's list is put in a 100u beaker as written, and the game's reactions decide what comes out: at least 50u of saltpetre."
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	time_limit = 20 SECONDS
 
-/datum/bot_scenario/chem_brew/order/saltpetre/setup()
-	..()
-	if(ispath(text2path("/datum/botany_line")))
-		call("/proc/bot_register_botany_brews")() //what a line does when it asks
-
-/datum/bot_scenario/chem_brew/order/saltpetre/post_spawn()
-	..()
-	GLOB.bot_chem_orders += list(list("label" = "saltpetre", "area" = /area/bot_gym, "by" = "Hydroponics"))
-
-/datum/bot_scenario/chem_brew/order/saltpetre/check()
-	if(bot_lost())
+/datum/bot_scenario/botany/bm2/sweep/saltpetre_brew/botany_check()
+	if(!ispath(text2path("/datum/botany_line")))
+		fail_reason = "no saltpetre brew: lines don't ask Chemistry for anything"
 		return BOT_GYM_FAIL
-	if(!brew())
-		fail_reason = "Chemistry has no saltpetre to make"
+	call("/proc/bot_register_botany_brews")()
+	var/list/brews = GLOB.vars["bot_brews"]
+	var/list/brew
+	for(var/list/B in brews)
+		if(B["label"] == "saltpetre")
+			brew = B
+	if(!brew)
+		fail_reason = "the brew is not on the chemist's list"
 		return BOT_GYM_FAIL
-	// On the counter, or still in its hands if the arena is crowded (other arenas' tables on the same level confuse where drop-offs go).
-	var/turf/counter = get_turf(first_placed("t"))
-	for(var/obj/item/reagent_containers/glass/beaker/B in counter.contents + bot.GetAllContents())
-		if(B.reagents.get_reagent_amount(/datum/reagent/saltpetre) >= 20)
-			log_line("made [B] with [B.reagents.get_reagent_amount(/datum/reagent/saltpetre)]u of saltpetre")
-			return BOT_GYM_PASS
-	return BOT_GYM_PENDING
+	var/obj/item/reagent_containers/glass/beaker/large/B = new
+	for(var/list/stage in brew["stages"])
+		if(stage[1] == "add")
+			var/list/amounts = stage[2]
+			for(var/reagent in amounts)
+				B.reagents.add_reagent(reagent, amounts[reagent])
+	B.reagents.handle_reactions()
+	var/made = B.reagents.get_reagent_amount(/datum/reagent/saltpetre)
+	qdel(B)
+	report("saltpetre brew", 1, made >= 50 ? 1 : 0, "[made]u of saltpetre from 100u of potassium, nitrogen and oxygen")
+	if(made < 50)
+		fail_reason = "only [made]u of saltpetre"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
 
 /datum/bot_scenario/botany/bm2/project/two_hops
 	name = "bm2 botany: mutates bluespace tomatoes, two hops from the shelf"
@@ -933,3 +945,142 @@
 		return BOT_GYM_FAIL
 	log_line("SWEEP breeding a perennial: watermelons scored [start] -> [best] in [gens] generations")
 	return BOT_GYM_PASS
+
+/datum/bot_scenario/botany/bm2/show_off_line
+	name = "bm2 botany: a finished line is put on the counter and announced"
+	desc = "A one-generation line on wheat: the generation is picked from, the last crop goes in on Robust Harvest, is harvested and picked from, and the best of it is left on the Hydroponics counter with the radio told how far it came."
+	layout = list(
+		"###############",
+		"#B............#",
+		"#.H..H..t.....#",
+		"#.............#",
+		"#.N..Z..K..u..#",
+		"###############")
+	time_limit = 400 SECONDS
+
+/datum/bot_scenario/botany/bm2/show_off_line/post_spawn()
+	..()
+	for(var/i in 1 to 3)
+		pack(/obj/item/seeds/wheat)
+	pack(/obj/item/plant_analyzer)
+	begin_line(/obj/item/seeds/wheat, "potency", 2, 1)
+
+/datum/bot_scenario/botany/bm2/show_off_line/botany_check()
+	if(!("botany_line" in brain.vars))
+		fail_reason = "no breeding line: botanists don't breed"
+		return BOT_GYM_FAIL
+	var/datum/L = the_line()
+	if(!L)
+		if(world.time > start_time + 20 SECONDS)
+			fail_reason = "never started a line"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	var/obj/structure/table/T = first_placed("t")
+	var/on_counter = 0
+	for(var/obj/item/reagent_containers/food/snacks/grown/wheat/G in T.loc)
+		on_counter++
+	if(!L.vars["shown_off"] || !on_counter)
+		return BOT_GYM_PENDING
+	log_line("SWEEP show-off: [on_counter] wheat on the counter after [L.vars["generation"]] generations")
+	return BOT_GYM_PASS
+
+/// The real thing, hop by hop: a sample of the game's own mutatelist entries, each tried on a tray the way the project does it (the botanist
+/// pours 50u of unstable mutagen: hippie's applyChemicals() makes that a species change, and mutatespecie() picks one of the parent's mutatelist
+/// at random), up to four tries each. A parent with n children comes out right about 1 - (1 - 1/n)^4 of the time, so what's measured is
+/// whether the hop works at all, not luck.
+/datum/bot_scenario/botany/bm2/sweep/mutation_hops
+	name = "bm2 botany sweep: mutation hops, tried for real"
+	desc = "Twenty of the game's mutatelist entries picked at random: the parent planted in a tray, 50u of unstable mutagen poured by the botanist, and the tray looked at; up to four tries each."
+	layout = list(
+		"#########",
+		"#BH.....#",
+		"#########")
+	time_limit = 480 SECONDS
+	time_lapse = 200
+	var/list/pairs
+	var/at = 0
+	var/attempt = 0
+	var/stage = "idle"
+	var/stage_since = 0
+	var/before = 0
+	var/tried = 0
+	var/right = 0
+	var/list/wrong = list()
+	var/obj/item/reagent_containers/glass/beaker/bluespace/vial
+
+/datum/bot_scenario/botany/bm2/sweep/mutation_hops/post_spawn()
+	..()
+	vial = new(bot)
+	vial.reagents.add_reagent(/datum/reagent/toxin/mutagen, 300)
+	bot.equip_to_slot_or_del(vial, ITEM_SLOT_BACKPACK)
+
+/datum/bot_scenario/botany/bm2/sweep/mutation_hops/proc/try_hop()
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	var/list/pair = pairs[at]
+	if(H.myseed)
+		qdel(H.myseed)
+		H.myseed = null
+	plant(H, pair[1])
+	H.dead = FALSE
+	if(vial.reagents.get_reagent_amount(/datum/reagent/toxin/mutagen) < 60)
+		vial.reagents.add_reagent(/datum/reagent/toxin/mutagen, 300)
+	before = vial.reagents.get_reagent_amount(/datum/reagent/toxin/mutagen)
+	attempt++
+	stage = "pouring"
+	stage_since = world.time
+	INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, pour_mutagen), vial, H)
+
+/datum/bot_scenario/botany/bm2/sweep/mutation_hops/botany_check()
+	if(!hascall(brain, "mutation_sources"))
+		fail_reason = "no mutation graph to sample"
+		return BOT_GYM_FAIL
+	if(!pairs)
+		pairs = list()
+		var/list/infos = call("/proc/bot_seed_infos")()
+		var/list/all = list()
+		for(var/species in infos)
+			var/datum/I = infos[species]
+			if(!I.vars["harvestable"] || (species in GLOB.vars["bot_unsafe_species"]))
+				continue
+			for(var/child in I.vars["children"])
+				if(infos[child] && !(child in GLOB.vars["bot_unsafe_species"]))
+					all += list(list(species, child, length(I.vars["children"])))
+		all = shuffle(all)
+		for(var/i in 1 to min(20, length(all)))
+			pairs += list(all[i])
+		log_line("sampling [length(pairs)] of [length(all)] mutatelist entries")
+	if(stage == "idle")
+		if(at >= length(pairs))
+			var/list/missed = list()
+			for(var/m in wrong)
+				missed += m
+			report("mutation hops for real", tried, right, length(missed) ? "no luck in four tries: [english_list(missed)]" : null)
+			if(right < tried * 0.7)
+				fail_reason = "only [right] of [tried] hops came out"
+				return BOT_GYM_FAIL
+			return BOT_GYM_PASS
+		at++
+		attempt = 0
+		tried++
+		try_hop()
+		return BOT_GYM_PENDING
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	var/list/pair = pairs[at]
+	var/poured = vial.reagents.get_reagent_amount(/datum/reagent/toxin/mutagen) < before
+	if(poured && world.time >= brain.mid_click_until && H.myseed)
+		if(H.myseed.type == pair[2])
+			right++
+			stage = "idle"
+		else if(attempt >= 4)
+			var/datum/seeds_a = new pair[1]
+			var/datum/seeds_b = new pair[2]
+			wrong += "[seeds_a.vars["plantname"]] to [seeds_b.vars["plantname"]] (one in [pair[3]])"
+			qdel(seeds_a)
+			qdel(seeds_b)
+			stage = "idle"
+		else
+			try_hop()
+	else if(world.time > stage_since + 25 SECONDS)
+		wrong += "[pair[1]] (the pour never happened)"
+		stage = "idle"
+	return BOT_GYM_PENDING
