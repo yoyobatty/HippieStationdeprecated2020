@@ -344,6 +344,8 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		return BOT_GYM_FAIL
 	var/items = 0
 	var/fillable = 0
+	var/ordered = 0
+	var/list/by_order = list()
 	var/list/names = list()
 	brain.glance_at_items()
 	for(var/datum/bounty/item/B in GLOB.bounties_list)
@@ -355,7 +357,13 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		if(source[2] >= B.required_count - B.shipped_count)
 			fillable++
 			names += "[B.name] x[B.required_count] ([B.reward])"
-	log_line("[length(GLOB.bounties_list)] bounties on the board, [items] for items, [fillable] it could fill: [english_list(names)]")
+			continue
+		var/list/pack = call("/proc/bot_bounty_pack_for")(B, B.required_count - B.shipped_count)
+		if(pack)
+			var/datum/supply_pack/P = pack[1]
+			ordered++
+			by_order += "[B.name] x[B.required_count] ([B.reward]) from [pack[2]] x [P.name] ([P.cost])"
+	log_line("[length(GLOB.bounties_list)] bounties on the board, [items] for items, [fillable] it could fill from stock: [english_list(names)]; [ordered] more by ordering a crate: [english_list(by_order)]")
 	return BOT_GYM_PASS
 
 // ---------------------------------------------------------------------------------------------
@@ -503,3 +511,164 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		fail_reason = "closed the case without naming the man the witness saw"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+/// Every item bounty the game has, and the cheapest crate that would fill it (a measure, not judged)
+/// tools/bot_gym/run_bot_gym.sh "every item bounty the game has" 1
+/datum/bot_scenario/duty/bm2_jobs/bounty_pack_pairs
+	name = "bounty: every item bounty the game has, and which a crate from the supply list would fill (not judged)"
+	desc = "Walks the game's whole list of item bounties and asks bot_bounty_pack_for() of each, logging the pairs and how many of the bounties have one."
+	job = "Cargo Technician"
+	test_items = 0
+	time_limit = 20 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_pack_pairs/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no bounty duty"
+		return BOT_GYM_FAIL
+	var/total = 0
+	var/filled = 0
+	var/list/pairs = list()
+	for(var/path in subtypesof(/datum/bounty/item))
+		var/datum/bounty/item/B = new path
+		if(!B.name || !length(B.wanted_types) || B.required_count > 6)
+			qdel(B)
+			continue
+		total++
+		var/list/pack = call("/proc/bot_bounty_pack_for")(B, B.required_count)
+		if(pack)
+			var/datum/supply_pack/P = pack[1]
+			filled++
+			pairs += "[B.name] x[B.required_count] ([B.reward]) <- [pack[2]] x [P.name] ([P.cost])"
+		qdel(B)
+	log_line("[total] item bounties of six or fewer, [filled] with a crate that'd fill them")
+	for(var/line in pairs)
+		log_line(line)
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A bounty the supply list can fill: the crate ordered, and taken out of when it's come in
+// ---------------------------------------------------------------------------------------------
+
+/// The crate it ordered for the bounty has come in and stands in the bay (K): it knows what's in it, opens it, and takes the toolboxes out
+/// one at a time to the spot for them (Y), two of them wanted, six in the crate.
+/datum/bot_scenario/duty/bm2_jobs/bounty_crate_in
+	name = "bounty: the toolbox crate it ordered for the bounty has come in, and it takes the toolboxes out of it into the bay"
+	desc = "A bounty for two toolboxes, a crate of six standing in the bay that the technician ordered for it (it was on the plan as ordered), and none loose anywhere. It opens the crate, takes a toolbox out and sets it down at the spot for them, and then the second."
+	job = "Cargo Technician"
+	test_bounty_type = /datum/bounty/item/assistant/toolbox
+	test_items = 0
+	time_limit = 150 SECONDS
+	layout = list(
+		"################",
+		"#B....K........#",
+		"#..............#",
+		"#.Y............#",
+		"################")
+	var/obj/structure/closet/crate/crate
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_crate_in/setup()
+	..()
+	test_bounty.required_count = 2
+	var/path = text2path("/datum/bot_bounty_plan")
+	if(!path)
+		return
+	var/datum/plan = new path(test_bounty, call(test_bounty, "bot_roots")())
+	var/datum/supply_pack/pack = SSshuttle.supply_packs[/datum/supply_pack/engineering/tools]
+	plan.vars["order_pack"] = pack
+	plan.vars["crates_needed"] = 1
+	plan.vars["ordered"] = 1
+	set_gvar("bot_bounty_plan", plan)
+	crate = pack.generate(first_marker("K"))
+	crate.close()
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_crate_in/proc/toolboxes_set()
+	. = 0
+	var/turf/bay = first_marker("Y")
+	for(var/obj/item/storage/toolbox/T in range(2, bay))
+		if(isturf(T.loc))
+			.++
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_crate_in/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type) || !text2path("/datum/bot_bounty_plan"))
+		fail_reason = "no bounty duty: the crate it ordered stays shut"
+		return BOT_GYM_FAIL
+	if(toolboxes_set() >= 2 && brain.state == BOT_STATE_WANDER && !brain.current_goal)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_crate_in/on_timeout()
+	fail_reason = (ispath(duty_type) && text2path("/datum/bot_bounty_plan")) ? "[toolboxes_set()] of 2 toolboxes by the bay's spot" : "no bounty duty: the crate it ordered stays shut"
+	return BOT_GYM_FAIL
+
+/// At the real console: nothing about for the bounty and a crate that has what's wanted on the supply list, so it puts the order in.
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "puts the order in for the crate" 1
+/datum/bot_scenario/duty/bm2_jobs/bounty_orders_crate
+	name = "bounty: there's no toolbox about, so it puts the order in for the crate that has them"
+	desc = "The bounty plan wants six toolboxes, with none known about and the Toolbox Crate on the supply list. The cargo technician goes to the supply console and orders the crate: it's on the shopping list and the plan says it's on order."
+	job = "Cargo Technician"
+	test_bounty_type = /datum/bounty/item/assistant/toolbox
+	test_items = 0
+	time_limit = 90 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/not_applicable
+	var/budget_before
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_orders_crate/setup()
+	..()
+	if(!SSshuttle.supply || !GLOB.areas_by_type[/area/quartermaster/storage])
+		not_applicable = TRUE
+		return
+	SSshuttle.shoppinglist.Cut()
+	var/path = text2path("/datum/bot_bounty_plan")
+	if(!path)
+		return
+	// The real station has toolboxes lying about (the first run of this fetched six from where the map keeps them): what it looks for here
+	// is a kind there aren't any of, so the crate's the only way
+	var/datum/plan = new path(test_bounty, list(/obj/item/storage/toolbox/syndicate))
+	plan.vars["order_pack"] = SSshuttle.supply_packs[/datum/supply_pack/engineering/tools]
+	plan.vars["crates_needed"] = 1
+	set_gvar("bot_bounty_plan", plan)
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_orders_crate/post_spawn()
+	..()
+	give_job_id(list(ACCESS_CARGO, ACCESS_MAILSORTING, ACCESS_MAINT_TUNNELS, ACCESS_QM))
+	if(not_applicable || !text2path("/datum/bot_bounty_plan"))
+		return
+	// Where the supply console is, in the cargo office
+	for(var/obj/machinery/computer/cargo/C in bot_instances_of(/obj/machinery/computer/cargo))
+		if(C.requestonly || !istype(get_area(C), /area/quartermaster))
+			continue
+		for(var/turf/open/floor/T in range(2, C))
+			if(!is_blocked_turf(T, TRUE))
+				bot.forceMove(T)
+				return
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_orders_crate/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(not_applicable)
+		log_line("not applicable: this map has no supply console")
+		return BOT_GYM_PASS
+	if(!ispath(duty_type) || !text2path("/datum/bot_bounty_plan"))
+		fail_reason = "no bounty duty: nobody orders the crate"
+		return BOT_GYM_FAIL
+	var/datum/plan = gvar("bot_bounty_plan")
+	for(var/datum/supply_order/O in SSshuttle.shoppinglist)
+		if(O.pack.type == /datum/supply_pack/engineering/tools && plan?.vars["ordered"] == 1)
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_orders_crate/on_timeout()
+	fail_reason = (ispath(duty_type) && text2path("/datum/bot_bounty_plan")) ? "the crate was never ordered ([length(SSshuttle.shoppinglist)] orders on the list)" : "no bounty duty: nobody orders the crate"
+	return BOT_GYM_FAIL

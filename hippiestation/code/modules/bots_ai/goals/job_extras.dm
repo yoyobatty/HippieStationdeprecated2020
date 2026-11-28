@@ -26,6 +26,8 @@
 #define BOT_BOUNTY_LOOK_GAP (5 MINUTES)
 /// How long the shuttle's kept at the dock for a bounty's loading, refreshed while there's more to load.
 #define BOT_BOUNTY_HOLD (2 MINUTES)
+/// What a crate for a bounty leaves in the budget for what people ask for (goals/cargo.dm BOT_CARGO_KEEP_FOR_ASKS)
+#define BOT_BOUNTY_KEEP 3000
 /// Fetches given up on before the bounty is let go.
 #define BOT_BOUNTY_FAILS 3
 
@@ -44,6 +46,10 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	var/list/staged
 	var/list/aboard
 	var/fails = 0
+	/// A crate that holds what's wanted, to order when there isn't enough about: the pack, how many, and how many are on order
+	var/datum/supply_pack/order_pack
+	var/crates_needed = 0
+	var/ordered = 0
 
 /datum/bot_bounty_plan/New(datum/bounty/item/B, list/R)
 	. = ..()
@@ -131,8 +137,9 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 		if(QDELETED(C) || !isturf(C.loc) || C.z != owner.z || (C.secure && C.locked) || !bounty_in_reach(C))
 			continue
 		var/walkable
+		var/ordered_in = bounty_crate_known(C)
 		for(var/obj/item/I in C)
-			if(istype(I, root) && B.applies_to(I) && knows_of(I))
+			if(istype(I, root) && B.applies_to(I) && (ordered_in || knows_of(I)))
 				if(isnull(walkable))
 					walkable = can_walk_lawfully_to(C)
 				if(walkable)
@@ -152,25 +159,89 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 		total += n
 	return list(first, total)
 
-/// A bounty worth a trip: one it can get all of from what it knows of, weighted by what it pays.
+/// The cheapest crate on the supply list with what a bounty wants in it, when it comes to a good deal less than the bounty pays: the pack, and
+/// how many of them it takes (two at most). Not the ones that are contraband, a station goal or locked (they won't open for a technician).
+/proc/bot_bounty_pack_for(datum/bounty/item/B, left)
+	var/datum/supply_pack/best
+	var/best_cost
+	var/best_crates
+	for(var/id in SSshuttle.supply_packs)
+		var/datum/supply_pack/P = SSshuttle.supply_packs[id]
+		if(!P || P.hidden || P.contraband || P.special || P.DropPodOnly || P.access || P.access_any || P.admin_spawned || !length(P.contains))
+			continue
+		var/per_crate = 0
+		for(var/entry in P.contains)
+			if(ispath(entry, /obj/item) && is_type_in_typecache(entry, B.wanted_types) && !is_type_in_typecache(entry, B.exclude_types))
+				per_crate++
+		if(!per_crate)
+			continue
+		var/crates = CEILING(left / per_crate, 1)
+		if(crates > 2)
+			continue
+		var/cost = crates * P.cost
+		if(cost > B.reward - 500 || (best && cost >= best_cost))
+			continue
+		best = P
+		best_cost = cost
+		best_crates = crates
+	return best ? list(best, best_crates) : null
+
+/// A bounty worth a trip: one it can get all of from what it knows of, or by ordering a crate that has them in it for a good deal less than
+/// it pays, weighted by what it pays. The plan for it, or null.
 /datum/bot_brain/proc/pick_bounty()
 	if(!length(GLOB.bounties_list))
 		setup_bounties()
 	glance_at_items() //a look round as anybody does, before saying what's about
+	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
 	var/list/options = list()
+	var/list/packs = list()
 	for(var/datum/bounty/item/B in GLOB.bounties_list)
 		if(B.claimed || B.shipped_count >= B.required_count || istype(B, /datum/bounty/item/engineering))
 			continue
-		if(B.required_count - B.shipped_count > BOT_BOUNTY_MOST)
+		var/left = B.required_count - B.shipped_count
+		if(left > BOT_BOUNTY_MOST)
 			continue
 		var/list/roots = B.bot_roots()
 		if(!length(roots))
 			continue
 		var/list/source = bounty_source(B, roots)
-		if(source[2] < B.required_count - B.shipped_count)
+		if(source[2] >= left)
+			options[B] = B.reward
 			continue
-		options[B] = B.reward
-	return length(options) ? pickweight(options) : null
+		// Not enough about: a crate with them in it, if the budget can spare it (what's been asked for comes first: goals/cargo.dm)
+		var/list/pack = bot_bounty_pack_for(B, left)
+		if(pack && budget)
+			var/datum/supply_pack/P = pack[1]
+			if(bot_cargo_spendable(budget) - P.cost * pack[2] >= BOT_BOUNTY_KEEP)
+				options[B] = B.reward
+				packs[B] = pack
+	if(!length(options))
+		return null
+	var/datum/bounty/item/chosen = pickweight(options)
+	var/datum/bot_bounty_plan/plan = new(chosen, chosen.bot_roots())
+	var/list/ordering = packs[chosen]
+	if(ordering)
+		plan.order_pack = ordering[1]
+		plan.crates_needed = ordering[2]
+	return plan
+
+/// Whether a crate's one it knows what's in, for the bounty: one it ordered and has had come in, and the bay's is where that is
+/datum/bot_brain/proc/bounty_crate_known(obj/structure/closet/crate/C)
+	var/datum/bot_bounty_plan/plan = GLOB.bot_bounty_plan
+	if(!plan?.ordered || !istype(C))
+		return FALSE
+	return gym_run ? get_area(C) == get_area(owner) : istype(get_area(C), /area/quartermaster/storage)
+
+/// The pack the bounty on the go is waiting on an order for, if it is (goals/cargo.dm pick_supply_pack())
+/proc/bot_bounty_pack_wanted()
+	var/datum/bot_bounty_plan/plan = GLOB.bot_bounty_plan
+	return (plan?.order_pack && plan.ordered < plan.crates_needed) ? plan.order_pack : null
+
+/// An order's gone in (goals/cargo.dm): if it's the bounty's crate, that's one on its way
+/proc/bot_bounty_note_order(datum/supply_pack/pack)
+	var/datum/bot_bounty_plan/plan = GLOB.bot_bounty_plan
+	if(plan?.order_pack && pack == plan.order_pack && plan.ordered < plan.crates_needed)
+		plan.ordered++
 
 /// A bounty that's been filled and not claimed yet
 /datum/bot_brain/proc/bounty_to_claim()
@@ -242,7 +313,14 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	var/to_find = plan.left() - length(staged) - length(aboard)
 	if(to_find > 0)
 		var/list/source = bounty_source(plan.bounty, plan.roots)
-		if(!source[1])
+		if(!source[1] || (plan.order_pack && source[2] < to_find && plan.ordered < plan.crates_needed))
+			// What it needs is a crate it hasn't ordered yet: at the console, when nobody else's order is waiting for the shuttle
+			if(plan.order_pack && plan.ordered < plan.crates_needed)
+				if(length(SSshuttle.shoppinglist) || !find_cargo_console())
+					return FALSE
+				return assign_goal(new /datum/bot_goal/work_cargo_console("order"))
+			if(plan.ordered)
+				return FALSE //on its way: the shuttle brings it, Cargo unloads it
 			plan.fails++ //nothing about any more: not a thing it knows where to get
 			return FALSE
 		return assign_goal(new /datum/bot_goal/acquire_item_type/bounty(plan.bounty, source[1], src))
@@ -314,12 +392,13 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 		if(1)
 			if(GLOB.bot_bounty_plan)
 				return FALSE //a colleague's picked one while it read
-			var/datum/bounty/item/B = bot.pick_bounty()
-			if(!B)
+			var/datum/bot_bounty_plan/plan = bot.pick_bounty()
+			if(!plan)
 				bot_log(bot, "nothing on the bounty board it can get hold of")
 				return FALSE
-			GLOB.bot_bounty_plan = new /datum/bot_bounty_plan(B, B.bot_roots())
-			bot_log(bot, "picked the bounty on [B.name] ([B.reward] credits, [B.required_count - B.shipped_count] wanted)")
+			GLOB.bot_bounty_plan = plan
+			var/datum/bounty/item/B = plan.bounty
+			bot_log(bot, "picked the bounty on [B.name] ([B.reward] credits, [B.required_count - B.shipped_count] wanted)[plan.order_pack ? ", from [plan.crates_needed] x [plan.order_pack.name]" : ""]")
 			bot_tally("bounties picked")
 			if(!bot.gym_scripted && prob(60))
 				bot.say_after_typing(":u [pick("There's a bounty up", "Bounty board's got one", "Might do the bounty")] for [lowertext(B.name)]: [B.reward] credits. I'll round them up.")
@@ -352,6 +431,25 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 
 /datum/bot_goal/acquire_item_type/bounty/will_do(obj/item/I)
 	return ..() && !QDELETED(bounty) && bounty.applies_to(I) && !bot_bounty_set_by(I)
+
+/// A crate it ordered for the bounty, that's come in and stands in the bay: what's in it is known to whoever ordered it. Looked at before the
+/// ordinary look (which asks round the station for one it knows of none of).
+/datum/bot_goal/acquire_item_type/bounty/nearest_lawful_source(datum/bot_brain/bot)
+	var/obj/structure/closet/crate/nearest
+	var/nearest_dist
+	for(var/obj/structure/closet/crate/C as anything in bot_instances_of(/obj/structure/closet/crate))
+		if(QDELETED(C) || !isturf(C.loc) || C.z != bot.owner.z || !bot.bounty_crate_known(C) || (C.secure && C.locked))
+			continue
+		var/has = FALSE
+		for(var/obj/item/I in C)
+			if(will_do(I) && istype(I, item_type))
+				has = TRUE
+				break
+		var/dist = get_dist(bot.owner, C)
+		if(has && (!nearest || dist < nearest_dist) && can_stand_at(bot, C) && bot.can_walk_lawfully_to(C))
+			nearest = C
+			nearest_dist = dist
+	return nearest || ..()
 
 /datum/bot_goal/acquire_item_type/bounty/on_success(datum/bot_brain/bot)
 	for(var/obj/item/I in bot.owner.GetAllContents())
