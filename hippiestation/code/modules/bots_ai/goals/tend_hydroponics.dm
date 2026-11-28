@@ -78,6 +78,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		return TRUE
 	if(try_botany_project())
 		return TRUE
+	if(try_breeding_round()) //selective breeding on the lab trays (goals/plant_breeding.dm)
+		return TRUE
 	if(H && assign_goal(new /datum/bot_goal/tend_tray(H)))
 		return TRUE
 	// Every tray is fine - take what was harvested to the fridge before doing anything else.
@@ -228,6 +230,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// it has turned into what the project wanted, Robust Harvest locks it (no more mutation).
 /datum/bot_brain/proc/wanted_mutmod(obj/machinery/hydroponics/H)
 	var/role = project_tray_role(H)
+	if(role == "breed")
+		return line_mutmod(H) //E-Z-Nutrient while the line's being bred, Robust Harvest for the last crop
 	if(role == "mutate")
 		return 2
 	if(role == "grow")
@@ -269,7 +273,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	return istype(I, /obj/item/reagent_containers/glass/bucket) || istype(I, /obj/item/storage/bag/plants) \
 		|| istype(I, /obj/item/cultivator) || istype(I, /obj/item/reagent_containers/glass/bottle/nutrient) \
 		|| istype(I, /obj/item/reagent_containers/spray/pestspray) || istype(I, /obj/item/seeds) \
-		|| istype(I, /obj/item/shovel/spade) || istype(I, /obj/item/reagent_containers/food/snacks/grown)
+		|| istype(I, /obj/item/shovel/spade) || istype(I, /obj/item/plant_analyzer) || istype(I, /obj/item/reagent_containers/food/snacks/grown)
 
 /// Puts a held item away without ever wearing it - a bucket's slot_flags include the head, and
 /// equip_to_appropriate_slot() would happily put it there. Seed packets go in the backpack: the
@@ -345,7 +349,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 
 /// Produce that can go to the kitchen: plain crops, never experiments or weapons.
 /datum/bot_brain/proc/is_stockable(obj/item/reagent_containers/food/snacks/grown/G)
-	return G.seed && (G.seed.type in GLOB.bot_botany_crops) && !bot_seed_is_experimental(G.seed)
+	return G.seed && (G.seed.type in GLOB.bot_botany_crops) && !bot_seed_is_experimental(G.seed) && !is_line_lot(G)
 
 /// plantname -> number of workplace trays growing it.
 /datum/bot_brain/proc/botany_crop_counts()
@@ -633,6 +637,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 			return new /datum/bot_goal/botany_supply(/obj/item/reagent_containers/glass/bottle/nutrient/l4z, key)
 		if("spade")
 			return new /datum/bot_goal/botany_supply(/obj/item/shovel/spade, key)
+		if("analyzer")
+			return new /datum/bot_goal/botany_supply(/obj/item/plant_analyzer, key)
 		if("water")
 			if(carried_botany_item(/obj/item/reagent_containers/glass/bucket))
 				return new /datum/bot_goal/fill_bucket()
@@ -748,10 +754,16 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		bot_log(bot, "pulling the dead [plant] out of [tray]")
 		return bot.use_atom(tray)
 	if(tray.harvest && tray.myseed)
+		if(bot.line_needs_scan(tray)) //a line's tray is read with the plant analyzer before it's harvested (goals/plant_breeding.dm)
+			return bot.line_scan(tray)
 		harvested = TRUE
 		var/obj/item/storage/bag/plants/bag = bot.carried_plant_bag()
+		var/list/line_before = bot.is_line_tray(tray) ? bot.line_produce_held() : null
 		bot_log(bot, "harvesting the [plant][bag ? "" : " by hand"]")
-		return bag ? bot.botany_use(bag, tray) : bot.use_atom(tray)
+		. = bag ? bot.botany_use(bag, tray) : bot.use_atom(tray)
+		if(line_before)
+			bot.line_note_harvest(tray, line_before)
+		return .
 	var/obj/item/cultivator/C = bot.carried_botany_item(/obj/item/cultivator)
 	if(C && tray.weedlevel > 0 && (tray.weedlevel >= BOT_TRAY_WEED_LIMIT || !tray.myseed))
 		bot_log(bot, "uprooting the weeds in [tray]")
@@ -777,7 +789,9 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		return bot.botany_use(B, tray)
 	var/obj/item/reagent_containers/glass/bottle/nutrient/N = bot.fertilizer_for(tray)
 	if(N && (tray.nutrilevel <= tray.maxnutri / 2 || bot.wrong_fertilizer(tray)))
-		if(bot.wanted_mutmod(tray) == 1 && tray.mutmod != 1)
+		if(bot.is_line_tray(tray))
+			bot_log(bot, "feeding the [plant] with [N] ([tray.nutrilevel]/[tray.maxnutri]) - it mutates every harvest on that, and the best gets bred on")
+		else if(bot.wanted_mutmod(tray) == 1 && tray.mutmod != 1)
 			bot_log(bot, "the [plant] isn't bearing anything - switching it to [N] to shake its stats up")
 		else
 			bot_log(bot, "feeding the [plant] with [N] ([tray.nutrilevel]/[tray.maxnutri])")

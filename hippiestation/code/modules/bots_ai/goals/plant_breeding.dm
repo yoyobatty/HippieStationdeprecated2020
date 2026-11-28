@@ -1,2 +1,1000 @@
 // Botany: breeding for potency, yield and speed, mutation chains and gene splicing for bigger, crazier plants.
 // Bot content push 2026-11-28, area "botany" (branch bm2/botany). See the brief: ../bm2_brief.md
+//
+// Three things, all read from the game's own seeds rather than a list somebody wrote:
+//
+//  1. The mutation graph. Every seed type's mutatelist is an edge (hydroponics.dm mutatespecie() picks one of them at random), so how to
+//     get a species is a cheapest-path question from what the MegaSeed Servitor sells (contraband behind its panel costs more) or the
+//     bag already holds. The botany project (goals/botany_projects.dm) walks the chain a hop at a time: grow the parent in a lab tray on
+//     Left 4 Zed with 50u of unstable mutagen (hippie's applyChemicals() makes that a sure species change), lock what comes out with
+//     Robust Harvest, take its seeds, and go on to the next.
+//  2. Selective breeding (/datum/botany_line). A few trays of one crop on E-Z-Nutrient (mutmod 1: every harvest the seed mutate()s, 80%,
+//     or hardmutate()s, 15%), each scanned with the plant analyzer before it's harvested, the best tray's produce put through the seed
+//     extractor, and its seeds go back into every tray. Generations of that raise potency, yield, production speed or endurance; the
+//     last one goes in on Robust Harvest (no mutation, +30% yield) and the result is shown off. Farmers run a short line on a crop the
+//     kitchen uses; mad scientists a longer one, and splice genes into what they bred.
+//  3. Gene splicing. The traits and reagent genes of every seed (glow, slippery skin, bluespace, liquid contents, densified chemicals,
+//     the reagent genes) are found by looking at what each species carries, and a "crazy plant" recipe is a base crop plus one to three
+//     genes with the cheapest donor for each, spliced through the DNA manipulator's own pathway (botany_projects.dm).
+//
+// Chems come from the bay's own stock (the NutriMax: E-Z-Nutrient, Left 4 Zed, Robust Harvest, and diethylamine and ammonia behind its
+// panel) or from Chemistry's counter on a request (GLOB.bot_chem_orders, bot_collabs.dm): unstable mutagen, saltpetre.
+
+#define BOT_HOP_COST 2 //a mutation hop costs this much more than its chance of landing on the species wanted (one in the mutatelist's length)
+#define BOT_LINE_STOCK_SPARE 2 //spare seeds kept as a line's parent stock, beyond one for each tray
+#define BOT_LINE_SELECT_WAIT (45 SECONDS) //after the first tray of a generation is harvested, how long the rest get to ripen
+#define BOT_LINE_LIFE (45 MINUTES) //a line that hasn't finished by now is dropped
+#define BOT_LINE_COUNTER_MAX 3 //how many of the best go out on the counter
+
+// ---------------------------------------------------------------------------------------------
+// What the game's seeds are: species, their mutations, their genes
+// ---------------------------------------------------------------------------------------------
+
+/// What a seed type is and does, read off one made for the purpose.
+/datum/bot_seed_info
+	var/species
+	var/plantname
+	var/list/children = list()
+	var/list/parents = list()
+	/// Trait gene types it carries (not the plant types).
+	var/list/traits = list()
+	/// Reagent gene reagent type -> rate.
+	var/list/reagents = list()
+	var/harvestable = TRUE
+	var/perennial = FALSE
+	var/potency
+	var/yield
+	var/production
+	var/endurance
+	var/rarity
+
+GLOBAL_LIST_EMPTY(bot_seed_infos)
+GLOBAL_VAR_INIT(bot_seed_infos_built, FALSE)
+/// Species a botanist won't breed or grow as a showpiece: they wake up, spread, or are made some other way.
+GLOBAL_LIST_INIT(bot_unsafe_species, list(
+	/obj/item/seeds/kudzu,
+	/obj/item/seeds/tomato/killer,
+	/obj/item/seeds/plump/walkingmushroom,
+	/obj/item/seeds/starthistle/corpse_flower,
+	/obj/item/seeds/replicapod,
+	/obj/item/seeds/random,
+))
+
+/// species type -> /datum/bot_seed_info, for every seed type in the game. Made once, the first time a botanist wants to plan.
+/proc/bot_seed_infos()
+	if(GLOB.bot_seed_infos_built)
+		return GLOB.bot_seed_infos
+	GLOB.bot_seed_infos_built = TRUE
+	var/list/infos = GLOB.bot_seed_infos
+	for(var/path in subtypesof(/obj/item/seeds))
+		if(ispath(path, /obj/item/seeds/sample) || ispath(path, /obj/item/seeds/random))
+			continue
+		var/obj/item/seeds/S = new path(null)
+		var/datum/bot_seed_info/I = new
+		I.species = path
+		I.plantname = S.plantname
+		I.children = S.mutatelist.Copy()
+		I.harvestable = S.yield != -1 && ispath(S.product)
+		I.perennial = !!S.get_gene(/datum/plant_gene/trait/repeated_harvest)
+		I.potency = S.potency
+		I.yield = S.yield
+		I.production = S.production
+		I.endurance = S.endurance
+		I.rarity = S.rarity
+		for(var/datum/plant_gene/trait/T in S.genes)
+			if(!istype(T, /datum/plant_gene/trait/plant_type))
+				I.traits += T.type
+		for(var/datum/plant_gene/reagent/R in S.genes)
+			I.reagents[R.reagent_id] = R.rate
+		infos[path] = I
+		qdel(S)
+	for(var/path in infos)
+		var/datum/bot_seed_info/I = infos[path]
+		for(var/child in I.children)
+			var/datum/bot_seed_info/C = infos[child]
+			if(C)
+				C.parents |= path
+	return infos
+
+/// The cheapest chain of mutations from anything in `have` (species -> what it costs to have one) to `target`: list(root, ..., target),
+/// or null. A hop's cost is how many species its parent can mutate into (the chance of landing on this one is one in that) plus the
+/// time a grow-out takes; what a hop into a species that mutates onward costs is the same, and the chain is just the sum.
+/proc/bot_mutation_chain(target, list/have)
+	var/list/infos = bot_seed_infos()
+	if(!infos[target])
+		return null
+	var/list/cost = list()
+	var/list/via = list()
+	for(var/root in have)
+		if(infos[root])
+			cost[root] = have[root]
+	var/changed = TRUE
+	var/passes = 0
+	while(changed && passes++ < 14)
+		changed = FALSE
+		for(var/parent in cost.Copy())
+			var/datum/bot_seed_info/P = infos[parent]
+			if(!P || !length(P.children))
+				continue
+			var/hop = BOT_HOP_COST + length(P.children)
+			for(var/child in P.children)
+				if(!infos[child] || (child in GLOB.bot_unsafe_species))
+					continue
+				var/total = cost[parent] + hop
+				if(isnull(cost[child]) || total < cost[child])
+					cost[child] = total
+					via[child] = parent
+					changed = TRUE
+	if(isnull(cost[target]))
+		return null
+	var/list/chain = list(target)
+	var/at = target
+	var/guard = 0
+	while(via[at] && guard++ < 12)
+		at = via[at]
+		chain.Insert(1, at)
+	return chain
+
+/// What a chain costs, as bot_mutation_chain() worked it out (the sum of its hops).
+/proc/bot_mutation_chain_cost(list/chain, list/have)
+	if(!length(chain))
+		return 1000
+	var/list/infos = bot_seed_infos()
+	. = have[chain[1]] || 0
+	for(var/i in 1 to length(chain) - 1)
+		var/datum/bot_seed_info/P = infos[chain[i]]
+		. += BOT_HOP_COST + (P ? length(P.children) : 4)
+
+// ---------------------------------------------------------------------------------------------
+// Genes: which species carry which, and what's worth splicing
+// ---------------------------------------------------------------------------------------------
+
+GLOBAL_LIST_EMPTY(bot_gene_donor_index)
+GLOBAL_VAR_INIT(bot_gene_donors_built, FALSE)
+
+/// gene (a trait type or a reagent type) -> the species that carry it by default.
+/proc/bot_gene_donors()
+	if(GLOB.bot_gene_donors_built)
+		return GLOB.bot_gene_donor_index
+	GLOB.bot_gene_donors_built = TRUE
+	var/list/index = GLOB.bot_gene_donor_index
+	var/list/infos = bot_seed_infos()
+	for(var/species in infos)
+		var/datum/bot_seed_info/I = infos[species]
+		if(!I.harvestable || (species in GLOB.bot_unsafe_species))
+			continue
+		for(var/trait in I.traits)
+			LAZYINITLIST(index[trait])
+			index[trait] += species
+		for(var/rid in I.reagents)
+			LAZYINITLIST(index[rid])
+			index[rid] += species
+	return index
+
+/proc/bot_gene_name(gene)
+	if(ispath(gene, /datum/plant_gene))
+		var/datum/plant_gene/G = gene
+		return initial(G.name)
+	var/datum/reagent/R = gene
+	return initial(R.name)
+
+/// How much a botanist fancies a gene for a crazy plant, as a weight. 0 for the ones that aren't worth the splice: every plant has
+/// nutriment, and the plant types aren't traits to give.
+/proc/bot_gene_weight(gene)
+	if(ispath(gene, /datum/plant_gene/trait/glow))
+		return 3
+	if(ispath(gene, /datum/plant_gene/trait/slip))
+		return 4
+	if(ispath(gene, /datum/plant_gene/trait/teleport))
+		return 4
+	if(ispath(gene, /datum/plant_gene/trait/squash))
+		return 3
+	if(ispath(gene, /datum/plant_gene/trait/maxchem))
+		return 2
+	if(ispath(gene, /datum/plant_gene/trait/cell_charge) || ispath(gene, /datum/plant_gene/trait/battery))
+		return 2
+	if(ispath(gene, /datum/plant_gene/trait/stinging) || ispath(gene, /datum/plant_gene/trait/smoke))
+		return 2
+	if(ispath(gene, /datum/plant_gene/trait/repeated_harvest) || ispath(gene, /datum/plant_gene/trait/fire_resistance))
+		return 1
+	if(ispath(gene, /datum/plant_gene/trait/plant_type))
+		return 0
+	if(ispath(gene, /datum/plant_gene/trait))
+		return 1
+	if(ispath(gene, /datum/reagent/consumable/nutriment) || ispath(gene, /datum/reagent/consumable/nutriment/vitamin) || ispath(gene, /datum/reagent/water))
+		return 0
+	return 1 //a reagent gene
+
+/// The words a gene puts in a plant's name.
+/proc/bot_gene_adjective(gene)
+	if(ispath(gene, /datum/plant_gene/trait/glow/shadow))
+		return "shadowy"
+	if(ispath(gene, /datum/plant_gene/trait/glow))
+		return "glowing"
+	if(ispath(gene, /datum/plant_gene/trait/slip))
+		return "slippery"
+	if(ispath(gene, /datum/plant_gene/trait/teleport))
+		return "bluespace"
+	if(ispath(gene, /datum/plant_gene/trait/squash))
+		return "squishy"
+	if(ispath(gene, /datum/plant_gene/trait/maxchem))
+		return "dense"
+	if(ispath(gene, /datum/plant_gene/trait/cell_charge) || ispath(gene, /datum/plant_gene/trait/battery))
+		return "electric"
+	if(ispath(gene, /datum/plant_gene/trait/stinging))
+		return "prickly"
+	if(ispath(gene, /datum/plant_gene/trait/smoke))
+		return "smoky"
+	if(ispath(gene, /datum/plant_gene/trait/fire_resistance))
+		return "fireproof"
+	if(ispath(gene, /datum/plant_gene/trait/repeated_harvest))
+		return "perennial"
+	if(ispath(gene, /datum/plant_gene))
+		return lowertext(bot_gene_name(gene))
+	return "[lowertext(bot_gene_name(gene))]-laced"
+
+/// A made-up plant gene datum for gene (a trait type, or a reagent type at the rate its donors give it).
+/proc/bot_new_gene(gene, rate)
+	if(ispath(gene, /datum/plant_gene))
+		return new gene
+	return new /datum/plant_gene/reagent(gene, rate || 0.04)
+
+// ---------------------------------------------------------------------------------------------
+// Recipes made up from the above
+// ---------------------------------------------------------------------------------------------
+
+/// A project that wasn't written down: a species out of the mutation graph, or a base crop with genes picked from the gene pool.
+/datum/botany_recipe/generated
+
+/// Made-up recipes, so a plant that comes out of one is recognised for what it is (bot_botany_recipe_of()).
+GLOBAL_LIST_EMPTY(bot_botany_generated)
+
+/// A project for growing a species by mutation: everything about it, the way there, is the graph's.
+/datum/bot_brain/proc/species_recipe(species)
+	var/datum/bot_seed_info/I = bot_seed_infos()[species]
+	if(!I)
+		return null
+	for(var/datum/botany_recipe/generated/known in GLOB.bot_botany_generated)
+		if(known.base == species && !length(known.genes))
+			return known
+	var/datum/botany_recipe/generated/R = new
+	R.name = I.plantname
+	R.base = species
+	R.use = "show"
+	R.announce = pick("Hydroponics grew [I.plantname]. Don't ask how. Some on the counter.", "New in Hydroponics: [I.plantname], bred up from the ordinary stuff. Counter.", "Mutated a batch of [I.plantname] in Hydroponics. They're on the counter if you want to see.")
+	GLOB.bot_botany_generated += R
+	return R
+
+/// A crazy plant: a base crop and one to `gene_count` genes. Each gene has a donor species that carries it, the one that's cheapest to
+/// get hold of. Null if there's nothing that can be done with what the bay can get.
+/datum/bot_brain/proc/make_gene_recipe(base_species, gene_count = 2)
+	var/list/infos = bot_seed_infos()
+	var/list/have = mutation_sources()
+	var/list/donors = bot_gene_donors()
+	var/datum/bot_seed_info/B = infos[base_species]
+	if(!B || !B.harvestable || (isnull(have[base_species]) && !length(bot_mutation_chain(base_species, have))))
+		return null
+	var/obj/item/seeds/probe = new base_species(null)
+	var/list/picked = list() //list(gene, donor)
+	var/list/names = list()
+	var/list/choices = list() //list(gene, donor, rate)
+	var/list/weights = list()
+	for(var/gene in donors)
+		var/weight = bot_gene_weight(gene)
+		if(!weight)
+			continue
+		var/best_donor
+		var/best_cost = 1000
+		for(var/donor in donors[gene])
+			if(donor == base_species)
+				continue
+			var/c = isnull(have[donor]) ? bot_mutation_chain_cost(bot_mutation_chain(donor, have), have) : have[donor]
+			if(c < best_cost)
+				best_cost = c
+				best_donor = donor
+		if(!best_donor || best_cost > 24)
+			continue
+		var/datum/bot_seed_info/D = infos[best_donor]
+		choices += list(list(gene, best_donor, D.reagents[gene]))
+		weights += max(1, weight * (24 - best_cost) / 4)
+	for(var/i in 1 to gene_count)
+		if(!length(choices))
+			break
+		var/total = 0
+		for(var/w in weights)
+			total += w
+		var/roll = rand() * total
+		var/at = 1
+		for(var/j in 1 to length(weights))
+			roll -= weights[j]
+			if(roll <= 0)
+				at = j
+				break
+			at = j
+		var/list/choice = choices[at]
+		choices.Cut(at, at + 1)
+		weights.Cut(at, at + 1)
+		var/datum/plant_gene/G = bot_new_gene(choice[1], choice[3])
+		if(G.can_add(probe))
+			probe.genes += G
+			picked += list(list(choice[1], choice[2]))
+			names += bot_gene_adjective(choice[1])
+			for(var/k in length(choices) to 1 step -1) //another that this one rules out (two kinds of glow) leaves the choices
+				var/list/other = choices[k]
+				var/datum/plant_gene/O = bot_new_gene(other[1], other[3])
+				if(!O.can_add(probe))
+					choices.Cut(k, k + 1)
+					weights.Cut(k, k + 1)
+				qdel(O)
+		else
+			qdel(G)
+	qdel(probe)
+	if(!length(picked))
+		return null
+	var/datum/botany_recipe/generated/R = new
+	R.base = base_species
+	R.genes = picked
+	R.name = "[jointext(names, " ")] [lowertext(B.plantname)]"
+	R.use = "joke"
+	for(var/list/pair in picked)
+		if(ispath(pair[1], /datum/plant_gene/trait/teleport) || ispath(pair[1], /datum/plant_gene/trait/stinging))
+			R.use = "throw"
+		else if(ispath(pair[1], /datum/reagent/toxin) || ispath(pair[1], /datum/reagent/consumable/condensedcapsaicin))
+			R.use = "throw"
+	R.announce = pick("Hydroponics has [R.name] now. Some are on the counter. Look, don't eat.", "Bred [R.name] in Hydroponics. They're on the counter, for the curious.", "Behold: [R.name]. Hydroponics counter, while they last.")
+	GLOB.bot_botany_generated += R
+	return R
+
+/// A project for the mad scientist: mostly the graph's species and crazy plants, with the written ones for a weapon now and then.
+/datum/bot_brain/proc/pick_generated_recipe(can_splice)
+	var/list/have = mutation_sources()
+	var/roll = rand(100)
+	if(roll <= 45 || !can_splice)
+		var/list/infos = bot_seed_infos()
+		var/list/weighted = list()
+		for(var/species in infos)
+			var/datum/bot_seed_info/I = infos[species]
+			if(!length(I.parents) || !I.harvestable || (species in GLOB.bot_unsafe_species) || (species in have))
+				continue
+			var/chain = bot_mutation_chain(species, have)
+			if(!chain)
+				continue
+			var/c = bot_mutation_chain_cost(chain, have)
+			if(c > 30)
+				continue
+			var/seen = 0
+			for(var/datum/botany_recipe/R in GLOB.bot_botany_recipes)
+				if(R.base == species)
+					seen = 1 //the written recipes cover this one
+			if(seen)
+				continue
+			weighted[species] = max(1, 32 - c) + I.rarity / 10
+		if(length(weighted))
+			return species_recipe(pickweight(weighted))
+		if(!can_splice)
+			return null
+	// A crazy plant on a crop of the kind the bot has been breeding, or any common crop.
+	var/list/bases = list()
+	var/datum/botany_line/last = last_botany_line
+	if(last && !isnull(have[last.species]))
+		bases[last.species] = 4
+	for(var/crop in GLOB.bot_botany_crops)
+		if(!isnull(have[crop]))
+			bases[crop] = 1
+	if(!length(bases))
+		return null
+	return make_gene_recipe(pickweight(bases), pick(1, 2, 2, 3))
+
+/// species -> what it costs to have one without mutating: 0 for plain seed in the bag, 1 for the MegaSeed's shelf, 6 for its contraband.
+/datum/bot_brain/proc/mutation_sources()
+	. = list()
+	for(var/obj/machinery/vending/hydroseeds/V as anything in bot_instances_of(/obj/machinery/vending/hydroseeds))
+		if(!botany_in_reach(V) || (V.stat & (BROKEN|NOPOWER)))
+			continue
+		for(var/datum/data/vending_product/shelf in V.product_records)
+			if(shelf.amount > 0 && isnull(.[shelf.product_path]))
+				.[shelf.product_path] = 1
+		for(var/datum/data/vending_product/behind in V.hidden_records)
+			if(behind.amount > 0 && isnull(.[behind.product_path]))
+				.[behind.product_path] = V.extended_inventory ? 1 : 6
+	for(var/obj/item/seeds/S as anything in carried_seeds())
+		if(!bot_seed_is_experimental(S))
+			.[S.type] = 0
+
+/// The species just before `species` on the cheapest way to it, or null if it can be had as it is or can't be had at all.
+/datum/bot_brain/proc/mutation_parent(species)
+	var/list/have = mutation_sources()
+	have -= species
+	var/list/chain = bot_mutation_chain(species, have)
+	if(length(chain) < 2)
+		return null
+	return chain[length(chain) - 1]
+
+// ---------------------------------------------------------------------------------------------
+// Selective breeding: a line of one crop, generation after generation
+// ---------------------------------------------------------------------------------------------
+
+/// What a seed's stats are, as the plant analyzer reads them.
+/proc/bot_seed_stats(obj/item/seeds/S)
+	return list("potency" = S.potency, "yield" = S.yield, "production" = S.production, "endurance" = S.endurance, "lifespan" = S.lifespan)
+
+/// What the line is after: one of the four stats or "bigger", which is all of them in a rough proportion.
+/datum/botany_line
+	var/species
+	var/plantname
+	var/stat = "bigger"
+	var/trays_wanted = 2
+	/// The trays the line grows in.
+	var/list/trays = list()
+	/// Seeds of the best stock so far, kept back to plant (the seeds themselves: planting one takes it out of here).
+	var/list/stock = list()
+	var/stock_score
+	var/list/stock_stats
+	/// Where the line started, and the best the stats have been.
+	var/list/start_stats
+	var/best_score
+	var/list/best_stats
+	var/generation = 0
+	var/max_generations = 3
+	/// The generation that's growing now goes in on Robust Harvest and isn't selected from: it's the harvest.
+	var/final = FALSE
+	var/complete = FALSE
+	/// This generation's scans and what each tray gave, by tray.
+	var/list/scans = list()
+	var/list/lots = list()
+	var/first_lot_at = 0
+	var/started
+	var/failures = 0
+	var/shown_off = FALSE
+	var/said_start = FALSE
+	var/obj/machinery/hydroponics/best_tray
+
+/datum/botany_line/New(species, stat, trays_wanted, max_generations)
+	. = ..()
+	src.species = species
+	if(stat)
+		src.stat = stat
+	if(trays_wanted)
+		src.trays_wanted = trays_wanted
+	if(max_generations)
+		src.max_generations = max_generations
+	var/datum/bot_seed_info/I = bot_seed_infos()[species]
+	plantname = I ? I.plantname : "plants"
+	if(I)
+		start_stats = list("potency" = I.potency, "yield" = I.yield, "production" = I.production, "endurance" = I.endurance)
+	started = world.time
+
+/datum/botany_line/proc/score_of(list/st)
+	switch(stat)
+		if("potency")
+			return st["potency"]
+		if("yield")
+			return st["yield"] * 10 + st["potency"] * 0.1
+		if("production")
+			return (11 - st["production"]) * 10 + st["yield"] * 0.1
+		if("endurance")
+			return st["endurance"] + st["lifespan"] * 0.1
+	return st["potency"] + st["yield"] * 5 + (11 - st["production"]) * 2 + st["endurance"] * 0.2
+
+/// Which of the four stats the line is on (potency for a line after overall size).
+/datum/botany_line/proc/stat_key()
+	return stat == "bigger" ? "potency" : stat
+
+/// The stat as people say it.
+/datum/botany_line/proc/stat_name()
+	switch(stat)
+		if("production")
+			return "production speed"
+		if("bigger")
+			return "overall size"
+	return stat
+
+/datum/botany_line/proc/forget_lost_trays()
+	for(var/obj/machinery/hydroponics/H in trays.Copy())
+		if(QDELETED(H))
+			trays -= H
+			scans -= H
+			lots -= H
+	for(var/obj/machinery/hydroponics/H in scans.Copy())
+		if(QDELETED(H))
+			scans -= H
+	for(var/obj/machinery/hydroponics/H in lots.Copy())
+		if(QDELETED(H))
+			lots -= H
+
+/// Trays with nothing growing in them, waiting for their seed.
+/datum/botany_line/proc/empty_trays()
+	. = list()
+	for(var/obj/machinery/hydroponics/H as anything in trays)
+		if(!QDELETED(H) && (!H.myseed || H.dead))
+			. += H
+
+/// The stock seeds still where the bot can get at them.
+/datum/botany_line/proc/live_stock(mob/living/carbon/human/owner)
+	. = list()
+	for(var/obj/item/seeds/S in stock.Copy())
+		if(QDELETED(S) || !(S in owner.GetAllContents()))
+			stock -= S
+			continue
+		. += S
+
+/// Whether this much of a generation is in and it's time to pick from it: every tray with a plant in it has been harvested, or enough
+/// time has gone by that the stragglers can be left for the next generation.
+/datum/botany_line/proc/ready_to_select()
+	if(!length(lots))
+		return FALSE
+	for(var/obj/machinery/hydroponics/H as anything in trays)
+		if(!QDELETED(H) && H.myseed && !H.dead && !(H in lots) && world.time < first_lot_at + BOT_LINE_SELECT_WAIT)
+			return FALSE
+	return TRUE
+
+/// The tray whose analysed stats scored best this generation, or null if none were.
+/datum/botany_line/proc/best_scanned_tray()
+	var/obj/machinery/hydroponics/best
+	var/best_s
+	for(var/obj/machinery/hydroponics/H as anything in lots)
+		var/list/st = scans[H]
+		if(!st || !length(lots[H]))
+			continue
+		var/s = score_of(st)
+		if(!best || s > best_s)
+			best = H
+			best_s = s
+	return best
+
+/// Whether G is something the line's keeping back: produce from a tray that's been harvested and not picked from yet.
+/datum/botany_line/proc/holds_produce(obj/item/G)
+	for(var/obj/machinery/hydroponics/H in lots)
+		var/list/lot = lots[H]
+		if(G in lot)
+			return TRUE
+	return FALSE
+
+/// A generation has been picked from: the best tray's seeds are the stock if they beat what the stock was (or if there's nothing to
+/// plant otherwise), and the line goes round again - or, if that was the last, it's done.
+/datum/botany_line/proc/finish_generation(obj/machinery/hydroponics/winner, list/seeds)
+	var/list/st = scans[winner]
+	var/score = st ? score_of(st) : 0
+	var/better = isnull(stock_score) || score > stock_score
+	var/spare = length(stock)
+	if(better || spare < trays_wanted)
+		stock = seeds.Copy()
+		stock_score = score
+		stock_stats = st
+	if(isnull(best_score) || score > best_score)
+		best_score = score
+		best_stats = st
+	generation++
+	scans = list()
+	lots = list()
+	first_lot_at = 0
+	if(final)
+		complete = TRUE
+	else if(generation >= max_generations)
+		final = TRUE
+	return better
+
+/datum/botany_line/proc/summary()
+	var/list/now = best_stats || start_stats
+	return "potency [now["potency"]], yield [now["yield"]], production [now["production"]], endurance [now["endurance"]]"
+
+/datum/bot_brain
+	var/datum/botany_line/botany_line
+	/// The line that last finished, so a gene project can build on its crop.
+	var/datum/botany_line/last_botany_line
+	var/next_breeding_time = 0
+
+/datum/bot_brain/proc/is_line_tray(obj/machinery/hydroponics/H)
+	return botany_line && (H in botany_line.trays)
+
+/datum/bot_brain/proc/line_mutmod(obj/machinery/hydroponics/H)
+	return botany_line?.final ? 0 : 1
+
+/// Produce a line is holding on to for its selection: not for the fridge.
+/datum/bot_brain/proc/is_line_lot(obj/item/G)
+	return botany_line?.holds_produce(G)
+
+/datum/bot_brain/proc/carried_analyzer()
+	return carried_botany_item(/obj/item/plant_analyzer)
+
+/// How much a seed is worth to the line, going by what it says on it (what the analyzer read off it).
+/datum/bot_brain/proc/line_seed_score(obj/item/seeds/S)
+	return botany_line ? botany_line.score_of(bot_seed_stats(S)) : 0
+
+/// Which crop and which stat a botanist goes for: a farmer works on what the kitchen uses most, a mad scientist on anything.
+/datum/bot_brain/proc/pick_line_species()
+	var/list/have = mutation_sources()
+	var/list/infos = bot_seed_infos()
+	var/list/counts = botany_crop_counts()
+	var/list/weighted = list()
+	var/mad = is_mad_scientist()
+	for(var/species in have)
+		var/datum/bot_seed_info/I = infos[species]
+		if(!I || !I.harvestable || I.perennial || (species in GLOB.bot_unsafe_species) || have[species] > 1)
+			continue
+		if(!mad && !(species in GLOB.bot_botany_crops))
+			continue
+		if(I.yield < 1)
+			continue
+		var/w = 1 + (counts[I.plantname] || 0)
+		if(!isnull(have[species]) && have[species] == 0)
+			w += 3 //something it already has in the bag
+		weighted[species] = w
+	return length(weighted) ? pickweight(weighted) : null
+
+/// A stat with room left to go up on this species: potency below 90, yield below 9, production above 2, endurance below 90.
+/datum/bot_brain/proc/pick_line_stat(species)
+	var/datum/bot_seed_info/I = bot_seed_infos()[species]
+	var/list/options = list("bigger" = 4)
+	if(I)
+		if(I.potency < 85)
+			options["potency"] = 3
+		if(I.yield < 8)
+			options["yield"] = is_mad_scientist() ? 2 : 4
+		if(I.production > 3)
+			options["production"] = 2
+		if(I.endurance < 85)
+			options["endurance"] = is_mad_scientist() ? 2 : 1
+	return pickweight(options)
+
+/datum/bot_brain/proc/total_workplace_trays()
+	. = 0
+	for(var/obj/machinery/hydroponics/H as anything in bot_instances_of(/obj/machinery/hydroponics))
+		if(is_workplace_tray(H))
+			.++
+
+/// Starts a line. The species, stat and how many trays are the bot's own choice unless given (a Bot Gym scenario gives them).
+/datum/bot_brain/proc/start_breeding_line(species, stat, trays_wanted, generations)
+	if(!species)
+		species = pick_line_species()
+	if(!species)
+		return null
+	if(!stat)
+		stat = pick_line_stat(species)
+	if(!trays_wanted)
+		trays_wanted = clamp(is_mad_scientist() ? 3 : 2, 2, max(2, total_workplace_trays() - 1))
+	if(!generations)
+		generations = is_mad_scientist() ? 4 : 3
+	botany_line = new /datum/botany_line(species, stat, trays_wanted, generations)
+	bot_log(src, "starting to breed [botany_line.plantname] for [botany_line.stat_name()] on [botany_line.trays_wanted] trays, [botany_line.max_generations] generations")
+	return botany_line
+
+/datum/bot_brain/proc/end_breeding_line(success)
+	var/datum/botany_line/L = botany_line
+	if(!L)
+		return
+	bot_log(src, "the [L.plantname] line is [success ? "done" : "abandoned"] after [L.generation] generation\s: [L.summary()]")
+	if(success)
+		bot_tally("plant lines bred")
+	L.stock = list() //whatever seeds are left are ordinary seeds again (is_reserved_seed())
+	last_botany_line = L
+	botany_line = null
+	next_breeding_time = world.time + (success ? rand(10 MINUTES, 18 MINUTES) : rand(4 MINUTES, 8 MINUTES))
+
+/// The breeding round: TRUE if it found the bot something to do.
+/datum/bot_brain/proc/try_breeding_round()
+	if(!is_botanist_job() || botany_project)
+		return FALSE
+	if(!botany_line)
+		if(world.time < next_breeding_time)
+			return FALSE
+		if(!start_breeding_line())
+			next_breeding_time = world.time + 4 MINUTES
+			return FALSE
+	var/datum/bot_goal/G = breeding_next_goal()
+	return G ? assign_goal(G) : FALSE
+
+/datum/bot_brain/proc/breeding_next_goal()
+	var/datum/botany_line/L = botany_line
+	L.forget_lost_trays()
+	if(L.failures >= 8 || world.time > L.started + BOT_LINE_LIFE)
+		end_breeding_line(FALSE)
+		return null
+	if(L.complete)
+		if(!L.shown_off)
+			return new /datum/bot_goal/botany_project_errand/show_off_line()
+		end_breeding_line(TRUE)
+		return null
+	if(!carried_analyzer())
+		if(is_botany_supply_blocked("analyzer"))
+			end_breeding_line(FALSE) //nowhere to get one: it can't read what it's breeding
+			return null
+		return botany_supply_goal("analyzer")
+	if(L.ready_to_select())
+		return new /datum/bot_goal/botany_project_errand/breed_select()
+	var/list/stock = L.live_stock(owner)
+	var/list/empty = L.empty_trays()
+	if(length(empty) || length(L.trays) < L.trays_wanted)
+		var/obj/item/seeds/S = best_line_seed(L, stock)
+		if(!S)
+			return line_get_seeds_goal(L)
+		var/obj/machinery/hydroponics/H = length(empty) ? nearest_of(empty) : claim_line_tray()
+		if(!H)
+			L.failures++
+			return null
+		return new /datum/bot_goal/botany_project_errand/plant_project_seed/line(H, S, L.species)
+	return null //growing: the tray round looks after the trays
+
+/datum/bot_brain/proc/nearest_of(list/things)
+	var/atom/best
+	var/best_dist
+	for(var/atom/A as anything in things)
+		var/d = get_dist(owner, A)
+		if(!best || d < best_dist)
+			best = A
+			best_dist = d
+	return best
+
+/// The seed to plant next in a line: its stock; at the very start, the best plain seed of the species in the bag.
+/datum/bot_brain/proc/best_line_seed(datum/botany_line/L, list/stock)
+	if(length(stock))
+		return stock[1]
+	var/obj/item/seeds/best
+	var/best_s = -1
+	for(var/obj/item/seeds/S as anything in carried_seeds())
+		if(!bot_seed_is_plain(S, L.species))
+			continue
+		var/s = L.score_of(bot_seed_stats(S))
+		if(s > best_s)
+			best = S
+			best_s = s
+	if(best && !L.generation)
+		L.stock += best //the first seeds it has to go on: they're the stock now
+		for(var/obj/item/seeds/S as anything in carried_seeds())
+			if(S != best && bot_seed_is_plain(S, L.species) && length(L.stock) < L.trays_wanted + BOT_LINE_STOCK_SPARE)
+				L.stock += S
+	return best
+
+/// No seeds for the line: from the MegaSeed, as many as the trays and spares want.
+/datum/bot_brain/proc/line_get_seeds_goal(datum/botany_line/L)
+	var/obj/machinery/vending/hydroseeds/V = find_seed_vendor_for(L.species)
+	if(!V)
+		L.failures += 2
+		return null
+	if(!length(vendor_stock(V, list(L.species))))
+		if(is_botany_supply_blocked("hack"))
+			L.failures += 2
+			return null
+		return new /datum/bot_goal/botany_project_errand/hack_seed_vendor(V)
+	return new /datum/bot_goal/botany_project_errand/buy_project_seeds(V, L.species, L.trays_wanted)
+
+/// An empty tray, or a young ordinary crop to dig out, that isn't one of the line's already.
+/datum/bot_brain/proc/claim_line_tray()
+	var/obj/machinery/hydroponics/best
+	var/best_score
+	for(var/obj/machinery/hydroponics/H as anything in bot_instances_of(/obj/machinery/hydroponics))
+		if(!is_workplace_tray(H) || is_project_tray(H) || is_line_tray(H))
+			continue
+		var/score
+		if(!H.myseed || H.dead)
+			score = 1
+		else if(!H.harvest)
+			score = 10 + H.age
+		else
+			continue
+		score += get_dist(owner, H) / 10
+		if(!best || score < best_score)
+			best = H
+			best_score = score
+	return best
+
+/// Called when a line's seed went into a tray.
+/datum/botany_line/proc/tray_planted(obj/machinery/hydroponics/H, obj/item/seeds/S)
+	trays |= H
+	stock -= S
+	scans -= H
+	lots -= H
+
+// --- analysing and harvesting a line's tray, from the tray visit (care_for_tray, tend_hydroponics.dm) ---
+
+/datum/bot_brain/proc/line_needs_scan(obj/machinery/hydroponics/H)
+	return botany_line && (H in botany_line.trays) && !(H in botany_line.scans) && carried_analyzer()
+
+/// One click of the plant analyzer on a ripe tray: the stats it reads are what's remembered for picking the best.
+/datum/bot_brain/proc/line_scan(obj/machinery/hydroponics/H)
+	var/obj/item/plant_analyzer/A = carried_analyzer()
+	if(!A || !H.myseed)
+		return FALSE
+	bot_log(src, "analysing the [H.myseed.plantname] in [H]")
+	if(!botany_use(A, H))
+		return FALSE
+	if(QDELETED(H) || !H.myseed)
+		return TRUE
+	var/list/st = bot_seed_stats(H.myseed)
+	botany_line.scans[H] = st
+	bot_log(src, "[H.myseed.plantname] in [H]: potency [st["potency"]], yield [st["yield"]], production [st["production"]], endurance [st["endurance"]] (score [round(botany_line.score_of(st), 0.1)])")
+	return TRUE
+
+/// The produce of the line's species the bot has on it or at its feet.
+/datum/bot_brain/proc/line_produce_held()
+	. = list()
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in owner.GetAllContents())
+		if(G.seed && G.seed.type == botany_line.species)
+			. += G
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in get_turf(owner))
+		if(G.seed && G.seed.type == botany_line.species)
+			. += G
+
+/// What was just harvested from a tray of the line: the produce that wasn't there before.
+/datum/bot_brain/proc/line_note_harvest(obj/machinery/hydroponics/H, list/before)
+	var/list/lot = line_produce_held() - before
+	if(!length(lot))
+		return
+	botany_line.lots[H] = lot
+	if(!botany_line.first_lot_at)
+		botany_line.first_lot_at = world.time
+	bot_log(src, "[length(lot)] [botany_line.plantname] from [H] set aside")
+
+// --- the selection: the best tray's produce through the seed extractor ---
+
+/datum/bot_goal/botany_project_errand/breed_select
+
+/datum/bot_goal/botany_project_errand/breed_select/resolve_target(datum/bot_brain/bot)
+	target = bot.find_seed_extractor()
+
+/datum/bot_goal/botany_project_errand/breed_select/get_strategies(datum/bot_brain/bot)
+	return errand(list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/breed_select()))
+
+/datum/bot_goal/botany_project_errand/breed_select/on_give_up(datum/bot_brain/bot)
+	if(bot.botany_line)
+		bot.botany_line.failures++
+	return ..()
+
+/// Puts pieces of the best lot through the extractor until there are seeds enough for every tray and the spares, and takes them.
+/datum/bot_step/paced/breed_select
+	max_clicks = 30
+	var/obj/machinery/seed_extractor/extractor
+	var/obj/machinery/hydroponics/winner
+	var/list/queue
+	var/list/fresh
+	var/list/got
+	var/need = 0
+
+/datum/bot_step/paced/breed_select/start(datum/bot_brain/bot)
+	var/datum/botany_line/L = bot.botany_line
+	extractor = bot.current_goal?.target
+	if(!L || QDELETED(extractor) || !bot.owner.Adjacent(extractor))
+		return FALSE
+	winner = L.best_scanned_tray()
+	if(!winner)
+		return FALSE
+	queue = list()
+	fresh = list()
+	got = list()
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in L.lots[winner])
+		if(!QDELETED(G) && (G in bot.owner.GetAllContents()))
+			queue += G
+	need = L.trays_wanted + BOT_LINE_STOCK_SPARE
+	if(!length(queue))
+		L.lots -= winner
+		return FALSE
+	var/list/st = L.scans[winner]
+	bot_log(bot, "the best [L.plantname] this round is [winner]'s: potency [st["potency"]], yield [st["yield"]], production [st["production"]], endurance [st["endurance"]] - taking seeds from it")
+	return TRUE
+
+/datum/bot_step/paced/breed_select/do_click(datum/bot_brain/bot)
+	if(QDELETED(extractor) || !bot.owner.Adjacent(extractor))
+		return FALSE
+	while(length(fresh))
+		var/obj/item/seeds/S = fresh[1]
+		fresh.Cut(1, 2)
+		if(QDELETED(S) || S.loc != extractor.loc)
+			continue
+		if(bot.take_botany_item(S))
+			got += S
+		return TRUE
+	if(length(got) >= need)
+		return FALSE
+	while(length(queue))
+		var/obj/item/reagent_containers/food/snacks/grown/G = queue[1]
+		queue.Cut(1, 2)
+		if(QDELETED(G) || !(G in bot.owner.GetAllContents()))
+			continue
+		var/list/before = list()
+		for(var/obj/item/seeds/S in extractor.loc)
+			before += S
+		bot_log(bot, "putting [G] through [extractor]")
+		if(!bot.botany_use(G, extractor))
+			continue
+		for(var/obj/item/seeds/S in extractor.loc)
+			if(!(S in before))
+				fresh += S
+		return TRUE
+	return FALSE
+
+/datum/bot_step/paced/breed_select/finish(datum/bot_brain/bot)
+	var/datum/botany_line/L = bot.botany_line
+	if(!L || !length(got))
+		if(L)
+			L.failures++
+		return GOAL_STEP_FAIL
+	var/better = L.finish_generation(winner, got)
+	bot_log(bot, "generation [L.generation] of the [L.plantname] line: [better ? "new stock" : "kept the old stock"], [L.stock.len] seed\s, best so far [L.summary()]")
+	bot.telemetry_event("breeding", list("species" = "[L.plantname]", "generation" = L.generation, "stat" = L.stat, "score" = L.stock_score, "better" = better))
+	for(var/obj/item/held in bot.owner.held_items)
+		if(bot.is_botany_tool(held))
+			bot.put_away_botany(held)
+	return GOAL_STEP_SUCCESS
+
+/// A line planted: the seed goes into a tray, and the tray is the line's.
+/datum/bot_goal/botany_project_errand/plant_project_seed/line/on_success(datum/bot_brain/bot)
+	bot.botany_line?.tray_planted(target, seed)
+	return ..()
+
+/datum/bot_goal/botany_project_errand/plant_project_seed/line/on_give_up(datum/bot_brain/bot)
+	if(bot.botany_line)
+		bot.botany_line.failures++
+	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Showing it off
+// ---------------------------------------------------------------------------------------------
+
+/// The line's done: the best of it on the counter, and the radio told how far it's come.
+/datum/bot_goal/botany_project_errand/show_off_line/resolve_target(datum/bot_brain/bot)
+	target = bot.find_botany_counter() || bot.owner
+
+/datum/bot_goal/botany_project_errand/show_off_line/get_strategies(datum/bot_brain/bot)
+	if(target == bot.owner)
+		return errand(list(new /datum/bot_step/paced/show_off_line()))
+	return errand(list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/show_off_line()))
+
+/datum/bot_step/paced/show_off_line
+	var/announced = FALSE
+	var/left = 0
+
+/datum/bot_step/paced/show_off_line/start(datum/bot_brain/bot)
+	announced = FALSE
+	left = 0
+	return !!bot.botany_line
+
+/datum/bot_step/paced/show_off_line/do_click(datum/bot_brain/bot)
+	var/datum/botany_line/L = bot.botany_line
+	if(!L)
+		return FALSE
+	if(!announced)
+		announced = TRUE
+		var/list/was = L.start_stats
+		var/list/now = L.best_stats || L.stock_stats
+		if(was && now)
+			var/key = L.stat_key()
+			var/what = L.stat == "bigger" ? "potency [was["potency"]] to [now["potency"]], yield [was["yield"]] to [now["yield"]]" : "[L.stat_name()] [was[key]] to [now[key]]"
+			bot_say(bot.owner, ";Hydroponics has bred [L.plantname] over [L.generation] generations: [what]. Biggest ones are on the counter.")
+		else
+			bot_say(bot.owner, ";Hydroponics has bred some very fine [L.plantname]. Some on the counter.")
+		return TRUE
+	var/obj/structure/table/T = bot.current_goal?.target
+	if(!istype(T) || !bot.owner.Adjacent(T) || left >= BOT_LINE_COUNTER_MAX)
+		return FALSE
+	var/on_counter = 0
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
+		if(G.seed && G.seed.type == L.species)
+			on_counter++
+	if(on_counter >= BOT_LINE_COUNTER_MAX)
+		return FALSE
+	var/obj/item/best
+	var/best_s = -1
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in bot.line_produce_held())
+		var/s = L.score_of(bot_seed_stats(G.seed))
+		if(s > best_s)
+			best = G
+			best_s = s
+	if(!best)
+		return FALSE
+	left++
+	bot_log(bot, "leaving [best] on [T] for anyone who wants one")
+	return bot.use_item_on(best, T)
+
+/datum/bot_step/paced/show_off_line/finish(datum/bot_brain/bot)
+	if(bot.botany_line)
+		bot.botany_line.shown_off = TRUE
+	for(var/obj/item/held in bot.owner.held_items)
+		if(bot.is_botany_tool(held))
+			bot.put_away_botany(held)
+	return GOAL_STEP_SUCCESS
+
+#undef BOT_LINE_COUNTER_MAX
+#undef BOT_HOP_COST
+#undef BOT_LINE_STOCK_SPARE
+#undef BOT_LINE_SELECT_WAIT
+#undef BOT_LINE_LIFE
