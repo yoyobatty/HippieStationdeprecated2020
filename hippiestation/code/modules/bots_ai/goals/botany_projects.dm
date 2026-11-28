@@ -35,6 +35,8 @@
 	var/use = "throw"
 	/// Said over the radio when the first batch comes in.
 	var/announce
+	var/list/needed_cache
+	var/needed_cache_until = 0
 
 /datum/botany_recipe/acid_melons
 	name = "acid melons"
@@ -79,19 +81,20 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 /proc/init_bot_botany_recipes()
 	. = list()
 	for(var/path in subtypesof(/datum/botany_recipe))
+		var/datum/botany_recipe/R = path
+		if(!initial(R.name))
+			continue //a parent that only groups others: /datum/botany_recipe/generated, whose recipes are made up as they are wanted (goals/plant_breeding.dm)
 		. += new path
 
-/// Species a botanist can only get by mutating another one (the mutatelist it's in).
-GLOBAL_LIST_INIT(bot_botany_ancestors, list(
-	/obj/item/seeds/nettle/death = /obj/item/seeds/nettle,
-	/obj/item/seeds/firelemon = /obj/item/seeds/lemon,
-	/obj/item/seeds/chili/ghost = /obj/item/seeds/chili,
-	/obj/item/seeds/tomato/blue = /obj/item/seeds/tomato,
-	/obj/item/seeds/banana/mime = /obj/item/seeds/banana,
-))
-
 /proc/bot_seed_is_experimental(obj/item/seeds/S)
-	return copytext(S.name, 1, 13) == "experimental"
+	if(copytext(S.name, 1, 13) == "experimental")
+		return TRUE
+	// A seed copied out of produce (the harvest's and the extractor's Copy()) comes out with the plain name and the genes: it is what a
+	// recipe's result is, whatever it is called. Carrots with a drug in them went into the kitchen's fridge as kitchen carrots.
+	for(var/datum/botany_recipe/R as anything in GLOB.bot_botany_recipes + GLOB.bot_botany_generated)
+		if(length(R.genes) && R.is_result(S))
+			return TRUE
+	return FALSE
 
 /// S is an unmodified packet of exactly this species (a blue tomato is not a tomato).
 /proc/bot_seed_is_plain(obj/item/seeds/S, species)
@@ -138,20 +141,28 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 
 /// Every species this recipe needs at some point - kept out of ordinary planting while it runs.
 /datum/botany_recipe/proc/species_needed()
+	if(needed_cache && world.time < needed_cache_until) //asked for once for every seed the tray round looks at
+		return needed_cache
 	. = list(base)
 	for(var/list/G in genes)
 		. |= G[2]
+	var/list/have = list()
+	for(var/obj/machinery/vending/hydroseeds/V as anything in bot_instances_of(/obj/machinery/vending/hydroseeds))
+		for(var/datum/data/vending_product/R in V.product_records + V.hidden_records)
+			have[R.product_path] = 1
 	for(var/S in .)
-		var/parent = GLOB.bot_botany_ancestors[S]
-		if(parent)
-			. |= parent
+		for(var/step in bot_mutation_chain(S, have)) //the whole way there: every species it passes through (goals/plant_breeding.dm)
+			. |= step
+	needed_cache = .
+	needed_cache_until = world.time + 30 SECONDS
 
 /// A recipe whose result this produce is, if any.
-/proc/bot_botany_recipe_of(obj/item/reagent_containers/food/snacks/grown/G)
-	if(!istype(G) || !G.seed)
+/proc/bot_botany_recipe_of(obj/item/G)
+	var/obj/item/seeds/sd = G?.bot_plant_seed()
+	if(!sd)
 		return null
-	for(var/datum/botany_recipe/R as anything in GLOB.bot_botany_recipes)
-		if(R.is_result(G.seed) && (length(R.genes) || R.use != "joke"))
+	for(var/datum/botany_recipe/R as anything in GLOB.bot_botany_recipes + GLOB.bot_botany_generated)
+		if(R.is_result(sd) && (length(R.genes) || R.use != "joke"))
 			return R
 	return null
 
@@ -164,6 +175,8 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 	/// Lab tray -> the species it should end up growing.
 	var/list/lab_trays = list()
 	var/asked_for_mutagen = FALSE
+	/// When it asks Chemistry again if it's run out of mutagen with trays still mutating (each hop that lands on a dead end spends 50u).
+	var/mutagen_ask_after = 0
 	var/shown_off = FALSE
 	/// Errands given up on - enough of them and the project is dropped.
 	var/failures = 0
@@ -193,7 +206,7 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 	if(!is_botanist_job() || !is_mad_scientist())
 		return FALSE
 	if(!botany_project)
-		if(world.time < next_botany_project_time)
+		if(world.time < next_botany_project_time || botany_line) //a line of plants in the lab trays has them for now (goals/plant_breeding.dm)
 			return FALSE
 		var/datum/botany_recipe/R = pick_botany_recipe()
 		if(!R)
@@ -212,28 +225,41 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 		if(length(R.genes) && !can_splice)
 			continue
 		options += R
+	// Most of the time it's something out of the game's own mutation graph or gene pool, not one of the written ones (goals/plant_breeding.dm)
+	var/datum/botany_recipe/made = pick_generated_recipe(can_splice)
+	if(made && (!length(options) || prob(70)))
+		return made
 	return length(options) ? pick(options) : null
 
 /datum/bot_brain/proc/end_botany_project(success)
 	if(!botany_project)
 		return
 	bot_log(src, "botany project [botany_project.recipe.name] [success ? "done" : "abandoned"]")
+	release_trays(botany_project.lab_trays)
 	botany_project = null
 	next_botany_project_time = world.time + (success ? rand(15 MINUTES, 25 MINUTES) : rand(5 MINUTES, 10 MINUTES))
 
 /datum/bot_brain/proc/is_project_tray(obj/machinery/hydroponics/H)
-	return botany_project && (H in botany_project.lab_trays)
+	return (botany_project && (H in botany_project.lab_trays)) || is_line_tray(H)
 
 /// "mutate" (feed Left 4 Zed, pour mutagen), "grow" (lock the species with Robust Harvest), or
 /// null for a tray that isn't part of the project.
 /datum/bot_brain/proc/project_tray_role(obj/machinery/hydroponics/H)
 	if(!is_project_tray(H) || !H.myseed || H.dead)
 		return null
+	if(is_line_tray(H))
+		return "breed"
 	var/want = botany_project.lab_trays[H]
-	return (H.myseed.type == want || bot_seed_is_experimental(H.myseed)) ? "grow" : "mutate"
+	if(H.myseed.type == want || bot_seed_is_experimental(H.myseed))
+		return "grow"
+	// Only a seed that can still turn into it is worth the Left 4 Zed and the mutagen: one that has mutated into something else is a
+	// dead end (obtain_species_goal() digs it out), and 50u of mutagen poured on a meat wheat does nothing.
+	return (want in H.myseed.mutatelist) ? "mutate" : "dead end"
 
 /// Seeds the project needs are not for ordinary planting.
 /datum/bot_brain/proc/is_reserved_seed(obj/item/seeds/S)
+	if(botany_line && (S in botany_line.stock))
+		return TRUE //the line's stock isn't for the ordinary round to plant
 	return botany_project && (S.type in botany_project.recipe.species_needed())
 
 /// The next thing to do for the project, or null while waiting on the trays.
@@ -244,6 +270,9 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 		end_botany_project(TRUE)
 		return null
 	forget_lost_lab_trays()
+	var/datum/bot_goal/yield_fix = waiting_on_yield_fix() //a ripe mutant that would bear nothing, and diethylamine to be had (goals/plant_breeding.dm)
+	if(yield_fix)
+		return yield_fix
 	var/growing = FALSE
 	for(var/obj/machinery/hydroponics/H in P.lab_trays)
 		if(H.myseed && !H.dead && R.is_result(H.myseed))
@@ -281,8 +310,9 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 /// Gets a packet of species S one way or another. Null while waiting (a tray is mutating).
 /datum/bot_brain/proc/obtain_species_goal(species)
 	var/datum/botany_project/P = botany_project
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in carried_produce())
-		if(G.seed && bot_seed_is_plain(G.seed, species))
+	for(var/obj/item/G in carried_produce())
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(sd && bot_seed_is_plain(sd, species))
 			return new /datum/bot_goal/botany_project_errand/extract_species(species)
 	var/obj/machinery/vending/hydroseeds/V = find_seed_vendor_for(species)
 	if(V)
@@ -294,7 +324,7 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 	for(var/obj/machinery/hydroponics/H in P.lab_trays)
 		if(H.myseed && !H.dead && H.myseed.type == species)
 			return null //ripening - its produce comes back through the extractor
-	var/parent = GLOB.bot_botany_ancestors[species]
+	var/parent = mutation_parent(species) //the cheapest way to it through the game's own mutation lists (goals/plant_breeding.dm)
 	if(!parent)
 		bot_log(src, "no way to get [species] for [P.recipe.name]")
 		end_botany_project(FALSE)
@@ -311,10 +341,11 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 	if(seed && mutating < BOT_MUTATION_TRAYS)
 		return plant_project_seed_goal(seed, species)
 	if(mutating)
-		if(!P.asked_for_mutagen)
+		if(!P.asked_for_mutagen || (world.time > P.mutagen_ask_after && !carried_mutagen() && !find_loose_mutagen()))
 			P.asked_for_mutagen = TRUE
+			P.mutagen_ask_after = world.time + 6 MINUTES
 			bot_say(owner, ";Chemistry, could I get 50u of unstable mutagen in Hydroponics? It's for science.")
-			GLOB.bot_chem_orders += list(list("label" = "unstable mutagen", "area" = /area/hydroponics, "by" = "Hydroponics")) //bot_collabs.dm
+			bot_order_from_chemistry("unstable mutagen") //bot_collabs.dm: the order on the list, once (goals/plant_breeding.dm)
 		var/obj/item/reagent_containers/loose = find_loose_mutagen()
 		if(loose && !carried_mutagen())
 			return new /datum/bot_goal/botany_project_errand/botany_pickup(loose)
@@ -340,7 +371,7 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 	var/obj/machinery/hydroponics/best
 	var/best_score
 	for(var/obj/machinery/hydroponics/H as anything in bot_instances_of(/obj/machinery/hydroponics))
-		if(!is_workplace_tray(H))
+		if(!is_workplace_tray(H) || tray_reserved_by_other(H))
 			continue
 		var/score
 		if(is_project_tray(H))
@@ -364,15 +395,22 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 // ---------------------------------------------------------------------------------------------
 
 /datum/bot_brain/proc/carried_plain_seed(species)
+	var/obj/item/seeds/best
+	var/best_total = -1
 	for(var/obj/item/seeds/S as anything in carried_seeds())
-		if(bot_seed_is_plain(S, species))
-			return S
-	return null
+		if(!bot_seed_is_plain(S, species))
+			continue
+		var/total = S.potency + S.yield * 5 + (11 - S.production) * 2 + S.endurance * 0.2 //the best of them: a bred one over a vendor's packet
+		if(total > best_total)
+			best = S
+			best_total = total
+	return best
 
 /datum/bot_brain/proc/carried_creations(datum/botany_recipe/R)
 	. = list()
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in owner.GetAllContents())
-		if(G.seed && R.is_result(G.seed))
+	for(var/obj/item/G in owner.GetAllContents())
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(sd && R.is_result(sd))
 			. += G
 
 /datum/bot_brain/proc/carried_disk_with(gene)
@@ -457,18 +495,21 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 
 /datum/bot_goal/botany_project_errand/buy_project_seeds
 	var/species
+	var/count = 1
 
-/datum/bot_goal/botany_project_errand/buy_project_seeds/New(obj/machinery/vending/V, species)
+/datum/bot_goal/botany_project_errand/buy_project_seeds/New(obj/machinery/vending/V, species, count = 1)
 	. = ..()
 	target = V
 	src.species = species
+	src.count = count
 
 /datum/bot_goal/botany_project_errand/buy_project_seeds/get_strategies(datum/bot_brain/bot)
-	var/list/buy = list(species)
-	for(var/child in GLOB.bot_botany_ancestors)
-		if(GLOB.bot_botany_ancestors[child] == species)
-			buy += species //a parent for the mutation trays: one packet per tray
-			break
+	var/list/buy = list()
+	for(var/i in 1 to count)
+		buy += species
+	var/datum/bot_seed_info/info = bot_seed_infos()[species]
+	if(count == 1 && length(info?.children))
+		buy += species //a parent for the mutation trays: one packet per tray
 	return errand(list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/vend_products(buy)))
 
 /// Picks something up off a table or the floor (a bottle of mutagen someone brought over).
@@ -539,6 +580,7 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 /datum/bot_goal/botany_project_errand/plant_project_seed/on_success(datum/bot_brain/bot)
 	if(bot.botany_project && !QDELETED(target))
 		bot.botany_project.lab_trays[target] = goal_species
+		bot.reserve_tray(target) //another botanist's tray round leaves it alone (goals/plant_breeding.dm)
 	return ..()
 
 /// Fetches one supply by key (see botany_supply_goal()) and carries on either way.
@@ -582,7 +624,7 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 		bot.botany_use(S, H) //a five second dig (tray attackby(), use_tool())
 		digging = FALSE
 		return TRUE
-	bot_log(bot, "planting [G.seed] in [H] for the project")
+	bot_log(bot, "planting [G.seed] in [H] for the [bot.is_line_tray(H) || istype(G, /datum/bot_goal/botany_project_errand/plant_project_seed/line) ? "line" : "project"]")
 	bot.botany_use(G.seed, H)
 	return TRUE
 
@@ -976,8 +1018,9 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 	if(!istype(T) || !bot.owner.Adjacent(T))
 		return FALSE
 	var/on_counter = 0
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
-		if(G.seed && P.recipe.is_result(G.seed))
+	for(var/obj/item/G in T.loc)
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(sd && P.recipe.is_result(sd))
 			on_counter++
 	var/list/mine = bot.carried_creations(P.recipe)
 	if(length(mine) <= keep || on_counter >= BOT_PROJECT_COUNTER_MAX)
