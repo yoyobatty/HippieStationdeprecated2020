@@ -6,6 +6,7 @@
 //! after. The two BYOND API functions it uses are looked up in byondcore.dll at first use.
 
 pub mod engine;
+pub mod sprites;
 pub mod view;
 
 use engine::{Engine, Update};
@@ -913,5 +914,90 @@ pub unsafe extern "C" fn lighting_check(_argc: u32, _argv: *const ByondValue) ->
 			eprintln!("hippie_lighting check: {p}");
 		}
 		Ok(problems.len() as f32)
+	})
+}
+
+/// lighting_textures(on, port): light textures (sprites.rs) on or off. Turned on, every chunk with light in it will be taken by
+/// lighting_texture_take() once, and the pictures go in data/lightmaps/<port>/ (world.port: sprites::dir()), which is emptied
+/// the first time. Returns how many chunks that is.
+#[no_mangle]
+pub unsafe extern "C" fn lighting_textures(argc: u32, argv: *const ByondValue) -> ByondValue {
+	let args = arguments(argc, argv);
+	with_state("textures", |_, state| {
+		let on = args.first().map(|a| a.as_int() != 0).unwrap_or(false);
+		state.engine.chunks = None;
+		if !on {
+			return Ok(0.0);
+		}
+		let dir = sprites::dir(args.get(1).map(|a| a.as_int()).unwrap_or(0));
+		// Only this server's own folder, and only the first time: another server's in the same folder may be in use
+		static CLEARED: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+		let mut cleared = CLEARED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		if cleared.as_ref() != Some(&dir) {
+			let _ = std::fs::remove_dir_all(&dir);
+			*cleared = Some(dir.clone());
+		}
+		std::fs::create_dir_all(&dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
+		let n = sprites::mark_all(&mut state.engine);
+		if let Some(chunks) = state.engine.chunks.as_mut() {
+			chunks.dir = dir;
+		}
+		Ok(n as f32)
+	})
+}
+
+/// lighting_texture_take(max, out, fine): up to `max` chunks whose corners changed (after a lighting_flush()), each as 7 numbers:
+/// z, kx, ky, then the picture's name as four numbers (sprites::file_name()), all four 0 for a chunk with no light in it.
+/// `fine`: sprites::fine_picture() (FINE pixels a tile, traced shadows, lit wall faces) instead of a pixel a corner.
+/// Returns how many are still waiting.
+#[no_mangle]
+pub unsafe extern "C" fn lighting_texture_take(argc: u32, argv: *const ByondValue) -> ByondValue {
+	let args = arguments(argc, argv);
+	with_state("texture_take", |api, state| {
+		if args.len() < 2 {
+			return Err("wanted a count and a list".into());
+		}
+		let max = args[0].as_int().max(0) as usize;
+		let fine = args.get(2).map(|a| a.as_int() != 0).unwrap_or(false);
+		let Some(mut chunks) = state.engine.chunks.take() else {
+			return Ok(0.0);
+		};
+		let taken = chunks.take(max);
+		let left = chunks.dirty.len();
+		let dir = chunks.dir.clone();
+		state.engine.chunks = Some(chunks);
+		let mut out = std::mem::take(&mut state.out);
+		out.clear();
+		let mut scratch = Vec::new();
+		let engine = &state.engine;
+		let drawn = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+			for &(z, kx, ky) in taken.iter() {
+				let picture = if fine {
+					sprites::fine_picture(engine, &dir, z as usize, kx, ky, &mut scratch)?
+				} else {
+					sprites::chunk_picture(engine, &dir, z as usize, kx, ky, &mut scratch)?
+				};
+				let p = match picture {
+					Some(hash) => sprites::hash_parts(hash),
+					None => [0; 4],
+				};
+				out.extend([z as f32, kx as f32, ky as f32, p[0] as f32, p[1] as f32, p[2] as f32, p[3] as f32].map(ByondValue::num));
+			}
+			if !out.is_empty() {
+				write_values(api, &args[1], &out)?;
+			}
+			Ok(())
+		}));
+		state.out = out;
+		if !matches!(drawn, Ok(Ok(()))) {
+			// DM gets none of this batch: every chunk taken waits to be drawn again
+			if let Some(chunks) = state.engine.chunks.as_mut() {
+				for &(z, kx, ky) in taken.iter() {
+					chunks.mark(z as usize, kx, ky);
+				}
+			}
+		}
+		drawn.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+		Ok(left as f32)
 	})
 }
