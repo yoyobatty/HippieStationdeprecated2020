@@ -675,3 +675,84 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 	return TRUE
 
 #undef BOT_WARD_STOPS
+
+// ---------------------------------------------------------------------------------------------
+// The Detective: questioning whoever's about
+// ---------------------------------------------------------------------------------------------
+// A detective at a body scanned it and guessed (a scan names whoever last hit them seven times in ten, bare-handed, and three in ten
+// in gloves: goals/detective.dm), though the best evidence in any case is somebody who saw it. Everybody keeps what they saw as facts
+// (bot_memory.dm) and will say who did it when asked (killing_known_line()), if they're the sort to say. So after the scan the detective
+// asks the people about the scene, a few words each: whoever saw it says so, the rest say they didn't, and a name from somebody who saw
+// it goes on the records as the scan's would, with who said so. With nobody who saw, the scan's guess is all it has, as before.
+
+/// Most people it asks at one scene.
+#define BOT_QUESTIONS_MOST 3
+/// How near it has to be to ask, a bystander's near enough: nobody shouts across a room at somebody to ask about a killing.
+#define BOT_QUESTION_RANGE 5
+
+/datum/bot_step/paced/question_witnesses
+	max_clicks = 8
+	var/list/asked
+	var/mob/living/carbon/human/suspect
+	var/mob/living/carbon/human/told_by
+
+/datum/bot_step/paced/question_witnesses/start(datum/bot_brain/bot)
+	asked = list()
+	suspect = null
+	told_by = null
+	return TRUE
+
+/datum/bot_step/paced/question_witnesses/do_click(datum/bot_brain/bot)
+	var/mob/living/carbon/human/body = bot.current_goal?.target
+	if(QDELETED(body) || suspect || length(asked) >= BOT_QUESTIONS_MOST)
+		return FALSE
+	var/mob/living/carbon/human/who
+	for(var/mob/living/carbon/human/H in view(BOT_QUESTION_RANGE, bot.owner))
+		if(H == bot.owner || H == body || H.stat != CONSCIOUS || (H in asked) || !H.bot_brain || H.bot_brain.gym_frozen)
+			continue //somebody who's a player answers for themselves
+		if(!who || get_dist(bot.owner, H) < get_dist(bot.owner, who))
+			who = H
+	if(!who)
+		return FALSE
+	asked += who
+	bot.owner.face_atom(who)
+	bot.human_pause(who)
+	bot_say(bot.owner, pick("[who.first_name()], did you see what happened to [body.first_name()]?", "[who.first_name()], were you here? Did you see who did this?", "Excuse me, [who.first_name()]. Anything to tell me about [body.first_name()]?"))
+	bot_tally("witnesses questioned")
+	var/datum/bot_brain/theirs = who.bot_brain
+	var/line = theirs.killing_known_line(bot.owner, "who killed [lowertext(body.real_name)]")
+	if(line)
+		theirs.say_after_typing(line)
+		for(var/datum/bot_fact/F as anything in theirs.facts_about(body.real_name, list(BOT_FACT_KILLED), FALSE, TRUE))
+			var/mob/living/carbon/human/doer = F.actor?.resolve()
+			if(F.hops <= 1 && istype(doer) && doer != bot.owner && doer != body)
+				suspect = doer
+				told_by = who
+				break
+	else
+		theirs.say_after_typing(pick("Didn't see anything.", "I only just got here.", "No idea what happened.", "Wasn't looking, sorry."))
+	wait_for = rand(2 SECONDS, 4 SECONDS)
+	clicks++
+	return TRUE
+
+/datum/bot_step/paced/question_witnesses/finish(datum/bot_brain/bot)
+	var/mob/living/carbon/human/body = bot.current_goal?.target
+	if(QDELETED(body))
+		return GOAL_STEP_FAIL
+	GLOB.bot_closed_cases[REF(body)] = TRUE
+	if(suspect && !QDELETED(suspect))
+		bot.report_testimony(body, suspect, told_by)
+	else
+		bot.report_case(body) //nobody who saw: the scan's guess
+	return GOAL_STEP_SUCCESS
+
+/// Calls in who a witness says did it: on the records for murder as a scan would put somebody, and said on the radio with who said so.
+/datum/bot_brain/proc/report_testimony(mob/living/carbon/human/body, mob/living/carbon/human/suspect, mob/living/carbon/human/witness)
+	var/where = get_area_name(body, TRUE)
+	bot_log(src, "[witness] saw [suspect] kill [body] in [where]")
+	bot_tally("cases named by a witness")
+	file_murder(suspect, "[witness.real_name] told the Detective they saw them kill [body.real_name] in [where].")
+	bot_say(owner, ";Security, [body.real_name] was killed in [where]. [witness.first_name()] saw it: it was [suspect.real_name]. Pick them up.")
+
+#undef BOT_QUESTIONS_MOST
+#undef BOT_QUESTION_RANGE
