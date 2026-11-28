@@ -311,6 +311,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 		if(B && assign_goal(new /datum/bot_goal/drop_off(B, order["area"], order["by"])))
 			bot_tally("chem orders filled")
 		return
+	leave_beaker_in_lab(brew) //nobody's order: for Medbay's cryo tubes, say (goals/reaction_planner.dm)
 
 /// Dispenser flat: a chemist asks Botany for something to put in the grinder instead.
 /datum/bot_brain/proc/ask_for_poppies()

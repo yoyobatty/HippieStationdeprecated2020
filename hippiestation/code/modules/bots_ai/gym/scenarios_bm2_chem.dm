@@ -715,14 +715,12 @@
 /datum/bot_scenario/patient/fridge/poisoned_none/post_spawn()
 	patient = stand_in(first_marker("C"), "Pat Patient")
 	patient.adjustToxLoss(40)
-	if("bot_chem_demand" in GLOB.vars)
-		GLOB.vars["bot_chem_demand"] = list()
 
 /datum/bot_scenario/patient/fridge/poisoned_none/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	var/list/demand = GLOB.vars["bot_chem_demand"]
-	return (length(demand) && demand[/datum/reagent/medicine/charcoal]) ? BOT_GYM_PASS : BOT_GYM_PENDING
+	return (bot_transcript_said("Medbay's gone without") && length(demand) && demand[/datum/reagent/medicine/charcoal]) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 /datum/bot_scenario/patient/fridge/bruised
 	name = "doctor out of kit takes a bicaridine pill out of Medbay's fridge for a bruised patient"
@@ -739,3 +737,59 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	return patient.reagents?.has_reagent(/datum/reagent/medicine/bicaridine) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Medbay's cryo cell had nothing to put in it, so a doctor said so: the chemist makes cryoxadone and leaves the beaker on a lab table.
+/datum/bot_scenario/chem_planned/picks/cryo
+	name = "chem picks: the cryo tubes have no beaker, so the chemist makes cryoxadone and leaves it on a lab table"
+	desc = "Medbay's fridge is full, and a doctor has gone to load the cryo cell and found no beaker of cryoxadone about. The chemist makes one, from stable plasma, acetone and unstable mutagen worked out from what the dispenser pours, and leaves it on a table in the lab."
+	layout = list(
+		"#########",
+		"#D.H.P.C#",
+		"#.......#",
+		"#.B.Y.bt#",
+		"#......M#",
+		"#########")
+	left_out = list(/datum/reagent/medicine/cryoxadone)
+	wanted_any = list(/datum/reagent/medicine/cryoxadone)
+	time_limit = 400 SECONDS
+
+/datum/bot_scenario/chem_planned/picks/cryo/setup()
+	..()
+	if(text2path("/datum/bot_planner"))
+		call("/proc/bot_note_chem_demand")(/datum/reagent/medicine/cryoxadone)
+
+/datum/bot_scenario/chem_planned/picks/cryo/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/turf/T in markers["t"])
+		for(var/obj/item/reagent_containers/glass/beaker/B in T)
+			if(B.reagents.get_reagent_amount(/datum/reagent/medicine/cryoxadone) >= 20)
+				log_line("left [B] with [round(B.reagents.get_reagent_amount(/datum/reagent/medicine/cryoxadone), 0.1)]u of cryoxadone on the table")
+				return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// A doctor sent to load the cryo tubes finds no beaker of cryoxadone about: the chemist hears of it.
+/datum/bot_scenario/cryo_goes_without
+	name = "cryo: a doctor sent to load an empty cell finds no beaker for it, and Medbay's gone without cryoxadone"
+	desc = "An empty cryo cell and no beaker of cryoxadone anywhere. The doctor looks for one, finds none, and the chemist's list of what Medbay wants made has cryoxadone on it."
+	job = "Medical Doctor"
+	layout = list(
+		"#########",
+		"#B.....Y#",
+		"#########")
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/cryo_goes_without/build_tile(turf/T, char)
+	if(char == "Y")
+		place(char, new /obj/machinery/atmospherics/components/unary/cryo_cell(T))
+		return
+	return ..()
+
+/datum/bot_scenario/cryo_goes_without/make_goal()
+	return new /datum/bot_goal/load_cryo_beaker()
+
+/datum/bot_scenario/cryo_goes_without/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/demand = GLOB.vars["bot_chem_demand"]
+	return (bot_transcript_said("gone without it") && length(demand) && demand[/datum/reagent/medicine/cryoxadone]) ? BOT_GYM_PASS : BOT_GYM_PENDING

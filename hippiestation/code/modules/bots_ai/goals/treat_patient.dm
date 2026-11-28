@@ -1182,6 +1182,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		return
 	var/obj/item/reagent_containers/glass/B = bot.find_reachable_healing_beaker()
 	if(!B)
+		bot_note_chem_demand(/datum/reagent/medicine/cryoxadone) //a cell with nothing for it: the chemist makes a beaker (goals/reaction_planner.dm)
+		bot_log(bot, "no beaker of cryoxadone for the cryo cell: Medbay's gone without it")
 		return
 	cell = C
 	target = B

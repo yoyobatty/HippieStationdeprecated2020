@@ -817,6 +817,7 @@ GLOBAL_LIST_INIT(bot_medicine_uses, list(
 	/datum/reagent/medicine/mutadone = list("mutations", "pill", 1),
 	/datum/reagent/medicine/antihol = list("booze", "pill", 1),
 	/datum/reagent/medicine/morphine = list("pain", "pill", 1),
+	/datum/reagent/medicine/cryoxadone = list("cryo", "beaker", 0), //a beaker left in the lab for the cryo tubes (find_reachable_healing_beaker()), made when one's wanted
 ))
 
 /// Reagent type -> when somebody last went to look for it and found none (a doctor with no antitoxin pill for a poisoned patient, a cryo
@@ -1159,6 +1160,7 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 		if(suspend_goal_for(G))
 			return TRUE
 	bot_note_chem_demand(wanted[antitox ? 1 : 2])
+	bot_log(src, "nothing in the fridge for [bot_reagent_name(wanted[antitox ? 1 : 2])]: Medbay's gone without it")
 	return FALSE
 
 /// The first pill or patch in the fridge of one of these, in the order asked.
@@ -1222,3 +1224,50 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 			bot.put_away(held, allow_equip = FALSE)
 		bot_log(bot, "took a [P.name] out of [F]")
 	return taken ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+/// A beaker it made, set down on a table in the lab: where whoever's after it looks (Medbay's cryo tubes: find_reachable_healing_beaker()).
+/datum/bot_brain/proc/leave_beaker_in_lab(list/brew)
+	var/obj/item/reagent_containers/glass/beaker/B = brew_beaker()
+	if(!B || !is_carried(B))
+		return
+	var/obj/structure/table/best
+	var/best_dist
+	for(var/obj/structure/table/T as anything in bot_instances_of(/obj/structure/table))
+		if(T.z != owner.z || !is_medbay_chemistry(T) || !table_is_bare(T)) //goals/cook.dm
+			continue
+		var/dist = get_dist(owner, T)
+		if(best && dist >= best_dist)
+			continue
+		best = T
+		best_dist = dist
+	if(best && can_walk_lawfully_to(best) && assign_goal(new /datum/bot_goal/leave_beaker(B, best)))
+		bot_tally("beakers left in the lab")
+
+/datum/bot_goal/leave_beaker
+	lawful = TRUE
+	doing = "leaving a beaker in the lab"
+	var/obj/item/reagent_containers/glass/beaker/beaker
+
+/datum/bot_goal/leave_beaker/New(obj/item/reagent_containers/glass/beaker/B, atom/table)
+	. = ..()
+	beaker = B
+	target = table
+
+/datum/bot_goal/leave_beaker/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target) || QDELETED(beaker) || !bot.is_carried(beaker))
+		target = null
+
+/datum/bot_goal/leave_beaker/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/set_beaker_down())
+	return list(S)
+
+/datum/bot_step/set_beaker_down/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/leave_beaker/G = bot.current_goal
+	if(!istype(G) || QDELETED(G.beaker) || QDELETED(G.target) || !bot.owner.Adjacent(G.target) || !bot.is_carried(G.beaker))
+		return GOAL_STEP_FAIL
+	if(!bot.use_tool_on(G.beaker, G.target) || bot.is_carried(G.beaker))
+		return GOAL_STEP_FAIL
+	var/datum/reagent/master = G.beaker.reagents.get_master_reagent()
+	bot_log(bot, "left [G.beaker] of [master ? master.name : "nothing"] on [G.target]")
+	return GOAL_STEP_SUCCESS
