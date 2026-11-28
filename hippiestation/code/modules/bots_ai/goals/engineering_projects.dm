@@ -898,3 +898,173 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	if(!istype(G))
 		return GOAL_STEP_FAIL
 	return bot_machine_built(G.site, G.result_type) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Pipes a bomb took
+// ---------------------------------------------------------------------------------------------
+// A pipe, a vent, a pump or a valve that's destroyed (or unwrenched) leaves its fitting on the floor as an /obj/item/pipe, and the line's
+// open at that tile. The player's way is a wrench on the fitting, which builds it back facing as it lay, if it joins the lines beside it
+// (pipe/construction.dm wrench_act()). Nothing did that, so a distribution loop with a hole in it stayed open for the rest of the round,
+// leaking into the room and starving the ones beyond. The Atmospheric Technicians, and the engineers when there are no technicians, go
+// for any fitting lying where it would join a line, one wrench at a time.
+
+/// How many of this fitting's open ends meet a line already laid (a pipe or device beside it that opens back towards it, on its layer).
+/// 0 for one lying where nothing would take it.
+/proc/bot_pipe_joins(obj/item/pipe/P)
+	var/turf/T = P.loc
+	if(!isturf(T) || !P.pipe_type)
+		return 0
+	var/open_ends = SSair.get_init_dirs(P.pipe_type, P.fixed_dir())
+	. = 0
+	for(var/direction in GLOB.cardinals)
+		if(!(open_ends & direction))
+			continue
+		for(var/obj/machinery/atmospherics/M in get_step(T, direction))
+			if(M.piping_layer != P.piping_layer && !(M.pipe_flags & PIPING_ALL_LAYER))
+				continue
+			if(M.GetInitDirections() & turn(direction, 180))
+				.++
+				break
+
+/// Whether the wrench would take it where it lies: nothing hogging the tile, no line of the sort there already.
+/proc/bot_pipe_takes(obj/item/pipe/P)
+	var/turf/T = P.loc
+	if(!isturf(T) || !P.pipe_type)
+		return FALSE
+	var/obj/machinery/atmospherics/fakeA = P.pipe_type
+	var/flags = initial(fakeA.pipe_flags)
+	for(var/obj/machinery/atmospherics/M in T)
+		if(M.pipe_flags & flags & PIPING_ONE_PER_TURF)
+			return FALSE
+		if(M.piping_layer != P.piping_layer && !((M.pipe_flags | flags) & PIPING_ALL_LAYER))
+			continue
+		if(M.GetInitDirections() & SSair.get_init_dirs(P.pipe_type, P.fixed_dir()))
+			return FALSE
+	return TRUE
+
+/datum/bot_brain
+	var/pipes_put_back = 0
+
+/// The fitting this bot knows of lying where it'd join a line that's open, that it can get to.
+/datum/bot_brain/proc/find_pipe_to_fit()
+	repair_door_plan = null
+	var/list/found = list() //fitting -> how far, less how well it fits
+	for(var/obj/item/pipe/P as anything in bot_instances_of(/obj/item/pipe))
+		if(QDELETED(P) || !isturf(P.loc) || P.z != owner.z || !(gym_run || is_station_level(P.z)) || !P.pipe_type)
+			continue
+		if(gym_run && get_area(P) != get_area(owner))
+			continue
+		var/key = REF(P)
+		if(LAZYACCESS(machine_blocked, key) > world.time || taken_by_another(P) || !bot_rebuild_place_ok(P))
+			continue
+		var/joins = bot_pipe_joins(P)
+		if(!joins || !bot_pipe_takes(P))
+			continue
+		var/list/info = GLOB.bot_wreck_alarms[key]
+		if(!info)
+			info = list("since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
+			GLOB.bot_wreck_alarms[key] = info
+		if(world.time < info["since"] + info["notice"] && !(P in view(7, owner)))
+			continue
+		if(in_bad_air(P) && !is_eva_ready())
+			continue
+		found[P] = get_dist(owner, P) - joins * 3 //one that closes a gap at both ends first
+	if(!length(found))
+		return null
+	var/tries = 0
+	for(var/obj/item/pipe/P as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
+		if(gym_run || can_walk_lawfully_to(P))
+			return P
+		repair_door_plan = repair_doorstep(get_turf(P))
+		if(repair_door_plan)
+			return P
+		LAZYSET(machine_blocked, REF(P), world.time + 10 MINUTES)
+		if(++tries >= 3)
+			break
+	return null
+
+/datum/bot_duty/fit_pipes
+	name = "putting the pipes back"
+	jobs = list("Atmospheric Technician", "Station Engineer", "Chief Engineer")
+	interval_min = 300
+	interval_max = 900
+	priority = 3
+
+/datum/bot_duty/fit_pipes/try_start(datum/bot_brain/bot)
+	var/obj/item/pipe/P = bot.find_pipe_to_fit()
+	var/list/plan = bot.repair_door_plan
+	bot.repair_door_plan = null
+	return P ? bot.assign_goal(new /datum/bot_goal/fit_pipe(P, plan)) : FALSE
+
+/datum/bot_goal/fit_pipe
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "putting a pipe back"
+	var/turf/site
+	var/pipe_type
+
+/datum/bot_goal/fit_pipe/New(obj/item/pipe/P, list/door_plan)
+	. = ..()
+	target = P
+	site = get_turf(P)
+	pipe_type = P.pipe_type
+	set_door_plan(door_plan)
+
+/datum/bot_goal/fit_pipe/door_reason()
+	return "put a pipe back"
+
+/datum/bot_goal/fit_pipe/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target) || !isturf(target.loc))
+		target = null
+
+/datum/bot_goal/fit_pipe/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/fit_pipe/S = new
+	S.steps = list(new /datum/bot_step/take_tool/wrench())
+	S.steps += steps_in()
+	S.steps += new /datum/bot_step/move_to()
+	S.steps += new /datum/bot_step/paced/wrench_pipe()
+	return list(S)
+
+/datum/bot_goal/fit_pipe/on_success(datum/bot_brain/bot)
+	bot.pipes_put_back++
+	bot_tally("pipes put back")
+	bot_log(bot, "put the pipe back at [bot_coord(site)]")
+	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/fit_pipes), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+
+/datum/bot_goal/fit_pipe/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+
+/datum/bot_strategy/fit_pipe/is_feasible(datum/bot_brain/bot)
+	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/// A wrench on the fitting, from beside it.
+/datum/bot_step/paced/wrench_pipe
+	max_clicks = 4
+
+/datum/bot_step/paced/wrench_pipe/start(datum/bot_brain/bot)
+	var/obj/item/pipe/P = bot.current_goal?.target
+	return istype(P) && !QDELETED(P) && bot.owner.Adjacent(P)
+
+/datum/bot_step/paced/wrench_pipe/do_click(datum/bot_brain/bot)
+	var/obj/item/pipe/P = bot.current_goal?.target
+	if(!istype(P) || QDELETED(P) || !isturf(P.loc) || !bot.owner.Adjacent(P))
+		return FALSE
+	var/obj/item/wrench/wrench = bot.find_carried_tool(/obj/item/wrench)
+	if(!wrench)
+		return FALSE
+	bot.use_tool_on(wrench, P) //pipe/construction.dm wrench_act(): the line's built where it lay, facing as it did
+	wait_for = 3
+	return FALSE
+
+/datum/bot_step/paced/wrench_pipe/finish(datum/bot_brain/bot)
+	var/datum/bot_goal/fit_pipe/G = bot.current_goal
+	if(!istype(G))
+		return GOAL_STEP_FAIL
+	var/obj/item/pipe/P = G.target
+	if(!QDELETED(P) && isturf(P.loc))
+		return GOAL_STEP_FAIL //still lying there: it wouldn't take
+	for(var/obj/machinery/atmospherics/M in G.site)
+		if(istype(M, G.pipe_type))
+			return GOAL_STEP_SUCCESS
+	return GOAL_STEP_FAIL
