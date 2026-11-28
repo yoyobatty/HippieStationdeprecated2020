@@ -603,6 +603,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 /datum/bot_brain/proc/find_wreck_to_rebuild()
 	repair_door_plan = null
 	var/list/found = list()
+	var/list/in_sight = view(7, owner)
 	var/list/candidates = list()
 	for(var/path in list(/obj/structure/frame/machine, /obj/structure/frame/computer, /obj/machinery/computer))
 		candidates += bot_instances_of(path)
@@ -620,7 +621,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 		if(!info)
 			info = list("since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
 			GLOB.bot_wreck_alarms[key] = info
-		if(world.time < info["since"] + info["notice"] && !(A in view(7, owner)))
+		if(world.time < info["since"] + info["notice"] && !(A in in_sight))
 			continue
 		if(in_bad_air(A) && !is_eva_ready())
 			continue
@@ -949,6 +950,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 /datum/bot_brain/proc/find_pipe_to_fit()
 	repair_door_plan = null
 	var/list/found = list() //fitting -> how far, less how well it fits
+	var/list/in_sight = view(7, owner)
 	for(var/obj/item/pipe/P as anything in bot_instances_of(/obj/item/pipe))
 		if(QDELETED(P) || !isturf(P.loc) || P.z != owner.z || !(gym_run || is_station_level(P.z)) || !P.pipe_type)
 			continue
@@ -964,7 +966,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 		if(!info)
 			info = list("since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
 			GLOB.bot_wreck_alarms[key] = info
-		if(world.time < info["since"] + info["notice"] && !(P in view(7, owner)))
+		if(world.time < info["since"] + info["notice"] && !(P in in_sight))
 			continue
 		if(in_bad_air(P) && !is_eva_ready())
 			continue
@@ -1068,3 +1070,235 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 		if(istype(M, G.pipe_type))
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Floors a bomb took
+// ---------------------------------------------------------------------------------------------
+// A blast scorches and cracks tiles, and blows others clean off to the plating. Nobody put a floor back, so a bombed hallway stayed a patchwork
+// of bare plating for the round. Each tile that's scorched, cracked or taken up to plating in a room (not maintenance, which is plating
+// anyway) goes on a list as it happens, and an engineer takes the nearest, the player's way (floor.dm, plating.dm): a crowbar prises a
+// damaged tile off (floor/remove_tile(): the broken plating, no tile), a lit welder smooths damaged plating, and a floor tile from the stack
+// goes on the clean plating.
+
+/// turf -> list("tile" = what was on it, "since", "notice")
+GLOBAL_LIST_EMPTY(bot_bad_floors)
+
+/// Bad floors the engineers keep track of at most
+#define BOT_BAD_FLOORS_MAX 400
+
+/// A tile that's just been scorched, cracked, or taken off.
+/proc/bot_note_bad_floor(turf/T, tile_type)
+	if(!istype(T, /turf/open/floor) || !length(GLOB.bot_brains) || !SSticker.HasRoundStarted())
+		return
+	var/area/where = get_area(T)
+	if(!is_station_level(T.z) && !istype(where, /area/bot_gym))
+		return
+	if(!bot_rebuild_place_ok(T) || istype(where, /area/maintenance) || istype(where, /area/solar) || istype(where, /area/mine) || istype(where, /area/lavaland) || istype(where, /area/construction))
+		return
+	if(GLOB.bot_bad_floors[T])
+		return
+	if(length(GLOB.bot_bad_floors) >= BOT_BAD_FLOORS_MAX)
+		GLOB.bot_bad_floors.Cut(1, 2) //a whole deck blown out: the oldest are let go, they'll be seen when somebody walks by
+	GLOB.bot_bad_floors[T] = list("tile" = tile_type, "since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
+
+/turf/open/floor/break_tile()
+	var/was_broken = broken
+	var/was_tile = floor_tile
+	. = ..()
+	if(!was_broken && broken)
+		bot_note_bad_floor(src, was_tile)
+
+/turf/open/floor/burn_tile()
+	var/was_damaged = broken || burnt
+	var/was_tile = floor_tile
+	. = ..()
+	if(!was_damaged && burnt)
+		bot_note_bad_floor(src, was_tile)
+
+/turf/open/floor/make_plating()
+	var/was_tile = floor_tile
+	var/turf/was_here = src //the turf's replaced under this proc: what's left of src is what was there
+	. = ..()
+	if(was_tile)
+		bot_note_bad_floor(was_here, was_tile)
+
+/// Whether it knows of a stack of this lying on the floor it could go and take.
+/datum/bot_brain/proc/loose_stack_known(path)
+	for(var/obj/item/stack/S as anything in bot_instances_of(path))
+		if(QDELETED(S) || !isturf(S.loc) || S.z != owner.z || !knows_of(S))
+			continue
+		if(gym_run && get_area(S) != get_area(owner))
+			continue
+		return TRUE
+	return FALSE
+
+/datum/bot_brain
+	var/floors_put_back = 0
+	var/floor_work_blocked_until = 0
+
+/// Whether this floor still needs seeing to: a damaged tile, damaged plating, or bare plating where there was a tile.
+/proc/bot_floor_wants_work(turf/T)
+	var/turf/open/floor/F = T
+	if(!istype(F) || (F.flags_1 & NODECONSTRUCT_1))
+		return FALSE
+	if(F.broken || F.burnt)
+		return TRUE
+	return !F.intact && !istype(F, /turf/open/floor/engine) && !(locate(/obj/structure/lattice) in F) && GLOB.bot_bad_floors[F] && GLOB.bot_bad_floors[F]["tile"]
+
+/// The nearest bad floor this engineer has heard of or can see, that it can get to.
+/datum/bot_brain/proc/find_floor_to_fix()
+	repair_door_plan = null
+	var/list/found = list()
+	var/list/in_sight = view(7, owner)
+	for(var/turf/T as anything in GLOB.bot_bad_floors.Copy())
+		if(!bot_floor_wants_work(T))
+			GLOB.bot_bad_floors -= T
+			continue
+		if(T.z != owner.z || (gym_run && get_area(T) != get_area(owner)))
+			continue
+		var/list/info = GLOB.bot_bad_floors[T]
+		if(LAZYACCESS(machine_blocked, REF(T)) > world.time || taken_by_another(T))
+			continue
+		if(world.time < info["since"] + info["notice"] && !(T in in_sight))
+			continue
+		if(in_bad_air(T) && !is_eva_ready())
+			continue
+		found[T] = get_dist(owner, T)
+	if(!length(found))
+		return null
+	var/tries = 0
+	for(var/turf/T as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
+		if(gym_run || can_walk_lawfully_to(T))
+			return T
+		repair_door_plan = repair_doorstep(T)
+		if(repair_door_plan)
+			return T
+		LAZYSET(machine_blocked, REF(T), world.time + 10 MINUTES)
+		if(++tries >= 3)
+			break
+	return null
+
+/datum/bot_duty/lay_floors
+	name = "putting the floor back"
+	jobs = list("Station Engineer", "Chief Engineer")
+	interval_min = 300
+	interval_max = 900
+	priority = 1
+
+/datum/bot_duty/lay_floors/try_start(datum/bot_brain/bot)
+	if(!length(GLOB.bot_bad_floors) || world.time < bot.floor_work_blocked_until)
+		return FALSE
+	var/turf/T = bot.find_floor_to_fix()
+	var/list/plan = bot.repair_door_plan
+	bot.repair_door_plan = null
+	return T ? bot.assign_goal(new /datum/bot_goal/fix_floor(T, plan)) : FALSE
+
+/datum/bot_goal/fix_floor
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "putting a floor tile back"
+
+/datum/bot_goal/fix_floor/New(turf/T, list/door_plan)
+	. = ..()
+	target = T
+	set_door_plan(door_plan)
+
+/datum/bot_goal/fix_floor/door_reason()
+	return "put a floor tile back"
+
+/datum/bot_goal/fix_floor/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/fix_floor/S = new
+	S.steps = list(new /datum/bot_step/take_tool/crowbar(), new /datum/bot_step/get_floor_tiles())
+	S.steps += steps_in()
+	S.steps += new /datum/bot_step/move_to()
+	S.steps += new /datum/bot_step/paced/fix_floor()
+	return list(S)
+
+/datum/bot_goal/fix_floor/on_success(datum/bot_brain/bot)
+	bot.floors_put_back++
+	bot_tally("floor tiles put back")
+	GLOB.bot_bad_floors -= target
+	bot_log(bot, "put the floor back at [bot_coord(target)]")
+	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/lay_floors), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+
+/datum/bot_goal/fix_floor/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+
+/datum/bot_strategy/fix_floor/is_feasible(datum/bot_brain/bot)
+	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/// A floor tile to lay: made from a sheet of metal if it has one, or fetched; and a welder if the plating's damaged under it.
+/datum/bot_step/get_floor_tiles
+	var/list/tried
+
+/datum/bot_step/get_floor_tiles/execute(datum/bot_brain/bot)
+	var/turf/open/floor/F = bot.current_goal?.target
+	if(!istype(F))
+		return GOAL_STEP_FAIL
+	var/list/needs = list()
+	if(!F.intact && (F.broken || F.burnt) && !bot.find_carried_tool(/obj/item/weldingtool))
+		needs += /obj/item/weldingtool
+	if(!bot.carried_stack(/obj/item/stack/tile/plasteel, 1))
+		if(bot.carried_stack(/obj/item/stack/sheet/metal, 1))
+			bot.make_from_metal(/obj/item/stack/tile/plasteel) //a sheet of metal makes tiles in the stack's menu (goals/repair_hull.dm)
+		if(!bot.carried_stack(/obj/item/stack/tile/plasteel, 1))
+			// Tiles if it knows of a stack lying about, else a sheet of metal (which makes four, and is the commonest thing in Engineering)
+			needs += bot.loose_stack_known(/obj/item/stack/tile/plasteel) ? /obj/item/stack/tile/plasteel : /obj/item/stack/sheet/metal
+	for(var/path in needs)
+		var/obj/item/wanted = path
+		if(LAZYFIND(tried, path))
+			bot_log(bot, "none to be had of [initial(wanted.name)] for the floor at [bot_coord(F)]")
+			bot.floor_work_blocked_until = world.time + 5 MINUTES
+			return GOAL_STEP_FAIL
+		LAZYADD(tried, path)
+		var/datum/bot_goal/acquire_item_type/get = new
+		get.item_type = path
+		get.lawful = TRUE
+		get.doing = "getting [initial(wanted.name)] for a floor"
+		return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+	return GOAL_STEP_SUCCESS
+
+/// A damaged tile prised up, damaged plating welded smooth, a tile laid: whatever the floor wants next.
+/datum/bot_step/paced/fix_floor
+	max_clicks = 8
+
+/datum/bot_step/paced/fix_floor/do_click(datum/bot_brain/bot)
+	var/turf/open/floor/F = bot.current_goal?.target
+	var/mob/living/carbon/human/H = bot.owner
+	if(!istype(F) || H.incapacitated() || !H.Adjacent(F))
+		return FALSE
+	H.face_atom(F)
+	if(F.intact && (F.broken || F.burnt))
+		var/obj/item/crowbar/bar = bot.find_carried_tool(/obj/item/crowbar)
+		if(!bar)
+			return FALSE
+		bot.use_tool_on(bar, F) //crowbar_act(): the broken plating comes off, no tile
+		wait_for = 3
+		return TRUE
+	if(F.broken || F.burnt)
+		var/obj/item/weldingtool/W = bot.find_carried_tool(/obj/item/weldingtool)
+		if(!W || !bot.ready_in_hand(W))
+			return FALSE
+		bot.equip_welding_eye_protection()
+		if(!W.isOn())
+			bot.toggle_in_hand(W)
+		if(!W.isOn())
+			return FALSE
+		bot.use_tool_on(W, F) //plating.dm welder_act(): the dents smoothed
+		if(!QDELETED(W) && W.isOn() && H.is_holding(W))
+			bot.toggle_in_hand(W)
+		wait_for = 3
+		return TRUE
+	if(!F.intact)
+		var/obj/item/stack/tile/plasteel/tile = bot.carried_stack(/obj/item/stack/tile/plasteel, 1)
+		if(!tile)
+			return FALSE
+		bot.use_tool_on(tile, F) //plating.dm attackby(): the tile goes down
+		wait_for = 3
+		return TRUE
+	return FALSE
+
+/datum/bot_step/paced/fix_floor/finish(datum/bot_brain/bot)
+	var/turf/open/floor/F = bot.current_goal?.target
+	return (istype(F) && F.intact && !F.broken && !F.burnt) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
