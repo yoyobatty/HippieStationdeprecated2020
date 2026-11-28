@@ -70,7 +70,7 @@
 		fail_reason = "no planner in this build"
 		return BOT_GYM_FAIL
 	var/list/sources = dispenser_sources(/obj/machinery/chem_dispenser)
-	var/planner = call("/proc/bot_planner_for")(sources, list("heat", "cool", "press", "spin"))
+	var/datum/planner = call("/proc/bot_planner_for")(sources, list("heat", "cool", "press", "spin"))
 	var/list/makeable = call("/proc/bot_makeable_reagents")()
 	var/medicines = 0
 	var/planned = 0
@@ -88,6 +88,7 @@
 	var/worst_name
 	var/total_ms = 0
 	var/plans_made = 0
+	var/list/given_up = list()
 	for(var/reagent in makeable)
 		var/medicine = ispath(reagent, /datum/reagent/medicine)
 		if(medicine)
@@ -96,13 +97,21 @@
 			continue //poured, not made
 		var/plan_mark = TICK_USAGE_REAL
 		var/list/brew = call(planner, "plan")(reagent, 100)
+		// What one call held the tick for: the build with the planner's budget gives a plan up in its first go when it's too much for one
+		// tick (and finishes it in the background); "before" has no budget, and the call is the whole plan
 		var/plan_ms = TICK_DELTA_TO_MS(TICK_USAGE_REAL - plan_mark)
-		if(brew)
+		if(plan_ms > worst_ms)
+			worst_ms = plan_ms
+			worst_name = bot_reagent_name_of(reagent)
+		var/list/pending = ("pending" in planner.vars) ? planner.vars["pending"] : null //(no such var before the budget)
+		if(!brew && length(pending) && pending["[reagent]|100"])
+			// Left for the background: made here in full to check the beaker against the plan
+			var/full_mark = TICK_USAGE_REAL
+			brew = call(planner, "plan")(reagent, 100, 2) //BOT_PLAN_UNLIMITED
+			given_up += "[bot_reagent_name_of(reagent)] ([round(TICK_DELTA_TO_MS(TICK_USAGE_REAL - full_mark) + plan_ms)] ms in all)"
+		else if(brew)
 			plans_made++
 			total_ms += plan_ms
-			if(plan_ms > worst_ms)
-				worst_ms = plan_ms
-				worst_name = bot_reagent_name_of(reagent)
 		if(!brew)
 			var/why = call(planner, "why_not")(reagent)
 			if(medicine)
@@ -143,7 +152,8 @@
 	log_line("[length(makeable)] reagents a usable reaction makes; [length(sources & makeable)] of them the dispenser pours itself")
 	log_line("planned from a stock chem dispenser: [planned] ([planned_medicines] of the [medicines] medicines)")
 	log_line("made in several beakers poured together: [length(in_several_beakers)] ([jointext(in_several_beakers, ", ")])")
-	log_line("planning cost: [round(total_ms / max(plans_made, 1), 0.1)] ms a plan on average, the worst [round(worst_ms, 1)] ms ([worst_name])")
+	log_line("planning cost: [round(total_ms / max(plans_made, 1), 0.1)] ms a plan on average, the worst single tick [round(worst_ms, 1)] ms ([worst_name]); the planner's own count of its longest go: [("worst_slice_ms" in planner.vars) ? "[round(planner.vars["worst_slice_ms"], 0.1)] ms" : "none (no budget)"]")
+	log_line("too costly for one tick, given up in the first go and made in the background in the game: [length(given_up)] ([jointext(given_up, ", ")])")
 	log_line("beaker agrees with the plan: [right] of [planned] ([right_medicines] of the [planned_medicines] medicines)")
 	var/list/machine_text = list()
 	for(var/machine in by_machine)
@@ -160,6 +170,9 @@
 		log_line("   no way found: [line]")
 	log_line("what stops the rest, by the first thing they lack: [jointext(blocker_text, ", ")]")
 	log_line("plan and beaker disagree: [jointext(wrong, "; ")]")
+	if(worst_ms > 50)
+		fail_reason = "[worst_name]'s plan held the tick for [round(worst_ms)] ms: no plan may take more than about 20"
+		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
 
@@ -213,6 +226,12 @@
 /datum/bot_scenario/chem_planned/make_goal()
 	if(!hascall(brain, "planned_brew")) //a build without the planner
 		return ..()
+	// A plan too costly for one tick is given up on in the first ask (and finished in the background); the goal here is made once, so the plan
+	// is worked out in full first (a chemist in a round asks again and gets it)
+	var/datum/planner = call(brain, "chem_planner")()
+	if(planner && hascall(planner, "plan_in_background"))
+		for(var/capacity in list(50, 100))
+			call(planner, "plan")(reagent, capacity, 2) //BOT_PLAN_UNLIMITED
 	planned = call(brain, "planned_brew")(reagent, form)
 	log_line("planned: [planned ? "[round(planned["yield"], 0.1)]u of [planned["label"]], [length(planned["stages"])] stages, machines [english_list(planned["machines"], "none")], order [planned["order"]]" : "no plan"]")
 	if(!planned)
@@ -270,6 +289,41 @@
 // ---------------------------------------------------------------------------------------------
 // The bar
 // ---------------------------------------------------------------------------------------------
+
+/// A plan that's too much for one tick (Krokodil's is about 300 ms) mustn't freeze the server: the first ask gives it up inside a tick's
+/// worth of time, and it's finished a slice a tick in the background, so that a later ask has it. "Before" works it out in the one ask.
+/datum/bot_scenario/chem_plan_coverage/background
+	name = "chem sweep: a plan too costly for one tick is given up in the first go and finished in the background (no bot)"
+	desc = "No bot. A fresh planner is asked for Krokodil's plan, which takes about 300 ms to work out. The ask mustn't hold the tick for more than about 20 ms, and a few ticks later the plan has to be there."
+	time_limit = 20 SECONDS
+	var/datum/planner
+	var/reagent
+
+/datum/bot_scenario/chem_plan_coverage/background/check()
+	if(!planner)
+		var/planner_type = text2path("/datum/bot_planner")
+		if(!planner_type)
+			fail_reason = "no planner in this build"
+			return BOT_GYM_FAIL
+		planner = new planner_type(dispenser_sources(/obj/machinery/chem_dispenser), list("heat", "cool", "press", "spin")) //its own: nothing planned yet
+		reagent = text2path("/datum/reagent/drug/krokodil")
+		var/mark = TICK_USAGE_REAL
+		var/list/brew = call(planner, "plan")(reagent, 100)
+		var/first_ms = TICK_DELTA_TO_MS(TICK_USAGE_REAL - mark)
+		log_line("krokodil asked for the first time: [round(first_ms, 1)] ms held the tick, [brew ? "and the plan's there" : "no plan yet"]")
+		if(first_ms > 50)
+			fail_reason = "one ask for a plan held the tick for [round(first_ms)] ms: no plan may take more than about 20"
+			return BOT_GYM_FAIL
+		return brew ? BOT_GYM_PASS : BOT_GYM_PENDING
+	var/list/brew = call(planner, "plan")(reagent, 100)
+	if(!brew)
+		return BOT_GYM_PENDING
+	var/worst = ("worst_slice_ms" in planner.vars) ? planner.vars["worst_slice_ms"] : 0
+	log_line("krokodil's plan was there [round((world.time - start_time) / 10, 0.1)] s later (the longest go [round(worst, 0.1)] ms): [round(brew["yield"], 0.1)]u in [brew["steps"]] steps")
+	if(worst > 50)
+		fail_reason = "the plan was worked out, but one go held the tick for [round(worst)] ms"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
 
 /// The coverage count for the bar: every drink reaction in the game (a reaction that makes something a glass of has a name), how many the
 /// stock booze and soda dispensers can pour the ingredients for, and for how many a real glass, given the pours in the planned order, ends up

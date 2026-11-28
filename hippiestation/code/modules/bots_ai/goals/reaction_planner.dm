@@ -45,6 +45,13 @@
 #define BOT_PLAN_SPLIT_ALL_PART 400
 /// Beakers a plan may use: what a chemist has to hand.
 #define BOT_PLAN_MAX_BEAKERS 5
+/// Milliseconds one go at working out a plan may run before it lets go of the tick (a server tick is 50). A caller that can't wait gives the
+/// plan up for now (it's finished in the background); one that can wait goes on in the next tick.
+#define BOT_PLAN_SLICE_MS 15
+/// plan()'s modes: the budget with the rest done in the background (a goal, which can't wait), slices over ticks (a proc that can sleep), and no limit
+#define BOT_PLAN_BUDGET 0
+#define BOT_PLAN_SLICED 1
+#define BOT_PLAN_UNLIMITED 2
 
 // ---------------------------------------------------------------------------------------------
 // The game's reactions, indexed by what they make
@@ -329,6 +336,37 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/cost = 0
 	var/list/machines = list()
 
+/// How long one go at working out a plan has been running, so that no plan holds a tick for long.
+/datum/bot_plan_clock
+	var/datum/bot_planner/planner
+	var/mode = BOT_PLAN_BUDGET
+	var/slice_started
+	var/gave_up = FALSE
+
+/datum/bot_plan_clock/New(datum/bot_planner/planner, mode)
+	src.planner = planner
+	src.mode = mode
+	slice_started = TICK_USAGE_REAL
+
+/// The time this go has run since it started or last waited, in ms.
+/datum/bot_plan_clock/proc/ran()
+	return TICK_DELTA_TO_MS(TICK_USAGE_REAL - slice_started)
+
+/// TRUE if the search has to stop here: its slice is used up and it can't wait. One that can wait lets the tick go and carries on in the next.
+/datum/bot_plan_clock/proc/out_of_time()
+	if(mode == BOT_PLAN_UNLIMITED)
+		return FALSE
+	var/used = ran()
+	if(used < BOT_PLAN_SLICE_MS)
+		return FALSE
+	planner.worst_slice_ms = max(planner.worst_slice_ms, used)
+	if(mode == BOT_PLAN_BUDGET)
+		gave_up = TRUE
+		return TRUE
+	stoplag()
+	slice_started = TICK_USAGE_REAL
+	return FALSE
+
 /// What's on tap and which machines there are; plans from that.
 /datum/bot_planner
 	/// Reagent type -> TRUE for what the dispensers pour.
@@ -344,6 +382,12 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/list/busy = list()
 	/// Plans made so far: "type|capacity" -> brew list (or FALSE for none).
 	var/list/plans = list()
+	/// "type|capacity" -> TRUE for a plan that was too much for one go and is being worked out in the background.
+	var/list/pending = list()
+	/// The reagents whose plan was given up on in their first go (and went to the background).
+	var/list/costly = list()
+	/// The longest any go at a plan has run without letting go of the tick, in ms.
+	var/worst_slice_ms = 0
 
 /datum/bot_planner/New(list/source_types, list/machine_names)
 	. = ..()
@@ -590,18 +634,39 @@ GLOBAL_LIST_EMPTY(bot_planners)
 
 /// The brew that makes this reagent from what's on tap, in a beaker of this size: null if there's no way, or none that comes out. The plan
 /// is the cheapest recipe tree, cycled as many times as the beaker takes, in the pouring order the rules above say works.
-/datum/bot_planner/proc/plan(reagent, capacity = 50)
+/datum/bot_planner/proc/plan(reagent, capacity = 50, mode = BOT_PLAN_BUDGET)
 	var/key = "[reagent]|[capacity]"
 	if(key in plans)
 		return plans[key] || null
+	if(pending[key] && mode == BOT_PLAN_BUDGET)
+		return null //being worked out between ticks: not ready yet
 	var/list/found
+	var/datum/bot_plan_clock/clock = new(src, mode)
 	var/datum/bot_plan_node/root = node_for(reagent)
 	if(root && root != TRUE)
-		found = plan_node(root, reagent, capacity)
+		found = plan_node(root, reagent, capacity, clock)
+	if(clock.gave_up)
+		// Too much for one go (a freeze on a live server): left for now, and finished a slice at a time in the background. Whoever asks
+		// meanwhile is told there's no plan yet, as for one that can't be made.
+		if(!(reagent in costly))
+			costly += reagent
+			log_game("Bot chem planner: the plan for [bot_reagent_name_of(reagent)] is too costly for one tick ([round(clock.ran(), 1)] ms so far); worked out in the background")
+		pending[key] = TRUE
+		INVOKE_ASYNC(src, PROC_REF(plan_in_background), reagent, capacity, key)
+		return null
+	if(mode != BOT_PLAN_UNLIMITED)
+		worst_slice_ms = max(worst_slice_ms, clock.ran())
 	plans[key] = found || FALSE
 	return found
 
-/datum/bot_planner/proc/plan_node(datum/bot_plan_node/root, reagent, capacity)
+/// The plan that one go couldn't do, worked out over the next ticks.
+/datum/bot_planner/proc/plan_in_background(reagent, capacity, key)
+	set waitfor = FALSE
+	stoplag() //not in the tick that gave it up
+	plan(reagent, capacity, BOT_PLAN_SLICED)
+	pending -= key
+
+/datum/bot_planner/proc/plan_node(datum/bot_plan_node/root, reagent, capacity, datum/bot_plan_clock/clock)
 	var/list/best
 	var/best_score = 0
 	var/list/meant = list()
@@ -609,11 +674,15 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	// Which orders keep the strays out: the order it's written in nearly always does, and then no other is tried (each try is a run of the
 	// rules over everything poured: a plan was 450 ms on average and 3.5 s at worst when every order was tried at every size)
 	var/list/orders = list()
+	if(clock.out_of_time())
+		return null
 	var/datum/bot_chem_sim/first = try_order(root, reagent, capacity, 1, 0, meant)
 	if(first && (first.amounts[reagent] || 0) > 0)
 		orders += 0
 	else
 		for(var/variant in 1 to BOT_PLAN_VARIANTS - 1)
+			if(clock.out_of_time())
+				return null
 			var/datum/bot_chem_sim/S = try_order(root, reagent, capacity, 1, variant, meant)
 			if(S && (S.amounts[reagent] || 0) > 0)
 				orders += variant
@@ -625,6 +694,8 @@ GLOBAL_LIST_EMPTY(bot_planners)
 			for(var/variant in base to base + 3)
 				// A branch that makes more than the recipe takes (a measure of it is poured then) needs the bigger sizes to show
 				for(var/cycles in list(1, 5, 15))
+					if(clock.out_of_time())
+						return null
 					var/datum/bot_chem_sim/S = try_order(root, reagent, capacity, cycles, variant, meant)
 					if(S && (S.amounts[reagent] || 0) > 0)
 						orders += variant
@@ -642,6 +713,8 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		var/list/by_beaker = list() //for a plan with several beakers: what's poured into any one fits, though the lot is more
 		var/split = variant >= BOT_PLAN_SPLIT
 		for(var/cycles in 1 to BOT_PLAN_MAX_CYCLES)
+			if(clock.out_of_time())
+				return null
 			var/poured = 0
 			var/list/per_beaker = list("1" = 0)
 			var/in_beaker = "1"
@@ -675,6 +748,8 @@ GLOBAL_LIST_EMPTY(bot_planners)
 			if(!(by_beaker[i] in tries))
 				tries += list(by_beaker[i])
 	for(var/list/attempt in tries)
+		if(clock.out_of_time())
+			return null
 		var/cycles = attempt[1]
 		var/variant = attempt[2]
 		var/datum/bot_chem_sim/S = try_order(root, reagent, capacity, cycles, variant, meant)
@@ -1282,7 +1357,7 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 			continue
 		if(spread_over_ticks)
 			CHECK_TICK
-		var/list/plan = P.plan(reagent, 50) //a glass holds 50
+		var/list/plan = P.plan(reagent, 50, spread_over_ticks ? BOT_PLAN_SLICED : BOT_PLAN_UNLIMITED) //a glass holds 50
 		if(!plan || plan["split"])
 			continue //(a drink is a glass: nothing to make intermediates in)
 		var/datum/reagent/R = GLOB.chemical_reagents_list[reagent]
