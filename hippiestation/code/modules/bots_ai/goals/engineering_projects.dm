@@ -478,3 +478,423 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 		if(bar)
 			bot.use_tool_on(bar, A)
 	return !bot_apc_trouble(A) && !A.opened ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Rebuilding what a bomb took: machine frames, computer frames, broken consoles
+// ---------------------------------------------------------------------------------------------
+// A machine that's destroyed leaves a wired frame with its circuit board and its parts on the floor round it (machinery deconstruct():
+// spawn_frame()); a computer leaves a computer frame with its board inside, and a smashed one (stat BROKEN) can be taken apart with a
+// screwdriver into the same. The game's own steps, which this reads off the frame as a player does (constructable_frame.dm,
+// computer/buildandrepair.dm), so one engine puts back any of the ~140 machines and ~90 consoles on the station:
+//   machine frame   cable, (the frame wrenched down if the board says so), the board in, each part the board asks for put in by hand
+//                   (the frame's own list of what's still wanted), a screwdriver.
+//   computer frame  wrenched down, the board in, screwed, five cable, two sheets of glass, a screwdriver.
+//   broken console  a screwdriver takes the monitor apart, then as a computer frame.
+// Parts lying about are picked up and put in; what's missing is fetched like anything else (lockers, vendors, the floor).
+
+/// REF -> list("since", "notice"): when the engineers first heard of a wreck, and how long before they get round to hearing
+GLOBAL_LIST_EMPTY(bot_wreck_alarms)
+
+#define BOT_WRECK_NOTICE_MIN (1 MINUTES)
+#define BOT_WRECK_NOTICE_MAX (3 MINUTES)
+/// Cable a frame wants (constructable_frame.dm, computer/buildandrepair.dm)
+#define BOT_FRAME_CABLE 5
+/// Glass a computer's screen takes
+#define BOT_SCREEN_GLASS 2
+
+/// Frames and consoles that can be rebuilt.
+GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/machine, /obj/structure/frame/computer)))
+
+/// The circuit board that goes in a frame lying on a tile: the one inside it, or one on the floor with it.
+/proc/bot_board_for_frame(obj/structure/frame/F)
+	if(F.circuit)
+		return F.circuit
+	var/turf/T = get_turf(F)
+	if(!T)
+		return null
+	var/board_type = istype(F, /obj/structure/frame/computer) ? /obj/item/circuitboard/computer : /obj/item/circuitboard/machine
+	for(var/obj/item/circuitboard/board in T)
+		if(istype(board, board_type) && board.build_path)
+			return board
+	return null
+
+/// What a frame or a broken console would come to when it's put back, or null if there's nothing to rebuild it from: a path to a machine.
+/proc/bot_rebuild_result(atom/A)
+	if(QDELETED(A))
+		return null
+	var/obj/machinery/computer/C = A
+	if(istype(C))
+		return (C.stat & BROKEN) && C.circuit && !(C.flags_1 & NODECONSTRUCT_1) ? C.type : null
+	var/obj/structure/frame/F = A
+	if(!istype(F) || (F.flags_1 & NODECONSTRUCT_1))
+		return null
+	if(istype(F, /obj/structure/frame/machine))
+		var/obj/structure/frame/machine/MF = F
+		if(MF.state < 1)
+			return null
+	var/obj/item/circuitboard/board = bot_board_for_frame(F)
+	return board?.build_path
+
+/// Whether it's somewhere engineers are meant to be putting machines back: the station's own rooms, not a shuttle or a ruin.
+/proc/bot_rebuild_place_ok(atom/A)
+	var/area/where = get_area(A)
+	if(!where || istype(where, /area/shuttle) || istype(where, /area/space) || istype(where, /area/ruin) || istype(where, /area/awaymission))
+		return FALSE
+	return TRUE
+
+/// The parts on or around a tile of a kind: items lying within a step of it that are one (or a subtype), in a list.
+/proc/bot_loose_parts(turf/T, path)
+	. = list()
+	for(var/obj/item/I in range(1, T))
+		if(istype(I, path) && isturf(I.loc))
+			. += I
+
+/// How many of a part type are lying within a step of a tile, or on this bot (stacks by their amount).
+/datum/bot_brain/proc/parts_at_hand(turf/T, path)
+	. = 0
+	var/list/found = bot_loose_parts(T, path)
+	for(var/obj/item/I in owner.GetAllContents())
+		if(istype(I, path))
+			found += I
+	for(var/obj/item/I as anything in found)
+		var/obj/item/stack/S = I
+		. += istype(S) ? S.get_amount() : 1
+
+/// What fixing this takes that isn't already lying at the site or on the bot: path -> how many.
+/datum/bot_brain/proc/machine_needs(turf/site)
+	. = list()
+	var/obj/machinery/computer/broken = locate() in site
+	var/obj/structure/frame/computer/CF = locate() in site
+	var/obj/structure/frame/machine/MF = locate() in site
+	if(istype(broken) && (broken.stat & BROKEN) && broken.circuit)
+		if(parts_at_hand(site, /obj/item/stack/sheet/glass) < BOT_SCREEN_GLASS)
+			.[/obj/item/stack/sheet/glass] = BOT_SCREEN_GLASS //a smashed one lost its glass
+		return
+	if(CF)
+		var/obj/item/circuitboard/board = bot_board_for_frame(CF)
+		if(!board)
+			return
+		if(CF.state <= 2 && parts_at_hand(site, /obj/item/stack/cable_coil) < BOT_FRAME_CABLE)
+			.[/obj/item/stack/cable_coil] = BOT_FRAME_CABLE
+		if(CF.state <= 3 && parts_at_hand(site, /obj/item/stack/sheet/glass) < BOT_SCREEN_GLASS)
+			.[/obj/item/stack/sheet/glass] = BOT_SCREEN_GLASS
+		return
+	if(MF)
+		var/obj/item/circuitboard/machine/board = bot_board_for_frame(MF)
+		if(!board)
+			return
+		if(MF.state <= 1 && parts_at_hand(site, /obj/item/stack/cable_coil) < BOT_FRAME_CABLE)
+			.[/obj/item/stack/cable_coil] = BOT_FRAME_CABLE
+		var/list/wanted = MF.state == 3 ? MF.req_components : board.req_components
+		for(var/path in wanted)
+			var/amount = wanted[path]
+			if(amount <= 0)
+				continue
+			var/have = parts_at_hand(site, path)
+			if(have < amount)
+				.[path] = amount - have
+
+/datum/bot_brain
+	/// REF -> world.time before which a wreck isn't tried again
+	var/list/machine_blocked
+	var/machines_rebuilt = 0
+
+/// The nearest wreck an engineer has heard of or can see that it can do something about and get to.
+/datum/bot_brain/proc/find_wreck_to_rebuild()
+	repair_door_plan = null
+	var/list/found = list()
+	var/list/candidates = list()
+	for(var/path in list(/obj/structure/frame/machine, /obj/structure/frame/computer, /obj/machinery/computer))
+		candidates += bot_instances_of(path)
+	for(var/atom/A as anything in candidates)
+		if(QDELETED(A) || A.z != owner.z || !(gym_run || is_station_level(A.z)) || !isturf(A.loc))
+			continue
+		if(!bot_rebuild_result(A))
+			continue
+		if(gym_run && get_area(A) != get_area(owner))
+			continue
+		var/key = REF(A)
+		if(LAZYACCESS(machine_blocked, key) > world.time || taken_by_another(A) || !bot_rebuild_place_ok(A))
+			continue
+		var/list/info = GLOB.bot_wreck_alarms[key]
+		if(!info)
+			info = list("since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
+			GLOB.bot_wreck_alarms[key] = info
+		if(world.time < info["since"] + info["notice"] && !(A in view(7, owner)))
+			continue
+		if(in_bad_air(A) && !is_eva_ready())
+			continue
+		found[A] = get_dist(owner, A)
+	if(!length(found))
+		return null
+	var/tries = 0
+	for(var/atom/A as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
+		if(gym_run || can_walk_lawfully_to(A))
+			return A
+		repair_door_plan = repair_doorstep(get_turf(A))
+		if(repair_door_plan)
+			return A
+		LAZYSET(machine_blocked, REF(A), world.time + 10 MINUTES)
+		if(++tries >= 3)
+			break
+	return null
+
+/datum/bot_duty/rebuild_machines
+	name = "putting a wrecked machine back"
+	jobs = list("Station Engineer", "Chief Engineer")
+	interval_min = 300
+	interval_max = 900
+	priority = 2
+
+/datum/bot_duty/rebuild_machines/try_start(datum/bot_brain/bot)
+	var/atom/A = bot.find_wreck_to_rebuild()
+	var/list/plan = bot.repair_door_plan
+	bot.repair_door_plan = null
+	return A ? bot.assign_goal(new /datum/bot_goal/rebuild_machine(A, plan)) : FALSE
+
+/datum/bot_goal/rebuild_machine
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "putting a wrecked machine back"
+	var/turf/site
+	var/result_type
+	var/result_name
+
+/datum/bot_goal/rebuild_machine/New(atom/A, list/door_plan)
+	. = ..()
+	target = A
+	site = get_turf(A)
+	result_type = bot_rebuild_result(A)
+	var/atom/what = result_type
+	result_name = what ? initial(what.name) : "machine"
+	set_door_plan(door_plan)
+
+/datum/bot_goal/rebuild_machine/door_reason()
+	return "put the [result_name] back"
+
+/datum/bot_goal/rebuild_machine/resolve_target(datum/bot_brain/bot)
+	// What's on the tile now: the frame the console fell apart into is the same job
+	if(QDELETED(target))
+		target = (locate(/obj/structure/frame) in site) || (locate(/obj/machinery) in site)
+		if(QDELETED(target))
+			target = null
+
+/datum/bot_goal/rebuild_machine/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/rebuild_machine/S = new
+	S.steps = list(new /datum/bot_step/take_tool/screwdriver(), new /datum/bot_step/take_tool/wrench(), new /datum/bot_step/get_machine_parts())
+	S.steps += steps_in()
+	S.steps += new /datum/bot_step/move_to()
+	S.steps += new /datum/bot_step/paced/rebuild_machine()
+	return list(S)
+
+/datum/bot_goal/rebuild_machine/on_success(datum/bot_brain/bot)
+	bot.machines_rebuilt++
+	bot_tally("machines rebuilt")
+	bot_log(bot, "put the [result_name] back at [bot_coord(site)]")
+	if(target)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
+	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/rebuild_machines), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+
+/datum/bot_goal/rebuild_machine/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+
+/datum/bot_strategy/rebuild_machine/is_feasible(datum/bot_brain/bot)
+	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/datum/bot_step/take_tool/wrench
+	tool_type = /obj/item/wrench
+
+/// What it takes that isn't at the site: fetched once each. Nothing to be had is the end of it for a while.
+/datum/bot_step/get_machine_parts
+	var/list/tried
+
+/datum/bot_step/get_machine_parts/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/rebuild_machine/G = bot.current_goal
+	if(!istype(G) || !G.site)
+		return GOAL_STEP_FAIL
+	var/list/needs = bot.machine_needs(G.site)
+	for(var/path in needs)
+		var/obj/item/wanted = path
+		if(LAZYFIND(tried, path))
+			bot_log(bot, "none to be had of [initial(wanted.name)] for the [G.result_name]")
+			return GOAL_STEP_FAIL
+		LAZYADD(tried, path)
+		var/datum/bot_goal/acquire_item_type/away_from/get = new
+		get.item_type = path
+		get.lawful = TRUE
+		get.avoid = G.site
+		get.doing = "getting [initial(wanted.name)] for the [G.result_name]"
+		return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+	return GOAL_STEP_SUCCESS
+
+/// A fetch that doesn't take the parts of the wreck it's for (a bin from the frame's own pile is a bin short there)
+/datum/bot_goal/acquire_item_type/away_from
+	var/turf/avoid
+
+/datum/bot_goal/acquire_item_type/away_from/will_do(obj/item/I)
+	if(avoid && isturf(I.loc) && get_dist(I, avoid) <= 1)
+		return FALSE
+	return ..()
+
+/// Whether the machine's there at the site: a console with its screen smashed isn't (that's what's being fixed), but a machine that
+/// comes up BROKEN of its own accord (an SMES with no terminal beside it) is built, and the rest is somebody else's job.
+/proc/bot_machine_built(turf/site, result_type)
+	var/obj/machinery/M = locate(result_type) in site
+	return M && !QDELETED(M) && (!istype(M, /obj/machinery/computer) || !(M.stat & BROKEN))
+
+/// The next thing that wants doing at this site, from what's there: list(action, thing to use it on, what with), or null when it's built.
+/datum/bot_brain/proc/machine_next_action(turf/site, result_type)
+	if(bot_machine_built(site, result_type))
+		return null
+	var/obj/machinery/computer/broken = locate() in site
+	if(broken && (broken.stat & BROKEN) && broken.circuit)
+		return list("take the monitor apart", broken, /obj/item/screwdriver)
+	var/obj/structure/frame/computer/CF = locate() in site
+	if(CF)
+		switch(CF.state)
+			if(0)
+				return list("wrench down", CF, /obj/item/wrench)
+			if(1)
+				if(!CF.circuit)
+					return board_to_fit(CF, /obj/item/circuitboard/computer)
+				return list("screw the board in", CF, /obj/item/screwdriver)
+			if(2)
+				return list("wire", CF, /obj/item/stack/cable_coil)
+			if(3)
+				return list("glass", CF, /obj/item/stack/sheet/glass)
+			if(4)
+				return list("connect the monitor", CF, /obj/item/screwdriver)
+		return null
+	var/obj/structure/frame/machine/MF = locate() in site
+	if(MF)
+		switch(MF.state)
+			if(1)
+				return list("wire", MF, /obj/item/stack/cable_coil)
+			if(2)
+				var/list/fit = board_to_fit(MF, /obj/item/circuitboard/machine)
+				var/obj/item/circuitboard/machine/board = fit?[3] || bot_board_for_frame(MF)
+				if(!board)
+					return null
+				if(board.needs_anchored && !MF.anchored)
+					return list("wrench down", MF, /obj/item/wrench)
+				return fit
+			if(3)
+				for(var/path in MF.req_components)
+					if(MF.req_components[path] > 0)
+						var/list/loose = bot_loose_parts(site, path)
+						var/obj/item/part = length(loose) ? loose[1] : find_carried_tool(path)
+						return part ? list("put part in", MF, part) : null
+				return list("screw it shut", MF, /obj/item/screwdriver)
+	return null
+
+/// The board for a frame: in hand if it's picked it up, else lying at the site (to be taken up first).
+/datum/bot_brain/proc/board_to_fit(obj/structure/frame/F, board_type)
+	var/obj/item/circuitboard/board = find_carried_tool(board_type)
+	if(board && board.build_path)
+		return list("put board in", F, board)
+	board = bot_board_for_frame(F)
+	return board ? list("take board", board, null) : null
+
+/// From beside the wreck: whatever it needs next, a click at a time, until the machine's back.
+/datum/bot_step/paced/rebuild_machine
+	max_clicks = 80
+	var/last_action
+	var/repeats = 0
+
+/datum/bot_step/paced/rebuild_machine/start(datum/bot_brain/bot)
+	last_action = null
+	repeats = 0
+	var/datum/bot_goal/rebuild_machine/G = bot.current_goal
+	return istype(G) && G.site && get_dist(bot.owner, G.site) <= 2
+
+/datum/bot_step/paced/rebuild_machine/do_click(datum/bot_brain/bot)
+	var/datum/bot_goal/rebuild_machine/G = bot.current_goal
+	var/mob/living/carbon/human/H = bot.owner
+	if(!istype(G) || H.incapacitated())
+		return FALSE
+	var/list/next = bot.machine_next_action(G.site, G.result_type)
+	if(!next)
+		return FALSE
+	var/action = next[1]
+	var/atom/on = next[2]
+	var/with = next[3]
+	if(QDELETED(on))
+		return FALSE
+	var/key = "[action] [REF(on)] [with ? (ispath(with) ? "[with]" : REF(with)) : ""]"
+	if(key == last_action)
+		if(++repeats >= 4)
+			bot_log(bot, "[G.result_name]: [action] isn't taking - leaving it")
+			last_action = "stuck"
+			return FALSE
+	else
+		last_action = key
+		repeats = 0
+	if(action == "take board")
+		var/got = reach(bot, on)
+		if(got != 1)
+			return got == 0
+		if(!bot.try_pickup_target(on))
+			return FALSE
+		wait_for = 3
+		return TRUE
+	var/obj/item/tool
+	if(istype(with, /obj/item))
+		tool = with
+		if(isturf(tool.loc))
+			var/got = reach(bot, tool)
+			if(got != 1)
+				return got == 0
+			if(!bot.try_pickup_target(tool))
+				return FALSE
+			wait_for = 3
+			return TRUE
+	else
+		switch(action)
+			if("take the monitor apart", "screw the board in", "connect the monitor", "screw it shut")
+				tool = bot.find_carried_tool(/obj/item/screwdriver)
+			if("wrench down")
+				tool = bot.find_carried_tool(/obj/item/wrench)
+			if("wire")
+				tool = bot.carried_stack(/obj/item/stack/cable_coil, BOT_FRAME_CABLE)
+				if(!tool)
+					tool = bot_pick_up_stack(bot, G.site, /obj/item/stack/cable_coil, BOT_FRAME_CABLE)
+			if("glass")
+				tool = bot.carried_stack(/obj/item/stack/sheet/glass, BOT_SCREEN_GLASS)
+				if(!tool)
+					tool = bot_pick_up_stack(bot, G.site, /obj/item/stack/sheet/glass, BOT_SCREEN_GLASS)
+			else
+				tool = bot.find_carried_tool(with)
+	if(!tool)
+		return FALSE
+	var/got = reach(bot, on)
+	if(got != 1)
+		return got == 0
+	H.face_atom(on)
+	wait_for = 3
+	bot.use_item_on(tool, on)
+	return TRUE
+
+/// 1 if it's within reach of the thing, 0 if it took a step towards it (the click's a step), -1 if it can't get any nearer.
+/datum/bot_step/paced/rebuild_machine/proc/reach(datum/bot_brain/bot, atom/A)
+	var/mob/living/carbon/human/H = bot.owner
+	if(H.Adjacent(A))
+		return 1
+	var/turf/towards = get_step_towards(H, get_turf(A))
+	if(!towards || !step_to(H, towards))
+		return -1
+	wait_for = 4
+	return 0
+
+/// A stack of this type with at least this much, lying at the site, taken up. Null if there isn't one.
+/proc/bot_pick_up_stack(datum/bot_brain/bot, turf/site, path, amount)
+	for(var/obj/item/stack/S as anything in bot_loose_parts(site, path))
+		if(S.get_amount() >= amount && bot.try_pickup_target(S))
+			return S
+	return null
+
+/datum/bot_step/paced/rebuild_machine/finish(datum/bot_brain/bot)
+	var/datum/bot_goal/rebuild_machine/G = bot.current_goal
+	if(!istype(G))
+		return GOAL_STEP_FAIL
+	return bot_machine_built(G.site, G.result_type) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL

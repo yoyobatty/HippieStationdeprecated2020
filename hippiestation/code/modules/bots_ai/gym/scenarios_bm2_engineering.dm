@@ -185,3 +185,315 @@
 		fail_reason = "[length(wrong)] of [total] APCs wrong: [english_list(wrong.Copy(1, min(6, length(wrong) + 1)))]"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Machines a bomb took (goals/engineering_projects.dm /datum/bot_duty/rebuild_machines)
+// ---------------------------------------------------------------------------------------------
+
+/// Letters: M where the machine stood, g glass sheets, c cable, p spare parts (a part the wreck lost), B the engineer.
+/datum/bot_scenario/duty/machine_wreck
+	name = "unnamed"
+	desc = "A machine destroyed: its frame, board and parts lie on the floor. The engineer puts it back together the way the game's frame asks for it."
+	job = "Station Engineer"
+	time_limit = 300 SECONDS
+	kit_backpack = list(/obj/item/screwdriver, /obj/item/wrench, /obj/item/crowbar)
+	layout = list(
+		"############",
+		"#B.........#",
+		"#....M.....#",
+		"#..g.c..p..#",
+		"############")
+	var/machine_type
+	var/with_glass = FALSE
+	var/with_cable = FALSE
+
+/datum/bot_scenario/duty/machine_wreck/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/rebuild_machines")
+
+/datum/bot_scenario/duty/machine_wreck/setup()
+	if(with_glass)
+		for(var/turf/T in markers["g"])
+			new /obj/item/stack/sheet/glass(T, 10)
+	if(with_cable)
+		for(var/turf/T in markers["c"])
+			new /obj/item/stack/cable_coil(T, 15)
+	for(var/turf/T in markers["M"])
+		var/obj/machinery/M = place("M", new machine_type(T))
+		wreck(M, T)
+
+/// What was done to it
+/datum/bot_scenario/duty/machine_wreck/proc/wreck(obj/machinery/M, turf/T)
+	M.deconstruct(FALSE)
+
+/datum/bot_scenario/duty/machine_wreck/post_spawn()
+	..()
+	brain.diligence = 1
+	give_job_id(list(ACCESS_ENGINE, ACCESS_ENGINE_EQUIP))
+
+/datum/bot_scenario/duty/machine_wreck/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return machine_back(first_marker("M"), machine_type) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// A machine of that kind stood on the tile again (a console with its screen still smashed isn't one; an SMES that comes up BROKEN for want
+/// of a terminal is)
+/// (a machine whose board builds its parent kind - a research tesla coil's is the plain one's - counts as back too)
+/datum/bot_scenario/proc/machine_back(turf/T, path)
+	for(var/obj/machinery/M in T)
+		if(QDELETED(M) || !(ispath(path, M.type) || ispath(M.type, path)))
+			continue
+		if(!istype(M, /obj/machinery/computer) || !(M.stat & BROKEN))
+			return TRUE
+	return FALSE
+
+/datum/bot_scenario/duty/machine_wreck/autolathe
+	name = "rebuild: a destroyed autolathe's frame, board and parts on the floor are put back together"
+	desc = "A bomb destroyed an autolathe: a wired frame, its board and each part lie on the floor. The engineer takes the board up and puts it in the frame, each part in turn, and screws it shut."
+	machine_type = /obj/machinery/autolathe
+
+/datum/bot_scenario/duty/machine_wreck/smes
+	name = "rebuild: a destroyed SMES is put back: the board, five cells, cable and a capacitor, and screwed shut"
+	desc = "A bomb destroyed an SMES. Its frame, board, cells, cable and capacitor lie on the floor. It puts the SMES back together."
+	machine_type = /obj/machinery/power/smes
+
+/datum/bot_scenario/duty/machine_wreck/missing_part
+	name = "rebuild: a machine that lost a part to the blast gets the part from a shelf"
+	desc = "An autolathe's destroyed and one of its matter bins is gone. The engineer fetches another from where it's lying and finishes the machine."
+	machine_type = /obj/machinery/autolathe
+
+/datum/bot_scenario/duty/machine_wreck/missing_part/wreck(obj/machinery/M, turf/T)
+	M.deconstruct(FALSE)
+	var/obj/item/stock_parts/matter_bin/lost = locate() in T
+	qdel(lost)
+	for(var/turf/shelf in markers["p"])
+		place("p", new /obj/item/stock_parts/matter_bin(shelf))
+
+/datum/bot_scenario/duty/machine_wreck/console
+	name = "rebuild: a destroyed computer's frame gets a new screen and is connected up"
+	desc = "A bomb broke a medical console apart: the computer frame has its board and no glass. The engineer fetches two sheets of glass and screws the monitor back on."
+	machine_type = /obj/machinery/computer/operating
+	with_glass = TRUE
+
+/datum/bot_scenario/duty/machine_wreck/console/wreck(obj/machinery/M, turf/T)
+	M.obj_break("bomb")
+	M.deconstruct(FALSE)
+
+/datum/bot_scenario/duty/machine_wreck/smashed_console
+	name = "rebuild: a smashed console is taken apart with a screwdriver and given a new screen"
+	desc = "The screen's cracked (stat BROKEN). The engineer unscrews the monitor, which leaves the computer frame without glass, fits two new sheets and screws it back."
+	machine_type = /obj/machinery/computer/operating
+	with_glass = TRUE
+
+/datum/bot_scenario/duty/machine_wreck/smashed_console/wreck(obj/machinery/M, turf/T)
+	M.obj_break("bomb")
+
+/datum/bot_scenario/duty/machine_wreck/unwired
+	name = "rebuild: an empty machine frame is wired, given its board and parts, and finished"
+	desc = "A frame with nothing in it, its board and parts beside it (somebody dismantled a machine and walked off). The engineer wires the frame, puts the board in, then the parts, and screws it shut."
+	machine_type = /obj/machinery/autolathe
+	with_cable = TRUE
+
+/datum/bot_scenario/duty/machine_wreck/unwired/wreck(obj/machinery/M, turf/T)
+	M.deconstruct(FALSE)
+	var/obj/structure/frame/machine/F = locate() in T
+	F.state = 1
+	F.icon_state = "box_0"
+
+/// A grid of machines of the game's own kinds, all destroyed, and the engineer rebuilds what it can: the share it gets right is the measure
+/// (the log line "sweep: X of Y"). The boards are picked from the game's list by stride, so each sweep gets its own selection.
+/datum/bot_scenario/duty/machine_sweep
+	name = "sweep rebuild machines 1 of 9: kinds picked from the game's own circuit boards, all destroyed, and the engineer puts them back"
+	desc = "Up to fifteen kinds of machine, every ninth board in the game's list (this is the first of nine such sets, which together cover every board), each destroyed to a frame and its parts. Passes when 80% come back. The log line 'sweep: X of Y' is the measure."
+	job = "Station Engineer"
+	time_limit = 420 SECONDS
+	max_goal_attempts = 200
+	kit_backpack = list(/obj/item/screwdriver, /obj/item/wrench, /obj/item/crowbar)
+	layout = list(
+		"##################",
+		"#B...............#",
+		"#..M..M..M..M..M.#",
+		"#................#",
+		"#................#",
+		"#..M..M..M..M..M.#",
+		"#................#",
+		"#................#",
+		"#..M..M..M..M..M.#",
+		"#................#",
+		"##################")
+	/// Which boards: every Nth of the list, from this offset
+	var/stride = 9
+	var/offset = 0
+	var/share_wanted = 0.8
+	var/list/slots = list() //turf -> machine path
+	var/list/skipped = list()
+	var/computers = FALSE
+
+/datum/bot_scenario/duty/machine_sweep/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/rebuild_machines")
+
+/// The machines to try: those a board in the game's list builds, in a stable order
+/datum/bot_scenario/duty/machine_sweep/proc/candidates()
+	var/list/paths = list()
+	var/board_root = /obj/item/circuitboard/machine
+	if(computers)
+		board_root = /obj/item/circuitboard/computer
+	for(var/path in subtypesof(board_root))
+		var/obj/item/circuitboard/board = path
+		var/build = initial(board.build_path)
+		if(!build || !ispath(build, /obj/machinery) || (build in paths))
+			continue
+		paths += build
+	return paths
+
+/datum/bot_scenario/duty/machine_sweep/setup()
+	var/list/all = candidates()
+	log_line("sweep: [length(all)] kinds of [computers ? "console" : "machine"] in the game's list, [length(markers["M"])] places to lay them out")
+	var/list/wanted = list()
+	var/at = 1 + offset
+	while(at <= length(all) && length(wanted) < length(markers["M"]))
+		wanted += all[at]
+		at += stride
+	var/i = 0
+	for(var/turf/T in markers["M"])
+		if(++i > length(wanted))
+			break
+		var/path = wanted[i]
+		var/obj/machinery/M = new path(T)
+		if(QDELETED(M) || (!computers && !length(M.component_parts)))
+			skipped += "[path]"
+			if(!QDELETED(M))
+				qdel(M)
+			continue
+		slots[T] = path
+		if(computers)
+			M.obj_break("bomb") //a console that's destroyed had its screen smashed first
+		M.deconstruct(FALSE)
+		if(!(locate(/obj/structure/frame) in T)) //some leave nothing to rebuild (a console with no board, a machine with no parts): the game's own, not the engineer's
+			skipped += "[path]"
+			slots -= T
+			continue
+
+/datum/bot_scenario/duty/machine_sweep/post_spawn()
+	..()
+	brain.diligence = 1
+	give_job_id(list(ACCESS_ENGINE, ACCESS_ENGINE_EQUIP))
+	log_line("sweep: [length(slots)] wrecks laid out ([length(skipped)] kinds that leave no frame: [english_list(skipped)])")
+
+/// How many of the slots have their machine back and working
+/datum/bot_scenario/duty/machine_sweep/proc/rebuilt()
+	. = 0
+	for(var/turf/T as anything in slots)
+		if(machine_back(T, slots[T]))
+			.++
+
+/datum/bot_scenario/duty/machine_sweep/proc/verdict()
+	var/total = length(slots)
+	var/got = rebuilt()
+	var/list/missing = list()
+	for(var/turf/T as anything in slots)
+		if(!machine_back(T, slots[T]))
+			missing += "[slots[T]]"
+	log_line("sweep: [got] of [total] rebuilt[length(missing) ? ", not: [english_list(missing)]" : ""]")
+	return list(got, total, missing)
+
+/datum/bot_scenario/duty/machine_sweep/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!length(slots))
+		fail_reason = "nothing was laid out"
+		return BOT_GYM_FAIL
+	if(rebuilt() >= length(slots))
+		verdict()
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/machine_sweep/on_timeout()
+	var/list/v = verdict()
+	if(v[1] >= v[2] * share_wanted)
+		return BOT_GYM_PASS
+	fail_reason = "[v[1]] of [v[2]] rebuilt in [time_limit / 10]s; not: [english_list(v[3])]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/machine_sweep/set2
+	name = "sweep rebuild machines 2 of 9: the next kinds from the game's circuit boards, destroyed and rebuilt"
+	offset = 1
+/datum/bot_scenario/duty/machine_sweep/set3
+	name = "sweep rebuild machines 3 of 9: the next kinds from the game's circuit boards, destroyed and rebuilt"
+	offset = 2
+/datum/bot_scenario/duty/machine_sweep/set4
+	name = "sweep rebuild machines 4 of 9: the next kinds from the game's circuit boards, destroyed and rebuilt"
+	offset = 3
+/datum/bot_scenario/duty/machine_sweep/set5
+	name = "sweep rebuild machines 5 of 9: the next kinds from the game's circuit boards, destroyed and rebuilt"
+	offset = 4
+/datum/bot_scenario/duty/machine_sweep/set6
+	name = "sweep rebuild machines 6 of 9: the next kinds from the game's circuit boards, destroyed and rebuilt"
+	offset = 5
+/datum/bot_scenario/duty/machine_sweep/set7
+	name = "sweep rebuild machines 7 of 9: the next kinds from the game's circuit boards, destroyed and rebuilt"
+	offset = 6
+/datum/bot_scenario/duty/machine_sweep/set8
+	name = "sweep rebuild machines 8 of 9: the next kinds from the game's circuit boards, destroyed and rebuilt"
+	offset = 7
+/datum/bot_scenario/duty/machine_sweep/set9
+	name = "sweep rebuild machines 9 of 9: the next kinds from the game's circuit boards, destroyed and rebuilt"
+	offset = 8
+
+/// The consoles: every sixth of the game's computer boards, six sets. A console destroyed leaves its frame without glass, and the engineer brings two sheets.
+/datum/bot_scenario/duty/machine_sweep/consoles
+	name = "sweep rebuild consoles 1 of 6: kinds picked from the game's own computer boards, all destroyed, and the engineer puts them back"
+	desc = "Up to fifteen kinds of console, every sixth board in the game's list (one of six sets), each destroyed. Glass sheets lie in the room. The log line 'sweep: X of Y' is the measure."
+	stride = 6
+	computers = TRUE
+
+/datum/bot_scenario/duty/machine_sweep/consoles/setup()
+	..()
+	new /obj/item/stack/sheet/glass(get_step(first_marker("B"), EAST), 50)
+
+/datum/bot_scenario/duty/machine_sweep/consoles/set2
+	name = "sweep rebuild consoles 2 of 6: the next kinds from the game's computer boards, destroyed and rebuilt"
+	offset = 1
+/datum/bot_scenario/duty/machine_sweep/consoles/set3
+	name = "sweep rebuild consoles 3 of 6: the next kinds from the game's computer boards, destroyed and rebuilt"
+	offset = 2
+/datum/bot_scenario/duty/machine_sweep/consoles/set4
+	name = "sweep rebuild consoles 4 of 6: the next kinds from the game's computer boards, destroyed and rebuilt"
+	offset = 3
+/datum/bot_scenario/duty/machine_sweep/consoles/set5
+	name = "sweep rebuild consoles 5 of 6: the next kinds from the game's computer boards, destroyed and rebuilt"
+	offset = 4
+/datum/bot_scenario/duty/machine_sweep/consoles/set6
+	name = "sweep rebuild consoles 6 of 6: the next kinds from the game's computer boards, destroyed and rebuilt"
+	offset = 5
+
+/// What the map itself leaves lying: frames with a board beside them, and consoles with a smashed screen. Anything here is a job the engineers
+/// would take on in the first minute of every shift (a frame left in maintenance, built into whatever its board says), so it's a list to read.
+/datum/bot_scenario/rebuild_station_start
+	name = "rebuild: the station's own map has no wrecked machines for the engineers to take on at the start of a shift"
+	desc = "Every frame with a board and every smashed console on the station z-levels as the map loads them, by the engineers' own test (bot_rebuild_result()). Run on the real maps: MAP=hippiestation, MAP=metastation."
+	job = "Station Engineer"
+	time_limit = 20 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B.G#",
+		"#####")
+
+/datum/bot_scenario/rebuild_station_start/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/found = list()
+	for(var/path in list(/obj/structure/frame/machine, /obj/structure/frame/computer, /obj/machinery/computer))
+		for(var/atom/A as anything in bot_instances_of(path))
+			if(QDELETED(A) || !is_station_level(A.z))
+				continue
+			var/result = call("/proc/bot_rebuild_result")(A)
+			if(result)
+				found += "[A] ([get_area_name(A, TRUE)]) -> [result]"
+	log_line("[length(found)] wrecks on the station map at the start")
+	if(length(found))
+		fail_reason = "[length(found)] wrecks on the map: [english_list(found.Copy(1, min(8, length(found) + 1)))]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
