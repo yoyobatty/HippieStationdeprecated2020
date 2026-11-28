@@ -81,15 +81,6 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	for(var/path in subtypesof(/datum/botany_recipe))
 		. += new path
 
-/// Species a botanist can only get by mutating another one (the mutatelist it's in).
-GLOBAL_LIST_INIT(bot_botany_ancestors, list(
-	/obj/item/seeds/nettle/death = /obj/item/seeds/nettle,
-	/obj/item/seeds/firelemon = /obj/item/seeds/lemon,
-	/obj/item/seeds/chili/ghost = /obj/item/seeds/chili,
-	/obj/item/seeds/tomato/blue = /obj/item/seeds/tomato,
-	/obj/item/seeds/banana/mime = /obj/item/seeds/banana,
-))
-
 /proc/bot_seed_is_experimental(obj/item/seeds/S)
 	return copytext(S.name, 1, 13) == "experimental"
 
@@ -141,16 +132,19 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 	. = list(base)
 	for(var/list/G in genes)
 		. |= G[2]
+	var/list/have = list()
+	for(var/obj/machinery/vending/hydroseeds/V as anything in bot_instances_of(/obj/machinery/vending/hydroseeds))
+		for(var/datum/data/vending_product/R in V.product_records + V.hidden_records)
+			have[R.product_path] = 1
 	for(var/S in .)
-		var/parent = GLOB.bot_botany_ancestors[S]
-		if(parent)
-			. |= parent
+		for(var/step in bot_mutation_chain(S, have)) //the whole way there: every species it passes through (goals/plant_breeding.dm)
+			. |= step
 
 /// A recipe whose result this produce is, if any.
 /proc/bot_botany_recipe_of(obj/item/reagent_containers/food/snacks/grown/G)
 	if(!istype(G) || !G.seed)
 		return null
-	for(var/datum/botany_recipe/R as anything in GLOB.bot_botany_recipes)
+	for(var/datum/botany_recipe/R as anything in GLOB.bot_botany_recipes + GLOB.bot_botany_generated)
 		if(R.is_result(G.seed) && (length(R.genes) || R.use != "joke"))
 			return R
 	return null
@@ -193,7 +187,7 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 	if(!is_botanist_job() || !is_mad_scientist())
 		return FALSE
 	if(!botany_project)
-		if(world.time < next_botany_project_time)
+		if(world.time < next_botany_project_time || botany_line) //a line of plants in the lab trays has them for now (goals/plant_breeding.dm)
 			return FALSE
 		var/datum/botany_recipe/R = pick_botany_recipe()
 		if(!R)
@@ -212,6 +206,10 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 		if(length(R.genes) && !can_splice)
 			continue
 		options += R
+	// Most of the time it's something out of the game's own mutation graph or gene pool, not one of the written ones (goals/plant_breeding.dm)
+	var/datum/botany_recipe/made = pick_generated_recipe(can_splice)
+	if(made && (!length(options) || prob(70)))
+		return made
 	return length(options) ? pick(options) : null
 
 /datum/bot_brain/proc/end_botany_project(success)
@@ -222,18 +220,22 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 	next_botany_project_time = world.time + (success ? rand(15 MINUTES, 25 MINUTES) : rand(5 MINUTES, 10 MINUTES))
 
 /datum/bot_brain/proc/is_project_tray(obj/machinery/hydroponics/H)
-	return botany_project && (H in botany_project.lab_trays)
+	return (botany_project && (H in botany_project.lab_trays)) || is_line_tray(H)
 
 /// "mutate" (feed Left 4 Zed, pour mutagen), "grow" (lock the species with Robust Harvest), or
 /// null for a tray that isn't part of the project.
 /datum/bot_brain/proc/project_tray_role(obj/machinery/hydroponics/H)
 	if(!is_project_tray(H) || !H.myseed || H.dead)
 		return null
+	if(is_line_tray(H))
+		return "breed"
 	var/want = botany_project.lab_trays[H]
 	return (H.myseed.type == want || bot_seed_is_experimental(H.myseed)) ? "grow" : "mutate"
 
 /// Seeds the project needs are not for ordinary planting.
 /datum/bot_brain/proc/is_reserved_seed(obj/item/seeds/S)
+	if(botany_line && (S in botany_line.stock))
+		return TRUE //the line's stock isn't for the ordinary round to plant
 	return botany_project && (S.type in botany_project.recipe.species_needed())
 
 /// The next thing to do for the project, or null while waiting on the trays.
@@ -294,7 +296,7 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 	for(var/obj/machinery/hydroponics/H in P.lab_trays)
 		if(H.myseed && !H.dead && H.myseed.type == species)
 			return null //ripening - its produce comes back through the extractor
-	var/parent = GLOB.bot_botany_ancestors[species]
+	var/parent = mutation_parent(species) //the cheapest way to it through the game's own mutation lists (goals/plant_breeding.dm)
 	if(!parent)
 		bot_log(src, "no way to get [species] for [P.recipe.name]")
 		end_botany_project(FALSE)
@@ -364,10 +366,16 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 // ---------------------------------------------------------------------------------------------
 
 /datum/bot_brain/proc/carried_plain_seed(species)
+	var/obj/item/seeds/best
+	var/best_total = -1
 	for(var/obj/item/seeds/S as anything in carried_seeds())
-		if(bot_seed_is_plain(S, species))
-			return S
-	return null
+		if(!bot_seed_is_plain(S, species))
+			continue
+		var/total = S.potency + S.yield * 5 + (11 - S.production) * 2 + S.endurance * 0.2 //the best of them: a bred one over a vendor's packet
+		if(total > best_total)
+			best = S
+			best_total = total
+	return best
 
 /datum/bot_brain/proc/carried_creations(datum/botany_recipe/R)
 	. = list()
@@ -457,18 +465,21 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 
 /datum/bot_goal/botany_project_errand/buy_project_seeds
 	var/species
+	var/count = 1
 
-/datum/bot_goal/botany_project_errand/buy_project_seeds/New(obj/machinery/vending/V, species)
+/datum/bot_goal/botany_project_errand/buy_project_seeds/New(obj/machinery/vending/V, species, count = 1)
 	. = ..()
 	target = V
 	src.species = species
+	src.count = count
 
 /datum/bot_goal/botany_project_errand/buy_project_seeds/get_strategies(datum/bot_brain/bot)
-	var/list/buy = list(species)
-	for(var/child in GLOB.bot_botany_ancestors)
-		if(GLOB.bot_botany_ancestors[child] == species)
-			buy += species //a parent for the mutation trays: one packet per tray
-			break
+	var/list/buy = list()
+	for(var/i in 1 to count)
+		buy += species
+	var/datum/bot_seed_info/info = bot_seed_infos()[species]
+	if(count == 1 && length(info?.children))
+		buy += species //a parent for the mutation trays: one packet per tray
 	return errand(list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/vend_products(buy)))
 
 /// Picks something up off a table or the floor (a bottle of mutagen someone brought over).
@@ -582,7 +593,7 @@ GLOBAL_LIST_INIT(bot_botany_ancestors, list(
 		bot.botany_use(S, H) //a five second dig (tray attackby(), use_tool())
 		digging = FALSE
 		return TRUE
-	bot_log(bot, "planting [G.seed] in [H] for the project")
+	bot_log(bot, "planting [G.seed] in [H] for the [bot.is_line_tray(H) || istype(G, /datum/bot_goal/botany_project_errand/plant_project_seed/line) ? "line" : "project"]")
 	bot.botany_use(G.seed, H)
 	return TRUE
 
