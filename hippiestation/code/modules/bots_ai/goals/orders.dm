@@ -23,9 +23,17 @@ GLOBAL_LIST_INIT(bot_drink_aliases, list(
 
 /// The drink on the bar's menu that a line names, if it names one.
 /proc/bot_drink_named(lower_msg)
+	var/datum/bot_drink/named
 	for(var/datum/bot_drink/D as anything in GLOB.bot_bar_menu)
 		if(findtext(lower_msg, D.name))
-			return D
+			named = D
+			break
+	// Any drink the game has a recipe for (goals/reaction_planner.dm): the longest name in the line, "vodka martini" over "martini"
+	var/datum/bot_drink/planned = bot_planned_drink_named(lower_msg)
+	if(planned && (!named || length(planned.name) > length(named.name)))
+		return planned
+	if(named)
+		return named
 	for(var/alias in GLOB.bot_drink_aliases)
 		if(findtext(lower_msg, alias))
 			return locate(GLOB.bot_drink_aliases[alias]) in GLOB.bot_bar_menu

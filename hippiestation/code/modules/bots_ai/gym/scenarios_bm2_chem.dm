@@ -215,3 +215,256 @@
 	name = "chem planned: potassium iodide, two buttons"
 	reagent = /datum/reagent/medicine/potass_iodide
 	time_limit = 90 SECONDS
+
+// ---------------------------------------------------------------------------------------------
+// The bar
+// ---------------------------------------------------------------------------------------------
+
+/// The coverage count for the bar: every drink reaction in the game (a reaction that makes something a glass of has a name), how many the
+/// stock booze and soda dispensers can pour the ingredients for, and for how many a real glass, given the pours in the planned order, ends up
+/// with the drink.
+/datum/bot_scenario/bar_plan_coverage
+	name = "bar sweep: the planner against every drink recipe the game has (no bot)"
+	desc = "No bot. Of every reaction that makes a drink: how many the booze and soda dispensers can pour the makings of, and for how many a real glass, given the planned pours in order, comes out with the drink."
+	layout = list(
+		"#####",
+		"#B.t#",
+		"#####")
+	time_limit = 60 SECONDS
+	var/done = FALSE
+
+/datum/bot_scenario/bar_plan_coverage/make_goal()
+	return null
+
+/datum/bot_scenario/bar_plan_coverage/check()
+	if(done)
+		return BOT_GYM_PASS
+	done = TRUE
+	if(!text2path("/datum/bot_drink/planned"))
+		fail_reason = "no planner in this build"
+		return BOT_GYM_FAIL
+	var/list/menu = call("/proc/bot_planned_drinks")()
+	var/list/drink_reactions = list()
+	if(!GLOB.chemical_reactions_list)
+		build_chemical_reactions_list()
+	for(var/first in GLOB.chemical_reactions_list)
+		for(var/datum/chemical_reaction/C as anything in GLOB.chemical_reactions_list[first])
+			for(var/result in C.results)
+				if(call("/proc/bot_is_drink")(result))
+					drink_reactions[result] = TRUE
+	var/right = 0
+	var/list/wrong = list()
+	var/list/mixed_with = list()
+	var/obj/item/reagent_containers/food/drinks/drinkingglass/G = new(first_marker("t"))
+	for(var/datum/bot_drink/D as anything in menu)
+		G.reagents.clear_reagents()
+		for(var/reagent in D.pours)
+			G.reagents.add_reagent(reagent, D.pours[reagent])
+		var/got = G.reagents.get_reagent_amount(D.vars["reagent"])
+		if(length(G.reagents.reagent_list) > 1)
+			var/list/held = list()
+			for(var/datum/reagent/R in G.reagents.reagent_list)
+				held += "[R.name] [round(R.volume, 0.1)]"
+			mixed_with += "[D.name]: [jointext(held, ", ")] (poured [json_encode(D.pours)])"
+		if(got >= D.vars["yield"] - 1)
+			right++
+		else
+			wrong += "[D.name] (plan [round(D.vars["yield"], 0.1)]u, glass [round(got, 0.1)]u)"
+	qdel(G)
+	log_line("[length(drink_reactions)] drinks a reaction makes; the stock bar can pour the makings of [length(menu)]")
+	log_line("a glass agrees with the plan: [right] of [length(menu)]")
+	var/list/small = list()
+	for(var/datum/bot_drink/D as anything in menu)
+		if(D.vars["yield"] < 25)
+			small += "[D.name] [round(D.vars["yield"])]u"
+	log_line("drinks that come to under 25u a glass: [length(small)] ([jointext(small, ", ")])")
+	log_line("plan and glass disagree: [jointext(wrong, "; ")]")
+	log_line("glass holds more than the drink: [length(mixed_with)]")
+	for(var/line in mixed_with)
+		log_line("   [line]")
+	return BOT_GYM_PASS
+
+/// A bartender at the bar, given one drink picked from that list to mix: run number n makes the n-th of the list in a fixed scramble
+/// (bar-sweep-start=N on the command line skips the first N: more than 50 runs of a scenario aren't allowed at once). Whether the glass on
+/// the bar top comes out holding the drink.
+/datum/bot_scenario/duty/bar/sweep
+	name = "bar sweep: a drink picked from the game's own recipes, mixed at the bar"
+	desc = "A Booze-O-Mat, the two dispensers and a bar top. Each run is a different drink from the game's recipe list. The bartender gets a glass, pours what it takes at each machine with the machine's buttons, and sets the drink on the bar."
+	layout = list(
+		"###########",
+		"#O.b.s.t..#",
+		"#B........#",
+		"###########")
+	time_limit = 150 SECONDS
+	max_goal_attempts = 1
+	var/datum/bot_drink/drink
+
+/datum/bot_scenario/duty/bar/sweep/setup()
+	..()
+	if(!text2path("/datum/bot_drink/planned"))
+		return
+	var/list/menu = call("/proc/bot_planned_drinks")()
+	var/list/keyed = list()
+	var/list/order = list()
+	for(var/datum/bot_drink/D as anything in menu)
+		var/key = md5(D.name)
+		keyed[key] = D
+		order += key
+	sortTim(order, GLOBAL_PROC_REF(cmp_text_asc))
+	if(!length(order))
+		return
+	var/start = text2num(world.params["bar-sweep-start"]) || 0
+	drink = keyed[order[((start + run_index - 1) % length(order)) + 1]]
+
+/datum/bot_scenario/duty/bar/sweep/issue_goal()
+	if(!drink)
+		log_line("no planner, no drink to make")
+		return
+	goal_attempts++
+	log_line("mixing a [drink.name]: [json_encode(drink.pours)]")
+	brain.assign_goal(new /datum/bot_goal/mix_drink(drink))
+
+/datum/bot_scenario/duty/bar/sweep/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!drink)
+		fail_reason = "no planner in this build"
+		return BOT_GYM_FAIL
+	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G as anything in poured())
+		var/got = G.reagents.get_reagent_amount(drink.vars["reagent"])
+		if(got >= max(5, drink.vars["yield"] * 0.6))
+			log_line("made a [drink.name]: [round(got, 0.1)]u of it in the glass")
+			return BOT_GYM_PASS
+		var/list/held = list()
+		for(var/datum/reagent/R in G.reagents.reagent_list)
+			held += "[R.name] [round(R.volume, 0.1)]"
+		fail_reason = "a glass of [english_list(held)], not a [drink.name]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// A drink only the game's recipe list has (the hand-written menu is six): asked for by name at the bar.
+/datum/bot_scenario/duty/bar/order_by_name
+	name = "bar: a customer asks for a margarita, which no menu of the bar's had, and gets one"
+	desc = "A customer at the bar asks for a margarita. The bartender reads it off the game's drink recipes (tequila, triple sec and lime juice), pours it at the two machines with their buttons and says it's on the bar."
+	layout = list(
+		"###########",
+		"#O.b.s.t..#",
+		"#B.....C..#",
+		"###########")
+	time_limit = 120 SECONDS
+	var/mob/living/carbon/human/customer
+
+/datum/bot_scenario/duty/bar/order_by_name/post_spawn()
+	..()
+	customer = stand_in(first_marker("C"), "Casey Customer")
+	addtimer(CALLBACK(src, PROC_REF(ask)), 2 SECONDS)
+
+/datum/bot_scenario/duty/bar/order_by_name/proc/ask()
+	if(result != BOT_GYM_PENDING || QDELETED(customer))
+		return
+	log_line("customer: \"Can I get a margarita please?\"")
+	customer.say("Can I get a margarita please?")
+
+/datum/bot_scenario/duty/bar/order_by_name/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_said_starting("Margarita for Casey"))
+		return BOT_GYM_PENDING
+	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G as anything in poured())
+		if(G.reagents.has_reagent(/datum/reagent/consumable/ethanol/margarita))
+			return BOT_GYM_PASS
+	fail_reason = "said the margarita was on the bar, and it isn't"
+	return BOT_GYM_FAIL
+
+/// A regular who's been served before, in view: their usual is the first thing poured, with nobody asking.
+/datum/bot_scenario/duty/bar/regular
+	name = "bar: a regular's in, and the bartender pours their usual without being asked"
+	desc = "The bartender knows Casey by sight as somebody who has the bilk. Casey stands at the bar saying nothing. The first drink poured is a bilk, and it says the usual's on the bar."
+	layout = list(
+		"###########",
+		"#O.b.s.t..#",
+		"#B.....C..#",
+		"###########")
+	time_limit = 120 SECONDS
+	var/mob/living/carbon/human/customer
+	var/datum/bot_drink/usual
+
+/datum/bot_scenario/duty/bar/regular/post_spawn()
+	..()
+	customer = stand_in(first_marker("C"), "Casey Customer")
+	if(!("bar_regulars" in brain.vars) || !text2path("/datum/bot_drink/planned"))
+		return //a build without the fix: nobody's a regular
+	for(var/datum/bot_drink/D as anything in call("/proc/bot_planned_drinks")())
+		if(D.name == "white russian")
+			usual = D
+	brain.vars["bar_regulars"] = list(WEAKREF(customer) = usual)
+
+/datum/bot_scenario/duty/bar/regular/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!usual)
+		fail_reason = "no regulars or no white russian on this build"
+		return BOT_GYM_FAIL
+	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G as anything in poured())
+		if(G.reagents.has_reagent(/datum/reagent/consumable/ethanol/white_russian))
+			return bot_said_starting("Casey, the usual") ? BOT_GYM_PASS : BOT_GYM_PENDING
+		fail_reason = "the first drink out wasn't their usual"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// What a customer asks for by how it feels: no arena work, a count over a few hundred orders.
+/datum/bot_scenario/bar_mood
+	name = "bar: somebody who's had enough orders something soft, somebody shaken by a death orders something strong"
+	desc = "No bar. A few hundred drinks asked for by the same person: drunk, they're mostly soft ones; shaken (hardened), more of them strong than when calm."
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	time_limit = 60 SECONDS
+	var/done = FALSE
+
+/datum/bot_scenario/bar_mood/make_goal()
+	return null
+
+/datum/bot_scenario/bar_mood/post_spawn()
+	..()
+	brain.set_playstyle(BOT_STYLE_NORMAL) //the playstyle rolled at spawn (paranoid counts as shaken) would move the baseline
+
+/datum/bot_scenario/bar_mood/proc/share(strong_only)
+	var/hits = 0
+	var/n = 300
+	for(var/i in 1 to n)
+		brain.vars["favourite_drink"] = null
+		var/datum/bot_drink/D = call("/proc/bot_drink_to_order")(brain)
+		if(!D)
+			continue
+		if(strong_only ? D.vars["strength"] > 40 : D.vars["strength"] > 0)
+			hits++
+	return hits / n
+
+/datum/bot_scenario/bar_mood/check()
+	if(done)
+		return BOT_GYM_PASS
+	done = TRUE
+	if(!text2path("/datum/bot_drink/planned"))
+		fail_reason = "no planner in this build"
+		return BOT_GYM_FAIL
+	brain.hardened = FALSE
+	brain.sociability = 0.3
+	brain.temper = 0.5
+	bot.drunkenness = 0
+	var/calm_strong = share(TRUE)
+	var/calm_booze = share(FALSE)
+	bot.drunkenness = 40
+	var/drunk_booze = share(FALSE)
+	bot.drunkenness = 0
+	brain.hardened = TRUE
+	var/shaken_strong = share(TRUE)
+	log_line("calm: [round(calm_booze * 100)]% alcoholic, [round(calm_strong * 100)]% strong; drunk: [round(drunk_booze * 100)]% alcoholic; shaken: [round(shaken_strong * 100)]% strong")
+	if(drunk_booze > 0.3)
+		fail_reason = "had enough and still orders booze [round(drunk_booze * 100)]% of the time"
+		return BOT_GYM_FAIL
+	if(shaken_strong < calm_strong + 0.1)
+		fail_reason = "shaken it orders strong drinks [round(shaken_strong * 100)]% of the time, calm [round(calm_strong * 100)]%"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
