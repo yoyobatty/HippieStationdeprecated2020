@@ -717,3 +717,173 @@
 		return BOT_GYM_PASS
 	fail_reason = "[v[1]] of [v[2]] put back in [time_limit / 10]s; not: [english_list(v[3])]"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Floors a bomb took (goals/engineering_projects.dm /datum/bot_duty/lay_floors)
+// ---------------------------------------------------------------------------------------------
+
+/// Letters: f the floor tile that's damaged, t floor tiles lying to be had, B the engineer. A welder in the pack for damaged plating.
+/datum/bot_scenario/duty/floor_wreck
+	name = "unnamed"
+	desc = "A tile of the hallway floor damaged by a blast. The engineer puts it right: a damaged tile prised up, damaged plating welded, a new tile laid."
+	job = "Station Engineer"
+	time_limit = 200 SECONDS
+	kit_backpack = list(/obj/item/crowbar, /obj/item/weldingtool)
+	layout = list(
+		"############",
+		"#B.........#",
+		"#....f..t..#",
+		"############")
+	var/with_tiles = TRUE
+
+/datum/bot_scenario/duty/floor_wreck/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/lay_floors")
+
+/datum/bot_scenario/duty/floor_wreck/setup()
+	if(with_tiles)
+		for(var/turf/T in markers["t"])
+			new /obj/item/stack/tile/plasteel(T, 20)
+
+/// What the blast did
+/datum/bot_scenario/duty/floor_wreck/proc/damage(turf/open/floor/T)
+	return
+
+/datum/bot_scenario/duty/floor_wreck/post_spawn()
+	..()
+	brain.diligence = 1
+	// The blast happens now, with the crew about (the engineers' list only takes what happens while there's a crew)
+	for(var/turf/T in markers["f"])
+		damage(T)
+	var/list/bad = GLOB.vars["bot_bad_floors"]
+	if(islist(bad))
+		for(var/turf/T in markers["f"])
+			if(bad[T])
+				bad[T]["notice"] = 0
+
+/datum/bot_scenario/duty/floor_wreck/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/open/floor/F = first_marker("f")
+	return (istype(F) && F.intact && !F.broken && !F.burnt) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/floor_wreck/scorched
+	name = "floors: a scorched tile is prised up and a new one laid"
+	desc = "A light blast scorched a floor tile. The engineer prises the damaged tile off with a crowbar (the broken plating, no tile) and lays a floor tile from the stack."
+
+/datum/bot_scenario/duty/floor_wreck/scorched/damage(turf/open/floor/T)
+	T.burn_tile()
+
+/datum/bot_scenario/duty/floor_wreck/blown_off
+	name = "floors: a tile blown off to bare plating gets a tile laid on it"
+	desc = "A blast took a floor tile clean off, leaving bare plating in the hallway. The engineer lays a tile from the stack."
+
+/datum/bot_scenario/duty/floor_wreck/blown_off/damage(turf/open/floor/T)
+	T.make_plating()
+
+/datum/bot_scenario/duty/floor_wreck/dented
+	name = "floors: damaged plating is welded smooth and tiled over"
+	desc = "A blast broke the tile and the plating under it. The engineer welds the dents out (a lit welder), then lays a tile."
+
+/datum/bot_scenario/duty/floor_wreck/dented/damage(turf/open/floor/T)
+	T.break_tile_to_plating()
+
+/datum/bot_scenario/duty/floor_wreck/no_tiles
+	name = "floors: with no tiles in the room the engineer makes one from a sheet of metal"
+	desc = "Bare plating where a tile was, and a stack of metal sheets lying about instead of tiles. The engineer makes tiles from the metal in the stack's menu and lays one."
+	with_tiles = FALSE
+
+/datum/bot_scenario/duty/floor_wreck/no_tiles/damage(turf/open/floor/T)
+	T.make_plating()
+
+/datum/bot_scenario/duty/floor_wreck/no_tiles/setup()
+	..()
+	for(var/turf/T in markers["t"])
+		new /obj/item/stack/sheet/metal(T, 10)
+
+/// Floors of the game's own kinds, each damaged one of four ways, and the engineer puts them right: the share that come out a sound floor is the measure.
+/datum/bot_scenario/duty/floor_sweep
+	name = "sweep floors: each of the game's tiled floors, scorched, cracked or blown off, and put right"
+	desc = "Up to twelve kinds of tiled floor (every kind that comes from a tile in the game's list), each damaged in one of four ways, and the engineer puts them right. The 'sweep: X of Y' line is the measure."
+	job = "Station Engineer"
+	time_limit = 500 SECONDS
+	max_goal_attempts = 200
+	kit_backpack = list(/obj/item/crowbar, /obj/item/weldingtool)
+	layout = list(
+		"##################",
+		"#B...............#",
+		"#.f.f.f.f.f.f....#",
+		"#.f.f.f.f.f.f....#",
+		"#...........t....#",
+		"##################")
+	var/list/slots = list()
+
+/datum/bot_scenario/duty/floor_sweep/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/lay_floors")
+
+/datum/bot_scenario/duty/floor_sweep/setup()
+	var/list/kinds = list()
+	for(var/path in subtypesof(/turf/open/floor))
+		var/turf/open/floor/F = path
+		if(initial(F.floor_tile) && ispath(initial(F.floor_tile), /obj/item/stack/tile) && !(path in kinds) && !istype(path, /turf/open/floor/plating))
+			kinds += path
+	var/i = 0
+	for(var/turf/T in markers["f"])
+		if(++i > length(kinds))
+			break
+		var/turf/open/floor/F = T.ChangeTurf(kinds[i], list(/turf/open/space/basic, /turf/open/floor/plating), CHANGETURF_IGNORE_AIR)
+		slots[F] = kinds[i]
+	for(var/turf/T in markers["t"])
+		new /obj/item/stack/tile/plasteel(T, 50)
+
+/datum/bot_scenario/duty/floor_sweep/post_spawn()
+	..()
+	brain.diligence = 1
+	var/i = 0
+	for(var/turf/open/floor/F as anything in slots)
+		switch(++i % 4)
+			if(0)
+				F.burn_tile()
+			if(1)
+				F.break_tile()
+			if(2)
+				F.make_plating()
+			if(3)
+				F.break_tile_to_plating()
+	var/list/bad = GLOB.vars["bot_bad_floors"]
+	if(islist(bad))
+		for(var/turf/T as anything in bad)
+			bad[T]["notice"] = 0
+	log_line("sweep: [length(slots)] floors damaged")
+
+/datum/bot_scenario/duty/floor_sweep/proc/floor_sound(turf/T)
+	var/turf/open/floor/F = T
+	return istype(F) && F.intact && !F.broken && !F.burnt
+
+/datum/bot_scenario/duty/floor_sweep/proc/verdict()
+	var/got = 0
+	var/list/missing = list()
+	for(var/turf/T as anything in slots)
+		if(floor_sound(T))
+			got++
+		else
+			missing += "[slots[T]]"
+	log_line("sweep: [got] of [length(slots)] floors put right[length(missing) ? ", not: [english_list(missing)]" : ""]")
+	return list(got, length(slots), missing)
+
+/datum/bot_scenario/duty/floor_sweep/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/turf/T as anything in slots)
+		if(!floor_sound(T))
+			return BOT_GYM_PENDING
+	verdict()
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/floor_sweep/on_timeout()
+	var/list/v = verdict()
+	if(v[1] >= v[2] * 0.8)
+		return BOT_GYM_PASS
+	fail_reason = "[v[1]] of [v[2]] put right in [time_limit / 10]s; not: [english_list(v[3])]"
+	return BOT_GYM_FAIL
