@@ -1506,3 +1506,197 @@
 /datum/bot_scenario/duty/wiring_walk/release_run()
 	for(var/obj/machinery/telecomms/S in placed["Q"])
 		qdel(S)
+
+// ---------------------------------------------------------------------------------------------
+// On the real map: what a blast does to Engineering, and what an engineer with a real ID can find to mend it
+// ---------------------------------------------------------------------------------------------
+
+/// Run on the real maps (MAP=hippiestation, MAP=metastation, MAP=boxstation), alone. The engineer is put down in the station's main
+/// Engineering room with the Station Engineer's own access, and a camera, the APC, a firelock, a machine and a pipe in the room are
+/// destroyed, two floor tiles taken up. It goes for the supplies where the map keeps them (boards, cell, cable, glass, sheets, tools in
+/// lockers and vendors it has to walk to and open), so what's missing on a map shows here. The log lists what was and wasn't put right.
+/datum/bot_scenario/duty/station_repairs
+	name = "station: an engineer in the real Engineering room mends a camera, the APC, a firelock, a machine, a pipe and two floor tiles a blast took (a measure)"
+	desc = "As on the real station: the job's own outfit and ID, the map's own lockers and vendors for parts. The log lists what was mended in nine minutes and what wasn't (a destroyed firelock can cut a hall off from the rest, and an APC behind a door the ID doesn't open stays: that is the map). Passes if it mended anything."
+	job = "Station Engineer"
+	time_limit = 540 SECONDS
+	max_goal_attempts = 400
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B.G#",
+		"#####")
+	var/list/duty_names = list("/datum/bot_duty/apc_upkeep", "/datum/bot_duty/fix_cameras", "/datum/bot_duty/finish_firelocks", "/datum/bot_duty/finish_doors", "/datum/bot_duty/fit_pipes", "/datum/bot_duty/rebuild_machines", "/datum/bot_duty/lay_floors")
+	var/obj/machinery/camera/camera
+	var/obj/machinery/power/apc/apc
+	var/turf/firelock_at
+	var/turf/machine_at
+	var/machine_path
+	var/turf/pipe_at
+	var/pipe_path
+	var/list/turf/floors = list()
+	var/area/room
+	/// Laid out: the outfit's put on with pauses, and the judging runs meanwhile
+	var/laid_out = FALSE
+	/// A destroyed firelock's frame can shut a hall off from the rest of the room: the first variant does it, the second doesn't
+	var/with_firelock = TRUE
+
+/datum/bot_scenario/duty/station_repairs/post_spawn()
+	..()
+	try
+		lay_out()
+	catch(var/exception/e)
+		log_line("laying it out failed: [e.name] at [e.file]:[e.line]")
+
+/datum/bot_scenario/duty/station_repairs/proc/lay_out()
+	brain.diligence = 1
+	// The Engineering room, the biggest area of its kind
+	var/best = 0
+	for(var/area/A in GLOB.sortedAreas)
+		if(!istype(A, /area/engine/engineering))
+			continue
+		var/size = 0
+		for(var/turf/T in A)
+			size++
+		if(size > best)
+			best = size
+			room = A
+	if(!room)
+		log_line("no Engineering room on this map")
+		return
+	var/list/free = list()
+	for(var/turf/open/floor/T in room)
+		if(!T.density && !(locate(/obj/structure) in T) && !(locate(/obj/machinery) in T))
+			free += T
+	var/turf/start = pick(free)
+	bot.forceMove(start)
+	// What the job puts on an engineer: its belt of tools, gloves, bag and ID with the access
+	var/datum/job/engineer = SSjob.GetJob("Station Engineer")
+	bot.equipOutfit(engineer.outfit)
+	var/obj/item/card/id/card = bot.get_idcard()
+	if(card)
+		card.registered_name = bot.real_name
+		card.assignment = "Station Engineer"
+	for(var/obj/machinery/camera/C in room)
+		if(C.status && brain.can_walk_lawfully_to(C))
+			camera = C
+			break
+	camera?.toggle_cam(null, 0)
+	apc = locate() in room
+	if(!apc)
+		for(var/obj/machinery/power/apc/A as anything in GLOB.apcs_list)
+			if(get_area(A) == room)
+				apc = A
+				break
+	apc?.deconstruct(FALSE)
+	if(apc)
+		log_line("APC [apc] at [apc.x],[apc.y] trouble [call("/proc/bot_apc_trouble")(apc)], gloves [brain.wears_insulated_gloves()], bad air [brain.in_bad_air(apc)], lawful [brain.can_walk_lawfully_to(apc)], needs allowed [apc.allowed(bot)]")
+	for(var/obj/machinery/door/firedoor/F in room)
+		if(!with_firelock || !brain.can_walk_lawfully_to(F))
+			continue
+		firelock_at = get_turf(F)
+		F.deconstruct(FALSE)
+		break
+	for(var/obj/machinery/M in room)
+		if(length(M.component_parts) && !istype(M, /obj/machinery/power) && !istype(M, /obj/machinery/atmospherics) && !istype(M, /obj/machinery/door) && !istype(M, /obj/machinery/computer) && brain.can_walk_lawfully_to(M))
+			machine_at = get_turf(M)
+			machine_path = M.type
+			M.deconstruct(FALSE)
+			break
+	for(var/obj/machinery/atmospherics/pipe/simple/P in room)
+		if(!brain.can_walk_lawfully_to(P))
+			continue
+		pipe_at = get_turf(P)
+		pipe_path = P.type
+		P.deconstruct(FALSE)
+		break
+	var/i = 0
+	for(var/turf/open/floor/T in free)
+		if(T == start || get_dist(T, start) > 8 || T.type == /turf/open/floor/plating)
+			continue
+		T.make_plating()
+		floors += T
+		if(++i >= 2)
+			break
+	var/list/alarms = GLOB.vars["bot_wreck_alarms"]
+	if(islist(alarms))
+		for(var/obj/machinery/camera/C in room)
+			alarms[REF(C)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+		for(var/obj/structure/frame/F in room)
+			alarms[REF(F)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+		for(var/obj/item/pipe/P in room)
+			alarms[REF(P)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+		for(var/obj/structure/firelock_frame/F in room)
+			alarms[REF(F)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+		if(apc)
+			alarms[REF(apc)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+	var/list/bad = GLOB.vars["bot_bad_floors"]
+	if(islist(bad))
+		for(var/turf/T as anything in bad)
+			bad[T]["notice"] = 0
+	laid_out = TRUE
+	log_line("in [room] at [start.x],[start.y]: camera [camera ? "down" : "none"], APC [apc ? "smashed" : "none"], firelock [firelock_at ? "destroyed" : "none"], machine [machine_path ? "[machine_path] destroyed" : "none"], pipe [pipe_at ? "destroyed" : "none"], [length(floors)] floor tiles up")
+
+/datum/bot_scenario/duty/station_repairs/issue_goal()
+	for(var/name in duty_names)
+		var/duty_path = text2path(name)
+		var/datum/bot_duty/D = duty_path ? bot_duty_of(duty_path) : null
+		if(D?.try_start(brain))
+			goal_attempts++
+			log_line("[D.name]: started on [brain.current_goal ? brain.current_goal.type : "it"] (attempt [goal_attempts]/[max_goal_attempts])")
+			return
+
+/datum/bot_scenario/duty/station_repairs/proc/mark(list/done, list/undone, ok, what)
+	if(ok)
+		done += what
+	else
+		undone += what
+
+/datum/bot_scenario/duty/station_repairs/proc/report()
+	var/list/done = list()
+	var/list/undone = list()
+	if(camera)
+		mark(done, undone, camera.status, "camera")
+	if(apc)
+		var/obj/machinery/power/apc/new_apc = locate() in room
+		mark(done, undone, !QDELETED(new_apc) && !(new_apc.stat & BROKEN) && new_apc.cell && new_apc.operating, "APC")
+	if(firelock_at)
+		mark(done, undone, locate(/obj/machinery/door/firedoor) in firelock_at, "firelock")
+	if(machine_at)
+		mark(done, undone, locate(machine_path) in machine_at, "machine")
+	if(pipe_at)
+		mark(done, undone, locate(pipe_path) in pipe_at, "pipe")
+	var/tiles = 0
+	for(var/turf/open/floor/T as anything in floors)
+		if(T.intact && !T.broken && !T.burnt)
+			tiles++
+	mark(done, undone, tiles >= length(floors), "floor tiles ([tiles] of [length(floors)])")
+	return list(done, undone)
+
+/datum/bot_scenario/duty/station_repairs/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!laid_out)
+		return BOT_GYM_PENDING
+	if(!room)
+		fail_reason = "no Engineering room on this map"
+		return BOT_GYM_FAIL
+	var/list/r = report()
+	if(!length(r[2]))
+		log_line("mended: [english_list(r[1])]")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// A measure (what the map lets one engineer do in nine minutes), not a verdict: it only fails if nothing could be laid out, or it mended nothing.
+/datum/bot_scenario/duty/station_repairs/on_timeout()
+	var/list/r = report()
+	log_line("mended: [length(r[1]) ? english_list(r[1]) : "nothing"]; not: [english_list(r[2])]")
+	if(!length(r[1]))
+		fail_reason = "mended nothing of [length(r[2])]; not: [english_list(r[2])]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/station_repairs/no_firelock
+	name = "station: an engineer in the real Engineering room mends a camera, the APC, a machine, a pipe and two floor tiles a blast took, no firelock (a measure)"
+	desc = "As the one with a firelock, without the destroyed firelock whose frame can cut a hall off from the rest of the room."
+	with_firelock = FALSE
