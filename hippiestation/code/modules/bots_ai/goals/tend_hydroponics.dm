@@ -117,7 +117,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		. += "clear"
 		if(!project)
 			. += "plant"
-	else if(H.harvest)
+	else if(H.harvest && !line_awaits_replant(H)) //a line's plant that's about to be dug out for the new stock isn't harvested again
 		. += "harvest"
 		if(!project && !H.myseed.get_gene(/datum/plant_gene/trait/repeated_harvest))
 			. += "plant" //the plant comes out with the harvest - bring seeds for the empty tray
@@ -755,7 +755,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(tray.dead)
 		bot_log(bot, "pulling the dead [plant] out of [tray]")
 		return bot.use_atom(tray)
-	if(tray.harvest && tray.myseed)
+	if(tray.harvest && tray.myseed && !bot.line_awaits_replant(tray))
 		if(bot.line_needs_scan(tray)) //a line's tray is read with the plant analyzer before it's harvested (goals/plant_breeding.dm)
 			return bot.line_scan(tray)
 		harvested = TRUE

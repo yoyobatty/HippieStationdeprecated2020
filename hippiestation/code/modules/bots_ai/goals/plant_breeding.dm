@@ -471,6 +471,10 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	/// The generation that's growing now goes in on Robust Harvest and isn't selected from: it's the harvest.
 	var/final = FALSE
 	var/complete = FALSE
+	/// A plant that bears again and again (repeated_harvest) stays in its tray when it's harvested: the new stock is planted by digging it out.
+	var/perennial = FALSE
+	/// Trays still to be dug out and planted with the stock a generation's selection chose.
+	var/list/replant = list()
 	/// This generation's scans and what each tray gave, by tray.
 	var/list/scans = list()
 	var/list/lots = list()
@@ -498,6 +502,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	plantname = I ? I.plantname : "plants"
 	if(I)
 		start_stats = list("potency" = I.potency, "yield" = I.yield, "production" = I.production, "endurance" = I.endurance)
+		perennial = I.perennial
 	started = world.time
 
 /datum/botany_line/proc/score_of(list/st)
@@ -542,7 +547,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 /datum/botany_line/proc/empty_trays()
 	. = list()
 	for(var/obj/machinery/hydroponics/H as anything in trays)
-		if(!QDELETED(H) && (!H.myseed || H.dead || (H.myseed.type != species && !bot_seed_is_experimental(H.myseed)))) //or a weed has taken over the tray
+		if(!QDELETED(H) && (!H.myseed || H.dead || (H in replant) || (H.myseed.type != species && !bot_seed_is_experimental(H.myseed)))) //or a weed has taken over the tray
 			. += H
 
 /// The stock seeds still where the bot can get at them.
@@ -606,8 +611,11 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	first_lot_at = 0
 	if(final)
 		complete = TRUE
-	else if(generation >= max_generations)
-		final = TRUE
+	else
+		if(generation >= max_generations)
+			final = TRUE
+		if(perennial)
+			replant = trays.Copy() //the plants are still in them, bearing again: out they come, and the stock goes in
 	return better
 
 /datum/botany_line/proc/summary()
@@ -622,6 +630,10 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 
 /datum/bot_brain/proc/is_line_tray(obj/machinery/hydroponics/H)
 	return botany_line && (H in botany_line.trays)
+
+/// A line's tray whose plant is about to be dug out for the new stock: not worth harvesting again.
+/datum/bot_brain/proc/line_awaits_replant(obj/machinery/hydroponics/H)
+	return botany_line && (H in botany_line.replant)
 
 /datum/bot_brain/proc/line_mutmod(obj/machinery/hydroponics/H)
 	return botany_line?.final ? 0 : 1
@@ -642,21 +654,37 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/list/have = mutation_sources()
 	var/list/infos = bot_seed_infos()
 	var/list/counts = botany_crop_counts()
+	var/list/fridge = produce_in_fridge()
 	var/list/weighted = list()
 	var/mad = is_mad_scientist()
+	if(poppies_wanted() && !isnull(have[/obj/item/seeds/poppy]) && have[/obj/item/seeds/poppy] <= 1 && prob(80))
+		return /obj/item/seeds/poppy //Chemistry asked: that's what it grows for them, and the better the poppy the more bicaridine the grinder gets
 	for(var/species in have)
 		var/datum/bot_seed_info/I = infos[species]
-		if(!I || !I.harvestable || I.perennial || (species in GLOB.bot_unsafe_species) || have[species] > 1)
+		if(!I || !I.harvestable || (species in GLOB.bot_unsafe_species) || have[species] > 1)
 			continue
-		if(!mad && !(species in GLOB.bot_botany_crops))
+		if(!mad && !(species in GLOB.bot_botany_crops) && !(species == /obj/item/seeds/poppy && poppies_wanted()))
 			continue
 		if(I.yield < 1)
 			continue
-		var/w = 1 + (counts[I.plantname] || 0)
+		// What a person would pick: what Chemistry has asked for (poppies, for the grinder: a potent poppy is more bicaridine), then what the
+		// kitchen's fridge is short of, then what the bay grows a lot of anyway.
+		var/w = 1 + min(counts[I.plantname] || 0, 3)
+		w += max(0, 5 - (fridge[I.plantname] || 0))
 		if(!isnull(have[species]) && have[species] == 0)
 			w += 3 //something it already has in the bag
 		weighted[species] = w
 	return length(weighted) ? pickweight(weighted) : null
+
+/// plantname -> how many pieces of it are in the produce fridge (what the kitchen has to cook with).
+/datum/bot_brain/proc/produce_in_fridge()
+	. = list()
+	var/obj/machinery/smartfridge/F = find_produce_fridge()
+	if(!F)
+		return
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in F)
+		if(G.seed)
+			.[G.seed.plantname] = (.[G.seed.plantname] || 0) + 1
 
 /// A stat with room left to go up on this species: potency below 90, yield below 9, production above 2, endurance below 90.
 /datum/bot_brain/proc/pick_line_stat(species)
@@ -866,6 +894,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	scans -= H
 	lots -= H
 	boosted -= H
+	replant -= H
 
 // --- analysing and harvesting a line's tray, from the tray visit (care_for_tray, tend_hydroponics.dm) ---
 
@@ -1105,11 +1134,21 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			continue
 		var/datum/botany_recipe/R = bot_botany_recipe_of(G)
 		if(R)
-			if(R.use == "show" || R.use == "joke")
+			if((R.use == "show" || R.use == "joke") && bot_recipe_is_harmless(R))
 				return G
 		else if(G.seed.potency >= 55 && (G.seed.type in GLOB.bot_botany_crops) && !bot_seed_is_experimental(G.seed))
 			return G
 	return null
+
+/// A recipe whose reagent genes are nothing worse than food, medicine, a gag lubricant or a drink: fit to put in somebody's hands.
+/proc/bot_recipe_is_harmless(datum/botany_recipe/R)
+	for(var/list/pair in R.genes)
+		var/gene = pair[1]
+		if(ispath(gene, /datum/plant_gene))
+			continue
+		if(!(ispath(gene, /datum/reagent/consumable) || ispath(gene, /datum/reagent/medicine) || ispath(gene, /datum/reagent/lube)) || ispath(gene, /datum/reagent/consumable/condensedcapsaicin))
+			return FALSE
+	return TRUE
 
 /// Somebody close by who'd take one: awake, nobody it has a quarrel with, and not offered something lately.
 /datum/bot_brain/proc/someone_to_offer_to()

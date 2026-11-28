@@ -850,3 +850,86 @@
 			log_line("SWEEP chain: bluespace tomatoes on the counter")
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/bm2/sweep/picks_what_is_wanted
+	name = "bm2 botany sweep: which crop a line goes for when Chemistry wants poppies or the fridge is short"
+	desc = "A farmer picks a crop for a line sixty times, and four hundred for the second part: with Chemistry asking for poppies it picks poppies most of the time; with the fridge stuffed with wheat and nothing else it picks wheat less than it otherwise would."
+	layout = list(
+		"#########",
+		"#B..M.R.#",
+		"#########")
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/botany/bm2/sweep/picks_what_is_wanted/botany_check()
+	if(!hascall(brain, "pick_line_species"))
+		fail_reason = "no choice of crop"
+		return BOT_GYM_FAIL
+	brain.botany_temperament = "farmer"
+	var/poppies = 0
+	var/wheat_plain = 0
+	var/wheat_stuffed = 0
+	var/trials = 60
+	var/more = 400 //a species is one in twenty, so the comparison takes more draws than the poppies do
+	for(var/i in 1 to more)
+		if(call(brain, "pick_line_species")() == /obj/item/seeds/wheat)
+			wheat_plain++
+	GLOB.bot_poppies_wanted_at = world.time
+	for(var/i in 1 to trials)
+		if(call(brain, "pick_line_species")() == /obj/item/seeds/poppy)
+			poppies++
+	GLOB.bot_poppies_wanted_at = 0
+	var/obj/machinery/smartfridge/F = first_placed("R")
+	for(var/i in 1 to 20)
+		new /obj/item/reagent_containers/food/snacks/grown/wheat(F)
+	for(var/i in 1 to more)
+		if(call(brain, "pick_line_species")() == /obj/item/seeds/wheat)
+			wheat_stuffed++
+	report("choice of crop", 2, (poppies >= trials * 0.5) + (wheat_stuffed < wheat_plain), "poppies picked [poppies] of [trials] when asked for; wheat [wheat_plain] of [more] with an empty fridge, [wheat_stuffed] of [more] with twenty in it")
+	if(poppies < trials * 0.5)
+		fail_reason = "picked poppies [poppies] times of [trials] with Chemistry asking"
+		return BOT_GYM_FAIL
+	if(wheat_stuffed >= wheat_plain)
+		fail_reason = "picked wheat as often with the fridge stuffed with it ([wheat_stuffed] against [wheat_plain])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/botany/bm2/breed_perennial
+	name = "bm2 botany: breeds watermelons, which stay in the tray when harvested"
+	desc = "A perennial crop: a harvest doesn't empty the tray, so after each pick of the best the stock is planted by digging the old vines out with a spade. Two generations later the line's overall score is above where watermelons start."
+	layout = list(
+		"###############",
+		"#B............#",
+		"#.H..H..t.....#",
+		"#.............#",
+		"#.N..Z..K..u..#",
+		"###############")
+	time_limit = 520 SECONDS
+
+/datum/bot_scenario/botany/bm2/breed_perennial/post_spawn()
+	..()
+	for(var/i in 1 to 3)
+		pack(/obj/item/seeds/watermelon)
+	pack(/obj/item/plant_analyzer)
+	pack(/obj/item/shovel/spade)
+	begin_line(/obj/item/seeds/watermelon, "bigger", 2, 3)
+
+/datum/bot_scenario/botany/bm2/breed_perennial/botany_check()
+	if(!("botany_line" in brain.vars))
+		fail_reason = "no breeding line: botanists don't breed"
+		return BOT_GYM_FAIL
+	var/datum/L = the_line()
+	if(!L)
+		if(world.time > start_time + 20 SECONDS)
+			fail_reason = "never started a line"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	var/gens = L.vars["generation"]
+	var/best = L.vars["best_score"]
+	if(gens < 2 || isnull(best))
+		return BOT_GYM_PENDING
+	var/start = call(L, "score_of")(L.vars["start_stats"])
+	if(best <= start)
+		fail_reason = "[gens] generations and the best score is [best], where watermelons start at [start]"
+		return BOT_GYM_FAIL
+	log_line("SWEEP breeding a perennial: watermelons scored [start] -> [best] in [gens] generations")
+	return BOT_GYM_PASS
