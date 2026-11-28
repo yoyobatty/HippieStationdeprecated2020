@@ -364,6 +364,16 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 			ordered++
 			by_order += "[B.name] x[B.required_count] ([B.reward]) from [pack[2]] x [P.name] ([P.cost])"
 	log_line("[length(GLOB.bounties_list)] bounties on the board, [items] for items, [fillable] it could fill from stock: [english_list(names)]; [ordered] more by ordering a crate: [english_list(by_order)]")
+	// What a technician's look at the board costs the server, as a share of one tick (a tick is 50 ms): it looks once in five minutes
+	var/start = TICK_USAGE
+	call(brain, "bounty_pool")()
+	log_line("the pool of what's in lockers took [round(TICK_USAGE - start, 0.1)]% of a tick")
+	start = TICK_USAGE
+	call(brain, "pick_bounty")()
+	log_line("the first look at the board took [round(TICK_USAGE - start, 0.1)]% of a tick (it indexes the kinds on its first)")
+	start = TICK_USAGE
+	call(brain, "pick_bounty")()
+	log_line("the next look at the board took [round(TICK_USAGE - start, 0.1)]% of a tick")
 	return BOT_GYM_PASS
 
 // ---------------------------------------------------------------------------------------------
