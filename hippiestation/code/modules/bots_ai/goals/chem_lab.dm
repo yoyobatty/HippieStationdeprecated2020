@@ -338,7 +338,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 			steps += new /datum/bot_step/use_beaker(stage[2])
 			continue
 		if(stage[1] == "pour")
-			steps += new /datum/bot_step/pour_beaker(stage[2], stage[3])
+			steps += new /datum/bot_step/pour_beaker(stage[2], stage[3], length(stage) > 3 ? stage[4] : null)
 			continue
 		if(stage[1] == "add" || stage[1] == "second beaker")
 			to_machine.step_target = G.dispenser
@@ -790,11 +790,14 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 /datum/bot_step/pour_beaker
 	var/from_number
 	var/to_number
+	/// How much, or all of it if nothing's said (goals/reaction_planner.dm pours a measure).
+	var/units
 
-/datum/bot_step/pour_beaker/New(from_N, to_N)
+/datum/bot_step/pour_beaker/New(from_N, to_N, measure)
 	. = ..()
 	from_number = "[from_N]"
 	to_number = "[to_N]"
+	units = measure
 
 /datum/bot_step/pour_beaker/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
@@ -804,7 +807,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		return GOAL_STEP_FAIL
 	bot.human_pause(into)
 	bot.telemetry_ui_action(into, "pour beaker [from_number] into [to_number]")
-	from.reagents.trans_to(into, from.reagents.total_volume, transfered_by = bot.owner)
+	from.reagents.trans_to(into, units ? min(units, from.reagents.total_volume) : from.reagents.total_volume, transfered_by = bot.owner)
 	bot.brew_beaker_override = into
 	bot_log(bot, "poured beaker [from_number] into beaker [to_number]")
 	return GOAL_STEP_SUCCESS

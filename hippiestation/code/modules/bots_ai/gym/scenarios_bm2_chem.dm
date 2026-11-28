@@ -18,7 +18,7 @@
 			if("pour")
 				var/obj/item/reagent_containers/glass/beaker/from = beakers[stage[2]]
 				var/obj/item/reagent_containers/glass/beaker/into = beakers[stage[3]]
-				from.reagents.trans_to(into, from.reagents.total_volume)
+				from.reagents.trans_to(into, length(stage) > 3 ? min(stage[4], from.reagents.total_volume) : from.reagents.total_volume)
 			if("add")
 				for(var/reagent in stage[2])
 					R.add_reagent(reagent, stage[2][reagent])
@@ -556,6 +556,7 @@
 	desc = "A chem dispenser, heater, pressure chamber, centrifuge and ChemMaster. Each run is a different reagent a reaction makes, picked from what the planner has a way to make from the dispenser. The chemist plans it, works the machines with their buttons, and ends with a pill of it."
 	time_limit = 450 SECONDS //inside the gym's own ten minutes: a run that's slow is a FAIL, not left unfinished
 	form = "pill" //whatever the stock table would make of it
+	kit_backpack = list(/obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/syringe)
 
 /datum/bot_scenario/chem_planned/sweep/setup()
 	if(!text2path("/datum/bot_planner"))
@@ -1255,3 +1256,32 @@
 
 /datum/bot_scenario/patient/fridge/reads/syringe/condition()
 	patient.setOxyLoss(45)
+
+/// The doctor has an analyzer: it looks first.
+/datum/bot_scenario/patient/fridge/reads/scanned
+	name = "doctor reads: with a health analyzer in its bag it scans the suffocating patient before the patch"
+	desc = "Forty-five oxygen damage, a perfluorodecalin patch and a health analyzer in the bag. It holds the analyzer up to them, then treats."
+	carried = list(list(/datum/reagent/medicine/perfluorodecalin, "patch"))
+	wanted_reagent = /datum/reagent/medicine/perfluorodecalin
+
+/datum/bot_scenario/patient/fridge/reads/scanned/condition()
+	patient.setOxyLoss(45)
+	new /obj/item/healthanalyzer(bot.back)
+
+/datum/bot_scenario/patient/fridge/reads/scanned/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(patient.reagents?.has_reagent(wanted_reagent))
+		if(!bot_transcript_said("scanning"))
+			fail_reason = "treated them without a look at the scan"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Salbutamol: sal_acid, phenol and oil each made in a beaker of their own and poured on only as much as the recipe takes (what a branch
+/// made over would set off corazone with the lithium).
+/datum/bot_scenario/chem_planned/salbutamol
+	name = "chem planned: salbutamol, five beakers and a measure of each poured on"
+	reagent = /datum/reagent/medicine/salbutamol
+	kit_backpack = list(/obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/syringe)
+	time_limit = 300 SECONDS

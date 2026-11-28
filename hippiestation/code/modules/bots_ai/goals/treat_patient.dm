@@ -396,6 +396,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	var/chases = 0
 	/// Of those, the times they were a long way off by then: the first time it goes on after them, the second time it doesn't.
 	var/far_chases = 0
+	/// Whether it's had a look at them with the health analyzer it carries (goals/reaction_planner.dm: when it's more than cuts and burns).
+	var/scanned = FALSE
 
 /datum/bot_step/treat_patient/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
@@ -438,6 +440,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		bot.current_step_index = 1
 		addtimer(CALLBACK(src, PROC_REF(go_after), bot, bot.current_goal), 3)
 		return GOAL_STEP_PENDING
+	bot.scan_if_unusual(patient, src)
 	bot.aim_at_worst_wound(patient)
 	// Under a suit nothing gets through: a patch if there's one in the kit, otherwise the suit comes off.
 	var/obj/item/clothing/covering = bot.clothing_in_the_way(patient)
