@@ -1027,3 +1027,62 @@
 	log_line("the bar: [length(bar_machines) ? english_list(bar_machines) : "no dispensers"]")
 	log_line("drinks on the stock menu: [length(call("/proc/bot_planned_drinks")(TRUE))]")
 	return BOT_GYM_PASS
+
+/// A chemist put in the real Chemistry, given the plain goal (MAP=hippiestation, by name only): what the arenas' lab can't say is whether the
+/// planner and the buttons work on the machines the map has, at the doors and the distances it has them.
+/datum/bot_scenario/real_lab_brew
+	name = "chem sweep: a chemist in the station's own Chemistry makes something with the plain goal (MAP=hippiestation)"
+	desc = "No arena: the bot is moved into the real Chemistry with an ID that opens it, and is given the goal the round gives it. It plans from the real dispenser and machines and ends with a pill or a patch of something Medbay wants."
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	job = "Chemist"
+	station_wide = TRUE
+	time_limit = 300 SECONDS
+	max_goal_attempts = 1
+	var/area/lab
+
+/datum/bot_scenario/real_lab_brew/post_spawn()
+	..()
+	brain.job_is_chemist_for_gym = TRUE
+	brain.set_playstyle(BOT_STYLE_NORMAL)
+	give_job_id(list(ACCESS_CHEMISTRY, ACCESS_MEDICAL))
+	var/obj/machinery/chem_dispenser/D
+	for(var/obj/machinery/chem_dispenser/found in GLOB.machines)
+		if(!istype(found, /obj/machinery/chem_dispenser/drinks) && !istype(found, /obj/machinery/chem_dispenser/mutagen) && istype(get_area(found), /area/medical))
+			D = found
+			break
+	if(!D)
+		return
+	lab = get_area(D)
+	for(var/turf/open/T in lab)
+		if(!T.density && !is_blocked_turf(T, TRUE) && get_dist(T, D) <= 3 && !(locate(/obj/machinery) in T))
+			bot.forceMove(T)
+			break
+	var/obj/item/storage/backpack/bag = bot.back
+	if(bag)
+		for(var/i in 1 to 2)
+			new /obj/item/reagent_containers/glass/beaker/large(bag)
+		// Three healing pills of its own, so its own kit isn't what it makes first (brew_for_self(), goals/chem_lab.dm): what Medbay's fridge is short of is
+		for(var/i in 1 to 3)
+			var/obj/item/reagent_containers/pill/P = new(bag)
+			P.reagents.add_reagent(/datum/reagent/medicine/tricordrazine, 15)
+
+/datum/bot_scenario/real_lab_brew/make_goal()
+	return new /datum/bot_goal/synthesize_medicine()
+
+/datum/bot_scenario/real_lab_brew/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!lab)
+		fail_reason = "no chem dispenser in a medical area on this map"
+		return BOT_GYM_FAIL
+	for(var/obj/item/reagent_containers/C in bot.GetAllContents(/obj/item/reagent_containers))
+		if(!istype(C, /obj/item/reagent_containers/pill) && !istype(C, /obj/item/reagent_containers/glass/bottle))
+			continue
+		var/datum/reagent/R = C.reagents?.get_master_reagent()
+		if(R && R.type != /datum/reagent/medicine/tricordrazine && C.reagents.total_volume >= 5 && istype(R, /datum/reagent/medicine)) //not the three it came with
+			log_line("made [C] with [round(C.reagents.total_volume, 0.1)]u of [R.name]")
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
