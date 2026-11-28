@@ -198,6 +198,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	var/datum/bot_step/move_to/to_master = new()
 	to_master.step_target = M
 	steps = list(
+		new /datum/bot_step/ensure_chem_bag(),
 		new /datum/bot_step/ensure_beaker(),
 		new /datum/bot_step/move_to(), //to dispenser (goal.target)
 		// The empty one ensure_beaker made sure of: a new batch from scratch. brew_beaker() (for brews in stages) picks the
@@ -487,17 +488,20 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	if(!hurry)
 		bot.human_pause(master)
 	bot.press(master, "create", list("type" = form, "amount" = produce_amount, "volume" = vol_each, "name" = goal.recipe["label"]))
-	var/list/produced = list()
+	var/list/fresh = list()
 	for(var/obj/item/reagent_containers/P in here)
 		if(!(P in there_before))
-			bot.try_pickup_target(P) //carried onward - fridge delivery (store_products) expects these already in hand, not left sitting by the master
-			produced += P
+			fresh += P
+	// Carried onward to the fridge (store_products): only what it got hold of. Everything made was on the list, and what it couldn't carry
+	// was looked for at the fridge from across the room ("isn't on me and is out of reach").
+	var/list/produced = bot.gather_products(fresh)
 	goal.produced_items = produced
-	bot_log(bot, "produced [produced.len]x [goal.recipe["label"]] [goal.recipe["form"]][goal.produced_items.len ? "" : " (couldn't carry any of it)"]")
-	return produced.len ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	bot_log(bot, "produced [fresh.len]x [goal.recipe["label"]] [goal.recipe["form"]][produced.len >= fresh.len ? "" : (produced.len ? " (carried [produced.len] of them)" : " (couldn't carry any of it)")]")
+	return fresh.len ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /datum/bot_step/store_products
 	var/atom/fridge
+	var/emptied_bag = FALSE
 
 /datum/bot_step/store_products/New(atom/F)
 	. = ..()
@@ -505,6 +509,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 
 /datum/bot_step/store_products/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/synthesize_medicine/goal = bot.current_goal
+	emptied_bag = FALSE
 	if(!fridge || QDELETED(fridge) || !goal.produced_items || !goal.produced_items.len)
 		return GOAL_STEP_SUCCESS //nothing left to store - not a failure, the medicine still exists (on the bot or the floor)
 	if(!bot.owner.Adjacent(fridge))
@@ -513,6 +518,32 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 
 /datum/bot_step/store_products/proc/store_next(datum/bot_brain/bot)
 	var/datum/bot_goal/synthesize_medicine/goal = bot.current_goal
+	// What's in its chemistry bag goes in at one click: the bag on the fridge empties into it (smartfridge.dm attackby(), a storage bag's
+	// contents, each one the fridge takes)
+	var/obj/item/storage/bag/chemistry/bag
+	if(!emptied_bag && istype(fridge, /obj/machinery/smartfridge))
+		emptied_bag = TRUE //once a visit
+		bag = bot.carried_chem_bag()
+		if(bag && bot.keeps_some_of_bag(bag))
+			bag = null //a thing at a time, below
+	if(bag)
+		var/bagged = 0
+		for(var/obj/item/I in goal.produced_items)
+			if(I.loc == bag)
+				bagged++
+		if(bagged)
+			bot.use_item_on(bag, fridge)
+			var/stored = 0
+			for(var/obj/item/I in goal.produced_items.Copy())
+				if(I.loc == fridge)
+					goal.produced_items -= I
+					stored++
+			bot_log(bot, "emptied [bag] into [fridge]: [stored] of the [bagged] in it")
+			bot.owner.changeNext_move(CLICK_CD_MELEE)
+			if(goal.produced_items.len)
+				addtimer(CALLBACK(src, PROC_REF(continue_store), bot), CLICK_CD_MELEE)
+				return GOAL_STEP_PENDING
+			return GOAL_STEP_SUCCESS
 	while(goal.produced_items.len)
 		var/obj/item/I = goal.produced_items[1]
 		goal.produced_items.Cut(1, 2)
@@ -534,3 +565,96 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
 #undef BOT_MEDICINE_STOCK
+
+// ---------------------------------------------------------------------------------------------
+// The chemistry bag
+// ---------------------------------------------------------------------------------------------
+// The ChemMaster puts its pills and patches out on its tray, three or five at a go, and a chemist with a beaker in one hand has one hand for
+// them. In batch bm2_after (2026-11-28) each pill picked up had the last one set down "for a moment" to free the hand (262 times in six
+// shifts, 392 before), since a chemist's backpack is full by mid-shift (beakers, a syringe gun, grenade casings, a box of syringes), and
+// two pills of every three were left on the tray: the fridge got one, and at the fridge the rest were "not on me and out of reach". A
+// player keeps a chemistry bag for it (the ChemDrobe has two, bags.dm): with the bag in hand a click on each pill puts it in, and the bag on
+// the smart fridge empties into it. The first batch of the shift that makes any fetches one, if there's one to be had nearby.
+
+/datum/bot_brain
+	/// Whether it's looked for a chemistry bag this shift (ensure_chem_bag): once, not every batch.
+	var/chem_bag_looked = FALSE
+
+/datum/bot_brain/proc/carried_chem_bag()
+	return locate(/obj/item/storage/bag/chemistry) in owner.GetAllContents()
+
+/// Whether, with what's in the bag in the fridge, it'd be short of what it keeps on it (keeps_for_self(), goals/chem_lab.dm: as many of a
+/// kind as its wishlist, the rest to the fridge). Then the bag isn't emptied whole: what goes in goes a thing at a time.
+/datum/bot_brain/proc/keeps_some_of_bag(obj/item/storage/bag/chemistry/bag)
+	var/list/in_bag = list()
+	for(var/obj/item/reagent_containers/C in bag)
+		if(wanted_cure && C.reagents?.has_reagent(wanted_cure)) //goals/sabotage_virus.dm
+			return TRUE
+		var/kind = bot_chem_kind_of(C)
+		if(kind)
+			in_bag[kind] = (in_bag[kind] || 0) + 1
+	var/list/wanted = chem_wishlist()
+	for(var/kind in in_bag)
+		if(carried_chems(kind) - in_bag[kind] < (wanted?[kind] || 0))
+			return TRUE
+	return FALSE
+
+/// A ChemDrobe near with a chemistry bag left in it, that it can walk to.
+/datum/bot_brain/proc/find_chem_wardrobe()
+	for(var/obj/machinery/vending/wardrobe/chem_wardrobe/V as anything in bot_instances_of(/obj/machinery/vending/wardrobe/chem_wardrobe))
+		if(QDELETED(V) || V.z != owner.z || V.panel_open || (V.stat & (BROKEN|NOPOWER)) || get_dist(owner, V) > 30)
+			continue
+		if(!length(vendor_stock(V, list(/obj/item/storage/bag/chemistry))) || !can_walk_lawfully_to(V))
+			continue
+		return V
+	return null
+
+/// The pills, patches or bottles it's just made, off the ChemMaster's tray: into its chemistry bag with the bag in hand, a click each, the
+/// way a player gathers them (what it keeps for itself as well: kept in the bag); with no bag, into its hands and pockets as before. What it
+/// got hold of.
+/datum/bot_brain/proc/gather_products(list/made)
+	. = list()
+	var/obj/item/storage/bag/chemistry/bag = carried_chem_bag()
+	if(bag && length(made) && ready_in_hand(bag, TRUE))
+		for(var/obj/item/P in made)
+			if(QDELETED(P) || !isturf(P.loc) || get_dist(owner, P) > 1)
+				continue
+			human_pause(P)
+			if(QDELETED(P) || !isturf(P.loc) || get_dist(owner, P) > 1 || !(bag in owner.held_items))
+				continue
+			owner.face_atom(P)
+			telemetry_clicked(P)
+			if(SEND_SIGNAL(bag, COMSIG_TRY_STORAGE_INSERT, P, owner))
+				. += P
+	for(var/obj/item/P in made)
+		if(!(P in .) && !QDELETED(P) && isturf(P.loc) && try_pickup_target(P))
+			. += P
+
+/// A chemistry bag, the first batch of the shift that makes pills, patches or bottles: one from the ChemDrobe if there's one near.
+/datum/bot_step/ensure_chem_bag/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
+	if(!istype(G) || bot.chem_bag_looked || (G.recipe?["form"] in list("beaker", "syringe", "grenade")) || G.recipe?["kind"] == "sabotage")
+		return GOAL_STEP_SUCCESS
+	bot.chem_bag_looked = TRUE
+	if(bot.carried_chem_bag())
+		return GOAL_STEP_SUCCESS
+	var/obj/machinery/vending/V = bot.find_chem_wardrobe()
+	if(V && bot.suspend_goal_for(new /datum/bot_goal/get_chem_bag(V)))
+		return GOAL_STEP_PENDING
+	return GOAL_STEP_SUCCESS //without one, as before
+
+/datum/bot_goal/get_chem_bag
+	lawful = TRUE
+	doing = "getting a chemistry bag"
+
+/datum/bot_goal/get_chem_bag/New(obj/machinery/vending/V)
+	. = ..()
+	target = V
+
+/datum/bot_goal/get_chem_bag/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/chem_bag/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/vend_products(list(/obj/item/storage/bag/chemistry)))
+	return list(S)
+
+/datum/bot_strategy/chem_bag/is_feasible(datum/bot_brain/bot)
+	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)

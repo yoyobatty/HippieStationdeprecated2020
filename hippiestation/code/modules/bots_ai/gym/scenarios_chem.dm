@@ -391,3 +391,68 @@
 		fail_reason = "went back to the flat dispenser [looks] times inside a minute"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// A chemist with its backpack full and a fridge and a ChemDrobe in the lab (synthesize_medicine.dm, "The chemistry bag"): every pill it makes
+/// goes into the fridge, none left on the ChemMaster's tray.
+/datum/bot_scenario/chem_brew/pills_to_fridge
+	name = "chem: a chemist with a full backpack gets every pill it makes into the fridge, none left on the ChemMaster's tray"
+	desc = "Batch bm2_after (2026-11-28): with the beaker in one hand and a full backpack, each pill a chemist picked up had the last set down, two of every three were left on the tray and the fridge got one. The lab has a fridge (Y) and a ChemDrobe (R) with its two chemistry bags."
+	layout = list(
+		"#########",
+		"#D.H.P.C#",
+		"#.......#",
+		"#.B...bY#",
+		"#R.....M#",
+		"#########")
+	time_limit = 150 SECONDS
+	var/obj/machinery/smartfridge/chemistry/fridge
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/build_tile(turf/T, char)
+	switch(char)
+		if("Y")
+			fridge = place(char, new /obj/machinery/smartfridge/chemistry(T))
+		if("R")
+			place(char, new /obj/machinery/vending/wardrobe/chem_wardrobe(T))
+		else
+			return ..()
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/brew()
+	// Bicaridine (the first of GLOB.bot_medicine_recipes) at twice the batch, for the four pills a ChemMaster run gives
+	return list("reagent" = /datum/reagent/medicine/bicaridine, "ingredients" = list(/datum/reagent/carbon = 20, /datum/reagent/oxygen = 20, /datum/reagent/consumable/sugar = 20), "form" = "pill", "label" = "bicaridine", "dose" = 15)
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/make_goal()
+	var/datum/bot_goal/synthesize_medicine/fixed/G = ..()
+	G.fridge = fridge
+	return G
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/post_spawn()
+	..()
+	give_job_id(list(ACCESS_MEDICAL, ACCESS_CHEMISTRY)) //the ChemDrobe takes a card
+	for(var/i in 1 to 3) //its own brute pills: what it makes is for the fridge (keeps_for_self(), goals/chem_lab.dm)
+		var/obj/item/reagent_containers/pill/P = new(bot.back)
+		P.name = "own pill"
+		P.reagents.add_reagent(/datum/reagent/medicine/tricordrazine, 15)
+	for(var/i in 1 to 21) //a mid-shift chemist's backpack: no room in it
+		new /obj/item/grenade/chem_grenade(bot.back)
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/proc/made_pills(atom/where)
+	. = 0
+	for(var/obj/item/reagent_containers/pill/P in where)
+		if(P.reagents.get_reagent_amount(/datum/reagent/medicine/bicaridine) >= 1)
+			.++
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("synthesize_medicine/fixed succeeded"))
+		return BOT_GYM_PENDING
+	var/stored = made_pills(fridge)
+	var/left = made_pills(arena_area) //on its floors and tables
+	log_line("[stored] pills in the fridge, [left] on the floor")
+	if(left)
+		fail_reason = "[left] of its pills left lying about, [stored] in the fridge"
+		return BOT_GYM_FAIL
+	if(!stored)
+		fail_reason = "nothing in the fridge"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

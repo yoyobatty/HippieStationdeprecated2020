@@ -321,7 +321,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 /datum/bot_strategy/brew/New(datum/bot_goal/synthesize_medicine/G, datum/bot_brain/bot)
 	. = ..()
 	goal = G
-	steps = list(new /datum/bot_step/ensure_beaker())
+	steps = list(new /datum/bot_step/ensure_chem_bag(), new /datum/bot_step/ensure_beaker()) //goals/synthesize_medicine.dm
 	if(G.recipe["form"] == "syringe")
 		steps += new /datum/bot_step/ensure_syringes()
 	if(G.recipe["form"] == "grenade")
