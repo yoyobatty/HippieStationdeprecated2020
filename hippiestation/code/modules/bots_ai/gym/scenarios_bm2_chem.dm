@@ -415,6 +415,8 @@
 /datum/bot_scenario/duty/bar/order_by_name/post_spawn()
 	..()
 	customer = stand_in(first_marker("C"), "Casey Customer")
+	if(text2path("/datum/bot_drink/planned"))
+		call("/proc/bot_planned_drinks")(TRUE) //the menu's built a drink at a time between ticks: a busy server hasn't finished it by the time somebody asks
 	addtimer(CALLBACK(src, PROC_REF(ask)), 2 SECONDS)
 
 /datum/bot_scenario/duty/bar/order_by_name/proc/ask()
@@ -897,6 +899,8 @@
 /datum/bot_scenario/duty/bar/order_a_beer/post_spawn()
 	..()
 	customer = stand_in(first_marker("C"), "Casey Customer")
+	if(text2path("/datum/bot_drink/planned"))
+		call("/proc/bot_planned_drinks")(TRUE)
 	addtimer(CALLBACK(src, PROC_REF(ask)), 2 SECONDS)
 
 /datum/bot_scenario/duty/bar/order_a_beer/proc/ask()
@@ -950,3 +954,70 @@
 		fail_reason = "poured something and said it was an eggnog"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+/// What the real station's Chemistry and bar have, and what the planner makes of it. Run with MAP=hippiestation (or metastation): the
+/// arenas of the other scenarios sit in reserved space with a lab and a bar built to order.
+/datum/bot_scenario/real_lab_and_bar
+	name = "chem sweep: what the station's own Chemistry and bar give, and what the planner makes of them (MAP=hippiestation)"
+	desc = "No bot work. On the real map: the machines in Medbay's Chemistry and the bar, the reagents they pour, and how many reagents and drinks the planner has a way to make from exactly those."
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	station_wide = TRUE
+	time_limit = 60 SECONDS
+	var/done = FALSE
+
+/datum/bot_scenario/real_lab_and_bar/make_goal()
+	return null
+
+/datum/bot_scenario/real_lab_and_bar/check()
+	if(done)
+		return BOT_GYM_PASS
+	done = TRUE
+	if(!text2path("/datum/bot_planner"))
+		fail_reason = "no planner in this build"
+		return BOT_GYM_FAIL
+	var/list/machines = list()
+	var/list/sources = list()
+	for(var/obj/machinery/chem_dispenser/D in GLOB.machines)
+		if(istype(D, /obj/machinery/chem_dispenser/drinks) || istype(D, /obj/machinery/chem_dispenser/mutagen) || !istype(get_area(D), /area/medical))
+			continue
+		sources |= D.dispensable_reagents
+		machines["chem dispenser in [get_area(D)] pours [length(D.dispensable_reagents)]"] = TRUE
+	for(var/type in list(/obj/machinery/chem_heater, /obj/machinery/chem/pressure, /obj/machinery/chem/centrifuge, /obj/machinery/chem_master, /obj/machinery/smartfridge/chemistry))
+		var/n = 0
+		for(var/obj/machinery/M in GLOB.machines)
+			if(istype(M, type) && istype(get_area(M), /area/medical))
+				n++
+		machines["[type]: [n]"] = TRUE
+	for(var/line in machines)
+		log_line("medbay: [line]")
+	var/list/lab = list()
+	if(locate(/obj/machinery/chem_heater) in GLOB.machines)
+		lab += list("heat", "cool")
+	if(locate(/obj/machinery/chem/pressure) in GLOB.machines)
+		lab += "press"
+	if(locate(/obj/machinery/chem/centrifuge) in GLOB.machines)
+		lab += "spin"
+	if(length(sources))
+		var/planner = call("/proc/bot_planner_for")(sources, lab)
+		var/planned = 0
+		var/medicines = 0
+		for(var/reagent in call("/proc/bot_makeable_reagents")())
+			if(reagent in sources)
+				continue
+			if(call(planner, "plan")(reagent, 100))
+				planned++
+				if(ispath(reagent, /datum/reagent/medicine))
+					medicines++
+		log_line("planned from the real lab ([english_list(lab, "no machines")]): [planned] reagents, [medicines] of them medicines")
+	var/list/bar_machines = list()
+	var/bar_reagents = 0
+	for(var/obj/machinery/chem_dispenser/drinks/D in GLOB.machines)
+		if(istype(get_area(D), /area/crew_quarters/bar))
+			bar_machines += "[D.name] pours [length(D.dispensable_reagents)]"
+			bar_reagents += length(D.dispensable_reagents)
+	log_line("the bar: [length(bar_machines) ? english_list(bar_machines) : "no dispensers"]")
+	log_line("drinks on the stock menu: [length(call("/proc/bot_planned_drinks")(TRUE))]")
+	return BOT_GYM_PASS
