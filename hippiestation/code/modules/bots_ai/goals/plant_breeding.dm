@@ -423,6 +423,12 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		for(var/datum/data/vending_product/behind in V.hidden_records)
 			if(behind.amount > 0 && isnull(.[behind.product_path]))
 				.[behind.product_path] = V.extended_inventory ? 1 : 6
+	// What's growing in the project's own lab trays counts too: the parent it has just planted to mutate is not in the bag any more, and
+	// a plan that forgot it would drop the project the moment the seeds went in.
+	if(botany_project)
+		for(var/obj/machinery/hydroponics/H in botany_project.lab_trays)
+			if(!QDELETED(H) && H.myseed && !H.dead && !bot_seed_is_experimental(H.myseed) && isnull(.[H.myseed.type]))
+				.[H.myseed.type] = 1
 	for(var/obj/item/seeds/S as anything in carried_seeds())
 		if(!bot_seed_is_experimental(S))
 			.[S.type] = 0

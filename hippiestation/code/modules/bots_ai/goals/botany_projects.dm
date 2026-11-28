@@ -35,6 +35,8 @@
 	var/use = "throw"
 	/// Said over the radio when the first batch comes in.
 	var/announce
+	var/list/needed_cache
+	var/needed_cache_until = 0
 
 /datum/botany_recipe/acid_melons
 	name = "acid melons"
@@ -129,6 +131,8 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 
 /// Every species this recipe needs at some point - kept out of ordinary planting while it runs.
 /datum/botany_recipe/proc/species_needed()
+	if(needed_cache && world.time < needed_cache_until) //asked for once for every seed the tray round looks at
+		return needed_cache
 	. = list(base)
 	for(var/list/G in genes)
 		. |= G[2]
@@ -139,6 +143,8 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	for(var/S in .)
 		for(var/step in bot_mutation_chain(S, have)) //the whole way there: every species it passes through (goals/plant_breeding.dm)
 			. |= step
+	needed_cache = .
+	needed_cache_until = world.time + 30 SECONDS
 
 /// A recipe whose result this produce is, if any.
 /proc/bot_botany_recipe_of(obj/item/reagent_containers/food/snacks/grown/G)
