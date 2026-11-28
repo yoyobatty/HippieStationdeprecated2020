@@ -1226,6 +1226,15 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			return list(/datum/reagent/saltpetre, /datum/reagent/diethylamine)
 	return list()
 
+/// An order to Chemistry for label, to be left on Hydroponics' counter, unless the same one is already waiting (a line that started while
+/// the last one's saltpetre never came would put a second on the list).
+/proc/bot_order_from_chemistry(label)
+	for(var/list/order as anything in GLOB.bot_chem_orders)
+		if(order["label"] == label && order["area"] == /area/hydroponics)
+			return FALSE
+	GLOB.bot_chem_orders += list(list("label" = label, "area" = /area/hydroponics, "by" = "Hydroponics"))
+	return TRUE
+
 /// The brews Chemistry can make to order for a line: saltpetre (potassium, nitrogen and oxygen, 1:1:3) and diethylamine (ammonia, from
 /// hydrogen and nitrogen 3:1, then ethanol on it, 1:1). Added to its list the first time a line asks for one.
 /proc/bot_register_botany_brews()
@@ -1300,8 +1309,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	bot_register_botany_brews()
 	for(var/reagent in L.boosters())
 		var/label = ispath(reagent, /datum/reagent/saltpetre) ? "saltpetre" : "diethylamine"
-		GLOB.bot_chem_orders += list(list("label" = label, "area" = /area/hydroponics, "by" = "Hydroponics"))
-		bot_log(src, "asked Chemistry for [label] for the [L.plantname] line")
+		if(bot_order_from_chemistry(label))
+			bot_log(src, "asked Chemistry for [label] for the [L.plantname] line")
 	bot_say(owner, ";Chemistry, could Hydroponics get a beaker of [L.stat == "yield" ? "diethylamine" : "saltpetre"][L.stat == "bigger" ? " and one of diethylamine" : ""]? It's for breeding the [L.plantname].")
 
 // ---------------------------------------------------------------------------------------------
@@ -1389,7 +1398,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		if(world.time > next_yield_ask)
 			next_yield_ask = world.time + 6 MINUTES
 			bot_register_botany_brews()
-			GLOB.bot_chem_orders += list(list("label" = "diethylamine", "area" = /area/hydroponics, "by" = "Hydroponics"))
+			bot_order_from_chemistry("diethylamine")
 			bot_log(src, "asked Chemistry for diethylamine: the [H.myseed.plantname] in [H] would bear nothing")
 			bot_say(owner, ";Chemistry, could Hydroponics get a beaker of diethylamine? A plant here would bear nothing.")
 		return null

@@ -332,7 +332,7 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 			P.asked_for_mutagen = TRUE
 			P.mutagen_ask_after = world.time + 6 MINUTES
 			bot_say(owner, ";Chemistry, could I get 50u of unstable mutagen in Hydroponics? It's for science.")
-			GLOB.bot_chem_orders += list(list("label" = "unstable mutagen", "area" = /area/hydroponics, "by" = "Hydroponics")) //bot_collabs.dm
+			bot_order_from_chemistry("unstable mutagen") //bot_collabs.dm: the order on the list, once (goals/plant_breeding.dm)
 		var/obj/item/reagent_containers/loose = find_loose_mutagen()
 		if(loose && !carried_mutagen())
 			return new /datum/bot_goal/botany_project_errand/botany_pickup(loose)
