@@ -270,7 +270,25 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(istype(I) && !I.anchored && wants_slip(I)) //foundation/slips.dm: one kept about it, by the sort to use one
 		return TRUE
 	// Not what it left behind between jobs for want of room (tidy_away(), bot_human.dm): picked up on the next stroll, it'd be down again after
-	return istype(I) && !I.anchored && is_type_in_typecache(I, GLOB.bot_useful_items) && !already_carries_matching_tool(I) && !let_go_recently(I)
+	if(!istype(I) || I.anchored || !is_type_in_typecache(I, GLOB.bot_useful_items) || already_carries_matching_tool(I) || let_go_recently(I))
+		return FALSE
+	return would_take_on_a_stroll(I)
+
+/// A radio or a bit of clothing seen on a stroll is only worth picking up if it's one it'd use: a headset with none on, gloves, glasses, a
+/// mask, shoes or a tie for an empty slot. Any radio and any clothing were picked up: desk radios, spare headsets, satchels' worth of
+/// kit carried between jobs, a hat or a suit held a while and set down again (held_report.py, batch bm3_pairB 2026-11-28: what was taken up
+/// between jobs held something 29% of the time between jobs, and the Turing judge's top tell in its most bot-like windows was the active
+/// hand full, 59 of 60).
+/datum/bot_brain/proc/would_take_on_a_stroll(obj/item/I)
+	if(istype(I, /obj/item/radio))
+		return istype(I, /obj/item/radio/headset) && !owner.ears
+	if(istype(I, /obj/item/clothing))
+		var/obj/item/clothing/C = I
+		for(var/slot in list(ITEM_SLOT_GLOVES, ITEM_SLOT_EYES, ITEM_SLOT_MASK, ITEM_SLOT_FEET, ITEM_SLOT_NECK))
+			if((C.slot_flags & slot) && !owner.get_item_by_slot(slot) && owner.can_equip(C, slot, TRUE))
+				return TRUE
+		return FALSE
+	return TRUE
 
 // Floor items first, then storage: an open closet's contents, or a closed closet
 // itself (opened on arrival by try_open_locker(), then re-scanned next wander tick).
