@@ -44,6 +44,9 @@
 	/// Cached get_breach_kit() result and when it was built.
 	var/list/breach_kit_cache
 	var/breach_kit_time = 0
+	/// How many times choose_breach_weapon() has scored the kit against something: the work route searches do on breach checks
+	/// (gym scenarios_bm_perf.dm, "a route search through a field of windows").
+	var/breach_choices = 0
 	/// Set only while try_unlock_route() plans hypothetically: "if I had a welder / that toolbox".
 	var/pathing_assume_welder = FALSE
 	var/pathing_assume_nearby_weapons = FALSE
@@ -236,6 +239,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 /// Best way to break O with what's around: list(source, estimated deciseconds, hits), or null.
 /// `carried_only` is for pathing, which shouldn't plan around items it hasn't picked up yet.
 /datum/bot_brain/proc/choose_breach_weapon(obj/O, carried_only = FALSE)
+	breach_choices++
 	var/budget = breach_hit_budget()
 	if(budget <= 0 || LAZYACCESS(breach_failures_by_type, O.type) >= 2)
 		return null
