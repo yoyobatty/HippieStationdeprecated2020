@@ -82,6 +82,8 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 		return "breaker off"
 	if(A.failure_timer)
 		return "failed"
+	if(A.cell.charge > 0 && (A.equipment == 0 || A.environ == 0))
+		return "channels off" //switched off at the panel with power in the cell: lighting's the lighting breakers' (goals/light_breakers.dm)
 	return null
 
 /// Whether it's an APC's trouble that takes the live wiring in hand (the 50% shock of apc.dm and terminal.dm): insulated gloves, as an
@@ -286,6 +288,10 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 		if(A.locked)
 			return A.opened ? "close" : "unlock"
 		return "breaker"
+	if(A.cell.charge > 0 && (A.equipment == 0 || A.environ == 0))
+		if(A.locked)
+			return A.opened ? "close" : "unlock"
+		return A.equipment == 0 ? "equipment on" : "environment on"
 	if(A.opened)
 		return "close"
 	if(A.locked || !A.allowed(owner))
@@ -466,6 +472,12 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 		if("breaker", "reboot")
 			bot.press_button(A, action) //the panel's own buttons (apc.dm ui_act())
 			return TRUE
+		if("equipment on")
+			bot.press_button(A, "channel", list("eqp" = "3")) //Equipment to Auto (on): apc.dm ui_act() "channel"
+			return TRUE
+		if("environment on")
+			bot.press_button(A, "channel", list("env" = "3"))
+			return TRUE
 	return FALSE
 
 /datum/bot_step/paced/fix_apc/finish(datum/bot_brain/bot)
@@ -502,6 +514,12 @@ GLOBAL_LIST_EMPTY(bot_wreck_alarms)
 /// Glass a computer's screen takes
 #define BOT_SCREEN_GLASS 2
 
+/// Machines that are BROKEN of their own accord or by their own rules (an SMES with no terminal beside it), and taking them apart mends nothing.
+GLOBAL_LIST_INIT(bot_not_taken_apart, typecacheof(list(/obj/machinery/power/smes, /obj/machinery/power/supermatter_crystal, /obj/machinery/power/emitter, /obj/machinery/gravity_generator)))
+
+/// turf -> the machine type an engineer's put together there: one that's BROKEN again isn't taken apart a second time
+GLOBAL_LIST_EMPTY(bot_rebuilt_sites)
+
 /// Frames and consoles that can be rebuilt.
 GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/machine, /obj/structure/frame/computer)))
 
@@ -525,6 +543,11 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	var/obj/machinery/computer/C = A
 	if(istype(C))
 		return (C.stat & BROKEN) && C.circuit && !(C.flags_1 & NODECONSTRUCT_1) ? C.type : null
+	var/obj/machinery/M = A
+	if(istype(M)) //a machine that's cracked and still stands: taken apart with a screwdriver and a crowbar, and put together again
+		if(!(M.stat & BROKEN) || (M.flags_1 & NODECONSTRUCT_1) || !length(M.component_parts) || GLOB.bot_rebuilt_sites[get_turf(M)] == M.type)
+			return null
+		return is_type_in_typecache(M, GLOB.bot_not_taken_apart) ? null : M.type
 	var/obj/structure/frame/F = A
 	if(!istype(F) || (F.flags_1 & NODECONSTRUCT_1))
 		return null
@@ -607,6 +630,9 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	var/list/candidates = list()
 	for(var/path in list(/obj/structure/frame/machine, /obj/structure/frame/computer, /obj/machinery/computer))
 		candidates += bot_instances_of(path)
+	for(var/obj/machinery/M as anything in GLOB.machines) //the cracked ones that still stand
+		if(M.stat & BROKEN)
+			candidates |= M
 	for(var/atom/A as anything in candidates)
 		if(QDELETED(A) || A.z != owner.z || !(gym_run || is_station_level(A.z)) || !isturf(A.loc))
 			continue
@@ -660,11 +686,15 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	var/turf/site
 	var/result_type
 	var/result_name
+	/// It was a machine standing there cracked, which has to be taken apart first; the new one must come out sound
+	var/stood_broken = FALSE
 
 /datum/bot_goal/rebuild_machine/New(atom/A, list/door_plan)
 	. = ..()
 	target = A
 	site = get_turf(A)
+	var/obj/machinery/M = A
+	stood_broken = istype(M) && (M.stat & BROKEN)
 	result_type = bot_rebuild_result(A)
 	var/atom/what = result_type
 	result_name = what ? initial(what.name) : "machine"
@@ -682,7 +712,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 
 /datum/bot_goal/rebuild_machine/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/rebuild_machine/S = new
-	S.steps = list(new /datum/bot_step/take_tool/screwdriver(), new /datum/bot_step/take_tool/wrench(), new /datum/bot_step/get_machine_parts())
+	S.steps = list(new /datum/bot_step/take_tool/screwdriver(), new /datum/bot_step/take_tool/wrench(), new /datum/bot_step/take_tool/crowbar(), new /datum/bot_step/get_machine_parts())
 	S.steps += steps_in()
 	S.steps += new /datum/bot_step/move_to()
 	S.steps += new /datum/bot_step/paced/rebuild_machine()
@@ -691,12 +721,15 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 /datum/bot_goal/rebuild_machine/on_success(datum/bot_brain/bot)
 	bot.machines_rebuilt++
 	bot_tally("machines rebuilt")
+	GLOB.bot_rebuilt_sites[site] = result_type
 	bot_log(bot, "put the [result_name] back at [bot_coord(site)]")
 	if(target)
 		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/rebuild_machines), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/rebuild_machine/on_give_up(datum/bot_brain/bot)
+	if(stood_broken)
+		GLOB.bot_rebuilt_sites[site] = result_type //a cracked one that wouldn't come apart: not tried again
 	if(target)
 		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
 
@@ -740,14 +773,19 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 
 /// Whether the machine's there at the site: a console with its screen smashed isn't (that's what's being fixed), but a machine that
 /// comes up BROKEN of its own accord (an SMES with no terminal beside it) is built, and the rest is somebody else's job.
-/proc/bot_machine_built(turf/site, result_type)
+/proc/bot_machine_built(turf/site, result_type, strict = FALSE)
 	var/obj/machinery/M = locate(result_type) in site
-	return M && !QDELETED(M) && (!istype(M, /obj/machinery/computer) || !(M.stat & BROKEN))
+	return M && !QDELETED(M) && (!(strict || istype(M, /obj/machinery/computer)) || !(M.stat & BROKEN))
 
 /// The next thing that wants doing at this site, from what's there: list(action, thing to use it on, what with), or null when it's built.
-/datum/bot_brain/proc/machine_next_action(turf/site, result_type)
-	if(bot_machine_built(site, result_type))
+/datum/bot_brain/proc/machine_next_action(turf/site, result_type, stood_broken = FALSE)
+	if(bot_machine_built(site, result_type, stood_broken))
 		return null
+	var/obj/machinery/standing = locate(result_type) in site
+	if(stood_broken && standing && !istype(standing, /obj/machinery/computer) && (standing.stat & BROKEN))
+		// Cracked and still standing: the panel unscrewed, then the crowbar (machinery default_deconstruction_crowbar()): it comes apart into
+		// its frame, board and parts, which are put together again
+		return list(standing.panel_open ? "take it apart" : "open the panel", standing, standing.panel_open ? /obj/item/crowbar : /obj/item/screwdriver)
 	var/obj/machinery/computer/broken = locate() in site
 	if(broken && (broken.stat & BROKEN) && broken.circuit)
 		return list("take the monitor apart", broken, /obj/item/screwdriver)
@@ -814,7 +852,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	var/mob/living/carbon/human/H = bot.owner
 	if(!istype(G) || H.incapacitated())
 		return FALSE
-	var/list/next = bot.machine_next_action(G.site, G.result_type)
+	var/list/next = bot.machine_next_action(G.site, G.result_type, G.stood_broken)
 	if(!next)
 		return FALSE
 	var/action = next[1]
@@ -852,8 +890,10 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 			return TRUE
 	else
 		switch(action)
-			if("take the monitor apart", "screw the board in", "connect the monitor", "screw it shut")
+			if("take the monitor apart", "screw the board in", "connect the monitor", "screw it shut", "open the panel")
 				tool = bot.find_carried_tool(/obj/item/screwdriver)
+			if("take it apart")
+				tool = bot.find_carried_tool(/obj/item/crowbar)
 			if("wrench down")
 				tool = bot.find_carried_tool(/obj/item/wrench)
 			if("wire")
@@ -898,7 +938,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	var/datum/bot_goal/rebuild_machine/G = bot.current_goal
 	if(!istype(G))
 		return GOAL_STEP_FAIL
-	return bot_machine_built(G.site, G.result_type) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	return bot_machine_built(G.site, G.result_type, G.stood_broken) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 // ---------------------------------------------------------------------------------------------
 // Pipes a bomb took

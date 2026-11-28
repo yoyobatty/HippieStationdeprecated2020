@@ -126,6 +126,21 @@
 	QDEL_NULL(A.cell)
 	A.update()
 
+/datum/bot_scenario/duty/apc_fix/channels
+	name = "apc: an APC with its equipment and environment switched off is put back on auto, ID swipe, the channel buttons, ID swipe"
+	desc = "Somebody switched the APC's Equipment and Environmental channels off at the panel while its cell's full: the room's machines and vents are dead. The engineer unlocks the panel, sets both to Auto, and locks it."
+	with_metal = FALSE
+	with_board = FALSE
+
+/datum/bot_scenario/duty/apc_fix/channels/wreck(obj/machinery/power/apc/A)
+	A.equipment = 0
+	A.environ = 0
+	A.cell.charge = A.cell.maxcharge
+	A.update()
+
+/datum/bot_scenario/duty/apc_fix/channels/put_right(obj/machinery/power/apc/A)
+	return ..() && A.equipment >= 2 && A.environ >= 2
+
 /datum/bot_scenario/duty/apc_fix/failed
 	name = "apc: an APC that's lost power for a grid check is rebooted from its panel"
 	desc = "A grid check set the APC's failure timer. The engineer presses the panel's Reboot button (no ID needed: it's what the panel allows while the APC's down)."
@@ -1415,3 +1430,31 @@
 			frames++
 	log_line("[frames] firelock frames on the station at the start")
 	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/machine_wreck/cracked_vendor
+	name = "rebuild: a cracked vending machine is taken apart with a screwdriver and a crowbar and put together sound"
+	desc = "A vending machine a blast cracked (stat BROKEN, its stock spilt) still stands. The engineer unscrews the panel, prises it apart into its frame, board and parts, and puts them back together: the new one's sound."
+	machine_type = /obj/machinery/vending/cola
+
+/datum/bot_scenario/duty/machine_wreck/cracked_vendor/wreck(obj/machinery/M, turf/T)
+	M.obj_break("bomb")
+
+/datum/bot_scenario/duty/machine_wreck/cracked_vendor/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/M = locate(machine_type) in first_marker("M")
+	return (M && !QDELETED(M) && !(M.stat & BROKEN)) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/machine_wreck/cracked_lathe
+	name = "rebuild: a cracked autolathe is taken apart and put together sound"
+	desc = "As the cracked vending machine, with an autolathe, which has more parts to put back."
+	machine_type = /obj/machinery/autolathe
+
+/datum/bot_scenario/duty/machine_wreck/cracked_lathe/wreck(obj/machinery/M, turf/T)
+	M.stat |= BROKEN
+
+/datum/bot_scenario/duty/machine_wreck/cracked_lathe/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/M = locate(machine_type) in first_marker("M")
+	return (M && !QDELETED(M) && !(M.stat & BROKEN)) ? BOT_GYM_PASS : BOT_GYM_PENDING
