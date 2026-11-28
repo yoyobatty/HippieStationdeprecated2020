@@ -801,3 +801,35 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		parts += "[name] x[seen[name]]"
 	log_line("ten tours: [english_list(parts)]")
 	return BOT_GYM_PASS
+
+/// Somebody stood about in a room on the round, not hurt: a doctor with an analyzer runs it over them on the way, and says they're fine.
+/datum/bot_scenario/duty/bm2_ward/checkup
+	name = "ward round: a doctor on its round runs the analyzer over somebody stood about, who's fine"
+	desc = "A crew member in good health stood at the stop, and a health analyzer in the doctor's bag. On its round it goes up to them, scans them, and says all's well: it doesn't treat anybody, since nobody's hurt."
+	kit_backpack = list(/obj/item/healthanalyzer)
+	time_limit = 90 SECONDS
+	layout = list(
+		"######################",
+		"#B....#..............#",
+		"#.....#.....W..C.....#",
+		"#....................#",
+		"######################")
+
+/datum/bot_scenario/duty/bm2_ward/checkup/post_spawn()
+	patient = stand_in(first_marker("C"), "Fay Fine") //not hurt
+	if("ward_checkup_odds" in brain.vars)
+		brain.vars["ward_checkup_odds"] = 100 //the check-up itself is what this tests, not the dice
+
+/datum/bot_scenario/duty/bm2_ward/checkup/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no ward round"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("ran the analyzer over"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_ward/checkup/on_timeout()
+	fail_reason = ispath(duty_type) ? "never scanned the crew member at its stop" : "no ward round"
+	return BOT_GYM_FAIL
