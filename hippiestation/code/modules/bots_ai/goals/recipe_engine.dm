@@ -253,11 +253,28 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 	return A.weight - B.weight
 
 /// The ways of making something that counts as `path` (a product that's a kind of it), the cook's favourites first.
+/// Looked up once a type (GLOB.bot_ways_by_path): the planner asks after the same few dozen types many times a plan.
+GLOBAL_LIST_EMPTY(bot_ways_by_path)
+
 /proc/bot_ways_for(path, list/blacklist)
+	var/list/ways = GLOB.bot_ways_by_path[path]
+	if(!ways)
+		ways = list()
+		for(var/datum/bot_way/W as anything in GLOB.bot_food_ways)
+			if(ispath(W.product, path))
+				ways += W
+		if(GLOB.bot_cookbook_ready) //built once (bot_cookbook_init())
+			GLOB.bot_ways_by_path[path] = ways
+	if(!length(blacklist))
+		return ways.Copy()
 	. = list()
-	for(var/datum/bot_way/W as anything in GLOB.bot_food_ways)
-		if(ispath(W.product, path) && !(W.product in blacklist))
+	for(var/datum/bot_way/W as anything in ways)
+		if(!(W.product in blacklist))
 			. += W
+
+/// The containers the planner pours from (what engine_stock_fluid() and engine_source_for_fluid() go through).
+/proc/bot_engine_fluid_container(obj/item/I)
+	return istype(I, /obj/item/reagent_containers/food/condiment) || istype(I, /obj/item/reagent_containers/food/drinks) || istype(I, /obj/item/reagent_containers/glass)
 
 /proc/bot_dish_named(lower_name)
 	bot_cookbook_init()
@@ -308,8 +325,8 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 	var/obj/structure/table/serving = find_serving_table()
 	var/obj/structure/table/best
 	var/best_score
-	for(var/obj/structure/table/T as anything in bot_instances_of(/obj/structure/table))
-		if(!in_kitchen(T) || !table_is_bare(T) || LAZYACCESS(kitchen_blocked, T) > world.time)
+	for(var/obj/structure/table/T in kitchen_census()) //goals/cook.dm
+		if(QDELETED(T) || !table_is_bare(T) || LAZYACCESS(kitchen_blocked, T) > world.time)
 			continue
 		// Not the table the other cook has its ingredients laid out on (its crafts would take them), if there's another to be had
 		var/score = get_dist(owner, T) + (T == serving ? 40 : 0) + (prep_table_in_use(T) ? 60 : 0)
@@ -342,8 +359,9 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 	var/obj/structure/table/serving = engine_serving || find_serving_table()
 	var/atom/best
 	var/best_dist
-	for(var/obj/item/I as anything in bot_instances_of(path))
-		if(!isturf(I.loc) || !kitchen_usable(I) || (I.type in blacklist) || !engine_loose_ok(I, serving, prep) || I.anchored)
+	var/list/census = kitchen_census() //goals/cook.dm
+	for(var/obj/item/I in census)
+		if(!istype(I, path) || QDELETED(I) || !isturf(I.loc) || LAZYACCESS(kitchen_blocked, I) > world.time || (I.type in blacklist) || !engine_loose_ok(I, serving, prep) || I.anchored)
 			continue
 		if(istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass) && !bot_engine_glass_ok(I, engine_glass_allowed))
 			continue
@@ -358,8 +376,8 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 		S.item_type = path
 		return S
 	// A box of eggs on a table, or any box with what's wanted in it
-	for(var/obj/item/storage/box as anything in bot_instances_of(/obj/item/storage/fancy))
-		if(!isturf(box.loc) || !kitchen_usable(box) || !length(box.contents) || !(locate(path) in box))
+	for(var/obj/item/storage/fancy/box in census)
+		if(QDELETED(box) || !isturf(box.loc) || LAZYACCESS(kitchen_blocked, box) > world.time || !length(box.contents) || !(locate(path) in box))
 			continue
 		var/dist = get_dist(owner, box)
 		if(!best || dist < best_dist)
@@ -418,16 +436,15 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 	var/obj/structure/table/serving = engine_serving || find_serving_table()
 	var/atom/best
 	var/best_dist
-	for(var/container_type in list(/obj/item/reagent_containers/food/condiment, /obj/item/reagent_containers/food/drinks, /obj/item/reagent_containers/glass))
-		for(var/obj/item/reagent_containers/RC as anything in bot_instances_of(container_type))
-			if(!isturf(RC.loc) || !kitchen_usable(RC) || !RC.reagents || !RC.is_drainable() || !engine_loose_ok(RC, serving, prep) || RC.anchored)
-				continue
-			if(!bot_engine_count_fluid(list(RC), reagent_path))
-				continue
-			var/dist = get_dist(owner, RC)
-			if(!best || dist < best_dist)
-				best = RC
-				best_dist = dist
+	for(var/obj/item/reagent_containers/RC in kitchen_census()) //goals/cook.dm
+		if(!bot_engine_fluid_container(RC) || QDELETED(RC) || !isturf(RC.loc) || LAZYACCESS(kitchen_blocked, RC) > world.time || !RC.reagents || !RC.is_drainable() || !engine_loose_ok(RC, serving, prep) || RC.anchored)
+			continue
+		if(!bot_engine_count_fluid(list(RC), reagent_path))
+			continue
+		var/dist = get_dist(owner, RC)
+		if(!best || dist < best_dist)
+			best = RC
+			best_dist = dist
 	if(best)
 		S = new
 		S.where = best
@@ -499,8 +516,8 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet/secure_closet/freezer))
 		. += C
 	var/obj/structure/table/prep = engine_plan_prep && !QDELETED(engine_plan_prep) ? engine_plan_prep : (engine_prep && !QDELETED(engine_prep) ? engine_prep : find_prep_table())
-	for(var/obj/structure/closet/crate/C as anything in bot_instances_of(/obj/structure/closet/crate))
-		if(in_kitchen(C) && (!prep || get_dist(C, prep) <= 6)) //one that's been brought up to the prep table, not one that's sat in the corner of the room it was left in
+	for(var/obj/structure/closet/crate/C in kitchen_census()) //goals/cook.dm
+		if(!QDELETED(C) && (!prep || get_dist(C, prep) <= 6)) //one that's been brought up to the prep table, not one that's sat in the corner of the room it was left in
 			. += C
 
 /// A sink to fill a container at.
@@ -674,19 +691,23 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	if(key in memo)
 		return memo[key]
 	. = 0
-	for(var/obj/item/I as anything in bot_instances_of(path))
-		if(isturf(I.loc) && kitchen_usable(I) && !(I.type in blacklist) && !I.anchored && !(istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass) && !bot_engine_glass_ok(I, engine_glass_allowed)))
+	var/list/census = kitchen_census() //goals/cook.dm
+	for(var/obj/item/I in census)
+		if(istype(I, path) && !QDELETED(I) && isturf(I.loc) && !(LAZYACCESS(kitchen_blocked, I) > world.time) && !(I.type in blacklist) && !I.anchored && !(istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass) && !bot_engine_glass_ok(I, engine_glass_allowed)))
 			if(istype(I, /obj/item/stack))
 				var/obj/item/stack/S = I
 				. += S.get_amount()
 			else
 				.++
-	for(var/obj/item/storage/fancy/box as anything in bot_instances_of(/obj/item/storage/fancy))
-		if(isturf(box.loc) && kitchen_usable(box))
+	for(var/obj/item/storage/fancy/box in census)
+		if(!QDELETED(box) && isturf(box.loc) && !(LAZYACCESS(kitchen_blocked, box) > world.time))
 			for(var/obj/item/I in box)
 				if(istype(I, path) && !(I.type in blacklist))
 					.++
-	for(var/obj/structure/closet/C as anything in engine_closets())
+	var/closets_key = "closets"
+	if(!(closets_key in memo))
+		memo[closets_key] = engine_closets()
+	for(var/obj/structure/closet/C as anything in memo[closets_key])
 		if(C.opened || !kitchen_usable(C) || (C.locked && !C.allowed(owner)))
 			continue
 		for(var/obj/item/I in C)
@@ -718,11 +739,13 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	if(ispath(reagent_path, /datum/reagent/water) && engine_find_sink())
 		. = 10000
 	else
-		for(var/container_type in list(/obj/item/reagent_containers/food/condiment, /obj/item/reagent_containers/food/drinks, /obj/item/reagent_containers/glass))
-			for(var/obj/item/reagent_containers/RC as anything in bot_instances_of(container_type))
-				if(isturf(RC.loc) && kitchen_usable(RC) && RC.reagents && RC.is_drainable() && !RC.anchored)
-					. += bot_engine_count_fluid(list(RC), reagent_path)
-		for(var/obj/structure/closet/C as anything in engine_closets())
+		for(var/obj/item/reagent_containers/RC in kitchen_census()) //goals/cook.dm
+			if(bot_engine_fluid_container(RC) && !QDELETED(RC) && isturf(RC.loc) && !(LAZYACCESS(kitchen_blocked, RC) > world.time) && RC.reagents && RC.is_drainable() && !RC.anchored)
+				. += bot_engine_count_fluid(list(RC), reagent_path)
+		var/closets_key = "closets"
+		if(!(closets_key in memo))
+			memo[closets_key] = engine_closets()
+		for(var/obj/structure/closet/C as anything in memo[closets_key])
 			if(C.opened || !kitchen_usable(C) || (C.locked && !C.allowed(owner)))
 				continue
 			for(var/obj/item/reagent_containers/RC in C)
@@ -1879,8 +1902,8 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 /// Dishes out on the kitchen's tables by what they are.
 /datum/bot_brain/proc/engine_dishes_out()
 	. = list()
-	for(var/obj/item/reagent_containers/food/snacks/F as anything in bot_instances_of(/obj/item/reagent_containers/food/snacks))
-		if(isturf(F.loc) && in_kitchen(F) && is_edible_now(F) && (locate(/obj/structure/table) in F.loc) && !(engine_prep && engine_prep != engine_serving && F.loc == engine_prep.loc))
+	for(var/obj/item/reagent_containers/food/snacks/F in kitchen_census()) //goals/cook.dm
+		if(!QDELETED(F) && isturf(F.loc) && is_edible_now(F) && (locate(/obj/structure/table) in F.loc) && !(engine_prep && engine_prep != engine_serving && F.loc == engine_prep.loc))
 			.[F.type] = (.[F.type] || 0) + 1
 
 /// What to cook next, as a goal: a dish somebody asked for, and failing that something the kitchen can make, chosen the way a cook does -
