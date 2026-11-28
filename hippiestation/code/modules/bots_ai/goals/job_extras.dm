@@ -814,6 +814,19 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 			return H
 	return null
 
+/// Somebody hurt or down in Medbay that no doctor's seeing to: a round doesn't leave them lying while it looks in at the dormitories. In Medbay
+/// they're known of (knows_of_casualty()) without being seen, and a round only came back to them when it was over.
+/datum/bot_brain/proc/medbay_wants_a_doctor()
+	if(gym_run)
+		return FALSE
+	var/list/seen_to = patients_seen_to()
+	for(var/mob/living/carbon/human/H in GLOB.alive_mob_list)
+		if(H == owner || H.z != owner.z || !bot_in_medbay(H) || seen_to[H] || H.bot_brain?.is_medical_job())
+			continue
+		if(H.stat != CONSCIOUS || patient_needs_treatment(H))
+			return TRUE
+	return FALSE
+
 /datum/bot_duty/ward_round
 	name = "going round the station for anybody hurt"
 	jobs = list("Medical Doctor", "Paramedic", "Chief Medical Officer")
@@ -859,6 +872,7 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 	var/at = 1
 	var/tries = 0
 	var/next_look = 0
+	var/next_back = 0
 	var/spoke = FALSE
 	/// One check-up with the analyzer a round, on somebody who isn't hurt (the ones who are end the round): whether it's been done, and who it's on
 	var/checked = FALSE
@@ -877,6 +891,13 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 	var/datum/bot_goal/ward_round/G = bot.current_goal
 	if(!istype(G) || at > length(G.stops))
 		return FALSE
+	// Somebody's come into Medbay hurt while it's out: back to them
+	if(world.time >= next_back)
+		next_back = world.time + 5 SECONDS
+		if(bot.medbay_wants_a_doctor())
+			bot_log(bot, "somebody hurt in Medbay - cutting my round short")
+			bot_tally("rounds cut short for Medbay")
+			return FALSE
 	// Mid check-up: up to them, the analyzer on them, a word
 	if(checkup)
 		return finish_checkup(bot)
