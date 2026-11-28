@@ -1251,3 +1251,57 @@
 		fail_reason = "gave up on [recipe.name]"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/bm2/two_botanists
+	name = "bm2 botany: a second botanist leaves a line's trays alone"
+	desc = "Two ripe wheat trays that belong to the first botanist's line. A second botanist in the same bay is asked what the trays need and what it would claim for a lab tray of its own: it would not harvest, plant or clear them, nor claim one. (Before this, its round harvested a line's trays unscanned and planted kitchen seeds in the ones it had emptied.) The first still runs its generation."
+	layout = list(
+		"###############",
+		"#B............#",
+		"#.H..H..K..u..#",
+		"#.............#",
+		"#.N..Z........#",
+		"###############")
+	time_limit = 150 SECONDS
+	time_lapse = 200
+	var/mob/living/carbon/human/other
+
+/datum/bot_scenario/botany/bm2/two_botanists/setup()
+	..()
+	for(var/obj/machinery/hydroponics/H in placed["H"])
+		plant(H, /obj/item/seeds/wheat)
+		H.age = 10
+		H.harvest = TRUE
+		H.mutmod = 0
+		H.update_icon()
+
+/datum/bot_scenario/botany/bm2/two_botanists/post_spawn()
+	..()
+	pack(/obj/item/plant_analyzer)
+	pack(/obj/item/storage/bag/plants)
+	var/datum/L = begin_line(/obj/item/seeds/wheat, "potency", 2, 3)
+	if(L)
+		L.vars["trays"] = tray_list()
+		for(var/obj/machinery/hydroponics/H in placed["H"])
+			call(brain, "reserve_tray")(H)
+	other = second_bot(get_step(first_marker("B"), SOUTH), "Other Botanist")
+	other.mind.assigned_role = "Botanist"
+
+/datum/bot_scenario/botany/bm2/two_botanists/botany_check()
+	if(!hascall(brain, "reserve_tray"))
+		fail_reason = "botanists share the bay's trays without a thought: one's tray round harvests another's line"
+		return BOT_GYM_FAIL
+	var/datum/bot_brain/theirs = other.bot_brain
+	for(var/obj/machinery/hydroponics/H in placed["H"])
+		var/list/needs = theirs.tray_needs(H)
+		if(("harvest" in needs) || ("plant" in needs) || ("clear" in needs))
+			fail_reason = "the second botanist would [english_list(needs)] the first one's line tray"
+			return BOT_GYM_FAIL
+	if(theirs.claim_lab_tray())
+		fail_reason = "the second botanist would claim one of the first one's line trays for a project of its own"
+		return BOT_GYM_FAIL
+	var/datum/L = the_line()
+	if(L && L.vars["generation"] >= 1)
+		log_line("SWEEP two botanists: the line went through its generation, the other botanist's round left its trays alone")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING

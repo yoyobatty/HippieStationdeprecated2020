@@ -138,6 +138,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 			. += "flush"
 		if(line_boost_for(H)) //a line's tray with something to push its stat in the bag (goals/plant_breeding.dm)
 			. += "boost"
+	if(length(.) && tray_reserved_by_other(H))
+		. -= list("harvest", "plant", "clear") //another botanist's line or project: tended by anybody, but not theirs to harvest, plant or clear
 
 /datum/bot_brain/proc/tray_priority(obj/machinery/hydroponics/H, list/needs)
 	. = 0
@@ -752,10 +754,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		if(G && bot.has_room_for(G))
 			return bot.take_botany_item(G)
 	var/plant = tray.myseed?.plantname
-	if(tray.dead)
+	var/theirs = bot.tray_reserved_by_other(tray) //another botanist's line or project: watered and fed, but not ours to harvest, plant or clear
+	if(tray.dead && !theirs)
 		bot_log(bot, "pulling the dead [plant] out of [tray]")
 		return bot.use_atom(tray)
-	if(tray.harvest && tray.myseed && !bot.line_awaits_replant(tray))
+	if(tray.harvest && tray.myseed && !theirs && !bot.line_awaits_replant(tray))
 		if(bot.line_needs_scan(tray)) //a line's tray is read with the plant analyzer before it's harvested (goals/plant_breeding.dm)
 			return bot.line_scan(tray)
 		if(bot.project_needs_scan(tray)) //and so is a project's mutant, in case it bears nothing
@@ -778,7 +781,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		bot_log(bot, "uprooting the weeds in [tray]")
 		return bot.botany_use(C, tray)
 	if(!tray.myseed)
-		if(bot.is_project_tray(tray))
+		if(bot.is_project_tray(tray) || theirs)
 			return FALSE //the project replants its own trays
 		var/obj/item/seeds/S = bot.pick_seed_to_plant()
 		if(!S)

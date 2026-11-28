@@ -630,6 +630,30 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/list/now = best_stats || start_stats
 	return "potency [now["potency"]], yield [now["yield"]], production [now["production"]], endurance [now["endurance"]]"
 
+/// Trays a botanist's line or project has taken (REF(tray) -> weakref of that botanist's brain). A bay has two or three botanists and each
+/// keeps its own plans: without this another's tray round harvested a line's trays unscanned and planted kitchen seeds in the ones it had
+/// emptied for the new stock, and its claim for a tray dug the other's plants out.
+GLOBAL_LIST_EMPTY(bot_botany_reserved)
+
+/datum/bot_brain/proc/reserve_tray(obj/machinery/hydroponics/H)
+	GLOB.bot_botany_reserved[REF(H)] = WEAKREF(src)
+
+/datum/bot_brain/proc/release_trays(list/trays)
+	for(var/obj/machinery/hydroponics/H as anything in trays)
+		if(GLOB.bot_botany_reserved[REF(H)] == WEAKREF(src))
+			GLOB.bot_botany_reserved -= REF(H)
+
+/// Whether another botanist's line or project has this tray: tended (watered, fed, weeded) by anybody, but not harvested, planted or cleared.
+/datum/bot_brain/proc/tray_reserved_by_other(obj/machinery/hydroponics/H)
+	var/datum/weakref/ref = GLOB.bot_botany_reserved[REF(H)]
+	if(!ref)
+		return FALSE
+	var/datum/bot_brain/B = ref.resolve()
+	if(!B || QDELETED(B) || QDELETED(B.owner) || B.owner.stat == DEAD || (!B.botany_line && !B.botany_project))
+		GLOB.bot_botany_reserved -= REF(H) //gone, or it has finished with the tray
+		return FALSE
+	return B != src
+
 /datum/bot_brain
 	var/datum/botany_line/botany_line
 	/// The line that last finished, so a gene project can build on its crop.
@@ -741,6 +765,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	if(success)
 		bot_tally("plant lines bred")
 	L.stock = list() //whatever seeds are left are ordinary seeds again (is_reserved_seed())
+	release_trays(L.trays)
 	last_botany_line = L
 	botany_line = null
 	next_breeding_time = world.time + (success ? rand(10 MINUTES, 18 MINUTES) : rand(4 MINUTES, 8 MINUTES))
@@ -866,7 +891,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/obj/machinery/hydroponics/best
 	var/best_score
 	for(var/obj/machinery/hydroponics/H as anything in bot_instances_of(/obj/machinery/hydroponics))
-		if(!is_workplace_tray(H) || is_project_tray(H) || is_line_tray(H))
+		if(!is_workplace_tray(H) || is_project_tray(H) || is_line_tray(H) || tray_reserved_by_other(H))
 			continue
 		var/score
 		if(!H.myseed || H.dead)
@@ -1037,6 +1062,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 /// A line planted: the seed goes into a tray, and the tray is the line's.
 /datum/bot_goal/botany_project_errand/plant_project_seed/line/on_success(datum/bot_brain/bot)
 	bot.botany_line?.tray_planted(target, seed)
+	if(!QDELETED(target))
+		bot.reserve_tray(target)
 	return ..()
 
 /datum/bot_goal/botany_project_errand/plant_project_seed/line/on_give_up(datum/bot_brain/bot)
