@@ -793,3 +793,40 @@
 		return BOT_GYM_FAIL
 	var/list/demand = GLOB.vars["bot_chem_demand"]
 	return (bot_transcript_said("gone without it") && length(demand) && demand[/datum/reagent/medicine/cryoxadone]) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Botany's ask, which isn't one of the hand-written brews: ammonia for the trays, worked out from the dispenser's hydrogen and nitrogen.
+/datum/bot_scenario/chem_brew/order_planned
+	name = "collab: Botany asks for ammonia, which no hand-written brew makes, and it's left on Hydroponics' counter"
+	desc = "The same order as the mutagen one, for a reagent the chemist has no brew for: the planner makes it from what the dispenser pours, in a beaker left on Hydroponics' counter."
+	label = "ammonia"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#########",
+		"#D.....M#",
+		"#.......#",
+		"#.B...t.#",
+		"#########")
+
+/datum/bot_scenario/chem_brew/order_planned/post_spawn()
+	..()
+	GLOB.bot_chem_orders += list(list("label" = "ammonia", "area" = /area/bot_gym, "by" = "Hydroponics"))
+
+/datum/bot_scenario/chem_brew/order_planned/make_goal()
+	return new /datum/bot_goal/synthesize_medicine() //its own choice of brew: the order first (brew_for_order())
+
+/datum/bot_scenario/chem_brew/order_planned/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/counter = get_turf(first_placed("t"))
+	var/obj/item/reagent_containers/glass/beaker/B = locate() in counter
+	if(B?.reagents.get_reagent_amount(/datum/reagent/ammonia) >= 5)
+		log_line("left [B] with [round(B.reagents.get_reagent_amount(/datum/reagent/ammonia), 0.1)]u of ammonia")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Stock in bottles as well as pills: epinephrine, the crit drug, comes in a bottle.
+/datum/bot_scenario/chem_planned/epinephrine_bottle
+	name = "chem planned: epinephrine into a bottle from the ChemMaster"
+	reagent = /datum/reagent/medicine/epinephrine
+	form = "bottle"
+	time_limit = 200 SECONDS

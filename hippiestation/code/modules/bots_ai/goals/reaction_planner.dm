@@ -808,8 +808,8 @@ GLOBAL_LIST_INIT(bot_medicine_uses, list(
 	/datum/reagent/medicine/pen_acid = list("radiation", "pill", 2),
 	/datum/reagent/medicine/potass_iodide = list("radiation", "pill", 3),
 	/datum/reagent/medicine/tricordrazine = list("everything", "pill", 2),
-	/datum/reagent/medicine/salglu_solution = list("blood loss", "pill", 2),
-	/datum/reagent/medicine/epinephrine = list("crit", "pill", 2),
+	/datum/reagent/medicine/salglu_solution = list("blood loss", "bottle", 1),
+	/datum/reagent/medicine/epinephrine = list("crit", "bottle", 2),
 	/datum/reagent/medicine/perfluorodecalin = list("suffocation", "patch", 2),
 	/datum/reagent/medicine/mannitol = list("brain damage", "pill", 2),
 	/datum/reagent/medicine/oculine = list("eyes", "pill", 1),
@@ -870,7 +870,7 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 	brew["use"] = use ? use[1] : null
 	// One dose to a pill or patch: well under what overdoses
 	var/overdose = R.overdose_threshold
-	brew["dose"] = overdose ? clamp(CEILING(overdose * 0.5, 5), 5, 25) : 15
+	brew["dose"] = brew["form"] == "bottle" ? 30 : (overdose ? clamp(CEILING(overdose * 0.5, 5), 5, 25) : 15) //a bottle holds 30
 	return brew
 
 /// What the fridge holds of each reagent, in pills and patches.
