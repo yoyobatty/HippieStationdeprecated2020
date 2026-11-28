@@ -79,6 +79,12 @@ GLOBAL_LIST_INIT(bot_round_machines, list(
 /datum/bot_step/paced/round_of_stops/start(datum/bot_brain/bot)
 	at = 1
 	tries = 0
+	// What's still in its hands from the last job goes on the belt or in the bag before it sets off: a round is a walk and a look. A goal
+	// chained on to the last skips the tidy-up between jobs (tidy_hands(), bot_human.dm), and the Turing judge's least human round windows
+	// had the active hand full (batch bm3_pairJ, 2026-11-28: job_round 0.366 over 1066 windows, active_full in 11 of the 18 worst).
+	for(var/obj/item/I in bot.owner.held_items)
+		if(!bot_keeps_in_hand(I) && bot.put_away(I)) //bot_items.dm: a weapon or cuffs stay to hand
+			bot.hand_beat()
 	return TRUE
 
 /datum/bot_step/paced/round_of_stops/do_click(datum/bot_brain/bot)
