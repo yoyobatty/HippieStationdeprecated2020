@@ -81,9 +81,15 @@ GLOBAL_LIST_INIT(bot_unsafe_species, list(
 		I.production = S.production
 		I.endurance = S.endurance
 		I.rarity = S.rarity
+		// A trait some seeds only get by chance (glow-berries carry Separated Chemicals one time in ten) is not one it can count on: only
+		// what two more of the same seed have as well.
+		var/obj/item/seeds/second = new path(null)
+		var/obj/item/seeds/third = new path(null)
 		for(var/datum/plant_gene/trait/T in S.genes)
-			if(!istype(T, /datum/plant_gene/trait/plant_type))
+			if(!istype(T, /datum/plant_gene/trait/plant_type) && second.get_gene(T.type) && third.get_gene(T.type))
 				I.traits += T.type
+		qdel(second)
+		qdel(third)
 		for(var/datum/plant_gene/reagent/R in S.genes)
 			I.reagents[R.reagent_id] = R.rate
 		infos[path] = I
@@ -267,7 +273,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 
 /// A crazy plant: a base crop and one to `gene_count` genes. Each gene has a donor species that carries it, the one that's cheapest to
 /// get hold of. Null if there's nothing that can be done with what the bay can get.
-/datum/bot_brain/proc/make_gene_recipe(base_species, gene_count = 2)
+/datum/bot_brain/proc/make_gene_recipe(base_species, gene_count = 2, forced_gene)
 	var/list/infos = bot_seed_infos()
 	var/list/have = mutation_sources()
 	var/list/donors = bot_gene_donors()
@@ -311,6 +317,16 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 				at = j
 				break
 			at = j
+		if(i == 1 && forced_gene) //a Bot Gym sweep names the gene
+			var/found = FALSE
+			for(var/j in 1 to length(choices))
+				var/list/option = choices[j]
+				if(option[1] == forced_gene)
+					at = j
+					found = TRUE
+			if(!found)
+				qdel(probe)
+				return null
 		var/list/choice = choices[at]
 		choices.Cut(at, at + 1)
 		weights.Cut(at, at + 1)
@@ -506,7 +522,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 /datum/botany_line/proc/empty_trays()
 	. = list()
 	for(var/obj/machinery/hydroponics/H as anything in trays)
-		if(!QDELETED(H) && (!H.myseed || H.dead))
+		if(!QDELETED(H) && (!H.myseed || H.dead || (H.myseed.type != species && !bot_seed_is_experimental(H.myseed)))) //or a weed has taken over the tray
 			. += H
 
 /// The stock seeds still where the bot can get at them.
@@ -582,7 +598,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/datum/botany_line/botany_line
 	/// The line that last finished, so a gene project can build on its crop.
 	var/datum/botany_line/last_botany_line
-	var/next_breeding_time = 0
+	var/next_breeding_time
 
 /datum/bot_brain/proc/is_line_tray(obj/machinery/hydroponics/H)
 	return botany_line && (H in botany_line.trays)
@@ -676,6 +692,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	if(!is_botanist_job() || botany_project)
 		return FALSE
 	if(!botany_line)
+		if(isnull(next_breeding_time)) //get the farm going first
+			next_breeding_time = world.time + rand(3 MINUTES, 6 MINUTES)
 		if(world.time < next_breeding_time)
 			return FALSE
 		if(!start_breeding_line())
@@ -702,11 +720,15 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		return botany_supply_goal("analyzer")
 	if(L.ready_to_select())
 		return new /datum/bot_goal/botany_project_errand/breed_select()
+	if(length(L.lots))
+		return null //a generation is coming in: nothing's planted again until its best has been picked and the stock is settled
 	var/list/stock = L.live_stock(owner)
 	var/list/empty = L.empty_trays()
 	if(length(empty) || length(L.trays) < L.trays_wanted)
 		var/obj/item/seeds/S = best_line_seed(L, stock)
 		if(!S)
+			if(length(L.trays) > length(empty))
+				return null //the trays that have plants carry on: the stock was short this time, the next pick makes up for it
 			return line_get_seeds_goal(L)
 		var/obj/machinery/hydroponics/H = length(empty) ? nearest_of(empty) : claim_line_tray()
 		if(!H)
@@ -738,8 +760,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		if(s > best_s)
 			best = S
 			best_s = s
-	if(best && !L.generation)
-		L.stock += best //the first seeds it has to go on: they're the stock now
+	if(best)
+		L.stock += best //the seeds it has to go on are the stock now
 		for(var/obj/item/seeds/S as anything in carried_seeds())
 			if(S != best && bot_seed_is_plain(S, L.species) && length(L.stock) < L.trays_wanted + BOT_LINE_STOCK_SPARE)
 				L.stock += S
@@ -861,9 +883,22 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	queue = list()
 	fresh = list()
 	got = list()
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in L.lots[winner])
-		if(!QDELETED(G) && (G in bot.owner.GetAllContents()))
-			queue += G
+	// The best tray's produce first, then the next best's if the best was a thin harvest: a seed or two from a plant that bore one fruit
+	// won't fill three trays.
+	var/list/order = list()
+	for(var/obj/machinery/hydroponics/H as anything in L.lots)
+		if(L.scans[H])
+			order += H
+	var/list/held = bot.owner.GetAllContents()
+	while(length(order))
+		var/obj/machinery/hydroponics/top = order[1]
+		for(var/obj/machinery/hydroponics/H as anything in order)
+			if(L.score_of(L.scans[H]) > L.score_of(L.scans[top]))
+				top = H
+		order -= top
+		for(var/obj/item/reagent_containers/food/snacks/grown/G in L.lots[top])
+			if(!QDELETED(G) && (G in held))
+				queue += G
 	need = L.trays_wanted + BOT_LINE_STOCK_SPARE
 	if(!length(queue))
 		L.lots -= winner
