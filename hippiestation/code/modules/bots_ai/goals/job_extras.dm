@@ -1453,3 +1453,40 @@ GLOBAL_LIST_EMPTY(bot_worked_cases)
 	return GOAL_STEP_SUCCESS
 
 #undef BOT_ASSAULT_CASE_LIFE
+
+// ---------------------------------------------------------------------------------------------
+// Cargo: what the station's short of
+// ---------------------------------------------------------------------------------------------
+// With nothing asked for, Cargo ordered a staple at random out of seven (goals/cargo.dm): metal for a silo with twenty tonnes of it and
+// medical supplies for a Medbay whose machine was full. A QM looks at what's running out first. The silo (what every lathe on the station
+// draws on) and Medbay's vending machine are the two the game keeps a count of that it can read the way a person reads the screen on them.
+
+/// Medbay's own machine, stocked with bandages and ointment: low when there's hardly any left of what it patches people up with.
+#define BOT_MEDBAY_STOCK_LOW 6
+
+/// Whether the medical vending machine has next to no bruise packs, ointment and the like left
+/datum/bot_brain/proc/medical_stock_low()
+	var/found = FALSE
+	for(var/obj/machinery/vending/medical/V as anything in bot_instances_of(/obj/machinery/vending/medical))
+		if(QDELETED(V) || V.z != owner.z || (gym_run && get_area(V) != get_area(owner)))
+			continue
+		found = TRUE
+		var/stock = 0
+		for(var/datum/data/vending_product/R in V.product_records)
+			if(ispath(R.product_path, /obj/item/stack/medical))
+				stock += R.amount
+		if(stock >= BOT_MEDBAY_STOCK_LOW)
+			return FALSE
+	return found
+
+/// How much a staple crate is wanted: four times as much where the station's running short of what's in it, as it is anywhere else.
+/datum/bot_brain/proc/staple_need(datum/supply_pack/P)
+	if(istype(P, /datum/supply_pack/materials/metal50))
+		return (MAT_METAL in materials_short_in_silo(list(MAT_METAL))) ? 4 : 1
+	if(istype(P, /datum/supply_pack/materials/glass50))
+		return (MAT_GLASS in materials_short_in_silo(list(MAT_GLASS))) ? 4 : 1
+	if(istype(P, /datum/supply_pack/medical/supplies))
+		return medical_stock_low() ? 4 : 1
+	return 1
+
+#undef BOT_MEDBAY_STOCK_LOW

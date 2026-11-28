@@ -275,7 +275,13 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 		var/datum/supply_pack/P = SSshuttle.supply_packs[pack_type]
 		if(P && bot_cargo_spendable(budget) - P.cost >= BOT_CARGO_KEEP_FOR_ASKS)
 			affordable += P
-	return length(affordable) ? pick(affordable) : null
+	if(!length(affordable))
+		return null
+	// What the station's short of first (goals/job_extras.dm staple_need()), not any of them at random
+	var/list/weighted = list()
+	for(var/datum/supply_pack/P as anything in affordable)
+		weighted[P] = staple_need(P)
+	return pickweight(weighted)
 
 // ---------------------------------------------------------------------------------------------
 // The round

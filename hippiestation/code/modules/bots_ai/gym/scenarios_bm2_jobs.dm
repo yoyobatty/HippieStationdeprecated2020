@@ -1112,3 +1112,58 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 /datum/bot_scenario/duty/bm2_plain/assault_statement/on_timeout()
 	fail_reason = "never took up the assault: no statement, no report on the table"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Cargo orders what the station's short of (job_extras.dm staple_need())
+// ---------------------------------------------------------------------------------------------
+
+/// With nothing asked for, Cargo chose one of seven staples at random. The silo with nothing in it is short of both metal and glass: those two
+/// crates are now about twice as likely as all the rest together would've been (8 of 13 against 2 of 7 before).
+/datum/bot_scenario/cargo_staples
+	name = "cargo: the silo's empty of metal and glass, so most of what it orders with nothing asked for is metal and glass"
+	desc = "A technician with a budget it can spend and nothing asked for, choosing three hundred times what to put in for. Metal and glass are what the lathes run on and the silo's got none of either: over half the crates it picks are those, where a pick at random would give two in seven."
+	job = "Cargo Technician"
+	station_wide = TRUE //the Cargo budget is the station's
+	time_limit = 30 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/budget_before
+
+/datum/bot_scenario/cargo_staples/make_goal()
+	return null //it chooses, in check()
+
+/datum/bot_scenario/cargo_staples/setup()
+	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
+	budget_before = budget?.account_balance
+	budget?.adjust_money(100000 - budget.account_balance) //plenty: every staple's one it can afford
+
+/datum/bot_scenario/cargo_staples/release_run()
+	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
+	if(budget && !isnull(budget_before))
+		budget.adjust_money(budget_before - budget.account_balance)
+	. = ..()
+
+/datum/bot_scenario/cargo_staples/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	GLOB.bot_cargo_saving_for = null
+	var/metal_or_glass = 0
+	var/picked = 0
+	for(var/i in 1 to 300)
+		var/datum/supply_pack/P = brain.pick_supply_pack()
+		if(!P)
+			continue
+		picked++
+		if(istype(P, /datum/supply_pack/materials/metal50) || istype(P, /datum/supply_pack/materials/glass50))
+			metal_or_glass++
+	if(picked < 250)
+		fail_reason = "only picked [picked] of 300 times: the budget didn't cover it"
+		return BOT_GYM_FAIL
+	var/share = metal_or_glass / picked
+	log_line("metal or glass in [round(share * 100)]% of [picked] picks")
+	if(share < 0.5)
+		fail_reason = "metal or glass in only [round(share * 100)]% of [picked] picks, with the silo out of both"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
