@@ -263,6 +263,10 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_duty/cook/try_start(datum/bot_brain/bot)
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
 		return FALSE
+	// A dish made for Cargo's bounty is taken round first (goals/recipe_engine.dm): the carry was chained on after the dish, and the next look
+	// at the kitchen beat it to it, the cook starting on another dish with the bounty's burger still in its hand
+	if(bot.bounty_item_on_me()) //goals/job_extras.dm
+		return bot.set_down_bounty_find()
 	// What somebody has asked for first (goals/recipe_engine.dm), then the cookbook as often as the pantry has something in it for
 	// it; the old batches of one ingredient the rest of the time, or when it hasn't
 	var/datum/bot_request/order = bot.next_food_order()
