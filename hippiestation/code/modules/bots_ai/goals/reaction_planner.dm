@@ -28,6 +28,12 @@
 #define BOT_PLAN_VARIANTS 24
 /// Sizes of a recipe it runs the rules on, the biggest that fit the beaker.
 #define BOT_PLAN_SIZES 8
+/// A plan order from here up is the split kind: each intermediate in a beaker of its own.
+#define BOT_PLAN_SPLIT 100
+/// ...and from here every intermediate in a beaker of its own.
+#define BOT_PLAN_SPLIT_ALL 200
+/// Beakers a plan may use: what a chemist has to hand.
+#define BOT_PLAN_MAX_BEAKERS 5
 
 // ---------------------------------------------------------------------------------------------
 // The game's reactions, indexed by what they make
@@ -131,21 +137,23 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/list/meant
 	var/list/fired = list()
 	var/list/stray = list()
+	/// The other beakers of a plan with more than one: "2", "3"... -> sim.
+	var/list/others
 
 /datum/bot_chem_sim/proc/total()
 	. = 0
 	for(var/type in amounts)
 		. += amounts[type]
 
-/// A pour from the dispenser (its reagents go in at room temperature).
-/datum/bot_chem_sim/proc/add(reagent, units)
+/// A pour from the dispenser (its reagents go in at room temperature), or from another beaker at its temperature.
+/datum/bot_chem_sim/proc/add(reagent, units, at_temp = 300)
 	var/before = total()
 	if(before + units > capacity + 0.001)
 		overflowed = TRUE
 		units = max(capacity - before, 0)
 		if(units <= 0)
 			return
-	temp = before ? (temp * before + 300 * units) / (before + units) : 300
+	temp = before ? (temp * before + at_temp * units) / (before + units) : at_temp
 	amounts[reagent] = (amounts[reagent] || 0) + units
 	peak = max(peak, before + units)
 	react()
@@ -235,21 +243,55 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	centrifuged = TRUE
 	react()
 
+/// Beaker n of a plan that uses more than one (beaker 1 is this one).
+/datum/bot_chem_sim/proc/beaker(n)
+	if(n == 1)
+		return src
+	if(!others)
+		others = list()
+	var/datum/bot_chem_sim/S = others["[n]"]
+	if(!S)
+		S = new
+		S.capacity = capacity
+		S.meant = meant
+		others["[n]"] = S
+	return S
+
+/// All of what's in this beaker into another, as a person pours one into the other.
+/datum/bot_chem_sim/proc/pour_into(datum/bot_chem_sim/into)
+	var/list/was = amounts.Copy()
+	var/was_temp = temp
+	amounts = list()
+	for(var/reagent in was)
+		into.add(reagent, was[reagent], was_temp)
+
 /// Runs a stage list (goals/chem_lab.dm's format, with pours in units).
 /datum/bot_chem_sim/proc/run_stages(list/stages)
+	var/datum/bot_chem_sim/cur = src
 	for(var/list/stage in stages)
 		switch(stage[1])
+			if("beaker")
+				cur = beaker(stage[2])
+			if("pour")
+				beaker(stage[2]).pour_into(beaker(stage[3]))
 			if("add")
 				for(var/reagent in stage[2])
-					add(reagent, stage[2][reagent])
+					cur.add(reagent, stage[2][reagent])
 			if("heat")
-				set_temp(stage[2] + (length(stage) > 2 && isnum(stage[3]) ? stage[3] : 0))
+				cur.set_temp(stage[2] + (length(stage) > 2 && isnum(stage[3]) ? stage[3] : 0))
 			if("cool")
-				set_temp(stage[2] - (length(stage) > 2 && isnum(stage[3]) ? stage[3] : 0))
+				cur.set_temp(stage[2] - (length(stage) > 2 && isnum(stage[3]) ? stage[3] : 0))
 			if("press")
-				set_pressure(stage[2])
+				cur.set_pressure(stage[2])
 			if("spin")
-				spin()
+				cur.spin()
+	// What went wrong in the other beakers went wrong
+	for(var/n in others)
+		var/datum/bot_chem_sim/S = others[n]
+		overflowed ||= S.overflowed
+		peak = max(peak, S.peak)
+		for(var/datum/chemical_reaction/C in S.stray)
+			stray[C] = (stray[C] || 0) + S.stray[C]
 
 // ---------------------------------------------------------------------------------------------
 // The plan: a recipe tree from what the machines give
@@ -406,6 +448,51 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	if(C.centrifuge_recipe)
 		out += list(list("spin"))
 
+/// The plan with each intermediate made in a beaker of its own, as a chemist does when everything in one pot reacts with everything else:
+/// the node's own pours in its beaker, each branch in another (each of those, with `full`, split the same way: a beaker for every
+/// intermediate), poured in last, the final heating or pressure after. `state` counts the beakers; returns this node's beaker.
+/datum/bot_planner/proc/emit_split(datum/bot_plan_node/N, cycles, list/out, variant = 0, full = FALSE, list/state)
+	if(!state)
+		state = list("beakers" = 0, "added" = list())
+	var/datum/chemical_reaction/C = N.reaction
+	var/list/required = C.required_reagents
+	var/list/order = bot_permute(required, variant)
+	var/me = ++state["beakers"]
+	var/list/kid_beakers = list()
+	out += list(list("beaker", me))
+	for(var/c in C.required_catalysts)
+		var/datum/bot_plan_node/kid = N.kids[c]
+		if(kid)
+			kid_beakers += split_branch(kid, max(CEILING(C.required_catalysts[c] / kid.yield, 1), 1), out, variant, full, state)
+	for(var/r in order)
+		var/datum/bot_plan_node/kid = N.kids[r]
+		if(kid)
+			kid_beakers += split_branch(kid, max(CEILING(required[r] * cycles / kid.yield, 1), 1), out, variant, full, state)
+	out += list(list("beaker", me))
+	for(var/c in C.required_catalysts)
+		if(!N.kids[c])
+			out += list(list("add", c, C.required_catalysts[c]))
+	for(var/r in order)
+		if(!N.kids[r])
+			out += list(list("add", r, required[r] * cycles))
+	for(var/n in kid_beakers)
+		out += list(list("pour", n, me))
+	if(C.required_temp)
+		out += list(list(C.is_cold_recipe ? "cool" : "heat", C.required_temp))
+	if(C.pressure_required)
+		out += list(list("press", C.pressure_required))
+	if(C.centrifuge_recipe)
+		out += list(list("spin"))
+	return me
+
+/datum/bot_planner/proc/split_branch(datum/bot_plan_node/kid, cycles, list/out, variant, full, list/state)
+	if(full)
+		return emit_split(kid, cycles, out, variant, TRUE, state)
+	var/branch = ++state["beakers"]
+	out += list(list("beaker", branch))
+	emit(kid, cycles, out, state["added"], 0)
+	return branch
+
 /// The keys of a list in another order, the n-th of its permutations (0: as it is). Up to 4 keys are all tried, longer ones rotated and flipped.
 /proc/bot_permute(list/L, variant)
 	var/list/keys = list()
@@ -462,12 +549,16 @@ GLOBAL_LIST_EMPTY(bot_planners)
 			continue
 		pour = null
 		switch(step[1])
+			if("beaker")
+				stages += list(list("beaker", step[2]))
+			if("pour")
+				stages += list(list("pour", step[2], step[3]))
 			if("heat")
 				stages += list(list("heat", step[2] + 2, 6))
 			if("cool")
 				stages += list(list("cool", step[2] - 2, 6))
 			if("press")
-				stages += list(list("press", step[2]))
+				stages += list(list("press", step[2], "atleast"))
 			if("spin")
 				stages += list(list("spin"))
 	return stages
@@ -503,6 +594,17 @@ GLOBAL_LIST_EMPTY(bot_planners)
 				orders += variant
 				if(length(orders) >= 3)
 					break
+	if(!length(orders))
+		// Nothing keeps the strays out in one beaker: the intermediates each in a beaker of their own, then poured together
+		for(var/base in list(BOT_PLAN_SPLIT, BOT_PLAN_SPLIT_ALL)) //just the root's branches apart, then every intermediate in a beaker
+			for(var/variant in base to base + 3)
+				var/datum/bot_chem_sim/S = try_order(root, reagent, capacity, 1, variant, meant)
+				if(S && (S.amounts[reagent] || 0) > 0)
+					orders += variant
+					if(length(orders) >= 2)
+						break
+			if(length(orders))
+				break
 	if(!length(orders))
 		return null
 	// The sizes worth running the rules on: the biggest few that pour about what a beaker takes, by the pours alone (no run for the rest)
@@ -550,12 +652,16 @@ GLOBAL_LIST_EMPTY(bot_planners)
 				for(var/r in stage[2])
 					leaves[r] = (leaves[r] || 0) + stage[2][r]
 		best = list("reagent" = reagent, "stages" = stages, "yield" = made, "raw_left" = raw, "peak" = S.peak, "leaves" = leaves, "capacity" = capacity,
-			"machines" = machines_in(stages), "planned" = TRUE, "steps" = length(stages), "order" = variant)
+			"machines" = machines_in(stages), "planned" = TRUE, "steps" = length(stages), "order" = variant, "split" = variant >= BOT_PLAN_SPLIT)
 	return best
 
 /datum/bot_planner/proc/compile_for(datum/bot_plan_node/root, cycles, variant)
 	var/list/out = list()
-	emit(root, cycles, out, list(), variant)
+	if(variant >= BOT_PLAN_SPLIT)
+		var/full = variant >= BOT_PLAN_SPLIT_ALL
+		emit_split(root, cycles, out, full ? variant - BOT_PLAN_SPLIT_ALL : variant - BOT_PLAN_SPLIT, full)
+	else
+		emit(root, cycles, out, list(), variant)
 	return compile(out)
 
 /// The sim of this many cycles in this order, if it came out with no stray reaction and nothing spilled; otherwise null.
@@ -563,7 +669,14 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/datum/bot_chem_sim/S = new
 	S.capacity = capacity
 	S.meant = meant
-	S.run_stages(compile_for(root, cycles, variant))
+	var/list/stages = compile_for(root, cycles, variant)
+	var/beakers = 1
+	for(var/list/stage in stages)
+		if(stage[1] == "beaker")
+			beakers = max(beakers, stage[2])
+	if(beakers > BOT_PLAN_MAX_BEAKERS)
+		return null
+	S.run_stages(stages)
 	if(S.overflowed || length(S.stray))
 		return null
 	return S
@@ -578,7 +691,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 /datum/bot_planner/proc/machines_in(list/stages)
 	. = list()
 	for(var/list/stage in stages)
-		if(stage[1] != "add")
+		if(stage[1] != "add" && stage[1] != "beaker" && stage[1] != "pour")
 			. |= stage[1]
 
 // ---------------------------------------------------------------------------------------------
