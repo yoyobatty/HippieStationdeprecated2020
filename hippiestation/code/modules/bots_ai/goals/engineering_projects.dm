@@ -2096,3 +2096,55 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_step/paced/build_firelock/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/build_firelock/G = bot.current_goal
 	return (istype(G) && (locate(/obj/machinery/door/firedoor) in G.site)) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// A walk round the station's wiring
+// ---------------------------------------------------------------------------------------------
+// With nothing broken in sight, a diligent engineer walks the station's wiring now and then: a few APCs round the departments (a look at
+// each panel: is it lit, locked, charging) and the Telecommunications room. It's the rounds of goals/job_rounds.dm, but out into the other
+// departments' halls and rooms as well as Engineering's own, which is where the trouble is not seen from the engine. Whatever it finds
+// wrong in sight is heard of at once (no waiting out the alarm's delay) and the duties above go to work on it.
+
+/datum/bot_duty/wiring_walk
+	name = "walking round the station's wiring"
+	jobs = list("Station Engineer", "Chief Engineer")
+	interval_min = 6000
+	interval_max = 12000
+	priority = 0
+
+/datum/bot_duty/wiring_walk/applies_to(datum/bot_brain/bot)
+	return ..() && bot.diligence >= 0.4
+
+/datum/bot_duty/wiring_walk/try_start(datum/bot_brain/bot)
+	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
+		return FALSE
+	if(bot.owner.bot_life_sentence || bot.is_in_active_cell(bot.owner) || !(is_station_level(bot.owner.z) || bot.gym_run))
+		return FALSE
+	var/list/stops = list()
+	// Telecomms, one machine of the room, and a few APCs from different rooms of the station
+	var/list/candidates = list()
+	for(var/obj/machinery/telecomms/M as anything in GLOB.telecomms_list)
+		if(!QDELETED(M) && M.z == bot.owner.z && (bot.gym_run ? get_area(M) == get_area(bot.owner) : TRUE))
+			candidates += M
+	if(length(candidates))
+		stops += pick(candidates)
+	var/list/apcs = list()
+	var/list/areas_taken = list()
+	for(var/obj/machinery/power/apc/A as anything in shuffle(GLOB.apcs_list.Copy()))
+		if(QDELETED(A) || A.z != bot.owner.z || (bot.gym_run ? get_area(A) != get_area(bot.owner) : !is_station_level(A.z)))
+			continue
+		var/area/where = get_area(A)
+		if(where in areas_taken)
+			continue
+		if(bot.in_bad_air(A) && !bot.is_eva_ready())
+			continue
+		if(!bot.gym_run && !bot.can_walk_lawfully_to(A))
+			continue
+		areas_taken += where
+		apcs += A
+		if(length(apcs) >= 3)
+			break
+	stops += apcs
+	if(length(stops) < 2)
+		return FALSE
+	return bot.assign_goal(new /datum/bot_goal/job_round(stops)) //goals/job_rounds.dm
