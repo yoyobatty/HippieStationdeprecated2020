@@ -1666,6 +1666,9 @@
 	if(islist(bad))
 		for(var/turf/T as anything in bad)
 			bad[T]["notice"] = 0
+	// Out of the arena's rules (the finders keep to the area the bot stands in for a gym bot, and it walks from room to room): the engineer
+	// works as on the station, by what its ID reaches. A scripted bot with no goal still only runs its reflexes and what the scenario asks.
+	brain.gym_run = null
 	laid_out = TRUE
 	log_line("in [room] at [start.x],[start.y]: camera [camera ? "down" : "none"], APC [apc ? "smashed" : "none"], firelock [firelock_at ? "destroyed" : "none"], machine [machine_path ? "[machine_path] destroyed" : "none"], pipe [pipe_at ? "destroyed" : "none"], [length(floors)] floor tiles up")
 
