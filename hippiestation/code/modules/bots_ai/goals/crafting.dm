@@ -20,7 +20,9 @@
 /// from metal, restraints from cable. Stacks made land on the floor and are picked up; anything else comes out in a hand.
 /datum/bot_brain/proc/make_from_stack(stack_type, result_type, multiplier = 1)
 	var/obj/item/stack/S = carried_stack(stack_type, 1)
-	if(!S || !ready_in_hand(S))
+	if(S && owner.get_active_held_item() != S && world.time - telemetry_last_release_time < 4)
+		hand_beat() //something was only just put away (a pickup stowed, a tool let go of): the stack's drawn a beat after, not in the same instant
+	if(!S || !ready_in_hand(S, TRUE)) //paced: a beat between the hand emptied and the stack drawn (bot_human.dm)
 		bot_log_verbose(src, "make_from_stack: [S ? "couldn't get [S] into a hand" : "no [stack_type] on it"]")
 		return FALSE
 	var/index = 0
