@@ -245,6 +245,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 
 /// Beaker n of a plan that uses more than one (beaker 1 is this one).
 /datum/bot_chem_sim/proc/beaker(n)
+	RETURN_TYPE(/datum/bot_chem_sim)
 	if(n == 1)
 		return src
 	if(!others)

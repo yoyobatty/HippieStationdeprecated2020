@@ -13,7 +13,8 @@
 				var/n = stage[2]
 				while(length(beakers) < n)
 					beakers += new /obj/item/reagent_containers/glass/beaker/large(get_turf(B))
-				R = beakers[n].reagents
+				var/obj/item/reagent_containers/glass/beaker/current = beakers[n]
+				R = current.reagents
 			if("pour")
 				var/obj/item/reagent_containers/glass/beaker/from = beakers[stage[2]]
 				var/obj/item/reagent_containers/glass/beaker/into = beakers[stage[3]]
