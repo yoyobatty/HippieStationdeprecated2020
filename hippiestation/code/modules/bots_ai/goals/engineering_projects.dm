@@ -1,2 +1,480 @@
-// Engineering beyond setup and repair: construction, telecomms, power balancing, pipe projects.
+// Engineering beyond setup and repair: the APC network, rebuilding what a bomb took, telecomms and power upkeep.
 // Bot content push 2026-11-28, area "engineering" (branch bm2/engineering). See the brief: ../bm2_brief.md
+//
+// Measured over 18 shifts (tools/bot_gym/job_time.py): a Station Engineer was between jobs 47% of its shift, an Atmospheric Technician 52%,
+// a Chief Engineer 38%. The engine, solars, cables, windows and walls had work; the rest of a quiet shift didn't. What was missing is what an
+// engineer does when the station's been hit: a smashed APC left its room dead for the rest of the round (nobody fixed one, or flipped a
+// breaker back), and a bombed machine stayed a frame.
+//
+// Everything here goes the player's way: the tool in hand, the game's own construction steps in the game's own order (apc.dm,
+// constructable_frame.dm), the machine's own ui_act() buttons, a click at a time (human_pause(), the paced steps).
+
+// ---------------------------------------------------------------------------------------------
+// The APC network
+// ---------------------------------------------------------------------------------------------
+// An APC can be wrong in six ways an engineer sets right with their hands:
+//   smashed          obj_break(): the frame's cracked. The player's way (apc.dm): the cover prised or knocked off, the cell out, the board
+//                    unscrewed, the floor tile up for the terminal (crowbar), the terminal cut (wirecutters), the board out (crowbar: it
+//                    breaks), a new frame on it, a new board, screwed down, ten lengths of cable, the cell back, the floor tile back, the
+//                    cover shut, the breaker on, and the panel locked with the ID.
+//   cover knocked off   only the cover's gone: a new frame on it puts it back.
+//   unfinished       a frame somebody left half built: whatever's missing goes in, in the game's order.
+//   unwired / no cell  the terminal's gone, or the cell's been taken: cable or a cell, the cover opened first.
+//   breaker off      the switch on the panel: ID swipe, the "breaker" button, ID swipe.
+//   failed           a power failure (grid check): the panel's "reboot" button.
+// What the bot knows is what a player would: an APC in sight, or the alarm on the engineers' consoles half a minute to a minute and a half
+// after the room went dead (as cable breaks do, goals/repair_cables.dm).
+
+// ---------------------------------------------------------------------------------------------
+// The panel's own buttons
+// ---------------------------------------------------------------------------------------------
+// ui_act() bails out without an open tgui window (tgui/external.dm), so it can't just be called. A stand-in window that says it's open
+// lets the machine's own ui_act() do the button's work: what a click in the window does for a player, the same code, nothing copied.
+
+/datum/tgui/bot_panel
+	// not a window: never opened, never registered with SStgui
+
+/datum/tgui/bot_panel/New()
+	status = UI_INTERACTIVE
+
+GLOBAL_DATUM_INIT(bot_panel, /datum/tgui/bot_panel, new)
+
+/// Presses a button on a machine's window as a player does: a look at it first, and the click at a human pace. The machine's own return.
+/datum/bot_brain/proc/press_button(obj/machinery/M, action, list/params = list())
+	if(QDELETED(M) || !owner.Adjacent(M))
+		return FALSE
+	human_pause(M)
+	if(QDELETED(M) || !owner.Adjacent(M))
+		return FALSE
+	telemetry_ui_action(M, action)
+	usr = owner
+	M.ui_act(action, params, GLOB.bot_panel, GLOB.default_state)
+	return TRUE
+
+/// REF(APC) -> list("since" = when it was first found wrong, "notice" = how long before the engineers hear of it)
+GLOBAL_LIST_EMPTY(bot_apc_alarms)
+
+#define BOT_APC_NOTICE_MIN (30 SECONDS)
+#define BOT_APC_NOTICE_MAX (90 SECONDS)
+/// Lengths of cable an APC's terminal takes (apc.dm attackby()).
+#define BOT_APC_CABLE 10
+/// apc.dm's own APC_COVER_* and APC_ELECTRONICS_* (it undefines them at the end of the file)
+#define BOT_APC_COVER_REMOVED 2
+#define BOT_APC_ELEC_MISSING 0
+#define BOT_APC_ELEC_INSTALLED 1
+#define BOT_APC_ELEC_SECURED 2
+
+/// What's wrong with this APC that a pair of hands can put right, as a few words, or null. Not one a malf AI or a cog's got hold of.
+/proc/bot_apc_trouble(obj/machinery/power/apc/A)
+	if(QDELETED(A) || A.malfhack || A.occupier || A.integration_cog)
+		return null
+	if(A.stat & BROKEN)
+		return "smashed"
+	if(A.opened == BOT_APC_COVER_REMOVED)
+		return "cover knocked off"
+	if(A.has_electronics != BOT_APC_ELEC_SECURED || (A.stat & MAINT))
+		return "unfinished"
+	if(!A.terminal)
+		return "unwired"
+	if(!A.cell)
+		return "no cell"
+	if(!A.operating && !(A.obj_flags & EMAGGED))
+		return "breaker off"
+	if(A.failure_timer)
+		return "failed"
+	return null
+
+/// Whether it's an APC's trouble that takes the live wiring in hand (the 50% shock of apc.dm and terminal.dm): insulated gloves, as an
+/// engineer has them on.
+/proc/bot_apc_trouble_is_live(trouble)
+	return trouble in list("smashed", "unfinished", "unwired")
+
+/// Whether the engineers have heard of this APC being wrong yet, or this bot is looking at it.
+/proc/bot_apc_alarm_reached(obj/machinery/power/apc/A, mob/living/carbon/human/by)
+	var/key = REF(A)
+	var/list/info = GLOB.bot_apc_alarms[key]
+	if(!info)
+		info = list("since" = world.time, "notice" = rand(BOT_APC_NOTICE_MIN, BOT_APC_NOTICE_MAX))
+		GLOB.bot_apc_alarms[key] = info
+	return world.time >= info["since"] + info["notice"] || (by && (A in view(7, by)))
+
+/datum/bot_brain
+	/// REF(APC) -> world.time before which it isn't tried again, after a give-up or a job done.
+	var/list/apc_fix_blocked
+	var/apcs_fixed = 0
+
+/// Whether this bot has insulated gloves on.
+/datum/bot_brain/proc/wears_insulated_gloves()
+	var/mob/living/carbon/human/H = owner
+	return istype(H) && H.gloves && H.gloves.siemens_coefficient == 0
+
+/// The nearest APC this engineer has heard of or can see wrong, that it can do something about and get to.
+/datum/bot_brain/proc/find_apc_to_fix()
+	repair_door_plan = null
+	var/list/found = list() //APC -> how far off
+	for(var/obj/machinery/power/apc/A as anything in GLOB.apcs_list)
+		if(A.z != owner.z || !(gym_run || is_station_level(A.z)))
+			continue
+		var/trouble = bot_apc_trouble(A)
+		if(!trouble)
+			GLOB.bot_apc_alarms -= REF(A)
+			continue
+		if(gym_run && get_area(A) != get_area(owner))
+			continue
+		if(LAZYACCESS(apc_fix_blocked, REF(A)) > world.time || taken_by_another(A) || !bot_apc_alarm_reached(A, owner))
+			continue
+		if(bot_apc_trouble_is_live(trouble) ? !wears_insulated_gloves() : (A.locked && !A.allowed(owner)))
+			continue //live wires bare-handed, or a panel its ID won't unlock: not this engineer's
+		if(in_bad_air(A) && !is_eva_ready())
+			continue //the hull first, and the air back: a room with none isn't one to rebuild an APC in
+		found[A] = get_dist(owner, A)
+	if(!length(found))
+		return null
+	var/tries = 0
+	for(var/obj/machinery/power/apc/A as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
+		if(gym_run || can_walk_lawfully_to(A))
+			return A
+		repair_door_plan = repair_doorstep(get_turf(A)) //goals/repair_damage.dm: the AI's asked for the door
+		if(repair_door_plan)
+			return A
+		LAZYSET(apc_fix_blocked, REF(A), world.time + 10 MINUTES)
+		if(++tries >= 3)
+			break
+	return null
+
+/datum/bot_duty/apc_upkeep
+	name = "putting an APC right"
+	jobs = list("Station Engineer", "Chief Engineer")
+	interval_min = 300
+	interval_max = 900
+	priority = 6 //the room's dark: ahead of the lighting breakers (5)
+
+/datum/bot_duty/apc_upkeep/try_start(datum/bot_brain/bot)
+	var/obj/machinery/power/apc/A = bot.find_apc_to_fix()
+	var/list/plan = bot.repair_door_plan
+	bot.repair_door_plan = null
+	return A ? bot.assign_goal(new /datum/bot_goal/repair_apc(A, plan)) : FALSE
+
+/datum/bot_goal/repair_apc
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "putting an APC right"
+	var/trouble
+
+/datum/bot_goal/repair_apc/New(obj/machinery/power/apc/A, list/door_plan)
+	. = ..()
+	target = A
+	trouble = bot_apc_trouble(A)
+	set_door_plan(door_plan) //goals/repair_damage.dm
+
+/datum/bot_goal/repair_apc/door_reason()
+	return "put the APC right"
+
+/datum/bot_goal/repair_apc/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = null
+
+/datum/bot_goal/repair_apc/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/repair_apc/S = new
+	S.steps = list(new /datum/bot_step/take_tool/crowbar(), new /datum/bot_step/take_tool/screwdriver())
+	if(trouble == "smashed")
+		S.steps += new /datum/bot_step/take_tool/wirecutters()
+	S.steps += new /datum/bot_step/get_apc_supplies()
+	S.steps += steps_in()
+	S.steps += new /datum/bot_step/move_to()
+	S.steps += new /datum/bot_step/paced/fix_apc()
+	return list(S)
+
+/datum/bot_goal/repair_apc/on_success(datum/bot_brain/bot)
+	bot.apcs_fixed++
+	bot_tally("APCs put right")
+	bot_log(bot, "put [target] right ([trouble])")
+	if(target)
+		LAZYSET(bot.apc_fix_blocked, REF(target), world.time + 3 MINUTES)
+	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/apc_upkeep), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+
+/datum/bot_goal/repair_apc/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.apc_fix_blocked, REF(target), world.time + 10 MINUTES)
+
+/datum/bot_strategy/repair_apc/is_feasible(datum/bot_brain/bot)
+	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/datum/bot_step/take_tool/screwdriver
+	tool_type = /obj/item/screwdriver
+
+/datum/bot_step/take_tool/wirecutters
+	tool_type = /obj/item/wirecutters
+
+/// What fixing this APC takes that isn't in the room: type -> how many (stacks: how much).
+/datum/bot_brain/proc/apc_needs(obj/machinery/power/apc/A)
+	. = list()
+	var/smashed = A.stat & BROKEN
+	if((smashed || A.opened == BOT_APC_COVER_REMOVED) && !find_carried_tool(/obj/item/wallframe/apc))
+		.[/obj/item/stack/sheet/metal] = 2 //the frame is made from two sheets, "apc frame" in the stack's menu
+	if(smashed || A.has_electronics == BOT_APC_ELEC_MISSING)
+		.[/obj/item/electronics/apc] = 1 //a smashed APC's board breaks coming out
+	if(!A.terminal)
+		.[/obj/item/stack/cable_coil] = BOT_APC_CABLE
+	if(!A.cell)
+		.[/obj/item/stock_parts/cell] = 1
+
+/datum/bot_brain/proc/apc_has(path, amount)
+	if(ispath(path, /obj/item/stack))
+		return carried_stack(path, amount)
+	return find_carried_tool(path)
+
+/// Everything it takes that isn't in the APC's room, fetched once each before it sets off.
+/datum/bot_step/get_apc_supplies
+	var/list/tried
+
+/datum/bot_step/get_apc_supplies/execute(datum/bot_brain/bot)
+	var/obj/machinery/power/apc/A = bot.current_goal?.target
+	if(!istype(A) || QDELETED(A))
+		return GOAL_STEP_FAIL
+	var/list/needs = bot.apc_needs(A)
+	for(var/path in needs)
+		if(bot.apc_has(path, needs[path]))
+			continue
+		var/obj/item/wanted = path
+		if(LAZYFIND(tried, path))
+			bot_log(bot, "none to be had of [initial(wanted.name)] for [A]")
+			return GOAL_STEP_FAIL
+		LAZYADD(tried, path)
+		var/datum/bot_goal/acquire_item_type/get = new
+		get.item_type = path
+		get.lawful = TRUE
+		get.doing = "getting [initial(wanted.name)] for an APC"
+		return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+	return GOAL_STEP_SUCCESS
+
+/// What a player does next at this APC, from what it looks like now: one of a few words, or null when it's right. `pried`: the floor tile's
+/// been taken up at its turf, and goes back once the terminal's in.
+/datum/bot_brain/proc/apc_next_action(obj/machinery/power/apc/A, pried)
+	var/turf/T = get_turf(A)
+	if(A.stat & BROKEN)
+		if(!A.opened)
+			return "smash"
+		if(A.cell)
+			return "cell out"
+		if(A.has_electronics == BOT_APC_ELEC_SECURED)
+			return "unscrew board"
+		if(A.terminal)
+			return T.intact ? "pry floor" : "cut terminal"
+		if(A.has_electronics == BOT_APC_ELEC_INSTALLED)
+			return "pull board"
+		return "new frame"
+	if(A.opened == BOT_APC_COVER_REMOVED)
+		return "new frame"
+	if(A.has_electronics == BOT_APC_ELEC_MISSING)
+		return A.opened ? "put board in" : "open"
+	if(A.has_electronics == BOT_APC_ELEC_INSTALLED)
+		return A.opened ? "secure board" : "open"
+	if(!A.terminal)
+		if(!A.opened)
+			return "open"
+		if(T.intact)
+			return "pry floor"
+		return carried_stack(/obj/item/stack/cable_coil, BOT_APC_CABLE) ? "wire" : "pick up cable"
+	if(pried && isfloorturf(T) && !T.intact)
+		return "lay tile"
+	if(!A.cell)
+		return A.opened ? "cell in" : "open"
+	if(A.failure_timer)
+		return "reboot"
+	if(!A.operating)
+		if(A.locked)
+			return A.opened ? "close" : "unlock"
+		return "breaker"
+	if(A.opened)
+		return "close"
+	if(A.locked || !A.allowed(owner))
+		return null
+	return "lock"
+
+/// From beside the APC: whatever's next, a click at a time, until it's right. The state is read each time, so it picks up where anybody
+/// left off, and a thing that doesn't take is tried a few times and given up.
+/datum/bot_step/paced/fix_apc
+	max_clicks = 70
+	var/pried = FALSE
+	var/last_action
+	var/repeats = 0
+
+/datum/bot_step/paced/fix_apc/start(datum/bot_brain/bot)
+	pried = FALSE
+	last_action = null
+	repeats = 0
+	var/obj/machinery/power/apc/A = bot.current_goal?.target
+	return istype(A) && !QDELETED(A) && bot.owner.Adjacent(A)
+
+/datum/bot_step/paced/fix_apc/do_click(datum/bot_brain/bot)
+	var/obj/machinery/power/apc/A = bot.current_goal?.target
+	var/mob/living/carbon/human/H = bot.owner
+	if(!istype(A) || QDELETED(A) || H.incapacitated() || !H.Adjacent(A))
+		return FALSE
+	var/action = bot.apc_next_action(A, pried)
+	if(!action)
+		return FALSE
+	// The same thing three times running and the APC no different: it isn't taking
+	if(action == last_action)
+		if(++repeats >= 4)
+			bot_log(bot, "[A]: [action] isn't taking - leaving it")
+			last_action = "stuck"
+			return FALSE
+	else
+		last_action = action
+		repeats = 0
+	var/turf/T = get_turf(A)
+	H.face_atom(A)
+	switch(action)
+		if("smash")
+			// A cracked frame's cover can't be prised (apc.dm crowbar_act()): it's beaten off, as a player does
+			var/obj/item/hit = bot.heaviest_smasher()
+			if(!hit)
+				return FALSE
+			bot.use_item_on(hit, A, TRUE)
+			wait_for = 3
+			return TRUE
+		if("cell out")
+			bot.telemetry_ui_action(A, "take the cell out")
+			if(!bot.hand_free_for_pickup() && !bot.put_away(H.get_active_held_item()))
+				return FALSE
+			bot.use_atom(A) //apc.dm attack_hand(): the cell comes out into the hand
+			wait_for = 3
+			return TRUE
+		if("unscrew board", "secure board")
+			var/obj/item/screwdriver/driver = bot.find_carried_tool(/obj/item/screwdriver)
+			if(!driver)
+				return FALSE
+			bot.use_tool_on(driver, A)
+			wait_for = 3
+			return TRUE
+		if("pry floor")
+			var/obj/item/crowbar/bar = bot.find_carried_tool(/obj/item/crowbar)
+			if(!bar)
+				return FALSE
+			bot.use_tool_on(bar, T)
+			pried = TRUE
+			wait_for = 3
+			return TRUE
+		if("cut terminal")
+			var/obj/item/wirecutters/cutters = bot.find_carried_tool(/obj/item/wirecutters)
+			if(!cutters)
+				return FALSE
+			bot.use_tool_on(cutters, A) //apc.dm wirecutter_act(): terminal.dismantle(), five seconds, ten lengths of cable on the floor
+			wait_for = 3
+			return TRUE
+		if("pick up cable")
+			var/obj/item/stack/cable_coil/coil = locate() in T
+			if(!coil)
+				for(var/turf/next_to in H.loc.contents + get_adjacent_open_turfs(T))
+					coil = locate() in next_to
+					if(coil)
+						break
+			if(!coil || !bot.try_pickup_target(coil))
+				return FALSE
+			wait_for = 3
+			return TRUE
+		if("pull board")
+			var/obj/item/crowbar/bar = bot.find_carried_tool(/obj/item/crowbar)
+			if(!bar)
+				return FALSE
+			bot.use_tool_on(bar, A) //crowbar_act(): five seconds; a smashed one's board breaks
+			wait_for = 3
+			return TRUE
+		if("new frame")
+			var/obj/item/wallframe/apc/frame = bot.find_carried_tool(/obj/item/wallframe/apc)
+			if(!frame)
+				if(!bot.make_from_stack(/obj/item/stack/sheet/metal, /obj/item/wallframe/apc)) //crafting.dm: "apc frame", two sheets
+					return FALSE
+				wait_for = 3
+				return TRUE
+			bot.use_item_on(frame, A) //apc.dm attackby(): a new frame in, five seconds
+			wait_for = 3
+			return TRUE
+		if("put board in")
+			var/obj/item/electronics/apc/board = bot.find_carried_tool(/obj/item/electronics/apc)
+			if(!board)
+				return FALSE
+			bot.use_item_on(board, A)
+			wait_for = 3
+			return TRUE
+		if("wire")
+			var/obj/item/stack/cable_coil/coil = bot.carried_stack(/obj/item/stack/cable_coil, BOT_APC_CABLE)
+			if(!coil)
+				return FALSE
+			bot.use_item_on(coil, A) //two seconds, and the terminal's made and joined to the cable under it
+			wait_for = 3
+			return TRUE
+		if("lay tile")
+			var/obj/item/stack/tile/tile = bot.find_carried_tool(/obj/item/stack/tile)
+			if(!tile)
+				tile = locate() in T
+				if(!tile)
+					pried = FALSE //no tile to be had: plating's a floor too
+					return TRUE
+				if(!bot.try_pickup_target(tile))
+					pried = FALSE
+				return TRUE
+			bot.use_tool_on(tile, T)
+			pried = FALSE
+			wait_for = 3
+			return TRUE
+		if("cell in")
+			var/obj/item/stock_parts/cell/cell = bot.find_carried_tool(/obj/item/stock_parts/cell)
+			if(!cell)
+				return FALSE
+			bot.use_item_on(cell, A)
+			wait_for = 3
+			return TRUE
+		if("open")
+			if(A.panel_open)
+				var/obj/item/screwdriver/driver = bot.find_carried_tool(/obj/item/screwdriver)
+				if(!driver)
+					return FALSE
+				bot.use_tool_on(driver, A) //the wires covered up: the cover won't lift over them
+				wait_for = 3
+				return TRUE
+			if(A.coverlocked && !(A.stat & MAINT))
+				if(A.locked)
+					bot.human_pause(A)
+					usr = H
+					bot.telemetry_ui_action(A, "swipe ID")
+					A.togglelock(H)
+				else
+					bot.press_button(A, "cover") //the panel's cover lock button
+				return TRUE
+			var/obj/item/crowbar/bar = bot.find_carried_tool(/obj/item/crowbar)
+			if(!bar)
+				return FALSE
+			bot.use_tool_on(bar, A)
+			wait_for = 3
+			return TRUE
+		if("close")
+			var/obj/item/crowbar/bar = bot.find_carried_tool(/obj/item/crowbar)
+			if(!bar)
+				return FALSE
+			bot.use_tool_on(bar, A)
+			wait_for = 3
+			return TRUE
+		if("unlock", "lock")
+			bot.human_pause(A)
+			usr = H
+			bot.telemetry_ui_action(A, "swipe ID")
+			A.togglelock(H)
+			return TRUE
+		if("breaker", "reboot")
+			bot.press_button(A, action) //the panel's own buttons (apc.dm ui_act())
+			return TRUE
+	return FALSE
+
+/datum/bot_step/paced/fix_apc/finish(datum/bot_brain/bot)
+	var/obj/machinery/power/apc/A = bot.current_goal?.target
+	if(!istype(A) || QDELETED(A))
+		return GOAL_STEP_FAIL
+	// Never left open: a cover off is a cell anybody can walk off with
+	if(A.opened && A.opened != BOT_APC_COVER_REMOVED && bot.owner.Adjacent(A) && !(A.stat & BROKEN))
+		var/obj/item/crowbar/bar = bot.find_carried_tool(/obj/item/crowbar)
+		if(bar)
+			bot.use_tool_on(bar, A)
+	return !bot_apc_trouble(A) && !A.opened ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
