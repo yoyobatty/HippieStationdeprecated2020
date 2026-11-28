@@ -44,6 +44,13 @@
 	/// Cached get_breach_kit() result and when it was built.
 	var/list/breach_kit_cache
 	var/breach_kit_time = 0
+	/// can_breach_now()'s answers this tick (breach_now_time): for carried weapons only, then for what's about too, obstacle type -> TRUE
+	/// or FALSE. A route search asks about every window and grille it passes, and each answer scored the whole kit against it.
+	var/list/breach_now_answers
+	var/breach_now_time = -1
+	/// How many times choose_breach_weapon() has scored the kit against something: the work route searches do on breach checks
+	/// (gym scenarios_bm_perf.dm, "a route search through a field of windows").
+	var/breach_choices = 0
 	/// Set only while try_unlock_route() plans hypothetically: "if I had a welder / that toolbox".
 	var/pathing_assume_welder = FALSE
 	var/pathing_assume_nearby_weapons = FALSE
@@ -231,11 +238,13 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 			kit += C
 	breach_kit_cache = kit
 	breach_kit_time = world.time
+	breach_now_time = -1 //what it has to swing has changed: can_breach_now()'s answers go with it
 	return kit
 
 /// Best way to break O with what's around: list(source, estimated deciseconds, hits), or null.
 /// `carried_only` is for pathing, which shouldn't plan around items it hasn't picked up yet.
 /datum/bot_brain/proc/choose_breach_weapon(obj/O, carried_only = FALSE)
+	breach_choices++
 	var/budget = breach_hit_budget()
 	if(budget <= 0 || LAZYACCESS(breach_failures_by_type, O.type) >= 2)
 		return null
@@ -267,12 +276,29 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 	return list(best, best_cost, best_hits)
 
 /// Pathing check: could the bot get through O right now with what it's carrying?
+/// Asked for every window and grille a route search passes, and choose_breach_weapon() scores the whole kit against each (its damage
+/// through the obstacle's armor, whether it's carried): in a stress bench's tesla and aftermath phases that was most of the 60-85 ms
+/// ticks (choose_breach_weapon 10-28 ms, is_carried 7-18, bot_breach_damage 3-19; hippie_prof, 2026-11-28). The answer is the same for
+/// every undamaged obstacle of a kind while the kit and the urgency are, so it's worked out once a tick for each kind; a damaged one is
+/// worked out for itself (fewer hits to go). Keyed by type, so nothing here holds on to an obstacle that's about to be deleted.
 /datum/bot_brain/proc/can_breach_now(obj/O)
 	if(!destruction_allowed())
 		return FALSE
 	if(istype(O, /obj/structure/grille) && !(O.flags_1 & NODECONSTRUCT_1) && can_eventually_provide_tool(/obj/item/wirecutters))
 		return TRUE
-	return !!choose_breach_weapon(O, carried_only = !pathing_assume_nearby_weapons)
+	if(O.resistance_flags & INDESTRUCTIBLE)
+		return FALSE //no weapon does anything (bot_breach_damage()), whatever another of its kind says
+	var/carried_only = !pathing_assume_nearby_weapons
+	if(O.obj_integrity < O.max_integrity)
+		return !!choose_breach_weapon(O, carried_only)
+	if(breach_now_time != world.time)
+		breach_now_answers = list(list(), list())
+		breach_now_time = world.time
+	var/list/answers = breach_now_answers[carried_only ? 1 : 2]
+	. = answers[O.type]
+	if(isnull(.))
+		. = !!choose_breach_weapon(O, carried_only)
+		answers[O.type] = .
 
 // ---------------------------------------------------------------------------------------------
 // Doing it
