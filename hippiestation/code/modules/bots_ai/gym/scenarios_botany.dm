@@ -229,3 +229,37 @@
 	if(!harvested_at)
 		harvested_at = world.time
 	return world.time >= harvested_at + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING //the gathering up comes after
+
+/// The cook asked Botany for a crop over the radio (goals/recipe_engine.dm engine_ask_botany()): a botanist with a headset on plants it.
+/datum/bot_scenario/botany/kitchen_asked
+	name = "botanist plants the crop the cook asked Botany for over the radio"
+	desc = "Three empty trays and a MegaSeed Servitor, and the kitchen asked for eggplant a moment ago. Before 2026-11-28 the ask was kept (GLOB.bot_kitchen_wants) and nothing read it: the botanist bought three crops at random, eggplant among them one time in six."
+	layout = list(
+		"###########",
+		"#B.......M#",
+		"#.H.H.H...#",
+		"###########")
+
+/datum/bot_scenario/botany/kitchen_asked/setup()
+	GLOB.bot_kitchen_wants[/obj/item/reagent_containers/food/snacks/grown/eggplant] = world.time
+
+/datum/bot_scenario/botany/kitchen_asked/post_spawn()
+	..()
+	bot.equip_to_slot_or_del(new /obj/item/radio/headset/headset_srv(bot), ITEM_SLOT_EARS)
+
+/datum/bot_scenario/botany/kitchen_asked/botany_check()
+	var/planted = 0
+	for(var/obj/machinery/hydroponics/H in placed["H"])
+		if(!H.myseed)
+			continue
+		if(istype(H.myseed, /obj/item/seeds/eggplant))
+			return BOT_GYM_PASS
+		planted++
+	if(planted >= 3)
+		fail_reason = "planted all three trays, none of them eggplant"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/kitchen_asked/release_run() //the ask is this run's, not the next scenario's
+	GLOB.bot_kitchen_wants -= /obj/item/reagent_containers/food/snacks/grown/eggplant
+	return ..()
