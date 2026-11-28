@@ -86,6 +86,41 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_brain/proc/kitchen_usable(atom/A)
 	return in_kitchen(A) && !(LAZYACCESS(kitchen_blocked, A) > world.time)
 
+/datum/bot_brain
+	/// What's set down in the kitchen, and the tick it was looked over (kitchen_census()).
+	var/list/kitchen_census
+	var/kitchen_census_time = -1
+
+/// The areas in_kitchen() counts as this cook's kitchen: the station's kitchen and cold room; a Bot Gym cook's arena, and the map's kitchen
+/// with it when that's where the cook was put down.
+/datum/bot_brain/proc/kitchen_areas()
+	. = list()
+	var/area/here = get_area(owner)
+	if(gym_run)
+		. += here
+		if(!istype(here, /area/crew_quarters/kitchen))
+			return
+	for(var/area/AR as anything in GLOB.sortedAreas)
+		if(istype(AR, /area/crew_quarters/kitchen) && !(AR in .))
+			. += AR
+
+/// Everything set down in the kitchen - on its floors and tables, not in its closets - looked over once a tick. The cook's planning asks after
+/// a couple of dozen dishes' ingredients at a time, and going through every item of each kind on the station for it (bot_instances_of() and
+/// in_kitchen() on each) took 70 to 160 ms at a go, inside one tick (stress bench, 2026-11-28: in_kitchen() 161 ms, engine_stock_count()
+/// and find_serving_table() most of the rest). The kitchen holds a few hundred things.
+/datum/bot_brain/proc/kitchen_census()
+	if(kitchen_census && kitchen_census_time == world.time)
+		return kitchen_census
+	var/list/found = list()
+	var/z = owner.z
+	for(var/area/AR as anything in kitchen_areas())
+		for(var/obj/O in AR)
+			if(O.z == z)
+				found += O
+	kitchen_census = found
+	kitchen_census_time = world.time
+	return found
+
 /// What's the kitchen's, to its cook: the dishes it has set out for the crew, the ingredients, the milk, the salt and pepper. Not
 /// something to pocket on a stroll (find_item_goal(), bot_items.dm). In twelve shifts cooks took their own dishes back off the counter
 /// 82 times, often within a second of setting them out, so the crew couldn't have them and the counter count fell and it cooked again
@@ -138,8 +173,8 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	if(ispath(ingredient_type, /obj/item/reagent_containers/food/snacks/egg))
 		loose_types += /obj/item/storage/fancy/egg_box
 	for(var/loose_type in loose_types)
-		for(var/obj/item/I as anything in bot_instances_of(loose_type))
-			if(!isturf(I.loc) || !kitchen_usable(I) || (istype(I, /obj/item/storage) && !length(I.contents)))
+		for(var/obj/item/I in kitchen_census())
+			if(!istype(I, loose_type) || QDELETED(I) || !isturf(I.loc) || LAZYACCESS(kitchen_blocked, I) > world.time || (istype(I, /obj/item/storage) && !length(I.contents)))
 				continue
 			var/dist = get_dist(owner, I)
 			if(!best || dist < best_dist)
@@ -170,8 +205,8 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /// wedges waiting there aren't what the crew is to be offered.
 /datum/bot_brain/proc/dishes_on_counter()
 	. = 0
-	for(var/obj/item/reagent_containers/food/snacks/F as anything in bot_instances_of(/obj/item/reagent_containers/food/snacks))
-		if(isturf(F.loc) && in_kitchen(F) && is_edible_now(F) && (locate(/obj/structure/table) in F.loc))
+	for(var/obj/item/reagent_containers/food/snacks/F in kitchen_census())
+		if(!QDELETED(F) && isturf(F.loc) && is_edible_now(F) && (locate(/obj/structure/table) in F.loc))
 			if(engine_prep && engine_prep != engine_serving && F.loc == engine_prep.loc)
 				continue
 			.++
@@ -188,8 +223,8 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_brain/proc/find_serving_table()
 	var/obj/structure/table/best
 	var/best_score
-	for(var/obj/structure/table/T as anything in bot_instances_of(/obj/structure/table))
-		if(!in_kitchen(T) || !table_is_bare(T))
+	for(var/obj/structure/table/T in kitchen_census())
+		if(QDELETED(T) || !table_is_bare(T))
 			continue
 		var/reachable_from_outside = !!gym_run
 		for(var/turf/open/next_to in get_adjacent_open_turfs(T))
