@@ -38,7 +38,11 @@ GLOBAL_LIST_EMPTY(bot_closed_cases)
 
 /datum/bot_duty/detective/try_start(datum/bot_brain/bot)
 	var/mob/living/carbon/human/body = bot.find_uninvestigated_body()
-	return body ? bot.assign_goal(new /datum/bot_goal/investigate_body(body)) : FALSE
+	if(body && bot.assign_goal(new /datum/bot_goal/investigate_body(body)))
+		return TRUE
+	// No body: a fight on the records with somebody hurt in it (goals/job_extras.dm)
+	var/list/assault = bot.find_unworked_assault()
+	return assault ? bot.assign_goal(new /datum/bot_goal/work_assault(assault[1], assault[2])) : FALSE
 
 /datum/bot_goal/investigate_body
 	lawful = TRUE

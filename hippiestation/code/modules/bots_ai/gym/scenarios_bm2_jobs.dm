@@ -1063,3 +1063,52 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		fail_reason = "the round wants a doctor in Medbay with nobody hurt there"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Somebody beaten up and the attacker on the records for assault, nobody dead: the detective goes to the one who was hurt, takes their
+/// statement and runs the scanner over them, says it matches the file, and leaves the report on the desk.
+/datum/bot_scenario/duty/bm2_plain/assault_statement
+	name = "detective: an assault on the records and nobody dead, so it takes the victim's statement, scans them and leaves the report"
+	desc = "A man beaten up in the next room, the one who did it on the wanted list for assault. The detective walks over, asks what happened, runs the scanner over him, says on the radio that his account matches the file, and leaves the forensic report on the table by the door."
+	duty_type = /datum/bot_duty/detective
+	job = "Detective"
+	kit_backpack = list(/obj/item/detective_scanner)
+	time_limit = 120 SECONDS
+	layout = list(
+		"#################",
+		"#B..tt#.........#",
+		"#.....#...Q..A..#",
+		"#...............#",
+		"#################")
+	var/mob/living/carbon/human/victim
+	var/mob/living/carbon/human/attacker
+
+/datum/bot_scenario/duty/bm2_plain/assault_statement/post_spawn()
+	victim = second_bot(first_marker("Q"), "Vic Tim")
+	victim.mind.assigned_role = "Assistant"
+	attacker = stand_in(first_marker("A"), "Al Attacker")
+	attacker.mind_initialize()
+	attacker.mind.assigned_role = "Assistant"
+	victim.apply_damage(25, BRUTE, BODY_ZONE_CHEST)
+	victim.bot_brain.learn_fact(BOT_FACT_ATTACKED, attacker, victim, "the room", "assault")
+	brain.file_crime(attacker, "Assault", "Al Attacker beat Vic Tim up.", BOT_CRIME_MINOR, victim)
+
+/datum/bot_scenario/duty/bm2_plain/assault_statement/proc/report_on_table()
+	for(var/turf/T in markers["t"])
+		for(var/obj/item/paper/P in T)
+			if(findtext(P.name, "Forensic Record"))
+				return TRUE
+	return FALSE
+
+/datum/bot_scenario/duty/bm2_plain/assault_statement/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(report_on_table())
+		if(!bot_transcript_said("printed"))
+			fail_reason = "a report on the table, but not from this case"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_plain/assault_statement/on_timeout()
+	fail_reason = "never took up the assault: no statement, no report on the table"
+	return BOT_GYM_FAIL

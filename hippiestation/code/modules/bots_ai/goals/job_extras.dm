@@ -1321,3 +1321,130 @@ GLOBAL_LIST_INIT(bot_clown_rehearsals, list("practises a pratfall, carefully.", 
 	bot_log(B, "answered the Lawyer about [client]: [line]")
 	bot_tally("lawyer's pleas answered")
 	bot_say(answerer, ";" + line)
+
+// ---------------------------------------------------------------------------------------------
+// The Detective: a fight that didn't kill anybody
+// ---------------------------------------------------------------------------------------------
+// Only a death was a case (goals/detective.dm): somebody beaten up and put on the records for assault was nobody's work but the officers',
+// who arrest whoever they saw. A detective takes it up: goes to the one who was hurt, takes their statement (what they say they saw,
+// out of what they know: bot_memory.dm), runs the scanner over them for what the other party left, and writes it up for Security as it
+// does a body. What the statement says matches the file or it doesn't, and the Detective says which.
+
+/// Cases it has taken up: REF(the wanted entry)
+GLOBAL_LIST_EMPTY(bot_worked_cases)
+/// How long after an assault went on the records it's still one to take up.
+#define BOT_ASSAULT_CASE_LIFE (15 MINUTES)
+
+/// A violent charge on the records with a living victim it can walk to, that nobody's taken up: list(the entry, the victim).
+/datum/bot_brain/proc/find_unworked_assault()
+	for(var/datum/weakref/ref as anything in GLOB.bot_security_wanted)
+		var/datum/bot_wanted/W = GLOB.bot_security_wanted[ref]
+		if(!W?.victim || W.severity >= BOT_CRIME_MURDER || !bot_crime_is_violent(W.crime) || GLOB.bot_worked_cases[REF(W)])
+			continue
+		if(world.time > W.time_reported + BOT_ASSAULT_CASE_LIFE)
+			continue
+		var/mob/living/carbon/human/victim = W.victim.resolve()
+		var/mob/living/carbon/human/suspect = ref.resolve()
+		if(QDELETED(victim) || victim.stat == DEAD || victim == owner || suspect == owner || !victim.bot_brain)
+			continue
+		if(gym_run ? get_area(victim) != get_area(owner) : victim.z != owner.z)
+			continue
+		if(!can_walk_lawfully_to(victim))
+			continue
+		return list(W, victim)
+	return null
+
+/datum/bot_goal/work_assault
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "taking a statement"
+	var/datum/bot_wanted/entry
+
+/datum/bot_goal/work_assault/New(datum/bot_wanted/W, mob/living/carbon/human/victim)
+	. = ..()
+	entry = W
+	target = victim
+
+/datum/bot_goal/work_assault/resolve_target(datum/bot_brain/bot)
+	var/mob/living/carbon/human/victim = target
+	if(QDELETED(victim) || victim.stat == DEAD)
+		target = null
+
+/datum/bot_goal/work_assault/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/take_statement())
+	return list(S)
+
+/datum/bot_goal/work_assault/on_success(datum/bot_brain/bot)
+	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, file_forensic_report))) //what it scanned, written up and left in Security
+
+/datum/bot_goal/work_assault/on_give_up(datum/bot_brain/bot)
+	if(entry)
+		GLOB.bot_worked_cases[REF(entry)] = TRUE //not somewhere it can get to, as it turns out
+
+/// A word with the victim, the scanner over them, and what they say.
+/datum/bot_step/paced/take_statement
+	max_clicks = 14
+	var/datum/bot_fact/account
+
+/datum/bot_step/paced/take_statement/start(datum/bot_brain/bot)
+	account = null
+	return bot.owner.Adjacent(bot.current_goal?.target)
+
+/datum/bot_step/paced/take_statement/do_click(datum/bot_brain/bot)
+	var/datum/bot_goal/work_assault/G = bot.current_goal
+	var/mob/living/carbon/human/victim = G?.target
+	if(!istype(G) || QDELETED(victim) || victim.stat == DEAD || !bot.owner.Adjacent(victim) || !victim.bot_brain)
+		return FALSE
+	var/obj/item/detective_scanner/scanner = bot.find_carried_tool(/obj/item/detective_scanner)
+	switch(clicks)
+		if(0)
+			bot.owner.face_atom(victim)
+			bot.human_pause(victim)
+			bot_say(bot.owner, pick("[victim.first_name()], I'm told you were attacked. Mind telling me what happened?", "[victim.first_name()], I'm looking into the attack on you. What can you tell me?"))
+			bot_tally("statements taken")
+			wait_for = rand(2 SECONDS, 3 SECONDS)
+		if(1)
+			// What they say: what they saw of it, if they did
+			for(var/datum/bot_fact/F as anything in victim.bot_brain.facts_about(victim.real_name, list(BOT_FACT_ATTACKED, BOT_FACT_KILLED), FALSE, TRUE))
+				if(!F.hops)
+					account = F
+					break
+			if(account)
+				victim.bot_brain.say_after_typing(pick("It was [account.actor_name]. In [account.place].", "[account.actor_name] went for me, in [account.place].", "[account.actor_name]. I saw them do it."))
+			else
+				victim.bot_brain.say_after_typing(pick("I didn't see who it was.", "Everything's a blur, sorry.", "I don't know who, I wasn't looking."))
+			wait_for = rand(2 SECONDS, 3 SECONDS)
+		if(2)
+			if(scanner && !scanner.scanning)
+				bot.use_tool_on(scanner, victim)
+			wait_for = 2 SECONDS
+		if(3 to 12)
+			if(!scanner?.scanning)
+				return FALSE //the scanner's done
+			wait_for = 2 SECONDS
+		else
+			return FALSE
+	clicks++
+	return TRUE
+
+/datum/bot_step/paced/take_statement/finish(datum/bot_brain/bot)
+	var/datum/bot_goal/work_assault/G = bot.current_goal
+	if(!istype(G))
+		return GOAL_STEP_FAIL
+	GLOB.bot_worked_cases[REF(G.entry)] = TRUE
+	var/mob/living/carbon/human/victim = G.target
+	if(!QDELETED(victim) && account)
+		var/datum/weakref/suspect_ref
+		for(var/datum/weakref/ref as anything in GLOB.bot_security_wanted)
+			if(GLOB.bot_security_wanted[ref] == G.entry)
+				suspect_ref = ref
+				break
+		var/mob/living/carbon/human/suspect = suspect_ref?.resolve()
+		if(suspect && account.actor?.resolve() == suspect)
+			bot_say(bot.owner, ";Security, I've had [victim.first_name()]'s statement on the assault. It was [suspect.real_name], as on the file.")
+		else
+			bot_say(bot.owner, ";Security, [victim.first_name()] says it was [account.actor_name]. That's not who's on the file.")
+	return GOAL_STEP_SUCCESS
+
+#undef BOT_ASSAULT_CASE_LIFE
