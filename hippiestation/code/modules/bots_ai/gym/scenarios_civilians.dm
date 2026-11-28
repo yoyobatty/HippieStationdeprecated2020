@@ -318,3 +318,21 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+
+/// Somebody walking past within three tiles: the clown honks at them (goals/civilians.dm honk_in_passing), horn out of the bag, a squeeze.
+/datum/bot_scenario/duty/civilian/clown/honk
+	name = "clown honks its horn at somebody passing"
+	desc = "A passer-by two tiles off and the bike horn in the bag. The clown gets the horn out and honks at them. Clowns were between jobs 69% of a shift (batch bm3_pairB), their shows and tours a few a shift."
+	duty_type = /datum/bot_duty/honk_in_passing
+	time_limit = 30 SECONDS
+	layout = list(
+		"########",
+		"#B.C...#",
+		"########")
+
+/datum/bot_scenario/duty/civilian/clown/honk/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("honked at Casey Visitor"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING

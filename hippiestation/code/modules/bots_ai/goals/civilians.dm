@@ -575,3 +575,92 @@ GLOBAL_LIST_INIT(bot_captain_greetings, list(
 	return GOAL_STEP_SUCCESS
 
 #undef BOT_MORGUE_AFTER
+
+// ---------------------------------------------------------------------------------------------
+// A honk in passing
+// ---------------------------------------------------------------------------------------------
+// The show (above) and the tour (goals/job_extras.dm) are a few a shift: a pastime, put off while the station's in trouble, and only with an
+// audience within six tiles at the moment of a look. A clown player's horn is going all shift: at whoever walks past, a honk, now and then two,
+// and a word. In batch bm3_pairB (2026-11-28) clowns were between jobs 69% of a shift, the tour 1% of it.
+
+/datum/bot_brain
+	var/honks_given = 0
+
+/datum/bot_duty/honk_in_passing
+	name = "honking at whoever's passing"
+	pastime = TRUE //not with the bodies piling up
+	jobs = list("Clown")
+	interval_min = 300
+	interval_max = 900
+
+/datum/bot_duty/honk_in_passing/try_start(datum/bot_brain/bot)
+	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
+		return FALSE
+	if(!bot.find_carried_tool(/obj/item/bikehorn))
+		return FALSE
+	var/mob/living/carbon/human/mark
+	for(var/mob/living/carbon/human/H in view(3, bot.owner))
+		if(H == bot.owner || H.stat != CONSCIOUS || (H.mind?.assigned_role in list("Clown", "Mime")))
+			continue
+		if(H.bot_brain && (H.bot_brain.state == BOT_STATE_COMBAT || H.bot_brain.state == BOT_STATE_ARREST))
+			continue
+		if(!mark || get_dist(bot.owner, H) < get_dist(bot.owner, mark))
+			mark = H
+	if(!mark)
+		if(bot.duty_next_check)
+			bot.duty_next_check[src] = world.time + rand(5 SECONDS, 10 SECONDS) //another look in a moment
+		return FALSE
+	return bot.assign_goal(new /datum/bot_goal/honk_at(mark))
+
+/datum/bot_goal/honk_at
+	lawful = TRUE
+	doing = "honking at somebody"
+
+/datum/bot_goal/honk_at/New(mob/living/mark)
+	. = ..()
+	target = mark
+
+/datum/bot_goal/honk_at/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = null
+
+/datum/bot_goal/honk_at/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/perform/S = new
+	S.steps = list(new /datum/bot_step/paced/honk_at())
+	return list(S)
+
+/// The horn out and squeezed at them, once or twice, and sometimes a word.
+/datum/bot_step/paced/honk_at
+	max_clicks = 3
+	var/honks = 0
+	var/wanted = 1
+
+/datum/bot_step/paced/honk_at/start(datum/bot_brain/bot)
+	honks = 0
+	wanted = prob(35) ? 2 : 1
+	return TRUE
+
+/datum/bot_step/paced/honk_at/do_click(datum/bot_brain/bot)
+	var/mob/living/mark = bot.current_goal?.target
+	if(QDELETED(mark) || honks >= wanted || !(mark in view(5, bot.owner)))
+		return FALSE
+	var/obj/item/bikehorn/horn = bot.find_carried_tool(/obj/item/bikehorn)
+	if(!horn || !bot.ready_in_hand(horn, TRUE))
+		return FALSE
+	bot.owner.face_atom(mark)
+	bot.toggle_in_hand(horn) //bikehorn attack_self(): the honk
+	honks++
+	wait_for = rand(4, 9)
+	return TRUE
+
+/datum/bot_step/paced/honk_at/finish(datum/bot_brain/bot)
+	if(!honks)
+		return GOAL_STEP_FAIL
+	var/mob/living/mark = bot.current_goal?.target
+	bot.honks_given++
+	bot_log(bot, "honked at [mark]")
+	bot_tally("honks in passing")
+	if(ishuman(mark) && prob(25 + 30 * bot.sociability))
+		var/mob/living/carbon/human/H = mark
+		bot_say(bot.owner, bot_fresh_pick(bot, list("HONK!", "Honk honk, [H.first_name()]!", "Heh.", "Got you, [H.first_name()].", "Honk!")))
+	return GOAL_STEP_SUCCESS
