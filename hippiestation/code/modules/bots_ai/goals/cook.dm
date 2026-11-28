@@ -165,11 +165,14 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 			best_dist = dist
 	return best
 
-/// Dishes laid out on the kitchen's tables.
+/// Dishes laid out on the kitchen's tables. Not what's laid out on the prep table to be cooked with (goals/recipe_engine.dm): the buns and
+/// wedges waiting there aren't what the crew is to be offered.
 /datum/bot_brain/proc/dishes_on_counter()
 	. = 0
 	for(var/obj/item/reagent_containers/food/snacks/F as anything in bot_instances_of(/obj/item/reagent_containers/food/snacks))
 		if(isturf(F.loc) && in_kitchen(F) && is_edible_now(F) && (locate(/obj/structure/table) in F.loc))
+			if(engine_prep && engine_prep != engine_serving && F.loc == engine_prep.loc)
+				continue
 			.++
 
 /// Whether a table has room on it for setting things down: no appliance sitting on it. The shutters and firelock a
@@ -233,6 +236,8 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 		var/datum/bot_goal/engine_goal = bot.engine_dish_goal(order)
 		if(engine_goal && bot.assign_goal(engine_goal))
 			return TRUE
+		if(!engine_goal)
+			bot.engine_restock_call() //nothing it can make: out of the staples, it asks Cargo for a crate
 	if(bot.dishes_on_counter() >= BOT_COOK_COUNTER_TARGET)
 		return FALSE
 	var/datum/bot_recipe/R = bot.pick_recipe()

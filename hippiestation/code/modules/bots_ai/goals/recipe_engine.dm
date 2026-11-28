@@ -55,6 +55,8 @@ GLOBAL_VAR_INIT(bot_cookbook_ready, FALSE)
 	var/datum/bot_way/way
 	/// How many things it takes: more is more work
 	var/effort = 0
+	/// Whether it's food (the result has nutriment in it) and not a bowl of water called soup: only those go on the menu
+	var/nourishing = FALSE
 
 /// One way of getting a thing: what it takes, what it gives, and where the work is done.
 /datum/bot_way
@@ -144,6 +146,12 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 				D.effort += R.reqs[req]
 		D.tools = R.tools.Copy()
 		D.catalysts = R.chem_catalysts.Copy()
+		if(ispath(R.result, /obj/item/reagent_containers/food/snacks) && !ispath(R.result, /obj/item/reagent_containers/food/snacks/soup/wish))
+			// One of it made in nullspace to see what it's made of (wish soup is a bowl of water that's only sometimes anything: not a dish)
+			var/obj/item/reagent_containers/food/snacks/F = new R.result(null)
+			// has_reagent() hands back the reagent itself: a flag, not a reference to something about to be deleted
+			D.nourishing = !!(F.reagents.has_reagent(/datum/reagent/consumable/nutriment) || (length(F.bonus_reagents) && !isnull(F.bonus_reagents[/datum/reagent/consumable/nutriment])))
+			qdel(F)
 		var/datum/bot_way/W = new
 		W.kind = BOT_WAY_CRAFT
 		W.product = R.result
@@ -411,8 +419,7 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 		for(var/datum/data/vending_product/R in V.product_records)
 			if(R.amount <= 0 || !ispath(R.product_path, /obj/item/reagent_containers/food/condiment))
 				continue
-			var/obj/item/reagent_containers/RC = R.product_path
-			var/list/holds = initial(RC.list_reagents)
+			var/list/holds = bot_product_reagents(R.product_path)
 			for(var/held in holds)
 				if(ispath(held, reagent_path))
 					S = new
@@ -441,6 +448,20 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 			return FALSE
 	return TRUE
 
+/// What a container of a type is filled with as it comes: reagent -> volume. One is made in nullspace to find out, the first time.
+GLOBAL_LIST_EMPTY(bot_product_reagents)
+
+/proc/bot_product_reagents(path)
+	if(path in GLOB.bot_product_reagents)
+		return GLOB.bot_product_reagents[path]
+	var/list/holds = list()
+	var/obj/item/reagent_containers/RC = new path(null)
+	for(var/datum/reagent/A in RC.reagents?.reagent_list)
+		holds[A.type] = A.volume
+	qdel(RC)
+	GLOB.bot_product_reagents[path] = holds
+	return holds
+
 /// A sink to fill a container at.
 /datum/bot_brain/proc/engine_find_sink()
 	var/obj/structure/sink/best
@@ -463,6 +484,8 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 	var/engine_missing
 	/// The table this cook is serving on, for as long as it's on a dish: the one that has fewest plates changes as it works
 	var/obj/structure/table/engine_serving
+	/// And the one it's laying ingredients out on
+	var/obj/structure/table/engine_prep
 
 /// The next thing to do toward having `count` of an item of a kind: BOT_ENGINE_HAVE if it's got them, an action, or null if there's no way.
 /datum/bot_brain/proc/engine_resolve_item(path, count, list/blacklist, list/working, obj/structure/table/prep, depth, list/visiting, list/memo)
@@ -602,8 +625,7 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 			for(var/datum/data/vending_product/R in V.product_records)
 				if(R.amount <= 0 || !ispath(R.product_path, /obj/item/reagent_containers/food/condiment))
 					continue
-				var/obj/item/reagent_containers/RC = R.product_path
-				var/list/holds = initial(RC.list_reagents)
+				var/list/holds = bot_product_reagents(R.product_path)
 				for(var/held in holds)
 					if(ispath(held, reagent_path))
 						. += holds[held] * R.amount
@@ -737,6 +759,8 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/obj/structure/table/prep
 	/// The order this dish is for, if somebody asked for it.
 	var/datum/bot_request/order
+	/// What it was carrying when it started: whatever it picked up since that isn't the dish is for putting down on the prep table
+	var/list/carried_at_start
 
 /datum/bot_goal/cook_dish/cook_recipe/New(datum/bot_dish/dish)
 	var/datum/bot_recipe/engine/R = new
@@ -747,16 +771,18 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	doing = "making [R.name]"
 
 /datum/bot_goal/cook_dish/cook_recipe/resolve_target(datum/bot_brain/bot)
+	carried_at_start = bot.owner.GetAllContents()
 	counter = bot.find_serving_table()
 	prep = bot.find_prep_table()
 	bot.engine_serving = counter
+	bot.engine_prep = prep
 	target = (counter && prep) ? counter : null
 
 /datum/bot_goal/cook_dish/cook_recipe/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cook/S = new
 	var/datum/bot_step/move_to/to_counter = new
 	to_counter.step_target = counter
-	S.steps = list(new /datum/bot_step/cook_drive(), to_counter, new /datum/bot_step/paced/serve_dishes())
+	S.steps = list(new /datum/bot_step/cook_drive(), new /datum/bot_step/paced/lay_leftovers_down(), to_counter, new /datum/bot_step/paced/serve_dishes())
 	return list(S)
 
 /datum/bot_goal/cook_dish/cook_recipe/on_success(datum/bot_brain/bot)
@@ -812,6 +838,33 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		bot_log(bot, "[G.dish.name]: nowhere to go for '[A.desc]'")
 		return GOAL_STEP_FAIL
 	return GOAL_STEP_PENDING
+
+/// The salt, the flour sack and the knife it took out for the dish go down on the prep table, where the next dish finds them, and not into the
+/// bag to stay there for the shift.
+/datum/bot_step/paced/lay_leftovers_down
+	max_clicks = 14
+	optional = TRUE
+	var/datum/bot_goal/cook_dish/cook_recipe/G
+
+/datum/bot_step/paced/lay_leftovers_down/start(datum/bot_brain/bot)
+	G = bot.current_goal
+	return istype(G) && !QDELETED(G.prep) && bot.owner.Adjacent(G.prep)
+
+/datum/bot_step/paced/lay_leftovers_down/do_click(datum/bot_brain/bot)
+	if(!istype(G) || QDELETED(G.prep) || !bot.owner.Adjacent(G.prep))
+		return FALSE
+	for(var/obj/item/I in bot.owner.GetAllContents())
+		if(I in G.carried_at_start)
+			continue
+		if(I in G.dishes)
+			continue
+		if(!bot.is_carried_deep(I) || istype(I, /obj/item/storage) && length(I.contents) && !istype(I, /obj/item/storage/fancy))
+			continue
+		// What's inside a box in the bag goes down with the box, not piece by piece
+		if(!isturf(I.loc) && I.loc != bot.owner && !(I.loc in bot.owner.held_items) && istype(I.loc, /obj/item/storage/fancy))
+			continue
+		return bot.use_tool_on(I, G.prep) && I.loc == G.prep.loc
+	return FALSE
 
 // ---------------------------------------------------------------------------------------------
 // The errands
@@ -1270,6 +1323,7 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 	/// The menu the cook worked out, and when
 	var/list/engine_menu
 	var/engine_menu_time = -1
+	var/engine_menu_note
 
 /// The next order worth cooking: asked for in the last few minutes, by somebody who's still about.
 /datum/bot_brain/proc/next_food_order()
@@ -1299,10 +1353,18 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 	var/list/memo = list()
 	var/special = engine_special()
 	var/list/on_counter = engine_dishes_out()
+	var/skipped_resting = 0
+	var/skipped_plain = 0
+	var/skipped_no_way = 0
 	for(var/datum/bot_dish/dish as anything in GLOB.bot_cookbook)
 		if(LAZYACCESS(engine_resting, dish) > world.time)
+			skipped_resting++
+			continue
+		if(!dish.nourishing)
+			skipped_plain++
 			continue
 		if(!engine_next_action(dish, prep, memo))
+			skipped_no_way++
 			continue
 		var/weight = 10
 		weight /= 1 + 2 * (on_counter[dish.result] || 0) //not another when there's one out
@@ -1314,13 +1376,39 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 		else if(dish.effort > 9)
 			weight *= 0.4
 		engine_menu[dish] = weight
+	engine_menu_note = "[length(engine_menu)] on the menu, [skipped_resting] resting, [skipped_plain] plain, [skipped_no_way] with no way"
 	return engine_menu
+
+/// When a cook last asked Cargo for a food crate, whichever cook it was: one ask does for the kitchen.
+GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
+
+/// Out of the staples (flour, milk, eggs, meat) and nothing on the menu: a cook calls Cargo for a food crate over the radio, as a player would,
+/// and Cargo's own order handling does the rest (goals/orders.dm, "cargo, can we get some food"). Once in twenty minutes for the kitchen.
+/datum/bot_brain/proc/engine_restock_call()
+	if(world.time < GLOB.bot_food_crate_asked + 20 MINUTES)
+		return FALSE
+	var/list/memo = list()
+	var/short
+	if(engine_stock_fluid(/datum/reagent/consumable/flour, memo) < 30)
+		short = "flour"
+	else if(engine_stock_fluid(/datum/reagent/consumable/milk, memo) < 50)
+		short = "milk"
+	else if(engine_stock_count(/obj/item/reagent_containers/food/snacks/egg, null, memo) < 3)
+		short = "eggs"
+	else if(engine_stock_count(/obj/item/reagent_containers/food/snacks/meat/slab, null, memo) < 2)
+		short = "meat"
+	if(!short)
+		return FALSE
+	GLOB.bot_food_crate_asked = world.time
+	bot_log(src, "the kitchen's short of [short] and there's nothing to cook - asking Cargo for a food crate")
+	say_after_typing(";Cargo, can we get some food please? The kitchen's out of [short].")
+	return TRUE
 
 /// Dishes out on the kitchen's tables by what they are.
 /datum/bot_brain/proc/engine_dishes_out()
 	. = list()
 	for(var/obj/item/reagent_containers/food/snacks/F as anything in bot_instances_of(/obj/item/reagent_containers/food/snacks))
-		if(isturf(F.loc) && in_kitchen(F) && is_edible_now(F) && (locate(/obj/structure/table) in F.loc))
+		if(isturf(F.loc) && in_kitchen(F) && is_edible_now(F) && (locate(/obj/structure/table) in F.loc) && !(engine_prep && engine_prep != engine_serving && F.loc == engine_prep.loc))
 			.[F.type] = (.[F.type] || 0) + 1
 
 /// What to cook next, as a goal: a dish somebody asked for, and failing that something the kitchen can make, chosen the way a cook does -
