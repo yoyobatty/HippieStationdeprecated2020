@@ -870,6 +870,36 @@
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/datum/bot_scenario/job_round/in_order
+	name = "rounds: the stops are walked nearest first, not back and forth"
+	desc = "The power monitor two steps off, the station alert console further, the SMES at the far end: the round goes to them in that order. The three stops of a round were walked in a shuffled order, back and forth across the department (batch bm3_pairO, 2026-11-28: 32 tiles to the first stop on the median, 73 for one in ten), and the judge's top walking tell is moves too long."
+	layout = list(
+		"#############",
+		"#B.k...a...s#",
+		"#...........#",
+		"#############")
+	time_limit = 10 SECONDS
+
+/datum/bot_scenario/job_round/in_order/setup()
+	arena_area.department = "engineering"
+	for(var/turf/T in markers["k"])
+		place("k", new /obj/machinery/computer/monitor(T))
+	for(var/turf/T in markers["a"])
+		place("a", new /obj/machinery/computer/station_alert(T))
+	for(var/turf/T in markers["s"])
+		place("s", new /obj/machinery/power/smes(T))
+
+/datum/bot_scenario/job_round/in_order/check()
+	var/datum/bot_goal/job_round/G = brain.current_goal
+	if(!istype(G))
+		return BOT_GYM_PENDING
+	var/list/want = list(placed["k"][1], placed["a"][1], placed["s"][1])
+	for(var/i in 1 to length(want))
+		if(length(G.stops) < i || G.stops[i] != want[i])
+			fail_reason = "stops in the order [english_list(G.stops)]"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /// The second half of the sweep: requests, orders and warnings rather than chat.
 /datum/bot_scenario/chat/sweep/requests
 	name = "asks: a sweep of requests, orders and warnings, face to face"

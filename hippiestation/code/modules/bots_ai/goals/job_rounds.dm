@@ -48,7 +48,20 @@ GLOBAL_LIST_INIT(bot_round_machines, list(
 		return FALSE
 	stops = shuffle(stops)
 	stops.Cut(min(length(stops), BOT_ROUND_STOPS) + 1)
-	return bot.assign_goal(new /datum/bot_goal/job_round(stops))
+	// Which ones is chance; the order isn't. The nearest first, then the nearest to that, the way somebody walks a round. In a shuffled
+	// order the round went back and forth across the department (batch bm3_pairO, 2026-11-28: 32 tiles to the first stop on the median,
+	// 73 for one in ten), and the Turing judge's top walking tell is moves that run too long.
+	var/list/ordered = list()
+	var/atom/from = bot.owner
+	while(length(stops))
+		var/obj/machinery/next
+		for(var/obj/machinery/M as anything in stops)
+			if(!next || get_dist(from, M) < get_dist(from, next))
+				next = M
+		stops -= next
+		ordered += next
+		from = next
+	return bot.assign_goal(new /datum/bot_goal/job_round(ordered))
 
 /datum/bot_goal/job_round
 	lawful = TRUE
