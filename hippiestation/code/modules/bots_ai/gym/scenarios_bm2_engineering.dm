@@ -190,7 +190,7 @@
 // Machines a bomb took (goals/engineering_projects.dm /datum/bot_duty/rebuild_machines)
 // ---------------------------------------------------------------------------------------------
 
-/// Letters: M where the machine stood, g glass sheets, c cable, p spare parts (a part the wreck lost), B the engineer.
+/// Letters: M where the machine stood, j glass sheets, n cable, p spare parts (a part the wreck lost), B the engineer.
 /datum/bot_scenario/duty/machine_wreck
 	name = "unnamed"
 	desc = "A machine destroyed: its frame, board and parts lie on the floor. The engineer puts it back together the way the game's frame asks for it."
@@ -201,7 +201,7 @@
 		"############",
 		"#B.........#",
 		"#....M.....#",
-		"#..g.c..p..#",
+		"#..j.n..p..#",
 		"############")
 	var/machine_type
 	var/with_glass = FALSE
@@ -213,10 +213,10 @@
 
 /datum/bot_scenario/duty/machine_wreck/setup()
 	if(with_glass)
-		for(var/turf/T in markers["g"])
+		for(var/turf/T in markers["j"])
 			new /obj/item/stack/sheet/glass(T, 10)
 	if(with_cable)
-		for(var/turf/T in markers["c"])
+		for(var/turf/T in markers["n"])
 			new /obj/item/stack/cable_coil(T, 15)
 	for(var/turf/T in markers["M"])
 		var/obj/machinery/M = place("M", new machine_type(T))
@@ -636,13 +636,13 @@
 	layout = list(
 		"#####################",
 		"#B..................#",
-		"#...X...X...X...X...#",
+		"#...z...z...z...z...#",
 		"#...................#",
 		"#...................#",
-		"#...X...X...X...X...#",
+		"#...z...z...z...z...#",
 		"#...................#",
 		"#...................#",
-		"#...X...X...X...X...#",
+		"#...z...z...z...z...#",
 		"#...................#",
 		"#####################")
 	var/list/kinds = list(
@@ -666,7 +666,7 @@
 
 /datum/bot_scenario/duty/pipe_sweep/setup()
 	var/i = 0
-	for(var/turf/T in markers["X"])
+	for(var/turf/T in markers["z"])
 		if(++i > length(kinds))
 			break
 		var/path = kinds[i]
@@ -722,7 +722,7 @@
 // Floors a bomb took (goals/engineering_projects.dm /datum/bot_duty/lay_floors)
 // ---------------------------------------------------------------------------------------------
 
-/// Letters: f the floor tile that's damaged, t floor tiles lying to be had, B the engineer. A welder in the pack for damaged plating.
+/// Letters: z the floor tile that's damaged, y floor tiles lying to be had, B the engineer. A welder in the pack for damaged plating.
 /datum/bot_scenario/duty/floor_wreck
 	name = "unnamed"
 	desc = "A tile of the hallway floor damaged by a blast. The engineer puts it right: a damaged tile prised up, damaged plating welded, a new tile laid."
@@ -732,7 +732,7 @@
 	layout = list(
 		"############",
 		"#B.........#",
-		"#....f..t..#",
+		"#....z..y..#",
 		"############")
 	var/with_tiles = TRUE
 
@@ -742,7 +742,7 @@
 
 /datum/bot_scenario/duty/floor_wreck/setup()
 	if(with_tiles)
-		for(var/turf/T in markers["t"])
+		for(var/turf/T in markers["y"])
 			new /obj/item/stack/tile/plasteel(T, 20)
 
 /// What the blast did
@@ -753,18 +753,18 @@
 	..()
 	brain.diligence = 1
 	// The blast happens now, with the crew about (the engineers' list only takes what happens while there's a crew)
-	for(var/turf/T in markers["f"])
+	for(var/turf/T in markers["z"])
 		damage(T)
 	var/list/bad = GLOB.vars["bot_bad_floors"]
 	if(islist(bad))
-		for(var/turf/T in markers["f"])
+		for(var/turf/T in markers["z"])
 			if(bad[T])
 				bad[T]["notice"] = 0
 
 /datum/bot_scenario/duty/floor_wreck/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
-	var/turf/open/floor/F = first_marker("f")
+	var/turf/open/floor/F = first_marker("z")
 	return (istype(F) && F.intact && !F.broken && !F.burnt) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 /datum/bot_scenario/duty/floor_wreck/scorched
@@ -798,7 +798,7 @@
 
 /datum/bot_scenario/duty/floor_wreck/no_tiles/setup()
 	..()
-	for(var/turf/T in markers["t"])
+	for(var/turf/T in markers["y"])
 		new /obj/item/stack/sheet/metal(T, 10)
 
 /// Floors of the game's own kinds, each damaged one of four ways, and the engineer puts them right: the share that come out a sound floor is the measure.
@@ -812,9 +812,9 @@
 	layout = list(
 		"##################",
 		"#B...............#",
-		"#.f.f.f.f.f.f....#",
-		"#.f.f.f.f.f.f....#",
-		"#...........t....#",
+		"#.z.z.z.z.z.z....#",
+		"#.z.z.z.z.z.z....#",
+		"#...........y....#",
 		"##################")
 	var/list/slots = list()
 
@@ -829,12 +829,12 @@
 		if(initial(F.floor_tile) && ispath(initial(F.floor_tile), /obj/item/stack/tile) && !(path in kinds) && !istype(path, /turf/open/floor/plating))
 			kinds += path
 	var/i = 0
-	for(var/turf/T in markers["f"])
+	for(var/turf/T in markers["z"])
 		if(++i > length(kinds))
 			break
 		var/turf/open/floor/F = T.ChangeTurf(kinds[i], list(/turf/open/space/basic, /turf/open/floor/plating), CHANGETURF_IGNORE_AIR)
 		slots[F] = kinds[i]
-	for(var/turf/T in markers["t"])
+	for(var/turf/T in markers["y"])
 		new /obj/item/stack/tile/plasteel(T, 50)
 
 /datum/bot_scenario/duty/floor_sweep/post_spawn()
@@ -1326,3 +1326,92 @@
 		fail_reason = "went at a server that was on"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 15 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Firelocks a bomb took (goals/engineering_projects.dm /datum/bot_duty/finish_firelocks)
+// ---------------------------------------------------------------------------------------------
+
+/// Letters: o the doorway, e firelock electronics, B the engineer.
+/datum/bot_scenario/duty/firelock_wreck
+	name = "unnamed"
+	desc = "A hallway's firelock destroyed: its frame stands in the doorway, cover plate off. The engineer pries the plate back in (crowbar) and bolts it down (wrench): the firelock's back."
+	job = "Station Engineer"
+	time_limit = 180 SECONDS
+	kit_backpack = list(/obj/item/crowbar, /obj/item/wrench, /obj/item/stack/cable_coil)
+	layout = list(
+		"############",
+		"#B....#....#",
+		"#.....o....#",
+		"#..e..#....#",
+		"############")
+	var/door_type = /obj/machinery/door/firedoor
+	var/step_wanted = 0
+
+/datum/bot_scenario/duty/firelock_wreck/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/finish_firelocks")
+
+/datum/bot_scenario/duty/firelock_wreck/setup()
+	for(var/turf/T in markers["e"])
+		new /obj/item/electronics/firelock(T)
+	for(var/turf/T in markers["o"])
+		var/obj/machinery/door/firedoor/D = new door_type(T)
+		D.deconstruct(FALSE)
+		var/obj/structure/firelock_frame/F = locate() in T
+		if(step_wanted && F)
+			F.constructionStep = step_wanted
+			F.update_icon()
+
+/datum/bot_scenario/duty/firelock_wreck/post_spawn()
+	..()
+	brain.diligence = 1
+	var/list/alarms = GLOB.vars["bot_wreck_alarms"]
+	if(islist(alarms))
+		for(var/obj/structure/firelock_frame/F in first_marker("o"))
+			alarms[REF(F)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+
+/datum/bot_scenario/duty/firelock_wreck/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return (locate(/obj/machinery/door/firedoor) in first_marker("o")) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/firelock_wreck/destroyed
+	name = "firelocks: a destroyed firelock's frame gets its cover plate prised in and is bolted down"
+	desc = "The usual frame a bomb leaves: the cover plate's off and the wires show. A crowbar for the plate, a wrench for the bolts."
+
+/datum/bot_scenario/duty/firelock_wreck/heavy
+	name = "firelocks: a destroyed heavy firelock comes back heavy"
+	desc = "A heavy firelock's frame is reinforced already: it comes back a heavy firelock."
+	door_type = /obj/machinery/door/firedoor/heavy
+
+/datum/bot_scenario/duty/firelock_wreck/gutted
+	name = "firelocks: a frame with its wires pulled gets five lengths of cable, then the plate and the bolts"
+	desc = "A frame further gone (somebody took its wires): the engineer wires it first."
+	step_wanted = 3 //BOT_FIRELOCK_GUTTED
+
+/datum/bot_scenario/duty/firelock_wreck/no_circuit
+	name = "firelocks: a frame with no circuit board gets electronics, wires, the plate and the bolts"
+	desc = "A frame stripped of its circuit: electronics from where they lie, then cable, the plate and the bolts."
+	step_wanted = 4 //BOT_FIRELOCK_NOCIRCUIT
+
+/// What the maps start with: firelock frames with no firelock (a count, never fails)
+/datum/bot_scenario/firelock_frames_at_start
+	name = "firelocks: how many firelock frames the station's map starts with (a count, never fails)"
+	desc = "Counts the firelock frames on the station z-levels as the map loads them."
+	job = "Station Engineer"
+	time_limit = 20 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B.G#",
+		"#####")
+
+/datum/bot_scenario/firelock_frames_at_start/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/frames = 0
+	for(var/obj/structure/firelock_frame/F as anything in bot_instances_of(/obj/structure/firelock_frame))
+		if(!QDELETED(F) && is_station_level(F.z))
+			frames++
+	log_line("[frames] firelock frames on the station at the start")
+	return BOT_GYM_PASS
