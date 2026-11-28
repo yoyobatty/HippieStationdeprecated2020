@@ -620,6 +620,8 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 	var/list/wards_visited
 	var/list/wards_blocked
 	var/next_ward_call = 0
+	/// Percent chance it runs the analyzer over somebody at a stop (a Bot Gym scenario says 100)
+	var/ward_checkup_odds = 35
 
 /// The rooms to go through: the ones it's been to least lately, one clear spot in each it can walk to, nearest first from where it stands.
 /datum/bot_brain/proc/ward_round_stops()
@@ -719,18 +721,26 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 	var/tries = 0
 	var/next_look = 0
 	var/spoke = FALSE
+	/// One check-up with the analyzer a round, on somebody who isn't hurt (the ones who are end the round): whether it's been done, and who it's on
+	var/checked = FALSE
+	var/mob/living/carbon/human/checkup
 
 /datum/bot_step/paced/ward_stops/start(datum/bot_brain/bot)
 	at = 1
 	tries = 0
 	next_look = 0
 	spoke = FALSE
+	checked = FALSE
+	checkup = null
 	return TRUE
 
 /datum/bot_step/paced/ward_stops/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/ward_round/G = bot.current_goal
 	if(!istype(G) || at > length(G.stops))
 		return FALSE
+	// Mid check-up: up to them, the analyzer on them, a word
+	if(checkup)
+		return finish_checkup(bot)
 	if(world.time >= next_look)
 		next_look = world.time + 25
 		bot.glance_at_items()
@@ -749,6 +759,13 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 			bot_log(bot, "saw [here] on my round - not looking any further")
 			bot_tally("hurt found on a ward round")
 			return FALSE
+		// A quick check-up on somebody stood about, with the analyzer it carries, now and then
+		if(!checked && bot.find_carried_tool(/obj/item/healthanalyzer) && prob(bot.ward_checkup_odds))
+			for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, bot.owner))
+				if(H != bot.owner && H.stat == CONSCIOUS && !H.bot_brain?.is_medical_job() && get_dist(bot.owner, H) <= 5)
+					checked = TRUE
+					checkup = H
+					return TRUE
 		// A word at the first room with company in it, now and then: what a medic going through a room says
 		if(!spoke && !bot.gym_scripted && world.time >= bot.next_ward_call && prob(30))
 			for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, bot.owner))
@@ -770,6 +787,32 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 		return TRUE
 	bot.pursue(stop, "follow", force = TRUE)
 	wait_for = 8
+	return TRUE
+
+/// Walks up to the one it picked and scans them. The ones who turn out to need a doctor are the next thing the medical round sees to.
+/datum/bot_step/paced/ward_stops/proc/finish_checkup(datum/bot_brain/bot)
+	var/mob/living/carbon/human/H = checkup
+	var/obj/item/healthanalyzer/analyzer = bot.find_carried_tool(/obj/item/healthanalyzer)
+	if(QDELETED(H) || H.stat != CONSCIOUS || !analyzer || ++tries > 12)
+		checkup = null
+		tries = 0
+		return TRUE
+	if(!bot.owner.Adjacent(H))
+		if(!bot.pursuing_kind)
+			bot.pursue(H, "follow", force = TRUE)
+		wait_for = 8
+		return TRUE
+	bot.stop_pursuit()
+	if(bot.use_tool_on(analyzer, H))
+		bot_log(bot, "ran the analyzer over [H] on my round")
+		bot_tally("check-ups")
+		if(H.health < H.maxHealth * 0.95)
+			bot_say(bot.owner, pick("A few bruises. Nothing to worry about.", "You've had a knock or two, but you'll live.", "Bit battered. Come by Medbay if it bothers you."))
+		else
+			bot_say(bot.owner, pick("All fine. Carry on.", "Clean bill of health.", "You're in good shape."))
+		wait_for = rand(15, 30)
+	checkup = null
+	tries = 0
 	return TRUE
 
 #undef BOT_WARD_STOPS
