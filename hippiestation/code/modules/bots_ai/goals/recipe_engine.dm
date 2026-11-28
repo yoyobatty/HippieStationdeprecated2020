@@ -20,6 +20,8 @@
 /// Errands one dish may take before the cook calls it hopeless.
 #define BOT_ENGINE_MAX_ERRANDS 40
 #define BOT_ENGINE_HAVE "have"
+/// Dishes a cook thinks of at a time when it's choosing what to make
+#define BOT_ENGINE_THINKS_OF 70
 
 /// The ways something is made, in the order a cook would think of them.
 #define BOT_WAY_MICROWAVE "microwave"
@@ -292,7 +294,6 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 		if(!in_kitchen(T) || !table_is_bare(T) || LAZYACCESS(kitchen_blocked, T) > world.time)
 			continue
 		var/score = get_dist(owner, T) + (T == serving ? 40 : 0)
-		// Not a table with a machine at its end (the microwave stands on one): a machine can't stand on the table, and room's room
 		if(!best || score < best_score)
 			best = T
 			best_score = score
@@ -484,6 +485,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	var/engine_missing
 	/// Everything that plan couldn't get, by type (the census reads it)
 	var/list/engine_missing_all
+	var/engine_plan_id = 0
 	/// The table this cook is serving on, for as long as it's on a dish: the one that has fewest plates changes as it works
 	var/obj/structure/table/engine_serving
 	/// And the one it's laying ingredients out on
@@ -495,7 +497,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	if(have >= count)
 		return BOT_ENGINE_HAVE
 	var/short = count - have
-	var/memo_key = "[path]:[short]"
+	var/memo_key = "[engine_plan_id]|[path]:[short]"
 	if(memo_key in memo)
 		return memo[memo_key]
 	var/datum/bot_cook_action/found
@@ -507,6 +509,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 		found = new /datum/bot_cook_action(S.kind == "vendor" ? "vend" : "fetch", "[S.kind == "vendor" ? "buy" : "get"] [initial_name_of(S.item_type)]")
 		found.source = S
 		found.item_type = S.item_type
+		found.count = short
 	else if(depth > 0)
 		for(var/datum/bot_way/W as anything in bot_ways_for(path, blacklist))
 			if(!(W.kind in GLOB.bot_engine_kinds) || (W.product in visiting))
@@ -528,8 +531,16 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 /// all in hand, or null if one of them can't be had.
 /datum/bot_brain/proc/engine_resolve_way(datum/bot_way/W, runs, list/working, obj/structure/table/prep, depth, list/visiting, list/memo)
 	var/first
-	// A machine takes what's in the cook's hands and bag, not what's laid out on the prep table across the room
+	// A machine takes what's in the cook's hands and bag, not what's laid out on the prep table across the room, and one that's dirty
+	// or broken or taken isn't one to plan on
 	if(W.machine_type)
+		var/machine_key = "machine [W.machine_type]"
+		if(!(machine_key in memo))
+			memo[machine_key] = !!find_kitchen_machine(W.machine_type)
+		if(!memo[machine_key])
+			engine_missing = engine_missing || initial_name_of(W.machine_type)
+			LAZYOR(engine_missing_all, W.machine_type)
+			return null
 		var/list/carried = list()
 		for(var/obj/item/I as anything in working)
 			if(!isturf(I.loc))
@@ -645,7 +656,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	var/have = bot_engine_count_fluid(working, reagent_path)
 	if(have >= volume)
 		return BOT_ENGINE_HAVE
-	var/memo_key = "fluid [reagent_path]:[volume - round(have)]"
+	var/memo_key = "[engine_plan_id]|fluid [reagent_path]:[volume - round(have)]"
 	if(memo_key in memo)
 		return memo[memo_key]
 	var/datum/bot_cook_action/found
@@ -707,7 +718,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 				return BOT_ENGINE_HAVE
 	else if(bot_engine_count_items(working, tool))
 		return BOT_ENGINE_HAVE
-	var/memo_key = "tool [tool]"
+	var/memo_key = "[engine_plan_id]|tool [tool]"
 	if(memo_key in memo)
 		return memo[memo_key]
 	var/datum/bot_cook_source/S = engine_source_for_item(tool, null, prep)
@@ -728,6 +739,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	bot_cookbook_init()
 	engine_missing = null
 	engine_missing_all = null
+	engine_plan_id++ //what's worked out for one dish (its blacklist, what's carried) isn't for the next: only what the kitchen has is shared in a memo
 	var/list/working = engine_working_set(prep)
 	var/datum/bot_way/W = dish.way
 	var/first = engine_resolve_way(W, 1, working, prep, BOT_ENGINE_DEPTH, list(W.product), memo)
@@ -765,8 +777,6 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/obj/structure/table/prep
 	/// The order this dish is for, if somebody asked for it.
 	var/datum/bot_request/order
-	/// What it was carrying when it started: whatever it picked up since that isn't the dish is for putting down on the prep table
-	var/list/carried_at_start
 
 /datum/bot_goal/cook_dish/cook_recipe/New(datum/bot_dish/dish)
 	var/datum/bot_recipe/engine/R = new
@@ -777,7 +787,6 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	doing = "making [R.name]"
 
 /datum/bot_goal/cook_dish/cook_recipe/resolve_target(datum/bot_brain/bot)
-	carried_at_start = bot.owner.GetAllContents()
 	counter = bot.find_serving_table()
 	prep = bot.find_prep_table()
 	bot.engine_serving = counter
@@ -860,17 +869,23 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	if(!istype(G) || QDELETED(G.prep) || !bot.owner.Adjacent(G.prep))
 		return FALSE
 	for(var/obj/item/I in bot.owner.GetAllContents())
-		if(I in G.carried_at_start)
-			continue
 		if(I in G.dishes)
 			continue
-		if(!bot.is_carried_deep(I) || istype(I, /obj/item/storage) && length(I.contents) && !istype(I, /obj/item/storage/fancy))
+		if(!kitchen_stuff(I) || !bot.is_carried_deep(I))
 			continue
-		// What's inside a box in the bag goes down with the box, not piece by piece
-		if(!isturf(I.loc) && I.loc != bot.owner && !(I.loc in bot.owner.held_items) && istype(I.loc, /obj/item/storage/fancy))
+		// Not what's in a pocket (its own lunch), and what's in a box goes down with the box, not piece by piece
+		if(I.loc == bot.owner && !(I in bot.owner.held_items))
+			continue
+		if(istype(I.loc, /obj/item/storage/fancy))
 			continue
 		return bot.use_tool_on(I, G.prep) && I.loc == G.prep.loc
 	return FALSE
+
+/// What a cook takes out for a dish: food, a condiment, a glass or a bowl, a knife or a rolling pin, a box of eggs. Not a drink it's having.
+/datum/bot_step/paced/lay_leftovers_down/proc/kitchen_stuff(obj/item/I)
+	if(istype(I, /obj/item/reagent_containers/food/drinks) && !istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass))
+		return FALSE
+	return istype(I, /obj/item/reagent_containers/food) || istype(I, /obj/item/reagent_containers/glass/bowl) || istype(I, /obj/item/kitchen) || istype(I, /obj/item/storage/fancy/egg_box)
 
 // ---------------------------------------------------------------------------------------------
 // The errands
@@ -906,7 +921,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/datum/bot_strategy/cook/S = new
 	switch(action.kind)
 		if("fetch")
-			S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_ingredient())
+			S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_ingredient/kitchen())
 		if("vend")
 			S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/vend_products(list(action.source.product)))
 		if("water")
@@ -914,6 +929,43 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		if("make")
 			S.steps = list(new /datum/bot_step/move_to(), action.way.machine_type ? new /datum/bot_step/paced/kt_machine() : new /datum/bot_step/paced/kt_table())
 	return list(S)
+
+/// At the source: the legacy step (goals/cook.dm) except at the smartfridge, where it takes what the dish wants and not just a batch of three: a
+/// pizza with four mushrooms is four. The same button, pressed once per item (smartfridge/ui_act()).
+/datum/bot_step/take_ingredient/kitchen/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/fetch_ingredient/kitchen_task/G = bot.current_goal
+	var/obj/machinery/smartfridge/fridge = G?.target
+	if(!istype(G) || !istype(fridge))
+		return ..()
+	if(QDELETED(fridge) || !bot.owner.Adjacent(fridge))
+		return GOAL_STEP_FAIL
+	var/want = clamp(G.action.count, 1, 12)
+	var/taken = 0
+	while(taken < want)
+		var/obj/item/I = locate(G.ingredient_type) in fridge
+		if(!I)
+			break
+		bot.human_pause(fridge)
+		if(QDELETED(fridge) || QDELETED(I) || I.loc != fridge || !bot.owner.Adjacent(fridge))
+			break
+		if(taken && !bot.has_room_for(I)) //goals/tend_hydroponics.dm: nowhere to put another
+			break
+		var/held_before = bot.held_item_count()
+		bot.make_hand_free()
+		if(bot.held_item_count() < held_before)
+			bot.hand_beat()
+			if(QDELETED(fridge) || QDELETED(I) || I.loc != fridge || !bot.owner.Adjacent(fridge))
+				break
+		bot.owner.face_atom(fridge)
+		bot.telemetry_ui_action(fridge, "release [I.name]")
+		if(!bot.owner.put_in_hands(I))
+			break
+		fridge.update_icon()
+		bot.put_away(I, allow_equip = FALSE)
+		taken++
+	if(taken)
+		bot_log(bot, "took [taken] [initial_name_of(G.ingredient_type)] out of [fridge]")
+	return taken ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// What's laid out on the prep table.
 /datum/bot_brain/proc/engine_table_items(obj/structure/table/prep)
@@ -1328,6 +1380,8 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 	var/engine_special_offset = 0
 	/// Crop -> when this cook last asked Botany for it
 	var/list/engine_asked_botany
+	/// When this one next asks a cook for something to eat
+	var/next_food_ask = 0
 	/// The menu the cook worked out, and when
 	var/list/engine_menu
 	var/engine_menu_time = -1
@@ -1351,20 +1405,29 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 	var/static/list/kinds = list(CAT_BREAD, CAT_BURGER, CAT_CAKE, CAT_EGG, CAT_MEAT, CAT_MISCFOOD, CAT_PASTRY, CAT_PIE, CAT_PIZZA, CAT_SALAD, CAT_SANDWICH, CAT_SOUP, CAT_SPAGHETTI)
 	return kinds[1 + (round(world.time / (12 MINUTES)) + engine_special_offset) % length(kinds)]
 
-/// Every dish in the cookbook there's a way to from the kitchen's stock as it is now, with how keen the cook is on it.
-/datum/bot_brain/proc/engine_menu_for(obj/structure/table/prep)
-	if(engine_menu && world.time < engine_menu_time + 25 SECONDS)
+/// The dishes in the cookbook there's a way to from the kitchen's stock as it is now, with how keen the cook is on it. A cook thinks of a
+/// couple of dozen dishes at a time, not all two hundred and thirty (and not so much as a tick of the server to do it in); asked for a kind
+/// of dish it goes through every one of that kind.
+/datum/bot_brain/proc/engine_menu_for(obj/structure/table/prep, category)
+	if(!category && engine_menu && world.time < engine_menu_time + 25 SECONDS)
 		return engine_menu
 	bot_cookbook_init()
-	engine_menu = list()
-	engine_menu_time = world.time
+	var/list/menu = list()
+	var/list/pool = list()
+	for(var/datum/bot_dish/dish as anything in GLOB.bot_cookbook)
+		if(!category || dish.subcategory == category)
+			pool += dish
+	if(!category)
+		pool = shuffle(pool)
+		if(length(pool) > BOT_ENGINE_THINKS_OF)
+			pool.Cut(BOT_ENGINE_THINKS_OF + 1)
 	var/list/memo = list()
 	var/special = engine_special()
 	var/list/on_counter = engine_dishes_out()
 	var/skipped_resting = 0
 	var/skipped_plain = 0
 	var/skipped_no_way = 0
-	for(var/datum/bot_dish/dish as anything in GLOB.bot_cookbook)
+	for(var/datum/bot_dish/dish as anything in pool)
 		if(LAZYACCESS(engine_resting, dish) > world.time)
 			skipped_resting++
 			continue
@@ -1383,8 +1446,12 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 			weight *= 1.5
 		else if(dish.effort > 9)
 			weight *= 0.4
-		engine_menu[dish] = weight
-	engine_menu_note = "[length(engine_menu)] on the menu, [skipped_resting] resting, [skipped_plain] plain, [skipped_no_way] with no way"
+		menu[dish] = weight
+	engine_menu_note = "[length(menu)] on the menu of [length(pool)] it thought of, [skipped_resting] resting, [skipped_plain] plain, [skipped_no_way] with no way"
+	if(category)
+		return menu
+	engine_menu = menu
+	engine_menu_time = world.time
 	return engine_menu
 
 /// Crops the kitchen has been short of for a dish somebody asked for: crop type -> when the cook last said so. Botany's trays are the
@@ -1431,6 +1498,30 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 	say_after_typing(";Cargo, can we get some food please? The kitchen's out of [short].")
 	return TRUE
 
+/// Hungry, with a cook in sight and nothing out on the counter: it asks for something, the way a player at the hatch does, and the cook hears it as
+/// an order (above). Whoever's hungry asks once in a couple of minutes. (goals/eat_and_drink.dm, have_meal)
+/datum/bot_brain/proc/ask_the_cook()
+	if(QDELETED(owner) || owner.stat != CONSCIOUS || world.time < next_food_ask)
+		return FALSE
+	var/mob/living/carbon/human/chef
+	for(var/mob/living/carbon/human/H in view(7, owner))
+		if(H != owner && H.stat == CONSCIOUS && H.mind?.assigned_role == "Cook" && H.bot_brain)
+			chef = H
+			break
+	if(!chef)
+		return FALSE
+	next_food_ask = world.time + 2 MINUTES
+	var/what = pick("a burger", "a pizza", "some soup", "a sandwich", "something to eat", "a bite to eat", "a slice of cake", "a pie")
+	say_after_typing(pick("Can I get [what], [chef.first_name()]?", "[chef.first_name()], [what] please.", "Any chance of [what], [chef.first_name()]?"))
+	var/datum/bot_request_kind/kind = locate(/datum/bot_request_kind/food_order) in GLOB.bot_request_kinds
+	if(kind)
+		var/datum/bot_request/R = bot_new_request(kind, owner, null, get_turf(owner))
+		R.detail = bot_food_wanted(what)
+		R.only_for = chef.bot_brain
+		addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_offer_request), R), rand(10, 25))
+	bot_tally("meals asked for")
+	return TRUE
+
 /// Dishes out on the kitchen's tables by what they are.
 /datum/bot_brain/proc/engine_dishes_out()
 	. = list()
@@ -1454,10 +1545,9 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 			if(engine_next_action(wanted, prep, memo))
 				options[wanted] = 1
 		else
-			var/list/menu = engine_menu_for(prep)
+			var/list/menu = engine_menu_for(prep, wanted)
 			for(var/datum/bot_dish/D as anything in menu)
-				if(!wanted || D.subcategory == wanted)
-					options[D] = menu[D]
+				options[D] = menu[D]
 		if(!length(options))
 			LAZYREMOVE(food_orders, order)
 			var/mob/living/who = order.caller_ref?.resolve()
@@ -1480,4 +1570,5 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 
 
 #undef BOT_ENGINE_DEPTH
+#undef BOT_ENGINE_THINKS_OF
 #undef BOT_ENGINE_MAX_ERRANDS

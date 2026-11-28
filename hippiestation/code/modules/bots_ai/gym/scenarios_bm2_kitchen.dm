@@ -171,12 +171,18 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 				var/atom/A = all_missing[1]
 				var/name = ispath(A, /atom) ? initial(A.name) : "[A]"
 				blocked_by[name] = (blocked_by[name] || 0) + 1
-	// What working out the whole menu costs, in the time of the server's tick (a tick is world.tick_lag deciseconds)
+	// What working out the whole menu costs, in the time of the server's tick (a tick is world.tick_lag deciseconds), with one memo for the lot
+	// as the cook's menu does it: it must come out with the same dishes as working each out alone
 	var/started = world.tick_usage
-	var/list/fresh = list()
+	var/list/shared = list()
+	var/shared_ok = 0
 	for(var/datum/dish in book)
-		call(brain, "engine_next_action")(dish, prep, fresh)
+		if(call(brain, "engine_next_action")(dish, prep, shared))
+			shared_ok++
 	var/used = world.tick_usage - started
+	if(shared_ok != ok)
+		fail_reason = "the menu worked out in one go has [shared_ok] dishes and worked out one by one [ok]"
+		return BOT_GYM_FAIL
 	log_line("CENSUS: planning all [length(book)] dishes takes about [used < 0 ? "more than a tick" : "[round(used * world.tick_lag * 10 / 100)] ms"]")
 	log_line("CENSUS: [ok] of [length(book)] dishes can be planned from the kitchen's own stock")
 	log_line("CENSUS doable: [english_list(doable)]")
@@ -244,6 +250,9 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	/// Whether each dish is made from the pantry (the fridge, the cabinet, the vendor, the sink), rather than from its own ingredients laid out
 	var/from_pantry = FALSE
 	var/dish_time = 90 SECONDS
+	/// From the pantry: this part takes every `parts`th of the dishes there's a way to, `per_part` of them
+	var/parts = 4
+	var/per_part = 5
 	/// Which twelve of the hundred and twenty
 	var/part = 0
 	var/list/dishes
@@ -272,8 +281,8 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		for(var/datum/dish in book)
 			if(call(brain, "engine_next_action")(dish, first_placed("b"), memo))
 				doable += dish
-		for(var/i in 0 to 4)
-			var/index = 1 + part + 4 * i
+		for(var/i in 0 to (per_part - 1))
+			var/index = 1 + part + parts * i
 			if(index <= length(doable))
 				dishes += doable[index]
 	else
@@ -690,8 +699,8 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	if(!start_turf)
-		fail_reason = "no kitchen to cook in on this map"
-		return BOT_GYM_FAIL
+		log_line("not applicable: this map has no kitchen to cook in (MAP=hippiestation, metastation or boxstation)")
+		return BOT_GYM_PASS
 	if(world.time >= next_note)
 		next_note = world.time + 30 SECONDS
 		log_line("out on the tables: [english_list(dishes_out())]; [brain.vars["engine_menu_note"]]; the cook counts [call(brain, "dishes_on_counter")()] on its counter")
@@ -718,3 +727,153 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 				qdel(F)
 				break
 	return length(seen) >= 3 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/kitchen/duty/order_kind
+	name = "kitchen engine: asked for a kind of dish (a pizza), the cook makes one it can and says whose it is"
+	desc = "A customer asks for 'a pizza' without naming one. The cook picks a pizza from the ones it can make from the pantry, makes it, and says it's the customer's."
+	time_limit = 360 SECONDS
+
+/datum/bot_scenario/kitchen/duty/order_kind/post_spawn()
+	..()
+	customer = stand_in(first_marker("C"), "Casey Customer")
+	addtimer(CALLBACK(src, PROC_REF(ask)), 2 SECONDS)
+
+/datum/bot_scenario/kitchen/duty/order_kind/proc/ask()
+	if(result != BOT_GYM_PENDING || QDELETED(customer))
+		return
+	log_line("customer: \"Can I get a pizza please?\"")
+	customer.say("Can I get a pizza please?")
+
+/datum/bot_scenario/kitchen/duty/order_kind/issue_goal()
+	if(world.time < start_time + 3 SECONDS)
+		return
+	..()
+
+/datum/bot_scenario/kitchen/duty/order_kind/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/said_so = FALSE
+	for(var/line in transcript)
+		if(findtext(line, "said \"") && findtext(line, " for Casey, on the counter"))
+			said_so = TRUE
+	if(!said_so)
+		return BOT_GYM_PENDING
+	for(var/type in dishes_out())
+		if(ispath(type, /obj/item/reagent_containers/food/snacks/pizza))
+			return BOT_GYM_PASS
+	fail_reason = "said it was on the counter, and no pizza is"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/kitchen/leftover_in_bag
+	name = "kitchen engine: what an earlier dish left in its bag goes down on the prep table with this dish's"
+	desc = "A sack of flour and a knife in the cook's bag from a dish that was dropped half way, and a fried egg to make. When the egg's on the counter the cook's bag is clear of kitchen stock, and it's all out on the prep table where the next dish will find it."
+	dish_name = "Fried egg"
+	time_limit = 120 SECONDS
+	kit_backpack = list(/obj/item/reagent_containers/food/condiment/flour, /obj/item/kitchen/knife)
+
+/datum/bot_scenario/kitchen/leftover_in_bag/post_spawn()
+	..()
+	brain.diligence = -9 //one dish, not the round
+
+/datum/bot_scenario/kitchen/leftover_in_bag/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(served() < 1)
+		return BOT_GYM_PENDING
+	if(!brain.current_goal)
+		for(var/obj/item/I in bot.GetAllContents())
+			if(istype(I, /obj/item/reagent_containers/food/condiment) || istype(I, /obj/item/kitchen))
+				fail_reason = "still carrying [I]"
+				return BOT_GYM_FAIL
+		var/obj/structure/table/prep = first_placed("b")
+		if(!(locate(/obj/item/reagent_containers/food/condiment/flour) in prep.loc))
+			fail_reason = "the flour isn't on the prep table"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Every dish the pantry runs to, not a sample: twelve parts of every twelfth. A measure, not a test: only when it's named (kitchen sweep of
+/// the whole pantry), and it takes a few minutes of a server for each part.
+/datum/bot_scenario/kitchen/sweep/pantry/whole
+	ladder_only = TRUE
+	parts = 12
+	per_part = 8
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w01
+	name = "kitchen sweep of the whole pantry 01: every twelfth dish it can make from raw stock"
+	part = 0
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w02
+	name = "kitchen sweep of the whole pantry 02: every twelfth dish it can make from raw stock"
+	part = 1
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w03
+	name = "kitchen sweep of the whole pantry 03: every twelfth dish it can make from raw stock"
+	part = 2
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w04
+	name = "kitchen sweep of the whole pantry 04: every twelfth dish it can make from raw stock"
+	part = 3
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w05
+	name = "kitchen sweep of the whole pantry 05: every twelfth dish it can make from raw stock"
+	part = 4
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w06
+	name = "kitchen sweep of the whole pantry 06: every twelfth dish it can make from raw stock"
+	part = 5
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w07
+	name = "kitchen sweep of the whole pantry 07: every twelfth dish it can make from raw stock"
+	part = 6
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w08
+	name = "kitchen sweep of the whole pantry 08: every twelfth dish it can make from raw stock"
+	part = 7
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w09
+	name = "kitchen sweep of the whole pantry 09: every twelfth dish it can make from raw stock"
+	part = 8
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w10
+	name = "kitchen sweep of the whole pantry 10: every twelfth dish it can make from raw stock"
+	part = 9
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w11
+	name = "kitchen sweep of the whole pantry 11: every twelfth dish it can make from raw stock"
+	part = 10
+
+/datum/bot_scenario/kitchen/sweep/pantry/whole/w12
+	name = "kitchen sweep of the whole pantry 12: every twelfth dish it can make from raw stock"
+	part = 11
+
+/datum/bot_scenario/kitchen/duty/hungry_crew
+	name = "kitchen engine: a hungry crewman at the counter with nothing out asks the cook, who makes it and says whose it is"
+	desc = "Nothing on the counter and the cook in sight. The hungry one asks for something to eat out loud, rather than walking off to a snack machine, and the cook's order handling does the rest: it makes a dish from the menu and says it's for the one who asked."
+	time_limit = 360 SECONDS
+	var/mob/living/carbon/human/hungry
+
+/datum/bot_scenario/kitchen/duty/hungry_crew/post_spawn()
+	..()
+	hungry = second_bot(first_marker("C"), "Pat Hungry")
+	hungry.nutrition = 120
+	addtimer(CALLBACK(src, PROC_REF(get_hungry)), 3 SECONDS)
+
+/datum/bot_scenario/kitchen/duty/hungry_crew/proc/get_hungry()
+	if(result != BOT_GYM_PENDING || QDELETED(hungry))
+		return
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/eat_when_hungry)
+	log_line("Pat Hungry goes to get something to eat ([D && D.try_start(hungry.bot_brain) ? "off to the vending machine" : "asks the cook instead"])")
+
+/datum/bot_scenario/kitchen/duty/hungry_crew/issue_goal()
+	if(world.time < start_time + 4 SECONDS)
+		return
+	..()
+
+/datum/bot_scenario/kitchen/duty/hungry_crew/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "said \"") && findtext(line, " for Pat, on the counter"))
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING

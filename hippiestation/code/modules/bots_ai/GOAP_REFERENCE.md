@@ -190,7 +190,7 @@ notes layered on top are general wiki/community knowledge.
 - Real system: **`code/datums/components/crafting/`** (not `code/modules/crafting/`, which doesn't exist) — `/datum/component/personal_crafting` attached to every mob.
 - Recipe needs: `always_availible` or already `learned_recipes`; materials in reach (hand/adjacent turf/pockets); tools matched by type or `tool_behaviour`; `chem_catalysts` present (not consumed); custom `check_requirements()`.
 - Flow: menu→pick recipe→`ui_act("make")`→`construct_item()`→`do_after(R.time)` (interruptible)→re-validate→`del_reqs()` consumes materials→spawns result into hand.
-- Separate food-only "tablecraft" system at `code/modules/food_and_drinks/recipes/tablecraft/` (bread/burger/cake/pizza/etc.), triggered by combining ingredients rather than the crafting menu — exact trigger unverified in this pass.
+- Separate food-only "tablecraft" system at `code/modules/food_and_drinks/recipes/tablecraft/` (bread/burger/cake/pizza/etc.), made through the same crafting menu as everything else (`/datum/crafting_recipe/food`, shown in its cooking mode; `construct_item()` lays the parts out from hands, pockets and the 3x3 around the cook). Verified 2026-11-28: the Cook's recipe engine (`goals/recipe_engine.dm`) cooks from it, and from the microwave's `cooked_type`, the processor's recipes, slicing and the rolling pin.
 
 ## 5.4 Theft
 - **No dedicated pickpocket/klepto skill-check system exists** (explicitly grepped and ruled out — don't import this assumption from general SS13 knowledge).
