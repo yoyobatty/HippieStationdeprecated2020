@@ -385,3 +385,49 @@
 		fail_reason = "no checkpoint chair ([C ? get_area_name(C, TRUE) : "none"])"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// The same for Cargo's front office (a Cargo Technician) and the robotics lab (a Roboticist).
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo
+	name = "station: a cargo technician's desk duty finds it a chair in Cargo's office (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Cargo Technician, and the chair it picks is in Cargo's office or the sorting room."
+	job = "Cargo Technician"
+	var/start_area = /area/quartermaster/office
+	var/list/post_areas = list(/area/quartermaster/office, /area/quartermaster/sorting)
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/post_spawn()
+	give_job_id(list(ACCESS_MAILSORTING, ACCESS_CARGO, ACCESS_MAINT_TUNNELS))
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/desk)
+	if(!D.applies_to(brain))
+		fail_reason = "the desk duty doesn't apply to a [job]"
+		return BOT_GYM_FAIL
+	var/area/post = locate(start_area) in GLOB.sortedAreas
+	if(!post)
+		log_line("not applicable: no [start_area] on this map")
+		return BOT_GYM_PASS
+	for(var/turf/open/floor/T in post)
+		if(!is_blocked_turf(T, TRUE))
+			bot.forceMove(T)
+			break
+	var/datum/bot_scenario/was = brain.gym_run
+	brain.gym_run = null
+	var/obj/structure/chair/C = brain.find_desk_chair()
+	brain.gym_run = was
+	log_line("chair: [C || "none"] in [C ? get_area_name(C, TRUE) : "-"]")
+	if(!C || !is_type_in_list(get_area(C), post_areas))
+		fail_reason = "no chair at its post ([C ? get_area_name(C, TRUE) : "none"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/robotics
+	name = "station: a roboticist's desk duty finds it a chair in the robotics lab (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Roboticist, and the chair it picks is in the robotics lab."
+	job = "Roboticist"
+	start_area = /area/science/robotics/lab
+	post_areas = list(/area/science/robotics/lab)
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/robotics/post_spawn()
+	give_job_id(list(ACCESS_ROBOTICS, ACCESS_TOX, ACCESS_RESEARCH, ACCESS_MAINT_TUNNELS))
