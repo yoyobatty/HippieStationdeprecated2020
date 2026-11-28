@@ -6,8 +6,18 @@
 /// Real reactions in a real beaker, the stages of a plan done in order the way the machines do them: what the game makes of it.
 /proc/bot_dry_run_in_beaker(obj/item/reagent_containers/glass/beaker/B, list/stages)
 	var/datum/reagents/R = B.reagents
+	var/list/beakers = list(B)
 	for(var/list/stage in stages)
 		switch(stage[1])
+			if("beaker")
+				var/n = stage[2]
+				while(length(beakers) < n)
+					beakers += new /obj/item/reagent_containers/glass/beaker/large(get_turf(B))
+				R = beakers[n].reagents
+			if("pour")
+				var/obj/item/reagent_containers/glass/beaker/from = beakers[stage[2]]
+				var/obj/item/reagent_containers/glass/beaker/into = beakers[stage[3]]
+				from.reagents.trans_to(into, from.reagents.total_volume)
 			if("add")
 				for(var/reagent in stage[2])
 					R.add_reagent(reagent, stage[2][reagent])
@@ -29,6 +39,8 @@
 			if("spin")
 				R.chem_centrifuged = TRUE
 				R.handle_reactions()
+	for(var/i in 2 to length(beakers))
+		qdel(beakers[i])
 
 /// The coverage count: every reaction the game has that a planner may use, planned from a stock chem dispenser, and checked in a beaker.
 /datum/bot_scenario/chem_plan_coverage
@@ -69,6 +81,7 @@
 	var/list/by_machine = list()
 	var/list/blockers = list()
 	var/list/failed_plans = list()
+	var/list/in_several_beakers = list()
 	var/obj/item/reagent_containers/glass/beaker/large/B = new(first_marker("t"))
 	var/worst_ms = 0
 	var/worst_name
@@ -103,6 +116,8 @@
 		planned++
 		if(medicine)
 			planned_medicines++
+		if(brew["split"])
+			in_several_beakers += bot_reagent_name_of(reagent)
 		for(var/machine in brew["machines"])
 			by_machine[machine]++
 		B.reagents.clear_reagents()
@@ -126,6 +141,7 @@
 	log_line("dispenser buttons that pour something else: [length(shadowed) ? jointext(shadowed, ", ") : "none"]")
 	log_line("[length(makeable)] reagents a usable reaction makes; [length(sources & makeable)] of them the dispenser pours itself")
 	log_line("planned from a stock chem dispenser: [planned] ([planned_medicines] of the [medicines] medicines)")
+	log_line("made in several beakers poured together: [length(in_several_beakers)] ([jointext(in_several_beakers, ", ")])")
 	log_line("planning cost: [round(total_ms / max(plans_made, 1), 0.1)] ms a plan on average, the worst [round(worst_ms, 1)] ms ([worst_name])")
 	log_line("beaker agrees with the plan: [right] of [planned] ([right_medicines] of the [planned_medicines] medicines)")
 	var/list/machine_text = list()
@@ -163,7 +179,7 @@
 	job = "Chemist"
 	time_limit = 400 SECONDS
 	max_goal_attempts = 1
-	kit_backpack = list(/obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/syringe)
+	kit_backpack = list(/obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/syringe)
 	/// The reagent to make.
 	var/reagent
 	/// The form it comes out in, or nothing for what the planner says.
@@ -206,7 +222,10 @@
 
 /// Which of what the bot is carrying is a pill, a patch or a bottle with this reagent in it, and how much it's got.
 /datum/bot_scenario/chem_planned/proc/made()
-	for(var/obj/item/reagent_containers/C in bot.GetAllContents(/obj/item/reagent_containers))
+	var/list/where = bot.GetAllContents(/obj/item/reagent_containers)
+	for(var/obj/item/reagent_containers/C in range(6, bot)) //what's left by the ChemMaster counts too: hands are two
+		where |= C
+	for(var/obj/item/reagent_containers/C in where)
 		if(!(istype(C, /obj/item/reagent_containers/pill) || istype(C, /obj/item/reagent_containers/glass/bottle)))
 			continue
 		if(C.reagents.get_reagent_amount(reagent) >= 5)
@@ -509,7 +528,8 @@
 /datum/bot_scenario/chem_planned/sweep
 	name = "chem sweep: a reagent picked from the game's own recipes, made at the dispenser"
 	desc = "A chem dispenser, heater, pressure chamber, centrifuge and ChemMaster. Each run is a different reagent a reaction makes, picked from what the planner has a way to make from the dispenser. The chemist plans it, works the machines with their buttons, and ends with a pill of it."
-	time_limit = 600 SECONDS
+	time_limit = 450 SECONDS //inside the gym's own ten minutes: a run that's slow is a FAIL, not left unfinished
+	form = "pill" //whatever the stock table would make of it
 
 /datum/bot_scenario/chem_planned/sweep/setup()
 	if(!text2path("/datum/bot_planner"))
@@ -829,4 +849,10 @@
 	name = "chem planned: epinephrine into a bottle from the ChemMaster"
 	reagent = /datum/reagent/medicine/epinephrine
 	form = "bottle"
+	time_limit = 200 SECONDS
+
+/// What a one-beaker plan couldn't make: each intermediate in a beaker of its own, poured together.
+/datum/bot_scenario/chem_planned/lipolicide
+	name = "chem planned: lipolicide, the intermediates made in beakers of their own and poured together"
+	reagent = /datum/reagent/toxin/lipolicide
 	time_limit = 200 SECONDS

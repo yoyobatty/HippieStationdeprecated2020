@@ -363,7 +363,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		steps += to_machine
 		var/margin //how far past the value the heater is set: "exact" is a kelvin, a number is that many, nothing is thirty
 		if(length(stage) > 2)
-			margin = stage[3] == "exact" ? 1 : (isnum(stage[3]) ? stage[3] : null)
+			margin = stage[3] == "exact" ? 1 : (isnum(stage[3]) ? stage[3] : (stage[3] == "atleast" ? "atleast" : null))
 		steps += new /datum/bot_step/paced/run_chem_machine(M, stage[1], length(stage) > 1 ? stage[2] : 0, margin)
 	if(G.recipe["form"] == "grenade")
 		steps += new /datum/bot_step/paced/assemble_grenade()
@@ -464,10 +464,14 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		if("press")
 			// Watching the gauge: it climbs in fives, and comes down again if it's turned off. What the beaker takes away is
 			// what the gauge said when it came out, and some of these don't forgive a reading too high.
-			if(R.chem_pressure == value)
-				return FALSE
-			if(R.chem_pressure > value)
-				switch_machine(FALSE, bot)
+			if(exact == "atleast") //a recipe that only needs the pressure to be that much or more (goals/reaction_planner.dm), not on the gauge's number
+				if(R.chem_pressure >= value)
+					return FALSE
+			else
+				if(R.chem_pressure == value)
+					return FALSE
+				if(R.chem_pressure > value)
+					switch_machine(FALSE, bot)
 	wait_for = 1
 	return TRUE
 
