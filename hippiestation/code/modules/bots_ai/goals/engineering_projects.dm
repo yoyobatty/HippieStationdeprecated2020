@@ -8,6 +8,20 @@
 //
 // Everything here goes the player's way: the tool in hand, the game's own construction steps in the game's own order (apc.dm,
 // constructable_frame.dm), the machine's own ui_act() buttons, a click at a time (human_pause(), the paced steps).
+//
+// The duties (/datum/bot_duty, collected automatically; each is "heard of a minute or three after the first engineer looks, or seen" for what
+// isn't an alarm, and an engineer's own blocks on a target last three minutes):
+//   apc_upkeep         a smashed, half-built, unwired, cell-less, switched-off, failed or channels-off APC        (Engineers, CE, Atmos)
+//   rebuild_machines   frames and cracked machines and consoles, any board in the game, parts from the floor     (Engineers, CE, Atmos)
+//   fit_pipes          destroyed pipes and devices wrenched back into the line                                 (Atmos, Engineers, CE)
+//   lay_floors         scorched, cracked and blown-off tiles                                                    (Engineers, CE, Atmos)
+//   fix_cameras        dead cameras: 5-12 of them every shift from the first minute                             (Engineers, CE, Atmos)
+//   finish_doors       door frames a bomb left, with the access the door had; a doorway built from sheets       (Engineers, CE, Atmos)
+//   finish_firelocks   firelock frames                                                                          (Engineers, CE, Atmos)
+//   fix_firealarms     cracked, unfinished or detector-off fire alarms                                          (Engineers, CE, Atmos)
+//   telecomms_upkeep   a telecomms machine switched off with a multitool                                        (Engineers, CE)
+//   wiring_walk        with nothing broken in sight, a look round three APCs and a telecomms machine            (Engineers, CE)
+// Gym: gym/scenarios_bm2_engineering.dm. Sweeps pick their kinds from the game's own lists and log "sweep: X of Y".
 
 // ---------------------------------------------------------------------------------------------
 // The APC network
@@ -191,6 +205,9 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 	bot.apcs_fixed++
 	bot_tally("APCs put right")
 	bot_log(bot, "put [target] right ([trouble])")
+	if(target && (trouble in list("smashed", "unfinished", "unwired")) && prob(70))
+		var/area/room = get_area(target)
+		bot_say(bot.owner, pick(":e [room?.name || "That room"]'s APC is back up, power's on.", ":e Rebuilt the APC in [room?.name || "there"]. It's got power again.", ":e [room?.name || "That room"] has power again, APC's rebuilt."))
 	if(target)
 		LAZYSET(bot.apc_fix_blocked, REF(target), world.time + 3 MINUTES)
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/apc_upkeep), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
