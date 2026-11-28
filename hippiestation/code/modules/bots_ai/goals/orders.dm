@@ -23,9 +23,17 @@ GLOBAL_LIST_INIT(bot_drink_aliases, list(
 
 /// The drink on the bar's menu that a line names, if it names one.
 /proc/bot_drink_named(lower_msg)
+	var/datum/bot_drink/named
 	for(var/datum/bot_drink/D as anything in GLOB.bot_bar_menu)
 		if(findtext(lower_msg, D.name))
-			return D
+			named = D
+			break
+	// Any drink the game has a recipe for (goals/reaction_planner.dm): the longest name in the line, "vodka martini" over "martini"
+	var/datum/bot_drink/planned = bot_planned_drink_named(lower_msg)
+	if(planned && (!named || length(planned.name) > length(named.name)))
+		return planned
+	if(named)
+		return named
 	for(var/alias in GLOB.bot_drink_aliases)
 		if(findtext(lower_msg, alias))
 			return locate(GLOB.bot_drink_aliases[alias]) in GLOB.bot_bar_menu
@@ -43,12 +51,16 @@ GLOBAL_LIST_INIT(bot_drink_aliases, list(
 /datum/bot_request_kind/bar_order/matches(lower_msg, named, turf/near)
 	if(!bot_text_has_any(lower_msg, GLOB.bot_order_words))
 		return FALSE
-	return bot_drink_named(lower_msg) || bot_text_has_any(lower_msg, role_words + list("a drink", "something to drink", "a beer", "a pint", "a cocktail"))
+	return bot_drink_named(lower_msg) || bot_unmakeable_drink_named(lower_msg) || bot_text_has_any(lower_msg, role_words + list("a drink", "something to drink", "a beer", "a pint", "a cocktail"))
 
 /datum/bot_request_kind/bar_order/read_details(datum/bot_request/R, lower_msg)
-	R.detail = bot_drink_named(lower_msg)
+	R.detail = bot_drink_named(lower_msg) || bot_unmakeable_drink_named(lower_msg) //goals/reaction_planner.dm
 
 /datum/bot_request_kind/bar_order/attend(datum/bot_brain/bot, datum/bot_request/R)
+	if(istext(R.detail)) //a drink the game has that the machines can't make (read_details(), below)
+		var/mob/living/who = R.caller_ref?.resolve()
+		bot.say_after_typing(bot_radio_prefix(R.radio_freq) + "Sorry[who ? ", [who.first_name()]" : ""] - nothing in these machines for a [R.detail].")
+		return
 	LAZYADD(bot.bar_orders, R)
 	if(bot.state == BOT_STATE_WANDER)
 		bot.continue_bar_round()

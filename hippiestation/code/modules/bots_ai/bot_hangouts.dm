@@ -253,7 +253,7 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 			break
 	if(!barkeep)
 		return FALSE
-	var/datum/bot_drink/D = length(GLOB.bot_bar_menu) ? pick(GLOB.bot_bar_menu) : null
+	var/datum/bot_drink/D = bot_drink_to_order(src) //goals/reaction_planner.dm: any drink the game has a recipe for, by how it feels
 	var/what = D ? D.name : pick("a beer", "something strong", "whatever's going")
 	say_after_typing(pick("Can I get [D ? "a [what]" : what], [barkeep.first_name()]?", "[barkeep.first_name()], [D ? "a [what]" : what] please.", "One [D ? what : "drink"] over here when you get a sec."))
 	var/datum/bot_request_kind/kind = locate(/datum/bot_request_kind/bar_order) in GLOB.bot_request_kinds

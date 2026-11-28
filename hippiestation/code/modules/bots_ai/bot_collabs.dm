@@ -296,9 +296,19 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	if(work_role() != "Chemist")
 		return null
 	for(var/list/order as anything in GLOB.bot_chem_orders)
+		if(gym_run && order["near"] && order["near"] != get_area(owner))
+			continue //a Bot Gym order made in another arena (the arenas share this list)
 		for(var/list/brew in GLOB.bot_brews)
 			if(brew["label"] == order["label"] && can_brew(brew))
 				return brew
+		// Not one of the hand-written brews: anything the game has a recipe for, worked out from what the dispenser pours (goals/reaction_planner.dm).
+		// An order names it by its label (the reagent's name) or says which reagent ("reagent" = a type).
+		var/reagent = order["reagent"] || GLOB.name2reagent[ckey(order["label"])]
+		var/list/planned = reagent ? planned_brew(reagent, "beaker") : null
+		if(planned)
+			planned["label"] = order["label"]
+			planned["kind"] = "order"
+			return planned
 	return null
 
 /// What a finished order means: off to whoever asked for it, in the beaker it was made in.
@@ -311,6 +321,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 		if(B && assign_goal(new /datum/bot_goal/drop_off(B, order["area"], order["by"])))
 			bot_tally("chem orders filled")
 		return
+	leave_beaker_in_lab(brew) //nobody's order: for Medbay's cryo tubes, say (goals/reaction_planner.dm)
 
 /// Dispenser flat: a chemist asks Botany for something to put in the grinder instead.
 /datum/bot_brain/proc/ask_for_poppies()
