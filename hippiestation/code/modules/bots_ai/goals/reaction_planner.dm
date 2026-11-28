@@ -1092,3 +1092,89 @@ GLOBAL_VAR_INIT(bot_drinks_planned, FALSE)
 		var/drink = bar_regulars[WEAKREF(H)]
 		if(drink)
 			. += drink
+
+// ---------------------------------------------------------------------------------------------
+// Medbay's fridge, from the other side: a doctor out of kit takes what the chemist made
+// ---------------------------------------------------------------------------------------------
+
+/// A doctor (or anybody treating somebody) with nothing to treat with, in Medbay's reach: a pill out of the chemical fridge, the kind that
+/// treats what's wrong, before a kit from a vending machine or a crate from Cargo (restock_medical_supplies(), goals/treat_patient.dm).
+/// With nothing there for it, Medbay's gone without: the chemist hears of it (bot_note_chem_demand()). TRUE if it set off for one.
+/datum/bot_brain/proc/try_fridge_medicine(antitox = FALSE)
+	var/burn_first = owner.getFireLoss() > owner.getBruteLoss()
+	var/list/wanted
+	if(antitox)
+		wanted = list(/datum/reagent/medicine/charcoal, /datum/reagent/medicine/pen_acid, /datum/reagent/medicine/potass_iodide)
+	else if(burn_first)
+		wanted = list(/datum/reagent/medicine/tricordrazine, /datum/reagent/medicine/kelotane, /datum/reagent/medicine/silver_sulfadiazine, /datum/reagent/medicine/bicaridine, /datum/reagent/medicine/styptic_powder)
+	else
+		wanted = list(/datum/reagent/medicine/tricordrazine, /datum/reagent/medicine/bicaridine, /datum/reagent/medicine/styptic_powder, /datum/reagent/medicine/kelotane, /datum/reagent/medicine/silver_sulfadiazine)
+	var/obj/machinery/smartfridge/F = find_reachable_chem_fridge() //goals/synthesize_medicine.dm: Medbay's, working
+	if(F && can_walk_lawfully_to(F) && fridge_pill_for(F, wanted))
+		var/datum/bot_goal/take_from_fridge/G = new(F, wanted)
+		if(suspend_goal_for(G))
+			return TRUE
+	bot_note_chem_demand(wanted[antitox ? 1 : 2])
+	return FALSE
+
+/// The first pill or patch in the fridge of one of these, in the order asked.
+/datum/bot_brain/proc/fridge_pill_for(obj/machinery/smartfridge/F, list/wanted)
+	for(var/reagent in wanted)
+		for(var/obj/item/reagent_containers/pill/P in F)
+			if(P.reagents?.get_reagent_amount(reagent) >= 5)
+				return P
+	return null
+
+/// Out of the fridge with the machine's own "release one" button.
+/datum/bot_goal/take_from_fridge
+	lawful = TRUE
+	doing = "getting medicine out of the fridge"
+	var/list/wanted
+
+/datum/bot_goal/take_from_fridge/New(atom/fridge, list/wanted)
+	. = ..()
+	target = fridge
+	src.wanted = wanted
+
+/datum/bot_goal/take_from_fridge/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = null
+
+/datum/bot_goal/take_from_fridge/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_medicine())
+	return list(S)
+
+/datum/bot_goal/take_from_fridge/on_success(datum/bot_brain/bot)
+	return //back to treating (suspend_goal_for())
+
+/datum/bot_goal/take_from_fridge/on_give_up(datum/bot_brain/bot)
+	return
+
+/// Up to two pills of the kind it's after, a click each, into the bag.
+/datum/bot_step/take_medicine
+	var/taken = 0
+
+/datum/bot_step/take_medicine/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/take_from_fridge/G = bot.current_goal
+	var/obj/machinery/smartfridge/F = G?.target
+	if(!istype(G) || !istype(F) || !bot.owner.Adjacent(F))
+		return GOAL_STEP_FAIL
+	for(var/n in 1 to 2)
+		var/obj/item/reagent_containers/pill/P = bot.fridge_pill_for(F, G.wanted)
+		if(!P)
+			break
+		bot.human_pause(F)
+		if(QDELETED(F) || QDELETED(P) || P.loc != F || !bot.owner.Adjacent(F))
+			return taken ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+		bot.make_hand_free()
+		var/held_before = bot.held_item_count()
+		bot.press(F, "Release", list("name" = P.name, "amount" = 1))
+		if(bot.held_item_count() <= held_before)
+			bot_log(bot, "no hand for the [P.name] out of [F]")
+			break
+		taken++
+		for(var/obj/item/reagent_containers/pill/held in bot.owner.held_items)
+			bot.put_away(held, allow_equip = FALSE)
+		bot_log(bot, "took a [P.name] out of [F]")
+	return taken ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
