@@ -84,19 +84,30 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	GLOB.bot_bounty_hold_until = 0
 	GLOB.bot_bounty_next_look = world.time + wait
 
-/// The types at the top of what a bounty accepts, the items among them
+/// The types at the top of what a bounty accepts, the items among them. Worked out once: checking every type against every other was 90,000
+/// ispath() calls for a bounty that takes a kind of soup or pie, and a look at the board a measured half a tick.
+/datum/bounty/item
+	var/list/bot_roots_cache
+
 /datum/bounty/item/proc/bot_roots()
-	. = list()
+	if(bot_roots_cache)
+		return bot_roots_cache
+	var/list/by_length = list()
 	for(var/path in wanted_types)
-		if(!ispath(path, /obj/item))
-			continue
+		if(ispath(path, /obj/item))
+			by_length[path] = length("[path]") //a kind's name is always longer than the one it comes under
+	sortTim(by_length, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE)
+	var/list/roots = list()
+	for(var/path in by_length)
 		var/top = TRUE
-		for(var/other in wanted_types)
-			if(other != path && ispath(path, other))
+		for(var/root in roots)
+			if(ispath(path, root))
 				top = FALSE
 				break
 		if(top)
-			. += path
+			roots += path
+	bot_roots_cache = roots
+	return roots
 
 /datum/bot_brain
 	/// What it fetched for the bounty and has on it still, to be set down in the bay
@@ -125,35 +136,55 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 			return nearest
 	return null
 
+/// What's in the lockers and crates it can open, by kind, once for a look at the whole board (a look at nineteen bounties went through every
+/// locker's contents nineteen times over, a measured 55% of a tick): kind -> (item -> the locker it's in), and a note of which lockers it can walk to.
+/datum/bot_brain/proc/bounty_pool()
+	var/list/by_type = list()
+	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet))
+		if(QDELETED(C) || !isturf(C.loc) || C.z != owner.z || (C.secure && C.locked) || !bounty_in_reach(C))
+			continue
+		for(var/obj/item/I in C)
+			var/list/same = by_type[I.type]
+			if(!same)
+				same = list()
+				by_type[I.type] = same
+			same[I] = C
+	return list("types" = by_type, "walk" = list())
+
 /// How many of a type a bounty wants it knows of, lying about or in a locker: a machine that sells it counts as plenty.
-/datum/bot_brain/proc/bounty_stock_of(datum/bounty/item/B, root)
+/datum/bot_brain/proc/bounty_stock_of(datum/bounty/item/B, root, list/pool)
 	var/found = 0
 	for(var/obj/item/I as anything in bot_instances_of(root))
 		if(QDELETED(I) || I.anchored || !isturf(I.loc) || I.z != owner.z || !bounty_in_reach(I))
 			continue
 		if(B.applies_to(I) && knows_of(I) && !bot_bounty_set_by(I) && (found >= BOT_BOUNTY_MOST || can_walk_lawfully_to(I))) //the armory's shotguns aren't its to fetch
 			found++
-	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet))
-		if(QDELETED(C) || !isturf(C.loc) || C.z != owner.z || (C.secure && C.locked) || !bounty_in_reach(C))
+	pool = pool || bounty_pool()
+	var/list/by_type = pool["types"]
+	var/list/walk = pool["walk"]
+	for(var/path in by_type)
+		if(!ispath(path, root))
 			continue
-		var/walkable
-		var/ordered_in = bounty_crate_known(C)
-		for(var/obj/item/I in C)
-			if(istype(I, root) && B.applies_to(I) && (ordered_in || knows_of(I)))
-				if(isnull(walkable))
-					walkable = can_walk_lawfully_to(C)
-				if(walkable)
-					found++
+		var/list/same = by_type[path]
+		for(var/obj/item/I as anything in same)
+			var/obj/structure/closet/C = same[I]
+			if(QDELETED(I) || QDELETED(C) || I.loc != C || !B.applies_to(I) || !(bounty_crate_known(C) || knows_of(I)))
+				continue
+			if(isnull(walk[C]))
+				walk[C] = can_walk_lawfully_to(C)
+			if(walk[C])
+				found++
 	if(length(vendors_selling(root)))
 		found += BOT_BOUNTY_MOST
 	return found
 
 /// The first type a bounty accepts that there's some of to be had, and how many in all.
-/datum/bot_brain/proc/bounty_source(datum/bounty/item/B, list/roots)
+/datum/bot_brain/proc/bounty_source(datum/bounty/item/B, list/roots, list/pool)
+	pool = pool || bounty_pool()
 	var/total = 0
 	var/first
 	for(var/root in roots)
-		var/n = bounty_stock_of(B, root)
+		var/n = bounty_stock_of(B, root, pool)
 		if(n && !first)
 			first = root
 		total += n
@@ -186,8 +217,6 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 		best_crates = crates
 	return best ? list(best, best_crates) : null
 
-/// A bounty worth a trip: one it can get all of from what it knows of, or by ordering a crate that has them in it for a good deal less than
-/// it pays, weighted by what it pays. The plan for it, or null.
 /datum/bot_brain/proc/pick_bounty()
 	if(!length(GLOB.bounties_list))
 		setup_bounties()
@@ -195,6 +224,7 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
 	var/list/options = list()
 	var/list/packs = list()
+	var/list/pool = bounty_pool()
 	for(var/datum/bounty/item/B in GLOB.bounties_list)
 		if(B.claimed || B.shipped_count >= B.required_count || istype(B, /datum/bounty/item/engineering))
 			continue
@@ -204,7 +234,7 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 		var/list/roots = B.bot_roots()
 		if(!length(roots))
 			continue
-		var/list/source = bounty_source(B, roots)
+		var/list/source = bounty_source(B, roots, pool)
 		if(source[2] >= left)
 			options[B] = B.reward
 			continue
