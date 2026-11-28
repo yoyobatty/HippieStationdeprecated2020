@@ -1313,6 +1313,8 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	if(not_applicable)
 		return BOT_GYM_PASS
 	if(!started)
+		if(world.time < start_time + 20 SECONDS)
+			return BOT_GYM_PENDING //the grid's still coming up for the first few seconds of the boot: the doors want power to open
 		var/area/home = locate(area_type) in GLOB.sortedAreas
 		if(!home)
 			not_applicable = TRUE
