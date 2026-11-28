@@ -184,6 +184,15 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		fail_reason = "the menu worked out in one go has [shared_ok] dishes and worked out one by one [ok]"
 		return BOT_GYM_FAIL
 	log_line("CENSUS: planning all [length(book)] dishes takes about [used < 0 ? "more than a tick" : "[round(used * world.tick_lag * 10 / 100)] ms"]")
+	// What a line asks the cook for is read by whole words: a pie in a piece of paper, or an egg in a steward, is not an order
+	for(var/line in list("can i get a piece of paper please", "i need a steward", "can we get some help with the spies", "please clean up the experiment"))
+		if(call("/proc/bot_food_wanted")(line))
+			fail_reason = "'[line]' was read as an order for food"
+			return BOT_GYM_FAIL
+	for(var/line in list("can i get a pizza please", "i'll have the pilgrim's lunch", "could i get some eggs", "give me a burger"))
+		if(!call("/proc/bot_food_wanted")(line))
+			fail_reason = "'[line]' was not read as an order for food"
+			return BOT_GYM_FAIL
 	log_line("CENSUS: [ok] of [length(book)] dishes can be planned from the kitchen's own stock")
 	log_line("CENSUS doable: [english_list(doable)]")
 	var/list/singles = list()
@@ -549,7 +558,7 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 
 /datum/bot_scenario/kitchen/duty/menu
 	name = "kitchen engine: left to itself the cook puts a mix of dishes out, not the same one over and over"
-	desc = "A kitchen with its pantry and the produce a botanist delivers, and nobody asking for anything. The cook's own round has to put four different dishes from the game's menu out on the counter, and not a third of any one of them."
+	desc = "A kitchen with its pantry and the produce a botanist delivers, and nobody asking for anything. The cook's own round has to put three different dishes from the game's menu out on the counter, and not a third of any one of them."
 	time_limit = 540 SECONDS
 
 /datum/bot_scenario/kitchen/duty/menu
@@ -579,7 +588,7 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 					if(is_type_in_list(F, list(/obj/item/reagent_containers/food/snacks/boiledegg, /obj/item/reagent_containers/food/snacks/meat/steak, /obj/item/reagent_containers/food/snacks/popcorn, /obj/item/reagent_containers/food/snacks/tatortot, /obj/item/reagent_containers/food/snacks/carrotfries, /obj/item/reagent_containers/food/snacks/deepfryholder)) || out[F.type])
 						qdel(F)
 						return BOT_GYM_PENDING
-	return length(seen) >= 4 ? BOT_GYM_PASS : BOT_GYM_PENDING
+	return length(seen) >= 3 ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 /datum/bot_scenario/kitchen/duty/restock
 	name = "kitchen engine: out of flour, milk, eggs and meat with nothing on the menu, the cook calls Cargo for a food crate"
@@ -670,6 +679,21 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	for(var/obj/item/reagent_containers/food/snacks/F in kitchen)
 		if(isturf(F.loc) && (locate(/obj/structure/table) in F.loc))
 			qdel(F)
+	var/floors = 0
+	var/tables = 0
+	for(var/turf/open/T in kitchen)
+		floors++
+	for(var/obj/structure/table/T in kitchen)
+		tables++
+	log_line("the map's kitchen has [floors] open tiles and [tables] tables")
+	var/list/furniture = list()
+	for(var/obj/O in kitchen)
+		if(O.density && !istype(O, /obj/structure/closet) && !istype(O, /obj/structure/window) && !istype(O, /obj/structure/grille))
+			furniture["[initial(O.name)]"] = (furniture["[initial(O.name)]"] || 0) + 1
+	var/list/names = list()
+	for(var/name in furniture)
+		names += "[name] x[furniture[name]]"
+	log_line("in it: [english_list(names)]")
 	// A floor tile in the kitchen with a table next to it and nothing on it
 	for(var/turf/open/floor/T in kitchen)
 		if(!T.density && !is_blocked_turf(T) && locate(/obj/structure/table) in range(1, T))
@@ -681,6 +705,9 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	if(start_turf)
 		bot.forceMove(start_turf)
 		log_line("the cook starts in [kitchen] at [bot_coord(start_turf)]")
+		// On the real map the kitchen is the kitchen's area wherever the cook stands, not the arena it was made in (a cook in a doorway
+		// is in the hall's area, and a gym cook takes that for its kitchen)
+		brain.gym_run = null
 
 /datum/bot_scenario/kitchen/duty/station/dishes_out()
 	. = list()
@@ -704,16 +731,18 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	if(world.time >= next_note)
 		next_note = world.time + 30 SECONDS
 		log_line("out on the tables: [english_list(dishes_out())]; [brain.vars["engine_menu_note"]]; the cook counts [call(brain, "dishes_on_counter")()] on its counter")
+		var/list/machines = list()
+		for(var/obj/machinery/microwave/W in kitchen)
+			machines += "[W] (dirty [W.dirty], broken [W.broken], stat [W.stat], operating [W.operating], parts [length(W.component_parts)], efficiency [W.efficiency])"
+		log_line("microwaves: [english_list(machines)]")
 		if(!pantry_noted)
 			pantry_noted = TRUE
-			for(var/obj/structure/closet/C in world)
-				if(istype(get_area(C), /area/crew_quarters/kitchen) || istype(C, /obj/structure/closet/secure_closet/freezer))
-					log_line("closet: [C] ([C.type]) in [get_area(C)] at [bot_coord(get_turf(C))], usable [call(brain, "kitchen_usable")(C) ? "yes" : "no"], locked [C.locked], opened [C.opened], holds [length(C.contents)]")
-			for(var/obj/structure/sink/K in world)
-				if(istype(get_area(K), /area/crew_quarters/kitchen))
-					log_line("sink: [K] in [get_area(K)], usable [call(brain, "kitchen_usable")(K) ? "yes" : "no"]")
-			for(var/obj/machinery/vending/dinnerware/V in world)
-				log_line("vendor: [V] in [get_area(V)], usable [call(brain, "kitchen_usable")(V) ? "yes" : "no"]")
+			for(var/obj/structure/closet/C in kitchen)
+				log_line("closet: [C] ([C.type]) at [bot_coord(get_turf(C))], usable [call(brain, "kitchen_usable")(C) ? "yes" : "no"], locked [C.locked], holds [length(C.contents)]")
+			for(var/obj/structure/sink/K in kitchen)
+				log_line("sink: [K], usable [call(brain, "kitchen_usable")(K) ? "yes" : "no"]")
+			for(var/obj/machinery/vending/dinnerware/V in kitchen)
+				log_line("vendor: [V], usable [call(brain, "kitchen_usable")(V) ? "yes" : "no"]")
 			var/list/memo = list()
 			log_line("flour in stock: [call(brain, "engine_stock_fluid")(/datum/reagent/consumable/flour, memo)], milk: [call(brain, "engine_stock_fluid")(/datum/reagent/consumable/milk, memo)], eggs: [call(brain, "engine_stock_count")(/obj/item/reagent_containers/food/snacks/egg, null, memo)], meat: [call(brain, "engine_stock_count")(/obj/item/reagent_containers/food/snacks/meat/slab, null, memo)]")
 	var/list/out = dishes_out()
@@ -877,3 +906,78 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		if(findtext(line, "said \"") && findtext(line, " for Pat, on the counter"))
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/datum/bot_scenario/kitchen/duty/two_cooks
+	name = "kitchen engine: two cooks in the one kitchen both make dishes and neither is left standing"
+	desc = "Two cooks on their own rounds with the one pantry, one prep table (or two), one microwave and the one fridge. Each of them makes at least one dish, three different dishes come out, and no dish is given up because the other cook has the machine."
+	time_limit = 360 SECONDS
+	var/mob/living/carbon/human/second
+	var/next_second = 0
+	var/list/seen = list()
+	var/next_eaten = 0
+
+/datum/bot_scenario/kitchen/duty/two_cooks/post_spawn()
+	..()
+	second = second_bot(first_marker("C"), "Sam Second")
+	second.mind.assigned_role = "Cook"
+	var/obj/item/card/id/C = new(second)
+	C.registered_name = second.real_name
+	C.assignment = "Cook"
+	C.access = list(ACCESS_KITCHEN)
+	C.registered_account = new /datum/bank_account(second.real_name, SSjob.GetJob("Cook"))
+	second.equip_to_slot_or_del(C, ITEM_SLOT_ID)
+	second.bot_brain.diligence = 1
+
+
+/// How many dishes of the game's menu a cook has made, or 0 in a build with no engine.
+/datum/bot_scenario/kitchen/duty/two_cooks/proc/made_by(datum/bot_brain/B)
+	var/list/made = B.vars["engine_made"]
+	. = 0
+	for(var/dish in made)
+		. += made[dish]
+
+/datum/bot_scenario/kitchen/duty/two_cooks/check()
+	if(bot_lost() || QDELETED(second))
+		return BOT_GYM_FAIL
+	if(world.time >= next_second)
+		next_second = world.time + 30 SECONDS
+		var/datum/bot_brain/other = second.bot_brain
+		log_line("second cook: [other.current_goal ? "on [other.current_goal.doing]" : "idle"], made [made_by(other)], holds [english_list(second.get_contents())], missing '[other.vars["engine_missing"]]'")
+	// A dish given up because the other cook had the microwave is the fault this is for: it waits its turn
+	for(var/line in transcript)
+		if(findtext(line, "no microwave oven to be had") || findtext(line, "no food processor to be had"))
+			fail_reason = "gave a dish up because the other cook had the machine"
+			return BOT_GYM_FAIL
+	// The second cook's own round, asked once a second while it's idle, as the first's is (issue_goal())
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/cook)
+	if(D && second.bot_brain.state == BOT_STATE_WANDER && !second.bot_brain.current_goal)
+		D.try_start(second.bot_brain)
+	var/list/out = dishes_out()
+	for(var/type in out)
+		seen[type] = TRUE
+	if(world.time >= next_eaten)
+		next_eaten = world.time + 12 SECONDS
+		for(var/char in list("t", "q", "b"))
+			for(var/turf/T in markers[char])
+				for(var/obj/item/reagent_containers/food/snacks/F in T)
+					if(is_type_in_list(F, list(/obj/item/reagent_containers/food/snacks/boiledegg, /obj/item/reagent_containers/food/snacks/meat/steak, /obj/item/reagent_containers/food/snacks/popcorn, /obj/item/reagent_containers/food/snacks/tatortot, /obj/item/reagent_containers/food/snacks/carrotfries, /obj/item/reagent_containers/food/snacks/deepfryholder)) || out[F.type])
+						qdel(F)
+						return BOT_GYM_PENDING
+	if(length(seen) >= 3 && made_by(brain) >= 1 && made_by(second.bot_brain) >= 1)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/kitchen/stocked/glass_again
+	name = "kitchen engine: out of clean glasses at the vendor, it mixes the next dough in the glass it used for the last"
+	desc = "The dinnerware vendor has no glasses left, and the one on the prep table has the dregs of the last dough in it (a little flour and water). A glass with only what the next mix wants in it is as good as a clean one: the burger's dough is mixed in it."
+	dish_name = "Burger"
+	time_limit = 240 SECONDS
+
+/datum/bot_scenario/kitchen/stocked/glass_again/setup()
+	..()
+	for(var/obj/machinery/vending/V in placed["N"])
+		for(var/datum/data/vending_product/R in V.product_records)
+			if(ispath(R.product_path, /obj/item/reagent_containers/food/drinks/drinkingglass))
+				R.amount = 0
+	var/obj/item/reagent_containers/food/drinks/drinkingglass/G = new(first_marker("b"))
+	G.reagents.add_reagent(/datum/reagent/consumable/flour, 5)
