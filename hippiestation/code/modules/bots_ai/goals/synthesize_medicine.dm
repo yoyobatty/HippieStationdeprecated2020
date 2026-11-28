@@ -134,7 +134,11 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	for_self = !!recipe
 	recipe = recipe || bot.brew_for_order() || bot.brew_for_poppies() //bot_collabs.dm
 	// What somebody's asked the chemist for, and what Medbay went without lately, ahead of its own kit (goals/reaction_planner.dm)
-	recipe = recipe || bot.brew_for_requests() || bot.brew_for_demand(fridge, M)
+	recipe = recipe || bot.brew_for_requests()
+	if(!recipe && bot.chem_plan_waiting) //an order's plan still being worked out: that first, a look again in a moment
+		bot.chemistry_blocked_until = world.time + 10 SECONDS
+		return
+	recipe = recipe || bot.brew_for_demand(fridge, M)
 	if(!recipe)
 		recipe = bot.brew_for_self() //goals/chem_lab.dm
 		for_self = !!recipe

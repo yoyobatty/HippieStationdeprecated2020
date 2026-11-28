@@ -1339,3 +1339,30 @@
 	reagent = /datum/reagent/medicine/salbutamol
 	kit_backpack = list(/obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/syringe)
 	time_limit = 300 SECONDS
+
+/// The same order on a busy server: the plan for it was too much for one tick and is being worked out in the background (reaction_planner.dm
+/// plan()), here held "being worked out" for twenty seconds. Alone, the order scenarios passed in seconds; with other servers running they
+/// timed out, the request counted as one it can't make three times over and dropped, and the lab shut for five minutes.
+/datum/bot_scenario/chem_planned/picks/asked/busy
+	name = "chem picks: asked for perfluorodecalin while its plan is still being worked out (a busy server), the chemist waits for it and makes it"
+	desc = "As the counter order, with the planner still working out perfluorodecalin for the first twenty seconds. The chemist doesn't drop the order or go off for five minutes: it looks again, and makes it once the plan's there."
+	var/list/held
+
+/datum/bot_scenario/chem_planned/picks/asked/busy/post_spawn()
+	..()
+	var/datum/bot_planner/P = brain.chem_planner()
+	if(!P)
+		log_line("no planner for this lab")
+		return
+	held = list()
+	for(var/capacity in list(50, 100))
+		var/key = "[/datum/reagent/medicine/perfluorodecalin]|[capacity]"
+		P.plans -= key
+		P.pending[key] = TRUE
+		held += key
+	addtimer(CALLBACK(src, PROC_REF(plan_done), P), 20 SECONDS)
+
+/datum/bot_scenario/chem_planned/picks/asked/busy/proc/plan_done(datum/bot_planner/P)
+	log_line("the planner's done working it out")
+	for(var/key in held)
+		P.pending -= key

@@ -659,6 +659,14 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	plans[key] = found || FALSE
 	return found
 
+/// Whether a plan for this reagent is being worked out in the background just now (any beaker size).
+/datum/bot_planner/proc/working_on(reagent)
+	var/prefix = "[reagent]|"
+	for(var/key in pending)
+		if(findtext(key, prefix) == 1)
+			return TRUE
+	return FALSE
+
 /// The plan that one go couldn't do, worked out over the next ticks.
 /datum/bot_planner/proc/plan_in_background(reagent, capacity, key)
 	set waitfor = FALSE
@@ -1235,6 +1243,7 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 
 /// What the chemist's been asked for, as a brew: the requests that came in at the counter or over the radio (the chem_order kind, below).
 /datum/bot_brain/proc/brew_for_requests()
+	chem_plan_waiting = FALSE
 	if(!makes_medicine_for_medbay())
 		return null
 	for(var/datum/bot_request/R as anything in GLOB.bot_chem_wants.Copy())
@@ -1246,6 +1255,13 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 			continue //heard by a chemist somewhere else
 		var/list/brew = planned_brew(R.detail, null)
 		if(!brew)
+			// Still being worked out (too much for one tick, finished in the background: plan()): not a no. On a busy server that's most plans
+			// of more than a step, and three asks of it in a row had the order dropped and something else brewed instead; the gym's order
+			// scenarios passed alone in seconds and timed out with other servers running.
+			var/datum/bot_planner/P = chem_planner()
+			if(P?.working_on(R.detail))
+				chem_plan_waiting = TRUE
+				continue
 			if(++R.failures >= 3)
 				GLOB.bot_chem_wants -= R
 			continue
@@ -1306,6 +1322,22 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 	bot_log(bot, "was asked for [bot_reagent_name(R.detail)]")
 	if(bot.state == BOT_STATE_WANDER && !bot.current_goal)
 		bot.assign_goal(new /datum/bot_goal/synthesize_medicine())
+	if(!istype(bot.current_goal, /datum/bot_goal/synthesize_medicine))
+		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, retry_chem_request), R, 1), 10 SECONDS)
+
+/// An order it couldn't start on when it was asked (its plan still being worked out, the chemist busy): looked at again every ten seconds
+/// while it stands and the chemist is free, for two minutes. It was started once, when asked, and after that only when the chemist's own
+/// round came back to the lab: in the gym, never.
+/datum/bot_brain/proc/retry_chem_request(datum/bot_request/R, tries)
+	if(QDELETED(src) || QDELETED(owner) || owner.stat != CONSCIOUS || !(R in GLOB.bot_chem_wants) || tries > 12)
+		return
+	if(istype(current_goal, /datum/bot_goal/synthesize_medicine) || istype(suspended_goal, /datum/bot_goal/synthesize_medicine))
+		return //on it
+	if(state == BOT_STATE_WANDER && !current_goal && world.time >= chemistry_blocked_until)
+		assign_goal(new /datum/bot_goal/synthesize_medicine())
+		if(istype(current_goal, /datum/bot_goal/synthesize_medicine))
+			return
+	addtimer(CALLBACK(src, PROC_REF(retry_chem_request), R, tries + 1), 10 SECONDS)
 
 /// The medicine a line names: the longest name of a reagent under /datum/reagent/medicine that some reaction makes.
 /proc/bot_medicine_named(lower_msg)
@@ -1770,3 +1802,8 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 		return
 	bot_log(src, "scanning [patient] with [analyzer]")
 	use_tool_on(analyzer, patient)
+
+/datum/bot_brain
+	/// What somebody asked for is being worked out by the planner (brew_for_requests()): the chemist looks again in a moment, rather than
+	/// brewing something else or leaving the lab for minutes.
+	var/chem_plan_waiting = FALSE
