@@ -193,6 +193,8 @@ GLOBAL_LIST_INIT(bot_desk_areas, list(
 	// (between jobs 74% and 62% of a shift, batch bm3_pairB)
 	"Cargo Technician" = list(/area/quartermaster/office, /area/quartermaster/sorting),
 	"Roboticist" = list(/area/science/robotics/lab),
+	// The chem lab, with the fridge stocked (between jobs 56%, batch bm3_pairB)
+	"Chemist" = list(/area/medical/chemistry),
 ))
 /// When somebody last said over the radio that the HoP's desk is open.
 GLOBAL_VAR_INIT(bot_hop_desk_called, 0)

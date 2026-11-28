@@ -431,3 +431,13 @@
 
 /datum/bot_scenario/duty/civilian/checkpoint_post/cargo/robotics/post_spawn()
 	give_job_id(list(ACCESS_ROBOTICS, ACCESS_TOX, ACCESS_RESEARCH, ACCESS_MAINT_TUNNELS))
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/chemist
+	name = "station: a chemist's desk duty finds it a chair in Chemistry (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Chemist, and the chair it picks is in the chem lab."
+	job = "Chemist"
+	start_area = /area/medical/chemistry
+	post_areas = list(/area/medical/chemistry)
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/chemist/post_spawn()
+	give_job_id(list(ACCESS_MEDICAL, ACCESS_CHEMISTRY, ACCESS_MAINT_TUNNELS))
