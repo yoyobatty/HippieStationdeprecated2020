@@ -20,7 +20,9 @@
 /// from metal, restraints from cable. Stacks made land on the floor and are picked up; anything else comes out in a hand.
 /datum/bot_brain/proc/make_from_stack(stack_type, result_type, multiplier = 1)
 	var/obj/item/stack/S = carried_stack(stack_type, 1)
-	if(!S || !ready_in_hand(S))
+	if(S && owner.get_active_held_item() != S && world.time - telemetry_last_release_time < 4)
+		hand_beat() //something was only just put away (a pickup stowed, a tool let go of): the stack's drawn a beat after, not in the same instant
+	if(!S || !ready_in_hand(S, TRUE)) //paced: a beat between the hand emptied and the stack drawn (bot_human.dm)
 		bot_log_verbose(src, "make_from_stack: [S ? "couldn't get [S] into a hand" : "no [stack_type] on it"]")
 		return FALSE
 	var/index = 0
@@ -38,8 +40,12 @@
 	S.Topic(null, list("make" = "[index]", "multiplier" = "[multiplier]"))
 	var/obj/item/made = locate(result_type) in owner.drop_location()
 	if(made)
+		var/held_before = held_item_count()
 		free_hand_for(made) //bot_items.dm: both hands full (the stack and a shard) left the rods on the floor
+		if(held_item_count() < held_before)
+			hand_beat() //something put away to make room, and taking what was made is the next input (bot_human.dm)
 		if(owner.put_in_hands(made))
+			hand_beat() //taken up, and then put in the bag
 			put_away(made, allow_equip = FALSE) //in the bag: the other hand's wanted for the next lot
 	if(!find_carried_tool(result_type))
 		bot_log_verbose(src, "make_from_stack: nothing made from [S] (left: [QDELETED(S) ? 0 : S.get_amount()], on the floor: [made || "nothing"])")
