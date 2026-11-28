@@ -1205,6 +1205,7 @@
 	name = "bm2 botany: a project the botanist picks for itself out of the game's lists, to the counter"
 	desc = "The mad scientist picks its own project (a mutant species, a crazy plant or a written recipe) and carries it through: buys, hacks, mutates, extracts and splices what it needs, grows it, and leaves some on the counter."
 	time_limit = 570 SECONDS
+	var/logged_recipe = FALSE
 	time_lapse = 40 //4 s a cycle, half the speed of the other scenarios: plants don't die of waiting while the bot is off hacking and splicing
 	layout = list(
 		"################",
@@ -1215,10 +1216,12 @@
 		"#.N..Q..R......#",
 		"################")
 
+/datum/bot_scenario/botany/bm2/project/random_project/make_recipe()
+	rand_seed(run_index * 7919) //a different project for each run number, the same one when it is run again (the servers all start from the same seed), and chosen in this tick, before another scenario's rolls can change it
+	return brain.pick_botany_recipe()
+
 /datum/bot_scenario/botany/bm2/project/random_project/post_spawn()
 	..()
-	rand_seed(run_index * 7919) //a different project for each run number, the same one when it's run again (the servers all start from the same seed)
-	brain.botany_project = null
 	brain.next_botany_project_time = 0
 	brain.next_botany_check_time = world.time
 	pack(/obj/item/shovel/spade)
@@ -1233,14 +1236,12 @@
 
 /datum/bot_scenario/botany/bm2/project/random_project/botany_check()
 	var/datum/botany_project/P = brain.botany_project
-	if(P && !recipe)
-		recipe = P.recipe
-		log_line("SWEEP random project: [recipe.name] (base [recipe.base], [length(recipe.genes)] genes)")
 	if(!recipe)
-		if(world.time > start_time + 60 SECONDS)
-			fail_reason = "never started a project"
-			return BOT_GYM_FAIL
-		return BOT_GYM_PENDING
+		fail_reason = "never started a project"
+		return BOT_GYM_FAIL
+	if(!logged_recipe)
+		logged_recipe = TRUE
+		log_line("SWEEP random project: [recipe.name] (base [recipe.base], [length(recipe.genes)] genes)")
 	var/obj/structure/table/T = first_placed("t")
 	for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
 		if(G.seed && recipe.is_result(G.seed))
