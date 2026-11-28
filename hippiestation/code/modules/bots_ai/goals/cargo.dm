@@ -341,7 +341,8 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	// ones it's leaving for now too: one in bad air was left out, the shuttle went back with it, and the crate was sold. Somebody's
 	// silver and a desk's glass went that way in one shift.
 	var/aboard = bot_supply_shuttle_crates()
-	if(bot_supply_shuttle_docked() && !aboard && S.canMove())
+	// Not while somebody's loading a bounty's things aboard (goals/job_extras.dm): it's off with them and the sale counts them.
+	if(bot_supply_shuttle_docked() && !aboard && S.canMove() && world.time >= GLOB.bot_bounty_hold_until)
 		return bot.assign_goal(new /datum/bot_goal/work_cargo_console("send"))
 	// Crates aboard in air it can't go into with what it has or can get (crate_in_bad_air()): Engineering's to see to, on the radio.
 	var/air_call = (aboard && !length(bot.crates_on_shuttle())) ? bot.supply_shuttle_air_call(aboard) : null
