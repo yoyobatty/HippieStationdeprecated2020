@@ -1049,3 +1049,217 @@
 			where += "[get_area_name(C, TRUE)]"
 	log_line("[dead] of [total] cameras on the station start dead: [english_list(where)]")
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Doors a bomb took (goals/engineering_projects.dm /datum/bot_duty/finish_doors)
+// ---------------------------------------------------------------------------------------------
+
+/// Letters: d the doorway (in a wall across the room), e airlock electronics lying about, q metal sheets, B the engineer.
+/datum/bot_scenario/duty/door_wreck
+	name = "unnamed"
+	desc = "A doorway with its airlock destroyed: the frame stands in it, wired, with no electronics. The engineer brings electronics, sets them for the access the door had, puts them in and screws the door shut."
+	job = "Station Engineer"
+	time_limit = 240 SECONDS
+	kit_backpack = list(/obj/item/wrench, /obj/item/screwdriver, /obj/item/stack/cable_coil)
+	layout = list(
+		"############",
+		"#B....#....#",
+		"#.....d....#",
+		"#..e..#..q.#",
+		"############")
+	var/door_type = /obj/machinery/door/airlock/medical
+	var/list/access_before
+	var/with_metal = FALSE
+
+/datum/bot_scenario/duty/door_wreck/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/finish_doors")
+
+/datum/bot_scenario/duty/door_wreck/setup()
+	for(var/turf/T in markers["e"])
+		place("e", new /obj/item/electronics/airlock(T))
+	if(with_metal)
+		for(var/turf/T in markers["q"])
+			new /obj/item/stack/sheet/metal(T, 10)
+	for(var/turf/T in markers["d"])
+		wreck(T)
+
+/// The airlock that stood there goes
+/datum/bot_scenario/duty/door_wreck/proc/wreck(turf/T)
+	var/obj/machinery/door/airlock/door = new door_type(T)
+	door.gen_access()
+	access_before = length(door.req_access) ? door.req_access.Copy() : (length(door.req_one_access) ? door.req_one_access.Copy() : list())
+	door.deconstruct(FALSE)
+
+/datum/bot_scenario/duty/door_wreck/post_spawn()
+	..()
+	brain.diligence = 1
+	var/list/alarms = GLOB.vars["bot_wreck_alarms"]
+	if(islist(alarms))
+		for(var/obj/structure/door_assembly/DA in first_marker("d"))
+			alarms[REF(DA)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+
+/datum/bot_scenario/duty/door_wreck/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/airlock/door = locate() in first_marker("d")
+	if(!door)
+		return BOT_GYM_PENDING
+	var/list/now = length(door.req_access) ? door.req_access : door.req_one_access
+	if(length(access_before) && !(length(now) == length(access_before)))
+		fail_reason = "the new door's access isn't the old one's ([length(now)] against [length(access_before)])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/door_wreck/medical
+	name = "doors: a destroyed medical airlock is put back with the access it had"
+	desc = "A bomb destroyed a Medbay airlock. The engineer takes airlock electronics, sets them to the Medbay's access (the panel's buttons), puts them in the frame and screws it shut: the new door has the old door's access."
+
+/datum/bot_scenario/duty/door_wreck/engine
+	name = "doors: a destroyed engineering airlock is put back with its access, a two-key one"
+	desc = "As the medical one but an engineering airlock, whose access is a list."
+	door_type = /obj/machinery/door/airlock/engineering
+
+/// A frame nobody wired, or anchored: from the stack's menu, if need be
+/datum/bot_scenario/duty/door_wreck/bare_doorway
+	name = "doors: a doorway with nothing in it gets a frame from four sheets of metal, a wrench, wire, electronics and a screwdriver"
+	desc = "A gap in the wall where a door ought to be, with sheets of metal, electronics and cable about. The engineer makes the frame on the tile from the stack's menu, steps off, wrenches it down, wires it, puts the electronics in, screws it shut."
+	with_metal = TRUE
+
+/datum/bot_scenario/duty/door_wreck/bare_doorway/wreck(turf/T)
+	access_before = list()
+
+/datum/bot_scenario/duty/door_wreck/bare_doorway/post_spawn()
+	..()
+	// Not a frame to be found: a doorway the project means a door for
+	var/datum/bot_duty/D = bot_duty_of(duty_type)
+	if(D)
+		brain.gym_duties = list(D.type)
+
+/datum/bot_scenario/duty/door_wreck/bare_doorway/issue_goal()
+	var/datum/bot_goal/build = text2path("/datum/bot_goal/build_airlock")
+	if(!build)
+		log_line("no such goal")
+		return
+	goal_attempts++
+	if(brain.assign_goal(new build(first_marker("d"), null)))
+		log_line("sent to put a door in the doorway (attempt [goal_attempts])")
+
+/// Frames from the game's own list: every kind of airlock assembly, destroyed airlock of each kind put back
+/datum/bot_scenario/duty/door_sweep
+	name = "sweep doors: each of the game's airlock kinds, destroyed in a doorway, and put back with its access"
+	desc = "Up to twelve airlock kinds picked from the game's list (the first twelve of subtypesof airlock with an assembly), each destroyed in its own doorway of a long wall, and the engineer puts each back. The 'sweep: X of Y' line is the measure."
+	job = "Station Engineer"
+	time_limit = 500 SECONDS
+	max_goal_attempts = 200
+	kit_backpack = list(/obj/item/wrench, /obj/item/screwdriver, /obj/item/stack/cable_coil)
+	layout = list(
+		"#######################",
+		"#B....................#",
+		"#.....................#",
+		"#.d.d.d.d.d.d.d.d.d.d.#",
+		"#.....................#",
+		"#...e.....e.....e.....#",
+		"#######################")
+	var/list/slots = list() //turf -> list(path, access)
+	var/stride = 1
+	var/offset = 0
+
+/datum/bot_scenario/duty/door_sweep/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/finish_doors")
+
+/datum/bot_scenario/duty/door_sweep/setup()
+	var/list/kinds = list()
+	for(var/path in subtypesof(/obj/machinery/door/airlock))
+		var/obj/machinery/door/airlock/A = path
+		if(initial(A.assemblytype) && !(path in kinds) && !ispath(path, /obj/machinery/door/airlock/external))
+			kinds += path
+	var/list/picked = list()
+	var/at = 1 + offset
+	while(at <= length(kinds) && length(picked) < 10)
+		picked += kinds[at]
+		at += max(1, stride)
+	for(var/turf/T in markers["e"])
+		for(var/i in 1 to 4)
+			new /obj/item/electronics/airlock(T)
+	var/i = 0
+	for(var/turf/T in markers["d"])
+		if(++i > length(picked))
+			break
+		var/door_path = picked[i]
+		var/obj/machinery/door/airlock/door = new door_path(T)
+		door.gen_access()
+		slots[T] = list(door_path, length(door.req_access) ? door.req_access.Copy() : (length(door.req_one_access) ? door.req_one_access.Copy() : list()))
+		door.deconstruct(FALSE)
+
+/datum/bot_scenario/duty/door_sweep/post_spawn()
+	..()
+	brain.diligence = 1
+	var/list/alarms = GLOB.vars["bot_wreck_alarms"]
+	if(islist(alarms))
+		for(var/turf/T as anything in slots)
+			for(var/obj/structure/door_assembly/DA in T)
+				alarms[REF(DA)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+	log_line("sweep: [length(slots)] airlocks destroyed")
+
+/// Whether this doorway has an airlock again, with the access its old one had
+/datum/bot_scenario/duty/door_sweep/proc/back(turf/T)
+	var/obj/machinery/door/airlock/door = locate() in T
+	if(!door)
+		return FALSE
+	var/list/was = slots[T][2]
+	var/list/now = length(door.req_access) ? door.req_access : door.req_one_access
+	return length(now) == length(was)
+
+/datum/bot_scenario/duty/door_sweep/proc/verdict()
+	var/got = 0
+	var/list/missing = list()
+	for(var/turf/T as anything in slots)
+		if(back(T))
+			got++
+		else
+			missing += "[slots[T][1]]"
+	log_line("sweep: [got] of [length(slots)] airlocks back with their access[length(missing) ? ", not: [english_list(missing)]" : ""]")
+	return list(got, length(slots), missing)
+
+/datum/bot_scenario/duty/door_sweep/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!length(slots))
+		fail_reason = "nothing was laid out"
+		return BOT_GYM_FAIL
+	for(var/turf/T as anything in slots)
+		if(!back(T))
+			return BOT_GYM_PENDING
+	verdict()
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/door_sweep/on_timeout()
+	var/list/v = verdict()
+	if(v[1] >= v[2] * 0.8)
+		return BOT_GYM_PASS
+	fail_reason = "[v[1]] of [v[2]] back in [time_limit / 10]s; not: [english_list(v[3])]"
+	return BOT_GYM_FAIL
+
+/// What the maps start with: door frames with nothing in them, and where (a count, never fails; the batch summaries said 3 on Hippie's)
+/datum/bot_scenario/door_frames_at_start
+	name = "doors: how many empty door frames the station's map starts with, and where (a count, never fails)"
+	desc = "Counts the door assemblies on the station z-levels as the map loads them."
+	job = "Station Engineer"
+	time_limit = 20 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B.G#",
+		"#####")
+
+/datum/bot_scenario/door_frames_at_start/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/where = list()
+	for(var/obj/structure/door_assembly/DA as anything in bot_instances_of(/obj/structure/door_assembly))
+		if(!QDELETED(DA) && is_station_level(DA.z))
+			where += "[DA.name] in [get_area_name(DA, TRUE)] ([DA.x],[DA.y]) state [DA.state] anchored [DA.anchored]"
+	log_line("[length(where)] door frames on the station at the start: [english_list(where)]")
+	return BOT_GYM_PASS

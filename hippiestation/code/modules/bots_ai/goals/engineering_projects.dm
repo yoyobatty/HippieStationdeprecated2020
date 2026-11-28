@@ -1431,3 +1431,304 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_step/paced/fix_camera/finish(datum/bot_brain/bot)
 	var/obj/machinery/camera/C = bot.current_goal?.target
 	return (istype(C) && !QDELETED(C) && C.status && !C.panel_open) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Doors a bomb took, and door frames nobody finished
+// ---------------------------------------------------------------------------------------------
+// A destroyed airlock leaves its assembly standing in the doorway (airlock.dm deconstruct()): anchored, wired, with no electronics, and
+// dense, so the doorway stays shut for good (35 empty door frames at the end of a bombed shift in the batch summaries, 3 on Hippie's map
+// from the first minute). The player's way (door_assembly.dm): airlock electronics in (the access set on them first, as the door had it),
+// a screwdriver to finish; or from nothing at a doorway: four sheets of metal for the assembly from the stack's menu, a wrench, a length of
+// cable, the electronics, a screwdriver.
+
+/obj/structure/door_assembly
+	/// The access the airlock this frame came from had (set when it was destroyed): put back on the new electronics
+	var/list/bot_req_access
+	var/bot_one_access = FALSE
+	/// Stood there when the map loaded: a mapper's unfinished doorway (Hippie has three in maintenance), not a wreck
+	var/bot_mapped = FALSE
+
+/obj/structure/door_assembly/Initialize(mapload)
+	. = ..()
+	bot_mapped = mapload
+
+/obj/machinery/door/airlock/deconstruct(disassembled = TRUE, mob/user)
+	var/turf/where = loc
+	var/list/access = length(req_access) ? req_access.Copy() : null
+	var/one_of = FALSE
+	if(!access && length(req_one_access))
+		access = req_one_access.Copy()
+		one_of = TRUE
+	. = ..()
+	if(!QDELETED(src) || !isturf(where))
+		return
+	var/obj/structure/door_assembly/frame = locate() in where
+	if(frame)
+		frame.bot_req_access = access
+		frame.bot_one_access = one_of
+
+/datum/bot_brain
+	var/doors_built = 0
+
+/// A window's worth of ui_act() on something in hand (airlock electronics): like press_button(), but it's carried, so there's no reaching to it.
+/datum/bot_brain/proc/press_item_button(obj/item/I, action, list/params = list())
+	if(QDELETED(I) || !(I in owner.held_items))
+		return FALSE
+	human_pause(I)
+	if(QDELETED(I) || !(I in owner.held_items))
+		return FALSE
+	telemetry_shortcut("attack_self", I, null)
+	usr = owner
+	I.ui_act(action, params, GLOB.bot_panel, GLOB.default_state)
+	return TRUE
+
+/// What a door site needs that it hasn't got: 1 metal assembly, wire, electronics. Null if there's an airlock there.
+/datum/bot_brain/proc/airlock_needs(turf/site)
+	if(locate(/obj/machinery/door/airlock) in site)
+		return null
+	. = list()
+	var/obj/structure/door_assembly/DA = locate() in site
+	if(!DA)
+		if(!carried_stack(/obj/item/stack/sheet/metal, 4))
+			.[/obj/item/stack/sheet/metal] = 4
+		.[/obj/item/stack/cable_coil] = 1
+		.[/obj/item/electronics/airlock] = 1
+		return
+	if(DA.state <= AIRLOCK_ASSEMBLY_NEEDS_WIRES)
+		.[/obj/item/stack/cable_coil] = 1
+	if(DA.state <= AIRLOCK_ASSEMBLY_NEEDS_ELECTRONICS)
+		.[/obj/item/electronics/airlock] = 1
+
+/// A door frame this engineer knows of, or a doorway a project's put one in, that it can finish and get to.
+/datum/bot_brain/proc/find_door_to_build()
+	repair_door_plan = null
+	var/list/found = list()
+	var/list/in_sight = view(7, owner)
+	for(var/obj/structure/door_assembly/DA as anything in bot_instances_of(/obj/structure/door_assembly))
+		if(QDELETED(DA) || !isturf(DA.loc) || DA.z != owner.z || !(gym_run || is_station_level(DA.z)) || (gym_run && get_area(DA) != get_area(owner)))
+			continue
+		if((!DA.anchored && !gym_run) || DA.bot_mapped)
+			continue //a frame somebody's carried about is not a doorway, and one the mapper left unfinished is theirs
+		var/key = REF(DA)
+		if(LAZYACCESS(machine_blocked, key) > world.time || taken_by_another(DA) || !bot_rebuild_place_ok(DA))
+			continue
+		var/list/info = GLOB.bot_wreck_alarms[key]
+		if(!info)
+			info = list("since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
+			GLOB.bot_wreck_alarms[key] = info
+		if(world.time < info["since"] + info["notice"] && !(DA in in_sight))
+			continue
+		if(in_bad_air(DA) && !is_eva_ready())
+			continue
+		found[DA] = get_dist(owner, DA)
+	if(!length(found))
+		return null
+	var/tries = 0
+	for(var/obj/structure/door_assembly/DA as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
+		if(gym_run || can_walk_lawfully_to(DA))
+			return DA
+		repair_door_plan = repair_doorstep(get_turf(DA))
+		if(repair_door_plan)
+			return DA
+		LAZYSET(machine_blocked, REF(DA), world.time + 10 MINUTES)
+		if(++tries >= 3)
+			break
+	return null
+
+/datum/bot_duty/finish_doors
+	name = "finishing a door frame"
+	jobs = list("Station Engineer", "Chief Engineer")
+	interval_min = 300
+	interval_max = 900
+	priority = 3
+
+/datum/bot_duty/finish_doors/try_start(datum/bot_brain/bot)
+	var/obj/structure/door_assembly/DA = bot.find_door_to_build()
+	var/list/plan = bot.repair_door_plan
+	bot.repair_door_plan = null
+	return DA ? bot.assign_goal(new /datum/bot_goal/build_airlock(DA, plan)) : FALSE
+
+/datum/bot_goal/build_airlock
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "putting an airlock in"
+	var/turf/site
+
+/datum/bot_goal/build_airlock/New(atom/where, list/door_plan)
+	. = ..()
+	target = where
+	site = get_turf(where)
+	set_door_plan(door_plan)
+
+/datum/bot_goal/build_airlock/door_reason()
+	return "put an airlock in"
+
+/datum/bot_goal/build_airlock/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/build_airlock/S = new
+	S.steps = list(new /datum/bot_step/take_tool/wrench(), new /datum/bot_step/take_tool/screwdriver(), new /datum/bot_step/get_airlock_parts())
+	S.steps += steps_in()
+	S.steps += new /datum/bot_step/move_to()
+	S.steps += new /datum/bot_step/paced/build_airlock()
+	return list(S)
+
+/datum/bot_goal/build_airlock/on_success(datum/bot_brain/bot)
+	bot.doors_built++
+	bot_tally("doors built")
+	bot_log(bot, "put an airlock in at [bot_coord(site)]")
+	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/finish_doors), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+
+/datum/bot_goal/build_airlock/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+
+/datum/bot_strategy/build_airlock/is_feasible(datum/bot_brain/bot)
+	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/// What the door takes: metal for an assembly if there's none, cable, electronics. Once each.
+/datum/bot_step/get_airlock_parts
+	var/list/tried
+
+/datum/bot_step/get_airlock_parts/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/build_airlock/G = bot.current_goal
+	if(!istype(G) || !G.site)
+		return GOAL_STEP_FAIL
+	var/list/needs = bot.airlock_needs(G.site)
+	if(isnull(needs))
+		return GOAL_STEP_SUCCESS //somebody's done it
+	for(var/path in needs)
+		if(bot.apc_has(path, needs[path]))
+			continue
+		var/obj/item/wanted = path
+		if(LAZYFIND(tried, path))
+			bot_log(bot, "none to be had of [initial(wanted.name)] for the door at [bot_coord(G.site)]")
+			return GOAL_STEP_FAIL
+		LAZYADD(tried, path)
+		var/datum/bot_goal/acquire_item_type/get = new
+		get.item_type = path
+		get.lawful = TRUE
+		get.doing = "getting [initial(wanted.name)] for a door"
+		return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+	return GOAL_STEP_SUCCESS
+
+/// From the doorway: the assembly made from sheets if there's none, a wrench, a length of cable, the electronics set for the access the door
+/// had and put in, a screwdriver.
+/datum/bot_step/paced/build_airlock
+	max_clicks = 40
+	var/last_action
+	var/repeats = 0
+
+/datum/bot_step/paced/build_airlock/start(datum/bot_brain/bot)
+	last_action = null
+	repeats = 0
+	var/datum/bot_goal/build_airlock/G = bot.current_goal
+	return istype(G) && G.site && get_dist(bot.owner, G.site) <= 2
+
+/datum/bot_step/paced/build_airlock/do_click(datum/bot_brain/bot)
+	var/datum/bot_goal/build_airlock/G = bot.current_goal
+	var/mob/living/carbon/human/H = bot.owner
+	if(!istype(G) || H.incapacitated())
+		return FALSE
+	var/turf/site = G.site
+	if(locate(/obj/machinery/door/airlock) in site)
+		return FALSE
+	var/obj/structure/door_assembly/DA = locate() in site
+	var/action
+	if(!DA)
+		action = "make the frame"
+	else if(!DA.anchored)
+		action = "wrench it down"
+	else switch(DA.state)
+		if(AIRLOCK_ASSEMBLY_NEEDS_WIRES)
+			action = "wire it"
+		if(AIRLOCK_ASSEMBLY_NEEDS_ELECTRONICS)
+			action = "electronics in"
+		if(AIRLOCK_ASSEMBLY_NEEDS_SCREWDRIVER)
+			action = "screw it shut"
+	if(!action)
+		return FALSE
+	if(action == last_action)
+		if(++repeats >= 5)
+			bot_log(bot, "the door at [bot_coord(site)]: [action] isn't taking - leaving it")
+			last_action = "stuck"
+			return FALSE
+	else
+		last_action = action
+		repeats = 0
+	switch(action)
+		if("make the frame")
+			// The assembly's built on the tile the bot's stood on, as a girder is
+			if(get_turf(H) != site)
+				if(!H.Adjacent(site) || !step_to(H, site))
+					return FALSE
+				wait_for = 5
+				return TRUE
+			var/obj/item/stack/sheet/metal/metal = bot.carried_stack(/obj/item/stack/sheet/metal, 4)
+			if(!metal || !bot.ready_in_hand(metal))
+				return FALSE
+			// The assemblies are a sub-menu of the stack's menu ("airlock assemblies", sheet_types.dm)
+			var/sublist = 0
+			var/index = 0
+			for(var/i in 1 to length(metal.recipes))
+				var/datum/stack_recipe_list/menu = metal.recipes[i]
+				if(!istype(menu))
+					continue
+				for(var/n in 1 to length(menu.recipes))
+					var/datum/stack_recipe/R = menu.recipes[n]
+					if(istype(R) && R.result_type == /obj/structure/door_assembly)
+						sublist = i
+						index = n
+						break
+				if(index)
+					break
+			if(!index)
+				return FALSE
+			bot.human_pause(metal)
+			if(QDELETED(metal) || H.get_active_held_item() != metal || get_turf(H) != site)
+				return FALSE
+			usr = H
+			metal.Topic(null, list("sublist" = "[sublist]", "make" = "[index]", "multiplier" = "1")) //"standard airlock assembly": five seconds, on the tile
+			wait_for = 5
+			return TRUE
+	// Everything else from beside it, not on its tile
+	if(get_turf(H) == site)
+		for(var/turf/open/next_to in get_adjacent_open_turfs(site))
+			if(!is_blocked_turf(next_to, TRUE) && step_to(H, next_to))
+				break
+		wait_for = 5
+		return TRUE
+	if(!H.Adjacent(DA))
+		return FALSE
+	H.face_atom(DA)
+	var/obj/item/tool
+	switch(action)
+		if("wrench it down")
+			tool = bot.find_carried_tool(/obj/item/wrench)
+		if("wire it")
+			tool = bot.carried_stack(/obj/item/stack/cable_coil, 1)
+		if("screw it shut")
+			tool = bot.find_carried_tool(/obj/item/screwdriver)
+		if("electronics in")
+			var/obj/item/electronics/airlock/E = bot.find_carried_tool(/obj/item/electronics/airlock)
+			if(!E || !bot.ready_in_hand(E))
+				return FALSE
+			// The access the old door had, set on them before they go in: the panel's own buttons, a press each
+			var/list/want = DA.bot_req_access
+			if(DA.bot_one_access != !!E.one_access && length(want))
+				bot.press_item_button(E, "one_access")
+				wait_for = 3
+				return TRUE
+			for(var/id in want)
+				if(!(id in E.accesses))
+					bot.press_item_button(E, "set", list("access" = "[id]"))
+					wait_for = 3
+					return TRUE
+			tool = E
+	if(!tool)
+		return FALSE
+	bot.use_tool_on(tool, DA)
+	wait_for = 3
+	return TRUE
+
+/datum/bot_step/paced/build_airlock/finish(datum/bot_brain/bot)
+	var/datum/bot_goal/build_airlock/G = bot.current_goal
+	return (istype(G) && (locate(/obj/machinery/door/airlock) in G.site)) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
