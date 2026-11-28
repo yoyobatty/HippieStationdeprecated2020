@@ -191,3 +191,37 @@
 		fail_reason = "went to the sign though it was on"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// The drinks out and nobody waiting: the bartender goes and stands behind the bar, by its machines, and stays there.
+/datum/bot_scenario/duty/bar/minds_the_bar
+	name = "bartender with the drinks out and nobody waiting goes back behind the bar, by its machines, and stays"
+	desc = "Four drinks on the bar and the bartender at the far end of the room. It walks back to stand by the dispensers and stays a while, rather than wandering off: bartenders were between jobs 62% of a shift (batch bm3_pairB)."
+	time_limit = 60 SECONDS
+	layout = list(
+		"##############",
+		"#O.b.s.t.....#",
+		"#...........B#",
+		"##############")
+	var/by_machines_since = 0
+
+/datum/bot_scenario/duty/bar/minds_the_bar/setup()
+	..()
+	var/list/tops = markers["t"]
+	for(var/i in 1 to 4)
+		var/obj/item/reagent_containers/food/drinks/drinkingglass/G = new(tops[1])
+		G.reagents.add_reagent(/datum/reagent/consumable/ethanol/beer, 30)
+
+/datum/bot_scenario/duty/bar/minds_the_bar/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/near = FALSE
+	for(var/obj/machinery/chem_dispenser/drinks/D in range(1, bot))
+		near = TRUE
+	if(!near)
+		if(by_machines_since)
+			fail_reason = "went off again after [(world.time - by_machines_since) / 10]s"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	if(!by_machines_since)
+		by_machines_since = world.time
+	return (world.time - by_machines_since >= 20 SECONDS) ? BOT_GYM_PASS : BOT_GYM_PENDING

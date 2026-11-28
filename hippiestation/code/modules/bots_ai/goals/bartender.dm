@@ -231,7 +231,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	if(!order && bot.start_naming_bar())
 		return TRUE
 	if(!order && bot.drinks_on_bar() >= BOT_BAR_COUNTER_TARGET)
-		return FALSE
+		return bot.start_minding_bar() //nothing to pour: behind the bar, by its machines
 	var/datum/bot_drink/D = order?.detail
 	bot.bar_usual_for = null
 	if(!D || !bot.can_mix(D))
@@ -560,3 +560,55 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	if(prob(bot.sociability * 60))
 		bot.say_after_typing(";" + bot_fresh_pick(bot, list("[bar_name] is open!", "Bar's open.", "Bar's open, come and get a drink.", "[bar_name]'s open for business.")))
 	return GOAL_STEP_SUCCESS
+
+// ---------------------------------------------------------------------------------------------
+// Behind the bar
+// ---------------------------------------------------------------------------------------------
+// With the drinks out and nobody waiting, a bartender went off round the station: between jobs 62% of a shift (batch bm3_pairB, 2026-11-28),
+// and the duty walked it back each time something was wanted. A player behind a quiet bar stays there: by the machines, looking about, there
+// when somebody comes in. Here it goes to stand by the bar's dispensers and stays a minute or three (next_wander_time: idle, bot_brain.dm);
+// the bar duty still takes it off to pour the moment there's an order or the counter's short. Its breaks are its own.
+
+/// A spot behind the bar: a floor tile by one of the bar's drinks dispensers, nearest first, that it can get to.
+/datum/bot_brain/proc/behind_bar_spot()
+	var/list/spots = list()
+	for(var/obj/machinery/chem_dispenser/drinks/D as anything in bot_instances_of(/obj/machinery/chem_dispenser/drinks))
+		if(QDELETED(D) || !in_bar(D))
+			continue
+		for(var/turf/open/T in get_adjacent_open_turfs(D))
+			if(in_bar(T) && !is_blocked_turf(T, TRUE) && !(locate(/obj/structure/chair) in T))
+				spots[T] = get_dist(owner, T)
+	return nearest_reachable_bar_thing(spots)
+
+/// Back behind the bar if it's wandered off, or a while longer there if it's there: TRUE if that's what it's gone to do.
+/datum/bot_brain/proc/start_minding_bar()
+	var/area/here = get_area(owner)
+	if(in_bar(owner))
+		for(var/obj/machinery/chem_dispenser/drinks/D in range(2, owner))
+			next_wander_time = max(next_wander_time, world.time + rand(1 MINUTES, 3 MINUTES)) //there: stays a while
+			return FALSE
+	if(!prob(70))
+		return FALSE
+	var/turf/T = behind_bar_spot()
+	if(!T)
+		return FALSE
+	bot_log_verbose(src, "back behind the bar from [here]")
+	return assign_goal(new /datum/bot_goal/mind_the_bar(T))
+
+/datum/bot_goal/mind_the_bar
+	lawful = TRUE
+	doing = "minding the bar"
+
+/datum/bot_goal/mind_the_bar/New(turf/T)
+	. = ..()
+	target = T
+
+/datum/bot_goal/mind_the_bar/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/bartender/S = new
+	S.steps = list(new /datum/bot_step/move_to())
+	return list(S)
+
+/datum/bot_goal/mind_the_bar/on_success(datum/bot_brain/bot)
+	bot.next_wander_time = max(bot.next_wander_time, world.time + rand(1 MINUTES, 3 MINUTES))
+	bot_log(bot, "behind the bar")
+	bot_tally("bartender back behind the bar")
