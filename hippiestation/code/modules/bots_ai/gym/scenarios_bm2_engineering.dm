@@ -1458,3 +1458,51 @@
 		return BOT_GYM_FAIL
 	var/obj/machinery/M = locate(machine_type) in first_marker("M")
 	return (M && !QDELETED(M) && !(M.stat & BROKEN)) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A walk round the station's wiring (goals/engineering_projects.dm /datum/bot_duty/wiring_walk)
+// ---------------------------------------------------------------------------------------------
+
+/// Letters: a APCs in different rooms (the arena's rooms are the arena: so far apart), B the engineer.
+/datum/bot_scenario/duty/wiring_walk
+	name = "rounds: an engineer with nothing broken walks round three APCs and a telecomms machine, a look at each"
+	desc = "A keen engineer on a quiet shift. It walks out to three APCs along the walls and a telecomms server, stopping at each."
+	job = "Station Engineer"
+	time_limit = 180 SECONDS
+	layout = list(
+		"##############################",
+		"#B...........................#",
+		"#............................#",
+		"#a.........Q.........a.......#",
+		"#............................#",
+		"#...........a................#",
+		"##############################")
+	var/list/visited = list()
+
+/datum/bot_scenario/duty/wiring_walk/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/wiring_walk")
+
+/datum/bot_scenario/duty/wiring_walk/setup()
+	for(var/turf/T in markers["a"])
+		var/obj/machinery/power/apc/A = place("a", bot_gym_mapped_apc(T))
+		A.update()
+	for(var/turf/T in markers["Q"])
+		place("Q", new /obj/machinery/telecomms/server(T))
+
+/datum/bot_scenario/duty/wiring_walk/post_spawn()
+	..()
+	brain.diligence = 1
+	give_job_id(list(ACCESS_ENGINE, ACCESS_ENGINE_EQUIP))
+
+/datum/bot_scenario/duty/wiring_walk/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/atom/A in (placed["a"] + placed["Q"]))
+		if(get_dist(bot, A) <= 2)
+			visited[A] = TRUE
+	return length(visited) >= length(placed["a"]) + length(placed["Q"]) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/wiring_walk/release_run()
+	for(var/obj/machinery/telecomms/S in placed["Q"])
+		qdel(S)
