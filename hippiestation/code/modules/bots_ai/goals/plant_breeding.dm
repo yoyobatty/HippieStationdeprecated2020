@@ -74,7 +74,10 @@ GLOBAL_LIST_INIT(bot_unsafe_species, list(
 		I.species = path
 		I.plantname = S.plantname
 		I.children = S.mutatelist.Copy()
-		I.harvestable = S.yield != -1 && ispath(S.product)
+		// Food produce only: the bot's produce handling (the plant bag's harvest, the lots, the extractor queue) is for
+		// /obj/item/reagent_containers/food/snacks/grown. Steel caps, cotton, bamboo and sunflowers are /obj/item/grown logs and blooms that
+		// nothing here picks up, and a project that mutated one just lost its tower caps over and over (random project 24).
+		I.harvestable = S.yield != -1 && ispath(S.product, /obj/item/reagent_containers/food/snacks/grown)
 		I.perennial = !!S.get_gene(/datum/plant_gene/trait/repeated_harvest)
 		I.potency = S.potency
 		I.yield = S.yield
@@ -118,11 +121,12 @@ GLOBAL_LIST_INIT(bot_unsafe_species, list(
 		changed = FALSE
 		for(var/parent in cost.Copy())
 			var/datum/bot_seed_info/P = infos[parent]
-			if(!P || !length(P.children))
+			if(!P || !P.harvestable || !length(P.children))
 				continue
 			var/hop = BOT_HOP_COST + length(P.children)
 			for(var/child in P.children)
-				if(!infos[child] || (child in GLOB.bot_unsafe_species))
+				var/datum/bot_seed_info/C = infos[child]
+				if(!C || !C.harvestable || (child in GLOB.bot_unsafe_species))
 					continue
 				var/total = cost[parent] + hop
 				if(isnull(cost[child]) || total < cost[child])

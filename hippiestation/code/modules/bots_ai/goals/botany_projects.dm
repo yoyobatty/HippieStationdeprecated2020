@@ -81,6 +81,9 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 /proc/init_bot_botany_recipes()
 	. = list()
 	for(var/path in subtypesof(/datum/botany_recipe))
+		var/datum/botany_recipe/R = path
+		if(!initial(R.name))
+			continue //a parent that only groups others: /datum/botany_recipe/generated, whose recipes are made up as they are wanted (goals/plant_breeding.dm)
 		. += new path
 
 /proc/bot_seed_is_experimental(obj/item/seeds/S)
