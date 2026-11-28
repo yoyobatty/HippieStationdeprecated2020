@@ -482,6 +482,8 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 /datum/bot_brain
 	/// Why the last plan had nowhere to go: what it couldn't get
 	var/engine_missing
+	/// Everything that plan couldn't get, by type (the census reads it)
+	var/list/engine_missing_all
 	/// The table this cook is serving on, for as long as it's on a dish: the one that has fewest plates changes as it works
 	var/obj/structure/table/engine_serving
 	/// And the one it's laying ingredients out on
@@ -518,6 +520,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 				break
 	if(!found)
 		engine_missing = engine_missing || initial_name_of(path)
+		LAZYOR(engine_missing_all, path)
 	memo[memo_key] = found
 	return found
 
@@ -677,6 +680,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 					found.item_type = V.item_type
 	if(!found)
 		engine_missing = engine_missing || bot_reagent_name(reagent_path)
+		LAZYOR(engine_missing_all, reagent_path)
 	memo[memo_key] = found
 	return found
 
@@ -714,6 +718,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 		found.item_type = S.item_type
 	if(!found)
 		engine_missing = engine_missing || initial_name_of(tool)
+		LAZYOR(engine_missing_all, tool)
 	memo[memo_key] = found
 	return found
 
@@ -722,6 +727,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 /datum/bot_brain/proc/engine_next_action(datum/bot_dish/dish, obj/structure/table/prep, list/memo = list())
 	bot_cookbook_init()
 	engine_missing = null
+	engine_missing_all = null
 	var/list/working = engine_working_set(prep)
 	var/datum/bot_way/W = dish.way
 	var/first = engine_resolve_way(W, 1, working, prep, BOT_ENGINE_DEPTH, list(W.product), memo)
@@ -1306,7 +1312,7 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 /datum/bot_request_kind/food_order/matches(lower_msg, named, turf/near)
 	if(!bot_text_has_any(lower_msg, GLOB.bot_order_words))
 		return FALSE
-	return !!bot_food_wanted(lower_msg) || bot_text_has_any(lower_msg, role_words + list("something to eat", "some food", "a bite", "a meal", "a snack"))
+	return !!bot_food_wanted(lower_msg) || bot_text_has_any(lower_msg, list("something to eat", "some food", "a bite", "a meal", "a snack", "hungry", "lunch", "dinner", "breakfast"))
 
 /datum/bot_request_kind/food_order/read_details(datum/bot_request/R, lower_msg)
 	R.detail = bot_food_wanted(lower_msg)
@@ -1320,6 +1326,8 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 	/// What people have asked the cook for and not had yet, as the calls they came in (bot_request.detail is the dish, or a kind of dish).
 	var/list/food_orders
 	var/engine_special_offset = 0
+	/// Crop -> when this cook last asked Botany for it
+	var/list/engine_asked_botany
 	/// The menu the cook worked out, and when
 	var/list/engine_menu
 	var/engine_menu_time = -1
@@ -1379,6 +1387,25 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 	engine_menu_note = "[length(engine_menu)] on the menu, [skipped_resting] resting, [skipped_plain] plain, [skipped_no_way] with no way"
 	return engine_menu
 
+/// Crops the kitchen has been short of for a dish somebody asked for: crop type -> when the cook last said so. Botany's trays are the
+/// botanist's own to plant (goals/tend_hydroponics.dm pick_seed_to_plant() can read this).
+GLOBAL_LIST_EMPTY(bot_kitchen_wants)
+
+/// An order that can't be made for want of a crop: the cook says so to Botany over the radio, as a player would, once in ten minutes for the crop.
+/datum/bot_brain/proc/engine_ask_botany(datum/bot_dish/dish, list/missing)
+	for(var/path in missing)
+		if(!ispath(path, /obj/item/reagent_containers/food/snacks/grown))
+			continue
+		var/last_asked = LAZYACCESS(engine_asked_botany, path)
+		if(!isnull(last_asked) && world.time < last_asked + 10 MINUTES)
+			return FALSE
+		LAZYSET(engine_asked_botany, path, world.time)
+		GLOB.bot_kitchen_wants[path] = world.time
+		bot_log(src, "can't make [dish.name] for want of [initial_name_of(path)] - asking Botany")
+		say_after_typing(";Botany, is there any [lowertext(initial_name_of(path))] going for the kitchen? Somebody's asked for [lowertext(dish.name)].")
+		return TRUE
+	return FALSE
+
 /// When a cook last asked Cargo for a food crate, whichever cook it was: one ask does for the kitchen.
 GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 
@@ -1434,6 +1461,9 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 		if(!length(options))
 			LAZYREMOVE(food_orders, order)
 			var/mob/living/who = order.caller_ref?.resolve()
+			if(istype(wanted, /datum/bot_dish))
+				engine_next_action(wanted, prep, list()) //what's missing, for Botany
+				engine_ask_botany(wanted, engine_missing_all)
 			if(who && who.stat == CONSCIOUS)
 				var/what = istype(wanted, /datum/bot_dish) ? "[wanted:name]" : (wanted ? "[lowertext(wanted)]" : "that")
 				say_after_typing(bot_radio_prefix(order.radio_freq) + pick("Sorry [who.first_name()], we're out of what [what] takes.", "Can't do [what] just now, [who.first_name()] - nothing to make it with.", "No [what] today, sorry."))

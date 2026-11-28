@@ -80,7 +80,8 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	if(!A || QDELETED(A) || A.z != owner.z)
 		return FALSE
 	var/area/AR = get_area(A)
-	return gym_run ? (AR == get_area(owner)) : istype(AR, /area/crew_quarters/kitchen)
+	// A gym cook put down in the map's own kitchen has all of it, the cold room too (a subtype of the kitchen)
+	return gym_run ? (AR == get_area(owner) || (istype(AR, /area/crew_quarters/kitchen) && istype(get_area(owner), /area/crew_quarters/kitchen))) : istype(AR, /area/crew_quarters/kitchen)
 
 /datum/bot_brain/proc/kitchen_usable(atom/A)
 	return in_kitchen(A) && !(LAZYACCESS(kitchen_blocked, A) > world.time)

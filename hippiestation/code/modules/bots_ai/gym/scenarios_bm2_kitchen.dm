@@ -154,18 +154,23 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	call("/proc/bot_cookbook_init")()
 	var/list/book = GLOB.vars["bot_cookbook"]
 	var/prep = first_placed("b")
-	var/list/memo = list()
 	var/ok = 0
 	var/list/missing_counts = list()
 	var/list/doable = list()
+	var/list/blocked_by = list()
 	for(var/datum/dish in book)
-		var/action = call(brain, "engine_next_action")(dish, prep, memo)
+		var/action = call(brain, "engine_next_action")(dish, prep, list())
 		if(action)
 			ok++
 			doable += dish.vars["name"]
 		else
 			var/why = brain.vars["engine_missing"] || "?"
 			missing_counts[why] = (missing_counts[why] || 0) + 1
+			var/list/all_missing = brain.vars["engine_missing_all"]
+			if(length(all_missing) == 1)
+				var/atom/A = all_missing[1]
+				var/name = ispath(A, /atom) ? initial(A.name) : "[A]"
+				blocked_by[name] = (blocked_by[name] || 0) + 1
 	// What working out the whole menu costs, in the time of the server's tick (a tick is world.tick_lag deciseconds)
 	var/started = world.tick_usage
 	var/list/fresh = list()
@@ -175,6 +180,10 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	log_line("CENSUS: planning all [length(book)] dishes takes about [used < 0 ? "more than a tick" : "[round(used * world.tick_lag * 10 / 100)] ms"]")
 	log_line("CENSUS: [ok] of [length(book)] dishes can be planned from the kitchen's own stock")
 	log_line("CENSUS doable: [english_list(doable)]")
+	var/list/singles = list()
+	for(var/name in blocked_by)
+		singles += "[name] x[blocked_by[name]]"
+	log_line("CENSUS dishes held up by this one thing only: [english_list(singles)]")
 	var/list/lines = list()
 	for(var/why in missing_counts)
 		lines += "[why] x[missing_counts[why]]"
@@ -464,6 +473,7 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		"#H.K.M.N.s.B.C#",
 		"###############")
 	var/mob/living/carbon/human/customer
+	var/next_note = 0
 
 /datum/bot_scenario/kitchen/duty/setup()
 	fridge_stock = list()
@@ -537,7 +547,6 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	/// Every kind of dish seen out on the counter so far
 	var/list/seen = list()
 	var/next_eaten = 0
-	var/next_note = 0
 
 /datum/bot_scenario/kitchen/duty/menu/check()
 	if(bot_lost())
@@ -585,3 +594,127 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		if(findtext(line, "can we get some food"))
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/datum/bot_scenario/kitchen/duty/order_botany
+	name = "kitchen engine: asked for a dish it needs a crop for that the smartfridge hasn't got, the cook says so and asks Botany"
+	desc = "A customer asks for tomato soup. There are no tomatoes in the smartfridge. The cook tells the customer it can't, and asks Botany for tomatoes over the radio, and notes the crop in the kitchen's wants."
+	time_limit = 90 SECONDS
+
+/datum/bot_scenario/kitchen/duty/order_botany/setup()
+	..()
+	for(var/obj/machinery/smartfridge/F in placed["R"])
+		for(var/obj/item/reagent_containers/food/snacks/grown/tomato/T in F)
+			qdel(T)
+
+/datum/bot_scenario/kitchen/duty/order_botany/post_spawn()
+	..()
+	customer = stand_in(first_marker("C"), "Casey Customer")
+	var/list/wants = GLOB.vars["bot_kitchen_wants"]
+	wants?.Cut()
+	addtimer(CALLBACK(src, PROC_REF(ask)), 2 SECONDS)
+
+/datum/bot_scenario/kitchen/duty/order_botany/proc/ask()
+	if(result != BOT_GYM_PENDING || QDELETED(customer))
+		return
+	log_line("customer: \"Can I get some tomato soup please?\"")
+	customer.say("Can I get some tomato soup please?")
+
+/datum/bot_scenario/kitchen/duty/order_botany/issue_goal()
+	return //nothing of its own
+
+/datum/bot_scenario/kitchen/duty/order_botany/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "Botany, is there any tomato going"))
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// The station's own kitchen
+// ---------------------------------------------------------------------------------------------
+
+/// A cook put down in the map's real kitchen at the start of a round, with what the round put there: the locked fridge and freezer, the
+/// cabinet, the vendor, the sink, the tables, the produce smartfridge (empty). MAP=hippiestation (or metastation) tools/bot_gym/run_bot_gym.sh
+/// "the station's own kitchen" 1
+/datum/bot_scenario/kitchen/duty/station
+	name = "kitchen engine: in the station's own kitchen a cook left to itself makes the game's dishes from what the map stocked"
+	desc = "The real kitchen of the map, as the round starts it (MAP=hippiestation or metastation): its closets, cabinet, vendor, sink, tables and machines. The cook has to find a way to three different dishes of the game's menu from the staples and put them out on a table in the kitchen."
+	station_wide = TRUE
+	time_limit = 420 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/area/kitchen
+	var/turf/start_turf
+	var/pantry_noted = FALSE
+	var/list/seen = list()
+	var/next_eaten = 0
+
+/datum/bot_scenario/kitchen/duty/station/setup()
+	kitchen = locate(/area/crew_quarters/kitchen)
+	if(!kitchen)
+		log_line("this map has no kitchen")
+		return
+	// What the map left out on the tables is cleared away: the counter would count as stocked, and the cook has to be the one to put dishes out
+	for(var/obj/item/reagent_containers/food/snacks/F in kitchen)
+		if(isturf(F.loc) && (locate(/obj/structure/table) in F.loc))
+			qdel(F)
+	// A floor tile in the kitchen with a table next to it and nothing on it
+	for(var/turf/open/floor/T in kitchen)
+		if(!T.density && !is_blocked_turf(T) && locate(/obj/structure/table) in range(1, T))
+			start_turf = T
+			break
+
+/datum/bot_scenario/kitchen/duty/station/post_spawn()
+	give_job_id(list(ACCESS_KITCHEN))
+	if(start_turf)
+		bot.forceMove(start_turf)
+		log_line("the cook starts in [kitchen] at [bot_coord(start_turf)]")
+
+/datum/bot_scenario/kitchen/duty/station/dishes_out()
+	. = list()
+	var/list/book = GLOB.vars["bot_cookbook"]
+	if(!kitchen || !length(book))
+		return
+	for(var/obj/item/reagent_containers/food/snacks/F in kitchen)
+		if(!isturf(F.loc) || !(locate(/obj/structure/table) in F.loc))
+			continue
+		for(var/datum/dish in book)
+			if(istype(F, dish.vars["result"]))
+				.[F.type] = (.[F.type] || 0) + 1
+				break
+
+/datum/bot_scenario/kitchen/duty/station/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!start_turf)
+		fail_reason = "no kitchen to cook in on this map"
+		return BOT_GYM_FAIL
+	if(world.time >= next_note)
+		next_note = world.time + 30 SECONDS
+		log_line("out on the tables: [english_list(dishes_out())]; [brain.vars["engine_menu_note"]]; the cook counts [call(brain, "dishes_on_counter")()] on its counter")
+		if(!pantry_noted)
+			pantry_noted = TRUE
+			for(var/obj/structure/closet/C in world)
+				if(istype(get_area(C), /area/crew_quarters/kitchen) || istype(C, /obj/structure/closet/secure_closet/freezer))
+					log_line("closet: [C] ([C.type]) in [get_area(C)] at [bot_coord(get_turf(C))], usable [call(brain, "kitchen_usable")(C) ? "yes" : "no"], locked [C.locked], opened [C.opened], holds [length(C.contents)]")
+			for(var/obj/structure/sink/K in world)
+				if(istype(get_area(K), /area/crew_quarters/kitchen))
+					log_line("sink: [K] in [get_area(K)], usable [call(brain, "kitchen_usable")(K) ? "yes" : "no"]")
+			for(var/obj/machinery/vending/dinnerware/V in world)
+				log_line("vendor: [V] in [get_area(V)], usable [call(brain, "kitchen_usable")(V) ? "yes" : "no"]")
+			var/list/memo = list()
+			log_line("flour in stock: [call(brain, "engine_stock_fluid")(/datum/reagent/consumable/flour, memo)], milk: [call(brain, "engine_stock_fluid")(/datum/reagent/consumable/milk, memo)], eggs: [call(brain, "engine_stock_count")(/obj/item/reagent_containers/food/snacks/egg, null, memo)], meat: [call(brain, "engine_stock_count")(/obj/item/reagent_containers/food/snacks/meat/slab, null, memo)]")
+	var/list/out = dishes_out()
+	for(var/type in out)
+		seen[type] = TRUE
+	// The crew eats: a plate off the kitchen's tables every quarter of a minute
+	if(world.time >= next_eaten)
+		next_eaten = world.time + 15 SECONDS
+		for(var/obj/item/reagent_containers/food/snacks/F in kitchen)
+			if(isturf(F.loc) && (locate(/obj/structure/table) in F.loc) && !is_type_in_list(F, list(/obj/item/reagent_containers/food/snacks/dough, /obj/item/reagent_containers/food/snacks/flatdough, /obj/item/reagent_containers/food/snacks/doughslice)))
+				qdel(F)
+				break
+	return length(seen) >= 3 ? BOT_GYM_PASS : BOT_GYM_PENDING
