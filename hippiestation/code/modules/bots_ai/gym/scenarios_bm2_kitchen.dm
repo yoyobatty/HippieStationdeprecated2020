@@ -1,1 +1,443 @@
 // Bot gym scenarios for the bot content push 2026-11-28, area "kitchen" (goals/recipe_engine.dm).
+//
+// Everything of the engine is reached by name here (text2path(), call(), `:`), so the "before" build of ab_gym.sh compiles with the
+// engine file as it is in HEAD: without the engine these scenarios have nothing to issue, and fail.
+//
+// Layout letters (a real kitchen's furniture): u microwave, p food processor, R the produce smartfridge, H the refrigerator (milk, soy
+// milk, eggs), K the kitchen cabinet (flour, rice, sugar), M the meat freezer, N the dinnerware vendor, s a sink, q a table with the
+// condiments on it (salt, pepper, enzyme, a rolling pin, a knife), b the prep table, t the serving table, y a deep fryer.
+
+/datum/bot_scenario/kitchen
+	job = "Cook"
+	time_limit = 300 SECONDS
+	max_goal_attempts = 3
+	layout = list(
+		"###############",
+		"#R.p.u.t..b...#",
+		"#..........q..#",
+		"#H.K.M.N.s.B..#",
+		"###############")
+	/// The dish to cook, by its name in the crafting menu
+	var/dish_name
+	var/dishes_wanted = 1
+	/// What the produce smartfridge starts with
+	var/list/fridge_stock
+	/// Left out of the kitchen
+	var/list/leave_out
+	/// What the condiment table has on it
+	var/list/condiments = list(/obj/item/reagent_containers/food/condiment/saltshaker, /obj/item/reagent_containers/food/condiment/peppermill,
+		/obj/item/reagent_containers/food/condiment/enzyme, /obj/item/kitchen/rollingpin, /obj/item/kitchen/knife)
+	var/dish_result
+	/// Whether the condiment spot has a table at it
+	var/stock_table = TRUE
+
+/datum/bot_scenario/kitchen/setup()
+	build_pantry()
+
+/// The kitchen's furniture and stock, as at the start of a shift. Called again to put it all back for the next dish of a sweep.
+/datum/bot_scenario/kitchen/proc/build_pantry()
+	for(var/char in placed)
+		for(var/atom/A as anything in placed[char])
+			if(!QDELETED(A))
+				qdel(A)
+	placed = list()
+	for(var/turf/T in markers["u"])
+		place("u", new /obj/machinery/microwave(T))
+	for(var/turf/T in markers["p"])
+		place("p", new /obj/machinery/processor(T))
+	for(var/turf/T in markers["y"])
+		place("y", new /obj/machinery/deepfryer(T))
+	for(var/turf/T in markers["H"])
+		place("H", new /obj/structure/closet/secure_closet/freezer/fridge(T))
+	for(var/turf/T in markers["K"])
+		place("K", new /obj/structure/closet/secure_closet/freezer/kitchen(T))
+	for(var/turf/T in markers["M"])
+		place("M", new /obj/structure/closet/secure_closet/freezer/meat(T))
+	for(var/turf/T in markers["N"])
+		place("N", new /obj/machinery/vending/dinnerware(T))
+	for(var/turf/T in markers["s"])
+		place("s", new /obj/structure/sink/kitchen(T))
+	for(var/turf/T in markers["b"])
+		place("b", new /obj/structure/table(T))
+	for(var/turf/T in markers["q"])
+		if(stock_table)
+			place("q", new /obj/structure/table(T))
+		for(var/path in condiments)
+			new path(T)
+	for(var/turf/T in markers["R"])
+		var/obj/machinery/smartfridge/fridge = new(T)
+		for(var/path in fridge_stock)
+			new path(fridge)
+		fridge.update_icon()
+		place("R", fridge)
+
+/datum/bot_scenario/kitchen/post_spawn()
+	give_job_id(list(ACCESS_KITCHEN))
+
+/// The dish in the cookbook, if the engine's in the build.
+/datum/bot_scenario/kitchen/proc/the_dish(name)
+	if(!text2path("/datum/bot_goal/cook_dish/cook_recipe"))
+		return null
+	return call("/proc/bot_dish_named")(lowertext(name))
+
+/datum/bot_scenario/kitchen/make_goal()
+	var/path = text2path("/datum/bot_goal/cook_dish/cook_recipe")
+	var/datum/dish = the_dish(dish_name)
+	if(!path || !dish)
+		log_line("no recipe engine (or no dish called '[dish_name]') in this build")
+		return null
+	dish_result = dish.vars["result"]
+	return new path(dish)
+
+/// How many of the dish are out on the serving table.
+/datum/bot_scenario/kitchen/proc/served()
+	. = 0
+	if(!dish_result)
+		return
+	for(var/char in list("t", "b", "q"))
+		for(var/turf/T in markers[char])
+			for(var/obj/item/I in T)
+				if(istype(I, dish_result))
+					.++
+
+/datum/bot_scenario/kitchen/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return served() >= dishes_wanted ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// One craft: the parts out of the kitchen, laid out on the prep table, Make
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/kitchen/fried_egg
+	name = "kitchen engine: a fried egg from the pantry (salt, pepper, an egg out of the fridge)"
+	desc = "The crafting menu's Fried egg wants salt, pepper and an egg. The shakers are on the condiment table, the eggs in a locked fridge. The cook takes them to the prep table, lays them out, makes it, and puts it on the counter."
+	dish_name = "Fried egg"
+
+// ---------------------------------------------------------------------------------------------
+// The census: what a real kitchen's pantry runs to
+// ---------------------------------------------------------------------------------------------
+
+/// What Botany delivers to the smartfridge, a spread of the crops that go in dishes (three of each).
+GLOBAL_LIST_INIT(bot_kitchen_produce, list(
+	/obj/item/reagent_containers/food/snacks/grown/potato, /obj/item/reagent_containers/food/snacks/grown/carrot, /obj/item/reagent_containers/food/snacks/grown/tomato,
+	/obj/item/reagent_containers/food/snacks/grown/cabbage, /obj/item/reagent_containers/food/snacks/grown/corn, /obj/item/reagent_containers/food/snacks/grown/eggplant,
+	/obj/item/reagent_containers/food/snacks/grown/apple, /obj/item/reagent_containers/food/snacks/grown/banana, /obj/item/reagent_containers/food/snacks/grown/citrus/orange,
+	/obj/item/reagent_containers/food/snacks/grown/citrus/lemon, /obj/item/reagent_containers/food/snacks/grown/citrus/lime, /obj/item/reagent_containers/food/snacks/grown/chili,
+	/obj/item/reagent_containers/food/snacks/grown/soybeans, /obj/item/reagent_containers/food/snacks/grown/berries, /obj/item/reagent_containers/food/snacks/grown/grapes,
+	/obj/item/reagent_containers/food/snacks/grown/cherries, /obj/item/reagent_containers/food/snacks/grown/pumpkin, /obj/item/reagent_containers/food/snacks/grown/oat,
+	/obj/item/reagent_containers/food/snacks/grown/mushroom/plumphelmet, /obj/item/reagent_containers/food/snacks/grown/mushroom/chanterelle, /obj/item/reagent_containers/food/snacks/grown/garlic,
+	/obj/item/reagent_containers/food/snacks/grown/watermelon, /obj/item/reagent_containers/food/snacks/grown/parsnip, /obj/item/reagent_containers/food/snacks/grown/onion,
+))
+
+/datum/bot_scenario/kitchen/census
+	name = "kitchen engine: how many dishes of the game's cookbook a real kitchen's pantry runs to"
+	desc = "Not a test of the cook but a measure of the pantry: for each food crafting recipe, whether the engine can see a way to the dish from the kitchen's own stock (the fridge, the cabinet, the meat freezer, the dinnerware vendor, the sink, the condiment table, the smartfridge's produce). Logs the numbers and what's most often missing."
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/kitchen/census/setup()
+	fridge_stock = list()
+	for(var/path in GLOB.bot_kitchen_produce)
+		for(var/i in 1 to 3)
+			fridge_stock += path
+	..()
+
+/datum/bot_scenario/kitchen/census/make_goal()
+	return null
+
+/datum/bot_scenario/kitchen/census/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!hascall(brain, "engine_next_action"))
+		fail_reason = "no recipe engine in this build"
+		return BOT_GYM_FAIL
+	call("/proc/bot_cookbook_init")()
+	var/list/book = GLOB.vars["bot_cookbook"]
+	var/prep = first_placed("b")
+	var/list/memo = list()
+	var/ok = 0
+	var/list/missing_counts = list()
+	var/list/doable = list()
+	for(var/datum/dish in book)
+		var/action = call(brain, "engine_next_action")(dish, prep, memo)
+		if(action)
+			ok++
+			doable += dish.vars["name"]
+		else
+			var/why = brain.vars["engine_missing"] || "?"
+			missing_counts[why] = (missing_counts[why] || 0) + 1
+	log_line("CENSUS: [ok] of [length(book)] dishes can be planned from the kitchen's own stock")
+	log_line("CENSUS doable: [english_list(doable)]")
+	var/list/lines = list()
+	for(var/why in missing_counts)
+		lines += "[why] x[missing_counts[why]]"
+	log_line("CENSUS first thing missing, by dish: [english_list(lines)]")
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Longer chains out of the same pantry
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/kitchen/stocked
+	time_limit = 480 SECONDS
+
+/datum/bot_scenario/kitchen/stocked/setup()
+	fridge_stock = list()
+	for(var/path in GLOB.bot_kitchen_produce)
+		for(var/i in 1 to 3)
+			fridge_stock += path
+	..()
+
+/datum/bot_scenario/kitchen/stocked/burger
+	name = "kitchen engine: a burger from raw stock (flour and water to dough, rolled, sliced, baked to a bun; monkey meat to a steak)"
+	desc = "No bun and no steak in the kitchen. Dough is made by pouring flour and water into a glass (from the sink), rolled flat with the rolling pin, cut with the knife, the slices put in the microwave for buns, a slab of monkey meat from the freezer microwaved to a steak, and the burger made at the prep table."
+	dish_name = "Burger"
+
+/datum/bot_scenario/kitchen/stocked/vegetable_soup
+	name = "kitchen engine: vegetable soup (a bowl from the vendor, water from the sink, four vegetables from the smartfridge)"
+	desc = "A bowl bought from the dinnerware vendor, filled at the sink, and four crops out of the smartfridge, laid out on the prep table."
+	dish_name = "Vegetable soup"
+
+/datum/bot_scenario/kitchen/stocked/margherita
+	name = "kitchen engine: a margherita pizza (dough rolled and baked to pizza bread, cheese from milk and enzyme, tomatoes)"
+	desc = "Pizza bread from rolled dough, a wheel of cheese made from milk and enzyme in a glass and cut into wedges, and tomatoes."
+	dish_name = "Margherita pizza"
+
+// ---------------------------------------------------------------------------------------------
+// The sweep: recipes picked from the game's own list, each tried with its ingredients to hand
+// ---------------------------------------------------------------------------------------------
+
+/// How many recipes the sweep tries in all, picked at even steps down the game's list of food crafting recipes, and how many of them
+/// each sweep scenario takes (the 10 minutes a gym server runs for).
+#define BOT_SWEEP_TOTAL 120
+#define BOT_SWEEP_EACH 12
+
+/datum/bot_scenario/kitchen/sweep
+	time_limit = 590 SECONDS
+	max_goal_attempts = 99999
+	// The stock table across the room from the prep table, so everything's a fetch
+	layout = list(
+		"###############",
+		"#u..t.....b...#",
+		"#.............#",
+		"#q..p..B...s..#",
+		"###############")
+	var/served_before = 0
+	stock_table = FALSE
+	condiments = list()
+	/// Whether each dish is made from the pantry (the fridge, the cabinet, the vendor, the sink), rather than from its own ingredients laid out
+	var/from_pantry = FALSE
+	var/dish_time = 90 SECONDS
+	/// Which twelve of the hundred and twenty
+	var/part = 0
+	var/list/dishes
+	var/dish_index = 0
+	var/dish_started = 0
+	var/tried = 0
+	var/right = 0
+	var/list/outcomes
+	var/list/start_items
+	var/datum/active_dish
+	var/log_mark = 1
+
+/datum/bot_scenario/kitchen/sweep/post_spawn()
+	..()
+	brain.diligence = -9 //no going on to the next dish by itself (continue_cook_round()): the sweep hands them out
+	start_items = bot.GetAllContents()
+	if(!text2path("/datum/bot_goal/cook_dish/cook_recipe"))
+		return
+	call("/proc/bot_cookbook_init")()
+	var/list/book = GLOB.vars["bot_cookbook"]
+	dishes = list()
+	if(from_pantry)
+		// What the pantry runs to, every fourth dish of it from this part's
+		var/list/doable = list()
+		var/list/memo = list()
+		for(var/datum/dish in book)
+			if(call(brain, "engine_next_action")(dish, first_placed("b"), memo))
+				doable += dish
+		for(var/i in 0 to 4)
+			var/index = 1 + part + 4 * i
+			if(index <= length(doable))
+				dishes += doable[index]
+	else
+		for(var/i in 1 to BOT_SWEEP_EACH)
+			var/sample = part * BOT_SWEEP_EACH + i - 1
+			var/index = 1 + round(sample * length(book) / BOT_SWEEP_TOTAL)
+			if(index <= length(book))
+				dishes += book[index]
+	outcomes = list()
+
+/// Spawns what a dish takes on the stock table: its items, a beaker for each reagent, its tools.
+/datum/bot_scenario/kitchen/sweep/proc/stock_up(datum/dish)
+	var/turf/T = first_marker("q")
+	for(var/path in dish.vars["items"])
+		var/n = dish.vars["items"][path]
+		if(ispath(path, /obj/item/stack))
+			new path(T, n)
+			continue
+		for(var/i in 1 to n)
+			new path(T)
+	var/list/fluids = list()
+	for(var/reagent in dish.vars["fluids"])
+		fluids[reagent] = dish.vars["fluids"][reagent]
+	for(var/reagent in dish.vars["catalysts"])
+		fluids[reagent] = max(fluids[reagent], dish.vars["catalysts"][reagent])
+	for(var/reagent in fluids)
+		var/obj/item/reagent_containers/glass/beaker/large/B = new(T)
+		B.reagents.add_reagent(reagent, fluids[reagent] + 5)
+	for(var/tool in dish.vars["tools"])
+		if(ispath(tool))
+			new tool(T)
+
+/// What's lying about the arena that the dish left, and what the cook is still carrying of it.
+/datum/bot_scenario/kitchen/sweep/proc/clear_up()
+	for(var/obj/item/I in bot.GetAllContents())
+		if(!(I in start_items))
+			qdel(I)
+	for(var/obj/item/I in arena_area)
+		if(isturf(I.loc) && !(I in start_items))
+			qdel(I)
+
+/datum/bot_scenario/kitchen/sweep/proc/why_not()
+	for(var/i in length(transcript) to log_mark step -1)
+		var/line = transcript[i]
+		for(var/clue in list("can't see how", "isn't getting anywhere", "couldn't make", "nowhere to go", "that's more errands", "didn't manage"))
+			if(findtext(line, clue))
+				var/at = findtext(line, ": ")
+				return copytext(line, at ? at + 2 : 1)
+	return "ran out of time"
+
+/datum/bot_scenario/kitchen/sweep/make_goal()
+	if(!length(dishes) || dish_index >= length(dishes))
+		return null
+	active_dish = dishes[++dish_index]
+	clear_up()
+	if(from_pantry)
+		build_pantry()
+	else
+		stock_up(active_dish)
+	dish_result = active_dish.vars["result"]
+	served_before = served()
+	dish_started = world.time
+	log_mark = length(transcript)
+	tried++
+	log_line("SWEEP [part * BOT_SWEEP_EACH + dish_index]: [active_dish.vars["name"]]")
+	var/path = text2path("/datum/bot_goal/cook_dish/cook_recipe")
+	return new path(active_dish)
+
+/datum/bot_scenario/kitchen/sweep/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!length(dishes))
+		fail_reason = "no recipe engine in this build"
+		return BOT_GYM_FAIL
+	if(active_dish)
+		var/verdict
+		if(served() > served_before)
+			verdict = "OK ([round((world.time - dish_started) / 10)] s)"
+			right++
+		else if(brain.state != BOT_STATE_GOAL && !brain.current_goal && world.time > dish_started + 3 SECONDS)
+			verdict = "FAILED: [why_not()]"
+		else if(world.time > dish_started + dish_time)
+			verdict = "FAILED: [why_not()] (took over [dish_time / 10] s)"
+			brain.drop_goals("the sweep moves on")
+		if(verdict)
+			log_line("SWEEP [part * BOT_SWEEP_EACH + dish_index] [active_dish.vars["name"]]: [verdict]")
+			outcomes += "[active_dish.vars["name"]] [verdict]"
+			active_dish = null
+			if(dish_index >= length(dishes))
+				log_line("SWEEP RESULT part [part + 1]: tried [tried], came out right [right]")
+				// every one but a few: a measure that fails when the engine breaks, not when one odd recipe does
+				if(right * 10 < tried * 5)
+					fail_reason = "only [right] of [tried] came out right"
+					return BOT_GYM_FAIL
+				return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/kitchen/sweep/on_timeout()
+	log_line("SWEEP RESULT part [part + 1] (out of time): tried [tried], came out right [right]")
+	fail_reason = "out of time with [right] of [tried] right"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/kitchen/sweep/p01
+	name = "kitchen sweep 01: recipes 1-12 of 120 with their ingredients to hand"
+	part = 0
+
+/datum/bot_scenario/kitchen/sweep/p02
+	name = "kitchen sweep 02: recipes 13-24 of 120 with their ingredients to hand"
+	part = 1
+
+/datum/bot_scenario/kitchen/sweep/p03
+	name = "kitchen sweep 03: recipes 25-36 of 120 with their ingredients to hand"
+	part = 2
+
+/datum/bot_scenario/kitchen/sweep/p04
+	name = "kitchen sweep 04: recipes 37-48 of 120 with their ingredients to hand"
+	part = 3
+
+/datum/bot_scenario/kitchen/sweep/p05
+	name = "kitchen sweep 05: recipes 49-60 of 120 with their ingredients to hand"
+	part = 4
+
+/datum/bot_scenario/kitchen/sweep/p06
+	name = "kitchen sweep 06: recipes 61-72 of 120 with their ingredients to hand"
+	part = 5
+
+/datum/bot_scenario/kitchen/sweep/p07
+	name = "kitchen sweep 07: recipes 73-84 of 120 with their ingredients to hand"
+	part = 6
+
+/datum/bot_scenario/kitchen/sweep/p08
+	name = "kitchen sweep 08: recipes 85-96 of 120 with their ingredients to hand"
+	part = 7
+
+/datum/bot_scenario/kitchen/sweep/p09
+	name = "kitchen sweep 09: recipes 97-108 of 120 with their ingredients to hand"
+	part = 8
+
+/datum/bot_scenario/kitchen/sweep/p10
+	name = "kitchen sweep 10: recipes 109-120 of 120 with their ingredients to hand"
+	part = 9
+
+#undef BOT_SWEEP_TOTAL
+#undef BOT_SWEEP_EACH
+
+/// The same, but from raw stock: only what the kitchen's pantry has (the fridge, the cabinet, the meat freezer, the dinnerware vendor, the
+/// sink, the smartfridge's produce), the dishes it can see a way to, every fourth of them, the pantry put back between each.
+/datum/bot_scenario/kitchen/sweep/pantry
+	from_pantry = TRUE
+	dish_time = 150 SECONDS
+	time_limit = 590 SECONDS
+	layout = list(
+		"###############",
+		"#R.p.u.t..b...#",
+		"#..........q..#",
+		"#H.K.M.N.s.B..#",
+		"###############")
+	stock_table = TRUE
+	condiments = list(/obj/item/reagent_containers/food/condiment/saltshaker, /obj/item/reagent_containers/food/condiment/peppermill,
+		/obj/item/reagent_containers/food/condiment/enzyme, /obj/item/kitchen/rollingpin, /obj/item/kitchen/knife)
+
+/datum/bot_scenario/kitchen/sweep/pantry/setup()
+	fridge_stock = list()
+	for(var/path in GLOB.bot_kitchen_produce)
+		for(var/i in 1 to 3)
+			fridge_stock += path
+	..()
+
+/datum/bot_scenario/kitchen/sweep/pantry/p1
+	name = "kitchen sweep from the pantry 1: dishes from raw stock, every fourth from the first"
+	part = 0
+
+/datum/bot_scenario/kitchen/sweep/pantry/p2
+	name = "kitchen sweep from the pantry 2: dishes from raw stock, every fourth from the second"
+	part = 1
+
+/datum/bot_scenario/kitchen/sweep/pantry/p3
+	name = "kitchen sweep from the pantry 3: dishes from raw stock, every fourth from the third"
+	part = 2
+
+/datum/bot_scenario/kitchen/sweep/pantry/p4
+	name = "kitchen sweep from the pantry 4: dishes from raw stock, every fourth from the fourth"
+	part = 3

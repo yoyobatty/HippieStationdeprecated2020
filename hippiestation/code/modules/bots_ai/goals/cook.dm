@@ -224,6 +224,15 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_duty/cook/try_start(datum/bot_brain/bot)
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
 		return FALSE
+	// What somebody has asked for first (goals/recipe_engine.dm), then the cookbook as often as the pantry has something in it for
+	// it; the old batches of one ingredient the rest of the time, or when it hasn't
+	var/datum/bot_request/order = bot.next_food_order()
+	if(!order && bot.dishes_on_counter() >= BOT_COOK_COUNTER_TARGET)
+		return FALSE
+	if(order || prob(75))
+		var/datum/bot_goal/engine_goal = bot.engine_dish_goal(order)
+		if(engine_goal && bot.assign_goal(engine_goal))
+			return TRUE
 	if(bot.dishes_on_counter() >= BOT_COOK_COUNTER_TARGET)
 		return FALSE
 	var/datum/bot_recipe/R = bot.pick_recipe()
