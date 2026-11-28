@@ -45,7 +45,7 @@
 
 /datum/bot_scenario/botany/bm2/breed_line
 	name = "bm2 botany: breeds wheat for potency over generations"
-	desc = "Three trays of wheat on E-Z-Nutrient (every harvest mutates the seed), a plant analyzer to read each tray before it's harvested, the best tray's produce through the seed extractor and its seeds back into every tray. Two generations later the line's best potency is above where it began, and the stock it keeps is the best of what it saw."
+	desc = "Three trays of wheat on E-Z-Nutrient (every harvest mutates the seed), a plant analyzer to read each tray before it's harvested, the best tray's produce through the seed extractor and its seeds back into every tray. Three generations later the line's best potency is above where it began, and the stock it keeps is the best of what it saw."
 	layout = list(
 		"###############",
 		"#B............#",
@@ -60,7 +60,7 @@
 	for(var/i in 1 to 3)
 		pack(/obj/item/seeds/wheat)
 	pack(/obj/item/plant_analyzer)
-	begin_line(/obj/item/seeds/wheat, "potency", 3, 3)
+	begin_line(/obj/item/seeds/wheat, "potency", 3, 4)
 
 /datum/bot_scenario/botany/bm2/breed_line/botany_check()
 	if(!("botany_line" in brain.vars))
@@ -74,7 +74,7 @@
 		return BOT_GYM_PENDING
 	var/gens = L.vars["generation"]
 	var/best = L.vars["best_score"]
-	if(gens < 2 || isnull(best))
+	if(gens < 3 || isnull(best))
 		return BOT_GYM_PENDING
 	var/list/start = L.vars["start_stats"]
 	if(best <= start["potency"])
@@ -251,3 +251,324 @@
 		fail_reason = "[tried - right] of [tried] projects started wrong: [english_list(wrong)]"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/datum/bot_scenario/botany/bm2/sweep/post_spawn()
+	..()
+	if("next_breeding_time" in brain.vars)
+		brain.vars["next_breeding_time"] = world.time + 2 HOURS
+
+/datum/bot_scenario/botany/bm2/sweep/issue_goal()
+	return //a sweep drives the botanist itself, from botany_check()
+
+/// What a sweep over genes works with: every gene of one kind that the game's seeds carry, "trait" or "reagent".
+/datum/bot_scenario/botany/bm2/sweep/proc/gene_list(kind, sample)
+	var/list/donors = call("/proc/bot_gene_donors")()
+	var/list/genes = list()
+	for(var/gene in donors)
+		var/weight = call("/proc/bot_gene_weight")(gene)
+		if(!weight)
+			continue
+		if(kind == "trait" ? ispath(gene, /datum/plant_gene) : !ispath(gene, /datum/plant_gene))
+			genes += gene
+	if(sample && length(genes) > sample)
+		genes = shuffle(genes)
+		genes.Cut(sample + 1)
+	return genes
+
+/datum/bot_scenario/botany/bm2/sweep/crazy_recipes
+	name = "bm2 botany sweep: a crazy plant recipe for every gene the game has"
+	desc = "For every trait gene and a sample of reagent genes, the botanist is made to build a crazy-plant recipe around it, then asked what it would do first: it has to be a recipe with that gene, a donor that carries it, and a first step (buy or hack the donor chain's first species) that matches the cheapest way to the donor."
+	layout = list(
+		"#######",
+		"#B..MQ#",
+		"#######")
+	time_limit = 150 SECONDS
+
+/datum/bot_scenario/botany/bm2/sweep/crazy_recipes/post_spawn()
+	..()
+	pack(/obj/item/disk/plantgene)
+	pack(/obj/item/disk/plantgene)
+
+/datum/bot_scenario/botany/bm2/sweep/crazy_recipes/botany_check()
+	if(!hascall(brain, "make_gene_recipe"))
+		fail_reason = "no crazy plants: the botanist knows six hand-written recipes"
+		return BOT_GYM_FAIL
+	var/list/genes = gene_list("trait") + gene_list("reagent", 30)
+	var/list/have = call(brain, "mutation_sources")()
+	var/list/donors = call("/proc/bot_gene_donors")()
+	var/tried = 0
+	var/right = 0
+	var/list/wrong = list()
+	var/list/out_of_reach = list()
+	for(var/gene in genes)
+		var/name = call("/proc/bot_gene_name")(gene)
+		var/reachable = FALSE
+		for(var/donor_species in donors[gene])
+			var/list/way = call("/proc/bot_mutation_chain")(donor_species, have)
+			if(length(way) && call("/proc/bot_mutation_chain_cost")(way, have) <= 24)
+				reachable = TRUE
+		if(!reachable)
+			out_of_reach += name //only lavaland and the like carry it: nobody can plan a way to it
+			continue
+		tried++
+		var/datum/botany_recipe/R
+		for(var/base in list(/obj/item/seeds/wheat, /obj/item/seeds/watermelon, /obj/item/seeds/potato, /obj/item/seeds/tomato)) //a base that takes it
+			R = call(brain, "make_gene_recipe")(base, 1, gene)
+			if(R)
+				break
+		if(!R || length(R.genes) != 1 || R.genes[1][1] != gene)
+			wrong += "[name] (no recipe)"
+			continue
+		var/donor = R.genes[1][2]
+		var/list/chain = call("/proc/bot_mutation_chain")(donor, have)
+		brain.botany_project = new /datum/botany_project(R)
+		var/datum/bot_goal/G = brain.botany_project_next_goal()
+		var/ok = FALSE
+		if(G && istype(G, /datum/bot_goal/botany_project_errand/buy_project_seeds))
+			var/datum/bot_goal/botany_project_errand/buy_project_seeds/B = G
+			ok = length(chain) && B.species == chain[1]
+		else if(G && istype(G, /datum/bot_goal/botany_project_errand/hack_seed_vendor))
+			ok = length(chain) && have[chain[1]] > 1
+		if(ok)
+			right++
+		else
+			wrong += "[name] ([G ? G.type : "nothing"])"
+		brain.botany_project = null
+	report("crazy plant recipes", tried, right, "[length(wrong) ? "wrong: [english_list(wrong)]; " : ""]no donor in reach for [english_list(out_of_reach)]")
+	if(right < tried)
+		fail_reason = "[tried - right] of [tried] genes didn't get a recipe: [english_list(wrong)]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Splices each gene of a list into a seed with the DNA manipulator, the way a project does: extract it from a donor onto a disk, put the
+/// disk's gene into a base seed.
+/datum/bot_scenario/botany/bm2/sweep/splice
+	layout = list(
+		"#########",
+		"#B..Q...#",
+		"#########")
+	time_limit = 540 SECONDS
+	var/gene_kind = "trait"
+	var/sample = 0
+	var/list/genes
+	var/at = 0
+	var/stage = "start"
+	var/stage_since = 0
+	var/tried = 0
+	var/right = 0
+	var/list/wrong = list()
+	var/gene
+	var/donor_species
+	var/datum/botany_recipe/recipe
+
+/datum/bot_scenario/botany/bm2/sweep/splice/proc/clean_up()
+	var/obj/machinery/plantgenes/M = first_placed("Q")
+	if(M)
+		if(M.seed)
+			qdel(M.seed)
+			M.seed = null
+		if(M.disk)
+			qdel(M.disk)
+			M.disk = null
+		M.update_genes()
+		M.update_icon()
+	for(var/obj/item/I in bot.GetAllContents())
+		if(istype(I, /obj/item/seeds) || istype(I, /obj/item/disk/plantgene))
+			qdel(I)
+	for(var/obj/item/I in range(1, bot))
+		if(istype(I, /obj/item/seeds) || istype(I, /obj/item/disk/plantgene))
+			qdel(I)
+
+/datum/bot_scenario/botany/bm2/sweep/splice/botany_check()
+	if(!hascall(brain, "mutation_sources"))
+		fail_reason = "no gene pool: the botanist knows what six recipes say"
+		return BOT_GYM_FAIL
+	if(!genes)
+		genes = gene_list(gene_kind, sample)
+		log_line("sweeping [length(genes)] [gene_kind] genes")
+	var/obj/machinery/plantgenes/M = first_placed("Q")
+	switch(stage)
+		if("start")
+			if(at >= length(genes))
+				report("splicing [gene_kind] genes", tried, right, length(wrong) ? "wrong: [english_list(wrong)]" : null)
+				if(right < tried * 0.9)
+					fail_reason = "[tried - right] of [tried] genes didn't splice: [english_list(wrong)]"
+					return BOT_GYM_FAIL
+				return BOT_GYM_PASS
+			clean_up()
+			gene = genes[++at]
+			var/list/donors = call("/proc/bot_gene_donors")()
+			donor_species = pick(donors[gene])
+			var/obj/item/seeds/base = new /obj/item/seeds/wheat
+			var/obj/item/seeds/donor = new donor_species
+			var/datum/plant_gene/probe = call("/proc/bot_new_gene")(gene, 0.1)
+			if(!probe.can_add(base))
+				qdel(probe)
+				qdel(base)
+				qdel(donor)
+				return BOT_GYM_PENDING //wheat cannot take it: not tried
+			qdel(probe)
+			donor.forceMove(bot.back) //into the pack, the way what it was handed would be: not a worn item the scenario put on it mid-run
+			base.forceMove(bot.back)
+			var/obj/item/disk/plantgene/blank = new
+			blank.forceMove(bot.back)
+			recipe = new /datum/botany_recipe
+			recipe.name = "[call("/proc/bot_gene_name")(gene)] wheat"
+			recipe.base = /obj/item/seeds/wheat
+			recipe.genes = list(list(gene, donor_species))
+			tried++
+			brain.assign_goal(new /datum/bot_goal/botany_project_errand/extract_gene(M, donor, gene))
+			stage = "extract"
+			stage_since = world.time
+		if("extract")
+			if(brain.current_goal && world.time < stage_since + 40 SECONDS)
+				return BOT_GYM_PENDING
+			if(brain.current_goal)
+				brain.give_up_goal()
+			var/has_disk = FALSE
+			for(var/obj/item/disk/plantgene/D in bot.GetAllContents())
+				if(bot_disk_holds(D, gene))
+					has_disk = TRUE
+			if(!has_disk)
+				wrong += "[call("/proc/bot_gene_name")(gene)] (extract)"
+				stage = "start"
+				return BOT_GYM_PENDING
+			var/obj/item/seeds/base
+			for(var/obj/item/seeds/S in bot.GetAllContents())
+				if(S.type == /obj/item/seeds/wheat)
+					base = S
+			if(!base)
+				wrong += "[call("/proc/bot_gene_name")(gene)] (no base)"
+				stage = "start"
+				return BOT_GYM_PENDING
+			brain.assign_goal(new /datum/bot_goal/botany_project_errand/splice_seed(M, base, recipe))
+			stage = "splice"
+			stage_since = world.time
+		if("splice")
+			if(brain.current_goal && world.time < stage_since + 40 SECONDS)
+				return BOT_GYM_PENDING
+			if(brain.current_goal)
+				brain.give_up_goal()
+			var/ok = FALSE
+			for(var/obj/item/seeds/S in bot.GetAllContents())
+				if(S.type == /obj/item/seeds/wheat && bot_seed_has_gene(S, gene))
+					ok = TRUE
+			if(ok)
+				right++
+			else
+				wrong += "[call("/proc/bot_gene_name")(gene)] (splice)"
+			stage = "start"
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/bm2/sweep/splice/traits
+	name = "bm2 botany sweep: splicing every trait gene the game has"
+	desc = "Each trait gene (glow, slippery skin, bluespace, liquid contents, densified chemicals, and the rest) taken out of a donor seed that carries it onto a disk and spliced into a wheat seed with the DNA manipulator, one after another."
+	gene_kind = "trait"
+
+/datum/bot_scenario/botany/bm2/sweep/splice/reagents
+	name = "bm2 botany sweep: splicing a sample of reagent genes"
+	desc = "The same for thirty of the reagent genes the game's seeds carry, picked at random."
+	gene_kind = "reagent"
+	sample = 30
+	time_limit = 560 SECONDS
+
+// ---------------------------------------------------------------------------------------------
+// Projects out of the game's own lists, run for real
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/botany/bm2/project
+	time_limit = 240 SECONDS
+	layout = list(
+		"###############",
+		"#B............#",
+		"#.H..H..H.....#",
+		"#.............#",
+		"#.M..Z..K.t.u.#",
+		"#.N..Q........#",
+		"###############")
+	/// What the project is made of: set in post_spawn(), which asks the botanist for it by name.
+	var/datum/botany_recipe/recipe
+
+/datum/bot_scenario/botany/bm2/project/setup()
+	..()
+	for(var/obj/machinery/vending/V in placed["M"]) //a shelf with a few more than three packets of each: a mutation that comes up with no yield costs a second try
+		for(var/datum/data/vending_product/R in V.product_records + V.hidden_records)
+			R.amount = 9
+
+/datum/bot_scenario/botany/bm2/project/post_spawn()
+	..()
+	brain.next_botany_project_time = 0
+	recipe = make_recipe()
+	if(!recipe)
+		return
+	brain.botany_project = new /datum/botany_project(recipe)
+	brain.next_botany_check_time = world.time
+
+/datum/bot_scenario/botany/bm2/project/proc/make_recipe()
+	return null
+
+/// The produce of the project's species the bot has, or has left on the counter, whose seed has what it should.
+/datum/bot_scenario/botany/bm2/project/proc/made_items(species)
+	. = list()
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in bot.GetAllContents())
+		if(G.seed && G.seed.type == species)
+			. += G
+	var/obj/structure/table/T = first_placed("t")
+	if(T)
+		for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
+			if(G.seed && G.seed.type == species)
+				. += G
+
+/datum/bot_scenario/botany/bm2/project/mutate_oats
+	name = "bm2 botany: mutates oats, a species the hand-written list did not have"
+	desc = "A project made from the game's mutation graph: oats come from wheat (its mutatelist), wheat is on the MegaSeed's shelf. Buy wheat, plant two mutation trays, feed Left 4 Zed, pour 50u of unstable mutagen, dig out whatever it turned into by mistake (meat wheat), lock the oats with Robust Harvest, harvest them and leave some on the counter."
+	time_limit = 400 SECONDS
+
+/datum/bot_scenario/botany/bm2/project/mutate_oats/make_recipe()
+	if(!hascall(brain, "species_recipe"))
+		return null
+	return call(brain, "species_recipe")(/obj/item/seeds/wheat/oat)
+
+/datum/bot_scenario/botany/bm2/project/mutate_oats/post_spawn()
+	..()
+	pack(/obj/item/shovel/spade)
+	var/obj/item/reagent_containers/glass/beaker/bluespace/B = new(bot)
+	B.reagents.add_reagent(/datum/reagent/toxin/mutagen, 150)
+	bot.equip_to_slot_or_del(B, ITEM_SLOT_BACKPACK)
+
+/datum/bot_scenario/botany/bm2/project/mutate_oats/botany_check()
+	if(!recipe)
+		fail_reason = "no projects out of the mutation graph: the botanist knows five hand-written species"
+		return BOT_GYM_FAIL
+	if(length(made_items(/obj/item/seeds/wheat/oat) - list()))
+		var/obj/structure/table/T = first_placed("t")
+		for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
+			if(G.seed && G.seed.type == /obj/item/seeds/wheat/oat)
+				return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/bm2/project/crazy_melons
+	name = "bm2 botany: grows a slippery watermelon out of the gene pool"
+	desc = "A project made from the game's gene pool: the botanist builds a recipe for watermelons with the slippery skin gene (the donor is whatever species carries it, bananas here), buys both off the MegaSeed, takes the gene out of the bananas onto a disk with the DNA manipulator, splices it into the watermelon, plants it, harvests, and leaves some on the counter."
+	time_limit = 420 SECONDS
+
+/datum/bot_scenario/botany/bm2/project/crazy_melons/make_recipe()
+	if(!hascall(brain, "make_gene_recipe"))
+		return null
+	return call(brain, "make_gene_recipe")(/obj/item/seeds/watermelon, 1, /datum/plant_gene/trait/slip)
+
+/datum/bot_scenario/botany/bm2/project/crazy_melons/post_spawn()
+	..()
+	pack(/obj/item/disk/plantgene)
+	pack(/obj/item/disk/plantgene)
+
+/datum/bot_scenario/botany/bm2/project/crazy_melons/botany_check()
+	if(!recipe)
+		fail_reason = "no crazy plants out of the gene pool"
+		return BOT_GYM_FAIL
+	var/obj/structure/table/T = first_placed("t")
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
+		if(G.seed && G.seed.type == /obj/item/seeds/watermelon && bot_seed_has_gene(G.seed, /datum/plant_gene/trait/slip))
+			log_line("SWEEP crazy plant: [recipe.name] grown and on the counter")
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING

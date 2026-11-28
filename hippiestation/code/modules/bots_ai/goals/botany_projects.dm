@@ -230,7 +230,11 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	if(is_line_tray(H))
 		return "breed"
 	var/want = botany_project.lab_trays[H]
-	return (H.myseed.type == want || bot_seed_is_experimental(H.myseed)) ? "grow" : "mutate"
+	if(H.myseed.type == want || bot_seed_is_experimental(H.myseed))
+		return "grow"
+	// Only a seed that can still turn into it is worth the Left 4 Zed and the mutagen: one that has mutated into something else is a
+	// dead end (obtain_species_goal() digs it out), and 50u of mutagen poured on a meat wheat does nothing.
+	return (want in H.myseed.mutatelist) ? "mutate" : "dead end"
 
 /// Seeds the project needs are not for ordinary planting.
 /datum/bot_brain/proc/is_reserved_seed(obj/item/seeds/S)
