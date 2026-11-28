@@ -293,7 +293,7 @@
 		// Start filling
 		if(item_type == "pill")
 			var/obj/item/reagent_containers/pill/P
-			var/target_loc = drop_location()
+			var/target_loc = bottle ? bottle : drop_location() // hippie -- a loaded pill bottle takes the pills (it was drop_location(): the room in the bottle was worked out and nothing ever went in)
 			var/drop_threshold = INFINITY
 			if(bottle)
 				var/datum/component/storage/STRB = bottle.GetComponent(
