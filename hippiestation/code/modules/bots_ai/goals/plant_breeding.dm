@@ -708,15 +708,34 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 		weighted[species] = w
 	return length(weighted) ? pickweight(weighted) : null
 
-/// plantname -> how many pieces of it are in the produce fridge (what the kitchen has to cook with).
-/datum/bot_brain/proc/produce_in_fridge()
-	. = list()
+/datum/bot_brain
+	/// plantname -> how many pieces of it were in the produce fridge the last time the bot was beside it, and when that was.
+	var/list/fridge_seen
+	var/fridge_seen_at = 0
+
+/// A look at the produce fridge, if the bot is close enough to see through its glass: what's in it is what it knows of it from then on.
+/// Called when it's idle in the bay and when it has just stocked it.
+/datum/bot_brain/proc/look_at_fridge()
 	var/obj/machinery/smartfridge/F = find_produce_fridge()
-	if(!F)
-		return
+	if(!F || get_dist(owner, F) > 2 || !(F in view(3, owner)))
+		return FALSE
+	var/list/seen = list()
 	for(var/obj/item/reagent_containers/food/snacks/grown/G in F)
 		if(G.seed)
-			.[G.seed.plantname] = (.[G.seed.plantname] || 0) + 1
+			seen[G.seed.plantname] = (seen[G.seed.plantname] || 0) + 1
+	fridge_seen = seen
+	fridge_seen_at = world.time
+	return TRUE
+
+/// plantname -> how many pieces of it were in the produce fridge when the bot last looked (what the kitchen has to cook with, as far as it
+/// knows). A fridge it has never looked at tells it nothing, so no crop is short; one it looked at long ago counts for half.
+/datum/bot_brain/proc/produce_in_fridge()
+	. = list()
+	if(!fridge_seen)
+		return
+	var/stale = (world.time - fridge_seen_at) > 15 MINUTES
+	for(var/plantname in fridge_seen)
+		.[plantname] = stale ? round(fridge_seen[plantname] / 2) : fridge_seen[plantname]
 
 /// A stat with room left to go up on this species: potency below 90, yield below 9, production above 2, endurance below 90.
 /datum/bot_brain/proc/pick_line_stat(species)

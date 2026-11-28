@@ -866,12 +866,18 @@
 
 /datum/bot_scenario/botany/bm2/sweep/picks_what_is_wanted
 	name = "bm2 botany sweep: which crop a line goes for when Chemistry wants poppies or the fridge is short"
-	desc = "A farmer picks a crop for a line sixty times, and four hundred for the second part: with Chemistry asking for poppies it picks poppies most of the time; with the fridge stuffed with wheat and nothing else it picks wheat less than it otherwise would."
+	desc = "A farmer picks a crop for a line again and again: with Chemistry asking for poppies it picks poppies most of the time. With the fridge stuffed with wheat it picks wheat less often, but only once it has looked at the fridge: from across the room, never having been beside it, it knows nothing of what is in it; and after it has walked away and the wheat has been taken out it still goes by what it last saw."
 	layout = list(
 		"#########",
 		"#B..M.R.#",
 		"#########")
 	time_limit = 60 SECONDS
+
+/datum/bot_scenario/botany/bm2/sweep/picks_what_is_wanted/proc/wheats(draws)
+	. = 0
+	for(var/i in 1 to draws)
+		if(call(brain, "pick_line_species")() == /obj/item/seeds/wheat)
+			.++
 
 /datum/bot_scenario/botany/bm2/sweep/picks_what_is_wanted/botany_check()
 	if(!hascall(brain, "pick_line_species"))
@@ -879,30 +885,42 @@
 		return BOT_GYM_FAIL
 	brain.botany_temperament = "farmer"
 	var/poppies = 0
-	var/wheat_plain = 0
-	var/wheat_stuffed = 0
 	var/trials = 60
-	var/more = 400 //a species is one in twenty, so the comparison takes more draws than the poppies do
-	for(var/i in 1 to more)
-		if(call(brain, "pick_line_species")() == /obj/item/seeds/wheat)
-			wheat_plain++
+	var/more = 1000 //a species is one in twenty, so the comparisons take more draws than the poppies do
+	var/wheat_plain = wheats(more)
 	GLOB.bot_poppies_wanted_at = world.time
 	for(var/i in 1 to trials)
 		if(call(brain, "pick_line_species")() == /obj/item/seeds/poppy)
 			poppies++
 	GLOB.bot_poppies_wanted_at = 0
 	var/obj/machinery/smartfridge/F = first_placed("R")
+	var/list/stuffing = list()
 	for(var/i in 1 to 20)
-		new /obj/item/reagent_containers/food/snacks/grown/wheat(F)
-	for(var/i in 1 to more)
-		if(call(brain, "pick_line_species")() == /obj/item/seeds/wheat)
-			wheat_stuffed++
-	report("choice of crop", 2, (poppies >= trials * 0.5) + (wheat_stuffed < wheat_plain), "poppies picked [poppies] of [trials] when asked for; wheat [wheat_plain] of [more] with an empty fridge, [wheat_stuffed] of [more] with twenty in it")
+		stuffing += new /obj/item/reagent_containers/food/snacks/grown/wheat(F)
+	var/wheat_unseen = wheats(more) //across the room, never looked: it can't know
+	var/can_look = hascall(brain, "look_at_fridge")
+	var/wheat_seen = more
+	var/wheat_remembered = more
+	if(can_look)
+		bot.forceMove(get_step(F, WEST)) //beside it
+		call(brain, "look_at_fridge")()
+		wheat_seen = wheats(more)
+		bot.forceMove(first_marker("B")) //away again, and somebody has taken the wheat out
+		for(var/obj/item/I in stuffing)
+			qdel(I)
+		wheat_remembered = wheats(more)
+	report("choice of crop", 3, (poppies >= trials * 0.5) + (wheat_unseen >= wheat_plain * 0.6) + (wheat_seen < wheat_plain * 0.5 && wheat_remembered < wheat_plain * 0.5), "poppies picked [poppies] of [trials] when asked for; wheat [wheat_plain] of [more] with an empty fridge, [wheat_unseen] with twenty in a fridge it has not looked at, [wheat_seen] after a look, [wheat_remembered] once it was away and the wheat gone")
 	if(poppies < trials * 0.5)
 		fail_reason = "picked poppies [poppies] times of [trials] with Chemistry asking"
 		return BOT_GYM_FAIL
-	if(wheat_stuffed >= wheat_plain)
-		fail_reason = "picked wheat as often with the fridge stuffed with it ([wheat_stuffed] against [wheat_plain])"
+	if(wheat_unseen < wheat_plain * 0.6)
+		fail_reason = "picked wheat [wheat_unseen] times of [more] against [wheat_plain] when the fridge across the room had twenty in it: it read the fridge without being beside it"
+		return BOT_GYM_FAIL
+	if(wheat_seen >= wheat_plain * 0.5)
+		fail_reason = "picked wheat [wheat_seen] times of [more] against [wheat_plain] after a look at a fridge stuffed with it"
+		return BOT_GYM_FAIL
+	if(wheat_remembered >= wheat_plain * 0.5)
+		fail_reason = "forgot what it saw: wheat [wheat_remembered] of [more] against [wheat_plain] with the fridge out of sight"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
