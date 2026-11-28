@@ -516,6 +516,7 @@ GLOBAL_VAR(atmos_bench_updaters)
 	var/total_turns = SSair.tile_engine_total_turns
 	var/air_sent = SSair.tile_engine_air_sent_count
 	var/air_kept = SSair.tile_engine_air_kept_count
+	var/list/pipe_before = SSair.tile_engine_pipeline_stats()
 	var/list/series = list()
 	GLOB.atmos_bench_recording = TRUE
 	while(world.time < start_time + length)
@@ -544,6 +545,12 @@ GLOBAL_VAR(atmos_bench_updaters)
 		. += "  tile engine, ms per SSair fire: packing [round((SSair.tile_engine_pack_ms - pack_ms) / fires, 0.01)], the engine itself [round((SSair.tile_engine_native_ms - native_ms) / fires, 0.01)], following up [round((SSair.tile_engine_apply_ms - apply_ms) / fires, 0.01)]"
 		. += "  tile engine, per SSair fire: [round((SSair.tile_engine_total_packed - total_packed) / fires, 0.1)] turfs packed, [round((SSair.tile_engine_total_turns - total_turns) / fires, 0.1)] had a turn, [round((SSair.tile_engine_total_changed - total_changed) / fires, 0.1)] changed, [round((SSair.tile_engine_total_rounds - total_rounds) / fires, 0.1)] rounds"
 		. += "  tile engine keeping air ([SSair.tile_engine_air]), per SSair fire: [round((SSair.tile_engine_air_sent_count - air_sent) / fires, 0.1)] turfs sent their air, [round((SSair.tile_engine_air_kept_count - air_kept) / fires, 0.1)] the engine had"
+		var/list/pipe_now = SSair.tile_engine_pipeline_stats()
+		if(length(pipe_now) >= 20)
+			var/list/d = list()
+			for(var/i in 1 to 20)
+				d += pipe_now[i] - (length(pipe_before) >= 20 ? pipe_before[i] : 0)
+			. += "  tile engine pipeline ([SSair.tile_engine_pipeline]): [d[1]] launched, [d[2]] done before needed, [d[3]] waited for ([round(d[4] / max(1, d[3]) / 1000, 0.01)] ms a wait), worker [round(d[5] / max(1, d[1]) / 1000, 0.01)] ms a tick, launching [round(d[19] / max(1, d[1]) / 1000, 0.01)] ms; [d[6]] taken ([round(d[20] / max(1, d[6]))] tiles each); valid [d[7]], not: incomplete [d[8]], touched [d[9]], event [d[10]], other fire [d[11]], planetary [d[12]]; checked [d[13]] valid with [d[14]] wrong ([d[15]] tiles), [d[16]] invalid with [d[17]] wrong ([d[18]] tiles)"
 		if(SSair.tile_engine_own != "off")
 			var/list/own = SSair.tile_engine_own_checked
 			. += "  tile engine keeping LINDA's state ([SSair.tile_engine_own]): [SSair.tile_engine_groups_broken] group breakdowns and [SSair.tile_engine_groups_dismantled] dismantled in all[SSair.tile_engine_owns ? ", groups' step [round(SSair.tile_engine_groups_ms, 0.1)] ms in all" : ""][length(own) >= 8 ? "; checked [own[1]] ticks: [own[2]] with a different active list, [own[3]] tickers, [own[4]] burning and [own[5]] drawn different, [own[6]] ticks with different groups, [own[7]] group breakdowns checked and [own[8]] different[length(own) >= 9 ? " ([own[9]] not exactly the same)" : ""]" : ""]"

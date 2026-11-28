@@ -391,6 +391,21 @@ GLOBAL_DATUM(stress_bench, /datum/stress_bench)
 	.["#turns"] = SSair.tile_engine_total_turns
 	for(var/part in SSair.tile_engine_apply_parts)
 		.["apply [part]"] = SSair.tile_engine_apply_parts[part]
+	// atmos-engine-pipeline (pipeline.rs S_*): counts, and the waits and the worker's time in ms
+	var/list/pipe = SSair.tile_engine_pipeline_stats()
+	if(length(pipe) >= 20)
+		.["#pipe launched"] = pipe[1]
+		.["#pipe waited"] = pipe[3]
+		.["pipe wait"] = pipe[4] / 1000
+		.["pipe worker"] = pipe[5] / 1000
+		.["#pipe taken"] = pipe[6]
+		.["#pipe valid"] = pipe[7]
+		.["#pipe incomplete"] = pipe[8]
+		.["#pipe touched"] = pipe[9]
+		.["#pipe event"] = pipe[10]
+		.["#pipe checked"] = pipe[13]
+		.["#pipe wrong ticks"] = pipe[14]
+		.["#pipe wrong tiles"] = pipe[15]
 
 /// Who counts as a player watching: up to STRESS_BENCH_EYES living bots, the same ones while they live
 /datum/stress_bench/proc/refresh_eyes()

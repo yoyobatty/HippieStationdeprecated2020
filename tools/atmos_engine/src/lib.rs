@@ -10,6 +10,7 @@
 
 pub mod engine;
 pub mod machines;
+pub mod pipeline;
 pub mod pipes;
 pub mod reactions;
 pub mod world;
@@ -279,9 +280,22 @@ struct State {
 	machines: machines::Machines,
 	/// Pipe networks' mixtures as DM holds them after they were last evened out (pipes.rs)
 	pipes: pipes::Pipes,
+	/// The next tick worked out on a thread of its own (atmos-engine-pipeline, pipeline.rs)
+	pipe: pipeline::Pipe,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+/// The state, once the pipeline's worker (if it's at work) is done with it: every call that could change what the worker
+/// reads (the config, Known, World) or replace the state takes it this way. Only calls that leave those alone take
+/// STATE.lock() themselves: archives, react_sample, own_turn, machine_wakes, reconcile, pipes_check.
+fn lock_settled() -> std::sync::MutexGuard<'static, Option<State>> {
+	let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+	if let Some(state) = guard.as_mut() {
+		state.pipe.settle();
+	}
+	guard
+}
 
 /// Runs one of the calls, turning an error or a panic into a negative number for DM and a line in the server log
 fn guarded(name: &str, call: impl FnOnce() -> Result<f32, String>) -> ByondValue {
@@ -327,7 +341,7 @@ pub unsafe extern "C" fn atmos_engine_setup(argc: u32, argv: *const ByondValue) 
 			gas_lookup[path.data as usize] = index as u8;
 		}
 		let gases = config.gases as f32;
-		*STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(State {
+		*lock_settled() = Some(State {
 			config,
 			tick: Tick::new(),
 			known: Known::default(),
@@ -364,6 +378,7 @@ pub unsafe extern "C" fn atmos_engine_setup(argc: u32, argv: *const ByondValue) 
 			own_log: Vec::new(),
 			machines: machines::Machines::default(),
 			pipes: pipes::Pipes::default(),
+			pipe: pipeline::Pipe::default(),
 		});
 		Ok(gases)
 	})
@@ -393,7 +408,7 @@ pub unsafe extern "C" fn atmos_engine_run(argc: u32, argv: *const ByondValue) ->
 		if args.len() < 6 {
 			return Err(format!("{} arguments, wanted turfs, tiles, adjacent, planetary, awake and wanted", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("ran before setup")?;
 		let awake = args[4].as_number() != 0.0;
 		if awake {
@@ -621,7 +636,7 @@ pub unsafe extern "C" fn atmos_engine_results(argc: u32, argv: *const ByondValue
 		if args.len() < 17 {
 			return Err(format!("{} arguments, wanted 17", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("results before setup")?;
 		let tick = &state.tick;
 		let out = &mut state.out;
@@ -727,7 +742,7 @@ pub unsafe extern "C" fn atmos_engine_native_reactions(argc: u32, argv: *const B
 			return Err("wanted the settings list".into());
 		}
 		let settings = read_numbers(api, &args[0])?;
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("native_reactions before setup")?;
 		state.config.native = if settings.is_empty() { None } else { Some(reactions::NativeReactions::parse(&settings, &state.config)?) };
 		Ok(1.0)
@@ -746,7 +761,7 @@ pub unsafe extern "C" fn atmos_engine_reaction_effects(argc: u32, argv: *const B
 		if args.len() < 13 {
 			return Err(format!("{} arguments, wanted 13 lists", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("reaction_effects before setup")?;
 		let tick = &state.tick;
 		let fx = &tick.effects;
@@ -874,7 +889,7 @@ pub unsafe extern "C" fn atmos_engine_air_check(argc: u32, argv: *const ByondVal
 	let args = arguments(argc, argv);
 	guarded("air_check", || {
 		let api = api().ok_or("byondcore.dll doesn't have Byond_ReadList and Byond_WriteList")?;
-		let guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let guard = lock_settled();
 		let state = guard.as_ref().ok_or("air_check before setup")?;
 		let Some(out) = args.first() else {
 			return Err("no list to write into".into());
@@ -895,7 +910,7 @@ pub unsafe extern "C" fn atmos_engine_cache_check(argc: u32, argv: *const ByondV
 	guarded("cache_check", || {
 		let api = api().ok_or("byondcore.dll doesn't have Byond_ReadList and Byond_WriteList")?;
 		let out = args.first().ok_or("no list")?;
-		let guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let guard = lock_settled();
 		let state = guard.as_ref().ok_or("cache_check before setup")?;
 		write_values(api, out, &[ByondValue::num(state.shadow_checked as f32), ByondValue::num(state.shadow_mismatches as f32)])?;
 		Ok(1.0)
@@ -911,7 +926,7 @@ pub unsafe extern "C" fn atmos_engine_write_setup(argc: u32, argv: *const ByondV
 	let args = arguments(argc, argv);
 	guarded("write_setup", || {
 		let api = api().ok_or("byondcore.dll doesn't have Byond_ReadList and Byond_WriteList")?;
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("write_setup before setup")?;
 		state.write_ready = false;
 		let Some(writer) = writer() else {
@@ -970,7 +985,7 @@ pub unsafe extern "C" fn atmos_engine_write(argc: u32, argv: *const ByondValue) 
 		if args.len() < 3 {
 			return Err(format!("{} arguments, wanted refs, removed and hot", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("write before setup")?;
 		if !state.write_ready {
 			return Err("write before write_setup".into());
@@ -1095,7 +1110,7 @@ fn learn_rows(known: &mut Known, gas_lookup: &[u8], turfs: &[ByondValue], rows: 
 }
 
 /// Puts a turf the engine has everything for into the tick
-fn add_known(tick: &mut Tick, known: &Known, world: &World, id: u32, awake: bool, gases: &mut Vec<(usize, f64)>) -> Result<(), String> {
+pub(crate) fn add_known(tick: &mut Tick, known: &Known, world: &World, id: u32, awake: bool, gases: &mut Vec<(usize, f64)>) -> Result<(), String> {
 	let (kind, adjacent) = known.get(id).ok_or_else(|| format!("turf {id}'s kind and neighbours were never sent"))?;
 	if kind == KIND_NO_AIR {
 		tick.add(NewTile {
@@ -1160,7 +1175,7 @@ pub unsafe extern "C" fn atmos_engine_own_load(argc: u32, argv: *const ByondValu
 		if args.len() < 4 {
 			return Err(format!("{} arguments, wanted active, tickers, burning and groups", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("own_load before setup")?;
 		let mut values = Vec::new();
 		read_values(api, &args[0], &mut values)?;
@@ -1207,14 +1222,21 @@ pub unsafe extern "C" fn atmos_engine_own_sync(argc: u32, argv: *const ByondValu
 		if args.len() < 3 {
 			return Err(format!("{} arguments, wanted events, touched and dirty", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("own_sync before setup")?;
-		let State { turfs, world, known, machines, .. } = &mut *state;
+		if let Some(error) = state.pipe.error.take() {
+			return Err(error);
+		}
+		let State { turfs, world, known, machines, pipe, .. } = &mut *state;
 		// DM touching a turf's air doesn't wake the idle machines the engine watches on it: most touches are only looks (air
 		// alarms, breathing), and anything that changes the air for real calls add_to_active(), which wakes them in DM
 		read_values(api, &args[1], turfs)?;
 		for turf in turfs.iter() {
-			known.forget_air(turf_number(turf)?);
+			let id = turf_number(turf)?;
+			if pipe.reads(id) {
+				pipe.invalidate(pipeline::TOUCHED);
+			}
+			known.forget_air(id);
 		}
 		if let Some(list) = args.get(3).filter(|list| list.kind != TYPE_NULL) {
 			read_values(api, list, turfs)?;
@@ -1244,6 +1266,9 @@ pub unsafe extern "C" fn atmos_engine_own_sync(argc: u32, argv: *const ByondValu
 		for pair in turfs.chunks(2) {
 			let kind = pair[0].as_number() as u32;
 			let id = turf_number(&pair[1])?;
+			if pipe.out.is_some() && pipeline_event_breaks(pipe, world, kind, id) {
+				pipe.invalidate(pipeline::EVENT);
+			}
 			if !world.event(kind, id) {
 				return Err(format!("event {kind} isn't one the engine knows"));
 			}
@@ -1254,10 +1279,28 @@ pub unsafe extern "C" fn atmos_engine_own_sync(argc: u32, argv: *const ByondValu
 		}
 		read_values(api, &args[2], turfs)?;
 		for turf in turfs.iter() {
-			known.forget_kind(turf_number(turf)?);
+			let id = turf_number(turf)?;
+			if pipe.reads(id) {
+				pipe.invalidate(pipeline::TOUCHED);
+			}
+			known.forget_kind(id);
 		}
 		Ok(1.0)
 	})
+}
+
+/// Whether an event DM sent changes what the pipeline's worker read, so its tick isn't the one the engine would run now.
+/// Asked before the event is taken in. A wake always does: the turf joins SSair.active_turfs (or, already awake, its ticker
+/// goes back to 0, and it was read). Letting go of a group (a wake with blockchanges, a removal) changes every member's group.
+/// The rest only matter on a turf the worker read. Resetting a group's cooldowns never does: the tick doesn't read them.
+fn pipeline_event_breaks(pipe: &pipeline::Pipe, world: &World, kind: u32, id: u32) -> bool {
+	match kind {
+		world::EVENT_WAKE => true,
+		world::EVENT_WAKE_BLOCK => true,
+		world::EVENT_REMOVE => pipe.reads(id) || world.group_of(id) != 0,
+		world::EVENT_RESET_GROUP => false,
+		_ => pipe.reads(id),
+	}
 }
 
 /// call_ext("hippie_atmos", "byond:atmos_engine_own_run")(turfs, rows, adjacent, planetary, fire, wanted, stats): one tick,
@@ -1273,7 +1316,7 @@ pub unsafe extern "C" fn atmos_engine_own_run(argc: u32, argv: *const ByondValue
 		if args.len() < 7 {
 			return Err(format!("{} arguments, wanted turfs, rows, adjacent, planetary, fire, wanted and stats", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("own_run before setup")?;
 		read_packed(api, state, args)?;
 		let planetary = read_numbers(api, &args[3])?;
@@ -1290,9 +1333,29 @@ pub unsafe extern "C" fn atmos_engine_own_run(argc: u32, argv: *const ByondValue
 			out,
 			final_gases,
 			machines,
+			pipe,
 			..
 		} = &mut *state;
+		if let Some(error) = pipe.error.take() {
+			return Err(error);
+		}
 		if *own_phase == 0 {
+			// The pipeline's worker has this tick already, if nothing DM did since says otherwise (pipeline.rs)
+			if let Some((worker_out, reason)) = pipe.take(fire, &planetary) {
+				if pipe.mode == pipeline::MODE_ON && reason == pipeline::VALID {
+					pipe.stats[pipeline::S_USED] += 1.0;
+					pipe.stats[pipeline::S_TILES] += worker_out.tick.packed() as f64;
+					pipe.spare = Some(std::mem::replace(tick, worker_out.tick));
+					pending.clear();
+					own_tick_done(api, tick, known, world, config, machines, final_gases, out, &args[6], fire)?;
+					return Ok(1.0);
+				}
+				if pipe.mode == pipeline::MODE_CHECK {
+					pipe.check = Some((worker_out, reason == pipeline::VALID));
+				} else {
+					pipe.spare = Some(worker_out.tick);
+				}
+			}
 			// The awake turfs go in first and in order, so they all have to be here before the tick starts
 			wanted.clear();
 			for &(id, _) in world.active() {
@@ -1320,20 +1383,12 @@ pub unsafe extern "C" fn atmos_engine_own_run(argc: u32, argv: *const ByondValue
 			wanted.clear();
 			if tick.run(config, &planetary, wanted) {
 				tick.finish(config);
-				for i in 0..tick.packed() {
-					if let Some((id, temperature)) = tick.final_air(i, final_gases) {
-						known.set_air(id, temperature, final_gases);
-					}
-				}
-				world.absorb(tick, fire);
-				for change in &tick.changes {
-					state_machines_air_changed(machines, config, known, tick.turf(change.tile));
+				if let Some((worker_out, valid)) = pipe.check.take() {
+					pipeline_compare(pipe, tick, &worker_out.tick, valid);
+					pipe.spare = Some(worker_out.tick);
 				}
 				*own_phase = 0;
-				let stats = [world.active_count() as f32, world.group_order().len() as f32, tick.order.len() as f32, tick.packed() as f32];
-				out.clear();
-				out.extend(stats.iter().map(|&n| ByondValue::num(n)));
-				write_values(api, &args[6], out)?;
+				own_tick_done(api, tick, known, world, config, machines, final_gases, out, &args[6], fire)?;
 				return Ok(1.0);
 			}
 			if wanted.is_empty() {
@@ -1358,6 +1413,61 @@ pub unsafe extern "C" fn atmos_engine_own_run(argc: u32, argv: *const ByondValue
 	})
 }
 
+/// own_run()'s end of a tick: what DM will hold of every turf kept for next time, LINDA's state moved on, the idle machines
+/// told, and [awake turfs, excited groups, turfs that had a turn, turfs in the tick] in `stats`
+#[allow(clippy::too_many_arguments)]
+unsafe fn own_tick_done(
+	api: &Api,
+	tick: &Tick,
+	known: &mut Known,
+	world: &mut World,
+	config: &engine::Config,
+	machines: &mut machines::Machines,
+	final_gases: &mut Vec<(u8, f32)>,
+	out: &mut Vec<ByondValue>,
+	stats: &ByondValue,
+	fire: f64,
+) -> Result<(), String> {
+	for i in 0..tick.packed() {
+		if let Some((id, temperature)) = tick.final_air(i, final_gases) {
+			known.set_air(id, temperature, final_gases);
+		}
+	}
+	world.absorb(tick, fire);
+	for change in &tick.changes {
+		state_machines_air_changed(machines, config, known, tick.turf(change.tile));
+	}
+	let numbers = [world.active_count() as f32, world.group_order().len() as f32, tick.order.len() as f32, tick.packed() as f32];
+	out.clear();
+	out.extend(numbers.iter().map(|&n| ByondValue::num(n)));
+	write_values(api, stats, out)
+}
+
+/// atmos-engine-pipeline=check: the worker's tick against the one run in line, counted apart by whether it would have been used
+fn pipeline_compare(pipe: &mut pipeline::Pipe, in_line: &Tick, worker: &Tick, valid: bool) {
+	let (wrong_tiles, lists_same) = in_line.same_as(worker);
+	let wrong = wrong_tiles > 0 || !lists_same;
+	use pipeline::*;
+	let (checked, ticks, tiles) = if valid {
+		(S_CHECKED, S_WRONG_TICKS, S_WRONG_TILES)
+	} else {
+		(S_CHECKED_INVALID, S_WRONG_TICKS_INVALID, S_WRONG_TILES_INVALID)
+	};
+	pipe.stats[checked] += 1.0;
+	pipe.stats[tiles] += wrong_tiles as f64;
+	if wrong {
+		pipe.stats[ticks] += 1.0;
+		if valid && pipe.stats[ticks] <= 10.0 {
+			eprintln!(
+				"hippie_atmos pipeline check: the worker's tick differs from the one run in line: {wrong_tiles} tiles, lists {} ({} tiles in line, {} by the worker)",
+				if lists_same { "the same" } else { "different" },
+				in_line.packed(),
+				worker.packed()
+			);
+		}
+	}
+}
+
 /// call_ext("hippie_atmos", "byond:atmos_engine_own_groups")(turfs, rows, adjacent, planetary, mode, wanted, stats):
 /// SSair.process_excited_groups() for the engine's excited groups. Mode 1 changes the air (atmos-engine-own=on), and
 /// atmos_engine_group_results() then has what changed; mode 2 only works out what it would have been, to check against
@@ -1372,7 +1482,7 @@ pub unsafe extern "C" fn atmos_engine_own_groups(argc: u32, argv: *const ByondVa
 		if args.len() < 7 {
 			return Err(format!("{} arguments, wanted turfs, rows, adjacent, planetary, mode, wanted and stats", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("own_groups before setup")?;
 		read_packed(api, state, args)?;
 		let planetary = read_numbers(api, &args[3])?;
@@ -1424,7 +1534,7 @@ pub unsafe extern "C" fn atmos_engine_group_results(argc: u32, argv: *const Byon
 		if args.len() < 4 {
 			return Err(format!("{} arguments, wanted changed, values, redraw and redraw_keys", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("group_results before setup")?;
 		let State { world, out, gas_paths, .. } = &mut *state;
 		if !world.air_changes.is_empty() {
@@ -1471,7 +1581,7 @@ pub unsafe extern "C" fn atmos_engine_group_write(argc: u32, argv: *const ByondV
 		if args.len() < 3 {
 			return Err(format!("{} arguments, wanted refs, removed and hot", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("group_write before setup")?;
 		if !state.write_ready {
 			return Err("group_write before write_setup".into());
@@ -1522,7 +1632,7 @@ pub unsafe extern "C" fn atmos_engine_own_active(argc: u32, argv: *const ByondVa
 		if args.len() < 2 {
 			return Err(format!("{} arguments, wanted turfs and tickers", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("own_active before setup")?;
 		let State { world, out, .. } = &mut *state;
 		let ids: Vec<u32> = world.active().iter().map(|&(id, _)| id).collect();
@@ -1548,7 +1658,7 @@ pub unsafe extern "C" fn atmos_engine_own_check(argc: u32, argv: *const ByondVal
 		if args.len() < 4 {
 			return Err(format!("{} arguments, wanted active, values, groups and out", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("own_check before setup")?;
 		let mut turfs = Vec::new();
 		read_values(api, &args[0], &mut turfs)?;
@@ -1611,7 +1721,7 @@ pub unsafe extern "C" fn atmos_engine_own_breakdown_check(argc: u32, argv: *cons
 		if args.len() < 4 {
 			return Err(format!("{} arguments, wanted turfs, rows, adjacent and wanted", args.len()));
 		}
-		let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock_settled();
 		let state = guard.as_mut().ok_or("own_breakdown_check before setup")?;
 		read_packed(api, state, args)?;
 		let State { turfs, known, shadow_breakdown, breakdown_checked, breakdown_wrong, breakdown_inexact, out, .. } = &mut *state;
@@ -1868,5 +1978,67 @@ pub unsafe extern "C" fn atmos_engine_pipes_check(argc: u32, argv: *const ByondV
 		let state = guard.as_ref().ok_or("pipes_check before setup")?;
 		write_values(api, args.first().ok_or("no list")?, &[ByondValue::num(state.pipes.checked as f32), ByondValue::num(state.pipes.wrong as f32)])?;
 		Ok(1.0)
+	})
+}
+
+/// call_ext("hippie_atmos", "byond:atmos_engine_pipeline")(mode): atmos-engine-pipeline, 0 off, 1 check, 2 on (pipeline.rs).
+/// Returns the mode.
+#[no_mangle]
+pub unsafe extern "C" fn atmos_engine_pipeline(argc: u32, argv: *const ByondValue) -> ByondValue {
+	let args = arguments(argc, argv);
+	guarded("pipeline", || {
+		let mut guard = lock_settled();
+		let state = guard.as_mut().ok_or("pipeline before setup")?;
+		let mode = args.first().map(|mode| mode.as_number()).unwrap_or(0.0) as u8;
+		if mode > pipeline::MODE_ON {
+			return Err(format!("pipeline mode {mode} isn't one the engine knows"));
+		}
+		state.pipe.drop_out();
+		state.pipe.invalid = None;
+		state.pipe.mode = mode;
+		Ok(mode as f32)
+	})
+}
+
+/// call_ext("hippie_atmos", "byond:atmos_engine_pipeline_launch")(planetary, fire): at the end of SSair's excited groups
+/// step, starts the next tick on the pipeline's worker. `planetary` is SSair.tile_engine_planetary_data, `fire` the
+/// times_fired the tick will be run in. Returns 1 if it started, 0 if there's nothing to start (pipeline off, a tick halfway).
+#[no_mangle]
+pub unsafe extern "C" fn atmos_engine_pipeline_launch(argc: u32, argv: *const ByondValue) -> ByondValue {
+	let args = arguments(argc, argv);
+	guarded("pipeline_launch", || {
+		let api = api().ok_or("byondcore.dll doesn't have Byond_ReadList and Byond_WriteList")?;
+		if args.len() < 2 {
+			return Err(format!("{} arguments, wanted planetary and fire", args.len()));
+		}
+		let mut guard = lock_settled();
+		let state = guard.as_mut().ok_or("pipeline_launch before setup")?;
+		if let Some(error) = state.pipe.error.take() {
+			return Err(error);
+		}
+		if state.pipe.mode == pipeline::MODE_OFF || state.own_phase != 0 {
+			return Ok(0.0);
+		}
+		let planetary = read_numbers(api, &args[0])?;
+		let fire = args[1].as_number();
+		let State { config, known, world, pipe, .. } = &mut *state;
+		let awake: Vec<u32> = world.active().iter().map(|&(id, _)| id).collect();
+		pipe.launch(config, known, world, awake, planetary, fire)?;
+		Ok(1.0)
+	})
+}
+
+/// call_ext("hippie_atmos", "byond:atmos_engine_pipeline_stats")(out): the pipeline's figures so far into `out`, in
+/// pipeline.rs's S_ order. Returns the mode.
+#[no_mangle]
+pub unsafe extern "C" fn atmos_engine_pipeline_stats(argc: u32, argv: *const ByondValue) -> ByondValue {
+	let args = arguments(argc, argv);
+	guarded("pipeline_stats", || {
+		let api = api().ok_or("byondcore.dll doesn't have Byond_ReadList and Byond_WriteList")?;
+		let guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+		let state = guard.as_ref().ok_or("pipeline_stats before setup")?;
+		let numbers: Vec<ByondValue> = state.pipe.stats.iter().map(|&n| ByondValue::num(n as f32)).collect();
+		write_values(api, args.first().ok_or("no list")?, &numbers)?;
+		Ok(state.pipe.mode as f32)
 	})
 }

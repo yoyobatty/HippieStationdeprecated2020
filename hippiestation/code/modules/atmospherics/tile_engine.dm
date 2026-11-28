@@ -92,6 +92,11 @@ GLOBAL_VAR_INIT(tile_engine_lib, world.params["atmos-lib"] || (world.system_type
 	var/tile_engine_own = "off"
 	/// The engine keeps LINDA's state (atmos-engine-own=on)
 	var/tile_engine_owns = FALSE
+	/// -params "atmos-engine-pipeline" (tools/atmos_engine/src/pipeline.rs, with atmos-engine-own=on): "on" has the engine work
+	/// out the next tick on a thread of its own once the excited groups have had their step, and take it at the next fire if
+	/// nothing DM did since changed what it read; "check" works it out the same way but always runs the tick itself as well,
+	/// and compares them; "off" (the default) doesn't
+	var/tile_engine_pipeline = "off"
 	/// The engine keeps LINDA's state or a copy of it (on or shadow), so it's told what DM does
 	var/tile_engine_tracking = FALSE
 	/// atmos-engine-own=shadow: DM's own excited groups are at work, which the engine has already done its copy of
@@ -1116,6 +1121,35 @@ GLOBAL_VAR_INIT(tile_engine_lib, world.params["atmos-lib"] || (world.system_type
 	tile_engine_awake = awake
 	log_world("Atmos: the tile engine keeps LINDA's awake turfs and excited groups ([tile_engine_own]), [awake] awake")
 	tile_engine_machine_setup()
+	tile_engine_pipeline_setup()
+
+/// atmos-engine-pipeline: tells the engine, if it keeps LINDA's state and can
+/datum/controller/subsystem/air/proc/tile_engine_pipeline_setup()
+	var/wanted = world.params["atmos-engine-pipeline"] || "off"
+	tile_engine_pipeline = "off"
+	if(wanted == "off" || !tile_engine_owns)
+		return
+	var/mode = wanted == "check" ? 1 : 2
+	var/result
+	try
+		result = call_ext(TILE_ENGINE_LIB, "byond:atmos_engine_pipeline")(mode)
+	catch(var/exception/error)
+		result = "[error]"
+	if(result != mode)
+		log_world("Atmos: the tile engine can't work out ticks ahead ([result]), so it doesn't")
+		return
+	tile_engine_pipeline = wanted == "check" ? "check" : "on"
+	log_world("Atmos: the tile engine works out each next tick ahead on a thread of its own ([tile_engine_pipeline])")
+
+/// The pipeline's figures so far (pipeline.rs S_*), for benches: an empty list when it's off
+/datum/controller/subsystem/air/proc/tile_engine_pipeline_stats()
+	. = list()
+	if(tile_engine_pipeline == "off")
+		return
+	try
+		call_ext(TILE_ENGINE_LIB, "byond:atmos_engine_pipeline_stats")(.)
+	catch
+		. = list()
 
 /// Hands the engine DM's LINDA state: awake turfs with their tickers, burning turfs, excited groups. Returns how many are
 /// awake, or why it failed.
@@ -1222,6 +1256,15 @@ GLOBAL_VAR_INIT(tile_engine_lib, world.params["atmos-lib"] || (world.system_type
 			T.update_visuals()
 			T.tile_engine_drawn = redraw_keys[at]
 	tile_engine_machine_wakes()
+	if(tile_engine_pipeline != "off") // nothing the engine keeps changes again before the next fire's sync: the next tick starts now
+		var/launched
+		try
+			launched = call_ext(TILE_ENGINE_LIB, "byond:atmos_engine_pipeline_launch")(tile_engine_planetary_data, times_fired + 1)
+		catch(var/exception/launch_error)
+			launched = "[launch_error]"
+		if(!isnum(launched) || launched < 0)
+			tile_engine_failed(launched)
+			return TRUE
 	tile_engine_groups_ms += TICK_DELTA_TO_MS(TICK_USAGE_REAL - start)
 	return TRUE
 

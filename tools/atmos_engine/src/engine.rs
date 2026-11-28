@@ -460,6 +460,49 @@ impl Tick {
 		Some((self.id[i], temperature))
 	}
 
+	/// atmos-engine-pipeline=check: this tick against another of the same turfs (pipeline.rs). Returns how many tiles end
+	/// up with different air or tickers, and whether everything the tick hands DM (turns, changes, who's awake, groups, wind,
+	/// reactions, overlays) is the same, bit for bit.
+	pub fn same_as(&self, other: &Tick) -> (u64, bool) {
+		if self.count != other.count || self.id[..self.count] != other.id[..other.count] {
+			return (self.count.max(other.count) as u64, false);
+		}
+		let mut wrong = 0;
+		let (mut a, mut b) = (Vec::new(), Vec::new());
+		for i in 0..self.count {
+			let ours = self.final_air(i, &mut a).map(|(_, t)| t.to_bits());
+			let theirs = other.final_air(i, &mut b).map(|(_, t)| t.to_bits());
+			let same_gases = a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| x.0 == y.0 && x.1.to_bits() == y.1.to_bits());
+			if ours != theirs || !same_gases || self.ticker[i].to_bits() != other.ticker[i].to_bits() {
+				wrong += 1;
+			}
+		}
+		let bits = |v: &[(u32, u32, f64)], w: &[(u32, u32, f64)]| v.len() == w.len() && v.iter().zip(w).all(|(x, y)| x.0 == y.0 && x.1 == y.1 && x.2.to_bits() == y.2.to_bits());
+		let changes = self.changes.len() == other.changes.len()
+			&& self.changes.iter().zip(&other.changes).all(|(x, y)| x.tile == y.tile && x.first == y.first && x.count == y.count && x.temperature.to_bits() == y.temperature.to_bits());
+		let gas_changes = self.gas_changes.len() == other.gas_changes.len()
+			&& self.gas_changes.iter().zip(&other.gas_changes).all(|(x, y)| x.0 == y.0 && x.1.to_bits() == y.1.to_bits());
+		let redraw = self.redraw.len() == other.redraw.len() && self.redraw.iter().zip(&other.redraw).all(|(x, y)| x.0 == y.0 && x.1.to_bits() == y.1.to_bits());
+		let effects = self.effects.reacted.len() == other.effects.reacted.len()
+			&& self.effects.expose.len() == other.effects.expose.len()
+			&& self.effects.research.to_bits() == other.effects.research.to_bits();
+		let lists = changes
+			&& gas_changes
+			&& redraw
+			&& effects
+			&& self.order == other.order
+			&& self.active == other.active
+			&& self.stayed_awake == other.stayed_awake
+			&& self.slept == other.slept
+			&& self.group_joins == other.group_joins
+			&& self.groups_big == other.groups_big
+			&& self.groups_small == other.groups_small
+			&& bits(&self.windy, &other.windy)
+			&& self.react == other.react
+			&& self.hot == other.hot;
+		(wrong, lists)
+	}
+
 	/// How many tiles have been packed this tick
 	pub fn packed(&self) -> usize {
 		self.count
