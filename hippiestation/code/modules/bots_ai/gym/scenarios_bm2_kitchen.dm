@@ -1096,3 +1096,66 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	desc = "No butter in the kitchen, and an All-In-One Grinder at the end of the counter. The cook bakes bread, takes milk out of the fridge, puts the carton into the grinder, presses mix, takes the butter and makes buttered toast."
 	dish_name = "Buttered Toast"
 	time_limit = 300 SECONDS
+
+/// Cargo's asked the Cook for a dish for a bounty (goals/job_extras.dm bounty_work, "... for a Cargo bounty ... Drop it by the Cargo desk"): the cook
+/// makes it and takes it round to Cargo's desk (here the Y tile), and doesn't put it out on the counter for the crew.
+/datum/bot_scenario/kitchen/duty/order/bounty
+	name = "kitchen engine: Cargo asks the cook for a burger for a bounty, and the cook takes it round to Cargo's desk, not out on the counter"
+	desc = "A bounty for a burger on the board, asked of the Kitchen. A Cargo technician at the counter asks for one for the bounty. The cook makes it and carries it to Cargo's desk. Before 2026-11-28 it went out on the kitchen counter ('Burger for Casey, on the counter.'), where the crew help themselves."
+	layout = list(
+		"###############",
+		"#R.p.u.t..b...#",
+		"#..........q.Y#",
+		"#H.K.M.N.s.B.C#",
+		"###############")
+	var/list/old_bounties
+
+/// The board and the plan are the station's: the bounty scenarios (gym/scenarios_bm2_jobs.dm) take turns with them, and this takes its turn too.
+/datum/bot_scenario/kitchen/duty/order/bounty/setup()
+	while(GLOB.bm2_jobs_board_busy)
+		sleep(1 SECONDS)
+	GLOB.bm2_jobs_board_busy = TRUE
+	return ..()
+
+/datum/bot_scenario/kitchen/duty/order/bounty/post_spawn()
+	..()
+	customer.mind_initialize()
+	customer.mind.assigned_role = "Cargo Technician" //it's Cargo asking
+	var/datum/bounty/item/B = new
+	B.name = "Burger"
+	B.wanted_types = typecacheof(list(/obj/item/reagent_containers/food/snacks/burger))
+	B.required_count = 1
+	B.reward = 4000
+	old_bounties = GLOB.bounties_list
+	GLOB.bounties_list = list(B)
+	var/datum/bot_bounty_plan/plan = new(B, list(/obj/item/reagent_containers/food/snacks/burger))
+	plan.ask_jobs = list("Cook")
+	plan.ask_label = "Kitchen"
+	plan.asked_at = world.time
+	GLOB.bot_bounty_plan = plan
+
+/datum/bot_scenario/kitchen/duty/order/bounty/ask()
+	if(result != BOT_GYM_PENDING || QDELETED(customer))
+		return
+	var/line = "Cook, can we get some burger for a Cargo bounty, please? It pays 4000 credits. Drop it by the Cargo desk."
+	log_line("customer: \"[line]\"")
+	customer.say(line)
+
+/datum/bot_scenario/kitchen/duty/order/bounty/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_said_starting("Burger for Casey"))
+		fail_reason = "put the bounty's burger out on the counter"
+		return BOT_GYM_FAIL
+	var/turf/desk = first_marker("Y")
+	for(var/obj/item/reagent_containers/food/snacks/burger/F in range(1, desk))
+		if(isturf(F.loc))
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/kitchen/duty/order/bounty/release_run()
+	if(old_bounties)
+		GLOB.bounties_list = old_bounties
+	GLOB.bot_bounty_plan = null
+	GLOB.bm2_jobs_board_busy = FALSE
+	return ..()

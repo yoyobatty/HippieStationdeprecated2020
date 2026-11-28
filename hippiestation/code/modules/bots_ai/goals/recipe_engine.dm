@@ -896,6 +896,8 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/obj/structure/table/prep
 	/// The order this dish is for, if somebody asked for it.
 	var/datum/bot_request/order
+	/// It's for a Cargo bounty: taken round to Cargo's desk, not put out on the counter (bounty_wanted()).
+	var/for_bounty = FALSE
 
 /datum/bot_goal/cook_dish/cook_recipe/New(datum/bot_dish/dish)
 	var/datum/bot_recipe/engine/R = new
@@ -914,12 +916,46 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 
 /datum/bot_goal/cook_dish/cook_recipe/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cook/S = new
+	for_bounty = bounty_wanted()
+	if(for_bounty) //made and kept in hand, for Cargo's desk (on_success())
+		S.steps = list(new /datum/bot_step/cook_drive(), new /datum/bot_step/paced/lay_leftovers_down())
+		return list(S)
 	var/datum/bot_step/move_to/to_counter = new
 	to_counter.step_target = counter
 	S.steps = list(new /datum/bot_step/cook_drive(), new /datum/bot_step/paced/lay_leftovers_down(), to_counter, new /datum/bot_step/paced/serve_dishes())
 	return list(S)
 
+/// Cargo's put this order in for a bounty (goals/job_extras.dm: "Cook, can we get some birthday cake for a Cargo bounty, please? ... Drop it by
+/// the Cargo desk."): the board's bounty, asked of the Kitchen, wants this dish. It went out on the kitchen's counter, "for Ash, on the
+/// counter", where the crew help themselves, and only the bounty-help duty would have carried it round, if it got there first.
+/datum/bot_goal/cook_dish/cook_recipe/proc/bounty_wanted()
+	var/datum/bot_bounty_plan/plan = GLOB.bot_bounty_plan
+	if(!order || !plan || plan.ask_label != "Kitchen" || plan.left() <= 0 || !plan.bounty?.wanted_types)
+		return FALSE
+	// Asked by Cargo: somebody else ordering the same dish while the bounty's up gets theirs on the counter
+	var/mob/living/who = order.caller_ref?.resolve()
+	if(!(who?.mind?.assigned_role in list("Cargo Technician", "Quartermaster")))
+		return FALSE
+	return !!plan.bounty.wanted_types[dish.result]
+
 /datum/bot_goal/cook_dish/cook_recipe/on_success(datum/bot_brain/bot)
+	if(for_bounty)
+		var/datum/bot_bounty_plan/plan = GLOB.bot_bounty_plan
+		var/obj/item/made
+		for(var/obj/item/D in dishes)
+			if(!QDELETED(D) && bot.is_carried(D) && plan?.bounty?.applies_to(D))
+				made = D
+				break
+		if(made)
+			bot.engine_dish_made(dish)
+			LAZYREMOVE(bot.food_orders, order)
+			bot.bounty_carrying = WEAKREF(made) //goals/job_extras.dm: what it's bringing round
+			var/line = "[capitalize(lowertext(dish.name))] for the bounty - bringing it round to Cargo."
+			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
+			bot_log(bot, "said \"[line]\"")
+			bot_tally("bounty dishes taken to Cargo")
+			bot.continue_bounty_work()
+			return
 	bot.engine_dish_made(dish)
 	if(order)
 		LAZYREMOVE(bot.food_orders, order)
