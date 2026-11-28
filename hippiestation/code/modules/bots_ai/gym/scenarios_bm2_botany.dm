@@ -728,7 +728,7 @@
 		"#.N..Z..K..u..#",
 		"###############")
 	time_limit = 200 SECONDS
-	time_lapse = 200 //real speed: nothing ripens while this is measured
+	time_lapse = 100000 //frozen: nothing grows or mutates while this is measured, only the pour can change a stat
 	var/stat = "potency"
 
 /datum/bot_scenario/botany/bm2/line_chems/setup()
@@ -772,15 +772,15 @@
 	return BOT_GYM_PASS
 
 /datum/bot_scenario/botany/bm2/line_chems/diethylamine
-	name = "bm2 botany: hacks the NutriMax for diethylamine to push a yield line"
-	desc = "Two young wheat trays in a yield line at yield 4, a NutriMax with diethylamine behind its panel, a screwdriver and a multitool in the bag. It opens the panel, finds the contraband wire, buys a bottle, and pours 25u on each tray: diethylamine adds one yield for 25u, so both seeds are at 5."
+	name = "bm2 botany: pours Chemistry's diethylamine on a yield line"
+	desc = "Two young wheat trays in a yield line at yield 4 (frozen, so only the pour can change them), and a beaker of 100u diethylamine that Chemistry left on the Hydroponics counter. It picks it up and pours 50u on each tray: diethylamine adds one yield for every 50u in one pour (the NutriMax's 30u bottles round down to nothing), so both seeds are at 5."
 	stat = "yield"
-	time_limit = 400 SECONDS
 
-/datum/bot_scenario/botany/bm2/line_chems/diethylamine/post_spawn()
+/datum/bot_scenario/botany/bm2/line_chems/diethylamine/setup()
 	..()
-	pack(/obj/item/screwdriver)
-	pack(/obj/item/multitool)
+	var/obj/structure/table/T = first_placed("t")
+	var/obj/item/reagent_containers/glass/beaker/large/B = new(T.loc)
+	B.reagents.add_reagent(/datum/reagent/diethylamine, 100)
 
 /datum/bot_scenario/botany/bm2/line_chems/diethylamine/botany_check()
 	if(!("botany_line" in brain.vars))
@@ -792,7 +792,7 @@
 			boosted++
 	if(boosted < 2)
 		return BOT_GYM_PENDING
-	log_line("SWEEP chems: diethylamine from behind the NutriMax's panel took both trays' yield from 4 to 5")
+	log_line("SWEEP chems: diethylamine took both trays' yield from 4 to 5")
 	return BOT_GYM_PASS
 
 /// The brew a line asks Chemistry for, mixed the way the chemist would put it in a beaker, in a beaker: it has to come out as saltpetre
@@ -1073,8 +1073,10 @@
 			right++
 			stage = "idle"
 		else if(attempt >= 4)
-			var/datum/seeds_a = new pair[1]
-			var/datum/seeds_b = new pair[2]
+			var/species_a = pair[1]
+			var/species_b = pair[2]
+			var/datum/seeds_a = new species_a
+			var/datum/seeds_b = new species_b
 			wrong += "[seeds_a.vars["plantname"]] to [seeds_b.vars["plantname"]] (one in [pair[3]])"
 			qdel(seeds_a)
 			qdel(seeds_b)
@@ -1085,3 +1087,112 @@
 		wrong += "[pair[1]] (the pour never happened)"
 		stage = "idle"
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A mutant that bears nothing
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/botany/bm2/zero_yield_line
+	name = "bm2 botany: a ripe line plant that bears nothing gets diethylamine first"
+	desc = "Two ripe wheat trays in a line: one at yield 4 and potency 15, one at potency 60 and yield 0, which would give 'You fail to harvest anything useful' and be gone. It reads the tray, puts 50u of diethylamine on it from the beaker it has, and the best seed it keeps is the potency-60 plant's."
+	layout = list(
+		"###############",
+		"#B............#",
+		"#.H..H..K..u..#",
+		"#.............#",
+		"#.N..Z........#",
+		"###############")
+	time_limit = 200 SECONDS
+	time_lapse = 200
+
+/datum/bot_scenario/botany/bm2/zero_yield_line/setup()
+	..()
+	var/i = 0
+	for(var/obj/machinery/hydroponics/H in placed["H"])
+		plant(H, /obj/item/seeds/wheat)
+		H.age = 10
+		H.harvest = TRUE
+		H.mutmod = 0
+		if(++i == 1)
+			H.myseed.set_potency(60)
+			H.myseed.set_yield(0)
+		H.update_icon()
+
+/datum/bot_scenario/botany/bm2/zero_yield_line/post_spawn()
+	..()
+	pack(/obj/item/plant_analyzer)
+	pack(/obj/item/storage/bag/plants)
+	var/obj/item/reagent_containers/glass/beaker/large/B = new(bot)
+	B.reagents.add_reagent(/datum/reagent/diethylamine, 60)
+	bot.equip_to_slot_or_del(B, ITEM_SLOT_BACKPACK)
+	var/datum/L = begin_line(/obj/item/seeds/wheat, "potency", 2, 3)
+	if(L)
+		L.vars["trays"] = tray_list()
+
+/datum/bot_scenario/botany/bm2/zero_yield_line/botany_check()
+	if(!("botany_line" in brain.vars))
+		fail_reason = "no breeding line: botanists don't breed"
+		return BOT_GYM_FAIL
+	var/datum/L = the_line()
+	if(!L)
+		fail_reason = "the line went away"
+		return BOT_GYM_FAIL
+	if(L.vars["generation"] < 1)
+		return BOT_GYM_PENDING
+	var/list/stock = L.vars["stock"]
+	if(!length(stock))
+		fail_reason = "no seeds kept: the potency-60 plant bore nothing"
+		return BOT_GYM_FAIL
+	var/obj/item/seeds/first = stock[1]
+	if(first.potency != 60) //the one piece it bore gives a few seeds and the rest are made up from the next best: the best come first
+		fail_reason = "its best seed is potency [first.potency]: the plant that bore nothing was left out"
+		return BOT_GYM_FAIL
+	log_line("SWEEP no-yield mutant: diethylamine, then a harvest, and its seeds are the stock")
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/botany/bm2/project/zero_yield_mutant
+	name = "bm2 botany: a project's ripe mutant that bears nothing gets diethylamine first"
+	desc = "The oat project's tray has turned into oats and is ripe, with a yield of 0: harvesting would give nothing and lose the species. The botanist reads it with the plant analyzer, pours diethylamine on it, and harvests oats."
+	time_limit = 150 SECONDS
+	time_lapse = 200
+
+/datum/bot_scenario/botany/bm2/project/zero_yield_mutant/make_recipe()
+	if(!hascall(brain, "species_recipe"))
+		return null
+	return call(brain, "species_recipe")(/obj/item/seeds/wheat/oat)
+
+/datum/bot_scenario/botany/bm2/project/zero_yield_mutant/setup()
+	..()
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	plant(H, /obj/item/seeds/wheat/oat)
+	H.myseed.set_yield(0)
+	H.age = 10
+	H.harvest = TRUE
+	H.mutmod = 0
+	H.update_icon()
+
+/datum/bot_scenario/botany/bm2/project/zero_yield_mutant/post_spawn()
+	..()
+	if(!recipe)
+		return
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	brain.botany_project.lab_trays[H] = /obj/item/seeds/wheat/oat
+	pack(/obj/item/plant_analyzer)
+	pack(/obj/item/storage/bag/plants)
+	var/obj/item/reagent_containers/glass/beaker/large/B = new(bot)
+	B.reagents.add_reagent(/datum/reagent/diethylamine, 60)
+	bot.equip_to_slot_or_del(B, ITEM_SLOT_BACKPACK)
+
+/datum/bot_scenario/botany/bm2/project/zero_yield_mutant/botany_check()
+	if(!recipe)
+		fail_reason = "no projects out of the mutation graph"
+		return BOT_GYM_FAIL
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	if(H.myseed)
+		return BOT_GYM_PENDING
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in bot.GetAllContents() + range(2, bot))
+		if(G.seed && G.seed.type == /obj/item/seeds/wheat/oat)
+			log_line("SWEEP no-yield mutant: oats harvested after the diethylamine")
+			return BOT_GYM_PASS
+	fail_reason = "harvested the mutant and got nothing: the species is gone"
+	return BOT_GYM_FAIL

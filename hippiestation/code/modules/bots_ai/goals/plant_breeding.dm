@@ -482,9 +482,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/started
 	var/failures = 0
 	var/shown_off = FALSE
-	/// Asked Chemistry for what the stat wants, and went to the NutriMax for it.
+	/// Asked Chemistry for what the stat wants.
 	var/asked_chems = FALSE
-	var/nutrimax_buys = 0
 	/// Trays given their booster since they were planted.
 	var/list/boosted = list()
 	var/obj/machinery/hydroponics/best_tray
@@ -766,6 +765,9 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			end_breeding_line(FALSE) //nowhere to get one: it can't read what it's breeding
 			return null
 		return botany_supply_goal("analyzer")
+	var/datum/bot_goal/yield_fix = waiting_on_yield_fix()
+	if(yield_fix)
+		return yield_fix
 	var/datum/bot_goal/for_the_stat = line_chems_goal(L)
 	if(for_the_stat)
 		return for_the_stat
@@ -790,8 +792,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		return new /datum/bot_goal/botany_project_errand/plant_project_seed/line(H, S, L.species)
 	return null //growing: the tray round looks after the trays
 
-/// Fetching what its stat is helped by: what Chemistry has left on the counter, or the NutriMax's diethylamine (behind its panel); and the
-/// order to Chemistry for the saltpetre, once.
+/// Fetching what its stat is helped by: what Chemistry has left on the counter, and the order to Chemistry for it, once.
 /datum/bot_brain/proc/line_chems_goal(datum/botany_line/L)
 	if(L.final)
 		return null
@@ -803,27 +804,6 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			return new /datum/bot_goal/botany_project_errand/botany_pickup(loose)
 	if(!L.asked_chems)
 		line_ask_for_chems(L)
-	// A bottle holds 30u: one dose of 25 for one tray. One bought for each tray that's waiting on its dose (the machine has five).
-	if(L.nutrimax_buys >= 6 || !(/datum/reagent/diethylamine in L.boosters()) || carried_reagent_holder(/datum/reagent/diethylamine, bot_booster_dose(/datum/reagent/diethylamine)))
-		return null
-	var/waiting = 0
-	for(var/obj/machinery/hydroponics/H as anything in L.trays)
-		if(!QDELETED(H) && H.myseed && !H.dead && !H.harvest && !(H in L.boosted))
-			waiting++
-	if(!waiting)
-		return null
-	var/bottle = /obj/item/reagent_containers/glass/bottle/diethylamine
-	var/obj/machinery/vending/V = find_botany_vendor(/obj/machinery/vending/hydronutrients, list(bottle))
-	if(V)
-		L.nutrimax_buys++
-		return new /datum/bot_goal/botany_supply(bottle, "diethylamine")
-	for(var/obj/machinery/vending/hydronutrients/shop as anything in bot_instances_of(/obj/machinery/vending/hydronutrients))
-		if(!botany_in_reach(shop) || shop.extended_inventory || is_botany_supply_blocked("hack"))
-			continue
-		for(var/datum/data/vending_product/R in shop.hidden_records)
-			if(R.product_path == bottle && R.amount > 0)
-				return new /datum/bot_goal/botany_project_errand/hack_seed_vendor(shop) //it sells the bottle behind its panel
-	L.nutrimax_buys = 6 //nothing to be had
 	return null
 
 /datum/bot_brain/proc/nearest_of(list/things)
@@ -1224,16 +1204,16 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 // Chems for the line: what hydroponics.dm's applyChemicals() does with them
 // ---------------------------------------------------------------------------------------------
 //
-// Saltpetre: potency +1 for every 2u poured, and a chance of production speed +1 (one in 100 of the dose). Diethylamine: yield +1 for
-// every 50u (25u rounds up), and health and nutrients as a bonus. Both stay in the seed, so the seeds that come out of the tray have them
-// too, and the line carries them from one generation to the next. Saltpetre is Chemistry's to make (an order on GLOB.bot_chem_orders,
-// bot_collabs.dm), diethylamine is behind the NutriMax's panel.
+// Saltpetre: potency +floor(units / 2), and a chance of production speed +1 (one in 100 of the dose). Diethylamine: yield +floor(units / 50)
+// in ONE pour: round() with one argument rounds down in this BYOND (round(0.6) is 0), so the NutriMax's 30u bottles of it do nothing at all
+// and a pour has to be 50u out of a beaker. Both stay in the seed, so the seeds that come out of the tray have them too, and the line
+// carries them from one generation to the next. Both are Chemistry's to make (an order on GLOB.bot_chem_orders, bot_collabs.dm).
 
 /// What each booster is poured at, in units.
 /proc/bot_booster_dose(reagent)
 	if(ispath(reagent, /datum/reagent/saltpetre))
 		return 20
-	return 25
+	return 50
 
 /// What a line's stat is helped by.
 /datum/botany_line/proc/boosters()
@@ -1246,17 +1226,28 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			return list(/datum/reagent/saltpetre, /datum/reagent/diethylamine)
 	return list()
 
-/// A brew Chemistry can make to order, added to its list the first time a line asks for it.
+/// The brews Chemistry can make to order for a line: saltpetre (potassium, nitrogen and oxygen, 1:1:3) and diethylamine (ammonia, from
+/// hydrogen and nitrogen 3:1, then ethanol on it, 1:1). Added to its list the first time a line asks for one.
 /proc/bot_register_botany_brews()
 	var/list/brews = GLOB.vars["bot_brews"] //by name: Chemistry's list is another file's (goals/chem_lab.dm)
 	if(!islist(brews))
 		return
+	var/have_saltpetre = FALSE
+	var/have_diethylamine = FALSE
 	for(var/list/brew in brews)
 		if(brew["label"] == "saltpetre")
-			return
-	brews += list(list("label" = "saltpetre", "reagent" = /datum/reagent/saltpetre, "kind" = "order", "form" = "beaker", "stages" = list(
-		list("add", list(/datum/reagent/potassium = 20, /datum/reagent/nitrogen = 20, /datum/reagent/oxygen = 60)),
-	)))
+			have_saltpetre = TRUE
+		if(brew["label"] == "diethylamine")
+			have_diethylamine = TRUE
+	if(!have_saltpetre)
+		brews += list(list("label" = "saltpetre", "reagent" = /datum/reagent/saltpetre, "kind" = "order", "form" = "beaker", "stages" = list(
+			list("add", list(/datum/reagent/potassium = 20, /datum/reagent/nitrogen = 20, /datum/reagent/oxygen = 60)),
+		)))
+	if(!have_diethylamine)
+		brews += list(list("label" = "diethylamine", "reagent" = /datum/reagent/diethylamine, "kind" = "order", "form" = "beaker", "stages" = list(
+			list("add", list(/datum/reagent/hydrogen = 45, /datum/reagent/nitrogen = 15)),
+			list("add", list(/datum/reagent/consumable/ethanol = 45)),
+		)))
 
 /// A container the bot has with at least `min` units of reagent in it, one it can pour out of.
 /datum/bot_brain/proc/carried_reagent_holder(reagent, min)
@@ -1291,6 +1282,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		for(var/i in 1 to length(C.possible_transfer_amounts))
 			if(C.amount_per_transfer_from_this == want || !toggle_in_hand(C))
 				break
+	bot_log_verbose(src, "[C] set to pour [C.amount_per_transfer_from_this]u, has [C.reagents.total_volume]u")
 	return botany_use(C, H)
 
 /datum/bot_brain/proc/line_pour_boost(list/boost, obj/machinery/hydroponics/H)
@@ -1302,15 +1294,106 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	L.boosted += H
 	return pour_dose(C, H, bot_booster_dose(reagent))
 
-/// Asks Chemistry for what the line's stat wants that the bay can't give it (the NutriMax has no saltpetre).
+/// Asks Chemistry for what the line's stat is helped by, one order each (the NutriMax has neither).
 /datum/bot_brain/proc/line_ask_for_chems(datum/botany_line/L)
 	L.asked_chems = TRUE
-	if(!(/datum/reagent/saltpetre in L.boosters()))
-		return
 	bot_register_botany_brews()
-	GLOB.bot_chem_orders += list(list("label" = "saltpetre", "area" = /area/hydroponics, "by" = "Hydroponics"))
-	bot_log(src, "asked Chemistry for saltpetre for the [L.plantname] line")
-	bot_say(owner, ";Chemistry, could I get a beaker of saltpetre in Hydroponics? It's for breeding the [L.plantname].")
+	for(var/reagent in L.boosters())
+		var/label = ispath(reagent, /datum/reagent/saltpetre) ? "saltpetre" : "diethylamine"
+		GLOB.bot_chem_orders += list(list("label" = label, "area" = /area/hydroponics, "by" = "Hydroponics"))
+		bot_log(src, "asked Chemistry for [label] for the [L.plantname] line")
+	bot_say(owner, ";Chemistry, could Hydroponics get a beaker of [L.stat == "yield" ? "diethylamine" : "saltpetre"][L.stat == "bigger" ? " and one of diethylamine" : ""]? It's for breeding the [L.plantname].")
+
+// ---------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------
+// A mutant that bears nothing
+// ---------------------------------------------------------------------------------------------
+//
+// A mutation rolls a new species' yield by hardmutate(): wheat's four can come out zero, and a ripe plant with no yield gives "You fail
+// to harvest anything useful" and is gone (update_tray()), species and all. A person with a plant analyzer sees it coming and puts
+// diethylamine on it first (a whole 30u bottle: yield +1), so the harvest has something in it.
+
+/datum/bot_brain
+	/// Tray -> weakref of the plant the analyzer last read there (projects: lines keep their own scans).
+	var/list/scanned_trays
+	/// Trays already given their dose.
+	var/list/yield_fixed
+	/// Tray -> when it stops being held for the fix.
+	var/list/yield_hold_until
+	var/next_yield_ask = 0
+
+/// What the analyzer says the yield of a plant in this tray is, if it has read it: a line's scan, or a project tray's read.
+/datum/bot_brain/proc/known_yield(obj/machinery/hydroponics/H)
+	if(!H.myseed || H.dead)
+		return null
+	if(botany_line && (H in botany_line.trays))
+		var/list/st = botany_line.scans[H]
+		return st ? st["yield"] : null
+	if(LAZYACCESS(scanned_trays, H) == WEAKREF(H.myseed))
+		return H.myseed.yield
+	return null
+
+/// A project's tray that has become what the project wanted, and is ripe: read it before it's harvested.
+/datum/bot_brain/proc/project_needs_scan(obj/machinery/hydroponics/H)
+	if(!botany_project || is_line_tray(H) || project_tray_role(H) != "grow" || H.myseed.get_gene(/datum/plant_gene/trait/repeated_harvest))
+		return FALSE
+	return LAZYACCESS(scanned_trays, H) != WEAKREF(H.myseed) && carried_analyzer()
+
+/datum/bot_brain/proc/project_scan(obj/machinery/hydroponics/H)
+	var/obj/item/plant_analyzer/A = carried_analyzer()
+	if(!A || !H.myseed)
+		return FALSE
+	bot_log(src, "analysing the [H.myseed.plantname] in [H] before harvesting it")
+	if(!botany_use(A, H))
+		return FALSE
+	if(!QDELETED(H) && H.myseed)
+		LAZYSET(scanned_trays, H, WEAKREF(H.myseed))
+		bot_log(src, "[H.myseed.plantname] in [H]: yield [H.myseed.yield]")
+	return TRUE
+
+/// A ripe plant the analyzer says bears nothing: list(container, reagent) of what fixes it, if it has any.
+/datum/bot_brain/proc/yield_fix_for(obj/machinery/hydroponics/H)
+	if(known_yield(H) != 0 || (H in yield_fixed) || H.myseed.get_gene(/datum/plant_gene/trait/repeated_harvest))
+		return null
+	var/obj/item/reagent_containers/C = carried_reagent_holder(/datum/reagent/diethylamine, bot_booster_dose(/datum/reagent/diethylamine))
+	return C ? list(C, /datum/reagent/diethylamine) : null
+
+/datum/bot_brain/proc/pour_yield_fix(list/fix, obj/machinery/hydroponics/H)
+	var/reagent = fix[2]
+	var/dose = bot_booster_dose(reagent)
+	var/datum/reagent/R = reagent
+	bot_log(src, "the [H.myseed.plantname] in [H] would bear nothing: pouring [dose]u of [initial(R.name)] on it first")
+	LAZYADD(yield_fixed, H)
+	return pour_dose(fix[1], H, dose)
+
+/// A ripe plant that bears nothing, with no diethylamine in the bag yet: Chemistry has been asked, and it is not harvested for a few minutes
+/// while that beaker may turn up (a harvest of nothing loses the species).
+/datum/bot_brain/proc/yield_held(obj/machinery/hydroponics/H)
+	if(known_yield(H) != 0 || (H in yield_fixed) || H.myseed.get_gene(/datum/plant_gene/trait/repeated_harvest) || yield_fix_for(H))
+		return FALSE
+	var/until = LAZYACCESS(yield_hold_until, H)
+	if(!until)
+		until = world.time + 3 MINUTES
+		LAZYSET(yield_hold_until, H, until)
+	return world.time < until
+
+/// For the project or the line to ask before anything else: is a ripe plant waiting on a beaker of diethylamine? The order to Chemistry once
+/// (six minutes apart), and the beaker picked up when it is on the counter.
+/datum/bot_brain/proc/waiting_on_yield_fix()
+	for(var/obj/machinery/hydroponics/H as anything in bot_instances_of(/obj/machinery/hydroponics))
+		if(!is_workplace_tray(H) || !H.myseed || H.dead || !H.harvest || !is_project_tray(H) || !yield_held(H))
+			continue
+		var/obj/item/reagent_containers/loose = find_loose_reagent(/datum/reagent/diethylamine, bot_booster_dose(/datum/reagent/diethylamine))
+		if(loose)
+			return new /datum/bot_goal/botany_project_errand/botany_pickup(loose)
+		if(world.time > next_yield_ask)
+			next_yield_ask = world.time + 6 MINUTES
+			bot_register_botany_brews()
+			GLOB.bot_chem_orders += list(list("label" = "diethylamine", "area" = /area/hydroponics, "by" = "Hydroponics"))
+			bot_log(src, "asked Chemistry for diethylamine: the [H.myseed.plantname] in [H] would bear nothing")
+			bot_say(owner, ";Chemistry, could Hydroponics get a beaker of diethylamine? A plant here would bear nothing.")
+		return null
+	return null
 
 #undef BOT_LINE_COUNTER_MAX
 #undef BOT_HOP_COST

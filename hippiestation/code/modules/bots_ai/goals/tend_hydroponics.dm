@@ -117,7 +117,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		. += "clear"
 		if(!project)
 			. += "plant"
-	else if(H.harvest && !line_awaits_replant(H)) //a line's plant that's about to be dug out for the new stock isn't harvested again
+	else if(H.harvest && !line_awaits_replant(H) && !yield_held(H)) //not a line's plant that's about to be dug out for the new stock, nor one that bears nothing and is waiting on its fix (goals/plant_breeding.dm)
 		. += "harvest"
 		if(!project && !H.myseed.get_gene(/datum/plant_gene/trait/repeated_harvest))
 			. += "plant" //the plant comes out with the harvest - bring seeds for the empty tray
@@ -758,6 +758,13 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(tray.harvest && tray.myseed && !bot.line_awaits_replant(tray))
 		if(bot.line_needs_scan(tray)) //a line's tray is read with the plant analyzer before it's harvested (goals/plant_breeding.dm)
 			return bot.line_scan(tray)
+		if(bot.project_needs_scan(tray)) //and so is a project's mutant, in case it bears nothing
+			return bot.project_scan(tray)
+		var/list/yield_fix = bot.yield_fix_for(tray)
+		if(yield_fix)
+			return bot.pour_yield_fix(yield_fix, tray)
+		if(bot.yield_held(tray))
+			return FALSE //waiting on a bottle of diethylamine
 		harvested = TRUE
 		var/obj/item/storage/bag/plants/bag = bot.carried_plant_bag()
 		var/list/line_before = bot.is_line_tray(tray) ? bot.line_produce_held() : null
