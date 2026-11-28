@@ -833,3 +833,41 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 /datum/bot_scenario/duty/bm2_ward/checkup/on_timeout()
 	fail_reason = ispath(duty_type) ? "never scanned the crew member at its stop" : "no ward round"
 	return BOT_GYM_FAIL
+
+/// What the scanner found is printed and left on the desk, the way the case's call-in is (job_extras.dm forensic_report): the paper's on the table.
+/datum/bot_scenario/duty/bm2_plain/report_on_desk
+	name = "detective: it prints the scanner's report after a case and leaves it on the desk in Security"
+	desc = "A body on the floor, a table beyond it standing for the desk in Security, a forensic scanner in the detective's bag. It scans the body, asks round, calls it in, and then prints the scanner's log as a report and leaves the paper on the table."
+	duty_type = /datum/bot_duty/detective
+	job = "Detective"
+	kit_backpack = list(/obj/item/detective_scanner)
+	time_limit = 90 SECONDS
+	layout = list(
+		"#############",
+		"#B....y...tt#",
+		"#############")
+	var/mob/living/carbon/human/body
+
+/datum/bot_scenario/duty/bm2_plain/report_on_desk/post_spawn()
+	body = stand_in(first_marker("y"), "Dee Parted")
+	body.mind_initialize()
+	body.mind.assigned_role = "Assistant"
+	body.death()
+
+/datum/bot_scenario/duty/bm2_plain/report_on_desk/proc/report_on_table()
+	for(var/turf/T in markers["t"])
+		for(var/obj/item/paper/P in T)
+			if(findtext(P.name, "Forensic Record"))
+				return TRUE
+	return FALSE
+
+/datum/bot_scenario/duty/bm2_plain/report_on_desk/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(report_on_table())
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_plain/report_on_desk/on_timeout()
+	fail_reason = GLOB.bot_closed_cases[REF(body)] ? "closed the case and never left a report on the desk" : "never worked the case"
+	return BOT_GYM_FAIL

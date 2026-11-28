@@ -58,6 +58,10 @@ GLOBAL_LIST_EMPTY(bot_closed_cases)
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/scan_body(), new /datum/bot_step/paced/question_witnesses()) //the questions and the call in: goals/job_extras.dm
 	return list(S)
 
+/// What it scanned is written up and left in Security (goals/job_extras.dm)
+/datum/bot_goal/investigate_body/on_success(datum/bot_brain/bot)
+	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, file_forensic_report)))
+
 /datum/bot_goal/investigate_body/on_give_up(datum/bot_brain/bot)
 	if(target)
 		GLOB.bot_closed_cases[REF(target)] = TRUE //somewhere it can't get to, as it turns out
