@@ -441,3 +441,23 @@
 
 /datum/bot_scenario/duty/civilian/checkpoint_post/cargo/chemist/post_spawn()
 	give_job_id(list(ACCESS_MEDICAL, ACCESS_CHEMISTRY, ACCESS_MAINT_TUNNELS))
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/doctor
+	name = "station: a doctor's desk duty finds it a chair in Medbay (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Medical Doctor, and the chair it picks is in Medbay's central floor."
+	job = "Medical Doctor"
+	start_area = /area/medical/medbay/central
+	post_areas = list(/area/medical/medbay/central)
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/doctor/post_spawn()
+	give_job_id(list(ACCESS_MEDICAL, ACCESS_SURGERY, ACCESS_MAINT_TUNNELS))
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/engineer
+	name = "station: an engineer's desk duty finds it a chair in Engineering (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Station Engineer, and the chair it picks is in Engineering."
+	job = "Station Engineer"
+	start_area = /area/engine/engineering
+	post_areas = list(/area/engine/engineering)
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/engineer/post_spawn()
+	give_job_id(list(ACCESS_ENGINE, ACCESS_ENGINE_EQUIP, ACCESS_CONSTRUCTION, ACCESS_MAINT_TUNNELS, ACCESS_EXTERNAL_AIRLOCKS))

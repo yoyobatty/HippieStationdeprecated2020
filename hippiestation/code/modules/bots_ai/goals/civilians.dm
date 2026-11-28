@@ -195,6 +195,9 @@ GLOBAL_LIST_INIT(bot_desk_areas, list(
 	"Roboticist" = list(/area/science/robotics/lab),
 	// The chem lab, with the fridge stocked (between jobs 56%, batch bm3_pairB)
 	"Chemist" = list(/area/medical/chemistry),
+	// Medbay's floor with nobody to see to, and Engineering's between jobs (between jobs 50% and 41%, batch bm3_pairB)
+	"Medical Doctor" = list(/area/medical/medbay/central),
+	"Station Engineer" = list(/area/engine/engineering),
 ))
 /// When somebody last said over the radio that the HoP's desk is open.
 GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
@@ -224,7 +227,8 @@ GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
 			if(!nearest || chairs[C] < chairs[nearest])
 				nearest = C
 		chairs -= nearest
-		if(QDELETED(nearest) || nearest.z != owner.z || nearest.has_buckled_mobs() || LAZYACCESS(desk_blocked, nearest) > world.time)
+		// Not a stool: it can't be sat on (can_buckle 0), and the walk over ended in a give-up
+		if(QDELETED(nearest) || !nearest.can_buckle || nearest.z != owner.z || nearest.has_buckled_mobs() || LAZYACCESS(desk_blocked, nearest) > world.time)
 			continue
 		var/turf/seat = get_turf(nearest)
 		if(locate(/mob/living) in (seat.contents - owner))
