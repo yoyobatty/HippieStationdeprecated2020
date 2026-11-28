@@ -456,3 +456,40 @@
 		fail_reason = "nothing in the fridge"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// No chemistry bag to be had (the ChemDrobe's two gone), its backpack and pockets full: it carries what it has a hand for and leaves the rest on
+/// the tray, and never sets one pill down to pick up the next (batch bm3_after: 78 such set-downs by the medics the two bags didn't go round).
+/datum/bot_scenario/chem_brew/pills_to_fridge/no_bag
+	name = "chem: with no chemistry bag and nowhere to put them, a chemist doesn't set one pill down to pick up the next"
+	desc = "As the full-backpack scenario, with no ChemDrobe and both pockets full too. It takes what it has a free hand for to the fridge and leaves the rest on the ChemMaster's tray."
+	layout = list(
+		"#########",
+		"#D.H.P.C#",
+		"#.......#",
+		"#.B...bY#",
+		"#......M#",
+		"#########")
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/no_bag/post_spawn()
+	..()
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+	for(var/i in 1 to 3) //brute pills of its own as well: the one it has a hand for is the fridge's, not kept (keeps_for_self())
+		var/obj/item/reagent_containers/pill/P = new(bot.back)
+		P.name = "own brute pill"
+		P.reagents.add_reagent(/datum/reagent/medicine/bicaridine, 15)
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/no_bag/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("pill down for a moment"))
+		fail_reason = "set a pill down to pick up the next"
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("synthesize_medicine/fixed succeeded"))
+		return BOT_GYM_PENDING
+	var/stored = made_pills(fridge)
+	log_line("[stored] pills in the fridge, [made_pills(arena_area)] left about")
+	if(!stored)
+		fail_reason = "nothing in the fridge"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
