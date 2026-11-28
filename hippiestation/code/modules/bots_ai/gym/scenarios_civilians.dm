@@ -336,3 +336,52 @@
 	if(bot_transcript_said("honked at Casey Visitor"))
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// A Security Officer between calls has a post: a department checkpoint's chair (GLOB.bot_desk_areas, goals/civilians.dm). On the station's own
+/// map: the desk duty applies to officers, and the chair it finds is in a checkpoint.
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "checkpoint" 1
+/datum/bot_scenario/duty/civilian/checkpoint_post
+	name = "station: a security officer's desk duty finds it a chair at a department checkpoint (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Security Officer, and the chair it picks is in one of the Security checkpoints. Officers had no post: between jobs 60% of a shift, wandering the halls (batch bm3_pairB)."
+	duty_type = /datum/bot_duty/desk
+	job = "Security Officer"
+	station_wide = TRUE
+	time_limit = 20 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_SEC_DOORS, ACCESS_BRIG, ACCESS_MAINT_TUNNELS))
+	return
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/issue_goal()
+	return
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/desk)
+	if(!D.applies_to(brain))
+		fail_reason = "the desk duty doesn't apply to a Security Officer"
+		return BOT_GYM_FAIL
+	var/area/post = locate(/area/security/checkpoint/medical) in GLOB.sortedAreas
+	if(!post)
+		log_line("not applicable: this map has no Medbay checkpoint")
+		return BOT_GYM_PASS
+	var/turf/start
+	for(var/turf/open/floor/T in post)
+		if(!is_blocked_turf(T, TRUE))
+			start = T
+			break
+	bot.forceMove(start) //on its round, by the checkpoint
+	var/datum/bot_scenario/was = brain.gym_run
+	brain.gym_run = null
+	var/obj/structure/chair/C = brain.find_desk_chair()
+	brain.gym_run = was
+	log_line("chair: [C || "none"] in [C ? get_area_name(C, TRUE) : "-"]")
+	if(!C || !istype(get_area(C), /area/security/checkpoint))
+		fail_reason = "no checkpoint chair ([C ? get_area_name(C, TRUE) : "none"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

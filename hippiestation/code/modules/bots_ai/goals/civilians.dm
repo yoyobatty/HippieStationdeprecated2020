@@ -185,6 +185,10 @@ GLOBAL_LIST_INIT(bot_desk_areas, list(
 	"Geneticist" = list(/area/medical/genetics),
 	"Virologist" = list(/area/medical/virology),
 	"Shaft Miner" = list(/area/quartermaster/miningdock),
+	// The departments' Security checkpoints: an officer's post between calls and patrols, as on a server with department officers (an
+	// officer was between jobs 60% of a shift, batch bm3_pairB 2026-11-28, wandering the halls)
+	"Security Officer" = list(/area/security/checkpoint/engineering, /area/security/checkpoint/medical, /area/security/checkpoint/science/research,
+		/area/security/checkpoint/supply, /area/security/checkpoint/customs, /area/security/checkpoint/auxiliary),
 ))
 /// When somebody last said over the radio that the HoP's desk is open.
 GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
