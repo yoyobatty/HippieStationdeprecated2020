@@ -823,18 +823,16 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 	/// Whether it's one of the doctors who goes round the station with a kit, or one who stays in Medbay (rovers_with_the_kit()): decided once
 	var/roving_medic
 
-/// Half the doctors on shift go round (a Paramedic always does), at least one when there's more than one, and the rest stay in Medbay: it was
+/// Half the doctors on shift go round, at least one when there's more than one, and the rest stay in Medbay: it was
 /// every one of them, and nobody home when a patient was brought in. Settled the first time it's asked, by who's already out and about, so the
 /// ones that stay aren't the same each shift.
 /datum/bot_brain/proc/rovers_with_the_kit()
 	if(!isnull(roving_medic))
 		return roving_medic
-	if(work_role() == "Paramedic")
-		return roving_medic = TRUE
 	var/doctors = 0
 	var/rovers = 0
 	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
-		if(QDELETED(B.owner) || B.owner.stat == DEAD || B.gym_run != gym_run || !(B.work_role() in list("Medical Doctor", "Paramedic", "Chief Medical Officer")))
+		if(QDELETED(B.owner) || B.owner.stat == DEAD || B.gym_run != gym_run || !(B.work_role() in list("Medical Doctor", "Chief Medical Officer")))
 			continue
 		doctors++
 		if(B != src && B.roving_medic)
@@ -858,7 +856,7 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 
 /datum/bot_duty/ward_round
 	name = "going round the station for anybody hurt"
-	jobs = list("Medical Doctor", "Paramedic", "Chief Medical Officer")
+	jobs = list("Medical Doctor", "Chief Medical Officer")
 	interval_min = 1800
 	interval_max = 4200
 

@@ -1229,6 +1229,11 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	if(!ispath(duty_type))
 		fail_reason = "no patrol: the officer stays where it is"
 		return BOT_GYM_FAIL
+	// Whose it is: the scenario asks the duty directly, so a job it isn't for would walk it all the same
+	var/datum/bot_duty/patrol_duty = bot_duty_of(duty_type)
+	if(!patrol_duty.applies_to(brain))
+		fail_reason = "the patrol isn't a [job]'s: it went on one because the scenario asked it"
+		return BOT_GYM_FAIL
 	for(var/turf/T in markers["N"])
 		if(get_dist(bot, T) <= 1)
 			reached |= T
@@ -1422,3 +1427,38 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		log_line("[yes] of [samples] samples in trouble: [json_encode(why)]")
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// A duty is asked directly in a duty scenario, whoever the bot is: so the job names in a duty's list are only checked here, against the
+/// game's own list of jobs.
+/datum/bot_scenario/duty/bm2_plain/job_names
+	name = "jobs: every job a new duty is for is a job the game has"
+	desc = "The Cargo, ward, tour, patrol and bounty-help duties' lists of jobs, each name looked up in the job list."
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/duty/bm2_plain/job_names/issue_goal()
+	return
+
+/datum/bot_scenario/duty/bm2_plain/job_names/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/bad = list()
+	var/checked = 0
+	for(var/path_text in list("/datum/bot_duty/bounty_work", "/datum/bot_duty/bounty_help", "/datum/bot_duty/ward_round", "/datum/bot_duty/entertain", "/datum/bot_duty/patrol"))
+		var/path = text2path(path_text)
+		if(!path)
+			bad += "[path_text] (no such duty)"
+			continue
+		var/datum/bot_duty/D = bot_duty_of(path)
+		for(var/title in D.jobs)
+			checked++
+			if(!SSjob.GetJob(title))
+				bad += "[title] ([path_text])"
+	if(length(bad))
+		fail_reason = "not jobs the game has: [english_list(bad)]"
+		return BOT_GYM_FAIL
+	log_line("[checked] job names looked up")
+	return BOT_GYM_PASS
