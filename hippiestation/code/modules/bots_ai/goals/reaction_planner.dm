@@ -1594,7 +1594,7 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 	var/obj/machinery/smartfridge/F = find_reachable_chem_fridge() //goals/synthesize_medicine.dm: Medbay's, working
 	// Medical staff go to Medbay's fridge from wherever; somebody else hurt in Cargo has a NanoMed nearer, and Medbay's gone without
 	// nothing they'd have come for
-	var/staff = work_role() in list("Medical Doctor", "Chief Medical Officer", "Paramedic", "Chemist", "Virologist", "Geneticist")
+	var/staff = (work_role() in list("Medical Doctor", "Chief Medical Officer", "Paramedic", "Chemist", "Virologist", "Geneticist")) //bracketed: "a = b in c" is "(a = b) in c" in DM, and staff was every bot
 	if(F && !staff && get_dist(owner, F) > 20 && !gym_run)
 		return FALSE
 	if(F && can_walk_lawfully_to(F) && fridge_pill_for(F, wanted))
