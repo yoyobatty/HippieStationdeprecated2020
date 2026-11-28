@@ -67,6 +67,8 @@
 	var/list/wrong = list()
 	var/list/missing = list()
 	var/list/by_machine = list()
+	var/list/blockers = list()
+	var/list/failed_plans = list()
 	var/obj/item/reagent_containers/glass/beaker/large/B = new(first_marker("t"))
 	for(var/reagent in makeable)
 		var/medicine = ispath(reagent, /datum/reagent/medicine)
@@ -76,8 +78,15 @@
 			continue //poured, not made
 		var/list/brew = call(planner, "plan")(reagent, 100)
 		if(!brew)
+			var/why = call(planner, "why_not")(reagent)
 			if(medicine)
-				missing += "[bot_reagent_name_of(reagent)] ([call(planner, "why_not")(reagent)])"
+				missing += "[bot_reagent_name_of(reagent)] ([why])"
+			if(findtext(why, "plan failed"))
+				failed_plans += "[bot_reagent_name_of(reagent)] ([copytext(why, 1, 330)])"
+			// What stops most of them: the first thing each lacks
+			why = copytext(why, 1, findtext(why, ":") || 60)
+			var/list/first_reason = splittext(why, " / ")
+			blockers[first_reason[1]] = (blockers[first_reason[1]] || 0) + 1
 			continue
 		planned++
 		if(medicine)
@@ -111,6 +120,15 @@
 		machine_text += "[machine] [by_machine[machine]]"
 	log_line("plans using: [jointext(machine_text, ", ")]")
 	log_line("medicines with no plan: [jointext(missing, ", ")]")
+	sortTim(blockers, GLOBAL_PROC_REF(cmp_numeric_dsc), TRUE)
+	var/list/blocker_text = list()
+	for(var/why in blockers)
+		blocker_text += "[why] [blockers[why]]"
+		if(length(blocker_text) >= 18)
+			break
+	for(var/line in failed_plans)
+		log_line("   no way found: [line]")
+	log_line("what stops the rest, by the first thing they lack: [jointext(blocker_text, ", ")]")
 	log_line("plan and beaker disagree: [jointext(wrong, "; ")]")
 	return BOT_GYM_PASS
 
@@ -468,3 +486,52 @@
 		fail_reason = "shaken it orders strong drinks [round(shaken_strong * 100)]% of the time, calm [round(calm_strong * 100)]%"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// A chemist at the real machines given one reagent picked from the planner's list for a stock chem dispenser: run number n makes the n-th in
+/// a fixed scramble (chem-sweep-start=N on the command line skips the first N; no more than 50 runs of a scenario at once). The pill (or
+/// bottle) it ends with is judged on what's in it. Run all of them with "chem sweep: a reagent" and as many runs as the planner lists
+/// (the coverage scenario says how many that is).
+/datum/bot_scenario/chem_planned/sweep
+	name = "chem sweep: a reagent picked from the game's own recipes, made at the dispenser"
+	desc = "A chem dispenser, heater, pressure chamber, centrifuge and ChemMaster. Each run is a different reagent a reaction makes, picked from what the planner has a way to make from the dispenser. The chemist plans it, works the machines with their buttons, and ends with a pill of it."
+	time_limit = 600 SECONDS
+
+/datum/bot_scenario/chem_planned/sweep/setup()
+	if(!text2path("/datum/bot_planner"))
+		return
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	var/planner = call("/proc/bot_planner_for")(D.dispensable_reagents.Copy(), list("heat", "cool", "press", "spin"))
+	var/list/keyed = list()
+	var/list/order = list()
+	var/list/makeable = call("/proc/bot_makeable_reagents")()
+	for(var/target in makeable)
+		if(target in D.dispensable_reagents)
+			continue
+		if(!call(planner, "plan")(target, 100))
+			continue
+		var/key = md5("[target]")
+		keyed[key] = target
+		order += key
+	sortTim(order, GLOBAL_PROC_REF(cmp_text_asc))
+	if(!length(order))
+		return
+	var/start = text2num(world.params["chem-sweep-start"]) || 0
+	reagent = keyed[order[((start + run_index - 1) % length(order)) + 1]]
+
+/datum/bot_scenario/chem_planned/sweep/make_goal()
+	if(!reagent)
+		fail_reason = "no planner in this build"
+		return ..()
+	log_line("making [bot_reagent_name_of(reagent)]")
+	return ..()
+
+/datum/bot_scenario/chem_planned/sweep/check()
+	if(!reagent)
+		fail_reason = "no planner in this build"
+		return BOT_GYM_FAIL
+	. = ..()
+	if(. == BOT_GYM_PENDING && !planned && world.time > start_time + 10 SECONDS)
+		fail_reason = "no plan for [bot_reagent_name_of(reagent)]"
+		return BOT_GYM_FAIL
+	if(. == BOT_GYM_FAIL && !fail_reason)
+		fail_reason = "[bot_reagent_name_of(reagent)] didn't come out"
