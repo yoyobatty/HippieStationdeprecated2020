@@ -493,3 +493,41 @@
 		fail_reason = "nothing in the fridge"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// The ChemMaster's pill bottle slot (chem_master.dm "create"): with a bottle loaded, the pills go into it. They went on the tray, the room in the
+/// bottle worked out and nothing put in it, a /tg/ slip (fixed 2026-11-28, hippie-marked).
+/datum/bot_scenario/chem_brew/pill_bottle_slot
+	name = "chem master: pills made with a pill bottle loaded go into the bottle, not on the tray"
+	desc = "A ChemMaster with a pill bottle in its slot and 60u of bicaridine in its buffer. The chemist beside it presses the window's button for three pills: all three are in the bottle."
+	time_limit = 10 SECONDS
+	var/pressed = FALSE
+
+/datum/bot_scenario/chem_brew/pill_bottle_slot/make_goal()
+	return null
+
+/datum/bot_scenario/chem_brew/pill_bottle_slot/setup()
+	var/obj/machinery/chem_master/M = first_placed("M")
+	var/obj/item/storage/pill_bottle/B = new(M)
+	M.bottle = B
+	M.reagents.add_reagent(/datum/reagent/medicine/bicaridine, 60)
+
+/datum/bot_scenario/chem_brew/pill_bottle_slot/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/chem_master/M = first_placed("M")
+	if(!pressed)
+		pressed = TRUE
+		bot.forceMove(get_step(M, WEST))
+		brain.press(M, "create", list("type" = "pill", "amount" = 3, "volume" = 20, "name" = "test"))
+		return BOT_GYM_PENDING
+	var/in_bottle = 0
+	for(var/obj/item/reagent_containers/pill/P in M.bottle)
+		in_bottle++
+	var/on_tray = 0
+	for(var/obj/item/reagent_containers/pill/P in M.drop_location())
+		on_tray++
+	log_line("[in_bottle] in the bottle, [on_tray] on the tray")
+	if(in_bottle == 3)
+		return BOT_GYM_PASS
+	fail_reason = "[in_bottle] pills in the bottle, [on_tray] on the tray"
+	return BOT_GYM_FAIL

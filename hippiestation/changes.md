@@ -320,6 +320,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/reagents/chem_splash.dm !Could probably be improved to avoid cutting out the whole tg proc
 ## code/modules/reagents/chemistry/holder.dm !Same as above.
 ## code/modules/reagents/chemistry/machinery/chem_dispenser.dm (EMP with no cell)
+## code/modules/reagents/chemistry/machinery/chem_master.dm (pills go into a loaded pill bottle, up to its room; the rest on the tray)
 ## code/modules/reagents/chemistry/machinery/pandemic.dm (buttons pressed with nothing there: guards, testkit fuzz_ui)
 ## code/modules/reagents/chemistry/reagents/alcohol_reagents.dm
 ## code/modules/reagents/chemistry/reagents/food_reagents.dm
