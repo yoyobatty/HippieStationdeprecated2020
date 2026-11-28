@@ -1012,3 +1012,54 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	else
 		fail_reason = bot_transcript_said("picked the bounty") ? "Cargo asked, and the extract never got to the desk" : "Cargo never picked the bounty to ask Science for it"
 	return BOT_GYM_FAIL
+
+/// Somebody hurt in Medbay and nobody seeing to them: a doctor out on a round knows it and comes back, and knows when there isn't (the step that
+/// asks is in job_extras.dm: this asks what it asks). On the station's own Medbay.
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "hurt in Medbay" 1
+/datum/bot_scenario/duty/bm2_ward/medbay_call_back
+	name = "ward round: somebody hurt lying in Medbay, a doctor out on its round knows to come back for them"
+	desc = "A crew member with 40 brute lying in the station's Medbay and no doctor with them. The doctor's round asks whether Medbay wants a doctor: yes; and with them healed, no."
+	station_wide = TRUE
+	time_limit = 30 SECONDS
+	layout = list(
+		"#####",
+		"#B.C#",
+		"#####")
+
+/datum/bot_scenario/duty/bm2_ward/medbay_call_back/post_spawn()
+	return //the patient's in Medbay, made in check()
+
+/datum/bot_scenario/duty/bm2_ward/medbay_call_back/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type) || !hascall(brain, "medbay_wants_a_doctor"))
+		fail_reason = "no ward round: nothing asks whether Medbay wants a doctor"
+		return BOT_GYM_FAIL
+	var/area/medbay = locate(/area/medical/medbay/central) in GLOB.sortedAreas
+	if(!medbay)
+		log_line("not applicable: this map has no Medbay")
+		return BOT_GYM_PASS
+	var/turf/spot
+	for(var/turf/open/floor/T in medbay)
+		if(!is_blocked_turf(T, TRUE))
+			spot = T
+			break
+	if(!spot)
+		fail_reason = "no floor in Medbay"
+		return BOT_GYM_FAIL
+	patient = stand_in(spot, "Pat Medbay")
+	patient.apply_damage(40, BRUTE, BODY_ZONE_CHEST)
+	bot.forceMove(get_step(spot, pick(GLOB.cardinals))) //out on its round, on the station's level
+	var/datum/bot_scenario/was = brain.gym_run
+	brain.gym_run = null //a bot on the station, not in an arena
+	var/before = call(brain, "medbay_wants_a_doctor")()
+	patient.revive(full_heal = TRUE, admin_revive = TRUE)
+	var/after = call(brain, "medbay_wants_a_doctor")()
+	brain.gym_run = was
+	if(!before)
+		fail_reason = "somebody with 40 brute lying in Medbay and the round doesn't think it needs a doctor"
+		return BOT_GYM_FAIL
+	if(after)
+		fail_reason = "the round wants a doctor in Medbay with nobody hurt there"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
