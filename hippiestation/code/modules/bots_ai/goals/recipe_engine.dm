@@ -34,6 +34,8 @@
 GLOBAL_LIST_EMPTY(bot_cookbook)
 /// lowertext(name) -> dish
 GLOBAL_LIST_EMPTY(bot_cookbook_names)
+/// The same by the words of the name alone, as bot_dish_line_words() reads them: "pilgrim s lunch"
+GLOBAL_LIST_EMPTY(bot_cookbook_words)
 /// Every way of making something, the ones a cook reaches for first at the front.
 GLOBAL_LIST_EMPTY(bot_food_ways)
 GLOBAL_VAR_INIT(bot_cookbook_ready, FALSE)
@@ -171,6 +173,7 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 		if(ispath(R.result, /obj/item/reagent_containers/food))
 			GLOB.bot_cookbook += D
 			GLOB.bot_cookbook_names[lowertext(D.name)] = D
+			GLOB.bot_cookbook_words[trim(bot_dish_line_words(lowertext(D.name)))] = D
 	// The microwave, the slicing knife: what the food itself says
 	for(var/path in typesof(/obj/item/reagent_containers/food/snacks))
 		var/obj/item/reagent_containers/food/snacks/S = path
@@ -293,11 +296,23 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 	for(var/obj/structure/table/T as anything in bot_instances_of(/obj/structure/table))
 		if(!in_kitchen(T) || !table_is_bare(T) || LAZYACCESS(kitchen_blocked, T) > world.time)
 			continue
-		var/score = get_dist(owner, T) + (T == serving ? 40 : 0)
+		// Not the table the other cook has its ingredients laid out on (its crafts would take them), if there's another to be had
+		var/score = get_dist(owner, T) + (T == serving ? 40 : 0) + (prep_table_in_use(T) ? 60 : 0)
 		if(!best || score < best_score)
 			best = T
 			best_score = score
 	return best || serving
+
+/// Whether another cook is working at this table right now.
+/datum/bot_brain/proc/prep_table_in_use(obj/structure/table/T)
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(B == src || QDELETED(B) || QDELETED(B.owner) || B.owner.stat == DEAD)
+			continue
+		var/datum/bot_goal/G = B.suspended_goal || B.current_goal
+		var/datum/bot_goal/cook_dish/cook_recipe/dish_goal = G
+		if(istype(dish_goal) && dish_goal.prep == T)
+			return TRUE
+	return FALSE
 
 /// A loose thing in the kitchen that's the cook's to use: not a dish set out on the serving counter (a condiment or a knife on it is).
 /datum/bot_brain/proc/engine_loose_ok(obj/item/I, obj/structure/table/serving, obj/structure/table/prep)
@@ -315,7 +330,7 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 	for(var/obj/item/I as anything in bot_instances_of(path))
 		if(!isturf(I.loc) || !kitchen_usable(I) || (I.type in blacklist) || !engine_loose_ok(I, serving, prep) || I.anchored)
 			continue
-		if(istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass) && !bot_engine_glass_ok(I))
+		if(istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass) && !bot_engine_glass_ok(I, engine_glass_allowed))
 			continue
 		var/dist = get_dist(owner, I)
 		if(!best || dist < best_dist)
@@ -486,10 +501,26 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	/// Everything that plan couldn't get, by type (the census reads it)
 	var/list/engine_missing_all
 	var/engine_plan_id = 0
+	/// While a way is being planned: the reagents it pours, so a glass with some of them left in it is one to use again
+	var/list/engine_glass_allowed
 	/// The table this cook is serving on, for as long as it's on a dish: the one that has fewest plates changes as it works
 	var/obj/structure/table/engine_serving
 	/// And the one it's laying ingredients out on
 	var/obj/structure/table/engine_prep
+
+/// Whether the kitchen has a machine of a kind that works: not broken, not dirty, not unplugged. One that somebody else is using this minute
+/// is still one (the cook waits its turn); find_kitchen_machine() (goals/cook.dm) is the one that's free now.
+/datum/bot_brain/proc/engine_machine_exists(machine_type)
+	for(var/obj/machinery/M as anything in bot_instances_of(machine_type))
+		if(!in_kitchen(M) || (M.stat & (BROKEN|NOPOWER)) || M.panel_open || !M.anchored)
+			continue
+		var/obj/machinery/microwave/W = M
+		if(istype(W) && (W.broken || W.dirty >= 100))
+			continue
+		if(istype(M, /obj/machinery/processor/slime))
+			continue
+		return TRUE
+	return FALSE
 
 /// The next thing to do toward having `count` of an item of a kind: BOT_ENGINE_HAVE if it's got them, an action, or null if there's no way.
 /datum/bot_brain/proc/engine_resolve_item(path, count, list/blacklist, list/working, obj/structure/table/prep, depth, list/visiting, list/memo)
@@ -506,7 +537,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	if(engine_stock_count(path, blacklist, memo) >= short)
 		S = engine_source_for_item(path, blacklist, prep)
 	if(S)
-		found = new /datum/bot_cook_action(S.kind == "vendor" ? "vend" : "fetch", "[S.kind == "vendor" ? "buy" : "get"] [initial_name_of(S.item_type)]")
+		found = new /datum/bot_cook_action(S.kind == "vendor" ? "vend" : "fetch", "[S.kind == "vendor" ? "buy" : "get"] [bot_cook_name_of(S.item_type)]")
 		found.source = S
 		found.item_type = S.item_type
 		found.count = short
@@ -522,7 +553,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 				found = first == BOT_ENGINE_HAVE ? make_action_for(W, short) : first
 				break
 	if(!found)
-		engine_missing = engine_missing || initial_name_of(path)
+		engine_missing = engine_missing || bot_cook_name_of(path)
 		LAZYOR(engine_missing_all, path)
 	memo[memo_key] = found
 	return found
@@ -536,9 +567,9 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	if(W.machine_type)
 		var/machine_key = "machine [W.machine_type]"
 		if(!(machine_key in memo))
-			memo[machine_key] = !!find_kitchen_machine(W.machine_type)
+			memo[machine_key] = engine_machine_exists(W.machine_type)
 		if(!memo[machine_key])
-			engine_missing = engine_missing || initial_name_of(W.machine_type)
+			engine_missing = engine_missing || bot_cook_name_of(W.machine_type)
 			LAZYOR(engine_missing_all, W.machine_type)
 			return null
 		var/list/carried = list()
@@ -564,12 +595,21 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 			return null
 		if(r != BOT_ENGINE_HAVE && !first)
 			first = r
+	var/list/poured = list()
+	for(var/fluid in W.fluids)
+		poured += fluid
+	for(var/fluid in W.catalysts)
+		poured += fluid
+	var/list/before_allowed = engine_glass_allowed
+	engine_glass_allowed = poured
 	for(var/tool in W.tools)
 		var/r = engine_resolve_tool(tool, working, prep, depth, memo)
 		if(isnull(r))
+			engine_glass_allowed = before_allowed
 			return null
 		if(r != BOT_ENGINE_HAVE && !first)
 			first = r
+	engine_glass_allowed = before_allowed
 	return first || BOT_ENGINE_HAVE
 
 /// How many of a kind of item the kitchen has in stock to be had: lying about it, in the closets (and the boxes in them), in the smartfridge,
@@ -580,7 +620,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 		return memo[key]
 	. = 0
 	for(var/obj/item/I as anything in bot_instances_of(path))
-		if(isturf(I.loc) && kitchen_usable(I) && !(I.type in blacklist) && !I.anchored && !(istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass) && !bot_engine_glass_ok(I)))
+		if(isturf(I.loc) && kitchen_usable(I) && !(I.type in blacklist) && !I.anchored && !(istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass) && !bot_engine_glass_ok(I, engine_glass_allowed)))
 			if(istype(I, /obj/item/stack))
 				var/obj/item/stack/S = I
 				. += S.get_amount()
@@ -646,7 +686,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	memo[key] = .
 
 /datum/bot_brain/proc/make_action_for(datum/bot_way/W, count = 1)
-	var/datum/bot_cook_action/A = new /datum/bot_cook_action("make", "make [initial_name_of(W.product)]")
+	var/datum/bot_cook_action/A = new /datum/bot_cook_action("make", "make [bot_cook_name_of(W.product)]")
 	A.way = W
 	A.count = max(1, count)
 	return A
@@ -667,7 +707,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	if(S && engine_stock_fluid(reagent_path, memo) < volume - have && !ispath(reagent_path, /datum/reagent/water))
 		S = null //not enough of it in the kitchen
 	if(S)
-		found = new /datum/bot_cook_action(S.kind == "vendor" ? "vend" : "fetch", "get some [bot_reagent_name(reagent_path)]")
+		found = new /datum/bot_cook_action(S.kind == "vendor" ? "vend" : "fetch", "get some [bot_cook_reagent_name(reagent_path)]")
 		found.source = S
 		found.item_type = S.item_type
 	else if(ispath(reagent_path, /datum/reagent/water))
@@ -690,7 +730,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 					found.source = V
 					found.item_type = V.item_type
 	if(!found)
-		engine_missing = engine_missing || bot_reagent_name(reagent_path)
+		engine_missing = engine_missing || bot_cook_reagent_name(reagent_path)
 		LAZYOR(engine_missing_all, reagent_path)
 	memo[memo_key] = found
 	return found
@@ -714,21 +754,21 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 		return null
 	if(ispath(tool, /obj/item/reagent_containers/food/drinks/drinkingglass))
 		for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in working)
-			if(bot_engine_glass_ok(G))
+			if(bot_engine_glass_ok(G, engine_glass_allowed))
 				return BOT_ENGINE_HAVE
 	else if(bot_engine_count_items(working, tool))
 		return BOT_ENGINE_HAVE
-	var/memo_key = "[engine_plan_id]|tool [tool]"
+	var/memo_key = "[engine_plan_id]|tool [tool] [jointext(engine_glass_allowed, ",")]"
 	if(memo_key in memo)
 		return memo[memo_key]
 	var/datum/bot_cook_source/S = engine_source_for_item(tool, null, prep)
 	var/datum/bot_cook_action/found
 	if(S)
-		found = new /datum/bot_cook_action(S.kind == "vendor" ? "vend" : "fetch", "get [initial_name_of(S.item_type)]")
+		found = new /datum/bot_cook_action(S.kind == "vendor" ? "vend" : "fetch", "get [bot_cook_name_of(S.item_type)]")
 		found.source = S
 		found.item_type = S.item_type
 	if(!found)
-		engine_missing = engine_missing || initial_name_of(tool)
+		engine_missing = engine_missing || bot_cook_name_of(tool)
 		LAZYOR(engine_missing_all, tool)
 	memo[memo_key] = found
 	return found
@@ -750,11 +790,11 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	return first
 
 /// The name of a type, as it reads in the game.
-/proc/initial_name_of(path)
+/proc/bot_cook_name_of(path)
 	var/atom/A = path
 	return ispath(path, /atom) ? initial(A.name) : "[path]"
 
-/proc/bot_reagent_name(path)
+/proc/bot_cook_reagent_name(path)
 	var/datum/reagent/R = path
 	return initial(R.name)
 
@@ -822,6 +862,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 
 /// The driver: each time it's run it works out what's next from what's there and sends the cook on that errand.
 /datum/bot_step/cook_drive
+	var/waited = 0
 	var/errands = 0
 	var/same_in_a_row = 0
 	var/last_sig
@@ -839,6 +880,15 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	if(!A)
 		bot_log(bot, "can't see how to make [G.dish.name]: no [bot.engine_missing || "way"] to be had")
 		return GOAL_STEP_FAIL
+	// The machine it wants is in use by somebody else: it waits its turn, as a person does, for a minute or two
+	if(A.kind == "make" && A.way.machine_type && !bot.find_kitchen_machine(A.way.machine_type))
+		if(++waited > 40)
+			bot_log(bot, "[G.dish.name]: the [bot_cook_name_of(A.way.machine_type)] hasn't come free - giving it up")
+			return GOAL_STEP_FAIL
+		if(waited == 1)
+			bot_log(bot, "[G.dish.name]: waiting for the [bot_cook_name_of(A.way.machine_type)]")
+		addtimer(CALLBACK(src, PROC_REF(retry), bot, G), 3 SECONDS)
+		return GOAL_STEP_PENDING
 	var/sig = "[A.kind]|[A.desc]|[length(bot.owner.GetAllContents())]|[length(G.prep.loc.contents)]"
 	same_in_a_row = (sig == last_sig) ? same_in_a_row + 1 : 0
 	last_sig = sig
@@ -887,6 +937,13 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		return FALSE
 	return istype(I, /obj/item/reagent_containers/food) || istype(I, /obj/item/reagent_containers/glass/bowl) || istype(I, /obj/item/kitchen) || istype(I, /obj/item/storage/fancy/egg_box)
 
+/datum/bot_step/cook_drive/proc/retry(datum/bot_brain/bot, datum/bot_goal/G)
+	if(QDELETED(bot) || QDELETED(bot.owner) || bot.current_goal != G || !bot.on_this_step(src))
+		return
+	var/result = execute(bot)
+	if(result != GOAL_STEP_PENDING)
+		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
+
 // ---------------------------------------------------------------------------------------------
 // The errands
 // ---------------------------------------------------------------------------------------------
@@ -901,6 +958,14 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	src.action = action
 	src.dish_goal = dish_goal
 	doing = "cooking: [action.desc]"
+
+/// A machine that wouldn't take what was put in it is most likely in use by the other cook: not that one for a few seconds, and not for three minutes
+/// as a failed fetch writes a fridge off.
+/datum/bot_goal/fetch_ingredient/kitchen_task/on_give_up(datum/bot_brain/bot)
+	if(target && istype(target, /obj/machinery))
+		LAZYSET(bot.kitchen_blocked, target, world.time + 15 SECONDS)
+		return
+	..()
 
 /datum/bot_goal/fetch_ingredient/kitchen_task/resolve_target(datum/bot_brain/bot)
 	target = null
@@ -964,7 +1029,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		bot.put_away(I, allow_equip = FALSE)
 		taken++
 	if(taken)
-		bot_log(bot, "took [taken] [initial_name_of(G.ingredient_type)] out of [fridge]")
+		bot_log(bot, "took [taken] [bot_cook_name_of(G.ingredient_type)] out of [fridge]")
 	return taken ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// What's laid out on the prep table.
@@ -1052,7 +1117,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		if(length(ingredients) && loaded < want)
 			var/obj/item/I = ingredients[1]
 			if(!loaded)
-				bot_log(bot, "loading [machine] for [initial_name_of(way.product)]")
+				bot_log(bot, "loading [machine] for [bot_cook_name_of(way.product)]")
 			if(!bot.use_tool_on(I, machine) || bot.is_carried(I))
 				return FALSE //it wouldn't go in
 			loaded++
@@ -1259,7 +1324,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			continue
 		var/obj/item/reagent_containers/source = pour_source(bot, reagent, mixer)
 		if(!source)
-			bot_log(bot, "nothing to pour [bot_reagent_name(reagent)] from")
+			bot_log(bot, "nothing to pour [bot_cook_reagent_name(reagent)] from")
 			done = TRUE
 			return FALSE
 		bot.set_pour_amount(source, short)
@@ -1337,17 +1402,30 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 	"taco" = CAT_MISCFOOD, "burrito" = CAT_MISCFOOD, "nacho" = CAT_MISCFOOD,
 ))
 
+/// A line with everything that isn't a letter or a digit as one space, and a space at each end: words are found in it whole ("pie" is not in
+/// "piece of paper").
+/proc/bot_dish_line_words(lower_msg)
+	var/static/regex/not_a_word = regex(@"[^a-z0-9]+", "g")
+	return " [not_a_word.Replace(lower_msg, " ")] "
+
+/// Whether a line has the word in it (or its plural).
+/proc/bot_dish_line_has(padded_msg, word)
+	return findtext(padded_msg, " [word] ") || findtext(padded_msg, " [word]s ") || findtext(padded_msg, " [word]es ")
+
 /// A dish named in a line (the longest name in it), or else a kind of dish ("a pizza"), or null.
 /proc/bot_food_wanted(lower_msg)
 	bot_cookbook_init()
+	var/padded = bot_dish_line_words(lower_msg)
 	var/datum/bot_dish/best
-	for(var/dish_name in GLOB.bot_cookbook_names)
-		if(findtext(lower_msg, dish_name) && (!best || length(dish_name) > length(best.name)))
-			best = GLOB.bot_cookbook_names[dish_name]
+	var/best_length = 0
+	for(var/dish_words in GLOB.bot_cookbook_words)
+		if(length(dish_words) > best_length && bot_dish_line_has(padded, dish_words))
+			best = GLOB.bot_cookbook_words[dish_words]
+			best_length = length(dish_words)
 	if(best)
 		return best
 	for(var/word in GLOB.bot_food_words)
-		if(findtext(lower_msg, word))
+		if(bot_dish_line_has(padded, word))
 			return GLOB.bot_food_words[word]
 	return null
 
@@ -1450,6 +1528,9 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 	engine_menu_note = "[length(menu)] on the menu of [length(pool)] it thought of, [skipped_resting] resting, [skipped_plain] plain, [skipped_no_way] with no way"
 	if(category)
 		return menu
+	// Not much it can make of what it thought of: if that's for want of the staples, Cargo's asked for a crate (once in twenty minutes)
+	if(length(menu) * 4 < length(pool))
+		engine_restock_call()
 	engine_menu = menu
 	engine_menu_time = world.time
 	return engine_menu
@@ -1468,8 +1549,8 @@ GLOBAL_LIST_EMPTY(bot_kitchen_wants)
 			return FALSE
 		LAZYSET(engine_asked_botany, path, world.time)
 		GLOB.bot_kitchen_wants[path] = world.time
-		bot_log(src, "can't make [dish.name] for want of [initial_name_of(path)] - asking Botany")
-		say_after_typing(";Botany, is there any [lowertext(initial_name_of(path))] going for the kitchen? Somebody's asked for [lowertext(dish.name)].")
+		bot_log(src, "can't make [dish.name] for want of [bot_cook_name_of(path)] - asking Botany")
+		say_after_typing(";Botany, is there any [lowertext(bot_cook_name_of(path))] going for the kitchen? Somebody's asked for [lowertext(dish.name)].")
 		return TRUE
 	return FALSE
 
