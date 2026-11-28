@@ -672,3 +672,132 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 /datum/bot_scenario/duty/bm2_jobs/bounty_orders_crate/on_timeout()
 	fail_reason = (ispath(duty_type) && text2path("/datum/bot_bounty_plan")) ? "the crate was never ordered ([length(SSshuttle.shoppinglist)] orders on the list)" : "no bounty duty: nobody orders the crate"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// The Clown and the Mime go where the crowd is (job_extras.dm entertain)
+// ---------------------------------------------------------------------------------------------
+
+/// Measured: Clown 5% at work and 80% between jobs, Mime 2% and 79%, over 18 shifts. E marks the stops a tour goes to in an arena.
+/datum/bot_scenario/duty/bm2_plain/clown_tour
+	name = "clown: nobody about, it goes to where the crowd is and puts the act on for them"
+	desc = "The clown in one room with a horn in its bag, a crew member sat in another, out of sight. Where it stood there was never anybody to perform for. It goes to the other room (the tour's stop) and honks and tells a joke or two for them."
+	duty_type = /datum/bot_duty/perform
+	job = "Clown"
+	kit_backpack = list(/obj/item/bikehorn)
+	time_limit = 120 SECONDS
+	layout = list(
+		"######################",
+		"#B....#..............#",
+		"#.....#.....E....C...#",
+		"#....................#",
+		"######################")
+	var/mob/living/carbon/human/audience
+
+/datum/bot_scenario/duty/bm2_plain/clown_tour/setup()
+	duty_type = text2path("/datum/bot_duty/entertain") || /datum/bot_duty/perform //before the tour there's only the act itself
+
+/datum/bot_scenario/duty/bm2_plain/clown_tour/post_spawn()
+	audience = stand_in(first_marker("C"), "Cory Crowd")
+
+/datum/bot_scenario/duty/bm2_plain/clown_tour/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.shows_put_on && brain.state == BOT_STATE_WANDER)
+		if(duty_type == /datum/bot_duty/perform)
+			fail_reason = "performed, but only because the audience came to it"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_plain/clown_tour/on_timeout()
+	fail_reason = "never put the act on: the only audience is in the next room"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/bm2_plain/mime_tour
+	name = "mime: nobody about, it goes to where the crowd is and puts the act on for them"
+	desc = "The mime in one room, a crew member in another, out of sight. It goes to the other room and mimes an invisible wall or two for them."
+	job = "Mime"
+	layout = list(
+		"######################",
+		"#B....#..............#",
+		"#.....#.....E....C...#",
+		"#....................#",
+		"######################")
+	duty_type = /datum/bot_duty/perform
+	time_limit = 120 SECONDS
+	var/mob/living/carbon/human/audience
+
+/datum/bot_scenario/duty/bm2_plain/mime_tour/setup()
+	duty_type = text2path("/datum/bot_duty/entertain") || /datum/bot_duty/perform
+
+/datum/bot_scenario/duty/bm2_plain/mime_tour/post_spawn()
+	bot.mind.miming = TRUE
+	audience = stand_in(first_marker("C"), "Cory Crowd")
+
+/datum/bot_scenario/duty/bm2_plain/mime_tour/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.shows_put_on && brain.state == BOT_STATE_WANDER)
+		if(duty_type == /datum/bot_duty/perform)
+			fail_reason = "performed, but only because the audience came to it"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_plain/mime_tour/on_timeout()
+	fail_reason = "never put the act on: the only audience is in the next room"
+	return BOT_GYM_FAIL
+
+/// A look at where a tour goes on the station's own map (not judged): ten tours' first stops from the bar, as areas.
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "where its tours go" 1
+/datum/bot_scenario/duty/bm2_plain/tour_look
+	name = "clown: a look at where its tours go on the station's map (not judged)"
+	desc = "A clown stood in the bar on the station's own map asks for its tour's stop ten times over; the areas are logged."
+	station_wide = TRUE
+	job = "Clown"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#####",
+		"#B.C#",
+		"#####")
+
+/datum/bot_scenario/duty/bm2_plain/tour_look/setup()
+	duty_type = text2path("/datum/bot_duty/entertain")
+
+/datum/bot_scenario/duty/bm2_plain/tour_look/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no tours"
+		return BOT_GYM_FAIL
+	var/area/bar
+	for(var/area_name in GLOB.teleportlocs)
+		if(findtext(area_name, "Bar"))
+			bar = GLOB.teleportlocs[area_name]
+			break
+	if(!bar)
+		log_line("not applicable: this map has no bar")
+		return BOT_GYM_PASS
+	var/turf/start
+	for(var/turf/open/floor/T in bar)
+		if(!is_blocked_turf(T, TRUE))
+			start = T
+			break
+	if(!start)
+		fail_reason = "no floor in the bar"
+		return BOT_GYM_FAIL
+	bot.forceMove(start)
+	give_job_id(list(ACCESS_THEATRE, ACCESS_BAR, ACCESS_MAINT_TUNNELS))
+	brain.gym_run = null //a bot on the station, not in an arena
+	var/list/seen = list()
+	for(var/n in 1 to 10)
+		var/list/stops = call(brain, "entertain_stops")()
+		for(var/turf/T as anything in stops)
+			var/area/where = get_area(T)
+			seen[where.name] = (seen[where.name] || 0) + 1
+	brain.gym_run = src
+	var/list/parts = list()
+	for(var/name in seen)
+		parts += "[name] x[seen[name]]"
+	log_line("ten tours: [english_list(parts)]")
+	return BOT_GYM_PASS
