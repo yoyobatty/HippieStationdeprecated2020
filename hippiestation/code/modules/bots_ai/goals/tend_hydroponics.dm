@@ -63,6 +63,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /datum/bot_brain/proc/try_botany_round()
 	if(!is_botanist_job())
 		return FALSE
+	look_at_fridge() //if it's passing the fridge: what's in it is what the line's crop is picked by (goals/plant_breeding.dm)
 	// Already busy (a chained continuation arriving after something else took the goal slot):
 	// don't plan - the project planner reads the world as it is between goals, and mid-splice
 	// the seed it needs is sitting inside the DNA manipulator, not in the bag.
@@ -1118,6 +1119,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	var/obj/item/storage/bag/plants/bag = bot.carried_plant_bag()
 	if(bag)
 		bot.put_away_botany(bag)
+	bot.look_at_fridge() //it's standing in front of it, and has just filled it
 	return (!before || bot.carried_produce_count() < before) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 #undef BOT_TRAY_WEED_LIMIT
