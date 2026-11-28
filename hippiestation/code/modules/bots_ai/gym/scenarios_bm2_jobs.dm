@@ -1,7 +1,7 @@
 // Bot gym scenarios for the bot content push 2026-11-28, area "jobs" (goals/job_extras.dm).
 //
 // What's new in job_extras.dm is reached by name here (text2path, GLOB.vars), so a build without it still compiles and these fail on it.
-// Layout letters: C a bounty console, Y the bay (a clear bit of floor to set things down on), s something the bounty's after.
+// Layout letters: C a bounty console, Y the bay (a clear bit of floor to set things down on), s something the bounty's after, N a stop on a round.
 
 /// The bounty board is the station's, not an arena's: these run alone, by name.
 /datum/bot_scenario/duty/bm2_jobs
@@ -386,7 +386,7 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 // Doctors going round the station (job_extras.dm ward_round)
 // ---------------------------------------------------------------------------------------------
 
-/// Measured: Medical Doctors were at work 13% of 353 bot-minutes over 18 shifts, between jobs 77%. W marks the stops a round makes in an arena.
+/// Measured: Medical Doctors were at work 13% of 353 bot-minutes over 18 shifts, between jobs 77%. N marks the stops a round makes in an arena.
 /datum/bot_scenario/duty/bm2_ward
 	job = "Medical Doctor"
 	time_limit = 90 SECONDS
@@ -411,7 +411,7 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	layout = list(
 		"######################",
 		"#B....#..............#",
-		"#.....#.....W....C...#",
+		"#.....#.....N....C...#",
 		"#....................#",
 		"######################")
 
@@ -495,7 +495,7 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	job = "Detective"
 	layout = list(
 		"###########",
-		"#B...yW..K#",
+		"#B...yN..K#",
 		"###########")
 	var/mob/living/carbon/human/body
 	var/mob/living/carbon/human/witness
@@ -508,7 +508,7 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	killer = stand_in(first_marker("K"), "Kay Killer")
 	killer.mind_initialize()
 	killer.mind.assigned_role = "Assistant"
-	witness = second_bot(first_marker("W"), "Wit Ness")
+	witness = second_bot(first_marker("N"), "Wit Ness")
 	witness.mind.assigned_role = "Assistant"
 	witness.bot_brain.sociability = 0.9 //one who says what it saw
 	body.death()
@@ -827,7 +827,7 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	layout = list(
 		"######################",
 		"#B....#..............#",
-		"#.....#.....W..C.....#",
+		"#.....#.....N..C.....#",
 		"#....................#",
 		"######################")
 
@@ -1200,3 +1200,66 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		fail_reason = "[mine ? "both" : "neither"] of the two doctors goes round the station"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Security: a patrol of the halls (job_extras.dm patrol)
+// ---------------------------------------------------------------------------------------------
+
+/// Measured: Security Officers 20% at work and 67% between jobs, 22 of them over 18 shifts. N marks the stops of a patrol in an arena.
+/datum/bot_scenario/duty/bm2_plain/officer_patrol
+	name = "security: in a quiet shift an officer goes on a patrol and stops at each of its rooms"
+	desc = "An officer with nothing to do and three rooms to look in a good way off from each other. It sets off on a patrol and stops at all three, one after another."
+	job = "Security Officer"
+	time_limit = 120 SECONDS
+	layout = list(
+		"##############################",
+		"#B....#.........#............#",
+		"#.....#....N....#.....N......#",
+		"#.....................#......#",
+		"#.N...#.........#............#",
+		"##############################")
+	var/list/reached = list()
+
+/datum/bot_scenario/duty/bm2_plain/officer_patrol/setup()
+	duty_type = text2path("/datum/bot_duty/patrol")
+
+/datum/bot_scenario/duty/bm2_plain/officer_patrol/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no patrol: the officer stays where it is"
+		return BOT_GYM_FAIL
+	for(var/turf/T in markers["N"])
+		if(get_dist(bot, T) <= 1)
+			reached |= T
+	if(length(reached) >= length(markers["N"]))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_plain/officer_patrol/on_timeout()
+	fail_reason = ispath(duty_type) ? "stopped at [length(reached)] of [length(markers["N"])] places on its patrol" : "no patrol: the officer stays where it is"
+	return BOT_GYM_FAIL
+
+/// The control: at red alert an officer doesn't go for a stroll.
+/datum/bot_scenario/duty/bm2_plain/officer_patrol/red_alert
+	name = "security: with the crew dying an officer doesn't go on patrol"
+	desc = "The same officer and rooms in a shift where the station's in trouble (the scenario says so). It stays where the work is: no patrol."
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/duty/bm2_plain/officer_patrol/red_alert/setup()
+	..()
+	GLOB.bot_trouble_drill |= src
+
+/datum/bot_scenario/duty/bm2_plain/officer_patrol/red_alert/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no patrol duty to hold back"
+		return BOT_GYM_FAIL
+	if(length(reached) || bot_transcript_said("going on patrol"))
+		fail_reason = "went on patrol with the station in trouble"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_plain/officer_patrol/red_alert/on_timeout()
+	return ispath(duty_type) ? BOT_GYM_PASS : ..()

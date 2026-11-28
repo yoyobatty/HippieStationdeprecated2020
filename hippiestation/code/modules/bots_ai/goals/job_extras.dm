@@ -771,7 +771,7 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 /datum/bot_brain/proc/ward_round_stops()
 	var/list/stops = list()
 	if(gym_run)
-		for(var/turf/T in gym_run.markers["W"]) //a scenario lays its stops out
+		for(var/turf/T in gym_run.markers["N"]) //a scenario lays its stops out, with N
 			stops += T
 		return stops
 	var/list/areas = list()
@@ -1517,3 +1517,144 @@ GLOBAL_LIST_EMPTY(bot_worked_cases)
 	return 1
 
 #undef BOT_MEDBAY_STOCK_LOW
+
+// ---------------------------------------------------------------------------------------------
+// Security: a walk round the public halls
+// ---------------------------------------------------------------------------------------------
+// Security Officers were the most numerous jobs with nothing to do: 22 of them over 18 shifts, at work 20% of the time and between jobs
+// 67%. Their wandering was only weighted toward Security, the Brig and the halls (GLOB.bot_department_keywords): no officer ever went
+// *on a patrol*, which is what an officer in a quiet shift does: walk the halls and the rooms people gather in, look about, stop and have
+// a word. Crime gets witnessed where people are (the reflexes that make an officer notice it already run on every step of a walk,
+// keep_an_eye_out(), bot_witness.dm), so a patrol is also where an officer's eyes are put to use.
+// In a quiet shift only: not at red alert, or with crew dying (station_in_trouble()), when the officers have their own work, and an
+// officer on one still answers a call (it's a goal like any other).
+
+/// Where an officer's patrol goes, by what the area's called.
+GLOBAL_LIST_INIT(bot_patrol_places, list("Hallway", "Dormitories", "Cafeteria", "Diner", "Bar", "Lounge", "Library", "Locker Room", "Cargo Office", "Medbay", "Atrium"))
+
+/// Area -> when a patrol last went through it, anybody's
+GLOBAL_LIST_EMPTY(bot_patrol_visited)
+
+/datum/bot_brain
+	var/list/patrol_blocked
+
+/// The places on a round: the least recently looked in of the halls and common rooms, one spot in each that it can walk to by its own
+/// doors and air, nearest first. A Bot Gym scenario lays them out with N.
+/datum/bot_brain/proc/patrol_stops()
+	var/list/stops = list()
+	if(gym_run)
+		for(var/turf/T in gym_run.markers["N"])
+			stops += T
+		return stops
+	var/list/areas = list()
+	for(var/area/A as anything in GLOB.sortedAreas)
+		if(!(A.type in GLOB.the_station_areas) || LAZYACCESS(patrol_blocked, A) > world.time || istype(A, /area/maintenance))
+			continue
+		for(var/word in GLOB.bot_patrol_places)
+			if(findtext(A.name, word))
+				areas[A] = (GLOB.bot_patrol_visited[A] || 0) + rand(0, 3 MINUTES)
+				break
+	sortTim(areas, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE)
+	var/tries = 0
+	for(var/area/A as anything in areas)
+		if(length(stops) >= 3 || tries++ >= 12)
+			break
+		var/list/spots = list()
+		for(var/turf/open/T in A)
+			if(T.z == owner.z && !T.density && !is_blocked_turf(T, TRUE) && !(locate(/obj/machinery/door) in T))
+				spots += T
+		GLOB.bot_patrol_visited[A] = world.time
+		if(length(spots) < 8)
+			continue
+		var/turf/spot = pick(spots)
+		if(in_bad_air(spot) || !can_walk_lawfully_to(spot))
+			LAZYSET(patrol_blocked, A, world.time + 10 MINUTES)
+			continue
+		stops += spot
+	var/list/route = list()
+	var/turf/from = get_turf(owner)
+	while(length(stops))
+		var/turf/nearest
+		for(var/turf/T as anything in stops)
+			if(!nearest || get_dist(from, T) < get_dist(from, nearest))
+				nearest = T
+		stops -= nearest
+		route += nearest
+		from = nearest
+	return route
+
+/datum/bot_duty/patrol
+	name = "patrolling the halls"
+	jobs = list("Security Officer")
+	interval_min = 2400
+	interval_max = 5400
+
+/datum/bot_duty/patrol/try_start(datum/bot_brain/bot)
+	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
+		return FALSE
+	if(bot.owner.bot_life_sentence || bot.is_in_active_cell(bot.owner) || bot.gone_loud() || !(is_station_level(bot.owner.z) || bot.gym_run))
+		return FALSE
+	if(bot.station_in_trouble() || bot.arrest_suspect || bot.owner.handcuffed || bot.owner.health < bot.owner.maxHealth * 0.7)
+		return FALSE //there's work, or it's hurt: a stroll's not what it's for
+	var/list/stops = bot.patrol_stops()
+	if(!length(stops))
+		return FALSE
+	bot_log(bot, "going on patrol, [length(stops)] stops")
+	bot_tally("patrols")
+	return bot.assign_goal(new /datum/bot_goal/patrol(stops))
+
+/datum/bot_goal/patrol
+	lawful = TRUE
+	doing = "on patrol"
+	var/list/stops
+
+/datum/bot_goal/patrol/New(list/L)
+	. = ..()
+	stops = L
+	target = length(L) ? L[1] : null
+
+/datum/bot_goal/patrol/resolve_target(datum/bot_brain/bot)
+	target = length(stops) ? stops[1] : null
+
+/datum/bot_goal/patrol/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/robotics/S = new
+	S.steps = list(new /datum/bot_step/paced/patrol_stops_of_the_halls())
+	return list(S)
+
+/// Room to room: a stop at each, a look round and the odd word.
+/datum/bot_step/paced/patrol_stops_of_the_halls
+	max_clicks = 80
+	var/at = 1
+	var/tries = 0
+
+/datum/bot_step/paced/patrol_stops_of_the_halls/start(datum/bot_brain/bot)
+	at = 1
+	tries = 0
+	return TRUE
+
+/datum/bot_step/paced/patrol_stops_of_the_halls/do_click(datum/bot_brain/bot)
+	var/datum/bot_goal/patrol/G = bot.current_goal
+	if(!istype(G) || at > length(G.stops))
+		return FALSE
+	var/turf/stop = G.stops[at]
+	if(get_dist(bot.owner, stop) <= 1)
+		bot.human_pause(stop)
+		bot.glance_at_items()
+		bot_tally("patrol stops")
+		// Somebody about: a nod, and now and then a word. Nobody: just a look
+		if(!bot.gym_scripted && prob(20) && (locate(/mob/living/carbon/human) in view(4, bot.owner)))
+			bot_say(bot.owner, pick("All quiet here.", "Evening.", "Everything all right in here?", "Nothing to report."))
+		at++
+		tries = 0
+		wait_for = rand(20, 60)
+		return TRUE
+	if(bot.pursuing_kind)
+		wait_for = 8
+		return TRUE
+	if(++tries > 3)
+		at++
+		tries = 0
+		return TRUE
+	bot.pursue(stop, "follow", force = TRUE)
+	wait_for = 8
+	return TRUE
