@@ -887,3 +887,165 @@
 		return BOT_GYM_PASS
 	fail_reason = "[v[1]] of [v[2]] put right in [time_limit / 10]s; not: [english_list(v[3])]"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Cameras that are down (goals/engineering_projects.dm /datum/bot_duty/fix_cameras)
+// ---------------------------------------------------------------------------------------------
+
+/// Letters: o a camera, B the engineer.
+/datum/bot_scenario/duty/camera_down
+	name = "unnamed"
+	desc = "A camera that's dead. The engineer opens its panel with a screwdriver, mends the wires with wirecutters (which switches it back on), and shuts the panel."
+	job = "Station Engineer"
+	time_limit = 120 SECONDS
+	kit_backpack = list(/obj/item/screwdriver, /obj/item/wirecutters)
+	layout = list(
+		"############",
+		"#B.........#",
+		"#.....o....#",
+		"############")
+
+/datum/bot_scenario/duty/camera_down/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/fix_cameras")
+
+/datum/bot_scenario/duty/camera_down/setup()
+	for(var/turf/T in markers["o"])
+		var/obj/machinery/camera/C = place("o", new /obj/machinery/camera(T))
+		kill(C)
+
+/// How it went down
+/datum/bot_scenario/duty/camera_down/proc/kill(obj/machinery/camera/C)
+	C.toggle_cam(null, 0)
+
+/datum/bot_scenario/duty/camera_down/post_spawn()
+	..()
+	brain.diligence = 1
+	var/list/alarms = GLOB.vars["bot_wreck_alarms"]
+	if(islist(alarms))
+		for(var/obj/machinery/camera/C in placed["o"])
+			alarms[REF(C)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+
+/datum/bot_scenario/duty/camera_down/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/camera/C = first_placed("o")
+	return (C && !QDELETED(C) && C.status && !C.panel_open) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/camera_down/switched_off
+	name = "cameras: a camera that was switched off at the start of the shift is mended and shut up again"
+	desc = "3% of the station's cameras start the shift off (camera.dm). The engineer mends one: panel open, wires mended, panel shut."
+
+/datum/bot_scenario/duty/camera_down/smashed
+	name = "cameras: a camera a blast broke (stat BROKEN, hurt) is mended and healed"
+	desc = "A camera that was hit hard enough to break. The wires mended heals it (camera.dm wirecutter_act())."
+
+/datum/bot_scenario/duty/camera_down/smashed/kill(obj/machinery/camera/C)
+	C.obj_integrity = 5
+	C.obj_break("bomb")
+
+/datum/bot_scenario/duty/camera_down/working
+	name = "cameras: a camera that's working is left alone"
+	desc = "The wirecutters would switch a working camera off, so an engineer doesn't touch one. Passes after fifteen seconds with the camera still on."
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/duty/camera_down/working/kill(obj/machinery/camera/C)
+	return
+
+/datum/bot_scenario/duty/camera_down/working/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/camera/C = first_placed("o")
+	if(!C?.status || C.panel_open || goal_attempts)
+		fail_reason = "went at a working camera"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 15 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// A room of cameras, some switched off and some smashed: the share the engineer gets back on is the measure.
+/datum/bot_scenario/duty/camera_sweep
+	name = "sweep cameras: a room of cameras switched off or smashed, and the engineer mends them"
+	desc = "Twelve cameras along the walls, half of them switched off and half smashed. The 'sweep: X of Y' line is how many are working again with their panels shut."
+	job = "Station Engineer"
+	time_limit = 300 SECONDS
+	max_goal_attempts = 100
+	kit_backpack = list(/obj/item/screwdriver, /obj/item/wirecutters)
+	layout = list(
+		"####################",
+		"#B.................#",
+		"#.o..o..o..o..o..o.#",
+		"#..................#",
+		"#.o..o..o..o..o..o.#",
+		"####################")
+
+/datum/bot_scenario/duty/camera_sweep/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/fix_cameras")
+
+/datum/bot_scenario/duty/camera_sweep/setup()
+	var/i = 0
+	for(var/turf/T in markers["o"])
+		var/obj/machinery/camera/C = place("o", new /obj/machinery/camera(T))
+		if(++i % 2)
+			C.toggle_cam(null, 0)
+		else
+			C.obj_integrity = 5
+			C.obj_break("bomb")
+
+/datum/bot_scenario/duty/camera_sweep/post_spawn()
+	..()
+	brain.diligence = 1
+	var/list/alarms = GLOB.vars["bot_wreck_alarms"]
+	if(islist(alarms))
+		for(var/obj/machinery/camera/C in placed["o"])
+			alarms[REF(C)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+	log_line("sweep: [length(placed["o"])] cameras down")
+
+/datum/bot_scenario/duty/camera_sweep/proc/working()
+	. = 0
+	for(var/obj/machinery/camera/C in placed["o"])
+		if(!QDELETED(C) && C.status && !C.panel_open)
+			.++
+
+/datum/bot_scenario/duty/camera_sweep/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(working() >= length(placed["o"]))
+		log_line("sweep: [working()] of [length(placed["o"])] working again")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/camera_sweep/on_timeout()
+	log_line("sweep: [working()] of [length(placed["o"])] working again")
+	if(working() >= length(placed["o"]) * 0.8)
+		return BOT_GYM_PASS
+	fail_reason = "[working()] of [length(placed["o"])] mended in [time_limit / 10]s"
+	return BOT_GYM_FAIL
+
+/// The cameras the map starts the shift with dead: a measure of what the engineers have to do in the first minutes (the batch summaries'
+/// "cameras broken a minute in"). Run on the real maps: MAP=hippiestation, MAP=metastation.
+/datum/bot_scenario/cameras_at_start
+	name = "cameras: how many of the station's cameras start the shift dead, and where (a count, never fails)"
+	desc = "Counts the dead cameras on the station z-levels as the map loads them, and the engineers' duty finds the nearest from the middle of the station."
+	job = "Station Engineer"
+	time_limit = 20 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B.G#",
+		"#####")
+
+/datum/bot_scenario/cameras_at_start/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/total = 0
+	var/dead = 0
+	var/list/where = list()
+	for(var/obj/machinery/camera/C as anything in GLOB.cameranet.cameras)
+		if(QDELETED(C) || !is_station_level(C.z))
+			continue
+		total++
+		if(!C.status)
+			dead++
+			where += "[get_area_name(C, TRUE)]"
+	log_line("[dead] of [total] cameras on the station start dead: [english_list(where)]")
+	return BOT_GYM_PASS
