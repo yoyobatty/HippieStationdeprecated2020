@@ -1568,8 +1568,6 @@
 	for(var/turf/open/floor/T in room)
 		if(!T.density && !(locate(/obj/structure) in T) && !(locate(/obj/machinery) in T))
 			free += T
-	var/turf/start = pick(free)
-	bot.forceMove(start)
 	// What the job puts on an engineer: its belt of tools, gloves, bag and ID with the access
 	var/datum/job/engineer = SSjob.GetJob("Station Engineer")
 	bot.equipOutfit(engineer.outfit)
@@ -1577,6 +1575,31 @@
 	if(card)
 		card.registered_name = bot.real_name
 		card.assignment = "Station Engineer"
+	// Not just anywhere in the room: the biggest area takes in the engine chamber behind its shutters, where a bot dropped has no lawful way
+	// out. A spot the engineer's ID gets from to both the room's APC and one of its cameras: where people work from.
+	var/turf/start
+	var/list/spots = shuffle(free.Copy())
+	var/tried = 0
+	for(var/turf/T as anything in spots)
+		if(++tried > 40)
+			break
+		bot.forceMove(T)
+		var/apc_ok = FALSE
+		var/camera_ok = FALSE
+		for(var/obj/machinery/power/apc/A as anything in GLOB.apcs_list)
+			if(get_area(A) == room && brain.can_walk_lawfully_to(A))
+				apc_ok = TRUE
+				break
+		for(var/obj/machinery/camera/C in room)
+			if(C.status && brain.can_walk_lawfully_to(C))
+				camera_ok = TRUE
+				break
+		if(apc_ok && camera_ok)
+			start = T
+			break
+	if(!start)
+		start = pick(free)
+	bot.forceMove(start)
 	if(!bot.gloves) //an engineer has its insulated gloves on by the time anything's blown up (goals/engineer_gear.dm)
 		bot.equip_to_slot_or_del(new /obj/item/clothing/gloves/color/yellow(bot), ITEM_SLOT_GLOVES)
 	for(var/obj/machinery/camera/C in room)
