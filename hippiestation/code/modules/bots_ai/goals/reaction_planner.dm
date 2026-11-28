@@ -1337,6 +1337,11 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 	else
 		wanted = list(/datum/reagent/medicine/tricordrazine, /datum/reagent/medicine/bicaridine, /datum/reagent/medicine/styptic_powder, /datum/reagent/medicine/kelotane, /datum/reagent/medicine/silver_sulfadiazine)
 	var/obj/machinery/smartfridge/F = find_reachable_chem_fridge() //goals/synthesize_medicine.dm: Medbay's, working
+	// Medical staff go to Medbay's fridge from wherever; somebody else hurt in Cargo has a NanoMed nearer, and Medbay's gone without
+	// nothing they'd have come for
+	var/staff = work_role() in list("Medical Doctor", "Chief Medical Officer", "Paramedic", "Chemist", "Virologist", "Geneticist")
+	if(F && !staff && get_dist(owner, F) > 20 && !gym_run)
+		return FALSE
 	if(F && can_walk_lawfully_to(F) && fridge_pill_for(F, wanted))
 		var/datum/bot_goal/take_from_fridge/G = new(F, wanted)
 		if(suspend_goal_for(G))
