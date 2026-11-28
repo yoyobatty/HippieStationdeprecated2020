@@ -708,7 +708,7 @@ def cmd_score(args):
     for target in args.dirs:
         bots, probs, per_run = [], [], []
         for run in runs_under(target):
-            ws = [w for w in load_round(run, win)['windows'] if w[0] == 0]
+            ws = [w for w in load_round(run, win)['windows'] if w[0] == 0 and (not args.job or w[2].get('job') == args.job)]
             if ws:
                 pr = judge.prob(matrix(ws, judge.cols))
                 bots += ws
@@ -764,6 +764,23 @@ def cmd_score(args):
         for k in moved[:args.groups]:
             print('    %-34s  %8.3f  %8.3f   %+.3f' % (k[:34], np.mean(base['groups'][k]), np.mean(results[1]['groups'][k]),
                                                        np.mean(results[1]['groups'][k]) - np.mean(base['groups'][k])))
+
+    if args.pulls:
+        # What pulls a whole group toward "bot" on average, not only its worst windows: each feature's mean contribution to the score
+        print('\nWhat pulls the "%s" windows toward bot, on average (contribution to the log-odds; the group\'s median beside the '
+              'judge\'s training mean):' % args.pulls)
+        for r in results:
+            ws = [w for w in r['bots'] if (w[2].get(args.by) or '-') == args.pulls]
+            if not ws:
+                print('  %s: no such windows' % r['dir'])
+                continue
+            Xm = matrix(ws, judge.cols)
+            mean_pull = (judge.z(Xm) * judge.coef).mean(0)
+            print('  %s (%d windows):' % (r['dir'], len(ws)))
+            for i in np.argsort(mean_pull)[:8]:
+                col = Xm[:, i]
+                med = float(np.nanmedian(col)) if np.isfinite(col).any() else float('nan')
+                print('    %-24s %+.2f   median %8.3f, training mean %8.3f' % (judge.cols[i], mean_pull[i], med, judge.mu[i]))
 
     print('\nMost bot-like windows (one a bot):')
     worst = []
@@ -838,6 +855,8 @@ def main():
     s.add_argument('model', help='a train output folder')
     s.add_argument('dirs', nargs='+', help='run folders or batch folders (every run under them)')
     s.add_argument('--by', default='goal', choices=['goal', 'state', 'job', 'name'])
+    s.add_argument('--job', default='', help='only the windows of bots with this job ("Janitor"): humanness, groups and windows')
+    s.add_argument('--pulls', default='', help='a group (a --by value, "mop_mess"): what pulls its windows toward bot, on average')
     s.add_argument('--min', type=int, default=20, help='smallest group to list')
     s.add_argument('--top', type=int, default=10, help='bot-like windows to list')
     s.add_argument('--groups', type=int, default=15, help='groups to list in each table')

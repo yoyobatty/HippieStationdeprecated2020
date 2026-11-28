@@ -113,6 +113,37 @@
 		return BOT_GYM_FAIL
 	return ..()
 
+/datum/bot_scenario/duty/janitor/hands_free
+	name = "janitor mops with the mop in hand and the bucket back in the bag"
+	desc = "A welder in one hand from another job, the mop and a bucket of water in its bag, blood down the corridor. The welder goes away and the bucket back in the bag once the mop's wet: it mops with the mop and nothing else in its hands. The bucket went round in the other hand from the first dunk to the last stroke (batches bm3_pairO/Q, 2026-11-28: both hands full in two thirds of the janitor's mopping windows)."
+	layout = list(
+		"###########",
+		"#B...o.o.o#",
+		"###########")
+	kit_backpack = list(/obj/item/mop)
+	/// Checks that found it in the middle of mopping with both hands full.
+	var/full_handed = 0
+	/// What it had in them the last time.
+	var/full_with
+
+/datum/bot_scenario/duty/janitor/hands_free/post_spawn()
+	..()
+	var/obj/item/reagent_containers/glass/bucket/B = new(bot)
+	B.reagents.add_reagent(/datum/reagent/water, 50)
+	SEND_SIGNAL(bot.back, COMSIG_TRY_STORAGE_INSERT, B, bot, TRUE)
+	bot.put_in_inactive_hand(new /obj/item/weldingtool(bot))
+
+/datum/bot_scenario/duty/janitor/hands_free/check()
+	var/datum/bot_strategy/S = brain.current_strategy
+	if(S && brain.current_step_index <= length(S.steps) && istype(S.steps[brain.current_step_index], /datum/bot_step/paced/mop_floor) \
+		&& bot.get_active_held_item() && bot.get_inactive_held_item())
+		full_handed++
+		full_with = "[bot.get_active_held_item()] and [bot.get_inactive_held_item()]"
+	. = ..()
+	if(. == BOT_GYM_PASS && full_handed)
+		fail_reason = "mopped with both hands full ([full_with], [full_handed] checks)"
+		return BOT_GYM_FAIL
+
 /datum/bot_scenario/duty/janitor/no_water
 	name = "janitor with no water to be had leaves the mess, and doesn't give it up again and again"
 	desc = "A mop, an empty bucket and blood, and the only water tank behind a door its ID doesn't open. It took up each mess, gave it up for want of water, and took up the next: 29 times in one shift. It leaves them until there's water."
@@ -207,6 +238,15 @@
 	if(!(locate(/obj/item/lightreplacer) in bot.GetAllContents()))
 		fail_reason = "left the light replacer in the machine"
 		return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/janitor/galoshes/far_off
+	name = "janitor goes for galoshes at a JaniDrobe sixty-odd tiles off"
+	desc = "Off the arrivals shuttle, the JaniDrobe is a long corridor away: further than the sixty tiles it looks for mess in. It still goes for the galoshes first. It looked for the JaniDrobe only within those sixty tiles, found none, and mopped at a walk with none for the next five minutes (batches bm3_pairO/Q, 2026-11-28: 10 of 12 janitors)."
+	layout = list(
+		"##################################################################",
+		"#BMU.o.o........................................................J#",
+		"##################################################################")
+	time_limit = 150 SECONDS
 
 /datum/bot_scenario/duty/janitor/dead_light
 	name = "janitor replaces a dead light tube"
