@@ -1280,6 +1280,8 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 	var/list/bar_regulars
 	/// Bartender: the usual it's just decided to pour (pick_drink_to_mix()).
 	var/datum/bot_drink/bar_usual_for
+	/// Bartender: drink name -> when a usual of it can next be poured unasked.
+	var/list/bar_usual_until
 
 /// What this bot asks the bartender for: its favourite more often than not, otherwise by how it feels. Somebody who's had enough goes soft;
 /// somebody shaken by what they've seen goes for something strong; the rest take what takes their fancy.
