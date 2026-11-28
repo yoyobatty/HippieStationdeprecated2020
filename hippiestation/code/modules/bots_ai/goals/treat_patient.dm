@@ -134,6 +134,10 @@
 // acquire_item_type.dm) via suspend_goal_for() - same suspend/resume dance
 // ensure_wrench/ensure_tools use for tools, just for medical supplies instead.
 /datum/bot_brain/proc/restock_medical_supplies(antitox = FALSE)
+	// What the chemist made, out of Medbay's chemical fridge, before a kit or a crate (goals/reaction_planner.dm); and if there's none, the
+	// chemist hears Medbay's gone without
+	if(try_fridge_medicine(antitox))
+		return TRUE
 	var/burn_first = owner.getFireLoss() > owner.getBruteLoss()
 	// A kit with something in it for cuts or burns: the kinds that have (wound_kit, below), the one for the worse of them first.
 	var/list/wanted = antitox ? list(/obj/item/storage/pill_bottle/charcoal, /obj/item/storage/firstaid/toxin) : (burn_first ? list(/obj/item/storage/firstaid/fire, /obj/item/storage/firstaid/regular) : list(/obj/item/storage/firstaid/brute, /obj/item/storage/firstaid/regular))

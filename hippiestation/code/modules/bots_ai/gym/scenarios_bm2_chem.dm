@@ -650,3 +650,77 @@
 	. = ..()
 	if(. == BOT_GYM_PASS && !bot_said_starting("Perfluorodecalin for Casey"))
 		return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// The doctor's side of Medbay's fridge
+// ---------------------------------------------------------------------------------------------
+
+/// A doctor with an empty bag, a hurt patient, and Medbay's chemical fridge across the room.
+/datum/bot_scenario/patient/fridge
+	layout = list(
+		"###########",
+		"#B..C....Y#",
+		"###########")
+	time_limit = 90 SECONDS
+	var/obj/machinery/smartfridge/chemistry/fridge
+	var/list/in_the_fridge = list()
+
+/datum/bot_scenario/patient/fridge/build_tile(turf/T, char)
+	if(char == "Y")
+		fridge = place(char, new /obj/machinery/smartfridge/chemistry(T))
+		return
+	return ..()
+
+/datum/bot_scenario/patient/fridge/setup()
+	for(var/pill_type in in_the_fridge)
+		for(var/i in 1 to 3)
+			new pill_type(fridge)
+	fridge.update_icon()
+
+/datum/bot_scenario/patient/fridge/poisoned
+	name = "doctor out of kit takes a charcoal pill out of Medbay's fridge for a poisoned patient"
+	desc = "Forty toxin damage, nothing in the doctor's bag, and Medbay's chemical fridge with the chemist's charcoal in it. The doctor goes to the fridge, takes a pill with its release button, and feeds it to them."
+	in_the_fridge = list(/obj/item/reagent_containers/pill/charcoal)
+
+/datum/bot_scenario/patient/fridge/poisoned/post_spawn()
+	patient = stand_in(first_marker("C"), "Pat Patient")
+	patient.adjustToxLoss(40)
+
+/datum/bot_scenario/patient/fridge/poisoned/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return patient.reagents?.has_reagent(/datum/reagent/medicine/charcoal) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// ...and with none in it, the chemist is told Medbay's gone without.
+/datum/bot_scenario/patient/fridge/poisoned_none
+	name = "doctor out of kit finds no charcoal in Medbay's fridge, and Medbay's gone without it"
+	desc = "The same patient and the same empty bag, but the fridge has no antitoxin pill in it. The doctor goes without, and the chemist's list of what Medbay wants made has charcoal on it."
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/patient/fridge/poisoned_none/post_spawn()
+	patient = stand_in(first_marker("C"), "Pat Patient")
+	patient.adjustToxLoss(40)
+	if("bot_chem_demand" in GLOB.vars)
+		GLOB.vars["bot_chem_demand"] = list()
+
+/datum/bot_scenario/patient/fridge/poisoned_none/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/demand = GLOB.vars["bot_chem_demand"]
+	return (length(demand) && demand[/datum/reagent/medicine/charcoal]) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/patient/fridge/bruised
+	name = "doctor out of kit takes a bicaridine pill out of Medbay's fridge for a bruised patient"
+	desc = "Thirty brute damage, nothing in the doctor's bag, bicaridine in the fridge."
+
+/datum/bot_scenario/patient/fridge/bruised/setup()
+	for(var/i in 1 to 3)
+		var/obj/item/reagent_containers/pill/P = new(fridge)
+		P.name = "bicaridine pill"
+		P.reagents.add_reagent(/datum/reagent/medicine/bicaridine, 15)
+	fridge.update_icon()
+
+/datum/bot_scenario/patient/fridge/bruised/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return patient.reagents?.has_reagent(/datum/reagent/medicine/bicaridine) ? BOT_GYM_PASS : BOT_GYM_PENDING
