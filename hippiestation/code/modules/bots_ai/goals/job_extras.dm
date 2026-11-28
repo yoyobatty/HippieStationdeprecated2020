@@ -819,6 +819,30 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 			return H
 	return null
 
+/datum/bot_brain
+	/// Whether it's one of the doctors who goes round the station with a kit, or one who stays in Medbay (rovers_with_the_kit()): decided once
+	var/roving_medic
+
+/// Half the doctors on shift go round (a Paramedic always does), at least one when there's more than one, and the rest stay in Medbay: it was
+/// every one of them, and nobody home when a patient was brought in. Settled the first time it's asked, by who's already out and about, so the
+/// ones that stay aren't the same each shift.
+/datum/bot_brain/proc/rovers_with_the_kit()
+	if(!isnull(roving_medic))
+		return roving_medic
+	if(work_role() == "Paramedic")
+		return roving_medic = TRUE
+	var/doctors = 0
+	var/rovers = 0
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(QDELETED(B.owner) || B.owner.stat == DEAD || B.gym_run != gym_run || !(B.work_role() in list("Medical Doctor", "Paramedic", "Chief Medical Officer")))
+			continue
+		doctors++
+		if(B != src && B.roving_medic)
+			rovers++
+	roving_medic = rovers < max(1, round(doctors / 2))
+	bot_log(src, roving_medic ? "going to be the one who goes round the station with a kit" : "staying in Medbay with the sleepers")
+	return roving_medic
+
 /// Somebody hurt or down in Medbay that no doctor's seeing to: a round doesn't leave them lying while it looks in at the dormitories. In Medbay
 /// they're known of (knows_of_casualty()) without being seen, and a round only came back to them when it was over.
 /datum/bot_brain/proc/medbay_wants_a_doctor()
@@ -841,6 +865,8 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 /datum/bot_duty/ward_round/try_start(datum/bot_brain/bot)
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
 		return FALSE
+	if(!bot.rovers_with_the_kit())
+		return FALSE //somebody's got to be in Medbay
 	if(bot.owner.bot_life_sentence || bot.is_in_active_cell(bot.owner) || bot.gone_loud() || !(is_station_level(bot.owner.z) || bot.gym_run))
 		return FALSE
 	var/list/stops = bot.ward_round_stops()
