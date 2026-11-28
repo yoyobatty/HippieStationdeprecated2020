@@ -572,3 +572,247 @@
 			log_line("SWEEP crazy plant: [recipe.name] grown and on the counter")
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/bm2/sweep/planner_cost
+	name = "bm2 botany sweep: what the planner costs"
+	desc = "A measure, not a test: how long the planner takes for one chain, for picking a project, for a crazy plant recipe, and what a project's seed reservation costs per call (the tray round asks for it for every seed it looks at). It passes if none is dear enough to hitch a server tick."
+	layout = list(
+		"#######",
+		"#B..M.#",
+		"#######")
+
+/datum/bot_scenario/botany/bm2/sweep/planner_cost/botany_check()
+	if(!hascall(brain, "mutation_sources"))
+		fail_reason = "no planner"
+		return BOT_GYM_FAIL
+	var/started = world.tick_usage
+	var/list/infos = call("/proc/bot_seed_infos")() //the first call builds it
+	var/build = ms_since(started)
+	call("/proc/bot_gene_donors")()
+	var/list/have = call(brain, "mutation_sources")()
+	var/n = 0
+	started = world.tick_usage
+	for(var/i in 1 to 40)
+		for(var/species in infos)
+			var/datum/I = infos[species]
+			if(length(I.vars["parents"]))
+				call("/proc/bot_mutation_chain")(species, have)
+				n++
+				break
+	var/chain_ms = ms_since(started) / max(n, 1)
+	started = world.tick_usage
+	var/picks = 12
+	for(var/i in 1 to picks)
+		call(brain, "pick_generated_recipe")(TRUE)
+	var/pick_ms = ms_since(started) / picks
+	var/recipe_ms = 0
+	if(hascall(brain, "make_gene_recipe"))
+		started = world.tick_usage
+		for(var/i in 1 to picks)
+			call(brain, "make_gene_recipe")(/obj/item/seeds/watermelon, 2)
+		recipe_ms = ms_since(started) / picks
+	// What the tray round pays: a project's reserved species, asked for once per seed looked at.
+	var/datum/botany_recipe/R = call(brain, "species_recipe")(/obj/item/seeds/wheat/oat)
+	started = world.tick_usage
+	for(var/i in 1 to 50)
+		R.species_needed()
+	var/needed_ms = ms_since(started) / 50
+	report("planner cost", 4, 4, "first build of the seed list [round(build, 1)] ms, one chain [round(chain_ms, 0.1)] ms, picking a project [round(pick_ms, 0.1)] ms, a crazy recipe [round(recipe_ms, 0.1)] ms, a reserved-species check [round(needed_ms, 0.1)] ms")
+	if(pick_ms > 40 || recipe_ms > 40 || needed_ms > 5)
+		fail_reason = "too dear: picking a project [round(pick_ms, 0.1)] ms, a crazy recipe [round(recipe_ms, 0.1)] ms, a reserved-species check [round(needed_ms, 0.1)] ms"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Milliseconds of server time since `then` (a world.tick_usage reading in this same tick): a proc doesn't yield, so the reading can run past 100.
+/datum/bot_scenario/botany/bm2/sweep/planner_cost/proc/ms_since(then)
+	return (world.tick_usage - then) / 100 * world.tick_lag * 100
+
+// ---------------------------------------------------------------------------------------------
+// Botanists who are not mad scientists
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/botany/bm2/farmer_line
+	name = "bm2 botany: a farmer breeds a kitchen crop on its own"
+	desc = "An ordinary botanist, no project, four trays and a MegaSeed Servitor. Once the bay is going it picks a kitchen crop and starts a line on a couple of trays (nobody told it to), runs a generation with the plant analyzer, and the other trays keep growing ordinary crops for the kitchen."
+	layout = list(
+		"################",
+		"#B.............#",
+		"#.H..H..H..H...#",
+		"#..............#",
+		"#.M..Z..K.t.u..#",
+		"#.N..R.........#",
+		"################")
+	time_limit = 420 SECONDS
+
+/datum/bot_scenario/botany/bm2/farmer_line/post_spawn()
+	..()
+	brain.botany_temperament = "farmer"
+	brain.next_botany_project_time = world.time + 2 HOURS
+
+/datum/bot_scenario/botany/bm2/farmer_line/botany_check()
+	if(!("botany_line" in brain.vars))
+		fail_reason = "no breeding: a botanist plants, waters and harvests, and that is all"
+		return BOT_GYM_FAIL
+	var/datum/L = the_line()
+	if(!L)
+		return BOT_GYM_PENDING
+	if(L.vars["generation"] < 1)
+		return BOT_GYM_PENDING
+	var/ordinary = 0
+	for(var/obj/machinery/hydroponics/H in placed["H"])
+		if(H.myseed && !(H in L.vars["trays"]))
+			ordinary++
+	if(!ordinary)
+		fail_reason = "all the trays went to the line: nothing for the kitchen"
+		return BOT_GYM_FAIL
+	log_line("SWEEP farmer line: [L.vars["plantname"]] for [L.vars["stat"]] on [length(L.vars["trays"])] of [length(placed["H"])] trays, generation [L.vars["generation"]], the rest ordinary crops")
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Showing off
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/botany/bm2/hand_out
+	name = "bm2 botany: hands a prize crop to somebody close by"
+	desc = "A botanist with a potato bred up to potency 70 in its bag and a crewman five tiles away who has done nothing to it. It walks over, says something, and sets one down for them."
+	layout = list(
+		"#############",
+		"#B....y.....#",
+		"#############")
+	time_limit = 60 SECONDS
+	var/mob/living/carbon/human/crew
+
+/datum/bot_scenario/botany/bm2/hand_out/post_spawn()
+	..()
+	var/obj/item/seeds/potato/S = new
+	S.set_potency(70)
+	var/obj/item/reagent_containers/food/snacks/grown/potato/G = new(bot, S)
+	bot.equip_to_slot_or_del(G, ITEM_SLOT_BACKPACK)
+	crew = stand_in(first_marker("y"), "Pat Crew") //close enough to see, and it has to walk to them
+
+/datum/bot_scenario/botany/bm2/hand_out/issue_goal()
+	var/datum/bot_duty/D = bot_duty_of(text2path("/datum/bot_duty/hand_out_produce"))
+	if(!D)
+		return //no such duty: botanists don't hand anything out
+	if(D.try_start(brain))
+		goal_attempts++
+		log_line("[D.name]: started")
+
+/datum/bot_scenario/botany/bm2/hand_out/botany_check()
+	if(!bot_duty_of(text2path("/datum/bot_duty/hand_out_produce")))
+		fail_reason = "no handing out: a botanist's prize crops stay in its bag"
+		return BOT_GYM_FAIL
+	for(var/obj/item/reagent_containers/food/snacks/grown/potato/G in range(1, crew))
+		if(!(G in bot.GetAllContents()))
+			log_line("SWEEP handing out: [G] set down by [crew]")
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Chems for the line
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/botany/bm2/line_chems
+	desc = ""
+	layout = list(
+		"###############",
+		"#B............#",
+		"#.H..H..t.....#",
+		"#.............#",
+		"#.N..Z..K..u..#",
+		"###############")
+	time_limit = 200 SECONDS
+	time_lapse = 200 //real speed: nothing ripens while this is measured
+	var/stat = "potency"
+
+/datum/bot_scenario/botany/bm2/line_chems/setup()
+	..()
+	for(var/obj/machinery/hydroponics/H in placed["H"])
+		plant(H, /obj/item/seeds/wheat)
+		H.myseed.set_potency(10)
+		H.myseed.set_yield(4)
+		H.age = 1
+
+/datum/bot_scenario/botany/bm2/line_chems/post_spawn()
+	..()
+	pack(/obj/item/plant_analyzer)
+	pack(/obj/item/storage/bag/plants)
+	var/datum/L = begin_line(/obj/item/seeds/wheat, stat, 2, 3)
+	if(L)
+		L.vars["trays"] = placed["H"].Copy()
+		L.vars["generation"] = 0
+
+/datum/bot_scenario/botany/bm2/line_chems/saltpetre
+	name = "bm2 botany: pours Chemistry's saltpetre on a potency line"
+	desc = "Two young wheat trays in a potency line at potency 10, and a beaker of 60u saltpetre that Chemistry left on the Hydroponics counter. It picks the beaker up and pours 20u on each tray: saltpetre adds one potency for every two units, so the seeds in both are at 20."
+
+/datum/bot_scenario/botany/bm2/line_chems/saltpetre/setup()
+	..()
+	var/obj/structure/table/T = first_placed("t")
+	var/obj/item/reagent_containers/glass/beaker/B = new(T.loc)
+	B.reagents.add_reagent(/datum/reagent/saltpetre, 60)
+
+/datum/bot_scenario/botany/bm2/line_chems/saltpetre/botany_check()
+	if(!("botany_line" in brain.vars))
+		fail_reason = "no breeding line: botanists don't breed"
+		return BOT_GYM_FAIL
+	var/boosted = 0
+	for(var/obj/machinery/hydroponics/H in placed["H"])
+		if(H.myseed && H.myseed.potency >= 20)
+			boosted++
+	if(boosted < 2)
+		return BOT_GYM_PENDING
+	log_line("SWEEP chems: saltpetre took both trays' potency from 10 to 20")
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/botany/bm2/line_chems/diethylamine
+	name = "bm2 botany: hacks the NutriMax for diethylamine to push a yield line"
+	desc = "Two young wheat trays in a yield line at yield 4, a NutriMax with diethylamine behind its panel, a screwdriver and a multitool in the bag. It opens the panel, finds the contraband wire, buys a bottle, and pours 25u on each tray: diethylamine adds one yield for 25u, so both seeds are at 5."
+	stat = "yield"
+	time_limit = 400 SECONDS
+
+/datum/bot_scenario/botany/bm2/line_chems/diethylamine/post_spawn()
+	..()
+	pack(/obj/item/screwdriver)
+	pack(/obj/item/multitool)
+
+/datum/bot_scenario/botany/bm2/line_chems/diethylamine/botany_check()
+	if(!("botany_line" in brain.vars))
+		fail_reason = "no breeding line: botanists don't breed"
+		return BOT_GYM_FAIL
+	var/boosted = 0
+	for(var/obj/machinery/hydroponics/H in placed["H"])
+		if(H.myseed && H.myseed.yield >= 5)
+			boosted++
+	if(boosted < 2)
+		return BOT_GYM_PENDING
+	log_line("SWEEP chems: diethylamine from behind the NutriMax's panel took both trays' yield from 4 to 5")
+	return BOT_GYM_PASS
+
+/// The chemist's end of it: the order a botanist's line puts on GLOB.bot_chem_orders gets made and left on Hydroponics' counter.
+/datum/bot_scenario/chem_brew/order/saltpetre
+	name = "bm2 botany: Chemistry makes the saltpetre a botanist asked for and leaves it on the counter"
+	label = "saltpetre"
+
+/datum/bot_scenario/chem_brew/order/saltpetre/setup()
+	..()
+	if(ispath(text2path("/datum/botany_line")))
+		call("/proc/bot_register_botany_brews")() //what a line does when it asks
+
+/datum/bot_scenario/chem_brew/order/saltpetre/post_spawn()
+	..()
+	GLOB.bot_chem_orders += list(list("label" = "saltpetre", "area" = /area/bot_gym, "by" = "Hydroponics"))
+
+/datum/bot_scenario/chem_brew/order/saltpetre/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!brew())
+		fail_reason = "Chemistry has no saltpetre to make"
+		return BOT_GYM_FAIL
+	// On the counter, or still in its hands if the arena is crowded (other arenas' tables on the same level confuse where drop-offs go).
+	var/turf/counter = get_turf(first_placed("t"))
+	for(var/obj/item/reagent_containers/glass/beaker/B in counter.contents + bot.GetAllContents())
+		if(B.reagents.get_reagent_amount(/datum/reagent/saltpetre) >= 20)
+			log_line("made [B] with [B.reagents.get_reagent_amount(/datum/reagent/saltpetre)]u of saltpetre")
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING

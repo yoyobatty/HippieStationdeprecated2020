@@ -136,6 +136,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		// toxicity, even into a full tray) - the guide's fix, and what pest spray needs after.
 		if(H.toxic >= BOT_TRAY_TOXIC_LIMIT)
 			. += "flush"
+		if(line_boost_for(H)) //a line's tray with something to push its stat in the bag (goals/plant_breeding.dm)
+			. += "boost"
 
 /datum/bot_brain/proc/tray_priority(obj/machinery/hydroponics/H, list/needs)
 	. = 0
@@ -147,7 +149,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		. = max(., (H.weedlevel >= 5 || H.pestlevel >= 5) ? 4 : 2)
 	if("flush" in needs)
 		. = max(., H.toxic >= 40 ? 4 : 2) //40+ is already hurting it
-	if("feed" in needs)
+	if(("feed" in needs) || ("boost" in needs))
 		. = max(., 2)
 	if("plant" in needs)
 		. = max(., 1)
@@ -787,6 +789,9 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(B && tray.toxic >= BOT_TRAY_TOXIC_OK)
 		bot_log(bot, "flushing the toxins out of [tray] with water ([tray.toxic]/100)")
 		return bot.botany_use(B, tray)
+	var/list/boost = bot.line_boost_for(tray)
+	if(boost)
+		return bot.line_pour_boost(boost, tray)
 	var/obj/item/reagent_containers/glass/bottle/nutrient/N = bot.fertilizer_for(tray)
 	if(N && (tray.nutrilevel <= tray.maxnutri / 2 || bot.wrong_fertilizer(tray)))
 		if(bot.is_line_tray(tray))
