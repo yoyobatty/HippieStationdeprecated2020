@@ -234,6 +234,7 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	if(!botany_project)
 		return
 	bot_log(src, "botany project [botany_project.recipe.name] [success ? "done" : "abandoned"]")
+	release_trays(botany_project.lab_trays)
 	botany_project = null
 	next_botany_project_time = world.time + (success ? rand(15 MINUTES, 25 MINUTES) : rand(5 MINUTES, 10 MINUTES))
 
@@ -368,7 +369,7 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	var/obj/machinery/hydroponics/best
 	var/best_score
 	for(var/obj/machinery/hydroponics/H as anything in bot_instances_of(/obj/machinery/hydroponics))
-		if(!is_workplace_tray(H))
+		if(!is_workplace_tray(H) || tray_reserved_by_other(H))
 			continue
 		var/score
 		if(is_project_tray(H))
@@ -576,6 +577,7 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 /datum/bot_goal/botany_project_errand/plant_project_seed/on_success(datum/bot_brain/bot)
 	if(bot.botany_project && !QDELETED(target))
 		bot.botany_project.lab_trays[target] = goal_species
+		bot.reserve_tray(target) //another botanist's tray round leaves it alone (goals/plant_breeding.dm)
 	return ..()
 
 /// Fetches one supply by key (see botany_supply_goal()) and carries on either way.
