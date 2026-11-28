@@ -351,7 +351,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 
 /// Produce that can go to the kitchen: plain crops, never experiments or weapons.
 /datum/bot_brain/proc/is_stockable(obj/item/reagent_containers/food/snacks/grown/G)
-	return G.seed && (G.seed.type in GLOB.bot_botany_crops) && !bot_seed_is_experimental(G.seed) && !is_line_lot(G)
+	return G.seed && (G.seed.type in GLOB.bot_botany_crops) && !bot_seed_is_experimental(G.seed) && !is_line_lot(G) && !bot_botany_recipe_of(G)
 
 /// plantname -> number of workplace trays growing it.
 /datum/bot_brain/proc/botany_crop_counts()
