@@ -398,7 +398,7 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 /datum/bot_brain/proc/work_bounty_plan(datum/bot_bounty_plan/plan)
 	var/obj/item/mine = bounty_item_on_me()
 	if(mine)
-		var/turf/spot = bounty_stage_spot()
+		var/atom/spot = bounty_stage_spot()
 		return spot && assign_goal(new /datum/bot_goal/bounty_carry/stage(mine, spot))
 	var/list/staged = plan.live(plan.staged)
 	var/list/aboard = plan.live(plan.aboard)
@@ -1174,6 +1174,7 @@ GLOBAL_LIST_INIT(bot_clown_rehearsals, list("practises a pratfall, carefully.", 
 	var/datum/bot_duty/perform/show = bot_duty_of(/datum/bot_duty/perform)
 	if(clicks >= 1 && show.find_audience(bot))
 		return FALSE //somebody's there: the show goes on from here
+	bot.idle_fidget() //a look round at who's about, as anybody stood waiting does
 	if(findtext(get_area_name(bot.owner, TRUE), "Theatre") && !(clicks % 3))
 		bot.owner.emote("me", EMOTE_VISIBLE, bot.owner.mind?.miming ? pick(GLOB.bot_mime_acts) : pick(GLOB.bot_clown_rehearsals), TRUE)
 		bot_tally("rehearsals")
