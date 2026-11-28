@@ -30,8 +30,12 @@
 #define BOT_BOUNTY_KEEP 3000
 /// Fetches given up on before the bounty is let go.
 #define BOT_BOUNTY_FAILS 3
+/// How long Cargo waits for a department it's asked to bring something, before it lets the bounty go.
+#define BOT_BOUNTY_ASK_WAIT (10 MINUTES)
 
 GLOBAL_DATUM(bot_bounty_plan, /datum/bot_bounty_plan)
+/// REF(bounty) -> when a department was last asked for it
+GLOBAL_LIST_EMPTY(bot_bounty_asked)
 GLOBAL_VAR_INIT(bot_bounty_next_look, 0)
 /// No cargo technician sends the supply shuttle away before this (goals/cargo.dm): a bounty's being loaded aboard it.
 GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
@@ -50,6 +54,11 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	var/datum/supply_pack/order_pack
 	var/crates_needed = 0
 	var/ordered = 0
+	/// What a department might have that Cargo can't get at itself: the jobs asked, the channel it was asked on, and when
+	var/list/ask_jobs
+	var/ask_freq
+	var/ask_label
+	var/asked_at = 0
 
 /datum/bot_bounty_plan/New(datum/bounty/item/B, list/R)
 	. = ..()
@@ -224,6 +233,7 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
 	var/list/options = list()
 	var/list/packs = list()
+	var/list/asks = list()
 	var/list/pool = bounty_pool()
 	for(var/datum/bounty/item/B in GLOB.bounties_list)
 		if(B.claimed || B.shipped_count >= B.required_count || istype(B, /datum/bounty/item/engineering))
@@ -245,6 +255,12 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 			if(bot_cargo_spendable(budget) - P.cost * pack[2] >= BOT_BOUNTY_KEEP)
 				options[B] = B.reward
 				packs[B] = pack
+				continue
+		// Or the department that makes or keeps such things, asked: if there's anybody of it about (it says if it has any)
+		var/list/askable = bot_bounty_askable(B)
+		if(askable && (!GLOB.bot_bounty_asked[REF(B)] || world.time > GLOB.bot_bounty_asked[REF(B)] + 30 MINUTES) && bot_on_duty(askable[1], owner))
+			options[B] = max(round(B.reward / 3), 1)
+			asks[B] = askable
 	if(!length(options))
 		return null
 	var/datum/bounty/item/chosen = pickweight(options)
@@ -253,6 +269,12 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	if(ordering)
 		plan.order_pack = ordering[1]
 		plan.crates_needed = ordering[2]
+	var/list/asking = asks[chosen]
+	if(asking && !ordering)
+		GLOB.bot_bounty_asked[REF(chosen)] = world.time //not asked for the same thing again for half an hour
+		plan.ask_jobs = asking[1]
+		plan.ask_freq = asking[2]
+		plan.ask_label = asking[3]
 	return plan
 
 /// Whether a crate's one it knows what's in, for the bounty: one it ordered and has had come in, and the bay's is where that is
@@ -266,6 +288,19 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 /proc/bot_bounty_pack_wanted()
 	var/datum/bot_bounty_plan/plan = GLOB.bot_bounty_plan
 	return (plan?.order_pack && plan.ordered < plan.crates_needed) ? plan.order_pack : null
+
+/// Who in the crew would have what a kind of bounty asks for, and the channel to ask them on: list(jobs, frequency, what to call them), or
+/// null if it isn't anybody's to give (a bounty for an assistant's odds and ends, organs, or what's kept in the armory).
+/proc/bot_bounty_askable(datum/bounty/item/B)
+	if(istype(B, /datum/bounty/item/chef))
+		return list(list("Cook"), FREQ_SERVICE, "Kitchen")
+	if(istype(B, /datum/bounty/item/botany))
+		return list(list("Botanist"), FREQ_SERVICE, "Botany")
+	if(istype(B, /datum/bounty/item/science) || istype(B, /datum/bounty/item/slime))
+		return list(list("Scientist", "Roboticist", "Research Director"), FREQ_SCIENCE, "Science")
+	if(istype(B, /datum/bounty/item/mining))
+		return list(list("Shaft Miner"), FREQ_SUPPLY, "Mining")
+	return null
 
 /// An order's gone in (goals/cargo.dm): if it's the bounty's crate, that's one on its way
 /proc/bot_bounty_note_order(datum/supply_pack/pack)
@@ -282,7 +317,14 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 
 /// Where to set a bounty's things down: a clear bit of the bay (a Bot Gym arena has a Y of its own)
 /datum/bot_brain/proc/bounty_stage_spot()
-	var/turf/spot = find_bay_spot()
+	var/atom/spot
+	if(!is_cargo_job())
+		spot = nearest_desk_in(/area/quartermaster) //Cargo's front desk, from the public side, for somebody who's no business in the bay
+		if(spot && gym_run)
+			spot = gym_run.first_marker("Y") || spot
+		if(spot)
+			return spot
+	spot = find_bay_spot()
 	if(!spot && gym_run)
 		spot = gym_run.first_marker("Y")
 	return spot
@@ -296,8 +338,28 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	return I
 
 /datum/bot_brain/proc/continue_bounty_work()
+	if(!is_cargo_job()) //somebody lending a hand brings its find to the Cargo desk and no further
+		continue_goal_chain(CALLBACK(src, PROC_REF(set_down_bounty_find)))
+		return
 	var/datum/bot_duty/duty = bot_duty_of(/datum/bot_duty/bounty_work)
 	continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), src))
+
+/// What it fetched for the bounty, to Cargo's desk: the stage goal, if it's still on it.
+/datum/bot_brain/proc/set_down_bounty_find()
+	var/obj/item/mine = bounty_item_on_me()
+	if(!mine || state != BOT_STATE_WANDER || current_goal || !GLOB.bot_bounty_plan)
+		return FALSE
+	var/atom/spot = bounty_stage_spot()
+	return spot && assign_goal(new /datum/bot_goal/bounty_carry/stage(mine, spot))
+
+/// How many of the crew are fetching for the bounty or carrying what they've fetched
+/datum/bot_brain/proc/bounty_hands_busy()
+	. = 0
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(B == src || QDELETED(B.owner) || B.gym_run != gym_run)
+			continue
+		if(istype(B.current_goal, /datum/bot_goal/acquire_item_type/bounty) || B.bounty_item_on_me())
+			.++
 
 /datum/bot_duty/bounty_work
 	name = "working the bounty board"
@@ -351,8 +413,12 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 				return assign_goal(new /datum/bot_goal/work_cargo_console("order"))
 			if(plan.ordered)
 				return FALSE //on its way: the shuttle brings it, Cargo unloads it
+			if(plan.ask_jobs && world.time < plan.asked_at + BOT_BOUNTY_ASK_WAIT)
+				return FALSE //asked for: whoever has some brings it, and it's waited for
 			plan.fails++ //nothing about any more: not a thing it knows where to get
 			return FALSE
+		if(to_find - bounty_hands_busy() <= 0)
+			return FALSE //enough of it's being fetched already, by whoever's on it
 		return assign_goal(new /datum/bot_goal/acquire_item_type/bounty(plan.bounty, source[1], src))
 	if(length(staged))
 		// All of it's in the bay: the shuttle, and nobody sends it off while it's being loaded.
@@ -372,6 +438,37 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	// Everything's aboard: the shuttle can go, and the sale when it's home is what counts it
 	GLOB.bot_bounty_hold_until = 0
 	return FALSE
+
+/// Cargo has asked a department for what a bounty wants (a Scientist for a slime extract, a Cook for a dish, a Botanist for flowers): whoever
+/// of them knows of some brings it round to Cargo's desk, and says so. Nobody who hasn't any says anything.
+/datum/bot_duty/bounty_help
+	name = "bringing Cargo something for a bounty"
+	jobs = list("Cook", "Botanist", "Scientist", "Roboticist", "Research Director", "Shaft Miner")
+	priority = -1
+	interval_min = 300
+	interval_max = 700
+
+/datum/bot_duty/bounty_help/try_start(datum/bot_brain/bot)
+	var/datum/bot_bounty_plan/plan = GLOB.bot_bounty_plan
+	if(!plan?.ask_jobs || !(bot.work_role() in plan.ask_jobs) || world.time > plan.asked_at + BOT_BOUNTY_ASK_WAIT)
+		return FALSE
+	if(world.time < plan.asked_at + 8 SECONDS)
+		return FALSE //the ask has to be said, and heard, and thought about
+	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
+		return FALSE
+	if(bot.owner.bot_life_sentence || bot.is_in_active_cell(bot.owner) || bot.gone_loud() || !(is_station_level(bot.owner.z) || bot.gym_run))
+		return FALSE
+	var/to_find = plan.left() - length(plan.live(plan.staged)) - length(plan.live(plan.aboard))
+	if(to_find - bot.bounty_hands_busy() <= 0)
+		return FALSE
+	var/list/source = bot.bounty_source(plan.bounty, plan.roots)
+	if(!source[1])
+		return FALSE //has none, or knows of none
+	bot_log(bot, "has something for Cargo's bounty on [plan.bounty.name]")
+	bot_tally("bounty finds brought to Cargo")
+	if(!bot.gym_scripted)
+		bot.say_after_typing("[bot_radio_prefix(plan.ask_freq)]Cargo, I've got something for that bounty. I'll bring it round.")
+	return bot.assign_goal(new /datum/bot_goal/acquire_item_type/bounty(plan.bounty, source[1], bot))
 
 // ---------------------------------------------------------------------------------------------
 // Reading the board
@@ -430,7 +527,11 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 			var/datum/bounty/item/B = plan.bounty
 			bot_log(bot, "picked the bounty on [B.name] ([B.reward] credits, [B.required_count - B.shipped_count] wanted)[plan.order_pack ? ", from [plan.crates_needed] x [plan.order_pack.name]" : ""]")
 			bot_tally("bounties picked")
-			if(!bot.gym_scripted && prob(60))
+			if(plan.ask_jobs)
+				plan.asked_at = world.time
+				bot_tally("departments asked for a bounty")
+				bot.say_after_typing("[bot_radio_prefix(plan.ask_freq)][pick("[plan.ask_label], Cargo's got a bounty up", "[plan.ask_label], there's a bounty on the board")] for [lowertext(B.name)], [B.reward] credits. If anybody's got any, drop it by the Cargo desk?")
+			else if(!bot.gym_scripted && prob(60))
 				bot.say_after_typing(":u [pick("There's a bounty up", "Bounty board's got one", "Might do the bounty")] for [lowertext(B.name)]: [B.reward] credits. I'll round them up.")
 			wait_for = rand(1 SECONDS, 2 SECONDS)
 			clicks++
@@ -498,10 +599,10 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 /datum/bot_goal/bounty_carry
 	lawful = TRUE
 	doing = "seeing to a bounty"
-	var/turf/spot
+	var/atom/spot
 	var/datum/weakref/thing
 
-/datum/bot_goal/bounty_carry/New(obj/item/I, turf/where)
+/datum/bot_goal/bounty_carry/New(obj/item/I, atom/where)
 	. = ..()
 	thing = WEAKREF(I)
 	spot = where
@@ -509,7 +610,7 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 /// Down in the bay
 /datum/bot_goal/bounty_carry/stage
 
-/datum/bot_goal/bounty_carry/stage/New(obj/item/I, turf/where)
+/datum/bot_goal/bounty_carry/stage/New(obj/item/I, atom/where)
 	. = ..()
 	target = where
 	doing = "putting a bounty item in the bay"
@@ -526,7 +627,7 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 /datum/bot_goal/bounty_carry/load
 	exclusive = TRUE
 
-/datum/bot_goal/bounty_carry/load/New(obj/item/I, turf/where)
+/datum/bot_goal/bounty_carry/load/New(obj/item/I, atom/where)
 	. = ..()
 	target = I
 	doing = "loading a bounty item on the supply shuttle"
@@ -559,7 +660,13 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 		return GOAL_STEP_FAIL
 	var/loading = istype(G, /datum/bot_goal/bounty_carry/load)
 	bot.human_pause(G.spot)
-	if(QDELETED(I) || !bot.ready_in_hand(I) || !bot.owner.dropItemToGround(I))
+	if(QDELETED(I) || !bot.ready_in_hand(I))
+		return GOAL_STEP_FAIL
+	if(istype(G.spot, /obj/structure/table) && bot.owner.Adjacent(G.spot))
+		bot.use_item_on(I, G.spot) //on to the desk, the way anything's put on one
+		if(I.loc == bot.owner || (I in bot.owner.held_items))
+			return GOAL_STEP_FAIL
+	else if(!bot.owner.dropItemToGround(I))
 		return GOAL_STEP_FAIL
 	if(loading)
 		if(!bot_aboard_supply_shuttle(I))

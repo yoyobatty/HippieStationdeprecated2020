@@ -332,6 +332,7 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		if(!is_blocked_turf(T, TRUE))
 			bot.forceMove(T)
 			break
+	give_job_id(list(ACCESS_CARGO, ACCESS_MAILSORTING, ACCESS_MAINT_TUNNELS, ACCESS_QM, ACCESS_MINING, ACCESS_MINING_STATION, ACCESS_MINERAL_STOREROOM))
 
 /datum/bot_scenario/duty/bm2_jobs/bounty_board_look/check()
 	if(bot_lost())
@@ -346,6 +347,7 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	var/fillable = 0
 	var/ordered = 0
 	var/list/by_order = list()
+	var/list/asked_for = list()
 	var/list/names = list()
 	brain.glance_at_items()
 	for(var/datum/bounty/item/B in GLOB.bounties_list)
@@ -363,7 +365,11 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 			var/datum/supply_pack/P = pack[1]
 			ordered++
 			by_order += "[B.name] x[B.required_count] ([B.reward]) from [pack[2]] x [P.name] ([P.cost])"
-	log_line("[length(GLOB.bounties_list)] bounties on the board, [items] for items, [fillable] it could fill from stock: [english_list(names)]; [ordered] more by ordering a crate: [english_list(by_order)]")
+			continue
+		var/list/dept = call("/proc/bot_bounty_askable")(B)
+		if(dept)
+			asked_for += "[B.name] x[B.required_count] ([B.reward], [dept[3]])"
+	log_line("[length(GLOB.bounties_list)] bounties on the board, [items] for items, [fillable] it could fill from stock: [english_list(names)]; [ordered] more by ordering a crate: [english_list(by_order)]; [length(asked_for)] more a department could be asked for: [english_list(asked_for)]")
 	// What a technician's look at the board costs the server, as a share of one tick (a tick is 50 ms): it looks once in five minutes
 	var/start = TICK_USAGE
 	call(brain, "bounty_pool")()
@@ -946,4 +952,63 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 
 /datum/bot_scenario/duty/bm2_plain/lawyer_answered/on_timeout()
 	fail_reason = bot_transcript_said("seeing") ? "the Lawyer made its plea and the Warden never answered" : "the Lawyer never went to see its client"
+	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// A bounty only a department has the thing for: Cargo asks it, and it's brought round (job_extras.dm bounty_help)
+// ---------------------------------------------------------------------------------------------
+
+/// Measured: of about nineteen item bounties on a Hippie Station board, none could be filled from what a technician knows of lying about, in six
+/// boards. The board asks for slime extracts, dishes, flowers and ore workings: things a department has.
+/datum/bot_scenario/duty/bm2_jobs/bounty_asks_dept
+	name = "bounty: nothing it knows of for a slime extract bounty, so Cargo asks Science, and the scientist who has one brings it to the desk"
+	desc = "A bounty for a green slime extract. The technician can't see one anywhere; a scientist two rooms off has one and knows it. The technician reads the board, asks Science for it on the radio, and waits; the scientist, with a minute to spare, picks it up and puts it on Cargo's desk by the bay."
+	job = "Cargo Technician"
+	test_bounty_type = /datum/bounty/item/slime/green
+	test_items = 0
+	time_limit = 150 SECONDS
+	layout = list(
+		"####################",
+		"#B....C...#........#",
+		"#.........#........#",
+		"#....Y..t.....H..e.#",
+		"####################")
+	var/mob/living/carbon/human/scientist
+	var/obj/item/slime_extract/green/extract
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_asks_dept/post_spawn()
+	..()
+	// Laid out after the bot came, so it isn't "mapped": common knowledge to nobody, the scientist's alone
+	extract = new(first_marker("e"))
+	scientist = second_bot(first_marker("H"), "Sci Entist")
+	scientist.mind.assigned_role = "Scientist"
+	if(scientist.bot_brain)
+		scientist.bot_brain.note_seen(extract, get_turf(extract))
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_asks_dept/proc/extract_at_desk()
+	var/turf/desk = first_marker("Y")
+	return !QDELETED(extract) && get_dist(extract, desk) <= 2 && isturf(extract.loc)
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_asks_dept/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type) || !text2path("/datum/bot_duty/bounty_help"))
+		fail_reason = "no bounty duty for a department to answer"
+		return BOT_GYM_FAIL
+	// The scientist's own idle moment: the duty asks it as it would between jobs
+	if(scientist?.bot_brain && !scientist.bot_brain.current_goal && scientist.bot_brain.state == BOT_STATE_WANDER)
+		var/datum/bot_duty/D = bot_duty_of(text2path("/datum/bot_duty/bounty_help"))
+		D?.try_start(scientist.bot_brain)
+	if(extract_at_desk() && !(scientist.bot_brain.current_goal))
+		if(!bot_transcript_said("has something for Cargo's bounty"))
+			fail_reason = "the extract's at the desk, but not brought by the scientist"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_asks_dept/on_timeout()
+	if(!ispath(duty_type) || !text2path("/datum/bot_duty/bounty_help"))
+		fail_reason = "no bounty duty for a department to answer"
+	else
+		fail_reason = bot_transcript_said("picked the bounty") ? "Cargo asked, and the extract never got to the desk" : "Cargo never picked the bounty to ask Science for it"
 	return BOT_GYM_FAIL
