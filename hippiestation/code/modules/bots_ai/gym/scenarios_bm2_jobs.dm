@@ -1263,3 +1263,111 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 
 /datum/bot_scenario/duty/bm2_plain/officer_patrol/red_alert/on_timeout()
 	return ispath(duty_type) ? BOT_GYM_PASS : ..()
+
+/// The whole round on the station's own map: a doctor out of Medbay on the real doors and air, three rooms of the station, a stop at each. The
+/// round's own stops are looked at in "where its stops are"; this walks them. A bot on the station is not in its arena: the scenario takes
+/// it out of the gym's run for the walk (and puts it back).
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "walks its whole round on the station" 1
+/datum/bot_scenario/duty/bm2_ward/walks_it_for_real
+	name = "ward round: a doctor walks its whole round on the station's own map, three rooms, a stop at each"
+	desc = "A doctor stood in Medbay on the station's own map with a medical ID, nobody hurt anywhere. It sets off on its round: three rooms of the station, each a clear spot it can walk to through the doors its ID opens, and it gets to all three."
+	station_wide = TRUE
+	time_limit = 300 SECONDS
+	layout = list(
+		"#####",
+		"#B.C#",
+		"#####")
+	var/list/stops
+	var/list/reached = list()
+	var/started = FALSE
+	var/not_applicable
+	/// What it's started from: the place on the map it stands, the proc that picks its stops, its ID's access
+	var/quiet_shift = FALSE
+	var/area_type = /area/medical/medbay/central
+	var/stops_proc = "ward_round_stops"
+	var/list/ids = list(ACCESS_MEDICAL, ACCESS_MORGUE, ACCESS_SURGERY, ACCESS_CHEMISTRY, ACCESS_MAINT_TUNNELS)
+
+/datum/bot_scenario/duty/bm2_ward/walks_it_for_real/post_spawn()
+	return
+
+/datum/bot_scenario/duty/bm2_ward/walks_it_for_real/issue_goal()
+	return //started in check()
+
+/datum/bot_scenario/duty/bm2_ward/walks_it_for_real/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no ward round"
+		return BOT_GYM_FAIL
+	if(not_applicable)
+		return BOT_GYM_PASS
+	if(!started)
+		var/area/home = locate(area_type) in GLOB.sortedAreas
+		if(!home)
+			not_applicable = TRUE
+			log_line("not applicable: this map has no [area_type]")
+			return BOT_GYM_PASS
+		var/turf/start
+		for(var/turf/open/floor/T in home)
+			if(!is_blocked_turf(T, TRUE))
+				start = T
+				break
+		bot.forceMove(start)
+		give_job_id(ids)
+		brain.gym_run = null //a bot on the station, not in an arena
+		if(quiet_shift)
+			// The station a few seconds into its first round reads as in trouble (the grid's still coming up): this is about the walk, in a quiet shift
+			GLOB.bot_trouble_found = FALSE
+			GLOB.bot_trouble_looked_at = world.time + 30 SECONDS
+		stops = call(brain, stops_proc)()
+		log_line("stops: [length(stops)]")
+		var/datum/bot_duty/D = bot_duty_of(duty_type)
+		started = TRUE
+		if(!length(stops) || !D.try_start(brain))
+			var/trouble = brain.station_in_trouble()
+			brain.gym_run = src
+			fail_reason = "no round to set off on ([length(stops)] stops; station in trouble: [trouble ? "yes" : "no"], state [brain.state], health [bot.health])"
+			return BOT_GYM_FAIL
+		// the round it started picked its own stops: take those
+		var/datum/bot_goal/G = brain.current_goal
+		stops = ("stops" in G?.vars) ? G.vars["stops"] : list(G?.target)
+		return BOT_GYM_PENDING
+	for(var/turf/T as anything in stops)
+		if(get_dist(bot, T) <= 1)
+			reached |= T
+	if(length(reached) >= length(stops) && length(stops))
+		brain.gym_run = src
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_ward/walks_it_for_real/on_timeout()
+	if(brain)
+		brain.gym_run = src
+	fail_reason = "reached [length(reached)] of [length(stops)] stops on its round in [time_limit / 10]s"
+	return BOT_GYM_FAIL
+
+/// The same on the station for an officer's patrol: its stops are the halls and common rooms, and it walks all three.
+/datum/bot_scenario/duty/bm2_ward/walks_it_for_real/patrol
+	name = "security: an officer walks its whole patrol on the station's own map, three rooms, a stop at each"
+	desc = "An officer stood in the Brig on the station's own map with a security ID, in a quiet shift. It sets off on its patrol and gets to all three of its stops through the doors its ID opens."
+	job = "Security Officer"
+	quiet_shift = TRUE
+	area_type = /area/security/main
+	stops_proc = "patrol_stops"
+	ids = list(ACCESS_SECURITY, ACCESS_BRIG, ACCESS_COURT, ACCESS_MAINT_TUNNELS)
+
+/datum/bot_scenario/duty/bm2_ward/walks_it_for_real/patrol/setup()
+	duty_type = text2path("/datum/bot_duty/patrol")
+
+/// And a clown's tour: the one place it picks, and a wait there for an audience.
+/datum/bot_scenario/duty/bm2_ward/walks_it_for_real/tour
+	name = "clown: a clown walks its tour to the place it picks on the station's own map"
+	desc = "A clown stood in the dormitories on the station's own map with a horn in its bag. It sets off to the place it picks for its tour, through the real doors, and gets there."
+	job = "Clown"
+	area_type = /area/crew_quarters/dorms
+	stops_proc = "entertain_stops"
+	kit_backpack = list(/obj/item/bikehorn)
+	ids = list(ACCESS_THEATRE, ACCESS_MAINT_TUNNELS)
+
+/datum/bot_scenario/duty/bm2_ward/walks_it_for_real/tour/setup()
+	duty_type = text2path("/datum/bot_duty/entertain")
