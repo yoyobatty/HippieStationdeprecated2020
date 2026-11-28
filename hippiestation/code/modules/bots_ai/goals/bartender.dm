@@ -45,6 +45,8 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 /proc/init_bot_bar_menu()
 	. = list()
 	for(var/path in subtypesof(/datum/bot_drink))
+		if(path == /datum/bot_drink/planned) //the planner's own (goals/reaction_planner.dm): built from the game's recipes, not written here
+			continue
 		. += new path
 
 /datum/bot_brain
@@ -141,9 +143,10 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
 /// Whether a glass of this planned drink is already out on the bar.
 /datum/bot_brain/proc/drink_out_on_bar(datum/bot_drink/D)
-	var/reagent = D.vars["reagent"]
-	if(!reagent)
+	if(!istype(D, /datum/bot_drink/planned))
 		return FALSE
+	var/datum/bot_drink/planned/P = D
+	var/reagent = P.reagent
 	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G as anything in bot_instances_of(/obj/item/reagent_containers/food/drinks/drinkingglass))
 		if(isturf(G.loc) && in_bar(G) && G.reagents.get_reagent_amount(reagent) >= 5 && (locate(/obj/structure/table) in G.loc))
 			return TRUE
@@ -295,7 +298,11 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		LAZYREMOVE(bot.bar_orders, order)
 		bot.orders_filled++
 		if(order.caller_ref)
-			LAZYSET(bot.bar_regulars, order.caller_ref, drink) //the next time they're in, it's "the usual"
+			// The next time they're in, it's "the usual": as the planner knows the drink (a hand-written one's the same drink by name), so
+			// whether it's out on the bar already can be told
+			var/datum/bot_drink/usual_drink = istype(drink, /datum/bot_drink/planned) ? drink : bot_planned_drink_named(drink.name)
+			if(usual_drink)
+				LAZYSET(bot.bar_regulars, order.caller_ref, usual_drink)
 		var/mob/living/who = order.caller_ref?.resolve()
 		if(who)
 			var/line = "[capitalize(drink.name)] for [who.first_name()], on the bar."

@@ -37,6 +37,7 @@ coverage_line "beaker agrees with the plan"
 coverage_line "made in several beakers"
 coverage_line "planning cost"
 coverage_line "drinks a reaction makes"
+coverage_line "drinks on the bar"
 coverage_line "a glass agrees with the plan"
 coverage_line "what stops the rest"
 
@@ -44,7 +45,7 @@ coverage_line "what stops the rest"
 passed() { grep -h "^BOT GYM" "$OUT_ROOT/$1/summary.txt" | sed 's/BOT GYM  //'; }
 
 if [ "$WHAT" = "bar" ] || [ "$WHAT" = "all" ]; then
-	DRINKS=$(coverage_line "stock bar can pour" | sed 's/.*makings of //')
+	DRINKS=$(coverage_line "drinks on the bar" | sed 's/^\([0-9]*\) drinks.*/\1/')
 	DRINKS="${DRINKS:-0}"
 	start=0
 	n=0

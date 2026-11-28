@@ -324,7 +324,12 @@
 		else
 			wrong += "[D.name] (plan [round(D.vars["yield"], 0.1)]u, glass [round(got, 0.1)]u)"
 	qdel(G)
-	log_line("[length(drink_reactions)] drinks a reaction makes; the stock bar can pour the makings of [length(menu)]")
+	var/straight = 0
+	for(var/datum/bot_drink/D as anything in menu)
+		if(D.vars["reagent"] in GLOB.vars["bot_planned_sources"])
+			straight++
+	log_line("[length(drink_reactions)] drinks a reaction makes; the stock bar can pour the makings of [length(menu) - straight] of them")
+	log_line("[length(menu)] drinks on the bar's menu: [length(menu) - straight] mixed from a recipe, [straight] poured as the machines have them")
 	log_line("a glass agrees with the plan: [right] of [length(menu)]")
 	var/list/small = list()
 	for(var/datum/bot_drink/D as anything in menu)
@@ -441,20 +446,31 @@
 	time_limit = 120 SECONDS
 	var/mob/living/carbon/human/customer
 	var/datum/bot_drink/usual
+	/// post_spawn() waits for the bar's menu to be built: judging doesn't start till it's done.
+	var/ready = FALSE
 
 /datum/bot_scenario/duty/bar/regular/post_spawn()
 	..()
 	customer = stand_in(first_marker("C"), "Casey Customer")
 	if(!("bar_regulars" in brain.vars) || !text2path("/datum/bot_drink/planned"))
+		ready = TRUE
 		return //a build without the fix: nobody's a regular
-	for(var/datum/bot_drink/D as anything in call("/proc/bot_planned_drinks")(TRUE))
+	var/list/menu = call("/proc/bot_planned_drinks")(TRUE)
+	for(var/datum/bot_drink/D as anything in menu)
 		if(D.name == "white russian")
 			usual = D
 	brain.vars["bar_regulars"] = list(WEAKREF(customer) = usual)
+	ready = TRUE
+
+/datum/bot_scenario/duty/bar/regular/issue_goal()
+	if(ready) //not before the regular's been made one
+		..()
 
 /datum/bot_scenario/duty/bar/regular/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
+	if(!ready)
+		return BOT_GYM_PENDING
 	if(!usual)
 		fail_reason = "no regulars or no white russian on this build"
 		return BOT_GYM_FAIL
@@ -865,3 +881,72 @@
 	reagent = /datum/reagent/medicine/charcoal
 	kit_backpack = list(/obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/syringe)
 	time_limit = 250 SECONDS
+
+/// What the machines pour as it is is a drink on the list too.
+/datum/bot_scenario/duty/bar/order_a_beer
+	name = "bar: a customer asks for a beer, and gets a glass of beer"
+	desc = "'A beer, please' used to get whatever the bartender would have mixed next. Beer is on tap at the booze dispenser: a glass of it, on the bar."
+	layout = list(
+		"###########",
+		"#O.b.s.t..#",
+		"#B.....C..#",
+		"###########")
+	time_limit = 90 SECONDS
+	var/mob/living/carbon/human/customer
+
+/datum/bot_scenario/duty/bar/order_a_beer/post_spawn()
+	..()
+	customer = stand_in(first_marker("C"), "Casey Customer")
+	addtimer(CALLBACK(src, PROC_REF(ask)), 2 SECONDS)
+
+/datum/bot_scenario/duty/bar/order_a_beer/proc/ask()
+	if(result != BOT_GYM_PENDING || QDELETED(customer))
+		return
+	log_line("customer: \"Can I get a beer please?\"")
+	customer.say("Can I get a beer please?")
+
+/datum/bot_scenario/duty/bar/order_a_beer/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_said_starting("Beer for Casey"))
+		return BOT_GYM_PENDING
+	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G as anything in poured())
+		if(G.reagents.get_reagent_amount(/datum/reagent/consumable/ethanol/beer) >= 20)
+			return BOT_GYM_PASS
+	fail_reason = "said the beer was on the bar, and it isn't"
+	return BOT_GYM_FAIL
+
+/// A drink the game has but these machines can't make: it says so, rather than pour something else.
+/datum/bot_scenario/duty/bar/order_unmakeable
+	name = "bar: a customer asks for an eggnog, which the machines can't make, and the bartender says sorry"
+	desc = "Asked for something with no way to make it from the booze and soda dispensers, the bartender says it can't, and doesn't pour something else and say it's what was asked."
+	layout = list(
+		"###########",
+		"#O.b.s.t..#",
+		"#B.....C..#",
+		"###########")
+	time_limit = 40 SECONDS
+	var/mob/living/carbon/human/customer
+
+/datum/bot_scenario/duty/bar/order_unmakeable/post_spawn()
+	..()
+	customer = stand_in(first_marker("C"), "Casey Customer")
+	if(text2path("/datum/bot_drink/planned"))
+		call("/proc/bot_planned_drinks")(TRUE)
+	addtimer(CALLBACK(src, PROC_REF(ask)), 2 SECONDS)
+
+/datum/bot_scenario/duty/bar/order_unmakeable/proc/ask()
+	if(result != BOT_GYM_PENDING || QDELETED(customer))
+		return
+	log_line("customer: \"Can I get an eggnog please?\"")
+	customer.say("Can I get an eggnog please?")
+
+/datum/bot_scenario/duty/bar/order_unmakeable/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_said_starting("Sorry, Casey"))
+		return BOT_GYM_PASS
+	if(bot_said_starting("Eggnog for Casey"))
+		fail_reason = "poured something and said it was an eggnog"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING

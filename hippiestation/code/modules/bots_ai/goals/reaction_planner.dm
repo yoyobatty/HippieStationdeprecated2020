@@ -1139,6 +1139,8 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 	var/yield = 0
 
 GLOBAL_LIST_EMPTY(bot_planned_drinks)
+/// What the stock bar's dispensers pour: reagent -> which machine.
+GLOBAL_LIST_EMPTY(bot_planned_sources)
 GLOBAL_VAR_INIT(bot_drinks_planned, FALSE)
 GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 
@@ -1180,6 +1182,25 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 		qdel(D)
 	var/datum/bot_planner/P = bot_planner_for(sources, list())
 	P.menu = GLOB.bot_planned_drinks
+	GLOB.bot_planned_sources = sources
+	// What the machines pour as it is is a drink too: a beer, a whiskey, a cola, a glass of the one thing
+	for(var/reagent in sources)
+		if(!bot_is_drink(reagent))
+			continue
+		var/datum/reagent/R = GLOB.chemical_reagents_list[reagent]
+		if(!R || length(R.name) < 3)
+			continue
+		var/datum/bot_drink/planned/D = new
+		D.name = lowertext(R.name)
+		D.reagent = reagent
+		D.pours = list()
+		D.pours[reagent] = 30
+		D.total = 30
+		D.yield = 30
+		if(istype(R, /datum/reagent/consumable/ethanol))
+			var/datum/reagent/consumable/ethanol/E = R
+			D.strength = E.boozepwr
+		P.menu += D
 	for(var/reagent in bot_makeable_reagents())
 		if(sources[reagent] || !bot_is_drink(reagent))
 			continue
@@ -1207,12 +1228,47 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 		P.menu += D
 	GLOB.bot_drinks_built = TRUE
 
+/// The words of a line with a space either side, punctuation gone, for finding a name as a word: "gin" isn't in "engine".
+/proc/bot_padded_words(lower_msg)
+	var/static/regex/punctuation = regex(@"[.,!?;:()]", "g")
+	return " [punctuation.Replace(lower_msg, " ")] "
+
+/// Whether a line has this name in it as words ("beer", "beers").
+/proc/bot_has_name(padded, name)
+	if(length(name) < 3)
+		return FALSE
+	return findtext(padded, " [name] ") || findtext(padded, " [name]s ")
+
 /// A drink on the bar's list by name: the planned ones, the longest name a line has in it.
 /proc/bot_planned_drink_named(lower_msg)
 	var/datum/bot_drink/planned/found
+	var/padded = bot_padded_words(lower_msg)
 	for(var/datum/bot_drink/planned/D as anything in bot_planned_drinks())
-		if(findtext(lower_msg, D.name) && (!found || length(D.name) > length(found.name)))
+		if(bot_has_name(padded, D.name) && (!found || length(D.name) > length(found.name)))
 			found = D
+	return found
+
+/// The name of a drink the game has that this bar's machines can't make (milk and eggs aren't on tap), if a line asks for one: what a
+/// bartender says sorry for, instead of pouring something else.
+/proc/bot_unmakeable_drink_named(lower_msg)
+	if(!GLOB.bot_drinks_built)
+		return null
+	var/static/list/names
+	if(!names)
+		names = list()
+		var/list/made = list()
+		for(var/datum/bot_drink/planned/D as anything in GLOB.bot_planned_drinks)
+			made[D.reagent] = TRUE
+		for(var/reagent in bot_makeable_reagents())
+			if(!made[reagent] && bot_is_drink(reagent) && !(reagent in GLOB.bot_planned_sources))
+				var/datum/reagent/R = GLOB.chemical_reagents_list[reagent]
+				if(R && length(R.name) > 3)
+					names += lowertext(R.name)
+	var/padded = bot_padded_words(lower_msg)
+	var/found
+	for(var/name in names)
+		if(bot_has_name(padded, name) && (!found || length(name) > length(found)))
+			found = name
 	return found
 
 /datum/bot_brain
