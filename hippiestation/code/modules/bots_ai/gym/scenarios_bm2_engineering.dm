@@ -1862,3 +1862,30 @@
 		fail_reason = "not the Atmospheric Technician's: [english_list(missing)]"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// What one look for work costs on the real maps: each duty's finder run on the station with a blast's damage laid out, as an engineer does
+/// every 30-90 seconds per duty. A measure, never fails. Run alone: MAP=hippiestation, metastation or boxstation.
+/datum/bot_scenario/duty/station_repairs/costs
+	name = "station: what one engineer's look for each kind of repair costs on the real map (a measure, never fails)"
+	desc = "Runs every repair duty's finder once, with the Engineering room's damage laid out, and logs how long each took in milliseconds of server time (the tick's share of 50 ms)."
+	time_limit = 60 SECONDS
+	var/measured = FALSE
+
+/datum/bot_scenario/duty/station_repairs/costs/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!laid_out)
+		return BOT_GYM_PENDING
+	if(measured)
+		return BOT_GYM_PASS
+	measured = TRUE
+	var/list/finders = list("find_apc_to_fix", "find_wreck_to_rebuild", "find_pipe_to_fit", "find_floor_to_fix", "find_camera_to_fix", "find_door_to_build", "find_firelock_to_build", "find_firealarm_to_fix", "find_telecomms_to_switch_on")
+	var/total = 0
+	for(var/finder in finders)
+		var/before = TICK_USAGE
+		call(brain, finder)()
+		var/used = (TICK_USAGE - before) * world.tick_lag
+		total += used
+		log_line("[finder]: [round(used, 0.01)] ms")
+	log_line("all nine finders once: [round(total, 0.01)] ms (the server looks for each every 30-90 s per engineer, so a crew of six asks about [round(6 * 9 / 60, 0.1)] a second)")
+	return BOT_GYM_PASS
