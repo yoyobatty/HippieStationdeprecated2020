@@ -137,6 +137,9 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 
 /datum/bot_brain/proc/telemetry_flag(flag)
 	LAZYSET(telemetry_flags, flag, LAZYACCESS(telemetry_flags, flag) + 1)
+	// Where it came from, in the trace: tools/bot_gym/tell_sources.py counts them by goal and step
+	var/datum/bot_step/step = (current_strategy && current_step_index) ? LAZYACCESS(current_strategy.steps, current_step_index) : null
+	bot_log_verbose(src, "tell: [flag] in [current_goal ? current_goal.type : "no goal"] at [step ? step.type : "no step"]")
 
 /// Where an item is relative to the bot, as a player would see it.
 /datum/bot_brain/proc/telemetry_item_where(obj/item/I)

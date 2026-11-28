@@ -509,3 +509,39 @@
 /datum/bot_scenario/tool_in_passing_heap/check_success_conditions()
 	if(!brain.find_carried_tool(/obj/item/crowbar))
 		return "walked past the crowbar"
+
+/// The same with what filled bags in batch bm3_pairD: four empty beakers, four grenade casings, two stacks of cable and a bucket, on an Assistant.
+/datum/bot_scenario/clear_bag/brew_leftovers
+	name = "items: a bag full of empty beakers, grenade casings and a bucket, the spares go on a table and one or two of each stays"
+	desc = "An Assistant whose bag holds four empty beakers, four empty grenade casings, a stack of cable and a bucket, full to the brim. Three beakers, two casings and the bucket go on the table; a beaker, two casings and the cable stay."
+	kit_backpack = list(/obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/glass/beaker,
+		/obj/item/reagent_containers/glass/beaker, /obj/item/grenade/chem_grenade, /obj/item/grenade/chem_grenade, /obj/item/grenade/chem_grenade,
+		/obj/item/grenade/chem_grenade, /obj/item/stack/cable_coil, /obj/item/reagent_containers/glass/bucket, /obj/item/cigbutt, /obj/item/cigbutt)
+
+/datum/bot_scenario/clear_bag/brew_leftovers/on_timeout()
+	return BOT_GYM_FAIL //with check()'s last count as the reason
+
+/datum/bot_scenario/clear_bag/brew_leftovers/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/table = first_marker("t")
+	var/beakers = 0
+	var/cases = 0
+	var/buckets = 0
+	for(var/obj/item/I in bot.GetAllContents())
+		if(istype(I, /obj/item/reagent_containers/glass/beaker))
+			beakers++
+		else if(istype(I, /obj/item/grenade/chem_grenade))
+			cases++
+		else if(istype(I, /obj/item/reagent_containers/glass/bucket))
+			buckets++
+	var/on_table = 0
+	for(var/obj/item/I in table)
+		on_table++
+	if(beakers < 1 || cases < 2)
+		fail_reason = "cleared out what it'd keep (beakers [beakers], casings [cases])"
+		return BOT_GYM_FAIL
+	if(beakers == 1 && cases == 2 && buckets == 0 && on_table >= 6) //a second stack of cable merges with the first going in, so that rule is not tested here
+		return BOT_GYM_PASS
+	fail_reason = "still on it: [beakers] beakers, [cases] casings, [buckets] buckets; [on_table] on the table"
+	return BOT_GYM_PENDING

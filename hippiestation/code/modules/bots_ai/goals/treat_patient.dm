@@ -26,10 +26,10 @@
 		return TRUE
 	if(H.stat == SOFT_CRIT || H.stat == UNCONSCIOUS)
 		return TRUE
-	return bot_needs_antitox(H)
+	return bot_needs_antitox(H) || patient_has_treatable_condition(H) //suffocating, short of blood, the brain, the eyes: goals/reaction_planner.dm
 
 /datum/bot_brain/proc/patient_injury_score(mob/living/carbon/human/H)
-	. = H.getBruteLoss() + H.getFireLoss()
+	. = H.getBruteLoss() + H.getFireLoss() + condition_score(H)
 	if(bot_needs_antitox(H))
 		. += H.getToxLoss()
 	if(H.stat != CONSCIOUS)
@@ -64,6 +64,16 @@
 // through_suit: the wound is under a suit a bandage can't get through (clothing_in_the_way(), below) - only a patch
 // will do, which sticks on over anything (pill/patch/attack() never asks can_inject()).
 /datum/bot_brain/proc/pick_treatment_item(mob/living/carbon/human/patient, through_suit = FALSE)
+	// What the scan shows that kills quickly (suffocating, short of blood) before the cuts and burns, and the brain and the eyes after them:
+	// the medicine for it, fed, stuck on or injected (goals/reaction_planner.dm)
+	var/obj/item/dose = condition_dose(patient, FALSE)
+	if(dose)
+		return dose
+	// Nothing wrong that a bandage or a heal pill is for: the brain and the eyes are what's left
+	if(patient.getBruteLoss() <= 10 && patient.getFireLoss() <= 10 && !bot_needs_antitox(patient))
+		dose = condition_dose(patient, TRUE)
+		if(dose)
+			return dose
 	// Poison or radiation the worst of it: a pill, swallowed, whatever they've got on.
 	if(bot_needs_antitox(patient) && patient.getToxLoss() >= max(patient.getBruteLoss(), patient.getFireLoss()))
 		var/obj/item/reagent_containers/pill/antitox = find_antitox_pill()
@@ -79,11 +89,11 @@
 			if(istype(P, /obj/item/reagent_containers/pill/patch/silver_sulf) || istype(P, /obj/item/reagent_containers/pill/patch/synthflesh))
 				burn_patch = burn_patch || P
 		if(burn_first)
-			return (patient.getFireLoss() > 10 ? burn_patch : null) || (patient.getBruteLoss() > 10 ? brute_patch : null)
-		return (patient.getBruteLoss() > 10 ? brute_patch : null) || (patient.getFireLoss() > 10 ? burn_patch : null)
+			return (patient.getFireLoss() > 10 ? burn_patch : null) || (patient.getBruteLoss() > 10 ? brute_patch : null) || condition_dose(patient, TRUE)
+		return (patient.getBruteLoss() > 10 ? brute_patch : null) || (patient.getFireLoss() > 10 ? burn_patch : null) || condition_dose(patient, TRUE)
 	var/list/supplies = get_medical_supplies()
 	if(!supplies.len)
-		return find_healing_pill()
+		return find_healing_pill() || condition_dose(patient, TRUE)
 	var/obj/item/stack/medical/bruise_pack/brute_pick
 	var/obj/item/stack/medical/ointment/burn_pick
 	for(var/obj/item/stack/medical/M in supplies)
@@ -101,7 +111,7 @@
 		picked = (picked == brute_pick) ? burn_pick : brute_pick
 		if(picked && !aim_for_stack(patient, picked))
 			picked = null
-	return picked || find_healing_pill()
+	return picked || find_healing_pill() || condition_dose(patient, TRUE)
 
 /// The aim on the organic limb worst off in what this stack heals. FALSE if no limb has any of it.
 /datum/bot_brain/proc/aim_for_stack(mob/living/carbon/human/patient, obj/item/stack/medical/M)
@@ -133,7 +143,11 @@
 // acquire_item_type goal every personal-objective fetch already uses (goals/
 // acquire_item_type.dm) via suspend_goal_for() - same suspend/resume dance
 // ensure_wrench/ensure_tools use for tools, just for medical supplies instead.
-/datum/bot_brain/proc/restock_medical_supplies(antitox = FALSE)
+/datum/bot_brain/proc/restock_medical_supplies(antitox = FALSE, mob/living/carbon/human/patient)
+	// What the chemist made, out of Medbay's chemical fridge, before a kit or a crate (goals/reaction_planner.dm); and if there's none, the
+	// chemist hears Medbay's gone without
+	if(try_fridge_medicine(antitox, patient))
+		return TRUE
 	var/burn_first = owner.getFireLoss() > owner.getBruteLoss()
 	// A kit with something in it for cuts or burns: the kinds that have (wound_kit, below), the one for the worse of them first.
 	var/list/wanted = antitox ? list(/obj/item/storage/pill_bottle/charcoal, /obj/item/storage/firstaid/toxin) : (burn_first ? list(/obj/item/storage/firstaid/fire, /obj/item/storage/firstaid/regular) : list(/obj/item/storage/firstaid/brute, /obj/item/storage/firstaid/regular))
@@ -382,6 +396,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	var/chases = 0
 	/// Of those, the times they were a long way off by then: the first time it goes on after them, the second time it doesn't.
 	var/far_chases = 0
+	/// Whether it's had a look at them with the health analyzer it carries (goals/reaction_planner.dm: when it's more than cuts and burns).
+	var/scanned = FALSE
 
 /datum/bot_step/treat_patient/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
@@ -424,6 +440,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		bot.current_step_index = 1
 		addtimer(CALLBACK(src, PROC_REF(go_after), bot, bot.current_goal), 3)
 		return GOAL_STEP_PENDING
+	bot.scan_if_unusual(patient, src)
 	bot.aim_at_worst_wound(patient)
 	// Under a suit nothing gets through: a patch if there's one in the kit, otherwise the suit comes off.
 	var/obj/item/clothing/covering = bot.clothing_in_the_way(patient)
@@ -436,7 +453,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	if(!I)
 		if(!tried_restock)
 			tried_restock = TRUE
-			if(bot.restock_medical_supplies(bot_needs_antitox(patient)))
+			if(bot.restock_medical_supplies(bot_needs_antitox(patient), patient))
 				bot_log(bot, "out of medical supplies for [patient] - going to restock")
 				return GOAL_STEP_PENDING
 		bot_log(bot, "out of medical supplies for [patient], and nothing reachable to restock with")
@@ -1178,6 +1195,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		return
 	var/obj/item/reagent_containers/glass/B = bot.find_reachable_healing_beaker()
 	if(!B)
+		bot_note_chem_demand(/datum/reagent/medicine/cryoxadone, bot.owner) //a cell with nothing for it: the chemist makes a beaker (goals/reaction_planner.dm)
+		bot_log(bot, "no beaker of cryoxadone for the cryo cell: Medbay's gone without it")
 		return
 	cell = C
 	target = B
@@ -1251,6 +1270,11 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		for(var/obj/item/reagent_containers/hypospray/medipen/pen in owner.GetAllContents())
 			if(pen.reagents?.has_reagent(/datum/reagent/medicine/salglu_solution))
 				return pen
+	// No pen: the epinephrine pill the chemist made (fed to somebody who's out: they swallow), a filled syringe of it
+	if(H.health <= H.crit_threshold && !H.reagents?.has_reagent(/datum/reagent/medicine/epinephrine))
+		var/obj/item/pill = dose_on_me(list(/datum/reagent/medicine/epinephrine), H)
+		if(pill)
+			return pill
 	if(H.getBruteLoss() + H.getFireLoss() > 20)
 		var/obj/item/I = pick_treatment_item(H, !!clothing_in_the_way(H))
 		if(I)

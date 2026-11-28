@@ -318,3 +318,146 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+
+/// Somebody walking past within three tiles: the clown honks at them (goals/civilians.dm honk_in_passing), horn out of the bag, a squeeze.
+/datum/bot_scenario/duty/civilian/clown/honk
+	name = "clown honks its horn at somebody passing"
+	desc = "A passer-by two tiles off and the bike horn in the bag. The clown gets the horn out and honks at them. Clowns were between jobs 69% of a shift (batch bm3_pairB), their shows and tours a few a shift."
+	duty_type = /datum/bot_duty/honk_in_passing
+	time_limit = 30 SECONDS
+	layout = list(
+		"########",
+		"#B.C...#",
+		"########")
+
+/datum/bot_scenario/duty/civilian/clown/honk/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("honked at Casey Visitor"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// A Security Officer between calls has a post: a department checkpoint's chair (GLOB.bot_desk_areas, goals/civilians.dm). On the station's own
+/// map: the desk duty applies to officers, and the chair it finds is in a checkpoint.
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "checkpoint" 1
+/datum/bot_scenario/duty/civilian/checkpoint_post
+	name = "station: a security officer's desk duty finds it a chair at a department checkpoint (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Security Officer, and the chair it picks is in one of the Security checkpoints. Officers had no post: between jobs 60% of a shift, wandering the halls (batch bm3_pairB)."
+	duty_type = /datum/bot_duty/desk
+	job = "Security Officer"
+	station_wide = TRUE
+	time_limit = 20 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_SEC_DOORS, ACCESS_BRIG, ACCESS_MAINT_TUNNELS))
+	return
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/issue_goal()
+	return
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/desk)
+	if(!D.applies_to(brain))
+		fail_reason = "the desk duty doesn't apply to a Security Officer"
+		return BOT_GYM_FAIL
+	var/area/post = locate(/area/security/checkpoint/medical) in GLOB.sortedAreas
+	if(!post)
+		log_line("not applicable: this map has no Medbay checkpoint")
+		return BOT_GYM_PASS
+	var/turf/start
+	for(var/turf/open/floor/T in post)
+		if(!is_blocked_turf(T, TRUE))
+			start = T
+			break
+	bot.forceMove(start) //on its round, by the checkpoint
+	var/datum/bot_scenario/was = brain.gym_run
+	brain.gym_run = null
+	var/obj/structure/chair/C = brain.find_desk_chair()
+	brain.gym_run = was
+	log_line("chair: [C || "none"] in [C ? get_area_name(C, TRUE) : "-"]")
+	if(!C || !istype(get_area(C), /area/security/checkpoint))
+		fail_reason = "no checkpoint chair ([C ? get_area_name(C, TRUE) : "none"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// The same for Cargo's front office (a Cargo Technician) and the robotics lab (a Roboticist).
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo
+	name = "station: a cargo technician's desk duty finds it a chair in Cargo's office (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Cargo Technician, and the chair it picks is in Cargo's office or the sorting room."
+	job = "Cargo Technician"
+	var/start_area = /area/quartermaster/office
+	var/list/post_areas = list(/area/quartermaster/office, /area/quartermaster/sorting)
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/post_spawn()
+	give_job_id(list(ACCESS_MAILSORTING, ACCESS_CARGO, ACCESS_MAINT_TUNNELS))
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/desk)
+	if(!D.applies_to(brain))
+		fail_reason = "the desk duty doesn't apply to a [job]"
+		return BOT_GYM_FAIL
+	var/area/post = locate(start_area) in GLOB.sortedAreas
+	if(!post)
+		log_line("not applicable: no [start_area] on this map")
+		return BOT_GYM_PASS
+	for(var/turf/open/floor/T in post)
+		if(!is_blocked_turf(T, TRUE))
+			bot.forceMove(T)
+			break
+	var/datum/bot_scenario/was = brain.gym_run
+	brain.gym_run = null
+	var/obj/structure/chair/C = brain.find_desk_chair()
+	brain.gym_run = was
+	log_line("chair: [C || "none"] in [C ? get_area_name(C, TRUE) : "-"]")
+	if(!C || !is_type_in_list(get_area(C), post_areas))
+		fail_reason = "no chair at its post ([C ? get_area_name(C, TRUE) : "none"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/robotics
+	name = "station: a roboticist's desk duty finds it a chair in the robotics lab (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Roboticist, and the chair it picks is in the robotics lab."
+	job = "Roboticist"
+	start_area = /area/science/robotics/lab
+	post_areas = list(/area/science/robotics/lab)
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/robotics/post_spawn()
+	give_job_id(list(ACCESS_ROBOTICS, ACCESS_TOX, ACCESS_RESEARCH, ACCESS_MAINT_TUNNELS))
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/chemist
+	name = "station: a chemist's desk duty finds it a chair in Chemistry (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Chemist, and the chair it picks is in the chem lab."
+	job = "Chemist"
+	start_area = /area/medical/chemistry
+	post_areas = list(/area/medical/chemistry)
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/chemist/post_spawn()
+	give_job_id(list(ACCESS_MEDICAL, ACCESS_CHEMISTRY, ACCESS_MAINT_TUNNELS))
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/doctor
+	name = "station: a doctor's desk duty finds it a chair in Medbay (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Medical Doctor, and the chair it picks is in Medbay's central floor."
+	job = "Medical Doctor"
+	start_area = /area/medical/medbay/central
+	post_areas = list(/area/medical/medbay/central)
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/doctor/post_spawn()
+	give_job_id(list(ACCESS_MEDICAL, ACCESS_SURGERY, ACCESS_MAINT_TUNNELS))
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/engineer
+	name = "station: an engineer's desk duty finds it a chair in Engineering (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to a Station Engineer, and the chair it picks is in Engineering."
+	job = "Station Engineer"
+	start_area = /area/engine/engineering
+	post_areas = list(/area/engine/engineering)
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/engineer/post_spawn()
+	give_job_id(list(ACCESS_ENGINE, ACCESS_ENGINE_EQUIP, ACCESS_CONSTRUCTION, ACCESS_MAINT_TUNNELS, ACCESS_EXTERNAL_AIRLOCKS))

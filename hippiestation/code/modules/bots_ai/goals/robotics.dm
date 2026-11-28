@@ -11,8 +11,10 @@
 
 /// Medibots about the station before Robotics stops making more.
 #define BOT_ROBOTICS_ENOUGH_MEDIBOTS 4
+/// Cleanbots about the station before Robotics stops making more.
+#define BOT_ROBOTICS_ENOUGH_CLEANBOTS 3
 /// How many one roboticist builds in a shift.
-#define BOT_ROBOTICS_PER_SHIFT 2
+#define BOT_ROBOTICS_PER_SHIFT 3
 
 /datum/bot_brain
 	var/bots_built = 0
@@ -77,14 +79,22 @@
 /datum/bot_duty/roboticist/try_start(datum/bot_brain/bot)
 	if(world.time < bot.robotics_blocked_until || bot.bots_built >= BOT_ROBOTICS_PER_SHIFT)
 		return FALSE
+	var/medibots = 0
+	var/cleanbots = 0
 	if(!bot.gym_run)
-		var/about = 0
-		for(var/mob/living/simple_animal/bot/medbot/M in GLOB.alive_mob_list)
-			if(M.z == bot.owner.z)
-				about++
-		if(about >= BOT_ROBOTICS_ENOUGH_MEDIBOTS)
-			return FALSE
-	return bot.assign_goal(new /datum/bot_goal/build_medibot())
+		for(var/mob/living/simple_animal/bot/B in GLOB.alive_mob_list)
+			if(B.z != bot.owner.z)
+				continue
+			if(istype(B, /mob/living/simple_animal/bot/medbot))
+				medibots++
+			else if(istype(B, /mob/living/simple_animal/bot/cleanbot))
+				cleanbots++
+	if(medibots < BOT_ROBOTICS_ENOUGH_MEDIBOTS && bot.assign_goal(new /datum/bot_goal/build_medibot()))
+		return TRUE
+	// Enough medibots, or no kit or analyzer for one: a cleanbot, the other thing a roboticist puts together
+	if(cleanbots < BOT_ROBOTICS_ENOUGH_CLEANBOTS && bot.assign_goal(new /datum/bot_goal/build_cleanbot()))
+		return TRUE
+	return FALSE
 
 /datum/bot_goal/build_medibot
 	lawful = TRUE
@@ -302,5 +312,113 @@
 	bot_log(bot, "fitted the arm to the first-aid kit")
 	return again(bot)
 
+// ---------------------------------------------------------------------------------------------
+// A cleanbot
+// ---------------------------------------------------------------------------------------------
+// A bucket and a proximity sensor (bucket/attackby(): the sensor on the bucket makes the assembly, in hand), then a robot arm on the assembly
+// (bot_assembly/cleanbot/attackby()) and the cleanbot is stood there. The lab has the sensors; a bucket's fetched from wherever it can be had
+// (the janitor's closet, Hydroponics); the arm is printed as for a medibot. With enough medibots Robotics had nothing more to make: a
+// roboticist was between jobs 62% of a shift (batch bm3_pairB, 2026-11-28).
+
+/datum/bot_goal/build_cleanbot
+	lawful = TRUE
+	exclusive = TRUE //one at a fabricator
+	doing = "building a cleanbot"
+
+/// Started only with a sensor in the lab (or on it) and an arm on it, in the lab, or the means to print one.
+/datum/bot_goal/build_cleanbot/resolve_target(datum/bot_brain/bot)
+	var/obj/machinery/mecha_part_fabricator/F = bot.find_exofab()
+	if(!F)
+		return
+	if(!bot.find_carried_tool(/obj/item/bot_assembly/cleanbot))
+		if(!bot.find_carried_tool(/obj/item/assembly/prox_sensor) && !bot.find_lab_part(/obj/item/assembly/prox_sensor))
+			return
+	if(!bot.find_carried_tool(/obj/item/bodypart/l_arm/robot) && !bot.find_lab_part(/obj/item/bodypart/l_arm/robot))
+		var/datum/design/D = bot.robot_arm_design(F)
+		if(!D || (!F.check_resources(D) && !bot.find_carried_tool(/obj/item/stack/sheet/metal) && !bot.find_lab_part(/obj/item/stack/sheet/metal)))
+			return
+	target = F
+
+/datum/bot_goal/build_cleanbot/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/robotics/S = new
+	S.steps = list(new /datum/bot_step/stock_fabricator(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/print_robot_arm(), new /datum/bot_step/assemble_cleanbot())
+	return list(S)
+
+/datum/bot_goal/build_cleanbot/on_give_up(datum/bot_brain/bot)
+	bot.robotics_blocked_until = world.time + 5 MINUTES
+
+/datum/bot_step/assemble_cleanbot
+	var/fetches = 0
+	var/asked_bucket = FALSE
+
+/datum/bot_step/assemble_cleanbot/proc/fetch(datum/bot_brain/bot, obj/item/part)
+	if(!part || fetches >= 8)
+		return GOAL_STEP_FAIL
+	fetches++
+	return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(part)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+
+/datum/bot_step/assemble_cleanbot/proc/again(datum/bot_brain/bot)
+	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), rand(4, 8))
+	return GOAL_STEP_PENDING
+
+/datum/bot_step/assemble_cleanbot/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
+	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
+		return
+	var/result = execute(bot)
+	if(result != GOAL_STEP_PENDING)
+		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
+
+/datum/bot_step/assemble_cleanbot/execute(datum/bot_brain/bot)
+	var/obj/item/bot_assembly/cleanbot/assembly = bot.find_carried_tool(/obj/item/bot_assembly/cleanbot)
+	if(assembly)
+		var/obj/item/bodypart/l_arm/robot/arm = bot.find_carried_tool(/obj/item/bodypart/l_arm/robot)
+		if(!arm)
+			return fetch(bot, bot.find_lab_part(/obj/item/bodypart/l_arm/robot))
+		if(!(assembly in bot.owner.held_items) && !bot.ready_in_hand(assembly))
+			return GOAL_STEP_FAIL
+		var/turf/here = get_turf(bot.owner)
+		if(!bot.use_tool_on(arm, assembly))
+			return GOAL_STEP_FAIL
+		if(!QDELETED(assembly))
+			return GOAL_STEP_FAIL
+		var/mob/living/simple_animal/bot/cleanbot/made = locate() in here
+		bot.bots_built++
+		bot_log(bot, "built [made || "a cleanbot"]")
+		bot_tally("cleanbots built")
+		if(!bot.gym_scripted && prob(60))
+			bot.say_after_typing(";[pick("Cleanbot out of Robotics.", "New cleanbot on the loose, janitor.", "Another cleanbot for the halls, courtesy of Robotics.")]")
+		return GOAL_STEP_SUCCESS
+	// No assembly yet: the sensor onto a bucket
+	var/obj/item/assembly/prox_sensor/sensor = bot.find_carried_tool(/obj/item/assembly/prox_sensor)
+	if(!sensor)
+		return fetch(bot, bot.find_lab_part(/obj/item/assembly/prox_sensor))
+	var/obj/item/reagent_containers/glass/bucket/bucket = bot.find_carried_tool(/obj/item/reagent_containers/glass/bucket)
+	if(!bucket)
+		var/obj/item/lab_bucket = bot.find_lab_part(/obj/item/reagent_containers/glass/bucket)
+		if(lab_bucket)
+			return fetch(bot, lab_bucket)
+		if(asked_bucket)
+			bot_log(bot, "no bucket to be had for a cleanbot")
+			return GOAL_STEP_FAIL
+		asked_bucket = TRUE
+		var/datum/bot_goal/acquire_item_type/sub = new()
+		sub.item_type = /obj/item/reagent_containers/glass/bucket
+		sub.lawful = TRUE //the janitor's closet or Hydroponics, by its own doors
+		return bot.suspend_goal_for(sub) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+	if(bucket.reagents?.total_volume)
+		return GOAL_STEP_FAIL //somebody's water in it: not the one to take apart
+	if(!(bucket in bot.owner.held_items) && !bot.ready_in_hand(bucket))
+		return GOAL_STEP_FAIL
+	if(!bot.use_tool_on(sensor, bucket))
+		return GOAL_STEP_FAIL
+	// The assembly comes into its hands (bucket/attackby() -> put_in_hands()), or down at its feet with them full
+	if(!bot.find_carried_tool(/obj/item/bot_assembly/cleanbot))
+		var/obj/item/bot_assembly/cleanbot/dropped = locate() in get_turf(bot.owner)
+		if(!dropped || !bot.take_in_hand(dropped))
+			return GOAL_STEP_FAIL
+	bot_log(bot, "fitted the sensor to the bucket")
+	return again(bot)
+
 #undef BOT_ROBOTICS_ENOUGH_MEDIBOTS
+#undef BOT_ROBOTICS_ENOUGH_CLEANBOTS
 #undef BOT_ROBOTICS_PER_SHIFT

@@ -36,10 +36,47 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	human_pause(A) //bot_human.dm
 	if(QDELETED(A) || !owner.Adjacent(A))
 		return FALSE
+	if(beat_after_fresh_pickup() && (QDELETED(A) || !owner.Adjacent(A)))
+		return FALSE
 	owner.face_atom(A) //a player's click always turns them toward what they click
 	telemetry_clicked(A) //bot_telemetry.dm
 	A.attack_hand(owner)
 	return TRUE
+
+/// Something came into its hands this instant (a pickup, a draw, a craft's result, a machine handing a beaker back) and the next click would be
+/// in the same one: two inputs in one, the telemetry's instant_click. human_pause() leaves out the reaction for a click on what it clicked last
+/// (a cook crafting at a table and then serving on it: 34 in a gym run of the kitchen and botany suites, tools/bot_gym/tell_sources.py), so a
+/// beat here. TRUE if it waited: what it was clicking may have gone.
+/datum/bot_brain/proc/beat_after_fresh_pickup()
+	if(world.time - telemetry_last_pickup_time >= 2)
+		return FALSE
+	hand_beat() //bot_human.dm
+	return TRUE
+
+/datum/bot_brain
+	/// What it'll pick off the next pick list a click brings up, by the list's title. A player clicks, reads the list and picks; a bot has
+	/// no window, so it knows its pick before the click, and tgui_input_list() (tgui_prompt.dm) gives it that where a mob with no client
+	/// would get the list's default.
+	var/list/prompt_answers
+
+/// A bare-hand click on A with `answer` ready for the pick list (titled `title`) it brings up: the bar sign's list of names, say.
+/datum/bot_brain/proc/use_atom_answering(atom/A, title, answer)
+	LAZYSET(prompt_answers, title, answer)
+	. = use_atom(A)
+	LAZYREMOVE(prompt_answers, title)
+
+/// A bot's answer to a pick list: what it got ready (use_atom_answering()) if that's on the list, by the item or its name; otherwise null.
+/proc/bot_prompt_answer(mob/user, title, list/items)
+	var/mob/living/carbon/human/H = user
+	if(!istype(H) || !H.bot_brain)
+		return null
+	var/answer = LAZYACCESS(H.bot_brain.prompt_answers, title)
+	if(isnull(answer))
+		return null
+	for(var/item in items)
+		if(item == answer || tgui_prompt_item_name(item) == "[answer]")
+			return item
+	return null
 
 // A real player carrying a whole toolkit doesn't hold all 5 tools in two hands - they
 // clip a screwdriver to their belt, drop a multitool in a pocket, etc, via
@@ -233,7 +270,25 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(istype(I) && !I.anchored && wants_slip(I)) //foundation/slips.dm: one kept about it, by the sort to use one
 		return TRUE
 	// Not what it left behind between jobs for want of room (tidy_away(), bot_human.dm): picked up on the next stroll, it'd be down again after
-	return istype(I) && !I.anchored && is_type_in_typecache(I, GLOB.bot_useful_items) && !already_carries_matching_tool(I) && !let_go_recently(I)
+	if(!istype(I) || I.anchored || !is_type_in_typecache(I, GLOB.bot_useful_items) || already_carries_matching_tool(I) || let_go_recently(I))
+		return FALSE
+	return would_take_on_a_stroll(I)
+
+/// A radio or a bit of clothing seen on a stroll is only worth picking up if it's one it'd use: a headset with none on, gloves, glasses, a
+/// mask, shoes or a tie for an empty slot. Any radio and any clothing were picked up: desk radios, spare headsets, satchels' worth of
+/// kit carried between jobs, a hat or a suit held a while and set down again (held_report.py, batch bm3_pairB 2026-11-28: what was taken up
+/// between jobs held something 29% of the time between jobs, and the Turing judge's top tell in its most bot-like windows was the active
+/// hand full, 59 of 60).
+/datum/bot_brain/proc/would_take_on_a_stroll(obj/item/I)
+	if(istype(I, /obj/item/radio))
+		return istype(I, /obj/item/radio/headset) && !owner.ears
+	if(istype(I, /obj/item/clothing))
+		var/obj/item/clothing/C = I
+		for(var/slot in list(ITEM_SLOT_GLOVES, ITEM_SLOT_EYES, ITEM_SLOT_MASK, ITEM_SLOT_FEET, ITEM_SLOT_NECK))
+			if((C.slot_flags & slot) && !owner.get_item_by_slot(slot) && owner.can_equip(C, slot, TRUE))
+				return TRUE
+		return FALSE
+	return TRUE
 
 // Floor items first, then storage: an open closet's contents, or a closed closet
 // itself (opened on arrival by try_open_locker(), then re-scanned next wander tick).
@@ -320,6 +375,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		hand_beat()
 		if(QDELETED(I) || QDELETED(A) || !owner.Adjacent(A) || owner.get_active_held_item() != I)
 			return FALSE
+	// Drawn by the caller in this instant (botany_ready(), say), or something else just came into its hands: still two inputs
+	if(beat_after_fresh_pickup() && (QDELETED(I) || QDELETED(A) || !owner.Adjacent(A) || owner.get_active_held_item() != I))
+		return FALSE
 	owner.face_atom(A)
 	telemetry_clicked(A) //bot_telemetry.dm
 	var/old_intent = owner.a_intent

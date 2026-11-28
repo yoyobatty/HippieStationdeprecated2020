@@ -191,7 +191,12 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	// The nearest one there's a way to. A plate on a table inside the kitchen, or a machine in a room this ID doesn't
 	// open, used to be set out for and given up on at the door.
 	for(var/tries in 1 to 4)
-		target = bot.find_served_food() || bot.find_fare_vendor(list(/obj/machinery/vending/snack), /obj/item/reagent_containers/food/snacks, BOT_MEAL_REACH)
+		target = bot.find_served_food()
+		// Nothing out on the counter and the cook's right there: it asks (goals/recipe_engine.dm) rather than walking off to a machine
+		if(!target && bot.ask_the_cook())
+			bot.meal_retry_time = world.time + 90 SECONDS
+			return
+		target ||= bot.find_fare_vendor(list(/obj/machinery/vending/snack), /obj/item/reagent_containers/food/snacks, BOT_MEAL_REACH)
 		if(!target || (bot.can_walk_lawfully_to(target) && !bot.in_bad_air(target))) //not a plate in a room with no air: it was set out for, refused, and picked again, 21 times
 			break
 		bot.block_refreshment(target)

@@ -90,7 +90,9 @@
 		stow_item(owner.get_active_held_item())
 	if(owner.get_active_held_item())
 		free_hand_for(I) //last resort: the verified stow-or-set-down path
-	if(paced && held_item_count() < held_before)
+	// Something let go of this instant, here or by the caller (botany_ready() puts the other tools away first, which this didn't count: 57 of 140
+	// instant_swaps in a gym run were at the tray, tools/bot_gym/tell_sources.py): the next thing taken is the next input, a beat later
+	if(paced && (held_item_count() < held_before || world.time - telemetry_last_release_time < 2))
 		hand_beat()
 		holder = QDELETED(I) ? null : I.loc
 		while(holder && holder != owner && !isturf(holder))

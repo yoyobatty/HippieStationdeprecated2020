@@ -63,6 +63,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /datum/bot_brain/proc/try_botany_round()
 	if(!is_botanist_job())
 		return FALSE
+	look_at_fridge() //if it's passing the fridge: what's in it is what the line's crop is picked by (goals/plant_breeding.dm)
 	// Already busy (a chained continuation arriving after something else took the goal slot):
 	// don't plan - the project planner reads the world as it is between goals, and mid-splice
 	// the seed it needs is sitting inside the DNA manipulator, not in the bag.
@@ -77,6 +78,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(H && last_tray_score >= 3 && assign_goal(new /datum/bot_goal/tend_tray(H)))
 		return TRUE
 	if(try_botany_project())
+		return TRUE
+	if(try_breeding_round()) //selective breeding on the lab trays (goals/plant_breeding.dm)
 		return TRUE
 	if(H && assign_goal(new /datum/bot_goal/tend_tray(H)))
 		return TRUE
@@ -115,7 +118,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		. += "clear"
 		if(!project)
 			. += "plant"
-	else if(H.harvest)
+	else if(H.harvest && !line_awaits_replant(H) && !yield_held(H)) //not a line's plant that's about to be dug out for the new stock, nor one that bears nothing and is waiting on its fix (goals/plant_breeding.dm)
 		. += "harvest"
 		if(!project && !H.myseed.get_gene(/datum/plant_gene/trait/repeated_harvest))
 			. += "plant" //the plant comes out with the harvest - bring seeds for the empty tray
@@ -134,6 +137,10 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		// toxicity, even into a full tray) - the guide's fix, and what pest spray needs after.
 		if(H.toxic >= BOT_TRAY_TOXIC_LIMIT)
 			. += "flush"
+		if(line_boost_for(H)) //a line's tray with something to push its stat in the bag (goals/plant_breeding.dm)
+			. += "boost"
+	if(length(.) && tray_reserved_by_other(H))
+		. -= list("harvest", "plant", "clear") //another botanist's line or project: tended by anybody, but not theirs to harvest, plant or clear
 
 /datum/bot_brain/proc/tray_priority(obj/machinery/hydroponics/H, list/needs)
 	. = 0
@@ -145,7 +152,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		. = max(., (H.weedlevel >= 5 || H.pestlevel >= 5) ? 4 : 2)
 	if("flush" in needs)
 		. = max(., H.toxic >= 40 ? 4 : 2) //40+ is already hurting it
-	if("feed" in needs)
+	if(("feed" in needs) || ("boost" in needs))
 		. = max(., 2)
 	if("plant" in needs)
 		. = max(., 1)
@@ -193,10 +200,14 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /datum/bot_brain/proc/carried_produce()
 	. = list()
 	var/obj/item/storage/bag/plants/bag = carried_plant_bag()
-	if(!bag)
-		return
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in bag)
-		. += G
+	if(bag)
+		for(var/obj/item/G in bag)
+			if(G.bot_plant_seed()) //food, or a log or a bloom (goals/plant_breeding.dm)
+				. += G
+	// A log or a boll of cotton it picked up by hand went where put_away() found room (the backpack, as often as the bag).
+	for(var/obj/item/grown/G in owner.GetAllContents())
+		if(G.bot_is_harvest() && !(G in .))
+			. += G
 
 /// Produce in the bag bound for the kitchen fridge.
 /datum/bot_brain/proc/carried_produce_count()
@@ -228,6 +239,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// it has turned into what the project wanted, Robust Harvest locks it (no more mutation).
 /datum/bot_brain/proc/wanted_mutmod(obj/machinery/hydroponics/H)
 	var/role = project_tray_role(H)
+	if(role == "breed")
+		return line_mutmod(H) //E-Z-Nutrient while the line's being bred, Robust Harvest for the last crop
 	if(role == "mutate")
 		return 2
 	if(role == "grow")
@@ -269,13 +282,19 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	return istype(I, /obj/item/reagent_containers/glass/bucket) || istype(I, /obj/item/storage/bag/plants) \
 		|| istype(I, /obj/item/cultivator) || istype(I, /obj/item/reagent_containers/glass/bottle/nutrient) \
 		|| istype(I, /obj/item/reagent_containers/spray/pestspray) || istype(I, /obj/item/seeds) \
-		|| istype(I, /obj/item/shovel/spade) || istype(I, /obj/item/reagent_containers/food/snacks/grown)
+		|| istype(I, /obj/item/shovel/spade) || istype(I, /obj/item/plant_analyzer) || istype(I, /obj/item/reagent_containers/food/snacks/grown) || istype(I, /obj/item/grown)
 
 /// Puts a held item away without ever wearing it - a bucket's slot_flags include the head, and
 /// equip_to_appropriate_slot() would happily put it there. Seed packets go in the backpack: the
 /// plant bag (usually on the belt, first in put_away()'s order) gets emptied into the fridge.
 /datum/bot_brain/proc/put_away_botany(obj/item/I)
 	if(istype(I, /obj/item/seeds) && (I in owner.held_items))
+		// Into the plant bag it has on it (its belt, a hand, a pocket), where a botanist keeps its packets. In the backpack they filled its 21 slots:
+		// six shifts' botanists took up 818 packets (batch bm3_pairD, 2026-11-28), and with the bag full the bucket, the nutrient, the cultivator
+		// and the plant bag itself went down "for a moment" for each other some 700 times.
+		var/obj/item/storage/bag/plants/plant_bag = locate() in owner.contents
+		if(plant_bag && plant_bag != I && SEND_SIGNAL(plant_bag, COMSIG_TRY_STORAGE_INSERT, I, owner))
+			return TRUE
 		var/obj/item/storage/pack = owner.get_item_by_slot(ITEM_SLOT_BACK)
 		if(pack && SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, I, owner))
 			return TRUE
@@ -287,7 +306,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	for(var/obj/item/held in owner.held_items)
 		if(held != I && is_botany_tool(held))
 			put_away_botany(held)
-	return ready_in_hand(I)
+	return ready_in_hand(I, TRUE) //paced: a hand emptied to make room is an input of its own, and the draw the next, a beat later (bot_human.dm)
 
 /// Somewhere for it without putting anything else down: a free hand, or room in the bag.
 /datum/bot_brain/proc/has_room_for(obj/item/I)
@@ -326,6 +345,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(poppies_wanted()) //bot_collabs.dm
 		for(var/obj/item/seeds/poppy/P in seeds)
 			return P
+	var/list/asked = kitchen_wanted_seeds() //what the kitchen asked Botany for, below
+	if(length(asked))
+		for(var/obj/item/seeds/S as anything in seeds)
+			if(S.type in asked)
+				return S
 	var/list/growing = botany_crop_counts()
 	var/obj/item/seeds/best
 	var/best_count
@@ -345,7 +369,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 
 /// Produce that can go to the kitchen: plain crops, never experiments or weapons.
 /datum/bot_brain/proc/is_stockable(obj/item/reagent_containers/food/snacks/grown/G)
-	return G.seed && (G.seed.type in GLOB.bot_botany_crops) && !bot_seed_is_experimental(G.seed)
+	return G.seed && (G.seed.type in GLOB.bot_botany_crops) && !bot_seed_is_experimental(G.seed) && !is_line_lot(G) && !bot_botany_recipe_of(G)
 
 /// plantname -> number of workplace trays growing it.
 /datum/bot_brain/proc/botany_crop_counts()
@@ -549,6 +573,9 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 			continue
 		var/obj/item/seeds/path = R.product_path
 		options[path] = growing[initial(path.plantname)] || 0
+	for(var/path in kitchen_wanted_seeds()) //what the kitchen asked Botany for comes first
+		if(path in options)
+			options[path] = -1
 	while(length(.) < count && length(options))
 		var/pick
 		for(var/path in options)
@@ -633,6 +660,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 			return new /datum/bot_goal/botany_supply(/obj/item/reagent_containers/glass/bottle/nutrient/l4z, key)
 		if("spade")
 			return new /datum/bot_goal/botany_supply(/obj/item/shovel/spade, key)
+		if("analyzer")
+			return new /datum/bot_goal/botany_supply(/obj/item/plant_analyzer, key)
 		if("water")
 			if(carried_botany_item(/obj/item/reagent_containers/glass/bucket))
 				return new /datum/bot_goal/fill_bucket()
@@ -743,27 +772,51 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		var/obj/item/reagent_containers/food/snacks/grown/G = locate() in here
 		if(G && bot.has_room_for(G))
 			return bot.take_botany_item(G)
+	// What isn't food (tower-cap logs, cotton, blooms) the plant bag's harvest leaves on the floor, whatever the bot holds: it picks those
+	// up itself, a piece at a time, into the bag, the way a player does (hydroponics.dm attackby(): the bag only takes the food).
+	if(harvested)
+		for(var/obj/item/grown/loose in here)
+			if(loose.bot_is_harvest() && bot.has_room_for(loose))
+				return bot.take_botany_item(loose)
 	var/plant = tray.myseed?.plantname
-	if(tray.dead)
+	var/theirs = bot.tray_reserved_by_other(tray) //another botanist's line or project: watered and fed, but not ours to harvest, plant or clear
+	if(tray.dead && !theirs)
 		bot_log(bot, "pulling the dead [plant] out of [tray]")
 		return bot.use_atom(tray)
-	if(tray.harvest && tray.myseed)
+	if(tray.harvest && tray.myseed && !theirs && !bot.line_awaits_replant(tray))
+		if(bot.line_needs_scan(tray)) //a line's tray is read with the plant analyzer before it's harvested (goals/plant_breeding.dm)
+			return bot.line_scan(tray)
+		if(bot.project_needs_scan(tray)) //and so is a project's mutant, in case it bears nothing
+			return bot.project_scan(tray)
+		var/list/yield_fix = bot.yield_fix_for(tray)
+		if(yield_fix)
+			return bot.pour_yield_fix(yield_fix, tray)
+		if(bot.yield_held(tray))
+			return FALSE //waiting on a beaker of diethylamine from Chemistry (goals/plant_breeding.dm)
 		harvested = TRUE
 		var/obj/item/storage/bag/plants/bag = bot.carried_plant_bag()
+		var/list/line_before = bot.is_line_tray(tray) ? bot.line_produce_held() : null
 		bot_log(bot, "harvesting the [plant][bag ? "" : " by hand"]")
-		return bag ? bot.botany_use(bag, tray) : bot.use_atom(tray)
+		. = bag ? bot.botany_use(bag, tray) : bot.use_atom(tray)
+		if(line_before)
+			bot.line_note_harvest(tray, line_before)
+		return .
 	var/obj/item/cultivator/C = bot.carried_botany_item(/obj/item/cultivator)
 	if(C && tray.weedlevel > 0 && (tray.weedlevel >= BOT_TRAY_WEED_LIMIT || !tray.myseed))
 		bot_log(bot, "uprooting the weeds in [tray]")
 		return bot.botany_use(C, tray)
 	if(!tray.myseed)
-		if(bot.is_project_tray(tray))
+		if(bot.is_project_tray(tray) || theirs)
 			return FALSE //the project replants its own trays
 		var/obj/item/seeds/S = bot.pick_seed_to_plant()
 		if(!S)
 			return FALSE
 		bot_log(bot, "planting [S.plantname] in [tray]")
-		return bot.botany_use(S, tray)
+		var/asked_for = (S.type in bot.kitchen_wanted_seeds())
+		. = bot.botany_use(S, tray)
+		if(. && asked_for && tray.myseed)
+			bot.answer_kitchen_want(S)
+		return .
 	var/obj/item/reagent_containers/spray/pestspray/P = bot.carried_botany_item(/obj/item/reagent_containers/spray/pestspray, TRUE)
 	if(P && tray.pestlevel >= 2)
 		bot_log(bot, "spraying the pests on the [plant]")
@@ -775,9 +828,14 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(B && tray.toxic >= BOT_TRAY_TOXIC_OK)
 		bot_log(bot, "flushing the toxins out of [tray] with water ([tray.toxic]/100)")
 		return bot.botany_use(B, tray)
+	var/list/boost = bot.line_boost_for(tray)
+	if(boost)
+		return bot.line_pour_boost(boost, tray)
 	var/obj/item/reagent_containers/glass/bottle/nutrient/N = bot.fertilizer_for(tray)
 	if(N && (tray.nutrilevel <= tray.maxnutri / 2 || bot.wrong_fertilizer(tray)))
-		if(bot.wanted_mutmod(tray) == 1 && tray.mutmod != 1)
+		if(bot.is_line_tray(tray))
+			bot_log(bot, "feeding the [plant] with [N] ([tray.nutrilevel]/[tray.maxnutri]) - [bot.botany_line.final ? "the last crop of the line: no more mutation, and a bigger harvest" : "it mutates every harvest on that, and the best gets bred on"]")
+		else if(bot.wanted_mutmod(tray) == 1 && tray.mutmod != 1)
 			bot_log(bot, "the [plant] isn't bearing anything - switching it to [N] to shake its stats up")
 		else
 			bot_log(bot, "feeding the [plant] with [N] ([tray.nutrilevel]/[tray.maxnutri])")
@@ -975,14 +1033,15 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	for(var/obj/item/seeds/S as anything in bot.carried_seeds())
 		if(!only_type || bot_seed_is_plain(S, only_type))
 			have[S.plantname] = TRUE
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in bot.carried_produce())
+	for(var/obj/item/G in bot.carried_produce())
 		if(length(queue) >= species)
 			break
-		if(!G.seed || have[G.seed.plantname])
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(!sd || have[sd.plantname])
 			continue
-		if(only_type ? !bot_seed_is_plain(G.seed, only_type) : !bot.is_stockable(G))
+		if(only_type ? !bot_seed_is_plain(sd, only_type) : !bot.is_stockable(G))
 			continue
-		have[G.seed.plantname] = TRUE
+		have[sd.plantname] = TRUE
 		queue += G
 	return length(queue)
 
@@ -1089,6 +1148,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	var/obj/item/storage/bag/plants/bag = bot.carried_plant_bag()
 	if(bag)
 		bot.put_away_botany(bag)
+	bot.look_at_fridge() //it's standing in front of it, and has just filled it
 	return (!before || bot.carried_produce_count() < before) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 #undef BOT_TRAY_WEED_LIMIT
@@ -1104,3 +1164,49 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /datum/bot_brain/proc/on_this_step(datum/bot_step/S)
 	var/list/steps = current_strategy?.steps
 	return steps && current_step_index >= 1 && current_step_index <= length(steps) && steps[current_step_index] == S
+
+// ---------------------------------------------------------------------------------------------
+// What the kitchen's asked for
+// ---------------------------------------------------------------------------------------------
+// A cook with an order it can't make for want of a crop asks Botany over the radio (goals/recipe_engine.dm engine_ask_botany(): "Botany, is
+// there any tomato going for the kitchen?") and it's kept in GLOB.bot_kitchen_wants. Nothing on Botany's side listened: the botanist planted
+// whatever it had least of, and the cook asked again ten minutes later. A botanist with a headset on, that heard it, plants the crop in its
+// next empty tray (buying the packet first if it has none), says so, and the ask lapses after twenty minutes or once a tray's growing it.
+
+/datum/bot_brain
+	/// The kitchen's asks it's answered: crop path -> when.
+	var/list/kitchen_wants_answered
+
+/// The seed packets of crops the kitchen asked Botany for over the radio in the last twenty minutes that no workplace tray is growing yet:
+/// what a botanist with a headset on heard.
+/datum/bot_brain/proc/kitchen_wanted_seeds()
+	. = list()
+	if(!length(GLOB.bot_kitchen_wants) || !istype(owner.ears, /obj/item/radio/headset) || owner.stat != CONSCIOUS)
+		return
+	var/list/growing
+	for(var/crop in GLOB.bot_kitchen_wants)
+		if(world.time > GLOB.bot_kitchen_wants[crop] + 20 MINUTES)
+			continue
+		for(var/seed_type in GLOB.bot_botany_crops)
+			var/obj/item/seeds/S = seed_type
+			if(!ispath(initial(S.product), crop))
+				continue
+			growing = growing || botany_crop_counts()
+			if(!growing[initial(S.plantname)])
+				. += seed_type
+			break
+
+/// Planted for the kitchen: said on the radio, once an ask.
+/datum/bot_brain/proc/answer_kitchen_want(obj/item/seeds/S)
+	for(var/crop in GLOB.bot_kitchen_wants)
+		if(!ispath(S.product, crop))
+			continue
+		if(LAZYACCESS(kitchen_wants_answered, crop) >= GLOB.bot_kitchen_wants[crop])
+			return
+		LAZYSET(kitchen_wants_answered, crop, world.time)
+		bot_log(src, "planted [S.plantname] for the kitchen")
+		bot_tally("kitchen ask planted")
+		if(prob(40 + 50 * sociability))
+			var/crop_name = lowertext(S.plantname)
+			say_after_typing(";" + bot_fresh_pick(src, list("[capitalize(crop_name)] going in for the kitchen.", "Planting [crop_name] for you, kitchen.", "Got some [crop_name] in, kitchen - give it a bit.")))
+		return

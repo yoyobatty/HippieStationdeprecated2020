@@ -4466,3 +4466,46 @@
 		fail_reason = "in a suit that keeps no heat off, it chose to spray from beside the fire"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// A stroll's pick-ups (find_item_goal(), bot_items.dm would_take_on_a_stroll()): a radio or a bit of clothing only if it'd use it
+
+/datum/bot_scenario/fixes1112/stroll_kit
+	name = "stroll: leaves a desk radio, a spare headset, a coat and a hat where they are, and takes gloves when it has none"
+	desc = "An Assistant with its headset on looks round a room with a station bounced radio, a headset, a winter coat and a hat on the floor: it goes for none of them. With gloves there too and none on, it goes for the gloves. Any radio and any clothing were picked up on a stroll and carried between jobs or set down again (held_report.py, batch bm3_pairB)."
+	job = "Assistant"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#########",
+		"#B.qjnyk#",
+		"#########")
+
+/datum/bot_scenario/fixes1112/stroll_kit/setup()
+	place("q", new /obj/item/radio(first_marker("q")))
+	place("j", new /obj/item/radio/headset(first_marker("j")))
+	place("n", new /obj/item/clothing/suit/hooded/wintercoat(first_marker("n")))
+	place("k", new /obj/item/clothing/head/that(first_marker("k")))
+
+/datum/bot_scenario/fixes1112/stroll_kit/issue_goal()
+	return
+
+/datum/bot_scenario/fixes1112/stroll_kit/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot.ears)
+		bot.equip_to_slot_or_del(new /obj/item/radio/headset(bot), ITEM_SLOT_EARS)
+	var/obj/item/clothing/gloves/G = bot.gloves
+	if(G)
+		bot.dropItemToGround(G)
+		qdel(G)
+	var/atom/A = brain.find_item_goal()
+	log_line("looks round, headset on: [A || "nothing it wants"]")
+	if(A)
+		fail_reason = "went for [A]"
+		return BOT_GYM_FAIL
+	var/obj/item/clothing/gloves/color/black/gloves = place("y", new /obj/item/clothing/gloves/color/black(first_marker("y")))
+	A = brain.find_item_goal()
+	log_line("with gloves on the floor and none on: [A || "nothing it wants"]")
+	if(A != gloves)
+		fail_reason = "walked past the gloves ([A || "nothing"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
