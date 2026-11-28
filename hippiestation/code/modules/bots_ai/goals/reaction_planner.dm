@@ -26,6 +26,8 @@
 #define BOT_PLAN_MIN_YIELD 10
 /// Orders of pouring it tries for a recipe that won't go in the order it's written.
 #define BOT_PLAN_VARIANTS 24
+/// Sizes of a recipe it runs the rules on, the biggest that fit the beaker.
+#define BOT_PLAN_SIZES 8
 
 // ---------------------------------------------------------------------------------------------
 // The game's reactions, indexed by what they make
@@ -488,37 +490,67 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/best_score = 0
 	var/list/meant = list()
 	collect_reactions(root, meant)
-	// Which orders keep the strays out at all, tried small: most recipes work in the order they're written, a few need another
+	// Which orders keep the strays out: the order it's written in nearly always does, and then no other is tried (each try is a run of the
+	// rules over everything poured: a plan was 450 ms on average and 3.5 s at worst when every order was tried at every size)
 	var/list/orders = list()
-	for(var/variant in 0 to BOT_PLAN_VARIANTS - 1)
-		var/datum/bot_chem_sim/S = try_order(root, reagent, capacity, 1, variant, meant)
-		if(S && (S.amounts[reagent] || 0) > 0)
-			orders += variant
-	for(var/cycles in 1 to BOT_PLAN_MAX_CYCLES)
-		for(var/variant in orders)
-			var/datum/bot_chem_sim/S = try_order(root, reagent, capacity, cycles, variant, meant)
-			if(!S)
-				continue
-			var/made = S.amounts[reagent] || 0
-			// What's poured and never reacted is in the way, as bad as what's not made: a drink with a splash of something else in it
-			// isn't quite the drink.
-			var/raw = 0
-			for(var/left in S.amounts)
-				if(sources[left] && left != reagent)
-					raw += S.amounts[left]
-			var/score = made - raw
-			if(made < BOT_PLAN_MIN_YIELD || score <= best_score)
-				continue
-			best_score = score
-			var/list/stages = compile_for(root, cycles, variant)
-			var/list/leaves = list()
-			for(var/list/stage in stages)
+	var/datum/bot_chem_sim/first = try_order(root, reagent, capacity, 1, 0, meant)
+	if(first && (first.amounts[reagent] || 0) > 0)
+		orders += 0
+	else
+		for(var/variant in 1 to BOT_PLAN_VARIANTS - 1)
+			var/datum/bot_chem_sim/S = try_order(root, reagent, capacity, 1, variant, meant)
+			if(S && (S.amounts[reagent] || 0) > 0)
+				orders += variant
+				if(length(orders) >= 3)
+					break
+	if(!length(orders))
+		return null
+	// The sizes worth running the rules on: the biggest few that pour about what a beaker takes, by the pours alone (no run for the rest)
+	var/list/tries = list()
+	for(var/variant in orders)
+		var/list/under = list()
+		var/list/over = list()
+		for(var/cycles in 1 to BOT_PLAN_MAX_CYCLES)
+			var/poured = 0
+			for(var/list/stage in compile_for(root, cycles, variant))
 				if(stage[1] == "add")
 					for(var/r in stage[2])
-						leaves[r] = (leaves[r] || 0) + stage[2][r]
-			best = list("reagent" = reagent, "stages" = stages, "yield" = made, "raw_left" = raw, "peak" = S.peak, "leaves" = leaves, "capacity" = capacity,
-				"machines" = machines_in(stages), "planned" = TRUE, "steps" = length(stages), "order" = variant)
-			break //the first order that works at this size
+						poured += stage[2][r]
+			if(poured > capacity * 1.6)
+				break
+			if(poured <= capacity)
+				under += list(list(cycles, variant))
+			else
+				over += list(list(cycles, variant)) //a recipe that shrinks as it goes takes more poured than the beaker holds
+		for(var/i in max(length(under) - BOT_PLAN_SIZES + 1, 1) to length(under))
+			tries += list(under[i])
+		for(var/i in 1 to min(length(over), 3))
+			tries += list(over[i])
+	for(var/list/attempt in tries)
+		var/cycles = attempt[1]
+		var/variant = attempt[2]
+		var/datum/bot_chem_sim/S = try_order(root, reagent, capacity, cycles, variant, meant)
+		if(!S)
+			continue
+		var/made = S.amounts[reagent] || 0
+		// What's poured and never reacted is in the way, as bad as what's not made: a drink with a splash of something else in it
+		// isn't quite the drink.
+		var/raw = 0
+		for(var/left in S.amounts)
+			if(sources[left] && left != reagent)
+				raw += S.amounts[left]
+		var/score = made - raw
+		if(made < BOT_PLAN_MIN_YIELD || score <= best_score)
+			continue
+		best_score = score
+		var/list/stages = compile_for(root, cycles, variant)
+		var/list/leaves = list()
+		for(var/list/stage in stages)
+			if(stage[1] == "add")
+				for(var/r in stage[2])
+					leaves[r] = (leaves[r] || 0) + stage[2][r]
+		best = list("reagent" = reagent, "stages" = stages, "yield" = made, "raw_left" = raw, "peak" = S.peak, "leaves" = leaves, "capacity" = capacity,
+			"machines" = machines_in(stages), "planned" = TRUE, "steps" = length(stages), "order" = variant)
 	return best
 
 /datum/bot_planner/proc/compile_for(datum/bot_plan_node/root, cycles, variant)
@@ -981,6 +1013,7 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 
 GLOBAL_LIST_EMPTY(bot_planned_drinks)
 GLOBAL_VAR_INIT(bot_drinks_planned, FALSE)
+GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 
 /// Whether a reagent is a drink: a glass of it has a name of its own.
 /proc/bot_is_drink(reagent_type)
@@ -993,10 +1026,20 @@ GLOBAL_VAR_INIT(bot_drinks_planned, FALSE)
 
 /// Every drink a bar of the stock dispensers (the booze dispenser and the soda dispenser) can pour, as /datum/bot_drink/planned, built the
 /// first time it's asked for: the recipes are the game's (/datum/chemical_reaction), the ingredients are what those two machines give.
-/proc/bot_planned_drinks()
-	if(GLOB.bot_drinks_planned)
-		return GLOB.bot_planned_drinks
-	GLOB.bot_drinks_planned = TRUE
+/// Built a drink at a time between ticks (a tenth of a second all at once is a hitch in a round): what's there so far is what's asked,
+/// and the hand-written six fill in. `wait` builds the lot now (the Bot Gym).
+/proc/bot_planned_drinks(wait = FALSE)
+	if(!GLOB.bot_drinks_planned)
+		GLOB.bot_drinks_planned = TRUE
+		if(wait)
+			bot_build_planned_drinks(FALSE)
+		else
+			INVOKE_ASYNC(GLOBAL_PROC, GLOBAL_PROC_REF(bot_build_planned_drinks), TRUE)
+	while(wait && !GLOB.bot_drinks_built)
+		sleep(1) //one already being built a drink at a time
+	return GLOB.bot_planned_drinks
+
+/proc/bot_build_planned_drinks(spread_over_ticks)
 	if(!GLOB.chemical_reagents_list)
 		build_chemical_reagent_list()
 	var/list/sources = list()
@@ -1009,10 +1052,12 @@ GLOBAL_VAR_INIT(bot_drinks_planned, FALSE)
 				sources[reagent] = group
 		qdel(D)
 	var/datum/bot_planner/P = bot_planner_for(sources, list())
-	P.menu = list()
+	P.menu = GLOB.bot_planned_drinks
 	for(var/reagent in bot_makeable_reagents())
 		if(sources[reagent] || !bot_is_drink(reagent))
 			continue
+		if(spread_over_ticks)
+			CHECK_TICK
 		var/list/plan = P.plan(reagent, 50) //a glass holds 50
 		if(!plan)
 			continue
@@ -1033,8 +1078,7 @@ GLOBAL_VAR_INIT(bot_drinks_planned, FALSE)
 		D.strength = D.total ? booze / D.total : 0
 		D.yield = plan["yield"]
 		P.menu += D
-	GLOB.bot_planned_drinks = P.menu
-	return GLOB.bot_planned_drinks
+	GLOB.bot_drinks_built = TRUE
 
 /// A drink on the bar's list by name: the planned ones, the longest name a line has in it.
 /proc/bot_planned_drink_named(lower_msg)

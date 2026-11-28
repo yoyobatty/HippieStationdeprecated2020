@@ -70,13 +70,25 @@
 	var/list/blockers = list()
 	var/list/failed_plans = list()
 	var/obj/item/reagent_containers/glass/beaker/large/B = new(first_marker("t"))
+	var/worst_ms = 0
+	var/worst_name
+	var/total_ms = 0
+	var/plans_made = 0
 	for(var/reagent in makeable)
 		var/medicine = ispath(reagent, /datum/reagent/medicine)
 		if(medicine)
 			medicines++
 		if(reagent in sources)
 			continue //poured, not made
+		var/plan_mark = TICK_USAGE_REAL
 		var/list/brew = call(planner, "plan")(reagent, 100)
+		var/plan_ms = TICK_DELTA_TO_MS(TICK_USAGE_REAL - plan_mark)
+		if(brew)
+			plans_made++
+			total_ms += plan_ms
+			if(plan_ms > worst_ms)
+				worst_ms = plan_ms
+				worst_name = bot_reagent_name_of(reagent)
 		if(!brew)
 			var/why = call(planner, "why_not")(reagent)
 			if(medicine)
@@ -114,6 +126,7 @@
 	log_line("dispenser buttons that pour something else: [length(shadowed) ? jointext(shadowed, ", ") : "none"]")
 	log_line("[length(makeable)] reagents a usable reaction makes; [length(sources & makeable)] of them the dispenser pours itself")
 	log_line("planned from a stock chem dispenser: [planned] ([planned_medicines] of the [medicines] medicines)")
+	log_line("planning cost: [round(total_ms / max(plans_made, 1), 0.1)] ms a plan on average, the worst [round(worst_ms, 1)] ms ([worst_name])")
 	log_line("beaker agrees with the plan: [right] of [planned] ([right_medicines] of the [planned_medicines] medicines)")
 	var/list/machine_text = list()
 	for(var/machine in by_machine)
@@ -261,7 +274,9 @@
 	if(!text2path("/datum/bot_drink/planned"))
 		fail_reason = "no planner in this build"
 		return BOT_GYM_FAIL
-	var/list/menu = call("/proc/bot_planned_drinks")()
+	var/mark = TICK_USAGE_REAL
+	var/list/menu = call("/proc/bot_planned_drinks")(TRUE)
+	log_line("planning the whole bar menu the first time: [round(TICK_DELTA_TO_MS(TICK_USAGE_REAL - mark), 1)] ms")
 	var/list/drink_reactions = list()
 	if(!GLOB.chemical_reactions_list)
 		build_chemical_reactions_list()
@@ -321,7 +336,7 @@
 	..()
 	if(!text2path("/datum/bot_drink/planned"))
 		return
-	var/list/menu = call("/proc/bot_planned_drinks")()
+	var/list/menu = call("/proc/bot_planned_drinks")(TRUE)
 	var/list/keyed = list()
 	var/list/order = list()
 	for(var/datum/bot_drink/D as anything in menu)
@@ -412,7 +427,7 @@
 	customer = stand_in(first_marker("C"), "Casey Customer")
 	if(!("bar_regulars" in brain.vars) || !text2path("/datum/bot_drink/planned"))
 		return //a build without the fix: nobody's a regular
-	for(var/datum/bot_drink/D as anything in call("/proc/bot_planned_drinks")())
+	for(var/datum/bot_drink/D as anything in call("/proc/bot_planned_drinks")(TRUE))
 		if(D.name == "white russian")
 			usual = D
 	brain.vars["bar_regulars"] = list(WEAKREF(customer) = usual)
