@@ -198,7 +198,7 @@
 
 /datum/bot_scenario/chem_brew/order/post_spawn()
 	..()
-	GLOB.bot_chem_orders += list(list("label" = "unstable mutagen", "area" = /area/bot_gym, "by" = "Hydroponics"))
+	GLOB.bot_chem_orders += list(list("label" = "unstable mutagen", "area" = /area/bot_gym, "by" = "Hydroponics", "near" = get_area(bot)))
 
 /datum/bot_scenario/chem_brew/order/check()
 	if(bot_lost())
@@ -356,3 +356,201 @@
 			log_line("made [P] with [round(amount, 0.1)]u of superboom")
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// The dispenser down to a few units' worth of energy (reaction_planner.dm, "A dispenser too flat for the batch"): the screen's read at the
+/// machine, the batch isn't poured, the dispenser's left to charge, and it isn't walked back to and refused again two minutes later.
+/datum/bot_scenario/chem_brew/flat_dispenser
+	name = "chem: a dispenser nearly out of energy is left to charge, not poured from till it refuses and tried again and again"
+	desc = "Medbay's dispenser with 60 charge (6 units of pouring at the stock efficiency) and a bicaridine batch to make. Shift batch bm2_after (2026-11-28): with the dispenser run down, chemists and doctors poured until it refused ('wouldn't give me sugar: it's off or broken'), gave up and came back, 41 refusals in two shifts. It reads the energy, leaves it, and doesn't try it again inside the minute."
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/chem_brew/flat_dispenser/brew()
+	return GLOB.bot_medicine_recipes[1] //bicaridine, a pill
+
+/datum/bot_scenario/chem_brew/flat_dispenser/setup()
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	D.cell.charge = 60
+
+/datum/bot_scenario/chem_brew/flat_dispenser/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("wouldn't give me"))
+		fail_reason = "poured at the flat dispenser till it refused, and gave the batch up"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/chem_brew/flat_dispenser/on_timeout()
+	var/looks = 0
+	for(var/line in transcript)
+		if(findtext(line, "nearly flat"))
+			looks++
+	if(!looks)
+		fail_reason = "never read the dispenser's energy"
+		return BOT_GYM_FAIL
+	if(looks > 1)
+		fail_reason = "went back to the flat dispenser [looks] times inside a minute"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A chemist with its backpack full and a fridge and a ChemDrobe in the lab (synthesize_medicine.dm, "The chemistry bag"): every pill it makes
+/// goes into the fridge, none left on the ChemMaster's tray.
+/datum/bot_scenario/chem_brew/pills_to_fridge
+	name = "chem: a chemist with a full backpack gets every pill it makes into the fridge, none left on the ChemMaster's tray"
+	desc = "Batch bm2_after (2026-11-28): with the beaker in one hand and a full backpack, each pill a chemist picked up had the last set down, two of every three were left on the tray and the fridge got one. The lab has a fridge (Y) and a ChemDrobe (R) with its two chemistry bags."
+	layout = list(
+		"#########",
+		"#D.H.P.C#",
+		"#.......#",
+		"#.B...bY#",
+		"#R.....M#",
+		"#########")
+	time_limit = 150 SECONDS
+	var/obj/machinery/smartfridge/chemistry/fridge
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/build_tile(turf/T, char)
+	switch(char)
+		if("Y")
+			fridge = place(char, new /obj/machinery/smartfridge/chemistry(T))
+		if("R")
+			place(char, new /obj/machinery/vending/wardrobe/chem_wardrobe(T))
+		else
+			return ..()
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/brew()
+	// Bicaridine (the first of GLOB.bot_medicine_recipes) at twice the batch, for the four pills a ChemMaster run gives
+	return list("reagent" = /datum/reagent/medicine/bicaridine, "ingredients" = list(/datum/reagent/carbon = 20, /datum/reagent/oxygen = 20, /datum/reagent/consumable/sugar = 20), "form" = "pill", "label" = "bicaridine", "dose" = 15)
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/make_goal()
+	var/datum/bot_goal/synthesize_medicine/fixed/G = ..()
+	G.fridge = fridge
+	return G
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/post_spawn()
+	..()
+	give_job_id(list(ACCESS_MEDICAL, ACCESS_CHEMISTRY)) //the ChemDrobe takes a card
+	for(var/i in 1 to 3) //its own brute pills: what it makes is for the fridge (keeps_for_self(), goals/chem_lab.dm)
+		var/obj/item/reagent_containers/pill/P = new(bot.back)
+		P.name = "own pill"
+		P.reagents.add_reagent(/datum/reagent/medicine/tricordrazine, 15)
+	for(var/i in 1 to 21) //a mid-shift chemist's backpack: no room in it
+		new /obj/item/grenade/chem_grenade(bot.back)
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/proc/made_pills(atom/where)
+	. = 0
+	for(var/obj/item/reagent_containers/pill/P in where)
+		if(P.reagents.get_reagent_amount(/datum/reagent/medicine/bicaridine) >= 1)
+			.++
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("synthesize_medicine/fixed succeeded"))
+		return BOT_GYM_PENDING
+	var/stored = made_pills(fridge)
+	var/left = made_pills(arena_area) //on its floors and tables
+	log_line("[stored] pills in the fridge, [left] on the floor")
+	if(left)
+		fail_reason = "[left] of its pills left lying about, [stored] in the fridge"
+		return BOT_GYM_FAIL
+	if(!stored)
+		fail_reason = "nothing in the fridge"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// No chemistry bag to be had (the ChemDrobe's two gone), its backpack and pockets full: it carries what it has a hand for and leaves the rest on
+/// the tray, and never sets one pill down to pick up the next (batch bm3_after: 78 such set-downs by the medics the two bags didn't go round).
+/datum/bot_scenario/chem_brew/pills_to_fridge/no_bag
+	name = "chem: with no chemistry bag and nowhere to put them, a chemist doesn't set one pill down to pick up the next"
+	desc = "As the full-backpack scenario, with no ChemDrobe and both pockets full too. It takes what it has a free hand for to the fridge and leaves the rest on the ChemMaster's tray."
+	layout = list(
+		"#########",
+		"#D.H.P.C#",
+		"#.......#",
+		"#.B...bY#",
+		"#......M#",
+		"#########")
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/no_bag/post_spawn()
+	..()
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+	for(var/i in 1 to 3) //brute pills of its own as well: the one it has a hand for is the fridge's, not kept (keeps_for_self())
+		var/obj/item/reagent_containers/pill/P = new(bot.back)
+		P.name = "own brute pill"
+		P.reagents.add_reagent(/datum/reagent/medicine/bicaridine, 15)
+
+/datum/bot_scenario/chem_brew/pills_to_fridge/no_bag/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("pill down for a moment"))
+		fail_reason = "set a pill down to pick up the next"
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("synthesize_medicine/fixed succeeded"))
+		return BOT_GYM_PENDING
+	var/stored = made_pills(fridge)
+	log_line("[stored] pills in the fridge, [made_pills(arena_area)] left about")
+	if(!stored)
+		fail_reason = "nothing in the fridge"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// The ChemMaster's pill bottle slot (chem_master.dm "create"): with a bottle loaded, the pills go into it. They went on the tray, the room in the
+/// bottle worked out and nothing put in it, a /tg/ slip (fixed 2026-11-28, hippie-marked).
+/datum/bot_scenario/chem_brew/pill_bottle_slot
+	name = "chem master: pills made with a pill bottle loaded go into the bottle, not on the tray"
+	desc = "A ChemMaster with a pill bottle in its slot and 60u of bicaridine in its buffer. The chemist beside it presses the window's button for three pills: all three are in the bottle."
+	time_limit = 10 SECONDS
+	var/pressed = FALSE
+
+/datum/bot_scenario/chem_brew/pill_bottle_slot/make_goal()
+	return null
+
+/datum/bot_scenario/chem_brew/pill_bottle_slot/setup()
+	var/obj/machinery/chem_master/M = first_placed("M")
+	var/obj/item/storage/pill_bottle/B = new(M)
+	M.bottle = B
+	M.reagents.add_reagent(/datum/reagent/medicine/bicaridine, 60)
+
+/datum/bot_scenario/chem_brew/pill_bottle_slot/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/chem_master/M = first_placed("M")
+	if(!pressed)
+		pressed = TRUE
+		bot.forceMove(get_step(M, WEST))
+		brain.press(M, "create", list("type" = "pill", "amount" = 3, "volume" = 20, "name" = "test"))
+		return BOT_GYM_PENDING
+	var/in_bottle = 0
+	for(var/obj/item/reagent_containers/pill/P in M.bottle)
+		in_bottle++
+	var/on_tray = 0
+	for(var/obj/item/reagent_containers/pill/P in M.drop_location())
+		on_tray++
+	log_line("[in_bottle] in the bottle, [on_tray] on the tray")
+	if(in_bottle == 3)
+		return BOT_GYM_PASS
+	fail_reason = "[in_bottle] pills in the bottle, [on_tray] on the tray"
+	return BOT_GYM_FAIL
+
+/// The same flat dispenser, with a doctor about with its headset on: the chemist says so on the medical channel, and the doctor knows not to go.
+/datum/bot_scenario/chem_brew/flat_dispenser/said
+	name = "chem: the chemist who finds the dispenser flat says so on the medical channel, and a doctor with a headset knows to leave it"
+	desc = "As the flat dispenser, with a doctor wearing a medical headset in the room. Once the chemist has read the screen, the doctor counts the dispenser as charging too, without walking over (62 batches given up at a flat dispenser in batch bm3_pairD, each medic finding out for itself)."
+	var/mob/living/carbon/human/doctor
+
+/datum/bot_scenario/chem_brew/flat_dispenser/said/post_spawn()
+	..()
+	doctor = second_bot(get_step(first_marker("B"), EAST), "Doc Second")
+	doctor.mind.assigned_role = "Medical Doctor"
+	if(!doctor.ears)
+		doctor.equip_to_slot_or_del(new /obj/item/radio/headset/headset_med(doctor), ITEM_SLOT_EARS)
+
+/datum/bot_scenario/chem_brew/flat_dispenser/said/on_timeout()
+	. = ..()
+	if(. != BOT_GYM_PASS)
+		return
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	if(!doctor?.bot_brain || !doctor.bot_brain.dispenser_flat(D))
+		fail_reason = "the doctor doesn't know the dispenser's flat"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

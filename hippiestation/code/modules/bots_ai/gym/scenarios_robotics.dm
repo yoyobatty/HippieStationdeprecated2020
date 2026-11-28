@@ -43,3 +43,30 @@
 		fail_reason = "a medibot in [(world.time - start_time) / 10]s - the arm alone takes 20 to print"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// A cleanbot (goals/robotics.dm build_cleanbot): no first-aid kit or analyzer for a medibot, a bucket and a sensor on the floor.
+/datum/bot_scenario/duty/robotics/cleanbot
+	name = "roboticist builds a cleanbot: the sensor on a bucket, then a robot arm it prints"
+	desc = "A fabricator with nothing in its stores, a stack of metal, a bucket and a proximity sensor, and nothing for a medibot. The roboticist prints a robot arm, puts the sensor on the bucket and the arm on that, a part at a time, each in hand when it's used."
+	layout = list(
+		"##########",
+		"#B.R.....#",
+		"#........#",
+		"#e..u..p.#",
+		"##########")
+
+/datum/bot_scenario/duty/robotics/cleanbot/setup()
+	..()
+	for(var/turf/T in markers["u"])
+		place("u", new /obj/item/reagent_containers/glass/bucket(T))
+
+/datum/bot_scenario/duty/robotics/cleanbot/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/mob/living/simple_animal/bot/cleanbot/made = locate() in arena_area
+	if(!made || brain.state != BOT_STATE_WANDER)
+		return BOT_GYM_PENDING
+	if(world.time - start_time < 20 SECONDS)
+		fail_reason = "a cleanbot in [(world.time - start_time) / 10]s - the arm alone takes 20 to print"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

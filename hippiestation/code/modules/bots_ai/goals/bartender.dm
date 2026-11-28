@@ -45,6 +45,8 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 /proc/init_bot_bar_menu()
 	. = list()
 	for(var/path in subtypesof(/datum/bot_drink))
+		if(path == /datum/bot_drink/planned) //the planner's own (goals/reaction_planner.dm): built from the game's recipes, not written here
+			continue
 		. += new path
 
 /datum/bot_brain
@@ -139,6 +141,17 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		best_dist = dist
 	return best
 
+/// Whether a glass of this planned drink is already out on the bar.
+/datum/bot_brain/proc/drink_out_on_bar(datum/bot_drink/D)
+	if(!istype(D, /datum/bot_drink/planned))
+		return FALSE
+	var/datum/bot_drink/planned/P = D
+	var/reagent = P.reagent
+	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G as anything in bot_instances_of(/obj/item/reagent_containers/food/drinks/drinkingglass))
+		if(isturf(G.loc) && in_bar(G) && G.reagents.get_reagent_amount(reagent) >= 5 && (locate(/obj/structure/table) in G.loc))
+			return TRUE
+	return FALSE
+
 /datum/bot_brain/proc/drinks_on_bar()
 	. = 0
 	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G as anything in bot_instances_of(/obj/item/reagent_containers/food/drinks/drinkingglass))
@@ -166,11 +179,31 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 			best_score = score
 	return best
 
+/// What to mix when nobody's asked for anything: from every drink the game has a recipe for that this bar's dispensers can pour
+/// (goals/reaction_planner.dm), the ones poured least this shift first, and the usual of whoever's come in.
 /datum/bot_brain/proc/pick_drink_to_mix()
-	for(var/datum/bot_drink/D as anything in shuffle(GLOB.bot_bar_menu))
-		if(can_mix(D))
+	var/list/menu = bot_planned_drinks()
+	if(!length(menu))
+		menu = GLOB.bot_bar_menu
+	// A regular's come in: their usual, if it isn't already out on the bar for them
+	var/list/usual = regulars_drinks_in_view()
+	for(var/datum/bot_drink/D as anything in usual)
+		if(LAZYACCESS(bar_usual_until, D.name) > world.time)
+			continue //poured for them not long ago: they're not on their third
+		if(can_mix(D) && !drink_out_on_bar(D))
+			bar_usual_for = D
 			return D
-	return null
+	var/list/weights = list()
+	for(var/datum/bot_drink/D as anything in menu)
+		if(!can_mix(D))
+			continue
+		weights[D] = 1 / (1 + LAZYACCESS(bar_served, D.name))
+	if(!length(weights))
+		for(var/datum/bot_drink/D as anything in shuffle(GLOB.bot_bar_menu))
+			if(can_mix(D))
+				return D
+		return null
+	return pickweight(weights)
 
 /// Whether the bar's dispensers have everything a drink takes.
 /datum/bot_brain/proc/can_mix(datum/bot_drink/D)
@@ -195,9 +228,12 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	// What somebody has asked for comes before stocking the bar (goals/orders.dm). Something it can't make - "a
 	// beer" - gets whatever it would have mixed next.
 	var/datum/bot_request/order = bot.next_bar_order()
+	if(!order && bot.start_naming_bar())
+		return TRUE
 	if(!order && bot.drinks_on_bar() >= BOT_BAR_COUNTER_TARGET)
-		return FALSE
+		return bot.start_minding_bar() //nothing to pour: behind the bar, by its machines
 	var/datum/bot_drink/D = order?.detail
+	bot.bar_usual_for = null
 	if(!D || !bot.can_mix(D))
 		D = bot.pick_drink_to_mix()
 	var/obj/structure/table/counter = bot.find_bar_counter()
@@ -206,7 +242,11 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		return FALSE
 	var/datum/bot_goal/mix_drink/G = new(D)
 	G.order = order
-	return bot.assign_goal(G)
+	G.usual = bot.bar_usual_for == D
+	var/started = bot.assign_goal(G)
+	if(started && G.usual)
+		LAZYSET(bot.bar_usual_until, D.name, world.time + 3 MINUTES) //they're not on their third
+	return started
 
 /datum/bot_brain/proc/continue_bar_round()
 	if(prob((1 - diligence) * 40))
@@ -226,6 +266,8 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	var/obj/item/reagent_containers/food/drinks/drinkingglass/glass
 	/// The order this one is for, if somebody asked for it.
 	var/datum/bot_request/order
+	/// Poured unasked for a regular who's come in.
+	var/usual = FALSE
 
 /datum/bot_goal/mix_drink/New(datum/bot_drink/drink)
 	. = ..()
@@ -239,14 +281,21 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 /datum/bot_goal/mix_drink/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/bartender/S = new
 	S.steps = list(new /datum/bot_step/get_glass())
+	var/obj/machinery/chem_dispenser/last
+	var/datum/bot_step/pour_at_dispenser/visit
 	for(var/reagent_type in drink.pours)
 		var/obj/machinery/chem_dispenser/D = bot.find_bar_dispenser(reagent_type)
 		if(!D)
 			return list()
+		if(D == last && visit)
+			visit.pour[reagent_type] = drink.pours[reagent_type] //the same machine: one visit, the buttons for each in turn
+			continue
 		var/datum/bot_step/move_to/to_machine = new
 		to_machine.step_target = D
 		S.steps += to_machine
-		S.steps += new /datum/bot_step/pour_at_dispenser(D, reagent_type, drink.pours[reagent_type])
+		visit = new /datum/bot_step/pour_at_dispenser(D, reagent_type, drink.pours[reagent_type])
+		S.steps += visit
+		last = D
 	S.steps += new /datum/bot_step/move_to() //the counter
 	S.steps += new /datum/bot_step/serve_drink()
 	return list(S)
@@ -255,11 +304,24 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	if(order)
 		LAZYREMOVE(bot.bar_orders, order)
 		bot.orders_filled++
+		if(order.caller_ref)
+			// The next time they're in, it's "the usual": as the planner knows the drink (a hand-written one's the same drink by name), so
+			// whether it's out on the bar already can be told
+			var/datum/bot_drink/usual_drink = istype(drink, /datum/bot_drink/planned) ? drink : bot_planned_drink_named(drink.name)
+			if(usual_drink)
+				LAZYSET(bot.bar_regulars, order.caller_ref, usual_drink)
 		var/mob/living/who = order.caller_ref?.resolve()
 		if(who)
 			var/line = "[capitalize(drink.name)] for [who.first_name()], on the bar."
 			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
 			bot_log(bot, "said \"[line]\"")
+	else if(usual)
+		for(var/mob/living/carbon/human/H in view(8, bot.owner))
+			if(H != bot.owner && H.stat == CONSCIOUS && bot.bar_regulars?[WEAKREF(H)] == drink)
+				var/line = "[H.first_name()], the usual's on the bar."
+				bot_say(bot.owner, line)
+				bot_log(bot, "said \"[line]\"")
+				break
 	bot.continue_bar_round()
 
 /// An order it couldn't fill is tried again - somebody was stood at the dispenser, the glass got knocked - but
@@ -328,12 +390,16 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	var/obj/machinery/chem_dispenser/dispenser
 	var/reagent_type
 	var/amount
+	/// Everything to pour on this visit: reagent type -> units, in order.
+	var/list/pour
 
 /datum/bot_step/pour_at_dispenser/New(obj/machinery/chem_dispenser/dispenser, reagent_type, amount)
 	. = ..()
 	src.dispenser = dispenser
 	src.reagent_type = reagent_type
 	src.amount = amount
+	pour = list()
+	pour[reagent_type] = amount
 
 /datum/bot_step/pour_at_dispenser/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/mix_drink/G = bot.current_goal
@@ -356,17 +422,20 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		return GOAL_STEP_FAIL
 	bot.owner.face_atom(dispenser)
 	var/datum/reagent/poured = reagent_type
-	bot.telemetry_ui_action(dispenser, "dispense [initial(poured.name)]")
-	var/ok = bot.dispense_into_beaker(dispenser, reagent_type, amount) //goals/synthesize_medicine.dm
+	var/ok = TRUE
+	for(var/each in pour) // the amount row and the reagent's button, a click at a time (goals/reaction_planner.dm)
+		if(!bot.pour_by_buttons(dispenser, each, pour[each]))
+			ok = FALSE
+			poured = each
+			break
 	// Glass back out, whether or not anything came (the machine's eject button).
 	bot.human_pause(dispenser)
 	if(QDELETED(dispenser) || !bot.owner.Adjacent(dispenser))
 		return GOAL_STEP_FAIL //jostled away from the machine by somebody squeezing past: no pressing its buttons from over there
 	bot.owner.face_atom(dispenser)
-	bot.telemetry_ui_action(dispenser, "eject")
 	if(bot.owner.get_active_held_item() && bot.owner.get_inactive_held_item())
 		bot.put_away(bot.owner.get_active_held_item(), allow_equip = FALSE)
-	dispenser.replace_beaker(bot.owner)
+	bot.press(dispenser, "eject")
 	if(!ok)
 		LAZYSET(bot.bar_blocked, dispenser, world.time + 3 MINUTES)
 		bot_log(bot, "[dispenser] wouldn't pour any [initial(poured.name)]")
@@ -381,8 +450,165 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	if(!bot.use_tool_on(G.glass, G.counter) || bot.is_carried(G.glass))
 		return GOAL_STEP_FAIL
 	bot.drinks_served++
+	LAZYINITLIST(bot.bar_served)
+	bot.bar_served[G.drink.name] = (bot.bar_served[G.drink.name] || 0) + 1
 	bot_log(bot, "put a [G.drink.name] out on the bar")
 	return GOAL_STEP_SUCCESS
 
 #undef BOT_BAR_COUNTER_TARGET
 #undef BOT_BAR_REACH
+
+// ---------------------------------------------------------------------------------------------
+// The bar's sign
+// ---------------------------------------------------------------------------------------------
+// The sign over the bar comes on dark at the start of a shift (barsigns.dm: "signoff") and stays dark until somebody with bar access clicks
+// it and picks a name off its list (pick_sign()). It's one of the first things a bartender does. Here it's done once a shift: the name one
+// the bartender likes, picked off the sign's own list, at the sign; and a talkative one says the bar's open. A sign somebody's already
+// named, or that's broken or opened up, is left as it is.
+
+/datum/bot_brain
+	/// The bar sign's been seen to this shift.
+	var/bar_sign_done = FALSE
+	/// The name it gives its bar, off the sign's list: picked the first time.
+	var/bar_name_pick
+
+/// A dark bar sign in this bot's bar that its ID works and it can walk up to, the nearest, or null. With none dark at all (or none it's
+/// allowed to set) the sign's seen to for the shift and it stops looking.
+/datum/bot_brain/proc/find_dark_bar_sign()
+	var/any = FALSE
+	var/list/signs = list()
+	for(var/obj/structure/sign/barsign/S as anything in bot_instances_of(/obj/structure/sign/barsign))
+		if(QDELETED(S) || !in_bar(S) || S.broken || S.panel_open || S.chosen_sign || !S.allowed(owner))
+			continue
+		any = TRUE
+		if(LAZYACCESS(bar_blocked, get_turf(S)) > world.time)
+			continue
+		signs[S] = get_dist(owner, S)
+	if(!any)
+		bar_sign_done = TRUE
+		return null
+	return nearest_reachable_bar_thing(signs)
+
+/// The bar sign put on, if it's still to do: TRUE if that's what it's gone to do.
+/datum/bot_brain/proc/start_naming_bar()
+	if(bar_sign_done)
+		return FALSE
+	var/obj/structure/sign/barsign/S = find_dark_bar_sign()
+	if(!S)
+		return FALSE
+	return assign_goal(new /datum/bot_goal/name_the_bar(S))
+
+/datum/bot_goal/name_the_bar
+	lawful = TRUE
+	doing = "putting the bar sign on"
+
+/datum/bot_goal/name_the_bar/New(obj/structure/sign/barsign/S)
+	. = ..()
+	target = S
+
+/datum/bot_goal/name_the_bar/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/bartender/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/name_bar_sign())
+	return list(S)
+
+/datum/bot_goal/name_the_bar/on_give_up(datum/bot_brain/bot)
+	var/turf/T = get_turf(target)
+	if(T)
+		LAZYSET(bot.bar_blocked, T, world.time + 3 MINUTES)
+
+/datum/bot_goal/name_the_bar/on_success(datum/bot_brain/bot)
+	bot.continue_bar_round()
+
+/// At the sign: the list read down for a few seconds (fifty-odd names), then the name clicked.
+/datum/bot_step/paced/name_bar_sign
+	max_clicks = 2
+	var/obj/structure/sign/barsign/sign
+	var/read = FALSE
+	var/named = FALSE
+
+/datum/bot_step/paced/name_bar_sign/start(datum/bot_brain/bot)
+	sign = bot.current_goal?.target
+	read = FALSE
+	named = FALSE
+	if(!istype(sign) || QDELETED(sign) || sign.chosen_sign || !bot.owner.Adjacent(sign))
+		bot_log(bot, "the bar sign's out of reach or already on ([sign ? sign.name : "gone"])")
+		return FALSE
+	return TRUE
+
+/datum/bot_step/paced/name_bar_sign/do_click(datum/bot_brain/bot)
+	if(QDELETED(sign) || sign.chosen_sign || !bot.owner.Adjacent(sign))
+		return FALSE
+	if(!read)
+		read = TRUE
+		bot.owner.face_atom(sign)
+		wait_for = rand(25, 60) //reading down the list
+		return TRUE
+	if(!bot.bar_name_pick)
+		bot.bar_name_pick = pick(get_bar_names())
+	bot.use_atom_answering(sign, "Bar Sign", bot.bar_name_pick)
+	named = !QDELETED(sign) && !!sign.chosen_sign
+	return FALSE
+
+/datum/bot_step/paced/name_bar_sign/finish(datum/bot_brain/bot)
+	bot.bar_sign_done = TRUE //whether or not it took: not walked back to again and again
+	if(!named)
+		bot_log(bot, "the bar sign didn't take [bot.bar_name_pick || "a name"]")
+		return GOAL_STEP_FAIL
+	var/bar_name = sign.chosen_sign.name
+	bot_log(bot, "put the bar sign on: [bar_name]")
+	bot_tally("bar sign put on")
+	if(prob(bot.sociability * 60))
+		bot.say_after_typing(";" + bot_fresh_pick(bot, list("[bar_name] is open!", "Bar's open.", "Bar's open, come and get a drink.", "[bar_name]'s open for business.")))
+	return GOAL_STEP_SUCCESS
+
+// ---------------------------------------------------------------------------------------------
+// Behind the bar
+// ---------------------------------------------------------------------------------------------
+// With the drinks out and nobody waiting, a bartender went off round the station: between jobs 62% of a shift (batch bm3_pairB, 2026-11-28),
+// and the duty walked it back each time something was wanted. A player behind a quiet bar stays there: by the machines, looking about, there
+// when somebody comes in. Here it goes to stand by the bar's dispensers and stays a minute or three (next_wander_time: idle, bot_brain.dm);
+// the bar duty still takes it off to pour the moment there's an order or the counter's short. Its breaks are its own.
+
+/// A spot behind the bar: a floor tile by one of the bar's drinks dispensers, nearest first, that it can get to.
+/datum/bot_brain/proc/behind_bar_spot()
+	var/list/spots = list()
+	for(var/obj/machinery/chem_dispenser/drinks/D as anything in bot_instances_of(/obj/machinery/chem_dispenser/drinks))
+		if(QDELETED(D) || !in_bar(D))
+			continue
+		for(var/turf/open/T in get_adjacent_open_turfs(D))
+			if(in_bar(T) && !is_blocked_turf(T, TRUE) && !(locate(/obj/structure/chair) in T))
+				spots[T] = get_dist(owner, T)
+	return nearest_reachable_bar_thing(spots)
+
+/// Back behind the bar if it's wandered off, or a while longer there if it's there: TRUE if that's what it's gone to do.
+/datum/bot_brain/proc/start_minding_bar()
+	var/area/here = get_area(owner)
+	if(in_bar(owner))
+		for(var/obj/machinery/chem_dispenser/drinks/D in range(2, owner))
+			next_wander_time = max(next_wander_time, world.time + rand(1 MINUTES, 3 MINUTES)) //there: stays a while
+			return FALSE
+	if(!prob(70))
+		return FALSE
+	var/turf/T = behind_bar_spot()
+	if(!T)
+		return FALSE
+	bot_log_verbose(src, "back behind the bar from [here]")
+	return assign_goal(new /datum/bot_goal/mind_the_bar(T))
+
+/datum/bot_goal/mind_the_bar
+	lawful = TRUE
+	doing = "minding the bar"
+
+/datum/bot_goal/mind_the_bar/New(turf/T)
+	. = ..()
+	target = T
+
+/datum/bot_goal/mind_the_bar/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/bartender/S = new
+	S.steps = list(new /datum/bot_step/move_to())
+	return list(S)
+
+/datum/bot_goal/mind_the_bar/on_success(datum/bot_brain/bot)
+	bot.next_wander_time = max(bot.next_wander_time, world.time + rand(1 MINUTES, 3 MINUTES))
+	bot_log(bot, "behind the bar")
+	bot_tally("bartender back behind the bar")

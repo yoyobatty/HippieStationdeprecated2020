@@ -67,7 +67,9 @@
 	if(!user || !islist(items))
 		return null
 	if(!user.client)
-		return default
+		// A bot crew member has no window to pick in: it decided before it clicked (bots_ai/bot_items.dm use_atom_answering())
+		var/bot_answer = bot_prompt_answer(user, title, items)
+		return isnull(bot_answer) ? default : bot_answer
 	if(!length(items))
 		return null
 	var/datum/tgui_prompt/P = new(user, TGUI_PROMPT_LIST, message, title, timeout, source)

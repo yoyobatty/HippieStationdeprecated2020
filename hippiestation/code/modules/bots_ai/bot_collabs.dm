@@ -118,7 +118,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	if(QDELETED(target) || !delivery)
 		target = null
 		return
-	doorstep = bot.department_doorstep(delivery[1])
+	doorstep = delivery[1] == "kitchen" ? bot.department_doorstep("kitchen", /area/crew_quarters/kitchen) : bot.department_doorstep(delivery[1]) //the kitchen's a department only to the Cook's food crate (goals/recipe_engine.dm)
 	if(!doorstep || !bot.can_walk_lawfully_to(doorstep))
 		target = null
 
@@ -296,9 +296,22 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	if(work_role() != "Chemist")
 		return null
 	for(var/list/order as anything in GLOB.bot_chem_orders)
+		// A Bot Gym order made in another arena (the arenas share this list), or one with no arena at all: a botany line's order
+		// (bot_order_from_chemistry(), goals/plant_breeding.dm) left by an earlier scenario on the same server had the next arena's chemist
+		// brew it and look for Hydroponics to leave it at, with its own scenario's order waiting
+		if(gym_run && order["near"] != get_area(owner))
+			continue
 		for(var/list/brew in GLOB.bot_brews)
 			if(brew["label"] == order["label"] && can_brew(brew))
 				return brew
+		// Not one of the hand-written brews: anything the game has a recipe for, worked out from what the dispenser pours (goals/reaction_planner.dm).
+		// An order names it by its label (the reagent's name) or says which reagent ("reagent" = a type).
+		var/reagent = order["reagent"] || GLOB.name2reagent[ckey(order["label"])]
+		var/list/planned = reagent ? planned_brew(reagent, "beaker") : null
+		if(planned)
+			planned["label"] = order["label"]
+			planned["kind"] = "order"
+			return planned
 	return null
 
 /// What a finished order means: off to whoever asked for it, in the beaker it was made in.
@@ -311,6 +324,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 		if(B && assign_goal(new /datum/bot_goal/drop_off(B, order["area"], order["by"])))
 			bot_tally("chem orders filled")
 		return
+	leave_beaker_in_lab(brew) //nobody's order: for Medbay's cryo tubes, say (goals/reaction_planner.dm)
 
 /// Dispenser flat: a chemist asks Botany for something to put in the grinder instead.
 /datum/bot_brain/proc/ask_for_poppies()
