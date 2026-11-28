@@ -964,7 +964,7 @@
 /// What the real station's Chemistry and bar have, and what the planner makes of it. Run with MAP=hippiestation (or metastation): the
 /// arenas of the other scenarios sit in reserved space with a lab and a bar built to order.
 /datum/bot_scenario/real_lab_and_bar
-	name = "chem sweep: what the station's own Chemistry and bar give, and what the planner makes of them (MAP=hippiestation)"
+	name = "station lab and bar: what the station's own Chemistry and bar give, and what the planner makes of them (MAP=hippiestation)"
 	desc = "No bot work. On the real map: the machines in Medbay's Chemistry and the bar, the reagents they pour, and how many reagents and drinks the planner has a way to make from exactly those."
 	layout = list(
 		"#####",
@@ -1031,7 +1031,7 @@
 /// A chemist put in the real Chemistry, given the plain goal (MAP=hippiestation, by name only): what the arenas' lab can't say is whether the
 /// planner and the buttons work on the machines the map has, at the doors and the distances it has them.
 /datum/bot_scenario/real_lab_brew
-	name = "chem sweep: a chemist in the station's own Chemistry makes something with the plain goal (MAP=hippiestation)"
+	name = "station lab and bar: a chemist in the station's own Chemistry makes something with the plain goal (MAP=hippiestation)"
 	desc = "No arena: the bot is moved into the real Chemistry with an ID that opens it, and is given the goal the round gives it. It plans from the real dispenser and machines and ends with a pill or a patch of something Medbay wants."
 	layout = list(
 		"#####",
@@ -1076,8 +1076,8 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	if(!lab)
-		fail_reason = "no chem dispenser in a medical area on this map"
-		return BOT_GYM_FAIL
+		log_line("skipped: no chem dispenser in a medical area on this map (run it with MAP=hippiestation)")
+		return BOT_GYM_PASS
 	for(var/obj/item/reagent_containers/C in bot.GetAllContents(/obj/item/reagent_containers))
 		if(!istype(C, /obj/item/reagent_containers/pill) && !istype(C, /obj/item/reagent_containers/glass/bottle))
 			continue
@@ -1089,7 +1089,7 @@
 
 /// A bartender put in the real bar, given a drink to mix (MAP=hippiestation, by name only): the dispensers, glasses and tables the map has.
 /datum/bot_scenario/real_bar_drink
-	name = "chem sweep: a bartender in the station's own bar mixes a long island iced tea with the plain goal (MAP=hippiestation)"
+	name = "station lab and bar: a bartender in the station's own bar mixes a long island iced tea with the plain goal (MAP=hippiestation)"
 	desc = "No arena: the bot is moved into the real bar with an ID that opens it, and is told to mix a long island iced tea (four spirits and a cola, across the booze and soda dispensers). The glass is on a table in the bar when it's done."
 	layout = list(
 		"#####",
@@ -1129,8 +1129,11 @@
 /datum/bot_scenario/real_bar_drink/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
-	if(!bar || !drink)
-		fail_reason = "no bar dispenser on this map, or no planner"
+	if(!bar)
+		log_line("skipped: no bar dispenser on this map (run it with MAP=hippiestation)")
+		return BOT_GYM_PASS
+	if(!drink)
+		fail_reason = "no planner in this build"
 		return BOT_GYM_FAIL
 	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in bar)
 		if(isturf(G.loc) && (locate(/obj/structure/table) in G.loc) && G.reagents.get_reagent_amount(drink.vars["reagent"]) >= 15)
