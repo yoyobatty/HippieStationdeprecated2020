@@ -1140,3 +1140,118 @@
 			log_line("a long island iced tea on [G.loc]: [round(G.reagents.get_reagent_amount(drink.vars["reagent"]), 0.1)]u")
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A doctor's read of a patient: the medicine for what they've got, not only bandages
+// ---------------------------------------------------------------------------------------------
+
+/// A doctor and a patient with something wrong that isn't a cut: what the health analyzer shows. `carried` and `stocked` are list(reagent,
+/// form) of what the doctor has in its bag and what's in Medbay's chemical fridge across the room; the patient ends with the reagent in them.
+/datum/bot_scenario/patient/fridge/reads
+	time_limit = 90 SECONDS
+	var/list/carried = list()
+	var/list/stocked = list()
+	/// What's wrong with them, set in condition().
+	var/wanted_reagent
+
+/// A pill or a patch of a reagent, named as the chemist's are.
+/datum/bot_scenario/patient/fridge/reads/proc/make_dose(reagent, form, atom/where)
+	if(form == "syringe")
+		var/obj/item/reagent_containers/syringe/S = new(where)
+		S.reagents.add_reagent(reagent, 15)
+		S.mode = SYRINGE_INJECT
+		return S
+	var/obj/item/reagent_containers/pill/P = (form == "patch") ? new /obj/item/reagent_containers/pill/patch(where) : new /obj/item/reagent_containers/pill(where)
+	var/datum/reagent/R = GLOB.chemical_reagents_list[reagent]
+	P.name = "[lowertext(R.name)] [form]"
+	P.reagents.add_reagent(reagent, 15)
+	return P
+
+/datum/bot_scenario/patient/fridge/reads/setup()
+	for(var/list/dose in stocked)
+		make_dose(dose[1], dose[2], fridge)
+	fridge.update_icon()
+
+/datum/bot_scenario/patient/fridge/reads/post_spawn()
+	patient = stand_in(first_marker("C"), "Pat Patient")
+	for(var/list/dose in carried)
+		make_dose(dose[1], dose[2], bot.back)
+	condition()
+
+/datum/bot_scenario/patient/fridge/reads/proc/condition()
+	return
+
+/datum/bot_scenario/patient/fridge/reads/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return patient.reagents?.has_reagent(wanted_reagent) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/patient/fridge/reads/suffocating
+	name = "doctor reads: a suffocating patient gets the perfluorodecalin patch it has in its bag"
+	desc = "Forty-five oxygen damage and nothing else wrong. The doctor reads it as somebody suffocating and sticks on the perfluorodecalin patch it carries, not a bandage."
+	carried = list(list(/datum/reagent/medicine/perfluorodecalin, "patch"))
+	wanted_reagent = /datum/reagent/medicine/perfluorodecalin
+
+/datum/bot_scenario/patient/fridge/reads/suffocating/condition()
+	patient.setOxyLoss(45)
+
+/datum/bot_scenario/patient/fridge/reads/suffocating_fridge
+	name = "doctor reads: a suffocating patient and nothing in the bag, so a perfluorodecalin patch out of Medbay's fridge"
+	desc = "The same patient, the doctor with nothing to treat them with, and the chemist's perfluorodecalin patches in Medbay's fridge."
+	stocked = list(list(/datum/reagent/medicine/perfluorodecalin, "patch"))
+	wanted_reagent = /datum/reagent/medicine/perfluorodecalin
+
+/datum/bot_scenario/patient/fridge/reads/suffocating_fridge/condition()
+	patient.setOxyLoss(45)
+
+/datum/bot_scenario/patient/fridge/reads/blood
+	name = "doctor reads: a patient short of blood is fed a saline-glucose pill"
+	desc = "Blood down to 250 and nothing else wrong. The doctor carries a saline-glucose pill and feeds it."
+	carried = list(list(/datum/reagent/medicine/salglu_solution, "pill"))
+	wanted_reagent = /datum/reagent/medicine/salglu_solution
+
+/datum/bot_scenario/patient/fridge/reads/blood/condition()
+	patient.blood_volume = 250
+
+/datum/bot_scenario/patient/fridge/reads/brain
+	name = "doctor reads: a patient with brain damage and nothing else gets mannitol out of the fridge"
+	desc = "Forty brain damage, nothing wrong that a bandage fixes, the doctor with an empty bag and mannitol in Medbay's fridge."
+	stocked = list(list(/datum/reagent/medicine/mannitol, "pill"))
+	wanted_reagent = /datum/reagent/medicine/mannitol
+
+/datum/bot_scenario/patient/fridge/reads/brain/condition()
+	patient.adjustBrainLoss(40)
+
+/datum/bot_scenario/patient/fridge/reads/eyes
+	name = "doctor reads: a patient with damaged eyes is given the oculine the doctor carries"
+	desc = "Eye damage and nothing else wrong; an oculine pill in the doctor's bag."
+	carried = list(list(/datum/reagent/medicine/oculine, "pill"))
+	wanted_reagent = /datum/reagent/medicine/oculine
+
+/datum/bot_scenario/patient/fridge/reads/eyes/condition()
+	patient.adjust_eye_damage(30)
+
+/// In crit with nowhere to take them: no pen, but the chemist's epinephrine pill.
+/datum/bot_scenario/patient/fridge/reads/crit
+	name = "doctor reads: somebody in crit with nowhere to take them is given the epinephrine pill the doctor has"
+	desc = "Down in crit on the floor, no sleeper, no pen. The doctor feeds them the epinephrine pill in its bag."
+	carried = list(list(/datum/reagent/medicine/epinephrine, "pill"))
+	wanted_reagent = /datum/reagent/medicine/epinephrine
+
+/datum/bot_scenario/patient/fridge/reads/crit/condition()
+	patient.adjustBruteLoss(60)
+	patient.adjustOxyLoss(60)
+	patient.updatehealth()
+	patient.update_stat()
+
+/datum/bot_scenario/patient/fridge/reads/crit/make_goal()
+	return new /datum/bot_goal/stabilise()
+
+/datum/bot_scenario/patient/fridge/reads/syringe
+	name = "doctor reads: a suffocating patient is injected from the filled syringe the doctor carries"
+	desc = "Forty-five oxygen damage; a syringe with perfluorodecalin in it, in injecting mode, in the doctor's bag. It injects them."
+	carried = list(list(/datum/reagent/medicine/perfluorodecalin, "syringe"))
+	wanted_reagent = /datum/reagent/medicine/perfluorodecalin
+
+/datum/bot_scenario/patient/fridge/reads/syringe/condition()
+	patient.setOxyLoss(45)
