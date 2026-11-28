@@ -356,3 +356,38 @@
 			log_line("made [P] with [round(amount, 0.1)]u of superboom")
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// The dispenser down to a few units' worth of energy (reaction_planner.dm, "A dispenser too flat for the batch"): the screen's read at the
+/// machine, the batch isn't poured, the dispenser's left to charge, and it isn't walked back to and refused again two minutes later.
+/datum/bot_scenario/chem_brew/flat_dispenser
+	name = "chem: a dispenser nearly out of energy is left to charge, not poured from till it refuses and tried again and again"
+	desc = "Medbay's dispenser with 60 charge (6 units of pouring at the stock efficiency) and a bicaridine batch to make. Shift batch bm2_after (2026-11-28): with the dispenser run down, chemists and doctors poured until it refused ('wouldn't give me sugar: it's off or broken'), gave up and came back, 41 refusals in two shifts. It reads the energy, leaves it, and doesn't try it again inside the minute."
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/chem_brew/flat_dispenser/brew()
+	return GLOB.bot_medicine_recipes[1] //bicaridine, a pill
+
+/datum/bot_scenario/chem_brew/flat_dispenser/setup()
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	D.cell.charge = 60
+
+/datum/bot_scenario/chem_brew/flat_dispenser/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("wouldn't give me"))
+		fail_reason = "poured at the flat dispenser till it refused, and gave the batch up"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/chem_brew/flat_dispenser/on_timeout()
+	var/looks = 0
+	for(var/line in transcript)
+		if(findtext(line, "nearly flat"))
+			looks++
+	if(!looks)
+		fail_reason = "never read the dispenser's energy"
+		return BOT_GYM_FAIL
+	if(looks > 1)
+		fail_reason = "went back to the flat dispenser [looks] times inside a minute"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

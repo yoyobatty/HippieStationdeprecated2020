@@ -33,7 +33,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	for(var/obj/machinery/chem_dispenser/D as anything in bot_instances_of(/obj/machinery/chem_dispenser))
 		if(istype(D, /obj/machinery/chem_dispenser/drinks) || istype(D, /obj/machinery/chem_dispenser/mutagen))
 			continue //not a chemistry dispenser
-		if(D.z != owner.z || !D.is_operational() || !is_medbay_chemistry(D))
+		if(D.z != owner.z || !D.is_operational() || !is_medbay_chemistry(D) || dispenser_flat(D)) //goals/reaction_planner.dm: left to charge
 			continue
 		var/dist = get_dist(owner, D)
 		if(dist > BOT_CHEM_REACH)
@@ -350,6 +350,12 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		var/list/amounts = stage_amounts || goal.recipe["ingredients"]
 		pending = amounts.Copy()
 		scale = stage_amounts ? dispenser.beaker.reagents.maximum_volume / 100 : 1
+		var/total = 0
+		for(var/reagent in pending)
+			total += pending[reagent] * scale
+		if(bot.note_if_dispenser_flat(dispenser, total)) //goals/reaction_planner.dm: the screen read before the first pour
+			pending = null
+			return GOAL_STEP_FAIL
 	return dispense_next(bot)
 
 /datum/bot_step/dispense_ingredients/proc/dispense_next(datum/bot_brain/bot)
@@ -360,13 +366,10 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	var/amount = pending[reagent_type] * scale
 	pending -= reagent_type
 	if(!bot.dispense_into_beaker(dispenser, reagent_type, amount))
-		var/datum/reagents/R = dispenser.beaker?.reagents
-		var/why = "it's off or broken"
-		if(R && R.total_volume >= R.maximum_volume)
-			why = "the beaker's full ([R.total_volume]/[R.maximum_volume]u)"
-		else if(dispenser.cell && dispenser.cell.charge * dispenser.powerefficiency * 10 < amount)
-			why = "it's down to [round(dispenser.cell.charge * dispenser.powerefficiency * 10)]u of charge"
+		var/why = bot_dispenser_refusal(dispenser) //goals/reaction_planner.dm
 		bot_log(bot, "[dispenser] wouldn't give me [reagent_type]: [why] - leaving this batch")
+		if(findtext(why, "energy"))
+			bot.note_if_dispenser_flat(dispenser, max(amount, 1))
 		if(dispenser.cell && dispenser.cell.charge < 100)
 			bot.ask_for_poppies() //bot_collabs.dm
 		pending = null

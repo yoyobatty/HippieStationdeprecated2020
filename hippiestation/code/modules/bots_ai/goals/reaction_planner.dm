@@ -987,6 +987,53 @@ GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
 				return FALSE
 	return TRUE
 
+// ---------------------------------------------------------------------------------------------
+// A dispenser too flat for the batch
+// ---------------------------------------------------------------------------------------------
+// The dispenser's pour takes units / powerefficiency from its cell (chem_dispenser.dm "dispense": cell.use(actual / powerefficiency)), and
+// at the stock efficiency (0.1) that's 10 charge a unit, while the cell gets back recharge_amount (10) every fourth machine tick: about a
+// unit's worth every 8 seconds. Since the reaction planner, chemists and doctors make far more, and in two of six shifts (batch bm2_after,
+// 2026-11-28) Medbay's dispenser ran down: every batch after that was walked to it, refused at the first pour ("wouldn't give me sugar: it's
+// off or broken", 41 refusals, 0 before the push) and given up, then tried again two minutes later, the same bot four to nine times
+// (giveup_loops.py: synthesize_medicine 5 loops, 68 game minutes). A chemist reads the energy bar on the dispenser's screen before a batch
+// and leaves a flat one to charge.
+
+/// The cell charge `units` of pouring takes out of D (its own dispense code's sum).
+/proc/bot_dispenser_charge_for(obj/machinery/chem_dispenser/D, units)
+	return units / max(D.powerefficiency, 0.01)
+
+/datum/bot_brain
+	/// Chem dispensers it found too flat for a batch: weakref -> when it's worth looking at the screen again.
+	var/list/dispensers_flat
+
+/datum/bot_brain/proc/dispenser_flat(obj/machinery/chem_dispenser/D)
+	return LAZYACCESS(dispensers_flat, WEAKREF(D)) > world.time
+
+/// At the machine, the screen read: if D hasn't the energy for `units` more, it's noted for as long as the recharge needs (2 to 15 minutes),
+/// said in the log, and TRUE. Not from across the room: a player sees the energy bar with the window open.
+/datum/bot_brain/proc/note_if_dispenser_flat(obj/machinery/chem_dispenser/D, units)
+	if(!D || !D.cell || units <= 0)
+		return FALSE
+	var/needed = bot_dispenser_charge_for(D, units)
+	if(D.cell.charge >= needed)
+		return FALSE
+	var/per_ds = max(D.recharge_amount, 1) / 80 //recharge_amount every fourth machine tick, 2 s a tick
+	var/wait = clamp((needed - D.cell.charge) / per_ds, 2 MINUTES, 15 MINUTES)
+	LAZYSET(dispensers_flat, WEAKREF(D), world.time + wait)
+	bot_log(src, "[D] is nearly flat ([round(D.cell.charge * D.powerefficiency)]u of energy on its screen, this batch wants [units]u) - leaving it to charge")
+	bot_tally("dispenser too flat for a batch")
+	return TRUE
+
+/// Why D wouldn't pour, as the machine would have it: the beaker full, too little energy for the pour (its own sum, not the readout), or off.
+/proc/bot_dispenser_refusal(obj/machinery/chem_dispenser/D)
+	var/datum/reagents/held = D.beaker?.reagents
+	if(held && held.total_volume >= held.maximum_volume)
+		return "the beaker's full ([held.total_volume]/[held.maximum_volume]u)"
+	var/pour = held ? min(D.amount, held.maximum_volume - held.total_volume) : D.amount
+	if(D.cell && D.cell.charge < bot_dispenser_charge_for(D, pour))
+		return "not enough energy for a pour ([round(D.cell.charge * D.powerefficiency)]u on its screen)"
+	return "it's off or broken"
+
 /// Pours at a dispenser with its buttons: the amount row, then the reagent, a click at a time, each at a person's pace. `amounts` is
 /// reagent type -> units, each a multiple of the smallest button. The beaker's in the machine already.
 /datum/bot_step/paced/pour_units
@@ -1005,6 +1052,11 @@ GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
 	failed = FALSE
 	if(QDELETED(dispenser) || !dispenser.beaker || !bot.owner.Adjacent(dispenser))
 		bot_log(bot, "can't pour at [dispenser]: [QDELETED(dispenser) ? "it's gone" : (!dispenser.beaker ? "no beaker in it" : "not beside it")]")
+		return FALSE
+	var/total = 0
+	for(var/reagent in amounts)
+		total += amounts[reagent]
+	if(bot.note_if_dispenser_flat(dispenser, total))
 		return FALSE
 	queue = list()
 	var/button = dispenser.amount
@@ -1034,13 +1086,10 @@ GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
 		var/datum/reagent/R = click[2]
 		ok = bot.press(dispenser, "dispense", list("reagent" = ckey(initial(R.name))))
 	if(!ok)
-		var/datum/reagents/held = dispenser.beaker?.reagents
-		var/why = "it's off or broken"
-		if(held && held.total_volume >= held.maximum_volume)
-			why = "the beaker's full ([held.total_volume]/[held.maximum_volume]u)"
-		else if(dispenser.cell && dispenser.cell.charge * dispenser.powerefficiency * 10 < dispenser.amount)
-			why = "it's down to [round(dispenser.cell.charge * dispenser.powerefficiency * 10)]u of charge"
+		var/why = bot_dispenser_refusal(dispenser)
 		bot_log(bot, "[dispenser] wouldn't [click[1] == "amount" ? "set to [click[2]]" : "give me [click[2]]"]: [why] - leaving this batch")
+		if(findtext(why, "energy"))
+			bot.note_if_dispenser_flat(dispenser, max(dispenser.amount, 1)) //and not walked back to for a while
 		if(dispenser.cell && dispenser.cell.charge < 100)
 			bot.ask_for_poppies() //bot_collabs.dm
 		failed = TRUE
