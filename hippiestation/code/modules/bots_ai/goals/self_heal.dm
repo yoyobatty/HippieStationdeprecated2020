@@ -101,7 +101,7 @@
 	if(!I)
 		if(!tried_restock)
 			tried_restock = TRUE
-			if(bot.restock_medical_supplies(bot_needs_antitox(bot.owner)))
+			if(bot.restock_medical_supplies(bot_needs_antitox(bot.owner), bot.owner))
 				bot_log(bot, "hurt and out of medical supplies - going to restock")
 				return GOAL_STEP_PENDING
 		bot_log(bot, "hurt and nothing reachable to restock medical supplies with")

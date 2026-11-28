@@ -923,9 +923,9 @@ GLOBAL_LIST_INIT(bot_medicine_uses, list(
 	/datum/reagent/medicine/pen_acid = list("radiation", "pill", 2),
 	/datum/reagent/medicine/potass_iodide = list("radiation", "pill", 3),
 	/datum/reagent/medicine/tricordrazine = list("everything", "pill", 2),
-	/datum/reagent/medicine/salglu_solution = list("blood loss", "bottle", 1),
-	/datum/reagent/medicine/epinephrine = list("crit", "bottle", 2),
-	/datum/reagent/medicine/perfluorodecalin = list("suffocation", "patch", 2),
+	/datum/reagent/medicine/salglu_solution = list("blood loss", "pill", 2),
+	/datum/reagent/medicine/epinephrine = list("crit", "pill", 2),
+	/datum/reagent/medicine/perfluorodecalin = list("suffocation", "patch", 3),
 	/datum/reagent/medicine/mannitol = list("brain damage", "pill", 2),
 	/datum/reagent/medicine/oculine = list("eyes", "pill", 1),
 	/datum/reagent/medicine/inacusiate = list("ears", "pill", 1),
@@ -1329,15 +1329,18 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 /// A doctor (or anybody treating somebody) with nothing to treat with, in Medbay's reach: a pill out of the chemical fridge, the kind that
 /// treats what's wrong, before a kit from a vending machine or a crate from Cargo (restock_medical_supplies(), goals/treat_patient.dm).
 /// With nothing there for it, Medbay's gone without: the chemist hears of it (bot_note_chem_demand()). TRUE if it set off for one.
-/datum/bot_brain/proc/try_fridge_medicine(antitox = FALSE)
+/datum/bot_brain/proc/try_fridge_medicine(antitox = FALSE, mob/living/carbon/human/patient)
 	var/burn_first = owner.getFireLoss() > owner.getBruteLoss()
 	var/list/wanted
+	var/list/for_conditions = patient ? patient_condition_reagents(patient) : null //what the scan shows, ahead of the plain heals
 	if(antitox)
 		wanted = list(/datum/reagent/medicine/charcoal, /datum/reagent/medicine/pen_acid, /datum/reagent/medicine/potass_iodide)
 	else if(burn_first)
 		wanted = list(/datum/reagent/medicine/tricordrazine, /datum/reagent/medicine/kelotane, /datum/reagent/medicine/silver_sulfadiazine, /datum/reagent/medicine/bicaridine, /datum/reagent/medicine/styptic_powder)
 	else
 		wanted = list(/datum/reagent/medicine/tricordrazine, /datum/reagent/medicine/bicaridine, /datum/reagent/medicine/styptic_powder, /datum/reagent/medicine/kelotane, /datum/reagent/medicine/silver_sulfadiazine)
+	if(length(for_conditions))
+		wanted = for_conditions + wanted
 	var/obj/machinery/smartfridge/F = find_reachable_chem_fridge() //goals/synthesize_medicine.dm: Medbay's, working
 	// Medical staff go to Medbay's fridge from wherever; somebody else hurt in Cargo has a NanoMed nearer, and Medbay's gone without
 	// nothing they'd have come for
@@ -1348,8 +1351,9 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 		var/datum/bot_goal/take_from_fridge/G = new(F, wanted)
 		if(suspend_goal_for(G))
 			return TRUE
-	bot_note_chem_demand(wanted[antitox ? 1 : 2], owner)
-	bot_log(src, "nothing in the fridge for [bot_reagent_name(wanted[antitox ? 1 : 2])]: Medbay's gone without it")
+	var/missed = length(for_conditions) ? wanted[1] : wanted[antitox ? 1 : 2]
+	bot_note_chem_demand(missed, owner)
+	bot_log(src, "nothing in the fridge for [bot_reagent_name(missed)]: Medbay's gone without it")
 	return FALSE
 
 /// The first pill or patch in the fridge of one of these, in the order asked.
@@ -1460,3 +1464,95 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 	var/datum/reagent/master = G.beaker.reagents.get_master_reagent()
 	bot_log(bot, "left [G.beaker] of [master ? master.name : "nothing"] on [G.target]")
 	return GOAL_STEP_SUCCESS
+
+// ---------------------------------------------------------------------------------------------
+// A doctor's read of a patient, and the medicine for it
+// ---------------------------------------------------------------------------------------------
+
+/// What the health analyzer shows about a patient that a medicine is for, as list(name, reagents that do it, best first), worst first.
+/// The quick killers (suffocating, short of blood) first, and with `slow` what's left to see to once those and the cuts are done (the
+/// brain, the eyes). Anything they've already got 5u of in them is left out: it's working.
+/datum/bot_brain/proc/patient_conditions(mob/living/carbon/human/H, slow = FALSE)
+	. = list()
+	if(!H.reagents)
+		return
+	if(!slow)
+		if(H.getOxyLoss() > 30)
+			. += list(list("suffocating", list(/datum/reagent/medicine/perfluorodecalin, /datum/reagent/medicine/salbutamol)))
+		if(bot_needs_blood(H)) //goals/give_blood.dm: a bag or a drip is better when there is one, and that goal comes first; this is for when there isn't
+			. += list(list("short of blood", list(/datum/reagent/medicine/salglu_solution)))
+	else
+		if(H.getBrainLoss() > 20)
+			. += list(list("brain damage", list(/datum/reagent/medicine/mannitol)))
+		var/obj/item/organ/eyes/eyes = H.getorganslot(ORGAN_SLOT_EYES)
+		if(eyes && (eyes.eye_damage > 10 || HAS_TRAIT(H, TRAIT_BLIND) || HAS_TRAIT(H, TRAIT_NEARSIGHT)))
+			. += list(list("bad eyes", list(/datum/reagent/medicine/oculine)))
+	// Those with some in them aren't what's wanted
+	for(var/list/condition in .)
+		var/list/reagents = condition[2]
+		for(var/reagent in reagents)
+			if(H.reagents.get_reagent_amount(reagent) >= 5)
+				. -= list(condition)
+				break
+
+/// The medicines the patient wants by that read, quick ones then slow ones, in the order to try them.
+/datum/bot_brain/proc/patient_condition_reagents(mob/living/carbon/human/H)
+	. = list()
+	for(var/slow in list(FALSE, TRUE))
+		for(var/list/condition in patient_conditions(H, slow))
+			. |= condition[2]
+	if(H.stat != CONSCIOUS && H.health <= H.crit_threshold && !H.reagents?.has_reagent(/datum/reagent/medicine/epinephrine))
+		. = list(/datum/reagent/medicine/epinephrine) + .
+
+/// A pill, patch or filled syringe on it with this much of one of these in it that can be given to this patient: fed to somebody whose mouth
+/// isn't covered, stuck on, or injected. Null if there's none.
+/datum/bot_brain/proc/dose_on_me(list/reagents, mob/living/carbon/human/H)
+	for(var/reagent in reagents)
+		for(var/obj/item/reagent_containers/C in owner.GetAllContents(/obj/item/reagent_containers))
+			if(!C.reagents || C.reagents.get_reagent_amount(reagent) < 5)
+				continue
+			if(istype(C, /obj/item/reagent_containers/pill/patch))
+				return C
+			if(istype(C, /obj/item/reagent_containers/pill))
+				if(!H.is_mouth_covered())
+					return C
+				continue
+			if(istype(C, /obj/item/reagent_containers/syringe))
+				var/obj/item/reagent_containers/syringe/S = C
+				if(S.mode == SYRINGE_INJECT && H.can_inject(owner, FALSE))
+					return C
+	return null
+
+/// What to give them for what they've got, from what it carries: the worst of the quick ones first, and the slow ones when `slow`.
+/datum/bot_brain/proc/condition_dose(mob/living/carbon/human/H, slow = FALSE)
+	for(var/list/condition in patient_conditions(H, slow))
+		var/obj/item/dose = dose_on_me(condition[2], H)
+		if(dose)
+			return dose
+	return null
+
+/// Whether there's something to give them for what they've got, here or in Medbay's fridge (a doctor doesn't go looking for what's not
+/// to be had: the old kit and bandages are what's left).
+/datum/bot_brain/proc/patient_has_treatable_condition(mob/living/carbon/human/H)
+	if(H.stat == DEAD)
+		return FALSE
+	var/list/wanted = list()
+	for(var/slow in list(FALSE, TRUE))
+		for(var/list/condition in patient_conditions(H, slow))
+			wanted += condition[2]
+	if(!length(wanted))
+		return FALSE
+	if(dose_on_me(wanted, H))
+		return TRUE
+	var/obj/machinery/smartfridge/F = find_reachable_chem_fridge()
+	return !!(F && fridge_pill_for(F, wanted))
+
+/// How badly they need seeing to, for the order of patients: what the analyzer shows beyond cuts and burns.
+/datum/bot_brain/proc/condition_score(mob/living/carbon/human/H)
+	. = 0
+	if(H.getOxyLoss() > 30)
+		. += H.getOxyLoss() * 0.5
+	if(bot_needs_blood(H))
+		. += 20
+	if(H.getBrainLoss() > 20)
+		. += H.getBrainLoss() * 0.3
