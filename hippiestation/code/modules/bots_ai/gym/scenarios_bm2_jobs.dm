@@ -1,1 +1,359 @@
 // Bot gym scenarios for the bot content push 2026-11-28, area "jobs" (goals/job_extras.dm).
+//
+// What's new in job_extras.dm is reached by name here (text2path, GLOB.vars), so a build without it still compiles and these fail on it.
+// Layout letters: C a bounty console, Y the bay (a clear bit of floor to set things down on), s something the bounty's after.
+
+/// The bounty board is the station's, not an arena's: these run alone, by name.
+/datum/bot_scenario/duty/bm2_jobs
+	station_wide = TRUE
+	time_limit = 120 SECONDS
+	max_goal_attempts = 40
+	/// The bounties the board had before the scenario's own went on it
+	var/list/old_bounties
+	var/datum/bounty/item/test_bounty
+	var/test_bounty_type = /datum/bounty/item/assistant/soap
+	var/test_items_type = /obj/item/soap
+	var/test_items = 3
+
+/datum/bot_scenario/duty/bm2_jobs/proc/gvar(name)
+	return (name in GLOB.vars) ? GLOB.vars[name] : null
+
+/datum/bot_scenario/duty/bm2_jobs/proc/set_gvar(name, value)
+	if(name in GLOB.vars)
+		GLOB.vars[name] = value
+
+/// The board is one list for the whole server: one of these scenarios has it at a time, the others wait their turn (the arenas are built, the clock isn't running).
+GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
+
+/datum/bot_scenario/duty/bm2_jobs/setup()
+	while(GLOB.bm2_jobs_board_busy)
+		sleep(1 SECONDS)
+	GLOB.bm2_jobs_board_busy = TRUE
+	duty_type = text2path("/datum/bot_duty/bounty_work")
+	old_bounties = GLOB.bounties_list
+	test_bounty = new test_bounty_type
+	GLOB.bounties_list = list(test_bounty)
+	set_gvar("bot_bounty_plan", null)
+	set_gvar("bot_bounty_next_look", 0)
+	set_gvar("bot_bounty_hold_until", 0)
+	var/turf/console_spot = first_marker("C")
+	if(console_spot)
+		place("C", new /obj/machinery/computer/bounty(console_spot))
+	for(var/turf/T in markers["s"])
+		if(test_items-- > 0)
+			place("s", new test_items_type(T))
+
+/datum/bot_scenario/duty/bm2_jobs/release_run()
+	if(old_bounties)
+		GLOB.bounties_list = old_bounties
+		GLOB.bm2_jobs_board_busy = FALSE
+	set_gvar("bot_bounty_plan", null)
+	set_gvar("bot_bounty_hold_until", 0)
+	. = ..()
+
+/// How many of the bounty's things lie on or next to the Y tile (it arrives beside the spot, as anybody walking to a tile does)
+/datum/bot_scenario/duty/bm2_jobs/proc/things_in_bay()
+	. = 0
+	var/turf/bay = first_marker("Y")
+	for(var/obj/item/I in range(2, bay))
+		if(isturf(I.loc) && test_bounty.applies_to(I))
+			.++
+
+// ---------------------------------------------------------------------------------------------
+// Cargo bounties (job_extras.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Measured: bounties were never looked at in 18 Bot Shifts (job_time.py: Quartermaster 88% between jobs, Cargo Technician 73%).
+/datum/bot_scenario/duty/bm2_jobs/bounty_fetch
+	name = "bounty: it reads the board, fetches the three soaps it asks for, and sets them down in the bay"
+	desc = "A bounty console with one bounty on it, three soaps for CentCom's bathrooms, and three soaps lying about the room. The cargo technician goes to the console, looks at the list, picks the bounty (it can get hold of all three), fetches the soaps one at a time, and sets each down in the bay."
+	job = "Cargo Technician"
+	time_limit = 150 SECONDS
+	layout = list(
+		"################",
+		"#B...C.......s.#",
+		"#..............#",
+		"#.s.........s..#",
+		"#.Y............#",
+		"################")
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_fetch/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no bounty duty: a cargo technician doesn't work the board"
+		return BOT_GYM_FAIL
+	if(things_in_bay() >= 3 && brain.state == BOT_STATE_WANDER && !brain.current_goal)
+		if(!bot_transcript_said("picked the bounty on"))
+			fail_reason = "the soaps are in the bay and it never picked the bounty"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_fetch/on_timeout()
+	fail_reason = ispath(duty_type) ? "[things_in_bay()] of 3 soaps in the bay in [time_limit / 10]s" : "no bounty duty: a cargo technician doesn't work the board"
+	return BOT_GYM_FAIL
+
+/// The control: a bounty for something there isn't any of. A person sees the board has nothing for them and goes back to what they were doing.
+/datum/bot_scenario/duty/bm2_jobs/bounty_nothing
+	name = "bounty: the bounty asks for soap and there's none about, so it doesn't go looking"
+	desc = "The same console and bounty, and no soap anywhere in the room. The cargo technician looks at the board, sees nothing it can get hold of, and goes on with something else: no bounty picked, nothing fetched."
+	job = "Cargo Technician"
+	test_items = 0
+	time_limit = 40 SECONDS
+	layout = list(
+		"################",
+		"#B...C.........#",
+		"#..............#",
+		"#.Y............#",
+		"################")
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_nothing/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no bounty duty: a cargo technician doesn't work the board"
+		return BOT_GYM_FAIL
+	if(gvar("bot_bounty_plan"))
+		fail_reason = "picked a bounty for soap with none to be had"
+		return BOT_GYM_FAIL
+	// It has looked at the board and come away
+	if(bot_transcript_said("nothing on the bounty board") && brain.state == BOT_STATE_WANDER && !brain.current_goal)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_nothing/on_timeout()
+	fail_reason = ispath(duty_type) ? "never went to look at the board" : "no bounty duty: a cargo technician doesn't work the board"
+	return BOT_GYM_FAIL
+
+/// A bounty that's been filled sits there until somebody presses Claim: the credits are only in the budget then.
+/datum/bot_scenario/duty/bm2_jobs/bounty_claim
+	name = "bounty: a filled bounty is claimed at the console, and the reward goes into the Cargo budget"
+	desc = "A bounty the shuttle's already counted three soaps for, and the console it's claimed at. The cargo technician walks over and presses Claim: the bounty is claimed and the Cargo budget is up by the reward."
+	job = "Cargo Technician"
+	test_items = 0
+	time_limit = 40 SECONDS
+	layout = list(
+		"################",
+		"#B...C.........#",
+		"#..............#",
+		"################")
+	var/budget_before
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_claim/setup()
+	..()
+	test_bounty.shipped_count = test_bounty.required_count
+	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
+	budget_before = budget?.account_balance
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_claim/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type))
+		fail_reason = "no bounty duty: a filled bounty is never claimed"
+		return BOT_GYM_FAIL
+	if(!test_bounty.claimed)
+		return BOT_GYM_PENDING
+	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
+	if(budget?.account_balance < budget_before + test_bounty.reward)
+		fail_reason = "claimed, and the budget's [budget?.account_balance] from [budget_before]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_claim/on_timeout()
+	fail_reason = ispath(duty_type) ? "the filled bounty was never claimed" : "no bounty duty: a filled bounty is never claimed"
+	return BOT_GYM_FAIL
+
+/// The whole run on the station's own supply shuttle: three soaps already set down in the bay for the bounty, the shuttle at CentCom. The
+/// technician calls it in, loads the three aboard one at a time, and nobody else sends it off meanwhile (goals/cargo.dm's hold); the scenario
+/// sends it as the cargo round would, the shuttle's sale counts the soaps (supply.dm sell()), and the technician claims the bounty.
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "loads the soaps aboard" 1
+/datum/bot_scenario/duty/bm2_jobs/bounty_shuttle
+	name = "bounty: three soaps set down in the bay, it calls the supply shuttle, loads them aboard and claims the bounty when they've sold"
+	desc = "The real supply shuttle at CentCom, three soaps in the bay and the bounty picked. The cargo technician calls the shuttle in, carries the soaps aboard one at a time (a second technician's cargo round doesn't send the shuttle off with the first one aboard), and once the shuttle's sold them the bounty is filled and the technician presses Claim: the Cargo budget is up by the reward."
+	job = "Cargo Technician"
+	time_limit = 420 SECONDS
+	test_items = 0
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/not_applicable
+	var/setup_problem
+	var/phase = 0
+	var/budget_before
+	var/mob/living/carbon/human/other_tech
+	var/held_checked = FALSE
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_shuttle/proc/soaps_aboard()
+	. = 0
+	var/obj/docking_port/mobile/supply/S = SSshuttle.supply
+	if(!S?.shuttle_areas)
+		return
+	for(var/area/A as anything in S.shuttle_areas)
+		for(var/obj/item/soap/I in A)
+			if(isturf(I.loc))
+				.++
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_shuttle/setup()
+	..()
+	var/obj/docking_port/mobile/supply/S = SSshuttle.supply
+	if(!S || !GLOB.areas_by_type[/area/quartermaster/storage] || !SSshuttle.getDock("supply_home"))
+		not_applicable = TRUE //a map with no supply dock (the testbench): nothing here to judge, so a filter like "bounty" doesn't fail on it
+		return
+	if(S.mode != SHUTTLE_IDLE || S.getDockedId() != "supply_away")
+		setup_problem = "setup: the supply shuttle isn't sat idle at CentCom ([S.mode] at [S.getDockedId()])"
+		return
+	SSshuttle.shoppinglist.Cut()
+	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
+	budget_before = budget?.account_balance
+
+/// A clear bit of floor in the station's cargo bay, away from the doors: the bay proper, so a different one each time it's asked
+/datum/bot_scenario/duty/bm2_jobs/bounty_shuttle/proc/bay_spot()
+	var/area/bay = GLOB.areas_by_type[/area/quartermaster/storage]
+	var/list/spots = list()
+	for(var/turf/open/floor/T in bay)
+		if(is_blocked_turf(T, TRUE) || (locate(/obj/machinery/door) in range(1, T)) || (locate(/obj/machinery/conveyor) in T) || (locate(/mob/living) in T) || (locate(/obj/item) in T))
+			continue
+		spots += T
+	return length(spots) ? pick(spots) : null
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_shuttle/post_spawn()
+	..()
+	give_job_id(list(ACCESS_CARGO, ACCESS_MAILSORTING, ACCESS_MAINT_TUNNELS, ACCESS_QM))
+	if(not_applicable || setup_problem)
+		return
+	var/path = text2path("/datum/bot_bounty_plan")
+	if(!path || !ispath(duty_type))
+		return //a build without it: the check says so
+	var/turf/start = bay_spot()
+	if(!start)
+		setup_problem = "setup: no clear floor in the cargo bay"
+		return
+	bot.forceMove(start)
+	var/datum/plan = new path(test_bounty, call(test_bounty, "bot_roots")())
+	for(var/n in 1 to 3)
+		var/turf/spot = bay_spot()
+		var/obj/item/soap/S = new(spot)
+		bot_note_mapped(S)
+		plan.vars["staged"] += WEAKREF(S)
+	set_gvar("bot_bounty_plan", plan)
+	// A colleague on the same shift, whose own round would send the shuttle back the moment it's docked and empty of crates
+	var/turf/by = bay_spot()
+	other_tech = second_bot(by, "Jo Second")
+	other_tech.mind.assigned_role = "Cargo Technician"
+	var/obj/item/card/id/C = new(other_tech)
+	C.registered_name = other_tech.real_name
+	C.assignment = "Cargo Technician"
+	C.access = list(ACCESS_CARGO, ACCESS_MAILSORTING, ACCESS_MAINT_TUNNELS, ACCESS_QM)
+	other_tech.equip_to_slot_or_del(C, ITEM_SLOT_ID)
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_shuttle/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(not_applicable)
+		log_line("not applicable: this map has no supply dock")
+		return BOT_GYM_PASS
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(!ispath(duty_type) || !text2path("/datum/bot_bounty_plan"))
+		fail_reason = "no bounty duty: three soaps sit in the bay for good"
+		return BOT_GYM_FAIL
+	var/obj/docking_port/mobile/supply/S = SSshuttle.supply
+	switch(phase)
+		if(0)
+			var/aboard = soaps_aboard()
+			if(aboard >= 1 && !held_checked)
+				// Mid-loading: the second technician's own round, at the shuttle's dock with it docked and no crates aboard
+				held_checked = TRUE
+				var/datum/bot_duty/cargo_round = bot_duty_of(/datum/bot_duty/cargo)
+				if(cargo_round && S.mode == SHUTTLE_IDLE && S.getDockedId() == "supply_home")
+					cargo_round.try_start(other_tech.bot_brain)
+					var/datum/bot_goal/work_cargo_console/sends = other_tech.bot_brain.current_goal
+					if(istype(sends) && sends.task == "send")
+						fail_reason = "the second technician sent the shuttle away with the soaps still being loaded"
+						return BOT_GYM_FAIL
+			if(aboard >= 3)
+				log_line("three soaps aboard: sending the shuttle as the cargo round would")
+				held_checked = TRUE
+				S.export_categories = EXPORT_CARGO
+				SSshuttle.moveShuttle("supply", "supply_away", TRUE)
+				phase = 1
+		if(1)
+			if(test_bounty.shipped_count >= test_bounty.required_count)
+				log_line("the sale counted the soaps")
+				phase = 2
+		if(2)
+			if(test_bounty.claimed)
+				var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
+				if(budget?.account_balance < budget_before + test_bounty.reward)
+					fail_reason = "claimed, and the budget's [budget?.account_balance] from [budget_before]"
+					return BOT_GYM_FAIL
+				return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_shuttle/on_timeout()
+	if(!ispath(duty_type))
+		fail_reason = "no bounty duty: three soaps sit in the bay for good"
+	else
+		fail_reason = "phase [phase]: [soaps_aboard()] soaps aboard, shuttle [SSshuttle.supply?.mode] at [SSshuttle.supply?.getDockedId()], bounty [test_bounty.shipped_count]/[test_bounty.required_count] [test_bounty.claimed ? "claimed" : "not claimed"]"
+	return BOT_GYM_FAIL
+
+/// A look at what the board offers a technician on the station's own map (not judged, only fails if there's no duty): of the bounties a
+/// round's board is made up of, how many it finds it could fill from what it knows of. Run it a few times for different boards.
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "a look at what the board offers" 6
+/datum/bot_scenario/duty/bm2_jobs/bounty_board_look
+	name = "bounty: a look at what the board offers a technician in the cargo bay (not judged)"
+	desc = "The station's own bounty board as a round generates it, a technician stood in the cargo bay. It counts the item bounties it could fill from what it knows of, and says which in the transcript."
+	job = "Cargo Technician"
+	time_limit = 30 SECONDS
+	test_items = 0
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/not_applicable
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_board_look/setup()
+	..()
+	GLOB.bounties_list = list() //a board as a round makes it
+	if(!GLOB.areas_by_type[/area/quartermaster/storage])
+		not_applicable = TRUE
+		return
+	setup_bounties()
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_board_look/post_spawn()
+	..()
+	if(not_applicable || !ispath(duty_type))
+		return
+	var/area/bay = GLOB.areas_by_type[/area/quartermaster/storage]
+	for(var/turf/open/floor/T in bay)
+		if(!is_blocked_turf(T, TRUE))
+			bot.forceMove(T)
+			break
+
+/datum/bot_scenario/duty/bm2_jobs/bounty_board_look/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(not_applicable)
+		log_line("not applicable: this map has no cargo bay")
+		return BOT_GYM_PASS
+	if(!ispath(duty_type))
+		fail_reason = "no bounty duty"
+		return BOT_GYM_FAIL
+	var/items = 0
+	var/fillable = 0
+	var/list/names = list()
+	brain.glance_at_items()
+	for(var/datum/bounty/item/B in GLOB.bounties_list)
+		items++
+		var/list/roots = call(B, "bot_roots")()
+		if(!length(roots) || B.required_count - B.shipped_count > 6)
+			continue
+		var/list/source = call(brain, "bounty_source")(B, roots)
+		if(source[2] >= B.required_count - B.shipped_count)
+			fillable++
+			names += "[B.name] x[B.required_count] ([B.reward])"
+	log_line("[length(GLOB.bounties_list)] bounties on the board, [items] for items, [fillable] it could fill: [english_list(names)]")
+	return BOT_GYM_PASS
