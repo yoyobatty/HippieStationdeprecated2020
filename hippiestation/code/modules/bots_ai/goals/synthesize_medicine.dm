@@ -403,7 +403,17 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		return GOAL_STEP_SUCCESS
 	if(!bot.owner.Adjacent(dispenser))
 		return GOAL_STEP_FAIL
-	dispenser.replace_beaker(bot.owner)
+	// The window's eject button, a moment after the last pour, as a player's click. It was replace_beaker() at once: the beaker back in hand in
+	// the tick of the pour, and as often as not something put away for it in the same one (12 instant_swaps in a gym run of the chem suite).
+	var/datum/bot_goal/synthesize_medicine/goal = bot.current_goal
+	if(!istype(goal) || goal.recipe?["kind"] != "sabotage") //a saboteur's superboom goes off by itself within the minute (produce_medicine)
+		bot.human_pause(dispenser)
+	if(QDELETED(dispenser) || !dispenser.beaker)
+		return dispenser ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	if(!bot.owner.Adjacent(dispenser))
+		return GOAL_STEP_FAIL
+	bot.owner.face_atom(dispenser)
+	bot.press(dispenser, "eject") //goals/reaction_planner.dm: replace_beaker(usr)
 	return GOAL_STEP_SUCCESS
 
 /datum/bot_step/load_beaker_into_master
