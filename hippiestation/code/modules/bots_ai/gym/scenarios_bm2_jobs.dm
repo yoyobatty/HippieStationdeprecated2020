@@ -1240,6 +1240,12 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	fail_reason = ispath(duty_type) ? "stopped at [length(reached)] of [length(markers["N"])] places on its patrol" : "no patrol: the officer stays where it is"
 	return BOT_GYM_FAIL
 
+/// The detective goes on one too
+/datum/bot_scenario/duty/bm2_plain/officer_patrol/detective
+	name = "security: in a quiet shift a detective goes on a patrol and stops at each of its rooms"
+	desc = "The same three rooms and a detective with nothing to work on: it goes on a patrol as an officer does."
+	job = "Detective"
+
 /// The control: at red alert an officer doesn't go for a stroll.
 /datum/bot_scenario/duty/bm2_plain/officer_patrol/red_alert
 	name = "security: with the crew dying an officer doesn't go on patrol"

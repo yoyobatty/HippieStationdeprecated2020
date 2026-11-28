@@ -1585,7 +1585,7 @@ GLOBAL_LIST_EMPTY(bot_patrol_visited)
 
 /datum/bot_duty/patrol
 	name = "patrolling the halls"
-	jobs = list("Security Officer")
+	jobs = list("Security Officer", "Detective") //the Detective's at work 13% and between jobs 78%, and walks the halls looking for what it can find as much as an officer does
 	interval_min = 2400
 	interval_max = 5400
 
