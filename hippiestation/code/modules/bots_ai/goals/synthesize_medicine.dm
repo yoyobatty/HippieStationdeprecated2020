@@ -636,9 +636,38 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 			telemetry_clicked(P)
 			if(SEND_SIGNAL(bag, COMSIG_TRY_STORAGE_INSERT, P, owner))
 				. += P
+	// Without a bag: what there's room for, a hand, a pocket or the backpack. Once there's none it stops, rather than set the last one down
+	// for the next (batch bm3_after, 2026-11-28: 78 pills set down "for a moment" by the medics the ChemDrobe's two bags didn't go round)
+	var/left = 0
 	for(var/obj/item/P in made)
-		if(!(P in .) && !QDELETED(P) && isturf(P.loc) && try_pickup_target(P))
+		if((P in .) || QDELETED(P) || !isturf(P.loc))
+			continue
+		if(!room_to_carry(P))
+			left++
+			continue
+		if(try_pickup_target(P))
 			. += P
+	for(var/obj/item/P in .)
+		if(!is_carried(P)) //set down again after all
+			. -= P
+			left++
+	if(left)
+		bot_log(src, "no room on me for [left] of what I made - left on the tray")
+
+/// Room to pick I up without setting anything down: a free hand, or with both full, one of them that'd go in a free pocket or the backpack to
+/// make room (make_room_for_item(), bot_items.dm: a pocket first, then the bag, and failing both the floor).
+/datum/bot_brain/proc/room_to_carry(obj/item/I)
+	var/obj/item/active = owner.get_active_held_item()
+	var/obj/item/inactive = owner.get_inactive_held_item()
+	if(!active || !inactive)
+		return TRUE
+	var/obj/item/storage/pack = owner.get_item_by_slot(ITEM_SLOT_BACK)
+	for(var/obj/item/held in list(inactive, active))
+		if(held.w_class <= WEIGHT_CLASS_SMALL && owner.w_uniform && (!owner.l_store || !owner.r_store))
+			return TRUE
+		if(pack && SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_CAN_INSERT, held, owner, TRUE))
+			return TRUE
+	return FALSE
 
 /// A chemistry bag, the first batch of the shift that makes pills, patches or bottles: one from the ChemDrobe if there's one near.
 /datum/bot_step/ensure_chem_bag/execute(datum/bot_brain/bot)
