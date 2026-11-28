@@ -469,7 +469,13 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	bot.press(master, "eject") //hands the (now clean) beaker back for reuse
 
 	var/form = goal.recipe["form"] == "patch" ? "patch" : (goal.recipe["form"] == "bottle" ? "bottle" : "pill")
-	var/vol_each = min(goal.recipe["dose"] || 20, master.reagents.total_volume, form == "patch" ? 40 : (form == "bottle" ? 30 : 50))
+	var/form_max = form == "patch" ? 40 : (form == "bottle" ? 30 : 50)
+	var/vol_each = min(goal.recipe["dose"] || 20, master.reagents.total_volume, form_max)
+	// More than five doses' worth in the buffer: bigger doses rather than leave the rest to be in the next pill (the buffer's mixed into
+	// whatever's made next), as long as that's well under what overdoses
+	var/datum/reagent/made = GLOB.chemical_reagents_list[reagent_type]
+	var/dose_cap = (made && made.overdose_threshold) ? max(vol_each, made.overdose_threshold * 0.8) : form_max
+	vol_each = max(vol_each, min(CEILING(master.reagents.total_volume / 5, 1), form_max, dose_cap))
 	var/produce_amount = clamp(round(master.reagents.total_volume / max(vol_each, 1)), 1, 5)
 	var/turf/here = master.drop_location()
 	var/list/there_before = list()

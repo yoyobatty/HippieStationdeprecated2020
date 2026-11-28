@@ -324,6 +324,12 @@
 		else
 			wrong += "[D.name] (plan [round(D.vars["yield"], 0.1)]u, glass [round(got, 0.1)]u)"
 	qdel(G)
+	var/list/shadowed = list()
+	for(var/reagent in GLOB.vars["bot_planned_sources"])
+		var/datum/reagent/R = reagent
+		if(GLOB.name2reagent[ckey(initial(R.name))] != reagent)
+			shadowed += "[initial(R.name)] (the button finds [GLOB.name2reagent[ckey(initial(R.name))]])"
+	log_line("bar dispenser buttons that pour something else: [length(shadowed) ? jointext(shadowed, ", ") : "none"]")
 	var/straight = 0
 	for(var/datum/bot_drink/D as anything in menu)
 		if(D.vars["reagent"] in GLOB.vars["bot_planned_sources"])
