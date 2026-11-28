@@ -1,2 +1,910 @@
 // Chemistry and the bar: a reaction planner that reads /datum/chemical_reaction and mixes the way a player does.
 // Bot content push 2026-11-28, area "chem" (branch bm2/chem). See the brief: ../bm2_brief.md
+//
+// What it replaces: a hand-written list of a dozen brews (GLOB.bot_brews, goals/chem_lab.dm) and six drinks (/datum/bot_drink, goals/bartender.dm)
+// out of ~460 reactions and 123 drink recipes. The game's own recipes are the data here, so one planner covers them all:
+//
+//  - bot_reactions_making(): every reaction that makes a reagent, read from GLOB.chemical_reactions_list (required_reagents, required_catalysts,
+//    required_temp, is_cold_recipe, pressure_required, centrifuge_recipe, results). Reactions a bot shouldn't set off (explosions, foam, smoke,
+//    fire, mobs, slime cores) and the ones that need a container or a core are left out.
+//  - /datum/bot_planner: plans back from what a dispenser actually gives, through intermediates (ammonia, oil, phenol, bicaridine...), the way a
+//    chemist works it out from a wiki page: which recipe is cheapest from what the machine pours, what each costs in heater, pressure chamber and
+//    centrifuge, how many cycles fit the beaker.
+//  - /datum/bot_chem_sim: the game's own handle_reactions() rules on a list of amounts and a temperature, run before anything is poured, to
+//    pick an order that works (and to see a stray reaction coming). The sweep scenarios (gym/scenarios_bm2_chem.dm) say how often it agrees with
+//    the real game: the machines have the last word.
+//  - a plan comes out as a brew (the same list GLOB.bot_brews holds, goals/chem_lab.dm): pour, heat or cool, press, spin, and the ChemMaster at
+//    the end. Pours are in real units, a multiple of the dispenser's smallest button, and made with the machine's own buttons.
+//
+// Used by: the Chemist's stock and orders (goals/synthesize_medicine.dm, bot_collabs.dm) and the Bartender's whole drinks list (goals/bartender.dm).
+
+/// The smallest button on a dispenser's amount row: every pour is a multiple of it.
+#define BOT_PLAN_STEP 5
+/// Cycles of its own recipe a plan tries at most.
+#define BOT_PLAN_MAX_CYCLES 48
+/// A plan that makes less than this isn't worth the walk.
+#define BOT_PLAN_MIN_YIELD 10
+/// Orders of pouring it tries for a recipe that won't go in the order it's written.
+#define BOT_PLAN_VARIANTS 24
+
+// ---------------------------------------------------------------------------------------------
+// The game's reactions, indexed by what they make
+// ---------------------------------------------------------------------------------------------
+
+/// Reactions with a side effect in the room (a blast, foam, smoke, fire, a mob, a virus, a sheet of something) that a bot doesn't set off
+/// on purpose. Names, not paths, so a build that lacks one still compiles.
+GLOBAL_LIST_INIT(bot_reaction_banned_names, list(
+	"/datum/chemical_reaction/reagent_explosion", "/datum/chemical_reaction/over_reactible", "/datum/chemical_reaction/slime",
+	"/datum/chemical_reaction/randomized", "/datum/chemical_reaction/mix_virus", "/datum/chemical_reaction/emp_pulse",
+	"/datum/chemical_reaction/beesplosion", "/datum/chemical_reaction/clf3", "/datum/chemical_reaction/cryostylane",
+	"/datum/chemical_reaction/cryostylane_oxygen", "/datum/chemical_reaction/flash_powder", "/datum/chemical_reaction/flash_powder_flash",
+	"/datum/chemical_reaction/liquid_dark_matter", "/datum/chemical_reaction/ldm_vortex", "/datum/chemical_reaction/phlogiston",
+	"/datum/chemical_reaction/pyrosium", "/datum/chemical_reaction/pyrosium_oxygen", "/datum/chemical_reaction/smoke_powder",
+	"/datum/chemical_reaction/smoke_powder_smoke", "/datum/chemical_reaction/sonic_powder", "/datum/chemical_reaction/sonic_powder_deafen",
+	"/datum/chemical_reaction/sorium", "/datum/chemical_reaction/sorium_vortex", "/datum/chemical_reaction/foam", "/datum/chemical_reaction/metalfoam",
+	"/datum/chemical_reaction/ironfoam", "/datum/chemical_reaction/smart_foam", "/datum/chemical_reaction/life", "/datum/chemical_reaction/life_friendly",
+	"/datum/chemical_reaction/corgium", "/datum/chemical_reaction/candlefication", "/datum/chemical_reaction/meatification",
+	"/datum/chemical_reaction/soapification", "/datum/chemical_reaction/plasmasolidification", "/datum/chemical_reaction/goldsolidification",
+	"/datum/chemical_reaction/silversolidification", "/datum/chemical_reaction/metalsolidification", "/datum/chemical_reaction/glasssolidification",
+	"/datum/chemical_reaction/uraniumsolidification", "/datum/chemical_reaction/bananasolidification", "/datum/chemical_reaction/plastic_polymers",
+	"/datum/chemical_reaction/arclumin", "/datum/chemical_reaction/cryogenic_fluid", "/datum/chemical_reaction/proto_fireball",
+	"/datum/chemical_reaction/randonium", "/datum/chemical_reaction/lumen_arc", "/datum/chemical_reaction/vitrium_glass",
+	"/datum/chemical_reaction/voltagel_discharge", "/datum/chemical_reaction/pizzaification", "/datum/chemical_reaction/tofu",
+	"/datum/chemical_reaction/chocolate_bar", "/datum/chemical_reaction/chocolate_bar2", "/datum/chemical_reaction/cheesewheel",
+	"/datum/chemical_reaction/synthmeat", "/datum/chemical_reaction/imitationcarpmeat", "/datum/chemical_reaction/dough",
+	"/datum/chemical_reaction/cakebatter", "/datum/chemical_reaction/ricebowl", "/datum/chemical_reaction/thermite",
+))
+
+GLOBAL_LIST_EMPTY(bot_reaction_banned)
+/// Reagent type -> the reactions that make it that a bot may set off, cheapest first isn't known yet: in the order the game lists them.
+GLOBAL_LIST_EMPTY(bot_reactions_making)
+GLOBAL_VAR_INIT(bot_reactions_indexed, FALSE)
+/// Planners, by what they've been told is on tap: bot_planner_for().
+GLOBAL_LIST_EMPTY(bot_planners)
+
+/// Whether a bot may set this reaction off, and (for what it makes) rely on it.
+/proc/bot_reaction_usable(datum/chemical_reaction/C)
+	if(!length(C.results) || !length(C.required_reagents))
+		return FALSE
+	if(C.required_container || C.required_other || C.radioactivity_required || C.bluespace_recipe)
+		return FALSE //needs a slime core, a special vessel, a radioactive chamber or bluespace: nothing a chemist does at a dispenser
+	if(C.required_temp > 900 || (C.is_cold_recipe && C.required_temp < 20))
+		return FALSE //past what the heater can set (it stops at 1000 K and the margin is some of that)
+	if(is_type_in_typecache(C, GLOB.bot_reaction_banned))
+		return FALSE
+	return TRUE
+
+/proc/bot_index_reactions()
+	if(GLOB.bot_reactions_indexed)
+		return
+	GLOB.bot_reactions_indexed = TRUE
+	if(!GLOB.chemical_reactions_list)
+		build_chemical_reactions_list()
+	if(!GLOB.reaction_temp_thresholds)
+		build_reactions_involving() //hippie holder.dm: the temperatures reactions go off at
+	var/list/banned = list()
+	for(var/name in GLOB.bot_reaction_banned_names)
+		var/path = text2path(name)
+		if(path)
+			banned += path
+	GLOB.bot_reaction_banned = typecacheof(banned)
+	var/list/making = list()
+	for(var/first in GLOB.chemical_reactions_list)
+		for(var/datum/chemical_reaction/C as anything in GLOB.chemical_reactions_list[first])
+			if(!C || !bot_reaction_usable(C))
+				continue
+			for(var/result in C.results)
+				var/list/L = making[result]
+				if(!L)
+					L = list()
+					making[result] = L
+				L += C
+	GLOB.bot_reactions_making = making
+
+/// The reactions that make this reagent (usable ones), or null.
+/proc/bot_reactions_making(reagent_type)
+	bot_index_reactions()
+	return GLOB.bot_reactions_making[reagent_type]
+
+/// Every reagent a usable reaction makes: what could be asked for.
+/proc/bot_makeable_reagents()
+	bot_index_reactions()
+	return GLOB.bot_reactions_making.Copy()
+
+// ---------------------------------------------------------------------------------------------
+// The game's reaction rules on a list of amounts
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_chem_sim
+	/// Reagent type -> units, in the order they went in (the order handle_reactions() looks at them).
+	var/list/amounts = list()
+	var/temp = 300
+	var/pressure = 0
+	var/centrifuged = FALSE
+	/// The beaker's size: more than that poured in is lost, and the plan with it.
+	var/capacity = 50
+	var/peak = 0
+	var/overflowed = FALSE
+	/// The reactions the plan means to set off: those that did and weren't are strays.
+	var/list/meant
+	var/list/fired = list()
+	var/list/stray = list()
+
+/datum/bot_chem_sim/proc/total()
+	. = 0
+	for(var/type in amounts)
+		. += amounts[type]
+
+/// A pour from the dispenser (its reagents go in at room temperature).
+/datum/bot_chem_sim/proc/add(reagent, units)
+	var/before = total()
+	if(before + units > capacity + 0.001)
+		overflowed = TRUE
+		units = max(capacity - before, 0)
+		if(units <= 0)
+			return
+	temp = before ? (temp * before + 300 * units) / (before + units) : 300
+	amounts[reagent] = (amounts[reagent] || 0) + units
+	peak = max(peak, before + units)
+	react()
+
+/datum/bot_chem_sim/proc/matches(datum/chemical_reaction/C)
+	if(C.required_container || C.required_other || C.radioactivity_required || C.bluespace_recipe)
+		return FALSE
+	for(var/b in C.required_reagents)
+		var/need = C.required_reagents[b]
+		var/have = amounts[b]
+		if(isnull(have) || (need && round(have, 0.0001) < need))
+			return FALSE
+	for(var/b in C.required_catalysts)
+		var/need = C.required_catalysts[b]
+		var/have = amounts[b]
+		if(isnull(have) || (need && round(have, 0.0001) < need))
+			return FALSE
+	if(C.required_temp && !(C.is_cold_recipe ? temp <= C.required_temp : temp >= C.required_temp))
+		return FALSE
+	if(C.centrifuge_recipe && !centrifuged)
+		return FALSE
+	return pressure >= C.pressure_required
+
+/datum/bot_chem_sim/proc/fire(datum/chemical_reaction/C)
+	var/multiplier
+	for(var/b in C.required_reagents)
+		var/need = C.required_reagents[b]
+		if(!need)
+			continue
+		var/times = round(round(amounts[b], 0.0001) / need)
+		multiplier = isnull(multiplier) ? times : min(multiplier, times)
+	multiplier = max(multiplier, 1)
+	for(var/b in C.required_reagents)
+		amounts[b] -= multiplier * C.required_reagents[b]
+	for(var/b in amounts.Copy())
+		if(amounts[b] < 0.1)
+			amounts -= b
+	// What doesn't fit in the beaker is lost, as add_reagent() has it
+	var/room = capacity - total()
+	for(var/p in C.results)
+		var/units = min(C.results[p] * multiplier, room)
+		if(units <= 0)
+			continue
+		room -= units
+		amounts[p] = (amounts[p] || 0) + units
+	fired[C] = (fired[C] || 0) + 1
+	if(meant && !(C in meant))
+		stray[C] = (stray[C] || 0) + 1
+
+/// Reactions until nothing more goes off, as handle_reactions() does it: each reagent in turn, the first recipe under it that matches, and round again.
+/datum/bot_chem_sim/proc/react()
+	var/passes = 0
+	var/went_off
+	do
+		went_off = FALSE
+		if(++passes > 60)
+			break
+		for(var/reagent in amounts.Copy())
+			if(isnull(amounts[reagent]))
+				continue
+			for(var/datum/chemical_reaction/C as anything in GLOB.chemical_reactions_list[reagent])
+				if(!C || !matches(C))
+					continue
+				fire(C)
+				went_off = TRUE
+				break
+	while(went_off)
+
+/// The heater taking it to a temperature: each recipe on the way that's a temperature in between goes off as it's passed.
+/datum/bot_chem_sim/proc/set_temp(target)
+	var/list/between = list()
+	for(var/t in GLOB.reaction_temp_thresholds)
+		if(target > temp ? (t > temp && t <= target) : (t < temp && t >= target))
+			between += t
+	between = sortTim(between, target > temp ? GLOBAL_PROC_REF(cmp_numeric_asc) : GLOBAL_PROC_REF(cmp_numeric_dsc))
+	for(var/t in between)
+		temp = t
+		react()
+	temp = target
+	react()
+
+/datum/bot_chem_sim/proc/set_pressure(value)
+	pressure = value
+	react()
+
+/datum/bot_chem_sim/proc/spin()
+	centrifuged = TRUE
+	react()
+
+/// Runs a stage list (goals/chem_lab.dm's format, with pours in units).
+/datum/bot_chem_sim/proc/run_stages(list/stages)
+	for(var/list/stage in stages)
+		switch(stage[1])
+			if("add")
+				for(var/reagent in stage[2])
+					add(reagent, stage[2][reagent])
+			if("heat")
+				set_temp(stage[2] + (length(stage) > 2 && isnum(stage[3]) ? stage[3] : 0))
+			if("cool")
+				set_temp(stage[2] - (length(stage) > 2 && isnum(stage[3]) ? stage[3] : 0))
+			if("press")
+				set_pressure(stage[2])
+			if("spin")
+				spin()
+
+// ---------------------------------------------------------------------------------------------
+// The plan: a recipe tree from what the machines give
+// ---------------------------------------------------------------------------------------------
+
+/// One reaction in a plan, and what feeds it.
+/datum/bot_plan_node
+	var/datum/chemical_reaction/reaction
+	/// The reagent it's there to make.
+	var/makes
+	/// Units of `makes` one cycle gives.
+	var/yield = 1
+	/// Required reagent or catalyst -> the node that makes it, or FALSE for one the dispenser pours.
+	var/list/kids = list()
+	/// Reagent units of dispenser it takes to make one unit of `makes` (a measure for choosing between recipes).
+	var/cost = 0
+	var/list/machines = list()
+
+/// What's on tap and which machines there are; plans from that.
+/datum/bot_planner
+	/// Reagent type -> TRUE for what the dispensers pour.
+	var/list/sources
+	/// "heat", "cool", "press", "spin" -> TRUE for the machines the lab has.
+	var/list/machines
+	var/list/memo = list()
+	var/list/busy = list()
+	/// Plans made so far: "type|capacity" -> brew list (or FALSE for none).
+	var/list/plans = list()
+
+/datum/bot_planner/New(list/source_types, list/machine_names)
+	. = ..()
+	sources = list()
+	for(var/type in source_types)
+		sources[type] = TRUE
+	machines = list()
+	for(var/name in machine_names)
+		machines[name] = TRUE
+	bot_index_reactions()
+
+/// The planner for these dispensers and machines (kept: the same lab asks again and again).
+/proc/bot_planner_for(list/source_types, list/machine_names)
+	var/list/sorted = list()
+	for(var/type in source_types)
+		sorted += "[type]"
+	sortTim(sorted, GLOBAL_PROC_REF(cmp_text_asc))
+	var/list/machine_sorted = list()
+	for(var/name in machine_names)
+		machine_sorted += "[name]"
+	sortTim(machine_sorted, GLOBAL_PROC_REF(cmp_text_asc))
+	var/key = "[length(sorted)]-[md5(jointext(sorted, ","))]-[jointext(machine_sorted, ",")]"
+	var/datum/bot_planner/P = GLOB.bot_planners[key]
+	if(!P)
+		P = new(source_types, machine_names)
+		GLOB.bot_planners[key] = P
+	return P
+
+/// Whether this lab's machines can do what the reaction wants.
+/datum/bot_planner/proc/machines_for(datum/chemical_reaction/C)
+	var/list/needs = list()
+	if(C.required_temp)
+		needs += C.is_cold_recipe ? "cool" : "heat"
+	if(C.pressure_required)
+		needs += "press"
+	if(C.centrifuge_recipe)
+		needs += "spin"
+	for(var/need in needs)
+		if(!machines[need])
+			return null
+	return needs
+
+/// How a reagent is had, cheapest first: TRUE for what's poured, a node for what's made, null for neither.
+/datum/bot_planner/proc/node_for(reagent)
+	if(sources[reagent])
+		return TRUE
+	if(reagent in memo)
+		return memo[reagent] || null
+	if(busy[reagent])
+		return null //a recipe that needs what it makes
+	busy[reagent] = TRUE
+	var/datum/bot_plan_node/best
+	for(var/datum/chemical_reaction/C as anything in bot_reactions_making(reagent))
+		var/datum/bot_plan_node/N = build_node(C, reagent)
+		if(N && (!best || N.cost < best.cost))
+			best = N
+	busy -= reagent
+	memo[reagent] = best || FALSE
+	return best
+
+/datum/bot_planner/proc/build_node(datum/chemical_reaction/C, reagent)
+	var/list/needs = machines_for(C)
+	if(isnull(needs))
+		return null
+	var/datum/bot_plan_node/N = new
+	N.reaction = C
+	N.makes = reagent
+	N.yield = C.results[reagent]
+	N.machines = needs
+	var/total = 0
+	for(var/r in C.required_reagents)
+		var/found = node_for(r)
+		if(!found)
+			return null
+		var/datum/bot_plan_node/kid = found == TRUE ? null : found
+		N.kids[r] = kid || FALSE
+		total += C.required_reagents[r] * (kid ? kid.cost : 1)
+	for(var/c in C.required_catalysts)
+		var/found = node_for(c)
+		if(!found)
+			return null
+		var/datum/bot_plan_node/kid = found == TRUE ? null : found
+		N.kids[c] = kid || FALSE
+		total += C.required_catalysts[c] * (kid ? kid.cost : 1) * 0.3 //not used up
+	total += length(needs) * 4 //every machine is a walk and a wait
+	N.cost = total / max(N.yield, 0.1)
+	return N
+
+/// A node's pours and machine stages for this many cycles of it, children first, appended to `out` as list("add", reagent, units) /
+/// list("heat"/"cool", K) / list("press", P) / list("spin"). `added` holds the catalysts already in. `variant` picks the order its
+/// ingredients go in: 0 as the recipe is written, the others its other orders (the order is what keeps the wrong things apart).
+/datum/bot_planner/proc/emit(datum/bot_plan_node/N, cycles, list/out, list/added, variant = 0)
+	var/datum/chemical_reaction/C = N.reaction
+	var/list/required = C.required_reagents
+	var/list/order = bot_permute(required, variant)
+	for(var/c in C.required_catalysts)
+		var/datum/bot_plan_node/kid = N.kids[c]
+		if(kid && !added[c])
+			emit(kid, max(CEILING(C.required_catalysts[c] / kid.yield, 1), 1), out, added, variant)
+			added[c] = TRUE
+	for(var/r in order)
+		var/datum/bot_plan_node/kid = N.kids[r]
+		if(kid)
+			emit(kid, max(CEILING(required[r] * cycles / kid.yield, 1), 1), out, added, variant)
+	for(var/c in C.required_catalysts)
+		if(!N.kids[c] && !added[c])
+			out += list(list("add", c, C.required_catalysts[c]))
+			added[c] = TRUE
+	for(var/r in order)
+		if(!N.kids[r])
+			out += list(list("add", r, required[r] * cycles))
+	if(C.required_temp)
+		out += list(list(C.is_cold_recipe ? "cool" : "heat", C.required_temp))
+	if(C.pressure_required)
+		out += list(list("press", C.pressure_required))
+	if(C.centrifuge_recipe)
+		out += list(list("spin"))
+
+/// The keys of a list in another order, the n-th of its permutations (0: as it is). Up to 4 keys are all tried, longer ones rotated and flipped.
+/proc/bot_permute(list/L, variant)
+	var/list/keys = list()
+	for(var/k in L)
+		keys += k
+	var/n = length(keys)
+	if(n < 2 || !variant)
+		return keys
+	. = list()
+	if(n <= 4)
+		var/fact = 1
+		for(var/i in 2 to n)
+			fact *= i
+		var/index = variant % fact
+		for(var/slots in n to 1 step -1)
+			var/f = 1
+			for(var/i in 2 to slots - 1)
+				f *= i
+			var/chosen = (slots > 1) ? (round(index / f) % slots) + 1 : 1
+			index = (slots > 1) ? index % f : 0
+			. += keys[chosen]
+			keys.Cut(chosen, chosen + 1)
+		return
+	var/shift = variant % n
+	for(var/i in 1 to n)
+		var/at = ((i - 1 + shift) % n) + 1
+		. += keys[(variant >= n) ? n + 1 - at : at]
+
+/// Pours merged into stages, each a whole number of the dispenser's smallest buttons; heater stages with a few degrees past what the recipe needs.
+/datum/bot_planner/proc/compile(list/out)
+	var/list/stages = list()
+	var/list/pour
+	for(var/list/step in out)
+		if(step[1] == "add")
+			if(!pour)
+				pour = list()
+				stages += list(list("add", pour, "units"))
+			pour[step[2]] = (pour[step[2]] || 0) + CEILING(step[3], BOT_PLAN_STEP)
+			continue
+		pour = null
+		switch(step[1])
+			if("heat")
+				stages += list(list("heat", step[2] + 2, 6))
+			if("cool")
+				stages += list(list("cool", step[2] - 2, 6))
+			if("press")
+				stages += list(list("press", step[2]))
+			if("spin")
+				stages += list(list("spin"))
+	return stages
+
+/// The brew that makes this reagent from what's on tap, in a beaker of this size: null if there's no way, or none that comes out. The plan
+/// is the cheapest recipe tree, cycled as many times as the beaker takes, in the pouring order the rules above say works.
+/datum/bot_planner/proc/plan(reagent, capacity = 50)
+	var/key = "[reagent]|[capacity]"
+	if(key in plans)
+		return plans[key] || null
+	var/list/found
+	var/datum/bot_plan_node/root = node_for(reagent)
+	if(root && root != TRUE)
+		found = plan_node(root, reagent, capacity)
+	plans[key] = found || FALSE
+	return found
+
+/datum/bot_planner/proc/plan_node(datum/bot_plan_node/root, reagent, capacity)
+	var/list/best
+	var/best_yield = 0
+	var/list/meant = list()
+	collect_reactions(root, meant)
+	// Which orders keep the strays out at all, tried small: most recipes work in the order they're written, a few need another
+	var/list/orders = list()
+	for(var/variant in 0 to BOT_PLAN_VARIANTS - 1)
+		var/datum/bot_chem_sim/S = try_order(root, reagent, capacity, 1, variant, meant)
+		if(S && (S.amounts[reagent] || 0) > 0)
+			orders += variant
+	for(var/cycles in 1 to BOT_PLAN_MAX_CYCLES)
+		for(var/variant in orders)
+			var/datum/bot_chem_sim/S = try_order(root, reagent, capacity, cycles, variant, meant)
+			if(!S)
+				continue
+			var/made = S.amounts[reagent] || 0
+			if(made < BOT_PLAN_MIN_YIELD || made <= best_yield)
+				continue
+			best_yield = made
+			var/list/stages = compile_for(root, cycles, variant)
+			var/list/leaves = list()
+			for(var/list/stage in stages)
+				if(stage[1] == "add")
+					for(var/r in stage[2])
+						leaves[r] = (leaves[r] || 0) + stage[2][r]
+			best = list("reagent" = reagent, "stages" = stages, "yield" = made, "peak" = S.peak, "leaves" = leaves, "capacity" = capacity,
+				"machines" = machines_in(stages), "planned" = TRUE, "steps" = length(stages), "order" = variant)
+			break //the first order that works at this size
+	return best
+
+/datum/bot_planner/proc/compile_for(datum/bot_plan_node/root, cycles, variant)
+	var/list/out = list()
+	emit(root, cycles, out, list(), variant)
+	return compile(out)
+
+/// The sim of this many cycles in this order, if it came out with no stray reaction and nothing spilled; otherwise null.
+/datum/bot_planner/proc/try_order(datum/bot_plan_node/root, reagent, capacity, cycles, variant, list/meant)
+	var/datum/bot_chem_sim/S = new
+	S.capacity = capacity
+	S.meant = meant
+	S.run_stages(compile_for(root, cycles, variant))
+	if(S.overflowed || length(S.stray))
+		return null
+	return S
+
+/datum/bot_planner/proc/collect_reactions(datum/bot_plan_node/N, list/into)
+	into[N.reaction] = TRUE
+	for(var/r in N.kids)
+		var/datum/bot_plan_node/kid = N.kids[r]
+		if(kid)
+			collect_reactions(kid, into)
+
+/datum/bot_planner/proc/machines_in(list/stages)
+	. = list()
+	for(var/list/stage in stages)
+		if(stage[1] != "add")
+			. |= stage[1]
+
+// ---------------------------------------------------------------------------------------------
+// What a plan makes, as the game has it
+// ---------------------------------------------------------------------------------------------
+
+/// The reagent's own name, for what gets said and written on pills.
+/proc/bot_reagent_name(reagent_type)
+	var/datum/reagent/R = GLOB.chemical_reagents_list[reagent_type]
+	return R ? R.name : "[reagent_type]"
+
+/// Why there's no plan for this reagent, in a few words: for the sweep's report and the chemist's log.
+/datum/bot_planner/proc/why_not(reagent)
+	if(sources[reagent])
+		return "poured"
+	var/list/making = bot_reactions_making(reagent)
+	if(!length(making))
+		return "no recipe a bot may use"
+	var/list/reasons = list()
+	for(var/datum/chemical_reaction/C as anything in making)
+		var/list/needs = machines_for(C)
+		if(isnull(needs))
+			reasons += "needs a machine this lab hasn't"
+			continue
+		var/missing
+		for(var/r in C.required_reagents + C.required_catalysts)
+			if(!node_for(r))
+				missing = bot_reagent_name(r)
+				break
+		reasons += missing ? "can't get [missing]" : "plan failed: [explain_failure(reagent)]"
+	return jointext(reasons, " / ")
+
+/// What goes wrong with the cheapest tree for a reagent, at a few sizes: for the sweep's report.
+/datum/bot_planner/proc/explain_failure(reagent, capacity = 100)
+	var/datum/bot_plan_node/root = node_for(reagent)
+	if(!root || root == TRUE)
+		return "no tree"
+	var/list/meant = list()
+	collect_reactions(root, meant)
+	var/list/notes = list()
+	for(var/cycles in list(1, 2, 5, 10))
+		var/list/out = list()
+		emit(root, cycles, out, list(), 0)
+		var/list/stages = compile(out)
+		var/datum/bot_chem_sim/S = new
+		S.capacity = capacity
+		S.meant = meant
+		S.run_stages(stages)
+		var/list/strays = list()
+		for(var/datum/chemical_reaction/C in S.stray)
+			var/list/made = list()
+			for(var/r in C.results)
+				made += bot_reagent_name(r)
+			strays += "[length(made) ? jointext(made, "+") : "nothing"] (from [C.type])"
+		notes += "x[cycles]: [S.overflowed ? "overflow, " : ""][length(strays) ? "stray [jointext(strays, ", ")], " : ""]made [round(S.amounts[reagent] || 0, 0.1)]u of [round(S.total(), 0.1)]"
+	return jointext(notes, "; ")
+
+/// A reagent made from what's poured, by the tree the planner builds for it, and nothing else. The offline version of a plan, for a count.
+/// `done` is the amount the sim says it made.
+/datum/bot_planner/proc/dry_run(reagent, capacity = 50)
+	var/list/brew = plan(reagent, capacity)
+	return brew ? brew["yield"] : 0
+
+
+// ---------------------------------------------------------------------------------------------
+// Hands on the machines
+// ---------------------------------------------------------------------------------------------
+
+/// The window a bot's clicks come from: a machine's ui_act() won't run without an open tgui window that's interactive, and a bot has no client.
+/datum/tgui/bot_hands/New()
+	status = UI_INTERACTIVE
+
+GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
+
+/// One click on a machine's window, as the window sends it: the machine's own ui_act() with this bot as its user (usr is who a machine's
+/// code reads: replace_beaker(usr) hands the beaker back to whoever clicked eject). Returns what ui_act() does.
+/datum/bot_brain/proc/press(obj/machinery/M, action, list/params)
+	if(QDELETED(M) || QDELETED(owner))
+		return FALSE
+	if(!GLOB.bot_hands_window)
+		GLOB.bot_hands_window = new
+	usr = owner
+	telemetry_ui_action(M, "[action][length(params) ? " [params[params[1]]]" : ""]")
+	// What a window sends is text, and the machines read it with text2num()
+	var/list/sent = list()
+	for(var/key in params)
+		sent[key] = isnum(params[key]) ? "[params[key]]" : params[key]
+	return M.ui_act(action, sent, GLOB.bot_hands_window)
+
+/// The buttons that pour this many units: segments of list(button, presses), as few clicks as there are, a button already set counting for
+/// nothing. A person pours 40 as two presses of 20, or a 30 and a 10, not eight 5s.
+/proc/bot_button_presses(units, current, list/options)
+	var/list/sizes = list()
+	for(var/size in options)
+		if(isnum(size) && size > 0 && size <= units)
+			sizes += size
+	if(!length(sizes))
+		return list(list(max(current, 5), max(round(units / max(current, 5)), 1)))
+	sortTim(sizes, GLOBAL_PROC_REF(cmp_numeric_dsc))
+	var/list/best
+	var/best_clicks = INFINITY
+	for(var/size in sizes)
+		if(units % size)
+			continue
+		var/clicks = units / size + (size == current ? 0 : 1)
+		if(clicks < best_clicks)
+			best_clicks = clicks
+			best = list(list(size, units / size))
+	// The largest buttons first, and what's left over with the next one down
+	var/list/greedy = list()
+	var/left = units
+	var/greedy_clicks = 0
+	var/set_to = current
+	for(var/size in sizes)
+		if(left < size)
+			continue
+		var/presses = round(left / size)
+		greedy += list(list(size, presses))
+		greedy_clicks += presses + (size == set_to ? 0 : 1)
+		set_to = size
+		left -= presses * size
+		if(left <= 0)
+			break
+	if(left <= 0 && greedy_clicks < best_clicks)
+		best = greedy
+	return best || greedy
+
+/// Pours at a dispenser with its buttons: the amount row, then the reagent, a click at a time, each at a person's pace. `amounts` is
+/// reagent type -> units, each a multiple of the smallest button. The beaker's in the machine already.
+/datum/bot_step/paced/pour_units
+	max_clicks = 160
+	var/obj/machinery/chem_dispenser/dispenser
+	var/list/amounts
+	var/list/queue
+	var/failed = FALSE
+
+/datum/bot_step/paced/pour_units/New(obj/machinery/chem_dispenser/D, list/pour)
+	. = ..()
+	dispenser = D
+	amounts = pour
+
+/datum/bot_step/paced/pour_units/start(datum/bot_brain/bot)
+	failed = FALSE
+	if(QDELETED(dispenser) || !dispenser.beaker || !bot.owner.Adjacent(dispenser))
+		bot_log(bot, "can't pour at [dispenser]: [QDELETED(dispenser) ? "it's gone" : (!dispenser.beaker ? "no beaker in it" : "not beside it")]")
+		return FALSE
+	queue = list()
+	var/button = dispenser.amount
+	for(var/reagent in amounts)
+		for(var/list/segment in bot_button_presses(amounts[reagent], button, dispenser.beaker.possible_transfer_amounts))
+			if(segment[1] != button)
+				queue += list(list("amount", segment[1]))
+				button = segment[1]
+			for(var/i in 1 to segment[2])
+				queue += list(list("dispense", reagent))
+	return TRUE
+
+/datum/bot_step/paced/pour_units/do_click(datum/bot_brain/bot)
+	if(!length(queue) || failed)
+		return FALSE
+	var/list/click = queue[1]
+	queue.Cut(1, 2)
+	bot.human_pause(dispenser) //bot_human.dm: a click's worth of time, and a look at the machine first
+	if(QDELETED(dispenser) || !dispenser.beaker || !bot.owner.Adjacent(dispenser))
+		bot_log(bot, "jostled away from [dispenser] part way through pouring")
+		failed = TRUE
+		return FALSE
+	var/ok
+	if(click[1] == "amount")
+		ok = bot.press(dispenser, "amount", list("target" = click[2]))
+	else
+		var/datum/reagent/R = click[2]
+		ok = bot.press(dispenser, "dispense", list("reagent" = ckey(initial(R.name))))
+	if(!ok)
+		var/datum/reagents/held = dispenser.beaker?.reagents
+		var/why = "it's off or broken"
+		if(held && held.total_volume >= held.maximum_volume)
+			why = "the beaker's full ([held.total_volume]/[held.maximum_volume]u)"
+		else if(dispenser.cell && dispenser.cell.charge * dispenser.powerefficiency * 10 < dispenser.amount)
+			why = "it's down to [round(dispenser.cell.charge * dispenser.powerefficiency * 10)]u of charge"
+		bot_log(bot, "[dispenser] wouldn't [click[1] == "amount" ? "set to [click[2]]" : "give me [click[2]]"]: [why] - leaving this batch")
+		if(dispenser.cell && dispenser.cell.charge < 100)
+			bot.ask_for_poppies() //bot_collabs.dm
+		failed = TRUE
+		return FALSE
+	return TRUE
+
+/datum/bot_step/paced/pour_units/finish(datum/bot_brain/bot)
+	return (failed || length(queue)) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
+
+// ---------------------------------------------------------------------------------------------
+// What the chemist makes
+// ---------------------------------------------------------------------------------------------
+
+/// What Medbay keeps of a medicine: reagent -> list(what it's for, the form it's made into, how many Medbay wants in the fridge). Not a recipe
+/// book: the planner reads those from the game. This is what a chemist knows about the medicines (a wiki's "uses" column), and only what's
+/// worth keeping on a shelf. Anything else is made when it's asked for.
+GLOBAL_LIST_INIT(bot_medicine_uses, list(
+	/datum/reagent/medicine/bicaridine = list("brute", "pill", 4),
+	/datum/reagent/medicine/kelotane = list("burns", "pill", 4),
+	/datum/reagent/medicine/styptic_powder = list("brute", "patch", 4),
+	/datum/reagent/medicine/silver_sulfadiazine = list("burns", "patch", 4),
+	/datum/reagent/medicine/antitoxin = list("toxin", "pill", 3),
+	/datum/reagent/medicine/charcoal = list("toxin", "pill", 4),
+	/datum/reagent/medicine/pen_acid = list("radiation", "pill", 2),
+	/datum/reagent/medicine/potass_iodide = list("radiation", "pill", 3),
+	/datum/reagent/medicine/tricordrazine = list("everything", "pill", 2),
+	/datum/reagent/medicine/salglu_solution = list("blood loss", "pill", 2),
+	/datum/reagent/medicine/epinephrine = list("crit", "pill", 2),
+	/datum/reagent/medicine/perfluorodecalin = list("suffocation", "patch", 2),
+	/datum/reagent/medicine/mannitol = list("brain damage", "pill", 2),
+	/datum/reagent/medicine/oculine = list("eyes", "pill", 1),
+	/datum/reagent/medicine/inacusiate = list("ears", "pill", 1),
+	/datum/reagent/medicine/mutadone = list("mutations", "pill", 1),
+	/datum/reagent/medicine/antihol = list("booze", "pill", 1),
+	/datum/reagent/medicine/morphine = list("pain", "pill", 1),
+))
+
+/// Reagent type -> when somebody last went to look for it and found none (a doctor with no antitoxin pill for a poisoned patient, a cryo
+/// cell with no beaker for it): bot_note_chem_demand().
+GLOBAL_LIST_EMPTY(bot_chem_demand)
+/// Asks of the chemist that haven't been made yet: bot_request, detail = the reagent.
+GLOBAL_LIST_EMPTY(bot_chem_wants)
+
+/// Somebody looked for this and Medbay had none.
+/proc/bot_note_chem_demand(reagent_type)
+	GLOB.bot_chem_demand[reagent_type] = world.time
+
+/// The machines this lab has beside the dispenser.
+/datum/bot_brain/proc/chem_lab_machines()
+	. = list()
+	if(find_chem_machine(/obj/machinery/chem_heater))
+		. += "heat"
+		. += "cool"
+	if(find_chem_machine(/obj/machinery/chem/pressure))
+		. += "press"
+	if(find_chem_machine(/obj/machinery/chem/centrifuge))
+		. += "spin"
+
+/// The planner for the dispenser this chemist works at and the machines beside it, or null with no dispenser.
+/datum/bot_brain/proc/chem_planner()
+	var/obj/machinery/chem_dispenser/D = find_reachable_chem_dispenser()
+	if(!D)
+		return null
+	return bot_planner_for(D.dispensable_reagents, chem_lab_machines())
+
+/// A brew to make this reagent, in a beaker the size of the biggest empty one it has: the planner's plan with what it's for. Null if the
+/// lab can't make it.
+/datum/bot_brain/proc/planned_brew(reagent_type, form)
+	var/datum/bot_planner/P = chem_planner()
+	if(!P)
+		return null
+	var/capacity = 50
+	for(var/obj/item/reagent_containers/glass/beaker/B in owner.GetAllContents(/obj/item/reagent_containers/glass/beaker))
+		if(!B.reagents.total_volume && bot_counts_as(B.type, /obj/item/reagent_containers/glass/beaker))
+			capacity = max(capacity, B.reagents.maximum_volume)
+	var/list/plan = P.plan(reagent_type, min(capacity, 100)) //a bigger one holds the same recipe: the dispenser's cell is what runs out
+	if(!plan)
+		return null
+	var/list/brew = plan.Copy()
+	var/list/use = GLOB.bot_medicine_uses[reagent_type]
+	var/datum/reagent/R = GLOB.chemical_reagents_list[reagent_type]
+	brew["label"] = lowertext(R.name)
+	brew["kind"] = "stock"
+	brew["form"] = form || (use ? use[2] : "pill")
+	brew["use"] = use ? use[1] : null
+	// One dose to a pill or patch: well under what overdoses
+	var/overdose = R.overdose_threshold
+	brew["dose"] = overdose ? clamp(CEILING(overdose * 0.5, 5), 5, 25) : 15
+	return brew
+
+/// What the fridge holds of each reagent, in pills and patches.
+/datum/bot_brain/proc/medbay_stock(atom/fridge, atom/near)
+	. = list()
+	var/list/things = list()
+	if(fridge)
+		things = fridge.contents
+	else if(near)
+		for(var/obj/item/reagent_containers/pill/P in range(4, near))
+			things += P
+	for(var/obj/item/reagent_containers/C in things)
+		var/datum/reagent/R = C.reagents?.get_master_reagent()
+		if(R)
+			.[R.type] = (.[R.type] || 0) + 1
+
+/// Whether this bot is the one who makes medicine for Medbay.
+/datum/bot_brain/proc/makes_medicine_for_medbay()
+	return work_role() == "Chemist" || (gym_run && job_is_chemist_for_gym)
+
+/// The medicine somebody went without lately, if the fridge hasn't got any and it can be made.
+/datum/bot_brain/proc/brew_for_demand(atom/fridge, atom/near)
+	if(!makes_medicine_for_medbay())
+		return null
+	var/list/stock = medbay_stock(fridge, near)
+	for(var/reagent in GLOB.bot_chem_demand.Copy())
+		if(world.time > GLOB.bot_chem_demand[reagent] + 15 MINUTES)
+			GLOB.bot_chem_demand -= reagent
+			continue
+		if(stock[reagent] >= 2)
+			continue
+		var/list/brew = planned_brew(reagent, null)
+		if(!brew)
+			continue
+		brew["kind"] = "demand"
+		return brew
+	return null
+
+/// What the chemist's been asked for, as a brew: the requests that came in at the counter or over the radio (the chem_order kind, below).
+/datum/bot_brain/proc/brew_for_requests()
+	if(!makes_medicine_for_medbay())
+		return null
+	for(var/datum/bot_request/R as anything in GLOB.bot_chem_wants.Copy())
+		var/mob/living/who = R.caller_ref?.resolve()
+		if(world.time > R.made + 10 MINUTES || !who || who.stat == DEAD || QDELETED(who))
+			GLOB.bot_chem_wants -= R
+			continue
+		var/list/brew = planned_brew(R.detail, null)
+		if(!brew)
+			if(++R.failures >= 3)
+				GLOB.bot_chem_wants -= R
+			continue
+		brew["kind"] = "request"
+		brew["request"] = R
+		return brew
+	return null
+
+/// What Medbay's fridge is shortest of, going by the table above: a medicine at random, weighted by how far under what's wanted it is.
+/datum/bot_brain/proc/brew_for_shortage(atom/fridge, atom/near)
+	var/list/stock = medbay_stock(fridge, near)
+	var/list/short = list()
+	for(var/reagent in GLOB.bot_medicine_uses)
+		var/list/use = GLOB.bot_medicine_uses[reagent]
+		var/lacking = use[3] - (stock[reagent] || 0)
+		if(lacking > 0)
+			short[reagent] = lacking
+	while(length(short))
+		var/reagent = pickweight(short)
+		short -= reagent
+		var/list/brew = planned_brew(reagent, null)
+		if(brew)
+			brew["kind"] = "stock"
+			return brew
+	return null
+
+/// A request the chemist has seen through: a word on the channel it came over, and it's off the list.
+/datum/bot_brain/proc/note_request_filled(datum/bot_request/R, list/brew)
+	GLOB.bot_chem_wants -= R
+	var/mob/living/who = R.caller_ref?.resolve()
+	if(who && !QDELETED(who) && who.stat == CONSCIOUS)
+		say_after_typing(bot_radio_prefix(R.radio_freq) + "[capitalize(brew["label"])] for [who.first_name()] - it's in the fridge.")
+	bot_tally("chem requests filled")
+
+/// "Chemist, can I get some charcoal?": an order for a medicine, said at the counter or over the radio.
+/datum/bot_request_kind/chem_order
+	name = "chem order"
+	jobs = list("Chemist")
+	role_words = list("chemist", "chemists", "chem", "chemistry", "pharmacist")
+	ack_lines = list("Coming right up.", "I'll make some.", "Sure, give me a minute.", "On it.")
+	doing = "making what somebody asked for"
+	walks_there = FALSE
+	needs_place = FALSE
+
+/datum/bot_request_kind/chem_order/matches(lower_msg, named, turf/near)
+	if(!bot_text_has_any(lower_msg, GLOB.bot_order_words) || !bot_text_has_any(lower_msg, role_words + list("pills", "pill", "patch", "patches", "medicine")))
+		return FALSE
+	return !!bot_medicine_named(lower_msg)
+
+/datum/bot_request_kind/chem_order/read_details(datum/bot_request/R, lower_msg)
+	R.detail = bot_medicine_named(lower_msg)
+
+/datum/bot_request_kind/chem_order/attend(datum/bot_brain/bot, datum/bot_request/R)
+	if(!R.detail)
+		return
+	GLOB.bot_chem_wants |= R
+	bot_log(bot, "was asked for [bot_reagent_name(R.detail)]")
+	if(bot.state == BOT_STATE_WANDER && !bot.current_goal)
+		bot.assign_goal(new /datum/bot_goal/synthesize_medicine())
+
+/// The medicine a line names: the longest name of a reagent under /datum/reagent/medicine that some reaction makes.
+/proc/bot_medicine_named(lower_msg)
+	var/static/list/names
+	if(!names)
+		names = list()
+		for(var/reagent in bot_makeable_reagents())
+			if(ispath(reagent, /datum/reagent/medicine))
+				var/datum/reagent/R = GLOB.chemical_reagents_list[reagent]
+				if(R && length(R.name) > 3)
+					names[lowertext(R.name)] = reagent
+	var/found
+	for(var/name in names)
+		if(findtext(lower_msg, name) && (!found || length(name) > length(found)))
+			found = name
+	return found ? names[found] : null

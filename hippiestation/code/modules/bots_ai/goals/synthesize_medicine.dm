@@ -133,6 +133,8 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	recipe = bot.brew_for_sabotage() || bot.brew_for_cure() //goals/sabotage_grenades.dm, goals/sabotage_virus.dm
 	for_self = !!recipe
 	recipe = recipe || bot.brew_for_order() || bot.brew_for_poppies() //bot_collabs.dm
+	// What somebody's asked the chemist for, and what Medbay went without lately, ahead of its own kit (goals/reaction_planner.dm)
+	recipe = recipe || bot.brew_for_requests() || bot.brew_for_demand(fridge, M)
 	if(!recipe)
 		recipe = bot.brew_for_self() //goals/chem_lab.dm
 		for_self = !!recipe
@@ -146,7 +148,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	if(!recipe && stock >= BOT_MEDICINE_STOCK)
 		bot.chemistry_blocked_until = world.time + 5 MINUTES
 		return
-	recipe = recipe || bot.pick_medicine_recipe()
+	recipe = recipe || bot.brew_for_shortage(fridge, M) || bot.pick_medicine_recipe() //what the fridge is short of, then what it always made
 	dispenser = D
 	master = M
 	target = D
@@ -173,6 +175,8 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 
 /datum/bot_goal/synthesize_medicine/on_success(datum/bot_brain/bot)
 	bot.brew_beaker_override = null //goals/chem_lab.dm
+	if(recipe["request"])
+		bot.note_request_filled(recipe["request"], recipe) //goals/reaction_planner.dm
 	if(recipe["form"] == "beaker")
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, deliver_chem_order), recipe)) //bot_collabs.dm
 		return
@@ -449,27 +453,31 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		bot.empty_master_beaker(master)
 		master.replace_beaker(bot.owner)
 		return GOAL_STEP_FAIL
-	master.beaker.reagents.trans_id_to(master, reagent_type, amount)
+	// The window's own buttons (chem_master ui_act(), goals/reaction_planner.dm's press()): transfer to the buffer, the beaker out, then
+	// the make-a-pill/patch/bottle button with a name and a dose.
+	bot.human_pause(master)
+	bot.press(master, "transfer", list("id" = "[reagent_type]", "amount" = amount, "to" = "buffer"))
 	bot.empty_master_beaker(master)
-	master.replace_beaker(bot.owner) //hands the (now clean) beaker back for reuse
+	bot.human_pause(master)
+	bot.press(master, "eject") //hands the (now clean) beaker back for reuse
 
-	var/vol_each = min(20, master.reagents.total_volume)
+	var/form = goal.recipe["form"] == "patch" ? "patch" : (goal.recipe["form"] == "bottle" ? "bottle" : "pill")
+	var/vol_each = min(goal.recipe["dose"] || 20, master.reagents.total_volume, form == "patch" ? 40 : (form == "bottle" ? 30 : 50))
 	var/produce_amount = clamp(round(master.reagents.total_volume / max(vol_each, 1)), 1, 5)
+	var/turf/here = master.drop_location()
+	var/list/there_before = list()
+	for(var/obj/item/reagent_containers/C in here)
+		there_before += C
+	bot.human_pause(master)
+	bot.press(master, "create", list("type" = form, "amount" = produce_amount, "volume" = vol_each, "name" = goal.recipe["label"]))
 	var/list/produced = list()
-	for(var/i in 1 to produce_amount)
-		var/obj/item/reagent_containers/pill/P
-		if(goal.recipe["form"] == "patch")
-			P = new /obj/item/reagent_containers/pill/patch(master.drop_location())
-			P.name = trim("[goal.recipe["label"]] patch")
-		else
-			P = new /obj/item/reagent_containers/pill(master.drop_location())
-			P.name = trim("[goal.recipe["label"]] pill")
-		master.reagents.trans_to(P, vol_each, transfered_by = bot.owner)
-		bot.try_pickup_target(P) //carried onward - fridge delivery (store_products) expects these already in hand, not left sitting by the master
-		produced += P
+	for(var/obj/item/reagent_containers/P in here)
+		if(!(P in there_before))
+			bot.try_pickup_target(P) //carried onward - fridge delivery (store_products) expects these already in hand, not left sitting by the master
+			produced += P
 	goal.produced_items = produced
 	bot_log(bot, "produced [produced.len]x [goal.recipe["label"]] [goal.recipe["form"]][goal.produced_items.len ? "" : " (couldn't carry any of it)"]")
-	return GOAL_STEP_SUCCESS
+	return produced.len ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /datum/bot_step/store_products
 	var/atom/fridge

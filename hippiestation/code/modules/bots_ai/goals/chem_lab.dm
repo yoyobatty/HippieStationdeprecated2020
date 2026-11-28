@@ -347,7 +347,10 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 			steps += to_machine
 			steps += new /datum/bot_step/load_beaker_into_dispenser(G.dispenser, stage[1] == "second beaker" || fresh_first)
 			fresh_first = FALSE
-			steps += new /datum/bot_step/dispense_ingredients(G.dispenser, stage[2])
+			if(length(stage) > 2 && stage[3] == "units")
+				steps += new /datum/bot_step/paced/pour_units(G.dispenser, stage[2]) //goals/reaction_planner.dm: real units, the machine's own buttons
+			else
+				steps += new /datum/bot_step/dispense_ingredients(G.dispenser, stage[2])
 			steps += new /datum/bot_step/retrieve_beaker_from_dispenser(G.dispenser)
 			continue
 		var/obj/machinery/M = bot.chem_machine_for(stage[1])
@@ -358,7 +361,10 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 			steps += new /datum/bot_step/paced/grind_poppy(M)
 			continue
 		steps += to_machine
-		steps += new /datum/bot_step/paced/run_chem_machine(M, stage[1], length(stage) > 1 ? stage[2] : 0, length(stage) > 2 && stage[3] == "exact")
+		var/margin //how far past the value the heater is set: "exact" is a kelvin, a number is that many, nothing is thirty
+		if(length(stage) > 2)
+			margin = stage[3] == "exact" ? 1 : (isnum(stage[3]) ? stage[3] : null)
+		steps += new /datum/bot_step/paced/run_chem_machine(M, stage[1], length(stage) > 1 ? stage[2] : 0, margin)
 	if(G.recipe["form"] == "grenade")
 		steps += new /datum/bot_step/paced/assemble_grenade()
 		return
@@ -390,10 +396,11 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	var/job
 	var/value = 0
 	var/ends_at = 0
-	/// The heater set to just what it's after, not past it: for what goes off a few degrees on (superboom at 315 K)
-	var/exact = FALSE
+	/// The heater set to just what it's after, not past it: for what goes off a few degrees on (superboom at 315 K). A number is how far
+	/// past (or short of) the value it's set, in kelvin: a planned recipe (goals/reaction_planner.dm) says what it can stand.
+	var/exact
 
-/datum/bot_step/paced/run_chem_machine/New(obj/machinery/M, stage, amount, set_exact = FALSE)
+/datum/bot_step/paced/run_chem_machine/New(obj/machinery/M, stage, amount, set_exact = null)
 	. = ..()
 	machine = M
 	job = stage
@@ -407,13 +414,19 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	var/obj/machinery/chem_heater/H = machine
 	return H.beaker
 
-/datum/bot_step/paced/run_chem_machine/proc/switch_machine(on)
+/// The power button, pressed if the machine isn't already as it's wanted (the window's own "power" action, which flips it).
+/datum/bot_step/paced/run_chem_machine/proc/switch_machine(on, datum/bot_brain/bot)
 	var/obj/machinery/chem/C = machine
+	var/obj/machinery/chem_heater/H = machine
+	if(istype(C) ? !!C.on == !!on : !!H.on == !!on)
+		return
+	if(bot)
+		bot.press(machine, "power") //goals/reaction_planner.dm
+		return
 	if(istype(C))
 		C.on = on
-		return
-	var/obj/machinery/chem_heater/H = machine
-	H.on = on
+	else
+		H.on = on
 
 /datum/bot_step/paced/run_chem_machine/start(datum/bot_brain/bot)
 	if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)) || machine_beaker())
@@ -425,8 +438,10 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	bot.human_pause(machine)
 	var/obj/machinery/chem_heater/H = machine
 	if(istype(H))
-		H.target_temperature = value + (job == "cool" ? -1 : 1) * (exact ? 1 : 30) //it only ever creeps up on what it's set to
-	switch_machine(TRUE)
+		// The temperature typed into the window, then the power button: two clicks. It only ever creeps up on what it's set to.
+		bot.press(H, "temperature", list("target" = value + (job == "cool" ? -1 : 1) * (isnum(exact) ? exact : 30)))
+		bot.human_pause(machine)
+	switch_machine(TRUE, bot)
 	ends_at = world.time + BOT_CHEM_MACHINE_LIMIT
 	return TRUE
 
@@ -452,26 +467,29 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 			if(R.chem_pressure == value)
 				return FALSE
 			if(R.chem_pressure > value)
-				switch_machine(FALSE)
+				switch_machine(FALSE, bot)
 	wait_for = 1
 	return TRUE
 
 /datum/bot_step/paced/run_chem_machine/finish(datum/bot_brain/bot)
-	switch_machine(FALSE)
 	if(QDELETED(machine) || !machine_beaker())
+		switch_machine(FALSE)
 		return GOAL_STEP_FAIL
+	// The pressure gauge falls the moment it's off, and a recipe set to the degree goes off a few degrees on: those are switched off and
+	// the beaker taken out in the same breath. The rest gets a person's beat before the click.
+	var/in_one_breath = job == "press" || exact == 1
+	if(!in_one_breath)
+		bot.human_pause(machine)
+	switch_machine(FALSE, bot)
 	var/obj/item/reagent_containers/out = machine_beaker()
 	var/list/parts = list()
 	for(var/datum/reagent/R in out.reagents.reagent_list)
 		parts += "[R.name] [round(R.volume, 0.1)]"
 	bot_log_verbose(bot, "[job] [value] done: [round(out.reagents.chem_temp)] K, [out.reagents.chem_pressure] kPa: [jointext(parts, ", ")]")
 	var/timed_out = world.time > ends_at
-	var/obj/machinery/chem/C = machine
-	if(istype(C))
-		C.replace_beaker(bot.owner)
-	else
-		var/obj/machinery/chem_heater/H = machine
-		H.replace_beaker(bot.owner)
+	if(!in_one_breath)
+		bot.human_pause(machine)
+	bot.press(machine, "eject") //the window's eject button: the beaker comes out into this hand
 	return timed_out ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
 /// A box of syringes, if it hasn't got any empty ones.

@@ -42,7 +42,7 @@
 	description = "Can make you sick and drunk at the same time. Amazing!"
 	color = "#C8A5DC"
 
-/datum/reagent/consumable/ethanol/isoproyl/on_mob_life(mob/living/M)
+/datum/reagent/consumable/ethanol/isopropyl/on_mob_life(mob/living/M)
 	M.adjustToxLoss(1)
 	..()
 
