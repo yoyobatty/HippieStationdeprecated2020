@@ -1932,7 +1932,7 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 				engine_next_action(wanted, prep, list()) //what's missing, for Botany
 				engine_ask_botany(wanted, engine_missing_all)
 			if(who && who.stat == CONSCIOUS)
-				var/what = istype(wanted, /datum/bot_dish) ? "[wanted:name]" : (wanted ? "[lowertext(wanted)]" : "that")
+				var/what = istype(wanted, /datum/bot_dish) ? lowertext("[wanted:name]") : (wanted ? "[lowertext(wanted)]" : "that") //"out of what chicken nugget takes", not "Chicken nugget" mid-sentence
 				say_after_typing(bot_radio_prefix(order.radio_freq) + pick("Sorry [who.first_name()], we're out of what [what] takes.", "Can't do [what] just now, [who.first_name()] - nothing to make it with.", "No [what] today, sorry."))
 			return null
 		dish = pickweight(options)
