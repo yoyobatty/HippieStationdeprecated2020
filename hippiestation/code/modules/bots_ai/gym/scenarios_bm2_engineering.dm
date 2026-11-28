@@ -472,7 +472,7 @@
 /// would take on in the first minute of every shift (a frame left in maintenance, built into whatever its board says), so it's a list to read.
 /datum/bot_scenario/rebuild_station_start
 	name = "rebuild: the station's own map has no wrecked machines for the engineers to take on at the start of a shift"
-	desc = "Every frame with a board and every smashed console on the station z-levels as the map loads them, by the engineers' own test (bot_rebuild_result()). Run on the real maps: MAP=hippiestation, MAP=metastation."
+	desc = "Every frame with a board, every smashed console and every pipe fitting that would fit a gap in a line, on the station z-levels as the map loads them, by the engineers' own tests (bot_rebuild_result(), bot_pipe_joins()). Run on the real maps: MAP=hippiestation, MAP=metastation."
 	job = "Station Engineer"
 	time_limit = 20 SECONDS
 	station_wide = TRUE
@@ -492,8 +492,228 @@
 			var/result = call("/proc/bot_rebuild_result")(A)
 			if(result)
 				found += "[A] ([get_area_name(A, TRUE)]) -> [result]"
+	for(var/obj/item/pipe/P as anything in bot_instances_of(/obj/item/pipe))
+		if(QDELETED(P) || !isturf(P.loc) || !is_station_level(P.z))
+			continue
+		if(call("/proc/bot_pipe_joins")(P) && call("/proc/bot_pipe_takes")(P))
+			found += "[P] ([get_area_name(P, TRUE)]) fits a gap in a line"
 	log_line("[length(found)] wrecks on the station map at the start")
 	if(length(found))
 		fail_reason = "[length(found)] wrecks on the map: [english_list(found.Copy(1, min(8, length(found) + 1)))]"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Pipes a bomb took (goals/engineering_projects.dm /datum/bot_duty/fit_pipes)
+// ---------------------------------------------------------------------------------------------
+
+/// A pipe laid the way the game lays one (pipe/construction.dm on_construction()): joined to its neighbours, a pipenet built.
+/proc/bot_gym_lay_pipe(path, turf/T, direction)
+	var/obj/machinery/atmospherics/P = new path(T, FALSE, direction)
+	P.on_construction(null, PIPING_LAYER_DEFAULT)
+	return P
+
+/// Letters: p a straight pipe (east to west), q the one the bomb takes, B the technician.
+/datum/bot_scenario/duty/pipe_wreck
+	name = "unnamed"
+	desc = "A line of pipe with one piece destroyed: its fitting's on the floor and the line's open. The technician wrenches the fitting back where it lay."
+	job = "Atmospheric Technician"
+	time_limit = 200 SECONDS
+	kit_backpack = list(/obj/item/wrench)
+	layout = list(
+		"############",
+		"#B.........#",
+		"#...ppqpp..#",
+		"############")
+	var/gap_type = /obj/machinery/atmospherics/pipe/simple/general/visible
+
+/datum/bot_scenario/duty/pipe_wreck/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/fit_pipes")
+
+/datum/bot_scenario/duty/pipe_wreck/setup()
+	var/list/line = list()
+	for(var/char in list("p", "q"))
+		for(var/turf/T in markers[char])
+			line[T] = char
+	// west to east, the way a line's laid
+	var/list/turf/ordered = list()
+	for(var/turf/T as anything in line)
+		var/at = 1
+		while(at <= length(ordered))
+			var/turf/placed_already = ordered[at]
+			if(placed_already.x >= T.x)
+				break
+			at++
+		ordered.Insert(at, T)
+	for(var/turf/T as anything in ordered)
+		var/obj/machinery/atmospherics/P = bot_gym_lay_pipe(line[T] == "q" ? gap_type : /obj/machinery/atmospherics/pipe/simple/general/visible, T, EAST)
+		place(line[T], P)
+	var/obj/machinery/atmospherics/gone = first_placed("q")
+	gone.deconstruct(FALSE)
+
+/datum/bot_scenario/duty/pipe_wreck/post_spawn()
+	..()
+	brain.diligence = 1
+
+/// The line's whole again: a pipe of the kind at the gap, joined to something at each of its open ends
+/datum/bot_scenario/duty/pipe_wreck/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/T = first_marker("q")
+	for(var/obj/machinery/atmospherics/P in T)
+		if(istype(P, gap_type) && P.dir == EAST && joined(P))
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/pipe_wreck/proc/joined(obj/machinery/atmospherics/P)
+	var/ends = 0
+	for(var/node in P.nodes)
+		if(node)
+			ends++
+	return ends >= 1
+
+/datum/bot_scenario/duty/pipe_wreck/straight
+	name = "pipes: a destroyed pipe's fitting is wrenched back into the gap in the line"
+	desc = "Five pieces of straight pipe, the middle one destroyed. Its fitting lies on the floor in the gap. The technician wrenches it down, facing as it was, joined to both ends."
+
+/datum/bot_scenario/duty/pipe_wreck/straight/joined(obj/machinery/atmospherics/P)
+	var/ends = 0
+	for(var/node in P.nodes)
+		if(node)
+			ends++
+	return ends >= 2
+
+/datum/bot_scenario/duty/pipe_wreck/pump
+	name = "pipes: a destroyed pump in the line is put back, the right way round"
+	desc = "A gas pump between two pipes, destroyed. Its fitting lies in the gap and the technician wrenches it down facing east, as it was."
+	gap_type = /obj/machinery/atmospherics/components/binary/pump
+
+/datum/bot_scenario/duty/pipe_wreck/pump/joined(obj/machinery/atmospherics/P)
+	var/ends = 0
+	for(var/node in P.nodes)
+		if(node)
+			ends++
+	return ends >= 2
+
+/// A pipe fitting lying about on its own, nowhere near a line: not a thing to wrench to the floor.
+/datum/bot_scenario/duty/pipe_wreck/loose
+	name = "pipes: a spare fitting lying where no line would take it is left alone"
+	desc = "A pipe fitting by itself in a room with no pipes, as in a store. The technician leaves it where it is."
+	layout = list(
+		"############",
+		"#B.........#",
+		"#..........#",
+		"#.....q....#",
+		"############")
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/duty/pipe_wreck/loose/setup()
+	new /obj/item/pipe/binary(first_marker("q"), /obj/machinery/atmospherics/pipe/simple/general/visible, EAST)
+
+/datum/bot_scenario/duty/pipe_wreck/loose/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(locate(/obj/machinery/atmospherics) in first_marker("q"))
+		fail_reason = "built a pipe where there was no line"
+		return BOT_GYM_FAIL
+	if(goal_attempts)
+		fail_reason = "went for a spare fitting"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/pipe_wreck/loose/on_timeout()
+	return BOT_GYM_PASS
+
+/// Every kind of fitting the game lays, destroyed in a cross of pipe, and put back: the share that come back facing as they were.
+/datum/bot_scenario/duty/pipe_sweep
+	name = "sweep pipes: each kind of pipe fitting, destroyed in a cross of pipe and put back by the technician"
+	desc = "Pipes, manifolds, vents, scrubbers, pumps, valves, filters, mixers and connectors, each at the middle of four pipes, destroyed, and the technician wrenches each back. The 'sweep: X of Y' line is the measure."
+	job = "Atmospheric Technician"
+	time_limit = 500 SECONDS
+	max_goal_attempts = 200
+	kit_backpack = list(/obj/item/wrench)
+	layout = list(
+		"#####################",
+		"#B..................#",
+		"#...X...X...X...X...#",
+		"#...................#",
+		"#...................#",
+		"#...X...X...X...X...#",
+		"#...................#",
+		"#...................#",
+		"#...X...X...X...X...#",
+		"#...................#",
+		"#####################")
+	var/list/kinds = list(
+		/obj/machinery/atmospherics/pipe/simple/general/visible,
+		/obj/machinery/atmospherics/pipe/manifold/general/visible,
+		/obj/machinery/atmospherics/pipe/manifold4w/general/visible,
+		/obj/machinery/atmospherics/components/unary/vent_pump,
+		/obj/machinery/atmospherics/components/unary/vent_scrubber,
+		/obj/machinery/atmospherics/components/binary/pump,
+		/obj/machinery/atmospherics/components/binary/valve,
+		/obj/machinery/atmospherics/components/binary/passive_gate,
+		/obj/machinery/atmospherics/components/trinary/filter,
+		/obj/machinery/atmospherics/components/trinary/mixer,
+		/obj/machinery/atmospherics/components/unary/portables_connector,
+		/obj/machinery/atmospherics/components/binary/volume_pump)
+	var/list/slots = list() //turf -> list(path, dir)
+
+/datum/bot_scenario/duty/pipe_sweep/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/fit_pipes")
+
+/datum/bot_scenario/duty/pipe_sweep/setup()
+	var/i = 0
+	for(var/turf/T in markers["X"])
+		if(++i > length(kinds))
+			break
+		var/path = kinds[i]
+		// A pipe at each side, open towards the middle
+		for(var/direction in GLOB.cardinals)
+			var/turf/next = get_step(T, direction)
+			bot_gym_lay_pipe(/obj/machinery/atmospherics/pipe/simple/general/visible, next, (direction & (EAST|WEST)) ? EAST : NORTH)
+		var/obj/machinery/atmospherics/M = bot_gym_lay_pipe(path, T, EAST)
+		slots[T] = list(path, M.dir)
+		M.deconstruct(FALSE)
+
+/datum/bot_scenario/duty/pipe_sweep/post_spawn()
+	..()
+	brain.diligence = 1
+	log_line("sweep: [length(slots)] fittings laid out and destroyed")
+
+/// Whether this slot's fitting is back: its kind at the tile, facing as it did
+/datum/bot_scenario/duty/pipe_sweep/proc/back(turf/T)
+	var/list/was = slots[T]
+	for(var/obj/machinery/atmospherics/M in T)
+		if(istype(M, was[1]) && M.dir == was[2])
+			return TRUE
+	return FALSE
+
+/datum/bot_scenario/duty/pipe_sweep/proc/verdict()
+	var/got = 0
+	var/list/missing = list()
+	for(var/turf/T as anything in slots)
+		if(back(T))
+			got++
+		else
+			missing += "[slots[T][1]]"
+	log_line("sweep: [got] of [length(slots)] put back[length(missing) ? ", not: [english_list(missing)]" : ""]")
+	return list(got, length(slots), missing)
+
+/datum/bot_scenario/duty/pipe_sweep/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/turf/T as anything in slots)
+		if(!back(T))
+			return BOT_GYM_PENDING
+	verdict()
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/pipe_sweep/on_timeout()
+	var/list/v = verdict()
+	if(v[1] >= v[2] * 0.8)
+		return BOT_GYM_PASS
+	fail_reason = "[v[1]] of [v[2]] put back in [time_limit / 10]s; not: [english_list(v[3])]"
+	return BOT_GYM_FAIL
