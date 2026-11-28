@@ -339,6 +339,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(poppies_wanted()) //bot_collabs.dm
 		for(var/obj/item/seeds/poppy/P in seeds)
 			return P
+	var/list/asked = kitchen_wanted_seeds() //what the kitchen asked Botany for, below
+	if(length(asked))
+		for(var/obj/item/seeds/S as anything in seeds)
+			if(S.type in asked)
+				return S
 	var/list/growing = botany_crop_counts()
 	var/obj/item/seeds/best
 	var/best_count
@@ -562,6 +567,9 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 			continue
 		var/obj/item/seeds/path = R.product_path
 		options[path] = growing[initial(path.plantname)] || 0
+	for(var/path in kitchen_wanted_seeds()) //what the kitchen asked Botany for comes first
+		if(path in options)
+			options[path] = -1
 	while(length(.) < count && length(options))
 		var/pick
 		for(var/path in options)
@@ -798,7 +806,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		if(!S)
 			return FALSE
 		bot_log(bot, "planting [S.plantname] in [tray]")
-		return bot.botany_use(S, tray)
+		var/asked_for = (S.type in bot.kitchen_wanted_seeds())
+		. = bot.botany_use(S, tray)
+		if(. && asked_for && tray.myseed)
+			bot.answer_kitchen_want(S)
+		return .
 	var/obj/item/reagent_containers/spray/pestspray/P = bot.carried_botany_item(/obj/item/reagent_containers/spray/pestspray, TRUE)
 	if(P && tray.pestlevel >= 2)
 		bot_log(bot, "spraying the pests on the [plant]")
@@ -1146,3 +1158,49 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /datum/bot_brain/proc/on_this_step(datum/bot_step/S)
 	var/list/steps = current_strategy?.steps
 	return steps && current_step_index >= 1 && current_step_index <= length(steps) && steps[current_step_index] == S
+
+// ---------------------------------------------------------------------------------------------
+// What the kitchen's asked for
+// ---------------------------------------------------------------------------------------------
+// A cook with an order it can't make for want of a crop asks Botany over the radio (goals/recipe_engine.dm engine_ask_botany(): "Botany, is
+// there any tomato going for the kitchen?") and it's kept in GLOB.bot_kitchen_wants. Nothing on Botany's side listened: the botanist planted
+// whatever it had least of, and the cook asked again ten minutes later. A botanist with a headset on, that heard it, plants the crop in its
+// next empty tray (buying the packet first if it has none), says so, and the ask lapses after twenty minutes or once a tray's growing it.
+
+/datum/bot_brain
+	/// The kitchen's asks it's answered: crop path -> when.
+	var/list/kitchen_wants_answered
+
+/// The seed packets of crops the kitchen asked Botany for over the radio in the last twenty minutes that no workplace tray is growing yet:
+/// what a botanist with a headset on heard.
+/datum/bot_brain/proc/kitchen_wanted_seeds()
+	. = list()
+	if(!length(GLOB.bot_kitchen_wants) || !istype(owner.ears, /obj/item/radio/headset) || owner.stat != CONSCIOUS)
+		return
+	var/list/growing
+	for(var/crop in GLOB.bot_kitchen_wants)
+		if(world.time > GLOB.bot_kitchen_wants[crop] + 20 MINUTES)
+			continue
+		for(var/seed_type in GLOB.bot_botany_crops)
+			var/obj/item/seeds/S = seed_type
+			if(!ispath(initial(S.product), crop))
+				continue
+			growing = growing || botany_crop_counts()
+			if(!growing[initial(S.plantname)])
+				. += seed_type
+			break
+
+/// Planted for the kitchen: said on the radio, once an ask.
+/datum/bot_brain/proc/answer_kitchen_want(obj/item/seeds/S)
+	for(var/crop in GLOB.bot_kitchen_wants)
+		if(!ispath(S.product, crop))
+			continue
+		if(LAZYACCESS(kitchen_wants_answered, crop) >= GLOB.bot_kitchen_wants[crop])
+			return
+		LAZYSET(kitchen_wants_answered, crop, world.time)
+		bot_log(src, "planted [S.plantname] for the kitchen")
+		bot_tally("kitchen ask planted")
+		if(prob(40 + 50 * sociability))
+			var/crop_name = lowertext(S.plantname)
+			say_after_typing(";" + bot_fresh_pick(src, list("[capitalize(crop_name)] going in for the kitchen.", "Planting [crop_name] for you, kitchen.", "Got some [crop_name] in, kitchen - give it a bit.")))
+		return
