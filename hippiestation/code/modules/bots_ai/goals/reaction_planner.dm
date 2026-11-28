@@ -16,7 +16,15 @@
 //  - a plan comes out as a brew (the same list GLOB.bot_brews holds, goals/chem_lab.dm): pour, heat or cool, press, spin, and the ChemMaster at
 //    the end. Pours are in real units, a multiple of the dispenser's smallest button, and made with the machine's own buttons.
 //
-// Used by: the Chemist's stock and orders (goals/synthesize_medicine.dm, bot_collabs.dm) and the Bartender's whole drinks list (goals/bartender.dm).
+//  - what a recipe that won't go in one beaker gets: each intermediate in a beaker of its own, poured together at the end (up to five).
+//  - what each job does with it: the Chemist makes what Medbay's fridge is short of (a want-per-medicine table against what's in it), what
+//    a doctor went without (bot_note_chem_demand()), what somebody asked for ("chemist, can I get some charcoal?") and any reagent a
+//    department's order names (bot_collabs.dm); a doctor out of kit takes what the chemist made out of the fridge; the Bartender mixes any
+//    drink on the game's list its dispensers can pour, the one poured fewest times first, a regular's usual, and what a customer asks for
+//    by name; customers ask for what they feel like (bot_drink_to_order()).
+//
+// Used by: the Chemist's stock and orders (goals/synthesize_medicine.dm, bot_collabs.dm), doctors (goals/treat_patient.dm) and the Bartender's
+// whole drinks list (goals/bartender.dm). Measured by the sweeps in gym/scenarios_bm2_chem.dm (tools/bot_gym/chem_sweep.sh).
 
 /// The smallest button on a dispenser's amount row: every pour is a multiple of it.
 #define BOT_PLAN_STEP 5
@@ -750,13 +758,6 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		notes += "x[cycles]: [S.overflowed ? "overflow, " : ""][length(strays) ? "stray [jointext(strays, ", ")], " : ""]made [round(S.amounts[reagent] || 0, 0.1)]u of [round(S.total(), 0.1)]"
 	return jointext(notes, "; ")
 
-/// A reagent made from what's poured, by the tree the planner builds for it, and nothing else. The offline version of a plan, for a count.
-/// `done` is the amount the sim says it made.
-/datum/bot_planner/proc/dry_run(reagent, capacity = 50)
-	var/list/brew = plan(reagent, capacity)
-	return brew ? brew["yield"] : 0
-
-
 // ---------------------------------------------------------------------------------------------
 // Hands on the machines
 // ---------------------------------------------------------------------------------------------
@@ -972,11 +973,10 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 	var/datum/bot_planner/P = chem_planner()
 	if(!P)
 		return null
-	var/capacity = 50
-	for(var/obj/item/reagent_containers/glass/beaker/B in owner.GetAllContents(/obj/item/reagent_containers/glass/beaker))
-		if(!B.reagents.total_volume && bot_counts_as(B.type, /obj/item/reagent_containers/glass/beaker))
-			capacity = max(capacity, B.reagents.maximum_volume)
-	var/list/plan = P.plan(reagent_type, min(capacity, 100)) //a bigger one holds the same recipe: the dispenser's cell is what runs out
+	// The size of the beaker it'll put in the dispenser (the first empty one: find_empty_beaker()), or a plain beaker's if it has to fetch one
+	var/obj/item/reagent_containers/glass/beaker/own = find_empty_beaker() //goals/synthesize_medicine.dm
+	var/capacity = own ? own.reagents.maximum_volume : 50
+	var/list/plan = P.plan(reagent_type, clamp(capacity, 50, 100)) //a bigger one holds the same recipe: the dispenser's cell is what runs out
 	if(!plan)
 		return null
 	var/list/brew = plan.Copy()
