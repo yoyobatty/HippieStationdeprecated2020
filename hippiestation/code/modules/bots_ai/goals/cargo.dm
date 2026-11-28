@@ -264,6 +264,10 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	var/datum/bot_request/asked = bot_next_cargo_request()
 	if(asked)
 		return SSshuttle.supply_packs[asked.detail]
+	// Then the crate a bounty's waiting on (goals/job_extras.dm)
+	var/datum/supply_pack/for_bounty = bot_bounty_pack_wanted()
+	if(for_bounty)
+		return for_bounty
 	if(GLOB.bot_cargo_saving_for) //saving up for somebody's: no staples before it
 		return null
 	var/list/affordable = list()
@@ -271,7 +275,13 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 		var/datum/supply_pack/P = SSshuttle.supply_packs[pack_type]
 		if(P && bot_cargo_spendable(budget) - P.cost >= BOT_CARGO_KEEP_FOR_ASKS)
 			affordable += P
-	return length(affordable) ? pick(affordable) : null
+	if(!length(affordable))
+		return null
+	// What the station's short of first (goals/job_extras.dm staple_need()), not any of them at random
+	var/list/weighted = list()
+	for(var/datum/supply_pack/P as anything in affordable)
+		weighted[P] = staple_need(P)
+	return pickweight(weighted)
 
 // ---------------------------------------------------------------------------------------------
 // The round
@@ -341,7 +351,8 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	// ones it's leaving for now too: one in bad air was left out, the shuttle went back with it, and the crate was sold. Somebody's
 	// silver and a desk's glass went that way in one shift.
 	var/aboard = bot_supply_shuttle_crates()
-	if(bot_supply_shuttle_docked() && !aboard && S.canMove())
+	// Not while somebody's loading a bounty's things aboard (goals/job_extras.dm): it's off with them and the sale counts them.
+	if(bot_supply_shuttle_docked() && !aboard && S.canMove() && world.time >= GLOB.bot_bounty_hold_until)
 		return bot.assign_goal(new /datum/bot_goal/work_cargo_console("send"))
 	// Crates aboard in air it can't go into with what it has or can get (crate_in_bad_air()): Engineering's to see to, on the radio.
 	var/air_call = (aboard && !length(bot.crates_on_shuttle())) ? bot.supply_shuttle_air_call(aboard) : null
@@ -424,6 +435,7 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 			if(asked)
 				bot_station_request_ordered(asked, order, bot) // a requests console's crate request: off the cargo console's list
 			GLOB.bot_cargo_last_order = world.time
+			bot_bounty_note_order(pack) //goals/job_extras.dm
 			bot.orders_placed++
 			C.say("Order placed: [pack.name].")
 			bot_log(bot, "ordered [pack.name] ([pack.cost] credits)")
