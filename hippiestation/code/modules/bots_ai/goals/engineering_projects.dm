@@ -53,6 +53,18 @@
 
 GLOBAL_DATUM_INIT(bot_panel, /datum/tgui/bot_panel, new)
 
+/// Gets a thing into the active hand the way a person does: whatever's in the hand put away (a beat), the thing drawn, a beat before it's used
+/// (bot_human.dm hand_beat(): a hand takes a moment, and a drop and a take, or a draw and a click, aren't one input). TRUE once it's there.
+/datum/bot_brain/proc/draw_with_beat(obj/item/I)
+	if(QDELETED(I))
+		return FALSE
+	var/drawn = owner.get_active_held_item() != I
+	if(!ready_in_hand(I, TRUE))
+		return FALSE
+	if(drawn)
+		hand_beat()
+	return !QDELETED(I) && owner.get_active_held_item() == I
+
 /// Presses a button on a machine's window as a player does: a look at it first, and the click at a human pace. The machine's own return.
 /datum/bot_brain/proc/press_button(obj/machinery/M, action, list/params = list())
 	if(QDELETED(M) || !owner.Adjacent(M))
@@ -1383,7 +1395,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		return TRUE
 	if(F.broken || F.burnt)
 		var/obj/item/weldingtool/W = bot.find_carried_tool(/obj/item/weldingtool)
-		if(!W || !bot.ready_in_hand(W))
+		if(!W || !bot.draw_with_beat(W))
 			return FALSE
 		bot.equip_welding_eye_protection()
 		if(!W.isOn())
@@ -1776,7 +1788,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 				wait_for = 5
 				return TRUE
 			var/obj/item/stack/sheet/metal/metal = bot.carried_stack(/obj/item/stack/sheet/metal, 4)
-			if(!metal || !bot.ready_in_hand(metal))
+			if(!metal || !bot.draw_with_beat(metal))
 				return FALSE
 			// The assemblies are a sub-menu of the stack's menu ("airlock assemblies", sheet_types.dm)
 			var/sublist = 0
@@ -1822,7 +1834,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			tool = bot.find_carried_tool(/obj/item/screwdriver)
 		if("electronics in")
 			var/obj/item/electronics/airlock/E = bot.find_carried_tool(/obj/item/electronics/airlock)
-			if(!E || !bot.ready_in_hand(E))
+			if(!E || !bot.draw_with_beat(E))
 				return FALSE
 			// The access the old door had, set on them before they go in: the panel's own buttons, a press each
 			var/list/want = DA.bot_req_access
@@ -1967,7 +1979,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	if(!istype(M) || QDELETED(M) || !bot.owner.Adjacent(M) || M.toggled)
 		return FALSE
 	var/obj/item/multitool/tool = bot.find_carried_tool(/obj/item/multitool)
-	if(!tool || !bot.ready_in_hand(tool))
+	if(!tool || !bot.draw_with_beat(tool))
 		return FALSE
 	bot.human_pause(M)
 	if(QDELETED(M) || !bot.owner.Adjacent(M) || bot.owner.get_active_held_item() != tool)
