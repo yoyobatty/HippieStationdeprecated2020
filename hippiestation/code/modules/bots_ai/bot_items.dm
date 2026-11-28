@@ -41,6 +41,31 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	A.attack_hand(owner)
 	return TRUE
 
+/datum/bot_brain
+	/// What it'll pick off the next pick list a click brings up, by the list's title. A player clicks, reads the list and picks; a bot has
+	/// no window, so it knows its pick before the click, and tgui_input_list() (tgui_prompt.dm) gives it that where a mob with no client
+	/// would get the list's default.
+	var/list/prompt_answers
+
+/// A bare-hand click on A with `answer` ready for the pick list (titled `title`) it brings up: the bar sign's list of names, say.
+/datum/bot_brain/proc/use_atom_answering(atom/A, title, answer)
+	LAZYSET(prompt_answers, title, answer)
+	. = use_atom(A)
+	LAZYREMOVE(prompt_answers, title)
+
+/// A bot's answer to a pick list: what it got ready (use_atom_answering()) if that's on the list, by the item or its name; otherwise null.
+/proc/bot_prompt_answer(mob/user, title, list/items)
+	var/mob/living/carbon/human/H = user
+	if(!istype(H) || !H.bot_brain)
+		return null
+	var/answer = LAZYACCESS(H.bot_brain.prompt_answers, title)
+	if(isnull(answer))
+		return null
+	for(var/item in items)
+		if(item == answer || tgui_prompt_item_name(item) == "[answer]")
+			return item
+	return null
+
 // A real player carrying a whole toolkit doesn't hold all 5 tools in two hands - they
 // clip a screwdriver to their belt, drop a multitool in a pocket, etc, via
 // equip_to_appropriate_slot() (mob.dm), which works directly on an item wherever it

@@ -1122,7 +1122,7 @@ GLOBAL_LIST_INIT(bot_clown_rehearsals, list("practises a pratfall, carefully.", 
 		if(!(A.type in GLOB.the_station_areas))
 			continue
 		for(var/word in GLOB.bot_entertain_places)
-			if(findtext(A.name, word))
+			if(findtext(bot_area_kind_name(A), word)) //bot_hangouts.dm: a bar named off its sign is still the Bar
 				LAZYADD(by_word[word], A)
 				break
 	var/list/options = list()
@@ -1549,7 +1549,7 @@ GLOBAL_LIST_EMPTY(bot_patrol_visited)
 		if(!(A.type in GLOB.the_station_areas) || LAZYACCESS(patrol_blocked, A) > world.time || istype(A, /area/maintenance))
 			continue
 		for(var/word in GLOB.bot_patrol_places)
-			if(findtext(A.name, word))
+			if(findtext(bot_area_kind_name(A), word)) //bot_hangouts.dm
 				areas[A] = (GLOB.bot_patrol_visited[A] || 0) + rand(0, 3 MINUTES)
 				break
 	sortTim(areas, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE)
