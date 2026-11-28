@@ -164,6 +164,8 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	/// Lab tray -> the species it should end up growing.
 	var/list/lab_trays = list()
 	var/asked_for_mutagen = FALSE
+	/// When it asks Chemistry again if it's run out of mutagen with trays still mutating (each hop that lands on a dead end spends 50u).
+	var/mutagen_ask_after = 0
 	var/shown_off = FALSE
 	/// Errands given up on - enough of them and the project is dropped.
 	var/failures = 0
@@ -323,8 +325,9 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	if(seed && mutating < BOT_MUTATION_TRAYS)
 		return plant_project_seed_goal(seed, species)
 	if(mutating)
-		if(!P.asked_for_mutagen)
+		if(!P.asked_for_mutagen || (world.time > P.mutagen_ask_after && !carried_mutagen() && !find_loose_mutagen()))
 			P.asked_for_mutagen = TRUE
+			P.mutagen_ask_after = world.time + 6 MINUTES
 			bot_say(owner, ";Chemistry, could I get 50u of unstable mutagen in Hydroponics? It's for science.")
 			GLOB.bot_chem_orders += list(list("label" = "unstable mutagen", "area" = /area/hydroponics, "by" = "Hydroponics")) //bot_collabs.dm
 		var/obj/item/reagent_containers/loose = find_loose_mutagen()
