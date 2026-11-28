@@ -1167,3 +1167,36 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		fail_reason = "metal or glass in only [round(share * 100)]% of [picked] picks, with the silo out of both"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Two doctors on shift: one goes round with a kit and one stays in Medbay with the sleepers (it was both of them, and nobody home when a
+/// patient was brought in).
+/datum/bot_scenario/duty/bm2_plain/doctors_split
+	name = "ward round: of two doctors on shift one goes round the station and the other stays in Medbay"
+	desc = "Two doctors, the first the scenario's own bot and the other beside it. Each is asked whether it goes round with the kit: one does, and the other doesn't."
+	job = "Medical Doctor"
+	time_limit = 20 SECONDS
+	layout = list(
+		"#######",
+		"#B.D..#",
+		"#######")
+	var/mob/living/carbon/human/other
+
+/datum/bot_scenario/duty/bm2_plain/doctors_split/post_spawn()
+	other = second_bot(first_marker("D"), "Dee Doctor")
+	other.mind.assigned_role = "Medical Doctor"
+
+/datum/bot_scenario/duty/bm2_plain/doctors_split/issue_goal()
+	return //nothing to do: it's asked in check()
+
+/datum/bot_scenario/duty/bm2_plain/doctors_split/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!hascall(brain, "rovers_with_the_kit"))
+		fail_reason = "every doctor goes round: nothing keeps one in Medbay"
+		return BOT_GYM_FAIL
+	var/mine = call(brain, "rovers_with_the_kit")()
+	var/theirs = call(other.bot_brain, "rovers_with_the_kit")()
+	if(!mine == !theirs)
+		fail_reason = "[mine ? "both" : "neither"] of the two doctors goes round the station"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
