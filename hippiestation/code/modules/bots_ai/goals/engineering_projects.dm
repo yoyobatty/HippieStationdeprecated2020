@@ -139,7 +139,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 		repair_door_plan = repair_doorstep(get_turf(A)) //goals/repair_damage.dm: the AI's asked for the door
 		if(repair_door_plan)
 			return A
-		LAZYSET(apc_fix_blocked, REF(A), world.time + 10 MINUTES)
+		LAZYSET(apc_fix_blocked, REF(A), world.time + 3 MINUTES)
 		if(++tries >= 3)
 			break
 	return null
@@ -197,7 +197,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 
 /datum/bot_goal/repair_apc/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.apc_fix_blocked, REF(target), world.time + 10 MINUTES)
+		LAZYSET(bot.apc_fix_blocked, REF(target), world.time + 3 MINUTES)
 
 /datum/bot_strategy/repair_apc/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -661,7 +661,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 		repair_door_plan = repair_doorstep(get_turf(A))
 		if(repair_door_plan)
 			return A
-		LAZYSET(machine_blocked, REF(A), world.time + 10 MINUTES)
+		LAZYSET(machine_blocked, REF(A), world.time + 3 MINUTES)
 		if(++tries >= 3)
 			break
 	return null
@@ -731,7 +731,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	if(stood_broken)
 		GLOB.bot_rebuilt_sites[site] = result_type //a cracked one that wouldn't come apart: not tried again
 	if(target)
-		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
 
 /datum/bot_strategy/rebuild_machine/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -1020,7 +1020,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 		repair_door_plan = repair_doorstep(get_turf(P))
 		if(repair_door_plan)
 			return P
-		LAZYSET(machine_blocked, REF(P), world.time + 10 MINUTES)
+		LAZYSET(machine_blocked, REF(P), world.time + 3 MINUTES)
 		if(++tries >= 3)
 			break
 	return null
@@ -1075,7 +1075,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 
 /datum/bot_goal/fit_pipe/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
 
 /datum/bot_strategy/fit_pipe/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -1213,7 +1213,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		repair_door_plan = repair_doorstep(T)
 		if(repair_door_plan)
 			return T
-		LAZYSET(machine_blocked, REF(T), world.time + 10 MINUTES)
+		LAZYSET(machine_blocked, REF(T), world.time + 3 MINUTES)
 		if(++tries >= 3)
 			break
 	return null
@@ -1263,7 +1263,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_goal/fix_floor/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
 
 /datum/bot_strategy/fix_floor/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -1385,7 +1385,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		repair_door_plan = repair_doorstep(get_turf(C))
 		if(repair_door_plan)
 			return C
-		LAZYSET(machine_blocked, REF(C), world.time + 10 MINUTES)
+		LAZYSET(machine_blocked, REF(C), world.time + 3 MINUTES)
 		if(++tries >= 3)
 			break
 	return null
@@ -1436,7 +1436,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_goal/fix_camera/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
 
 /datum/bot_strategy/fix_camera/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -1570,7 +1570,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		repair_door_plan = repair_doorstep(get_turf(DA))
 		if(repair_door_plan)
 			return DA
-		LAZYSET(machine_blocked, REF(DA), world.time + 10 MINUTES)
+		LAZYSET(machine_blocked, REF(DA), world.time + 3 MINUTES)
 		if(++tries >= 3)
 			break
 	return null
@@ -1619,7 +1619,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_goal/build_airlock/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
 
 /datum/bot_strategy/build_airlock/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -1822,7 +1822,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		repair_door_plan = repair_doorstep(get_turf(M))
 		if(repair_door_plan)
 			return M
-		LAZYSET(machine_blocked, REF(M), world.time + 10 MINUTES)
+		LAZYSET(machine_blocked, REF(M), world.time + 3 MINUTES)
 		if(++tries >= 3)
 			break
 	return null
@@ -1873,7 +1873,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_goal/switch_on_telecomms/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
 
 /datum/bot_strategy/switch_on_telecomms/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -1971,7 +1971,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		repair_door_plan = repair_doorstep(get_turf(F))
 		if(repair_door_plan)
 			return F
-		LAZYSET(machine_blocked, REF(F), world.time + 10 MINUTES)
+		LAZYSET(machine_blocked, REF(F), world.time + 3 MINUTES)
 		if(++tries >= 3)
 			break
 	return null
@@ -2024,7 +2024,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_goal/build_firelock/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
 
 /datum/bot_strategy/build_firelock/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
