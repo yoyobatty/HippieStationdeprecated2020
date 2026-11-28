@@ -764,7 +764,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		if(yield_fix)
 			return bot.pour_yield_fix(yield_fix, tray)
 		if(bot.yield_held(tray))
-			return FALSE //waiting on a bottle of diethylamine
+			return FALSE //waiting on a beaker of diethylamine from Chemistry (goals/plant_breeding.dm)
 		harvested = TRUE
 		var/obj/item/storage/bag/plants/bag = bot.carried_plant_bag()
 		var/list/line_before = bot.is_line_tray(tray) ? bot.line_produce_held() : null

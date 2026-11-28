@@ -545,6 +545,11 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	for(var/obj/machinery/hydroponics/H in lots.Copy())
 		if(QDELETED(H))
 			lots -= H
+			continue
+		var/list/lot = lots[H]
+		for(var/obj/item/G in lot.Copy())
+			if(QDELETED(G))
+				lot -= G //eaten or thrown away by somebody: not held on to
 
 /// Trays with nothing growing in them, waiting for their seed.
 /datum/botany_line/proc/empty_trays()
