@@ -454,3 +454,52 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	log_line(jointext(seen, "; "))
 	brain.gym_run = src
 	return fail_reason ? BOT_GYM_FAIL : BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// The Detective questions the people at the scene (job_extras.dm question_witnesses)
+// ---------------------------------------------------------------------------------------------
+
+/// The body's last-hit-by is nobody (a scan alone has nothing to go on); the one who saw it is stood by. K is the killer, who's moved off.
+/datum/bot_scenario/duty/bm2_plain
+	time_limit = 60 SECONDS
+	max_goal_attempts = 10
+
+/datum/bot_scenario/duty/bm2_plain/witness_names_killer
+	name = "detective: it asks the man stood by the body who did it, and he saw it, so the killer's on the records"
+	desc = "A body on the floor, nothing for a scan to go on, and a crew member beside it who saw the killing. The detective scans the body, asks him, and puts the killer he names down for murder: the killer stood well away in the room."
+	duty_type = /datum/bot_duty/detective
+	job = "Detective"
+	layout = list(
+		"###########",
+		"#B...yW..K#",
+		"###########")
+	var/mob/living/carbon/human/body
+	var/mob/living/carbon/human/witness
+	var/mob/living/carbon/human/killer
+
+/datum/bot_scenario/duty/bm2_plain/witness_names_killer/post_spawn()
+	body = stand_in(first_marker("y"), "Dee Parted")
+	body.mind_initialize()
+	body.mind.assigned_role = "Assistant"
+	killer = stand_in(first_marker("K"), "Kay Killer")
+	killer.mind_initialize()
+	killer.mind.assigned_role = "Assistant"
+	witness = second_bot(first_marker("W"), "Wit Ness")
+	witness.mind.assigned_role = "Assistant"
+	witness.bot_brain.sociability = 0.9 //one who says what it saw
+	body.death()
+	witness.bot_brain.learn_fact(BOT_FACT_KILLED, killer, body, "the room", "murder")
+
+/datum/bot_scenario/duty/bm2_plain/witness_names_killer/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_wanted/W = bot_get_wanted_entry(killer)
+	if(W)
+		if(!findtext(lowertext(W.details), "wit ness") && !findtext(lowertext(W.details), "told the detective"))
+			fail_reason = "named the killer, but not off the witness: [W.details]"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	if(GLOB.bot_closed_cases[REF(body)] && brain.state == BOT_STATE_WANDER)
+		fail_reason = "closed the case without naming the man the witness saw"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING

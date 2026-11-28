@@ -55,7 +55,7 @@ GLOBAL_LIST_EMPTY(bot_closed_cases)
 
 /datum/bot_goal/investigate_body/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/investigate_body/S = new
-	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/scan_body())
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/scan_body(), new /datum/bot_step/paced/question_witnesses()) //the questions and the call in: goals/job_extras.dm
 	return list(S)
 
 /datum/bot_goal/investigate_body/on_give_up(datum/bot_brain/bot)
@@ -91,9 +91,7 @@ GLOBAL_LIST_EMPTY(bot_closed_cases)
 	var/mob/living/carbon/human/body = bot.current_goal?.target
 	if(QDELETED(body) || !scanned)
 		return GOAL_STEP_FAIL
-	GLOB.bot_closed_cases[REF(body)] = TRUE
-	bot.report_case(body)
-	return GOAL_STEP_SUCCESS
+	return GOAL_STEP_SUCCESS //the case is closed, and called in, after the questions (question_witnesses, goals/job_extras.dm)
 
 /// Calls in what the scan found, and names somebody if it named anybody.
 /datum/bot_brain/proc/report_case(mob/living/carbon/human/body)
