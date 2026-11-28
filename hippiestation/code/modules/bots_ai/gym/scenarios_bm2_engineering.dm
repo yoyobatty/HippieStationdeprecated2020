@@ -1,4 +1,7 @@
 // Bot gym scenarios for the bot content push 2026-11-28, area "engineering" (goals/engineering_projects.dm).
+// The tells a run mustn't show: the default list, and hands that move faster than a person's (bot_telemetry.dm): a pickup in the instant
+// something was let go of (instant_swap), two pickups in a breath (pickup_burst), a click in the instant of the draw it's for (instant_click).
+#define BM2_ENG_TELLS list("tool_not_in_hand", "item_teleport", "equip_without_holding", "remote_pickup", "not_facing_target", "instant_swap", "pickup_burst", "instant_click")
 // Every duty and goal of the push is reached by name (text2path), so "before" (a build without the fix) compiles and these fail on it.
 
 // ---------------------------------------------------------------------------------------------
@@ -21,6 +24,7 @@
 
 /// Letters: a the APC (on plasteel over plating, with a cable under the tile), s metal sheets, b an APC board, k a cell, B the engineer.
 /datum/bot_scenario/duty/apc_fix
+	forbidden_tells = BM2_ENG_TELLS
 	name = "unnamed"
 	desc = "The bot is an engineer in a room with an APC that's wrong. The engineers' duty finds it, the bot brings what it needs and puts it right, a click at a time."
 	duty_type = null //by name in New(): a build without the duty has none
@@ -207,6 +211,7 @@
 
 /// Letters: M where the machine stood, j glass sheets, n cable, p spare parts (a part the wreck lost), B the engineer.
 /datum/bot_scenario/duty/machine_wreck
+	forbidden_tells = BM2_ENG_TELLS
 	name = "unnamed"
 	desc = "A machine destroyed: its frame, board and parts lie on the floor. The engineer puts it back together the way the game's frame asks for it."
 	job = "Station Engineer"
@@ -318,6 +323,7 @@
 /// A grid of machines of the game's own kinds, all destroyed, and the engineer rebuilds what it can: the share it gets right is the measure
 /// (the log line "sweep: X of Y"). The boards are picked from the game's list by stride, so each sweep gets its own selection.
 /datum/bot_scenario/duty/machine_sweep
+	forbidden_tells = BM2_ENG_TELLS
 	name = "sweep rebuild machines 1 of 9: kinds picked from the game's own circuit boards, all destroyed, and the engineer puts them back"
 	desc = "Up to fifteen kinds of machine, every ninth board in the game's list (this is the first of nine such sets, which together cover every board), each destroyed to a frame and its parts. Passes when 80% come back. The log line 'sweep: X of Y' is the measure."
 	job = "Station Engineer"
@@ -530,6 +536,7 @@
 
 /// Letters: p a straight pipe (east to west), q the one the bomb takes, B the technician.
 /datum/bot_scenario/duty/pipe_wreck
+	forbidden_tells = BM2_ENG_TELLS
 	name = "unnamed"
 	desc = "A line of pipe with one piece destroyed: its fitting's on the floor and the line's open. The technician wrenches the fitting back where it lay."
 	job = "Atmospheric Technician"
@@ -642,6 +649,7 @@
 
 /// Every kind of fitting the game lays, destroyed in a cross of pipe, and put back: the share that come back facing as they were.
 /datum/bot_scenario/duty/pipe_sweep
+	forbidden_tells = BM2_ENG_TELLS
 	name = "sweep pipes: each kind of pipe fitting, destroyed in a cross of pipe and put back by the technician"
 	desc = "Pipes, manifolds, vents, scrubbers, pumps, valves, filters, mixers and connectors, each at the middle of four pipes, destroyed, and the technician wrenches each back. The 'sweep: X of Y' line is the measure."
 	job = "Atmospheric Technician"
@@ -739,6 +747,7 @@
 
 /// Letters: z the floor tile that's damaged, y floor tiles lying to be had, B the engineer. A welder in the pack for damaged plating.
 /datum/bot_scenario/duty/floor_wreck
+	forbidden_tells = BM2_ENG_TELLS
 	name = "unnamed"
 	desc = "A tile of the hallway floor damaged by a blast. The engineer puts it right: a damaged tile prised up, damaged plating welded, a new tile laid."
 	job = "Station Engineer"
@@ -818,6 +827,7 @@
 
 /// Floors of the game's own kinds, each damaged one of four ways, and the engineer puts them right: the share that come out a sound floor is the measure.
 /datum/bot_scenario/duty/floor_sweep
+	forbidden_tells = BM2_ENG_TELLS
 	name = "sweep floors: each of the game's tiled floors, scorched, cracked or blown off, and put right"
 	desc = "Up to twelve kinds of tiled floor (every kind that comes from a tile in the game's list), each damaged in one of four ways, and the engineer puts them right. The 'sweep: X of Y' line is the measure."
 	job = "Station Engineer"
@@ -909,6 +919,7 @@
 
 /// Letters: o a camera, B the engineer.
 /datum/bot_scenario/duty/camera_down
+	forbidden_tells = BM2_ENG_TELLS
 	name = "unnamed"
 	desc = "A camera that's dead. The engineer opens its panel with a screwdriver, mends the wires with wirecutters (which switches it back on), and shuts the panel."
 	job = "Station Engineer"
@@ -978,6 +989,7 @@
 
 /// A room of cameras, some switched off and some smashed: the share the engineer gets back on is the measure.
 /datum/bot_scenario/duty/camera_sweep
+	forbidden_tells = BM2_ENG_TELLS
 	name = "sweep cameras: a room of cameras switched off or smashed, and the engineer mends them"
 	desc = "Twelve cameras along the walls, half of them switched off and half smashed. The 'sweep: X of Y' line is how many are working again with their panels shut."
 	job = "Station Engineer"
@@ -1071,6 +1083,7 @@
 
 /// Letters: d the doorway (in a wall across the room), e airlock electronics lying about, q metal sheets, B the engineer.
 /datum/bot_scenario/duty/door_wreck
+	forbidden_tells = BM2_ENG_TELLS
 	name = "unnamed"
 	desc = "A doorway with its airlock destroyed: the frame stands in it, wired, with no electronics. The engineer brings electronics, sets them for the access the door had, puts them in and screws the door shut."
 	job = "Station Engineer"
@@ -1165,6 +1178,7 @@
 
 /// Frames from the game's own list: every kind of airlock assembly, destroyed airlock of each kind put back
 /datum/bot_scenario/duty/door_sweep
+	forbidden_tells = BM2_ENG_TELLS
 	name = "sweep doors: each of the game's airlock kinds, destroyed in a doorway, and put back with its access"
 	desc = "Up to twelve airlock kinds picked from the game's list (the first twelve of subtypesof airlock with an assembly), each destroyed in its own doorway of a long wall, and the engineer puts each back. The 'sweep: X of Y' line is the measure."
 	job = "Station Engineer"
@@ -1290,6 +1304,7 @@
 
 /// Letters: t the telecomms server, B the engineer.
 /datum/bot_scenario/duty/telecomms_off
+	forbidden_tells = BM2_ENG_TELLS
 	name = "telecomms: a server switched off at its panel is switched back on with a multitool"
 	desc = "Somebody switched a telecomms server off (a multitool, Power Status). The engineer takes a multitool, goes to it and presses the Power Status link: the machine's own Topic() switches it on."
 	job = "Station Engineer"
@@ -1353,6 +1368,7 @@
 
 /// Letters: o the doorway, e firelock electronics, B the engineer.
 /datum/bot_scenario/duty/firelock_wreck
+	forbidden_tells = BM2_ENG_TELLS
 	name = "unnamed"
 	desc = "A hallway's firelock destroyed: its frame stands in the doorway, cover plate off. The engineer pries the plate back in (crowbar) and bolts it down (wrench): the firelock's back."
 	job = "Station Engineer"
@@ -1470,6 +1486,7 @@
 
 /// Letters: a APCs in different rooms (the arena's rooms are the arena: so far apart), B the engineer.
 /datum/bot_scenario/duty/wiring_walk
+	forbidden_tells = BM2_ENG_TELLS
 	name = "rounds: an engineer with nothing broken walks round three APCs and a telecomms machine, a look at each"
 	desc = "A keen engineer on a quiet shift. It walks out to three APCs along the walls and a telecomms server, stopping at each."
 	job = "Station Engineer"
@@ -1521,6 +1538,7 @@
 /// destroyed, two floor tiles taken up. It goes for the supplies where the map keeps them (boards, cell, cable, glass, sheets, tools in
 /// lockers and vendors it has to walk to and open), so what's missing on a map shows here. The log lists what was and wasn't put right.
 /datum/bot_scenario/duty/station_repairs
+	forbidden_tells = BM2_ENG_TELLS
 	name = "station: an engineer in the real Engineering room mends a camera, the APC, a firelock, a machine, a pipe and two floor tiles a blast took (a measure)"
 	desc = "As on the real station: the job's own outfit and ID, the map's own lockers and vendors for parts. The log lists what was mended in nine minutes and what wasn't (a destroyed firelock can cut a hall off from the rest, and an APC behind a door the ID doesn't open stays: that is the map). Passes if it mended anything."
 	job = "Station Engineer"
@@ -1742,6 +1760,7 @@
 
 /// Letters: o a fire alarm, e a fire alarm circuit lying about, B the engineer.
 /datum/bot_scenario/duty/firealarm_down
+	forbidden_tells = BM2_ENG_TELLS
 	name = "unnamed"
 	desc = "A fire alarm that's wrong. The engineer goes through the alarm's own build stages: the panel, the wires, the destroyed circuit, a new one, cable, the panel shut."
 	job = "Station Engineer"

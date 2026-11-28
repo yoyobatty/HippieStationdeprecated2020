@@ -38,8 +38,12 @@
 	S.Topic(null, list("make" = "[index]", "multiplier" = "[multiplier]"))
 	var/obj/item/made = locate(result_type) in owner.drop_location()
 	if(made)
+		var/held_before = held_item_count()
 		free_hand_for(made) //bot_items.dm: both hands full (the stack and a shard) left the rods on the floor
+		if(held_item_count() < held_before)
+			hand_beat() //something put away to make room, and taking what was made is the next input (bot_human.dm)
 		if(owner.put_in_hands(made))
+			hand_beat() //taken up, and then put in the bag
 			put_away(made, allow_equip = FALSE) //in the bag: the other hand's wanted for the next lot
 	if(!find_carried_tool(result_type))
 		bot_log_verbose(src, "make_from_stack: nothing made from [S] (left: [QDELETED(S) ? 0 : S.get_amount()], on the floor: [made || "nothing"])")
