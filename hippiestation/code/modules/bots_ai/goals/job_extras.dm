@@ -499,3 +499,179 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	return GOAL_STEP_SUCCESS
 
 #undef BOT_BOUNTY_FAILS
+
+// ---------------------------------------------------------------------------------------------
+// Doctors: a round of the station
+// ---------------------------------------------------------------------------------------------
+// A doctor with nobody to treat stayed in Medbay or wandered off anywhere (Medical Doctor: 13% at work, 77% between jobs over 18 shifts),
+// and found the hurt only as they came past or came in. A paramedic does the other thing: walks the halls and the busy rooms with a kit,
+// and sees who's hurt. Seeing is what makes them its business (knows_of_casualty(), bot_knowledge.dm): somebody who's down in a room
+// nobody's looked into stays down. So every few minutes, with nobody to see to, it goes round three rooms of the station it's been
+// to least lately, a look about at each, and the round's over the moment it sees somebody hurt or dead: the medical round takes it from there.
+
+/// How many rooms to a round.
+#define BOT_WARD_STOPS 3
+
+/// Rooms a doctor doesn't make a round of: its own, where it'd be going back to, and the ones that are a danger or somebody else's.
+GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/security, /area/shuttle, /area/solar, /area/ai_monitored,
+	/area/tcommsat, /area/engine/supermatter, /area/mine, /area/construction, /area/space, /area/science/xenobiology, /area/science/mixing,
+	/area/engine/atmos, /area/crew_quarters/toilet, /area/storage, /area/janitor, /area/lawoffice))
+
+/datum/bot_brain
+	/// Area -> when the round last went through it, and when it was found not to be somewhere it can go
+	var/list/wards_visited
+	var/list/wards_blocked
+	var/next_ward_call = 0
+
+/// The rooms to go through: the ones it's been to least lately, one clear spot in each it can walk to, nearest first from where it stands.
+/datum/bot_brain/proc/ward_round_stops()
+	var/list/stops = list()
+	if(gym_run)
+		for(var/turf/T in gym_run.markers["W"]) //a scenario lays its stops out
+			stops += T
+		return stops
+	var/list/areas = list()
+	for(var/area/A as anything in GLOB.sortedAreas)
+		if(!(A.type in GLOB.the_station_areas) || is_type_in_list(A, GLOB.bot_ward_skip) || LAZYACCESS(wards_blocked, A) > world.time)
+			continue
+		areas[A] = (LAZYACCESS(wards_visited, A) || 0) + rand(0, 3 MINUTES) //a little chance in who's next
+	sortTim(areas, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE)
+	var/tries = 0
+	for(var/area/A as anything in areas)
+		if(length(stops) >= BOT_WARD_STOPS || tries++ >= BOT_WARD_STOPS * 4)
+			break
+		var/list/spots = list()
+		for(var/turf/open/T in A)
+			if(T.z == owner.z && !T.density && !is_blocked_turf(T, TRUE) && !(locate(/obj/machinery/door) in T))
+				spots += T
+		LAZYSET(wards_visited, A, world.time) //gone to, or found to be no stop at all: not first in line next time either
+		if(length(spots) < 12)
+			continue //a closet of a room
+		var/turf/spot = pick(spots)
+		if(in_bad_air(spot) || !can_walk_lawfully_to(spot))
+			LAZYSET(wards_blocked, A, world.time + 10 MINUTES)
+			continue
+		stops += spot
+	var/list/route = list()
+	var/turf/from = get_turf(owner)
+	while(length(stops))
+		var/turf/nearest
+		for(var/turf/T as anything in stops)
+			if(!nearest || get_dist(from, T) < get_dist(from, nearest))
+				nearest = T
+		stops -= nearest
+		route += nearest
+		from = nearest
+	return route
+
+/// Somebody in sight who's hurt or dead and its business: the round's over
+/datum/bot_brain/proc/ward_sees_patient()
+	for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, owner))
+		if(H == owner || QDELETED(H))
+			continue
+		if(H.stat == DEAD ? !bot_clonable(H) : !patient_needs_treatment(H))
+			continue
+		if(knows_of_casualty(H))
+			return H
+	return null
+
+/datum/bot_duty/ward_round
+	name = "going round the station for anybody hurt"
+	jobs = list("Medical Doctor", "Paramedic", "Chief Medical Officer")
+	interval_min = 1800
+	interval_max = 4200
+
+/datum/bot_duty/ward_round/try_start(datum/bot_brain/bot)
+	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
+		return FALSE
+	if(bot.owner.bot_life_sentence || bot.is_in_active_cell(bot.owner) || bot.gone_loud() || !(is_station_level(bot.owner.z) || bot.gym_run))
+		return FALSE
+	var/list/stops = bot.ward_round_stops()
+	if(!length(stops))
+		return FALSE
+	bot_log(bot, "going round the station, [length(stops)] stops, for anybody hurt")
+	bot_tally("ward rounds")
+	return bot.assign_goal(new /datum/bot_goal/ward_round(stops))
+
+/datum/bot_goal/ward_round
+	lawful = TRUE
+	doing = "going round the station looking for anybody hurt"
+	var/list/stops
+
+/datum/bot_goal/ward_round/New(list/L)
+	. = ..()
+	stops = L
+	target = length(L) ? L[1] : null
+
+/datum/bot_goal/ward_round/resolve_target(datum/bot_brain/bot)
+	target = length(stops) ? stops[1] : null
+
+/datum/bot_goal/ward_round/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/robotics/S = new
+	S.steps = list(new /datum/bot_step/paced/ward_stops())
+	return list(S)
+
+/datum/bot_goal/ward_round/on_success(datum/bot_brain/bot)
+	bot.continue_medical_round() //whoever it found, or the rest of the medical round when nobody's hurt
+
+/// From room to room, and a look about at each and on the way: it ends the round the moment it sees somebody it can do something for.
+/datum/bot_step/paced/ward_stops
+	max_clicks = 80
+	var/at = 1
+	var/tries = 0
+	var/next_look = 0
+	var/spoke = FALSE
+
+/datum/bot_step/paced/ward_stops/start(datum/bot_brain/bot)
+	at = 1
+	tries = 0
+	next_look = 0
+	spoke = FALSE
+	return TRUE
+
+/datum/bot_step/paced/ward_stops/do_click(datum/bot_brain/bot)
+	var/datum/bot_goal/ward_round/G = bot.current_goal
+	if(!istype(G) || at > length(G.stops))
+		return FALSE
+	if(world.time >= next_look)
+		next_look = world.time + 25
+		bot.glance_at_items()
+		var/mob/living/carbon/human/found = bot.ward_sees_patient()
+		if(found)
+			bot_log(bot, "saw [found] on my round - not looking any further")
+			bot_tally("hurt found on a ward round")
+			return FALSE
+	var/turf/stop = G.stops[at]
+	if(get_dist(bot.owner, stop) <= 1)
+		bot.human_pause(stop)
+		// A look round the room it's come to, whatever the last one was
+		bot.glance_at_items()
+		var/mob/living/carbon/human/here = bot.ward_sees_patient()
+		if(here)
+			bot_log(bot, "saw [here] on my round - not looking any further")
+			bot_tally("hurt found on a ward round")
+			return FALSE
+		// A word at the first room with company in it, now and then: what a medic going through a room says
+		if(!spoke && !bot.gym_scripted && world.time >= bot.next_ward_call && prob(30))
+			for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, bot.owner))
+				if(H != bot.owner && H.stat == CONSCIOUS && !H.bot_brain?.is_medical_job())
+					spoke = TRUE
+					bot.next_ward_call = world.time + 4 MINUTES
+					bot_say(bot.owner, pick("Anybody hurt in here?", "Anyone need a doctor?", "Just doing my rounds. Shout if you need patching up."))
+					break
+		at++
+		tries = 0
+		wait_for = rand(15, 40)
+		return TRUE
+	if(bot.pursuing_kind)
+		wait_for = 8
+		return TRUE
+	if(++tries > 3) //no way to it: on to the next
+		at++
+		tries = 0
+		return TRUE
+	bot.pursue(stop, "follow", force = TRUE)
+	wait_for = 8
+	return TRUE
+
+#undef BOT_WARD_STOPS
