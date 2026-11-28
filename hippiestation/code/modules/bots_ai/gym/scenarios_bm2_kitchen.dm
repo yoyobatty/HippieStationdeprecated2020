@@ -1159,19 +1159,3 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	GLOB.bot_bounty_plan = null
 	GLOB.bm2_jobs_board_busy = FALSE
 	return ..()
-
-/// The fried egg with the cook's backpack full (a mid-shift cook's): salt, pepper and the egg box can't all be carried, so what it has goes down on the
-/// prep table before it fetches the next, and the dish is made. They were set down by the fridge for the next one and fetched again till the
-/// dish was given up ("that's more errands than it's worth", batch bm3_pairD).
-/datum/bot_scenario/kitchen/fried_egg/full_bag
-	name = "kitchen engine: a fried egg with its backpack full - what it's carrying goes on the prep table before it fetches more"
-	desc = "As the fried egg, with the cook's backpack full. Two hands for three things: it lays what it has on the prep table and goes back for the rest, and makes the egg."
-
-/datum/bot_scenario/kitchen/fried_egg/full_bag/post_spawn()
-	..()
-	for(var/i in 1 to 21) //no room in it
-		new /obj/item/grenade/chem_grenade(bot.back)
-	if(bot.l_store == null)
-		bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
-	if(bot.r_store == null)
-		bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)

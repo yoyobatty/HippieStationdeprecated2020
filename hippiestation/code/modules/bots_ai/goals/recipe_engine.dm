@@ -1004,15 +1004,6 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			bot_log(bot, "[G.dish.name]: waiting for the [bot_cook_name_of(A.way.machine_type)]")
 		addtimer(CALLBACK(src, PROC_REF(retry), bot, G), 3 SECONDS)
 		return GOAL_STEP_PENDING
-	// Its hands full of the dish's things and nowhere on it for another: what it's carrying goes down on the prep table first, as a cook takes
-	// the salt over before going back for the pepper. Set down "for a moment" by the fridge to free a hand, it was out of the dish's reach (its
-	// hands, its bag and the prep table): fetched again, the next set down for it, round and round, and the dish given up for errands. In
-	// batch bm3_pairD (2026-11-28), "that's more errands than it's worth" 33 times, a fried egg's salt, pepper and egg box among them.
-	if((A.kind == "fetch" || A.kind == "vend") && !bot.room_to_carry(null) && bot.holds_kitchen_stuff())
-		errands++
-		bot_log(bot, "[G.dish.name]: hands full - putting what I've got on the prep table first")
-		if(bot.suspend_goal_for(new /datum/bot_goal/lay_out_on_prep(G.prep)))
-			return GOAL_STEP_PENDING
 	var/sig = "[A.kind]|[A.desc]|[length(bot.owner.GetAllContents())]|[length(G.prep.loc.contents)]"
 	same_in_a_row = (sig == last_sig) ? same_in_a_row + 1 : 0
 	last_sig = sig
@@ -1994,51 +1985,3 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 #undef BOT_ENGINE_DEPTH
 #undef BOT_ENGINE_THINKS_OF
 #undef BOT_ENGINE_MAX_ERRANDS
-
-/// What a cook takes out for a dish (lay_leftovers_down's kitchen_stuff()): food, a condiment, a glass or a bowl, a knife or a rolling pin, a box
-/// of eggs. Not a drink it's having.
-/proc/bot_is_kitchen_stuff(obj/item/I)
-	if(istype(I, /obj/item/reagent_containers/food/drinks) && !istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass))
-		return FALSE
-	return istype(I, /obj/item/reagent_containers/food) || istype(I, /obj/item/reagent_containers/glass/bowl) || istype(I, /obj/item/kitchen) || istype(I, /obj/item/storage/fancy/egg_box)
-
-/datum/bot_brain/proc/holds_kitchen_stuff()
-	for(var/obj/item/I in owner.held_items)
-		if(bot_is_kitchen_stuff(I))
-			return TRUE
-	return FALSE
-
-/// Over to the prep table with what's in its hands for the dish, and down on it.
-/datum/bot_goal/lay_out_on_prep
-	lawful = TRUE
-	doing = "laying things out on the prep table"
-
-/datum/bot_goal/lay_out_on_prep/New(obj/structure/table/prep)
-	. = ..()
-	target = prep
-
-/datum/bot_goal/lay_out_on_prep/get_strategies(datum/bot_brain/bot)
-	var/datum/bot_strategy/cook/S = new
-	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/lay_held_on_prep())
-	return list(S)
-
-/datum/bot_step/paced/lay_held_on_prep
-	max_clicks = 2
-	var/laid = 0
-
-/datum/bot_step/paced/lay_held_on_prep/start(datum/bot_brain/bot)
-	laid = 0
-	return bot.owner.Adjacent(bot.current_goal?.target)
-
-/datum/bot_step/paced/lay_held_on_prep/do_click(datum/bot_brain/bot)
-	var/obj/structure/table/prep = bot.current_goal?.target
-	if(QDELETED(prep) || !bot.owner.Adjacent(prep))
-		return FALSE
-	for(var/obj/item/I in bot.owner.held_items)
-		if(bot_is_kitchen_stuff(I) && bot.use_tool_on(I, prep) && I.loc == prep.loc)
-			laid++
-			return TRUE
-	return FALSE
-
-/datum/bot_step/paced/lay_held_on_prep/finish(datum/bot_brain/bot)
-	return laid ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
