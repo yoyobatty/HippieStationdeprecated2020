@@ -1229,9 +1229,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	for(var/turf/T as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
 		if(gym_run || can_walk_lawfully_to(T))
 			return T
-		repair_door_plan = repair_doorstep(T)
-		if(repair_door_plan)
-			return T
 		LAZYSET(machine_blocked, REF(T), world.time + 3 MINUTES)
 		if(++tries >= 3)
 			break
@@ -1373,7 +1370,8 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_brain
 	var/cameras_fixed = 0
 
-/// The nearest dead camera this engineer has heard of (the AI's camera alarm, a dark screen at Security) or can see, that it can get to.
+/// The nearest dead camera this engineer has heard of (the AI's camera alarm, a dark screen at Security) or can see, that it can get to by its
+/// own ID: not worth asking the AI or the Brig to open up for.
 /datum/bot_brain/proc/find_camera_to_fix()
 	repair_door_plan = null
 	var/list/found = list()
@@ -1400,9 +1398,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	var/tries = 0
 	for(var/obj/machinery/camera/C as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
 		if(gym_run || can_walk_lawfully_to(C))
-			return C
-		repair_door_plan = repair_doorstep(get_turf(C))
-		if(repair_door_plan)
 			return C
 		LAZYSET(machine_blocked, REF(C), world.time + 3 MINUTES)
 		if(++tries >= 3)
@@ -2238,9 +2233,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	var/tries = 0
 	for(var/obj/machinery/firealarm/F as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
 		if(gym_run || can_walk_lawfully_to(F))
-			return F
-		repair_door_plan = repair_doorstep(get_turf(F))
-		if(repair_door_plan)
 			return F
 		LAZYSET(machine_blocked, REF(F), world.time + 3 MINUTES)
 		if(++tries >= 3)
