@@ -800,7 +800,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		if(carried_reagent_holder(reagent, bot_booster_dose(reagent)))
 			continue
 		var/obj/item/reagent_containers/loose = find_loose_reagent(reagent, bot_booster_dose(reagent))
-		if(loose)
+		if(loose && world.time >= next_chem_pickup)
+			next_chem_pickup = world.time + 90 SECONDS //one that can't be got to isn't tried every few seconds
 			return new /datum/bot_goal/botany_project_errand/botany_pickup(loose)
 	if(!L.asked_chems)
 		line_ask_for_chems(L)
@@ -1327,6 +1328,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/list/scanned_trays
 	/// Trays already given their dose.
 	var/list/yield_fixed
+	/// A beaker of Chemistry's is gone for when it was last tried.
+	var/next_chem_pickup = 0
 	/// Tray -> when it stops being held for the fix.
 	var/list/yield_hold_until
 	var/next_yield_ask = 0
@@ -1393,7 +1396,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		if(!is_workplace_tray(H) || !H.myseed || H.dead || !H.harvest || !is_project_tray(H) || !yield_held(H))
 			continue
 		var/obj/item/reagent_containers/loose = find_loose_reagent(/datum/reagent/diethylamine, bot_booster_dose(/datum/reagent/diethylamine))
-		if(loose)
+		if(loose && world.time >= next_chem_pickup)
+			next_chem_pickup = world.time + 90 SECONDS
 			return new /datum/bot_goal/botany_project_errand/botany_pickup(loose)
 		if(world.time > next_yield_ask)
 			next_yield_ask = world.time + 6 MINUTES
