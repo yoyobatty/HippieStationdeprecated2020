@@ -343,8 +343,10 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 			return TRUE
 		if("cell out")
 			bot.telemetry_ui_action(A, "take the cell out")
-			if(!bot.hand_free_for_pickup() && !bot.put_away(H.get_active_held_item()))
-				return FALSE
+			if(!bot.hand_free_for_pickup())
+				if(!bot.put_away(H.get_active_held_item()))
+					return FALSE
+				bot.hand_beat() //the hand's emptied, and the next click is the cell's
 			bot.use_atom(A) //apc.dm attack_hand(): the cell comes out into the hand
 			wait_for = 3
 			return TRUE
@@ -2148,3 +2150,209 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	if(length(stops) < 2)
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/job_round(stops)) //goals/job_rounds.dm
+
+// ---------------------------------------------------------------------------------------------
+// Fire alarms that are broken
+// ---------------------------------------------------------------------------------------------
+// A cracked fire alarm (stat BROKEN: a blast, a fight, a fire) doesn't set off the firelocks, and one with its detector disconnected at the
+// panel (a multitool) never sees a fire. The player's way (firealarm.dm attackby(), by the build stage): a screwdriver opens the panel; the
+// wirecutters cut the wires (stage 1); the crowbar takes the destroyed circuit out, which mends the break (stage 0); a new circuit goes in
+// (1), five lengths of cable (2) and the screwdriver shuts the panel. A disconnected detector is a multitool on the open panel.
+
+/// What's wrong with a fire alarm that hands can put right, or null.
+/proc/bot_firealarm_trouble(obj/machinery/firealarm/F)
+	if(QDELETED(F) || (F.flags_1 & NODECONSTRUCT_1))
+		return null
+	if(F.stat & BROKEN)
+		return "broken"
+	if(F.buildstage != 2)
+		return "unfinished"
+	if(!F.detecting)
+		return "detector off"
+	return null
+
+/// What a fire alarm's next step is, from what it shows now; null when it's right.
+/datum/bot_brain/proc/firealarm_next_action(obj/machinery/firealarm/F)
+	switch(F.buildstage)
+		if(2)
+			if(F.stat & BROKEN)
+				return F.panel_open ? "cut the wires" : "open the panel"
+			if(!F.detecting)
+				return F.panel_open ? "reconnect the detector" : "open the panel"
+			return F.panel_open ? "close the panel" : null
+		if(1)
+			if(F.stat & BROKEN)
+				return "pull the circuit"
+			return "wire it"
+		if(0)
+			return "circuit in"
+	return null
+
+/datum/bot_brain/proc/firealarm_needs(obj/machinery/firealarm/F)
+	. = list()
+	var/broken = F.stat & BROKEN //a cracked one goes down to its bare frame and back up
+	if(F.buildstage <= 0 || broken)
+		.[/obj/item/electronics/firealarm] = 1
+	if(F.buildstage <= 1 || broken)
+		.[/obj/item/stack/cable_coil] = 5
+
+/// The nearest fire alarm this engineer has heard of or can see wrong, that it can get to.
+/datum/bot_brain/proc/find_firealarm_to_fix()
+	repair_door_plan = null
+	var/list/found = list()
+	var/list/in_sight = view(7, owner)
+	for(var/obj/machinery/firealarm/F as anything in bot_instances_of(/obj/machinery/firealarm))
+		if(!bot_firealarm_trouble(F) || F.z != owner.z || !(gym_run || is_station_level(F.z)) || (gym_run && get_area(F) != get_area(owner)))
+			continue
+		var/key = REF(F)
+		if(LAZYACCESS(machine_blocked, key) > world.time || taken_by_another(F) || !bot_rebuild_place_ok(F))
+			continue
+		var/list/info = GLOB.bot_wreck_alarms[key]
+		if(!info)
+			info = list("since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
+			GLOB.bot_wreck_alarms[key] = info
+		if(world.time < info["since"] + info["notice"] && !(F in in_sight))
+			continue
+		if(in_bad_air(F) && !is_eva_ready())
+			continue
+		found[F] = get_dist(owner, F)
+	if(!length(found))
+		return null
+	var/tries = 0
+	for(var/obj/machinery/firealarm/F as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
+		if(gym_run || can_walk_lawfully_to(F))
+			return F
+		repair_door_plan = repair_doorstep(get_turf(F))
+		if(repair_door_plan)
+			return F
+		LAZYSET(machine_blocked, REF(F), world.time + 3 MINUTES)
+		if(++tries >= 3)
+			break
+	return null
+
+/datum/bot_duty/fix_firealarms
+	name = "mending a fire alarm"
+	jobs = list("Station Engineer", "Chief Engineer")
+	interval_min = 300
+	interval_max = 900
+	priority = 3
+
+/datum/bot_duty/fix_firealarms/try_start(datum/bot_brain/bot)
+	var/obj/machinery/firealarm/F = bot.find_firealarm_to_fix()
+	var/list/plan = bot.repair_door_plan
+	bot.repair_door_plan = null
+	return F ? bot.assign_goal(new /datum/bot_goal/fix_firealarm(F, plan)) : FALSE
+
+/datum/bot_goal/fix_firealarm
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "mending a fire alarm"
+
+/datum/bot_goal/fix_firealarm/New(obj/machinery/firealarm/F, list/door_plan)
+	. = ..()
+	target = F
+	set_door_plan(door_plan)
+
+/datum/bot_goal/fix_firealarm/door_reason()
+	return "mend a fire alarm"
+
+/datum/bot_goal/fix_firealarm/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = null
+
+/datum/bot_goal/fix_firealarm/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/fix_firealarm/S = new
+	S.steps = list(new /datum/bot_step/take_tool/screwdriver(), new /datum/bot_step/take_tool/wirecutters(), new /datum/bot_step/take_tool/crowbar(), new /datum/bot_step/get_firealarm_parts())
+	S.steps += steps_in()
+	S.steps += new /datum/bot_step/move_to()
+	S.steps += new /datum/bot_step/paced/fix_firealarm()
+	return list(S)
+
+/datum/bot_goal/fix_firealarm/on_success(datum/bot_brain/bot)
+	bot_tally("fire alarms mended")
+	bot_log(bot, "mended the fire alarm at [bot_coord(get_turf(target))] ([get_area_name(target, TRUE)])")
+	if(target)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
+	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/fix_firealarms), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+
+/datum/bot_goal/fix_firealarm/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 3 MINUTES)
+
+/datum/bot_strategy/fix_firealarm/is_feasible(datum/bot_brain/bot)
+	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/datum/bot_step/get_firealarm_parts
+	var/list/tried
+
+/datum/bot_step/get_firealarm_parts/execute(datum/bot_brain/bot)
+	var/obj/machinery/firealarm/F = bot.current_goal?.target
+	if(!istype(F) || QDELETED(F))
+		return GOAL_STEP_FAIL
+	var/list/needs = bot.firealarm_needs(F)
+	for(var/path in needs)
+		if(bot.apc_has(path, needs[path]))
+			continue
+		var/obj/item/wanted = path
+		if(LAZYFIND(tried, path))
+			bot_log(bot, "none to be had of [initial(wanted.name)] for the fire alarm at [bot_coord(get_turf(F))]")
+			return GOAL_STEP_FAIL
+		LAZYADD(tried, path)
+		var/datum/bot_goal/acquire_item_type/get = new
+		get.item_type = path
+		get.lawful = TRUE
+		get.doing = "getting [initial(wanted.name)] for a fire alarm"
+		return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+	return GOAL_STEP_SUCCESS
+
+/// By what the alarm shows: the panel, the wires, the circuit, cable, the panel shut.
+/datum/bot_step/paced/fix_firealarm
+	max_clicks = 16
+	var/last_action
+	var/repeats = 0
+
+/datum/bot_step/paced/fix_firealarm/start(datum/bot_brain/bot)
+	last_action = null
+	repeats = 0
+	var/obj/machinery/firealarm/F = bot.current_goal?.target
+	return istype(F) && !QDELETED(F) && bot.owner.Adjacent(F)
+
+/datum/bot_step/paced/fix_firealarm/do_click(datum/bot_brain/bot)
+	var/obj/machinery/firealarm/F = bot.current_goal?.target
+	var/mob/living/carbon/human/H = bot.owner
+	if(!istype(F) || QDELETED(F) || H.incapacitated() || !H.Adjacent(F))
+		return FALSE
+	var/action = bot.firealarm_next_action(F)
+	if(!action)
+		return FALSE
+	if(action == last_action)
+		if(++repeats >= 3)
+			bot_log(bot, "the fire alarm at [bot_coord(get_turf(F))]: [action] isn't taking - leaving it")
+			return FALSE
+	else
+		last_action = action
+		repeats = 0
+	H.face_atom(F)
+	var/obj/item/tool
+	switch(action)
+		if("open the panel", "close the panel")
+			tool = bot.find_carried_tool(/obj/item/screwdriver)
+		if("cut the wires")
+			tool = bot.find_carried_tool(/obj/item/wirecutters)
+		if("pull the circuit")
+			tool = bot.find_carried_tool(/obj/item/crowbar)
+		if("reconnect the detector")
+			tool = bot.find_carried_tool(/obj/item/multitool)
+		if("wire it")
+			tool = bot.carried_stack(/obj/item/stack/cable_coil, 5)
+		if("circuit in")
+			tool = bot.find_carried_tool(/obj/item/electronics/firealarm)
+	if(!tool)
+		return FALSE
+	bot.use_item_on(tool, F)
+	wait_for = 3
+	return TRUE
+
+/datum/bot_step/paced/fix_firealarm/finish(datum/bot_brain/bot)
+	var/obj/machinery/firealarm/F = bot.current_goal?.target
+	return (istype(F) && !QDELETED(F) && !bot_firealarm_trouble(F) && !F.panel_open) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
