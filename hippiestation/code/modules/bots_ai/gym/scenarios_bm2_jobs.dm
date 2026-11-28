@@ -1371,3 +1371,48 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 
 /datum/bot_scenario/duty/bm2_ward/walks_it_for_real/tour/setup()
 	duty_type = text2path("/datum/bot_duty/entertain")
+
+/// How long the station reads as "in trouble" at the start of a round (a look, not judged): patrols and tours wait while it does.
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "how long the station reads as in trouble" 1
+/datum/bot_scenario/duty/bm2_plain/trouble_at_the_start
+	name = "patrol: how long the station reads as in trouble from the start of the round (a look, not judged)"
+	desc = "Samples bot_station_in_trouble() every five seconds for three minutes of a round's start on the station's own map, and says how many of them were yes, and which of the four causes."
+	station_wide = TRUE
+	job = "Security Officer"
+	time_limit = 190 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/samples = 0
+	var/yes = 0
+	var/last_at = 0
+	var/list/why = list()
+
+/datum/bot_scenario/duty/bm2_plain/trouble_at_the_start/issue_goal()
+	return
+
+/datum/bot_scenario/duty/bm2_plain/trouble_at_the_start/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < last_at + 5 SECONDS)
+		return BOT_GYM_PENDING
+	last_at = world.time
+	GLOB.bot_trouble_looked_at = -INFINITY //not the five-second cache
+	samples++
+	if(bot_station_in_trouble())
+		yes++
+		var/list/causes = list()
+		if(bot_crew_dying_lately())
+			causes += "crew dying"
+		if(GLOB.security_level >= SEC_LEVEL_RED)
+			causes += "red alert"
+		if(bot_power_failing())
+			causes += "power"
+		if(bot_crystal_failing())
+			causes += "crystal"
+		why[jointext(causes, "+")]++
+	if(world.time - start_time > 175 SECONDS)
+		log_line("[yes] of [samples] samples in trouble: [json_encode(why)]")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
