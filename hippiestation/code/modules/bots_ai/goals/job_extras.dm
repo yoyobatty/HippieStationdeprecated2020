@@ -530,7 +530,12 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 			if(plan.ask_jobs)
 				plan.asked_at = world.time
 				bot_tally("departments asked for a bounty")
-				bot.say_after_typing("[bot_radio_prefix(plan.ask_freq)][pick("[plan.ask_label], Cargo's got a bounty up", "[plan.ask_label], there's a bounty on the board")] for [lowertext(B.name)], [B.reward] credits. If anybody's got any, drop it by the Cargo desk?")
+				// A dish: asked of the Cook as an order if the kitchen takes them (goals/recipe_engine.dm, in the tree that has it), so that one's made
+				// if there isn't one; the helper duty below brings it round either way
+				var/kitchen_kind = (plan.ask_label == "Kitchen") ? text2path("/datum/bot_request_kind/food_order") : null
+				var/dish = kitchen_kind ? call("/proc/bot_food_wanted")(lowertext(B.name)) : null
+				if(!(dish && bot.call_for(kitchen_kind, "Cook, can we get some [lowertext(B.name)] for a Cargo bounty, please? It pays [B.reward] credits. Drop it by the Cargo desk.", dish)))
+					bot.say_after_typing("[bot_radio_prefix(plan.ask_freq)][pick("[plan.ask_label], Cargo's got a bounty up", "[plan.ask_label], there's a bounty on the board")] for [lowertext(B.name)], [B.reward] credits. If anybody's got any, drop it by the Cargo desk?")
 			else if(!bot.gym_scripted && prob(60))
 				bot.say_after_typing(":u [pick("There's a bounty up", "Bounty board's got one", "Might do the bounty")] for [lowertext(B.name)]: [B.reward] credits. I'll round them up.")
 			wait_for = rand(1 SECONDS, 2 SECONDS)
