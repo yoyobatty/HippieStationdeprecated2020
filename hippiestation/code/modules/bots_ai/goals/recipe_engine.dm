@@ -356,7 +356,7 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 		S.kind = "loose"
 		S.item_type = path
 		return S
-	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet/secure_closet/freezer))
+	for(var/obj/structure/closet/C as anything in engine_closets())
 		if(C.opened || !kitchen_usable(C) || (C.locked && !C.allowed(owner)))
 			continue
 		var/holds = !!(locate(path) in C)
@@ -419,7 +419,7 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 		S.kind = "loose"
 		S.item_type = best.type
 		return S
-	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet/secure_closet/freezer))
+	for(var/obj/structure/closet/C as anything in engine_closets())
 		if(C.opened || !kitchen_usable(C) || (C.locked && !C.allowed(owner)))
 			continue
 		for(var/obj/item/reagent_containers/RC in C)
@@ -478,6 +478,16 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	GLOB.bot_product_reagents[path] = holds
 	return holds
 
+/// What a cook looks in for ingredients: the cold room's freezers and fridges, and a crate of food brought in from Cargo.
+/datum/bot_brain/proc/engine_closets()
+	. = list()
+	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet/secure_closet/freezer))
+		. += C
+	var/obj/structure/table/prep = engine_plan_prep && !QDELETED(engine_plan_prep) ? engine_plan_prep : (engine_prep && !QDELETED(engine_prep) ? engine_prep : find_prep_table())
+	for(var/obj/structure/closet/crate/C as anything in bot_instances_of(/obj/structure/closet/crate))
+		if(in_kitchen(C) && (!prep || get_dist(C, prep) <= 6)) //one that's been brought up to the prep table, not one that's sat in the corner of the room it was left in
+			. += C
+
 /// A sink to fill a container at.
 /datum/bot_brain/proc/engine_find_sink()
 	var/obj/structure/sink/best
@@ -501,6 +511,8 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	/// Everything that plan couldn't get, by type (the census reads it)
 	var/list/engine_missing_all
 	var/engine_plan_id = 0
+	/// The prep table the plan in hand is for
+	var/obj/structure/table/engine_plan_prep
 	/// While a way is being planned: the reagents it pours, so a glass with some of them left in it is one to use again
 	var/list/engine_glass_allowed
 	/// The table this cook is serving on, for as long as it's on a dish: the one that has fewest plates changes as it works
@@ -631,7 +643,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 			for(var/obj/item/I in box)
 				if(istype(I, path) && !(I.type in blacklist))
 					.++
-	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet/secure_closet/freezer))
+	for(var/obj/structure/closet/C as anything in engine_closets())
 		if(C.opened || !kitchen_usable(C) || (C.locked && !C.allowed(owner)))
 			continue
 		for(var/obj/item/I in C)
@@ -667,7 +679,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 			for(var/obj/item/reagent_containers/RC as anything in bot_instances_of(container_type))
 				if(isturf(RC.loc) && kitchen_usable(RC) && RC.reagents && RC.is_drainable() && !RC.anchored)
 					. += bot_engine_count_fluid(list(RC), reagent_path)
-		for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet/secure_closet/freezer))
+		for(var/obj/structure/closet/C as anything in engine_closets())
 			if(C.opened || !kitchen_usable(C) || (C.locked && !C.allowed(owner)))
 				continue
 			for(var/obj/item/reagent_containers/RC in C)
@@ -779,6 +791,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	bot_cookbook_init()
 	engine_missing = null
 	engine_missing_all = null
+	engine_plan_prep = prep
 	engine_plan_id++ //what's worked out for one dish (its blacklist, what's carried) isn't for the next: only what the kitchen has is shared in a memo
 	var/list/working = engine_working_set(prep)
 	var/datum/bot_way/W = dish.way
@@ -1578,6 +1591,99 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 	bot_log(src, "the kitchen's short of [short] and there's nothing to cook - asking Cargo for a food crate")
 	say_after_typing(";Cargo, can we get some food please? The kitchen's out of [short].")
 	return TRUE
+
+// ---------------------------------------------------------------------------------------------
+// The food crate
+// ---------------------------------------------------------------------------------------------
+
+/// A crate of food in Cargo's bay that nobody's brought in yet: the one the kitchen asked for (engine_restock_call()), or one Cargo ordered
+/// on its own account (goals/cargo.dm orders a Food Crate among its staples).
+/datum/bot_brain/proc/find_food_crate()
+	var/obj/structure/closet/crate/best
+	var/best_dist
+	for(var/obj/structure/closet/crate/C as anything in bot_instances_of(/obj/structure/closet/crate))
+		if(QDELETED(C) || !isturf(C.loc) || C.z != owner.z || findtext(C.name, "food crate") != 1 || taken_by_another(C) || LAZYACCESS(kitchen_blocked, C) > world.time)
+			continue
+		if(gym_run ? get_area(C) != get_area(owner) : !istype(get_area(C), /area/quartermaster))
+			continue
+		var/obj/structure/table/prep = find_prep_table()
+		if(prep && get_dist(C, prep) <= 3)
+			continue //it's in already
+		var/dist = get_dist(owner, C)
+		if(!best || dist < best_dist)
+			best = C
+			best_dist = dist
+	return best
+
+/// A clear tile in the kitchen beside the prep table, with no door next to it, to leave a crate on.
+/datum/bot_brain/proc/kitchen_crate_spot()
+	var/obj/structure/table/prep = find_prep_table()
+	if(!prep)
+		return null
+	for(var/turf/open/T in get_adjacent_open_turfs(prep))
+		if(!in_kitchen(T) || is_blocked_turf(T, TRUE))
+			continue
+		var/by_a_door = FALSE
+		for(var/obj/machinery/door/D in range(1, T))
+			by_a_door = TRUE
+			break
+		if(!by_a_door)
+			return T
+	return null
+
+/// Cargo's crate pulled into the kitchen, to be opened there: the kitchen's own errand, as the delivery to a department's door is Cargo's
+/// (bot_collabs.dm), with the same steps.
+/datum/bot_goal/deliver_crate/to_kitchen
+	doing = "bringing the food crate in from Cargo"
+
+/datum/bot_goal/deliver_crate/to_kitchen/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = null
+		return
+	doorstep = bot.kitchen_crate_spot()
+	if(!doorstep || !bot.can_walk_lawfully_to(doorstep) || !bot.can_walk_lawfully_to(target))
+		target = null
+
+/datum/bot_goal/deliver_crate/to_kitchen/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/cook/S = new
+	var/datum/bot_step/move_to/to_kitchen = new
+	to_kitchen.step_target = doorstep
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_crate(), to_kitchen, new /datum/bot_step/kitchen_crate_down())
+	return list(S)
+
+/datum/bot_goal/deliver_crate/to_kitchen/on_success(datum/bot_brain/bot)
+	bot_tally("food crates brought in")
+	bot.continue_cook_round()
+
+/datum/bot_goal/deliver_crate/to_kitchen/on_give_up(datum/bot_brain/bot)
+	bot.owner.stop_pulling()
+	if(target)
+		LAZYSET(bot.kitchen_blocked, target, world.time + 2 MINUTES)
+
+/// Let go of it in the kitchen.
+/datum/bot_step/kitchen_crate_down/execute(datum/bot_brain/bot)
+	var/obj/structure/closet/crate/C = bot.current_goal?.target
+	var/had_it = bot.owner.pulling == C
+	bot.owner.stop_pulling()
+	if(!had_it || QDELETED(C) || !bot.in_kitchen(C))
+		return GOAL_STEP_FAIL
+	bot_log(bot, "brought [C] into the kitchen")
+	return GOAL_STEP_SUCCESS
+
+/datum/bot_duty/cook_food_crate
+	name = "bringing the food crate in"
+	jobs = list("Cook")
+	priority = 5
+	interval_min = 300
+	interval_max = 700
+
+/datum/bot_duty/cook_food_crate/try_start(datum/bot_brain/bot)
+	if((bot.state == BOT_STATE_GOAL && bot.current_goal) || bot.next_food_order())
+		return FALSE
+	var/obj/structure/closet/crate/C = bot.find_food_crate()
+	if(!C)
+		return FALSE
+	return bot.assign_goal(new /datum/bot_goal/deliver_crate/to_kitchen(C))
 
 /// Hungry, with a cook in sight and nothing out on the counter: it asks for something, the way a player at the hatch does, and the cook hears it as
 /// an order (above). Whoever's hungry asks once in a couple of minutes. (goals/eat_and_drink.dm, have_meal)

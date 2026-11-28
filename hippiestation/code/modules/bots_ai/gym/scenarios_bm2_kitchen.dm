@@ -981,3 +981,45 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 				R.amount = 0
 	var/obj/item/reagent_containers/food/drinks/drinkingglass/G = new(first_marker("b"))
 	G.reagents.add_reagent(/datum/reagent/consumable/flour, 5)
+
+/datum/bot_scenario/kitchen/duty/food_crate
+	name = "kitchen engine: a food crate in Cargo's bay is brought into the kitchen and what's in it gets cooked with"
+	desc = "The kitchen has no flour, no milk, no eggs and no meat, and a crate of food from Cargo is sat at the far end. The cook goes for the crate, pulls it into the kitchen beside the prep table, and then makes something from what's in it."
+	time_limit = 240 SECONDS
+	layout = list(
+		"#####################",
+		"#Z...........p.u.t.b#",
+		"#...................#",
+		"#............N.s.B..#",
+		"#####################")
+	var/obj/structure/closet/crate/crate
+
+/datum/bot_scenario/kitchen/duty/food_crate/setup()
+	..()
+	var/turf/far = first_marker("Z")
+	crate = new /obj/structure/closet/crate(far)
+	crate.name = "food crate"
+	var/datum/supply_pack/pack = text2path("/datum/supply_pack/organic/food")
+	if(pack)
+		pack = new pack
+		for(var/path in pack.contains)
+			new path(crate)
+
+/datum/bot_scenario/kitchen/duty/food_crate/issue_goal()
+	var/datum/bot_duty/D = bot_duty_of(text2path("/datum/bot_duty/cook_food_crate"))
+	if(D && D.try_start(brain))
+		goal_attempts++
+		return
+	..() //once the crate's in, the cook's own round
+
+/datum/bot_scenario/kitchen/duty/food_crate/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/structure/table/prep = first_placed("b")
+	if(QDELETED(crate) || !prep)
+		return BOT_GYM_FAIL
+	var/in_the_kitchen = get_dist(crate, prep) <= 3 && !bot.pulling
+	if(!in_the_kitchen)
+		return BOT_GYM_PENDING
+	var/list/out = dishes_out()
+	return length(out) >= 1 ? BOT_GYM_PASS : BOT_GYM_PENDING
