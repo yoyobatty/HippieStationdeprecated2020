@@ -1869,3 +1869,190 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_step/paced/switch_on_telecomms/finish(datum/bot_brain/bot)
 	var/obj/machinery/telecomms/M = bot.current_goal?.target
 	return (istype(M) && !QDELETED(M) && M.toggled) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Firelocks a bomb took
+// ---------------------------------------------------------------------------------------------
+// A destroyed firelock leaves its frame in the doorway (firedoor.dm deconstruct()): dense, at the step where the cover plate's off and the
+// wires show. Two clicks put it back (a crowbar to pry the cover plate in, a wrench to bolt it down: the game's own steps); a frame further
+// gone wants its wires put back (five lengths of cable) or its circuit board (firelock electronics) first. Until then the doorway's shut
+// and the fire doors on that run of hall don't hold.
+
+/// firedoor.dm's CONSTRUCTION_* (undefined at the end of the file)
+#define BOT_FIRELOCK_PANEL_OPEN 1
+#define BOT_FIRELOCK_WIRES_EXPOSED 2
+#define BOT_FIRELOCK_GUTTED 3
+#define BOT_FIRELOCK_NOCIRCUIT 4
+
+/obj/structure/firelock_frame
+	/// Stood there when the map loaded: not a wreck
+	var/bot_mapped = FALSE
+
+/obj/structure/firelock_frame/Initialize(mapload)
+	. = ..()
+	bot_mapped = mapload
+
+/// What a firelock frame needs from the bot at this step that it hasn't got: cable, a circuit.
+/datum/bot_brain/proc/firelock_needs(obj/structure/firelock_frame/F)
+	. = list()
+	if(F.constructionStep >= BOT_FIRELOCK_GUTTED)
+		.[/obj/item/stack/cable_coil] = 5
+	if(F.constructionStep >= BOT_FIRELOCK_NOCIRCUIT)
+		.[/obj/item/electronics/firelock] = 1
+
+/// The nearest firelock frame this engineer has heard of or can see, that it can finish and get to.
+/datum/bot_brain/proc/find_firelock_to_build()
+	repair_door_plan = null
+	var/list/found = list()
+	var/list/in_sight = view(7, owner)
+	for(var/obj/structure/firelock_frame/F as anything in bot_instances_of(/obj/structure/firelock_frame))
+		if(QDELETED(F) || !isturf(F.loc) || F.z != owner.z || !(gym_run || is_station_level(F.z)) || (gym_run && get_area(F) != get_area(owner)))
+			continue
+		if(F.bot_mapped || (locate(/obj/machinery/door/firedoor) in F.loc))
+			continue
+		var/key = REF(F)
+		if(LAZYACCESS(machine_blocked, key) > world.time || taken_by_another(F) || !bot_rebuild_place_ok(F))
+			continue
+		var/list/info = GLOB.bot_wreck_alarms[key]
+		if(!info)
+			info = list("since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
+			GLOB.bot_wreck_alarms[key] = info
+		if(world.time < info["since"] + info["notice"] && !(F in in_sight))
+			continue
+		if(in_bad_air(F) && !is_eva_ready())
+			continue
+		found[F] = get_dist(owner, F)
+	if(!length(found))
+		return null
+	var/tries = 0
+	for(var/obj/structure/firelock_frame/F as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
+		if(gym_run || can_walk_lawfully_to(F))
+			return F
+		repair_door_plan = repair_doorstep(get_turf(F))
+		if(repair_door_plan)
+			return F
+		LAZYSET(machine_blocked, REF(F), world.time + 10 MINUTES)
+		if(++tries >= 3)
+			break
+	return null
+
+/datum/bot_duty/finish_firelocks
+	name = "putting a firelock back"
+	jobs = list("Station Engineer", "Chief Engineer")
+	interval_min = 300
+	interval_max = 900
+	priority = 3
+
+/datum/bot_duty/finish_firelocks/try_start(datum/bot_brain/bot)
+	var/obj/structure/firelock_frame/F = bot.find_firelock_to_build()
+	var/list/plan = bot.repair_door_plan
+	bot.repair_door_plan = null
+	return F ? bot.assign_goal(new /datum/bot_goal/build_firelock(F, plan)) : FALSE
+
+/datum/bot_goal/build_firelock
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "putting a firelock back"
+	var/turf/site
+
+/datum/bot_goal/build_firelock/New(obj/structure/firelock_frame/F, list/door_plan)
+	. = ..()
+	target = F
+	site = get_turf(F)
+	set_door_plan(door_plan)
+
+/datum/bot_goal/build_firelock/door_reason()
+	return "put a firelock back"
+
+/datum/bot_goal/build_firelock/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = null
+
+/datum/bot_goal/build_firelock/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/build_firelock/S = new
+	S.steps = list(new /datum/bot_step/take_tool/crowbar(), new /datum/bot_step/take_tool/wrench(), new /datum/bot_step/get_firelock_parts())
+	S.steps += steps_in()
+	S.steps += new /datum/bot_step/move_to()
+	S.steps += new /datum/bot_step/paced/build_firelock()
+	return list(S)
+
+/datum/bot_goal/build_firelock/on_success(datum/bot_brain/bot)
+	bot.doors_built++
+	bot_tally("firelocks put back")
+	bot_log(bot, "put the firelock back at [bot_coord(site)]")
+	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/finish_firelocks), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+
+/datum/bot_goal/build_firelock/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+
+/datum/bot_strategy/build_firelock/is_feasible(datum/bot_brain/bot)
+	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/datum/bot_step/get_firelock_parts
+	var/list/tried
+
+/datum/bot_step/get_firelock_parts/execute(datum/bot_brain/bot)
+	var/obj/structure/firelock_frame/F = bot.current_goal?.target
+	if(!istype(F) || QDELETED(F))
+		return GOAL_STEP_FAIL
+	var/list/needs = bot.firelock_needs(F)
+	for(var/path in needs)
+		if(bot.apc_has(path, needs[path]))
+			continue
+		var/obj/item/wanted = path
+		if(LAZYFIND(tried, path))
+			bot_log(bot, "none to be had of [initial(wanted.name)] for the firelock at [bot_coord(F)]")
+			return GOAL_STEP_FAIL
+		LAZYADD(tried, path)
+		var/datum/bot_goal/acquire_item_type/get = new
+		get.item_type = path
+		get.lawful = TRUE
+		get.doing = "getting [initial(wanted.name)] for a firelock"
+		return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+	return GOAL_STEP_SUCCESS
+
+/// From beside the frame, each step by what the frame shows: the circuit in, the wires, the cover plate pried in, the bolts.
+/datum/bot_step/paced/build_firelock
+	max_clicks = 12
+	var/last_step = 0
+	var/repeats = 0
+
+/datum/bot_step/paced/build_firelock/start(datum/bot_brain/bot)
+	last_step = 0
+	repeats = 0
+	var/obj/structure/firelock_frame/F = bot.current_goal?.target
+	return istype(F) && !QDELETED(F) && bot.owner.Adjacent(F)
+
+/datum/bot_step/paced/build_firelock/do_click(datum/bot_brain/bot)
+	var/obj/structure/firelock_frame/F = bot.current_goal?.target
+	var/mob/living/carbon/human/H = bot.owner
+	if(!istype(F) || QDELETED(F) || H.incapacitated() || !H.Adjacent(F))
+		return FALSE
+	if(F.constructionStep == last_step)
+		if(++repeats >= 3)
+			bot_log(bot, "the firelock frame at [bot_coord(get_turf(F))]: step [F.constructionStep] isn't taking - leaving it")
+			return FALSE
+	else
+		last_step = F.constructionStep
+		repeats = 0
+	H.face_atom(F)
+	var/obj/item/tool
+	switch(F.constructionStep)
+		if(BOT_FIRELOCK_NOCIRCUIT)
+			tool = bot.find_carried_tool(/obj/item/electronics/firelock)
+		if(BOT_FIRELOCK_GUTTED)
+			tool = bot.carried_stack(/obj/item/stack/cable_coil, 5)
+		if(BOT_FIRELOCK_WIRES_EXPOSED)
+			tool = bot.find_carried_tool(/obj/item/crowbar) //the cover plate pried back into place
+		if(BOT_FIRELOCK_PANEL_OPEN)
+			tool = bot.find_carried_tool(/obj/item/wrench) //bolted down: the firelock
+	if(!tool)
+		return FALSE
+	bot.use_tool_on(tool, F)
+	wait_for = 3
+	return TRUE
+
+/datum/bot_step/paced/build_firelock/finish(datum/bot_brain/bot)
+	var/datum/bot_goal/build_firelock/G = bot.current_goal
+	return (istype(G) && (locate(/obj/machinery/door/firedoor) in G.site)) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
