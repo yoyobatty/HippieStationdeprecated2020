@@ -1014,8 +1014,20 @@ GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
 	/// Chem dispensers it found too flat for a batch: weakref -> when it's worth looking at the screen again.
 	var/list/dispensers_flat
 
+/// Chem dispensers somebody's said on the medical channel are flat: weakref -> until when it should have charged (note_if_dispenser_flat()).
+/// Each medic found it out for itself, at the machine: in batch bm3_pairD (2026-11-28) 62 batches were walked to a flat dispenser and given up
+/// there, three medics coming back to it 11 to 17 times each.
+GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
+
 /datum/bot_brain/proc/dispenser_flat(obj/machinery/chem_dispenser/D)
-	return LAZYACCESS(dispensers_flat, WEAKREF(D)) > world.time
+	var/datum/weakref/W = WEAKREF(D)
+	if(LAZYACCESS(dispensers_flat, W) > world.time)
+		return TRUE
+	return GLOB.bot_dispensers_said_flat[W] > world.time && hears_medical_channel()
+
+/// A medic with a headset on: what's said on the medical channel reaches it.
+/datum/bot_brain/proc/hears_medical_channel()
+	return owner.stat == CONSCIOUS && istype(owner.ears, /obj/item/radio/headset) && (work_role() in list("Chemist", "Medical Doctor", "Chief Medical Officer", "Paramedic", "Geneticist", "Virologist"))
 
 /// At the machine, the screen read: if D hasn't the energy for `units` more, it's noted for as long as the recharge needs (2 to 15 minutes),
 /// said in the log, and TRUE. Not from across the room: a player sees the energy bar with the window open.
@@ -1027,9 +1039,15 @@ GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
 		return FALSE
 	var/per_ds = max(D.recharge_amount, 1) / 80 //recharge_amount every fourth machine tick, 2 s a tick
 	var/wait = clamp((needed - D.cell.charge) / per_ds, 2 MINUTES, 15 MINUTES)
-	LAZYSET(dispensers_flat, WEAKREF(D), world.time + wait)
+	var/datum/weakref/W = WEAKREF(D)
+	LAZYSET(dispensers_flat, W, world.time + wait)
 	bot_log(src, "[D] is nearly flat ([round(D.cell.charge * D.powerefficiency)]u of energy on its screen, this batch wants [units]u) - leaving it to charge")
 	bot_tally("dispenser too flat for a batch")
+	// Said on the medical channel, the first to find it, so the others don't walk over to find out for themselves
+	if(!(GLOB.bot_dispensers_said_flat[W] > world.time))
+		GLOB.bot_dispensers_said_flat[W] = world.time + wait
+		if(!gym_scripted && istype(owner.ears, /obj/item/radio/headset))
+			say_after_typing(":m " + bot_fresh_pick(src, list("Chem dispenser's about flat - leaving it to charge a few minutes.", "Dispenser's out of juice, give it a few minutes.", "Heads up, the chem dispenser needs a few minutes to charge.")))
 	return TRUE
 
 /// Why D wouldn't pour, as the machine would have it: the beaker full, too little energy for the pour (its own sum, not the readout), or off.

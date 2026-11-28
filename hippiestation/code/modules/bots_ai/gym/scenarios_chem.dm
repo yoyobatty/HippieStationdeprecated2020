@@ -531,3 +531,26 @@
 		return BOT_GYM_PASS
 	fail_reason = "[in_bottle] pills in the bottle, [on_tray] on the tray"
 	return BOT_GYM_FAIL
+
+/// The same flat dispenser, with a doctor about with its headset on: the chemist says so on the medical channel, and the doctor knows not to go.
+/datum/bot_scenario/chem_brew/flat_dispenser/said
+	name = "chem: the chemist who finds the dispenser flat says so on the medical channel, and a doctor with a headset knows to leave it"
+	desc = "As the flat dispenser, with a doctor wearing a medical headset in the room. Once the chemist has read the screen, the doctor counts the dispenser as charging too, without walking over (62 batches given up at a flat dispenser in batch bm3_pairD, each medic finding out for itself)."
+	var/mob/living/carbon/human/doctor
+
+/datum/bot_scenario/chem_brew/flat_dispenser/said/post_spawn()
+	..()
+	doctor = second_bot(get_step(first_marker("B"), EAST), "Doc Second")
+	doctor.mind.assigned_role = "Medical Doctor"
+	if(!doctor.ears)
+		doctor.equip_to_slot_or_del(new /obj/item/radio/headset/headset_med(doctor), ITEM_SLOT_EARS)
+
+/datum/bot_scenario/chem_brew/flat_dispenser/said/on_timeout()
+	. = ..()
+	if(. != BOT_GYM_PASS)
+		return
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	if(!doctor?.bot_brain || !doctor.bot_brain.dispenser_flat(D))
+		fail_reason = "the doctor doesn't know the dispenser's flat"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
