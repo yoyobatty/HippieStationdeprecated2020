@@ -1196,3 +1196,56 @@
 			return BOT_GYM_PASS
 	fail_reason = "harvested the mutant and got nothing: the species is gone"
 	return BOT_GYM_FAIL
+
+/// Whatever project the botanist picks for itself out of the game's lists, run to the end: mad scientists pick one at random (70% a mutant
+/// species or a crazy plant, 30% a written recipe), so each run is a different one. The bay has everything a real one has: the MegaSeed
+/// (contraband behind its panel), the NutriMax, a DNA manipulator and disks, an extractor, a counter, a screwdriver and a multitool, and
+/// 600u of mutagen (what Chemistry would have sent).
+/datum/bot_scenario/botany/bm2/project/random_project
+	name = "bm2 botany: a project the botanist picks for itself out of the game's lists, to the counter"
+	desc = "The mad scientist picks its own project (a mutant species, a crazy plant or a written recipe) and carries it through: buys, hacks, mutates, extracts and splices what it needs, grows it, and leaves some on the counter."
+	time_limit = 570 SECONDS
+	layout = list(
+		"################",
+		"#B.............#",
+		"#.H..H..H..H...#",
+		"#..............#",
+		"#.M..Z..K.t.u..#",
+		"#.N..Q..R......#",
+		"################")
+
+/datum/bot_scenario/botany/bm2/project/random_project/post_spawn()
+	..()
+	rand_seed(run_index * 7919) //a different project for each run number, the same one when it's run again (the servers all start from the same seed)
+	brain.botany_project = null
+	brain.next_botany_project_time = 0
+	brain.next_botany_check_time = world.time
+	pack(/obj/item/shovel/spade)
+	pack(/obj/item/screwdriver)
+	pack(/obj/item/multitool)
+	for(var/i in 1 to 3)
+		pack(/obj/item/disk/plantgene)
+	for(var/i in 1 to 2)
+		var/obj/item/reagent_containers/glass/beaker/bluespace/B = new(bot)
+		B.reagents.add_reagent(/datum/reagent/toxin/mutagen, 300)
+		bot.equip_to_slot_or_del(B, ITEM_SLOT_BACKPACK)
+
+/datum/bot_scenario/botany/bm2/project/random_project/botany_check()
+	var/datum/botany_project/P = brain.botany_project
+	if(P && !recipe)
+		recipe = P.recipe
+		log_line("SWEEP random project: [recipe.name] (base [recipe.base], [length(recipe.genes)] genes)")
+	if(!recipe)
+		if(world.time > start_time + 60 SECONDS)
+			fail_reason = "never started a project"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	var/obj/structure/table/T = first_placed("t")
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
+		if(G.seed && recipe.is_result(G.seed))
+			log_line("SWEEP random project: [recipe.name] on the counter")
+			return BOT_GYM_PASS
+	if(!P && recipe)
+		fail_reason = "gave up on [recipe.name]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
