@@ -30,12 +30,16 @@
 #define BOT_WAY_SLICE "slice"
 #define BOT_WAY_MIX "mix"
 #define BOT_WAY_CRAFT "craft"
+#define BOT_WAY_GRIND "grind"
 
 GLOBAL_LIST_EMPTY(bot_cookbook)
 /// lowertext(name) -> dish
 GLOBAL_LIST_EMPTY(bot_cookbook_names)
 /// The same by the words of the name alone, as bot_dish_line_words() reads them: "pilgrim s lunch"
 GLOBAL_LIST_EMPTY(bot_cookbook_words)
+/// First word of a dish's name -> the names (as bot_cookbook_words has them) that start with it: a spoken line is looked up word by word,
+/// not matched against every dish
+GLOBAL_LIST_EMPTY(bot_dish_by_first_word)
 /// Every way of making something, the ones a cook reaches for first at the front.
 GLOBAL_LIST_EMPTY(bot_food_ways)
 GLOBAL_VAR_INIT(bot_cookbook_ready, FALSE)
@@ -173,7 +177,10 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 		if(ispath(R.result, /obj/item/reagent_containers/food))
 			GLOB.bot_cookbook += D
 			GLOB.bot_cookbook_names[lowertext(D.name)] = D
-			GLOB.bot_cookbook_words[trim(bot_dish_line_words(lowertext(D.name)))] = D
+			var/dish_words = trim(bot_dish_line_words(lowertext(D.name)))
+			GLOB.bot_cookbook_words[dish_words] = D
+			var/first_word = copytext(dish_words, 1, findtext(dish_words, " ") || length(dish_words) + 1)
+			LAZYADD(GLOB.bot_dish_by_first_word[first_word], dish_words)
 	// The microwave, the slicing knife: what the food itself says
 	for(var/path in typesof(/obj/item/reagent_containers/food/snacks))
 		var/obj/item/reagent_containers/food/snacks/S = path
@@ -231,6 +238,14 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 		XW.tools = list(/obj/item/reagent_containers/food/drinks/drinkingglass)
 		XW.weight = 6
 		ways += XW
+	// The All-In-One Grinder's own button, "mix" (reagentgrinder.dm mix_complete()): a butter for each 15 units of milk in its beaker
+	var/datum/bot_way/BW = new
+	BW.kind = BOT_WAY_GRIND
+	BW.product = /obj/item/reagent_containers/food/snacks/butter
+	BW.fluids = list(/datum/reagent/consumable/milk = MILK_TO_BUTTER_COEFF)
+	BW.machine_type = /obj/machinery/reagentgrinder
+	BW.weight = 4
+	ways += BW
 	sortTim(ways, GLOBAL_PROC_REF(cmp_bot_way_weight))
 	GLOB.bot_food_ways = ways
 
@@ -523,6 +538,8 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 /// Whether the kitchen has a machine of a kind that works: not broken, not dirty, not unplugged. One that somebody else is using this minute
 /// is still one (the cook waits its turn); find_kitchen_machine() (goals/cook.dm) is the one that's free now.
 /datum/bot_brain/proc/engine_machine_exists(machine_type)
+	if(ispath(machine_type, /obj/machinery/reagentgrinder))
+		return !!engine_find_grinder(TRUE)
 	for(var/obj/machinery/M as anything in bot_instances_of(machine_type))
 		if(!in_kitchen(M) || (M.stat & (BROKEN|NOPOWER)) || M.panel_open || !M.anchored)
 			continue
@@ -533,6 +550,32 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 			continue
 		return TRUE
 	return FALSE
+
+/// The grinder to use: any of the kitchen's, the bar's or Botany's that works and that this ID can walk to (the kitchen has none of its own on
+/// most maps). A busy one counts when include_busy.
+/datum/bot_brain/proc/engine_find_grinder(include_busy)
+	var/obj/machinery/reagentgrinder/best
+	var/best_dist
+	for(var/obj/machinery/reagentgrinder/M as anything in bot_instances_of(/obj/machinery/reagentgrinder))
+		if(QDELETED(M) || M.z != owner.z || (M.stat & (BROKEN|NOPOWER)) || M.panel_open || !M.anchored || !M.beaker)
+			continue
+		var/area/AR = get_area(M)
+		if(gym_run ? AR != get_area(owner) : !(istype(AR, /area/crew_quarters/kitchen) || istype(AR, /area/crew_quarters/bar) || istype(AR, /area/hydroponics)))
+			continue
+		if(!include_busy && (M.operating || taken_by_another(M) || LAZYACCESS(kitchen_blocked, M) > world.time))
+			continue
+		var/dist = get_dist(owner, M)
+		if(best && dist >= best_dist)
+			continue
+		if(!can_walk_lawfully_to(M))
+			continue
+		best = M
+		best_dist = dist
+	return best
+
+/// A machine free to use now (the grinder the same way).
+/datum/bot_brain/proc/engine_free_machine(machine_type)
+	return ispath(machine_type, /obj/machinery/reagentgrinder) ? engine_find_grinder(FALSE) : find_kitchen_machine(machine_type)
 
 /// The next thing to do toward having `count` of an item of a kind: BOT_ENGINE_HAVE if it's got them, an action, or null if there's no way.
 /datum/bot_brain/proc/engine_resolve_item(path, count, list/blacklist, list/working, obj/structure/table/prep, depth, list/visiting, list/memo)
@@ -812,7 +855,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	return initial(R.name)
 
 /// The kinds of way the cook can do so far.
-GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WAY_PROCESS, BOT_WAY_SLICE, BOT_WAY_ROLL, BOT_WAY_MIX))
+GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WAY_PROCESS, BOT_WAY_SLICE, BOT_WAY_ROLL, BOT_WAY_MIX, BOT_WAY_GRIND))
 
 // ---------------------------------------------------------------------------------------------
 // One dish, start to finish
@@ -894,7 +937,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		bot_log(bot, "can't see how to make [G.dish.name]: no [bot.engine_missing || "way"] to be had")
 		return GOAL_STEP_FAIL
 	// The machine it wants is in use by somebody else: it waits its turn, as a person does, for a minute or two
-	if(A.kind == "make" && A.way.machine_type && !bot.find_kitchen_machine(A.way.machine_type))
+	if(A.kind == "make" && A.way.machine_type && !bot.engine_free_machine(A.way.machine_type))
 		if(++waited > 40)
 			bot_log(bot, "[G.dish.name]: the [bot_cook_name_of(A.way.machine_type)] hasn't come free - giving it up")
 			return GOAL_STEP_FAIL
@@ -990,7 +1033,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		if("make")
 			var/datum/bot_way/W = action.way
 			if(W.machine_type)
-				target = bot.find_kitchen_machine(W.machine_type)
+				target = bot.engine_free_machine(W.machine_type)
 				exclusive = TRUE
 			else
 				target = QDELETED(dish_goal.prep) ? null : dish_goal.prep
@@ -1005,7 +1048,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		if("water")
 			S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/kt_fill())
 		if("make")
-			S.steps = list(new /datum/bot_step/move_to(), action.way.machine_type ? new /datum/bot_step/paced/kt_machine() : new /datum/bot_step/paced/kt_table())
+			S.steps = list(new /datum/bot_step/move_to(), action.way.kind == BOT_WAY_GRIND ? new /datum/bot_step/paced/kt_grinder() : (action.way.machine_type ? new /datum/bot_step/paced/kt_machine() : new /datum/bot_step/paced/kt_table()))
 	return list(S)
 
 /// At the source: the legacy step (goals/cook.dm) except at the smartfridge, where it takes what the dish wants and not just a batch of three: a
@@ -1169,6 +1212,109 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 
 /datum/bot_step/paced/kt_machine/finish(datum/bot_brain/bot)
 	machine = null
+	return taken ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+/// The All-In-One Grinder, the way a player works it: the milk carton goes in as its beaker (the grinder's own beaker comes out into the hand),
+/// the "mix" button's pressed, and when it's done the butter on the grinder's tile is taken, the carton comes out and the grinder's beaker goes back.
+/datum/bot_step/paced/kt_grinder
+	max_clicks = 40
+	var/obj/machinery/reagentgrinder/grinder
+	var/obj/item/reagent_containers/old_beaker
+	var/obj/item/reagent_containers/carton
+	var/phase = 0
+	var/waited = 0
+	var/taken = 0
+	var/list/before_food
+
+/datum/bot_step/paced/kt_grinder/start(datum/bot_brain/bot)
+	var/datum/bot_goal/fetch_ingredient/kitchen_task/G = bot.current_goal
+	grinder = G?.target
+	phase = 0
+	waited = 0
+	taken = 0
+	carton = null
+	old_beaker = null
+	before_food = list()
+	if(!istype(grinder) || QDELETED(grinder) || !bot.owner.Adjacent(grinder))
+		return FALSE
+	for(var/obj/item/reagent_containers/food/snacks/F in get_turf(grinder))
+		before_food += F
+	return TRUE
+
+/datum/bot_step/paced/kt_grinder/do_click(datum/bot_brain/bot)
+	if(QDELETED(grinder) || !bot.owner.Adjacent(grinder))
+		return FALSE
+	switch(phase)
+		if(0) //the carton with most milk in it goes in as the beaker
+			if(grinder.operating)
+				wait_for = 10
+				return TRUE
+			var/most = 0
+			for(var/obj/item/reagent_containers/RC in bot.owner.GetAllContents())
+				if(!RC.is_drainable() || istype(RC, /obj/item/reagent_containers/food/snacks) || !bot.is_carried_deep(RC))
+					continue
+				var/milk = bot_engine_count_fluid(list(RC), /datum/reagent/consumable/milk)
+				if(milk >= MILK_TO_BUTTER_COEFF && milk > most)
+					most = milk
+					carton = RC
+			if(!carton)
+				return FALSE
+			old_beaker = grinder.beaker
+			bot.make_hand_free()
+			bot_log(bot, "putting [carton] into [grinder] for butter")
+			if(!bot.use_tool_on(carton, grinder) || grinder.beaker != carton)
+				return FALSE
+			phase = 1
+			return TRUE
+		if(1) //the "mix" button
+			bot.human_pause(grinder)
+			bot.owner.face_atom(grinder)
+			bot.telemetry_ui_action(grinder, "mix")
+			grinder.mix(bot.owner)
+			if(!grinder.operating)
+				return FALSE
+			phase = 2
+			return TRUE
+		if(2) //it shakes for five seconds, and the butter is made as it stops
+			if(grinder.operating || ++waited < 2)
+				wait_for = 10
+				return TRUE
+			phase = 3
+			return TRUE
+		if(3) //what's new on its tile, taken
+			for(var/obj/item/reagent_containers/food/snacks/F in get_turf(grinder))
+				if(F in before_food)
+					continue
+				if(bot.take_in_hand(F))
+					before_food += F
+					bot.put_away(F, allow_equip = FALSE)
+					taken++
+					return TRUE
+			phase = 4
+			return TRUE
+		if(4) //the carton comes out
+			bot.telemetry_ui_action(grinder, "eject")
+			grinder.eject(bot.owner)
+			phase = 5
+			return TRUE
+		if(5) //and the grinder's own beaker goes back where it was
+			phase = 6
+			if(old_beaker && !QDELETED(old_beaker) && !grinder.beaker)
+				bot.use_tool_on(old_beaker, grinder)
+			return TRUE
+		if(6)
+			if(carton && !QDELETED(carton) && (carton in bot.owner.held_items))
+				bot.put_away(carton, allow_equip = FALSE)
+			return FALSE
+	return FALSE
+
+/datum/bot_step/paced/kt_grinder/finish(datum/bot_brain/bot)
+	// Whatever happens it doesn't leave the carton in the grinder or its own beaker in a hand
+	if(!QDELETED(grinder) && carton && !QDELETED(carton) && grinder.beaker == carton)
+		grinder.eject(bot.owner)
+		if(old_beaker && !QDELETED(old_beaker) && !grinder.beaker)
+			bot.use_tool_on(old_beaker, grinder)
+	grinder = null
 	return taken ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// The prep table: the parts laid out on it, and the work done there - Make, a knife, a rolling pin, a pour.
@@ -1425,21 +1571,34 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 /proc/bot_dish_line_has(padded_msg, word)
 	return findtext(padded_msg, " [word] ") || findtext(padded_msg, " [word]s ") || findtext(padded_msg, " [word]es ")
 
-/// A dish named in a line (the longest name in it), or else a kind of dish ("a pizza"), or null.
+/// A word as it may be written in a name or a list of kinds: itself, and without its plural.
+/proc/bot_word_forms(word)
+	. = list(word)
+	if(length(word) > 3 && copytext(word, -1) == "s")
+		. += copytext(word, 1, -1)
+	if(length(word) > 4 && copytext(word, -2) == "es")
+		. += copytext(word, 1, -2)
+
+/// A dish named in a line (the longest name in it), or else a kind of dish ("a pizza"), or null. The line is read word by word against an index
+/// built once (bot_dish_by_first_word), not matched against all the dishes: it runs for every line anybody says that has an order word in it.
 /proc/bot_food_wanted(lower_msg)
 	bot_cookbook_init()
 	var/padded = bot_dish_line_words(lower_msg)
+	var/list/spoken = splittext(trim(padded), " ")
 	var/datum/bot_dish/best
 	var/best_length = 0
-	for(var/dish_words in GLOB.bot_cookbook_words)
-		if(length(dish_words) > best_length && bot_dish_line_has(padded, dish_words))
-			best = GLOB.bot_cookbook_words[dish_words]
-			best_length = length(dish_words)
+	for(var/spoken_word in spoken)
+		for(var/form in bot_word_forms(spoken_word))
+			for(var/dish_words in GLOB.bot_dish_by_first_word[form])
+				if(length(dish_words) > best_length && bot_dish_line_has(padded, dish_words))
+					best = GLOB.bot_cookbook_words[dish_words]
+					best_length = length(dish_words)
 	if(best)
 		return best
-	for(var/word in GLOB.bot_food_words)
-		if(bot_dish_line_has(padded, word))
-			return GLOB.bot_food_words[word]
+	for(var/spoken_word in spoken)
+		for(var/form in bot_word_forms(spoken_word))
+			if(form in GLOB.bot_food_words)
+				return GLOB.bot_food_words[form]
 	return null
 
 /// "Can I get a burger?" said in the kitchen or to the cook: the cook says it's coming, makes that next, and says so when it's out.
@@ -1604,7 +1763,9 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 	for(var/obj/structure/closet/crate/C as anything in bot_instances_of(/obj/structure/closet/crate))
 		if(QDELETED(C) || !isturf(C.loc) || C.z != owner.z || findtext(C.name, "food crate") != 1 || taken_by_another(C) || LAZYACCESS(kitchen_blocked, C) > world.time)
 			continue
-		if(gym_run ? get_area(C) != get_area(owner) : !istype(get_area(C), /area/quartermaster))
+		var/list/left_for_us = GLOB.bot_delivered_crates[C]
+		var/at_our_door = length(left_for_us) && left_for_us[1] == "kitchen"
+		if(!at_our_door && (gym_run ? get_area(C) != get_area(owner) : !istype(get_area(C), /area/quartermaster)))
 			continue
 		var/obj/structure/table/prep = find_prep_table()
 		if(prep && get_dist(C, prep) <= 3)
@@ -1652,6 +1813,7 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 	return list(S)
 
 /datum/bot_goal/deliver_crate/to_kitchen/on_success(datum/bot_brain/bot)
+	GLOB.bot_delivered_crates -= target //it's in: nobody's to collect it from the door
 	bot_tally("food crates brought in")
 	bot.continue_cook_round()
 
@@ -1682,6 +1844,11 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 		return FALSE
 	var/obj/structure/closet/crate/C = bot.find_food_crate()
 	if(!C)
+		return FALSE
+	// The bay's doors may not open for this ID: it doesn't set off for them. It asks Cargo, over the radio, to bring the crate up to the
+	// kitchen's door (bot_collabs.dm ask_cargo_for(): a Cargo Technician takes it round, and says when it's there)
+	if(!bot.can_walk_lawfully_to(C))
+		bot.ask_cargo_for(/datum/supply_pack/organic/food, "the food crate in the bay brought up", "kitchen", /obj/item/reagent_containers/food/condiment/flour)
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/deliver_crate/to_kitchen(C))
 

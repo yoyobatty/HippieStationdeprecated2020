@@ -13,7 +13,7 @@
 	max_goal_attempts = 3
 	layout = list(
 		"###############",
-		"#R.p.u.t..b...#",
+		"#R.p.u.t..b..Y#",
 		"#..........q..#",
 		"#H.K.M.N.s.B..#",
 		"###############")
@@ -55,6 +55,8 @@
 		place("M", new /obj/structure/closet/secure_closet/freezer/meat(T))
 	for(var/turf/T in markers["N"])
 		place("N", new /obj/machinery/vending/dinnerware(T))
+	for(var/turf/T in markers["Y"])
+		place("Y", new /obj/machinery/reagentgrinder(T))
 	for(var/turf/T in markers["s"])
 		place("s", new /obj/structure/sink/kitchen(T))
 	for(var/turf/T in markers["b"])
@@ -193,6 +195,12 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		if(!call("/proc/bot_food_wanted")(line))
 			fail_reason = "'[line]' was not read as an order for food"
 			return BOT_GYM_FAIL
+	// What reading a spoken line for an order costs (it's done for every line with an order word in it): a hundred of them, in the server's tick
+	var/read_started = world.tick_usage
+	for(var/i in 1 to 100)
+		call("/proc/bot_food_wanted")("can i get something for the crew please, the stew and a pie, or a pizza or two")
+	var/read_used = world.tick_usage - read_started
+	log_line("CENSUS: reading a hundred spoken lines for an order takes about [read_used < 0 ? "more than a tick" : "[round(read_used * world.tick_lag * 10 / 100, 0.1)] ms"]")
 	log_line("CENSUS: [ok] of [length(book)] dishes can be planned from the kitchen's own stock")
 	log_line("CENSUS doable: [english_list(doable)]")
 	var/list/singles = list()
@@ -254,6 +262,7 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		"#q..p..B...s..#",
 		"###############")
 	var/served_before = 0
+	var/choosing = FALSE
 	stock_table = FALSE
 	condiments = list()
 	/// Whether each dish is made from the pantry (the fridge, the cabinet, the vendor, the sink), rather than from its own ingredients laid out
@@ -283,18 +292,7 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	call("/proc/bot_cookbook_init")()
 	var/list/book = GLOB.vars["bot_cookbook"]
 	dishes = list()
-	if(from_pantry)
-		// What the pantry runs to, every fourth dish of it from this part's
-		var/list/doable = list()
-		var/list/memo = list()
-		for(var/datum/dish in book)
-			if(call(brain, "engine_next_action")(dish, first_placed("b"), memo))
-				doable += dish
-		for(var/i in 0 to (per_part - 1))
-			var/index = 1 + part + parts * i
-			if(index <= length(doable))
-				dishes += doable[index]
-	else
+	if(!from_pantry)
 		for(var/i in 1 to BOT_SWEEP_EACH)
 			var/sample = part * BOT_SWEEP_EACH + i - 1
 			var/index = 1 + round(sample * length(book) / BOT_SWEEP_TOTAL)
@@ -342,7 +340,26 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 				return copytext(line, at ? at + 2 : 1)
 	return "ran out of time"
 
+/// What the pantry runs to, every `parts`th dish of it from this part's. Worked out once the arena's up and running, not as the bot spawns.
+/datum/bot_scenario/kitchen/sweep/proc/choose_pantry_dishes()
+	choosing = TRUE //working out whether a path's walkable yields: the next tick's make_goal() mustn't choose again
+	var/list/book = GLOB.vars["bot_cookbook"]
+	var/list/doable = list()
+	var/list/memo = list()
+	for(var/datum/dish in book)
+		if(call(brain, "engine_next_action")(dish, first_placed("b"), memo))
+			doable += dish
+	for(var/i in 0 to (per_part - 1))
+		var/index = 1 + part + parts * i
+		if(index <= length(doable))
+			dishes += doable[index]
+	choosing = FALSE
+
 /datum/bot_scenario/kitchen/sweep/make_goal()
+	if(choosing)
+		return null
+	if(from_pantry && !length(dishes) && !dish_index && text2path("/datum/bot_goal/cook_dish/cook_recipe"))
+		choose_pantry_dishes()
 	if(!length(dishes) || dish_index >= length(dishes))
 		return null
 	active_dish = dishes[++dish_index]
@@ -364,8 +381,12 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	if(!length(dishes))
-		fail_reason = "no recipe engine in this build"
-		return BOT_GYM_FAIL
+		if(choosing)
+			return BOT_GYM_PENDING
+		if(!from_pantry || !text2path("/datum/bot_goal/cook_dish/cook_recipe") || dish_index)
+			fail_reason = "no recipe engine in this build"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING //the dishes are chosen as the first goal's issued
 	if(active_dish)
 		var/verdict
 		if(served() > served_before)
@@ -445,7 +466,7 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	time_limit = 590 SECONDS
 	layout = list(
 		"###############",
-		"#R.p.u.t..b...#",
+		"#R.p.u.t..b..Y#",
 		"#..........q..#",
 		"#H.K.M.N.s.B..#",
 		"###############")
@@ -604,6 +625,10 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 /datum/bot_scenario/kitchen/duty/restock/post_spawn()
 	..()
 	GLOB.vars["bot_food_crate_asked"] = -1000000 //one ask does for the whole station, and the arenas on a server share it
+
+/datum/bot_scenario/kitchen/duty/restock/issue_goal()
+	GLOB.vars["bot_food_crate_asked"] = -1000000 //another arena's cook on this server may have asked a moment ago
+	..()
 
 /datum/bot_scenario/kitchen/duty/restock/check()
 	if(bot_lost())
@@ -826,7 +851,7 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 /datum/bot_scenario/kitchen/sweep/pantry/whole
 	ladder_only = TRUE
 	parts = 12
-	per_part = 8
+	per_part = 9
 
 /datum/bot_scenario/kitchen/sweep/pantry/whole/w01
 	name = "kitchen sweep of the whole pantry 01: every twelfth dish it can make from raw stock"
@@ -1023,3 +1048,51 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		return BOT_GYM_PENDING
 	var/list/out = dishes_out()
 	return length(out) >= 1 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/kitchen/duty/food_crate_locked
+	name = "kitchen engine: the food crate is behind a door its ID doesn't open, so the cook asks Cargo to bring it up and doesn't walk there"
+	desc = "A food crate in a bay whose door wants Cargo access. The cook doesn't set off for it and walk up to the door: it asks Cargo for the crate to be brought to the kitchen, which Cargo's own deliveries (bot_collabs.dm) do."
+	time_limit = 60 SECONDS
+	layout = list(
+		"###################",
+		"#Z..#.p.u.t.b.....#",
+		"#...D.............#",
+		"#...#N.s.B........#",
+		"###################")
+	var/obj/structure/closet/crate/crate
+
+/datum/bot_scenario/kitchen/duty/food_crate_locked/setup()
+	..()
+	var/list/asked = GLOB.vars["bot_cargo_asked"]
+	asked?.Cut()
+	var/list/deliveries = GLOB.vars["bot_cargo_deliveries"]
+	deliveries?.Cut()
+	var/obj/machinery/door/airlock/A = new(first_marker("D")) //the pantry's build wiped the one the arena made
+	A.req_access = list(ACCESS_CARGO)
+	crate = new /obj/structure/closet/crate(first_marker("Z"))
+	crate.name = "food crate"
+
+/datum/bot_scenario/kitchen/duty/food_crate_locked/issue_goal()
+	var/datum/bot_duty/D = bot_duty_of(text2path("/datum/bot_duty/cook_food_crate"))
+	if(D)
+		D.try_start(brain)
+
+/datum/bot_scenario/kitchen/duty/food_crate_locked/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/airlock/A = locate(/obj/machinery/door/airlock) in first_marker("D")
+	if(A && get_dist(bot, A) <= 1)
+		fail_reason = "walked up to the bay's door for it"
+		return BOT_GYM_FAIL
+	var/list/deliveries = GLOB.vars["bot_cargo_deliveries"]
+	for(var/pack in deliveries)
+		var/list/entry = deliveries[pack]
+		if(length(entry) && entry[1] == "kitchen")
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/kitchen/stocked/butter
+	name = "kitchen engine: buttered toast, with the butter made in the grinder (the milk carton in as its beaker, the mix button, the butter off its tile)"
+	desc = "No butter in the kitchen, and an All-In-One Grinder at the end of the counter. The cook bakes bread, takes milk out of the fridge, puts the carton into the grinder, presses mix, takes the butter and makes buttered toast."
+	dish_name = "Buttered Toast"
+	time_limit = 300 SECONDS
