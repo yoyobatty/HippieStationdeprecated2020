@@ -293,7 +293,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	for(var/obj/item/held in owner.held_items)
 		if(held != I && is_botany_tool(held))
 			put_away_botany(held)
-	return ready_in_hand(I)
+	return ready_in_hand(I, TRUE) //paced: a hand emptied to make room is an input of its own, and the draw the next, a beat later (bot_human.dm)
 
 /// Somewhere for it without putting anything else down: a free hand, or room in the bag.
 /datum/bot_brain/proc/has_room_for(obj/item/I)
