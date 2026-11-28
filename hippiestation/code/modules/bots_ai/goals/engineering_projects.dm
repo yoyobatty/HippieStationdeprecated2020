@@ -1732,3 +1732,140 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_step/paced/build_airlock/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/build_airlock/G = bot.current_goal
 	return (istype(G) && (locate(/obj/machinery/door/airlock) in G.site)) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Telecomms
+// ---------------------------------------------------------------------------------------------
+// A telecomms machine can be switched off at its own panel (a multitool in hand, "Power Status": machine_interactions.dm Topic()): a
+// saboteur's quietest way to cut the station's radio, and no crew call reaches Security or Medbay while the hub or a server is off. An
+// engineer finds out the way anybody does: a radio call of its own that didn't get out (radio_call_lost(), bot_radio.dm), a machine it can
+// see dark in the Telecommunications room, or the alarm a minute or three after. It goes to the machine with a multitool and presses the
+// switch: the machine's own Topic() does the work.
+
+/// Whether anybody's radio call has gone unheard lately.
+/proc/bot_radio_calls_failing()
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(B.radio_dead_until > world.time)
+			return TRUE
+	return FALSE
+
+/datum/bot_brain
+	var/telecomms_switched_on = 0
+
+/// The nearest telecomms machine switched off that this engineer knows of and can get to.
+/datum/bot_brain/proc/find_telecomms_to_switch_on()
+	repair_door_plan = null
+	var/list/found = list()
+	var/list/in_sight = view(7, owner)
+	var/calls_failing = bot_radio_calls_failing()
+	for(var/obj/machinery/telecomms/M as anything in GLOB.telecomms_list)
+		if(QDELETED(M) || M.toggled || M.z != owner.z || !(gym_run || is_station_level(M.z)) || (M.flags_1 & NODECONSTRUCT_1))
+			continue
+		if(gym_run && get_area(M) != get_area(owner))
+			continue
+		var/key = REF(M)
+		if(LAZYACCESS(machine_blocked, key) > world.time || taken_by_another(M))
+			continue
+		var/list/info = GLOB.bot_wreck_alarms[key]
+		if(!info)
+			info = list("since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
+			GLOB.bot_wreck_alarms[key] = info
+		if(!calls_failing && world.time < info["since"] + info["notice"] && !(M in in_sight))
+			continue
+		found[M] = get_dist(owner, M)
+	if(!length(found))
+		return null
+	var/tries = 0
+	for(var/obj/machinery/telecomms/M as anything in sortTim(found, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE))
+		if(gym_run || can_walk_lawfully_to(M))
+			return M
+		repair_door_plan = repair_doorstep(get_turf(M))
+		if(repair_door_plan)
+			return M
+		LAZYSET(machine_blocked, REF(M), world.time + 10 MINUTES)
+		if(++tries >= 3)
+			break
+	return null
+
+/datum/bot_duty/telecomms_upkeep
+	name = "checking the telecomms"
+	jobs = list("Station Engineer", "Chief Engineer")
+	interval_min = 300
+	interval_max = 900
+	priority = 7 //the radio's out: ahead of a dead APC
+
+/datum/bot_duty/telecomms_upkeep/try_start(datum/bot_brain/bot)
+	var/obj/machinery/telecomms/M = bot.find_telecomms_to_switch_on()
+	var/list/plan = bot.repair_door_plan
+	bot.repair_door_plan = null
+	return M ? bot.assign_goal(new /datum/bot_goal/switch_on_telecomms(M, plan)) : FALSE
+
+/datum/bot_goal/switch_on_telecomms
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "switching the telecomms back on"
+
+/datum/bot_goal/switch_on_telecomms/New(obj/machinery/telecomms/M, list/door_plan)
+	. = ..()
+	target = M
+	set_door_plan(door_plan)
+
+/datum/bot_goal/switch_on_telecomms/door_reason()
+	return "switch the telecomms back on"
+
+/datum/bot_goal/switch_on_telecomms/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = null
+
+/datum/bot_goal/switch_on_telecomms/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/switch_on_telecomms/S = new
+	S.steps = list(new /datum/bot_step/take_tool/multitool())
+	S.steps += steps_in()
+	S.steps += new /datum/bot_step/move_to()
+	S.steps += new /datum/bot_step/paced/switch_on_telecomms()
+	return list(S)
+
+/datum/bot_goal/switch_on_telecomms/on_success(datum/bot_brain/bot)
+	bot.telecomms_switched_on++
+	bot_tally("telecomms machines switched back on")
+	bot_log(bot, "switched [target] back on in [get_area_name(target, TRUE)]")
+	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/telecomms_upkeep), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+
+/datum/bot_goal/switch_on_telecomms/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.machine_blocked, REF(target), world.time + 10 MINUTES)
+
+/datum/bot_strategy/switch_on_telecomms/is_feasible(datum/bot_brain/bot)
+	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/datum/bot_step/take_tool/multitool
+	tool_type = /obj/item/multitool
+
+/// The multitool in hand, and the machine's "Power Status" link.
+/datum/bot_step/paced/switch_on_telecomms
+	max_clicks = 4
+
+/datum/bot_step/paced/switch_on_telecomms/start(datum/bot_brain/bot)
+	var/obj/machinery/telecomms/M = bot.current_goal?.target
+	return istype(M) && !QDELETED(M) && bot.owner.Adjacent(M)
+
+/datum/bot_step/paced/switch_on_telecomms/do_click(datum/bot_brain/bot)
+	var/obj/machinery/telecomms/M = bot.current_goal?.target
+	if(!istype(M) || QDELETED(M) || !bot.owner.Adjacent(M) || M.toggled)
+		return FALSE
+	var/obj/item/multitool/tool = bot.find_carried_tool(/obj/item/multitool)
+	if(!tool || !bot.ready_in_hand(tool))
+		return FALSE
+	bot.human_pause(M)
+	if(QDELETED(M) || !bot.owner.Adjacent(M) || bot.owner.get_active_held_item() != tool)
+		return FALSE
+	bot.owner.face_atom(M)
+	bot.telemetry_ui_action(M, "power status")
+	usr = bot.owner
+	M.Topic("src=[REF(M)];input=toggle", list("src" = "[REF(M)]", "input" = "toggle")) //machine_interactions.dm: the window's own "Power Status" link
+	wait_for = 3
+	return FALSE
+
+/datum/bot_step/paced/switch_on_telecomms/finish(datum/bot_brain/bot)
+	var/obj/machinery/telecomms/M = bot.current_goal?.target
+	return (istype(M) && !QDELETED(M) && M.toggled) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL

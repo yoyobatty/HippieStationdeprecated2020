@@ -1263,3 +1263,66 @@
 			where += "[DA.name] in [get_area_name(DA, TRUE)] ([DA.x],[DA.y]) state [DA.state] anchored [DA.anchored]"
 	log_line("[length(where)] door frames on the station at the start: [english_list(where)]")
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Telecomms (goals/engineering_projects.dm /datum/bot_duty/telecomms_upkeep)
+// ---------------------------------------------------------------------------------------------
+
+/// Letters: t the telecomms server, B the engineer.
+/datum/bot_scenario/duty/telecomms_off
+	name = "telecomms: a server switched off at its panel is switched back on with a multitool"
+	desc = "Somebody switched a telecomms server off (a multitool, Power Status). The engineer takes a multitool, goes to it and presses the Power Status link: the machine's own Topic() switches it on."
+	job = "Station Engineer"
+	time_limit = 120 SECONDS
+	kit_backpack = list(/obj/item/multitool)
+	layout = list(
+		"############",
+		"#B.........#",
+		"#.....Q....#",
+		"############")
+
+/datum/bot_scenario/duty/telecomms_off/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/telecomms_upkeep")
+
+/datum/bot_scenario/duty/telecomms_off/setup()
+	for(var/turf/T in markers["Q"])
+		var/obj/machinery/telecomms/server/S = place("Q", new /obj/machinery/telecomms/server(T))
+		S.toggled = FALSE
+		S.update_power()
+
+/datum/bot_scenario/duty/telecomms_off/post_spawn()
+	..()
+	brain.diligence = 1
+	var/list/alarms = GLOB.vars["bot_wreck_alarms"]
+	if(islist(alarms))
+		for(var/obj/machinery/telecomms/S in placed["Q"])
+			alarms[REF(S)] = list("since" = world.time - 10 MINUTES, "notice" = 0)
+
+/datum/bot_scenario/duty/telecomms_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/telecomms/S = first_placed("Q")
+	return (S && !QDELETED(S) && S.toggled) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/telecomms_off/release_run()
+	for(var/obj/machinery/telecomms/S in placed["Q"])
+		qdel(S)
+
+/datum/bot_scenario/duty/telecomms_off/is_on
+	name = "telecomms: a server that's on is left alone (a multitool would switch it off)"
+	desc = "The server's on. The engineer has nothing to do there and never goes for it. Passes after fifteen seconds."
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/duty/telecomms_off/is_on/setup()
+	for(var/turf/T in markers["Q"])
+		place("Q", new /obj/machinery/telecomms/server(T))
+
+/datum/bot_scenario/duty/telecomms_off/is_on/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/telecomms/S = first_placed("Q")
+	if(!S?.toggled || goal_attempts)
+		fail_reason = "went at a server that was on"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 15 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
