@@ -344,7 +344,9 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		return FALSE
 	gulps++
 	bot.idle_fidget() //looks about between mouthfuls rather than staring at the machine
-	wait_for = rand(30, 80)
+	// A gulp every second or two, as a player clicks through a drink. It was every 3-8 s, a glass in hand for a minute or more: the Turing
+	// judge's least human windows for officers, engineers and the Captain were have_drink ones, the active hand full (batch bm3_pairG)
+	wait_for = rand(8, 20)
 	return TRUE
 
 /datum/bot_step/paced/drink_up/finish(datum/bot_brain/bot)
