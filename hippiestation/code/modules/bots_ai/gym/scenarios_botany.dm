@@ -263,3 +263,49 @@
 /datum/bot_scenario/botany/kitchen_asked/release_run() //the ask is this run's, not the next scenario's
 	GLOB.bot_kitchen_wants -= /obj/item/reagent_containers/food/snacks/grown/eggplant
 	return ..()
+
+/// A botanist's backpack full (a mid-shift botanist's) and a plant bag on its belt: the seed packets it puts away (put_away_botany(),
+/// goals/tend_hydroponics.dm) go in the plant bag. Six shifts' botanists took up 818 packets (batch bm3_pairD), and in a full backpack every
+/// packet stayed in hand and the bucket, the nutrient and the cultivator went down "for a moment" for each other some 700 times.
+/datum/bot_scenario/botany/seeds_in_plant_bag
+	name = "botanist with a full backpack puts its seed packets in the plant bag on its belt, not in its hands"
+	desc = "Five seed packets in hand one after another, the backpack full, a plant bag on the belt. Each goes in the plant bag."
+	time_limit = 10 SECONDS
+	layout = list(
+		"######",
+		"#B...#",
+		"######")
+
+/datum/bot_scenario/botany/seeds_in_plant_bag/issue_goal()
+	return
+
+/datum/bot_scenario/botany/seeds_in_plant_bag/post_spawn()
+	..()
+	for(var/i in 1 to 21)
+		new /obj/item/grenade/chem_grenade(bot.back)
+	var/obj/item/old_belt = bot.belt
+	if(old_belt)
+		bot.dropItemToGround(old_belt)
+		qdel(old_belt)
+	bot.equip_to_slot_or_del(new /obj/item/storage/bag/plants(bot), ITEM_SLOT_BELT)
+
+/datum/bot_scenario/botany/seeds_in_plant_bag/botany_check()
+	var/obj/item/storage/bag/plants/plant_bag = bot.belt
+	if(!istype(plant_bag))
+		fail_reason = "no plant bag on the belt to test with"
+		return BOT_GYM_FAIL
+	for(var/i in 1 to 5)
+		var/obj/item/seeds/tomato/S = new(get_turf(bot))
+		bot.put_in_hands(S)
+		brain.put_away_botany(S)
+	var/in_bag = 0
+	for(var/obj/item/seeds/S in plant_bag)
+		in_bag++
+	var/in_hands = 0
+	for(var/obj/item/seeds/S in bot.held_items)
+		in_hands++
+	log_line("[in_bag] packets in the plant bag, [in_hands] in its hands")
+	if(in_bag < 5)
+		fail_reason = "[in_bag] of 5 packets in the plant bag, [in_hands] in its hands"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

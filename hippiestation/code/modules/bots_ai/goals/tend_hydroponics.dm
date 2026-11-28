@@ -289,6 +289,12 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// plant bag (usually on the belt, first in put_away()'s order) gets emptied into the fridge.
 /datum/bot_brain/proc/put_away_botany(obj/item/I)
 	if(istype(I, /obj/item/seeds) && (I in owner.held_items))
+		// Into the plant bag it has on it (its belt, a hand, a pocket), where a botanist keeps its packets. In the backpack they filled its 21 slots:
+		// six shifts' botanists took up 818 packets (batch bm3_pairD, 2026-11-28), and with the bag full the bucket, the nutrient, the cultivator
+		// and the plant bag itself went down "for a moment" for each other some 700 times.
+		var/obj/item/storage/bag/plants/plant_bag = locate() in owner.contents
+		if(plant_bag && plant_bag != I && SEND_SIGNAL(plant_bag, COMSIG_TRY_STORAGE_INSERT, I, owner))
+			return TRUE
 		var/obj/item/storage/pack = owner.get_item_by_slot(ITEM_SLOT_BACK)
 		if(pack && SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, I, owner))
 			return TRUE
