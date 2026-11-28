@@ -457,11 +457,15 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		master.replace_beaker(bot.owner)
 		return GOAL_STEP_FAIL
 	// The window's own buttons (chem_master ui_act(), goals/reaction_planner.dm's press()): transfer to the buffer, the beaker out, then
-	// the make-a-pill/patch/bottle button with a name and a dose.
-	bot.human_pause(master)
+	// the make-a-pill/patch/bottle button with a name and a dose. A saboteur's superboom (goals/sabotage_grenades.dm) goes off by itself
+	// within the minute once it's made: no stopping to think between its buttons.
+	var/hurry = goal.recipe["kind"] == "sabotage"
+	if(!hurry)
+		bot.human_pause(master)
 	bot.press(master, "transfer", list("id" = "[reagent_type]", "amount" = amount, "to" = "buffer"))
 	bot.empty_master_beaker(master)
-	bot.human_pause(master)
+	if(!hurry)
+		bot.human_pause(master)
 	bot.press(master, "eject") //hands the (now clean) beaker back for reuse
 
 	var/form = goal.recipe["form"] == "patch" ? "patch" : (goal.recipe["form"] == "bottle" ? "bottle" : "pill")
@@ -471,7 +475,8 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	var/list/there_before = list()
 	for(var/obj/item/reagent_containers/C in here)
 		there_before += C
-	bot.human_pause(master)
+	if(!hurry)
+		bot.human_pause(master)
 	bot.press(master, "create", list("type" = form, "amount" = produce_amount, "volume" = vol_each, "name" = goal.recipe["label"]))
 	var/list/produced = list()
 	for(var/obj/item/reagent_containers/P in here)

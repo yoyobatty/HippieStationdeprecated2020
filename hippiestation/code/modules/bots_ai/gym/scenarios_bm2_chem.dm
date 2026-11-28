@@ -502,6 +502,7 @@
 	if(!text2path("/datum/bot_drink/planned"))
 		fail_reason = "no planner in this build"
 		return BOT_GYM_FAIL
+	call("/proc/bot_planned_drinks")(TRUE) //the whole menu, not what's been built so far
 	brain.hardened = FALSE
 	brain.sociability = 0.3
 	brain.temper = 0.5
@@ -657,7 +658,7 @@
 /datum/bot_scenario/chem_planned/picks/demand/setup()
 	..()
 	if(text2path("/datum/bot_planner")) //the fix's: by name, so "before" compiles
-		call("/proc/bot_note_chem_demand")(/datum/reagent/medicine/potass_iodide)
+		call("/proc/bot_note_chem_demand")(/datum/reagent/medicine/potass_iodide, first_marker("B"))
 
 /// Asked at the counter: "Chemist, can I get some perfluorodecalin please?"
 /datum/bot_scenario/chem_planned/picks/asked
@@ -777,7 +778,7 @@
 /datum/bot_scenario/chem_planned/picks/cryo/setup()
 	..()
 	if(text2path("/datum/bot_planner"))
-		call("/proc/bot_note_chem_demand")(/datum/reagent/medicine/cryoxadone)
+		call("/proc/bot_note_chem_demand")(/datum/reagent/medicine/cryoxadone, first_marker("B"))
 
 /datum/bot_scenario/chem_planned/picks/cryo/check()
 	if(bot_lost())
@@ -830,7 +831,7 @@
 
 /datum/bot_scenario/chem_brew/order_planned/post_spawn()
 	..()
-	GLOB.bot_chem_orders += list(list("label" = "ammonia", "area" = /area/bot_gym, "by" = "Hydroponics"))
+	GLOB.bot_chem_orders += list(list("label" = "ammonia", "area" = /area/bot_gym, "by" = "Hydroponics", "near" = get_area(bot)))
 
 /datum/bot_scenario/chem_brew/order_planned/make_goal()
 	return new /datum/bot_goal/synthesize_medicine() //its own choice of brew: the order first (brew_for_order())
