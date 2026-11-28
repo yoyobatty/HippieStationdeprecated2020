@@ -25,11 +25,13 @@ GLOBAL_LIST_INIT(bot_lawyer_lines, list(
 /// Somebody locked up that it hasn't been to see, and the timer on their cell.
 /datum/bot_brain/proc/find_client()
 	for(var/obj/machinery/door_timer/T as anything in bot_instances_of(/obj/machinery/door_timer))
-		if(!T.timing || T.z != owner.z)
+		if(!T.timing || T.z != owner.z || (gym_run && get_area(T) != get_area(owner)))
 			continue
 		for(var/turf/cell as anything in bot_get_cell_interior(T))
 			for(var/mob/living/carbon/human/H in cell)
-				if(H.stat != DEAD && !(WEAKREF(H) in clients_seen))
+				// A cell it can't get to isn't the end of it: the next one's looked at (solitary behind a door its card doesn't open stood
+				// between the Lawyer and everybody else in the brig)
+				if(H.stat != DEAD && !(WEAKREF(H) in clients_seen) && can_walk_lawfully_to(T))
 					return list(T, H)
 	return null
 
@@ -81,6 +83,7 @@ GLOBAL_LIST_INIT(bot_lawyer_lines, list(
 			var/datum/bot_wanted/W = bot_get_wanted_entry(H)
 			bot_say(bot.owner, ";Warden, it's the Lawyer. My client [H.real_name] is in for [W?.crime ? lowertext(W.crime) : "what, exactly"]. I'd like that looked at.")
 			bot_news("the Lawyer's taken on [H.real_name]", H)
+			bot_lawyer_plea(bot.owner, H) //whoever's in charge of the brig answers (goals/job_extras.dm)
 		if(2)
 			return FALSE
 	wait_for = 8 SECONDS

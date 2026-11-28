@@ -881,3 +881,69 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 /datum/bot_scenario/duty/bm2_plain/report_on_desk/on_timeout()
 	fail_reason = GLOB.bot_closed_cases[REF(body)] ? "closed the case and never left a report on the desk" : "never worked the case"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// The Lawyer and Security (job_extras.dm bot_lawyer_plea)
+// ---------------------------------------------------------------------------------------------
+
+/// A cell as the brig scenarios build one: a windoor opening south into it, a locker inside, the timer outside (scenarios_fixes1112.dm). The
+/// Lawyer's in the room above with the Warden; the client's in the cell on a running timer.
+/datum/bot_scenario/duty/bm2_plain/lawyer_answered
+	name = "lawyer: it sees its client in the cell, pleads with the Warden on the radio, and the Warden answers"
+	desc = "A prisoner in a cell on a running timer, a Warden in the brig office, and the Lawyer. It goes to the cell, says its piece to the Warden over the radio, and the Warden answers it a few seconds later: a reply, not a release: the timer's untouched."
+	duty_type = /datum/bot_duty/lawyer
+	job = "Lawyer"
+	time_limit = 90 SECONDS
+	layout = list(
+		"#########",
+		"#...Bi.a#",
+		"####d####",
+		"###.C.###",
+		"###..l###",
+		"#########")
+	var/mob/living/carbon/human/prisoner
+	var/mob/living/carbon/human/warden
+	var/obj/machinery/door_timer/timer
+	var/timer_before
+
+/datum/bot_scenario/duty/bm2_plain/lawyer_answered/setup()
+	var/id = "gymcell[rand(1, 99999)]"
+	var/obj/machinery/door/window/brigdoor/door = new(first_marker("d"))
+	door.dir = SOUTH
+	door.id = id
+	place("d", door)
+	var/obj/structure/closet/secure_closet/brig/locker = new(first_marker("l"))
+	locker.id = id
+	place("l", locker)
+	timer = new(first_marker("i"))
+	timer.id = id
+	timer.targets = list(door, locker)
+	timer.stat &= ~BROKEN
+	place("i", timer)
+
+/datum/bot_scenario/duty/bm2_plain/lawyer_answered/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG, ACCESS_COURT))
+	prisoner = stand_in(first_marker("C"), "Pat Prisoner")
+	prisoner.mind_initialize()
+	prisoner.mind.assigned_role = "Assistant"
+	warden = second_bot(first_marker("a"), "Wade Warden")
+	warden.mind.assigned_role = "Warden"
+	if(warden.bot_brain)
+		warden.bot_brain.register_security()
+	timer.set_timer(10 MINUTES)
+	timer.timer_start()
+	timer_before = timer.timer_duration
+
+/datum/bot_scenario/duty/bm2_plain/lawyer_answered/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(timer.timer_duration != timer_before || !timer.timing)
+		fail_reason = "the cell's timer was touched"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("answered the Lawyer about"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bm2_plain/lawyer_answered/on_timeout()
+	fail_reason = bot_transcript_said("seeing") ? "the Lawyer made its plea and the Warden never answered" : "the Lawyer never went to see its client"
+	return BOT_GYM_FAIL

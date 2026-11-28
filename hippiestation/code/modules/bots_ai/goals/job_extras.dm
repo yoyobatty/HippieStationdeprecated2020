@@ -645,9 +645,11 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 	/area/tcommsat, /area/engine/supermatter, /area/mine, /area/construction, /area/space, /area/science/xenobiology, /area/science/mixing,
 	/area/engine/atmos, /area/crew_quarters/toilet, /area/storage, /area/janitor, /area/lawoffice))
 
+/// Area -> when a round last went through it: anybody's, so two doctors don't both set off for the same three rooms
+GLOBAL_LIST_EMPTY(bot_ward_visited)
+
 /datum/bot_brain
-	/// Area -> when the round last went through it, and when it was found not to be somewhere it can go
-	var/list/wards_visited
+	/// Area -> when it was found not to be somewhere it can go
 	var/list/wards_blocked
 	var/next_ward_call = 0
 	/// Percent chance it runs the analyzer over somebody at a stop (a Bot Gym scenario says 100)
@@ -664,7 +666,7 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 	for(var/area/A as anything in GLOB.sortedAreas)
 		if(!(A.type in GLOB.the_station_areas) || is_type_in_list(A, GLOB.bot_ward_skip) || LAZYACCESS(wards_blocked, A) > world.time)
 			continue
-		areas[A] = (LAZYACCESS(wards_visited, A) || 0) + rand(0, 3 MINUTES) //a little chance in who's next
+		areas[A] = (GLOB.bot_ward_visited[A] || 0) + rand(0, 3 MINUTES) //a little chance in who's next
 	sortTim(areas, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE)
 	var/tries = 0
 	for(var/area/A as anything in areas)
@@ -674,7 +676,7 @@ GLOBAL_LIST_INIT(bot_ward_skip, list(/area/maintenance, /area/medical, /area/sec
 		for(var/turf/open/T in A)
 			if(T.z == owner.z && !T.density && !is_blocked_turf(T, TRUE) && !(locate(/obj/machinery/door) in T))
 				spots += T
-		LAZYSET(wards_visited, A, world.time) //gone to, or found to be no stop at all: not first in line next time either
+		GLOB.bot_ward_visited[A] = world.time //gone to, or found to be no stop at all: not first in line next time either
 		if(length(spots) < 12)
 			continue //a closet of a room
 		var/turf/spot = pick(spots)
@@ -1143,3 +1145,51 @@ GLOBAL_LIST_INIT(bot_clown_rehearsals, list("practises a pratfall, carefully.", 
 	bot_tally("forensic reports filed")
 	bot_say(bot.owner, pick("Left the forensic report on the desk for Security.", "Case notes are on the desk, if anybody wants them.", "Report's on the desk. Prints and all."))
 	return GOAL_STEP_SUCCESS
+
+// ---------------------------------------------------------------------------------------------
+// The Lawyer: Security answers
+// ---------------------------------------------------------------------------------------------
+// The Lawyer's call to the Warden about a client (goals/quiet_jobs.dm advise_client) went out on the radio and nobody ever answered it,
+// so every visit ended in a line to nobody. Whoever's in charge of the brig hears it (the Warden, else the Head of Security, else an
+// officer), and answers a few seconds on in its own way: a major charge is staying where it is, a strict one says the sentence stands,
+// an easy-going one says they'll look at the file. It's an answer, not a release: nothing about the cell's timer changes (a timer ended
+// early flushes the cell's trapdoor, bot_law.dm), and Space Law's sentences are the rulings'.
+
+/// Who answers for the brig, if anybody's on the level to.
+/proc/bot_brig_answerer(mob/living/carbon/human/lawyer)
+	var/datum/bot_brain/best
+	var/best_rank = 0
+	for(var/datum/bot_brain/B as anything in GLOB.bot_security_brains)
+		if(QDELETED(B) || QDELETED(B.owner) || B.owner.stat != CONSCIOUS || B.owner.z != lawyer.z || B.owner == lawyer || !B.radio_works() || B.gym_run != lawyer.bot_brain?.gym_run)
+			continue
+		var/rank = B.work_role() == "Warden" ? 3 : (B.work_role() == "Head of Security" ? 2 : 1)
+		if(rank > best_rank)
+			best = B
+			best_rank = rank
+	return best
+
+/// The answer to a plea for a client. Said on the radio a few seconds after the plea.
+/proc/bot_lawyer_plea(mob/living/carbon/human/lawyer, mob/living/carbon/human/client)
+	var/datum/bot_brain/answerer = bot_brig_answerer(lawyer)
+	if(!answerer)
+		return
+	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_answer_the_lawyer), WEAKREF(answerer.owner), WEAKREF(lawyer), WEAKREF(client)), rand(4 SECONDS, 8 SECONDS))
+
+/proc/bot_answer_the_lawyer(datum/weakref/answerer_ref, datum/weakref/lawyer_ref, datum/weakref/client_ref)
+	var/mob/living/carbon/human/answerer = answerer_ref.resolve()
+	var/mob/living/carbon/human/lawyer = lawyer_ref.resolve()
+	var/mob/living/carbon/human/client = client_ref.resolve()
+	if(QDELETED(answerer) || QDELETED(lawyer) || QDELETED(client) || answerer.stat != CONSCIOUS || !answerer.bot_brain)
+		return
+	var/datum/bot_wanted/W = bot_get_wanted_entry(client)
+	var/datum/bot_brain/B = answerer.bot_brain
+	var/line
+	if(W && W.severity >= BOT_CRIME_MAJOR)
+		line = pick("That's a serious charge, counsel. [client.first_name()] stays where they are.", "Not on that charge, counsel. Murder and the like aren't negotiable.", "No. It's a major crime, and the sentence stands.")
+	else if(B.strictness >= 0.6)
+		line = pick("The sentence stands, counsel. Take it up with the Captain if you like.", "[client.first_name()] should've thought of that before. They stay for their time.", "Noted, counsel. It doesn't change anything.")
+	else
+		line = pick("Fair enough, counsel. I'll look at the file.", "All right, I'll go over [client.first_name()]'s case. No promises.", "Noted. I'll see what the record says.")
+	bot_log(B, "answered the Lawyer about [client]: [line]")
+	bot_tally("lawyer's pleas answered")
+	bot_say(answerer, ";" + line)
