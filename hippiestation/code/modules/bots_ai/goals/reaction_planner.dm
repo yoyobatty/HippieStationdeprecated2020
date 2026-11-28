@@ -934,15 +934,19 @@ GLOBAL_LIST_INIT(bot_medicine_uses, list(
 	/datum/reagent/medicine/cryoxadone = list("cryo", "beaker", 0), //a beaker left in the lab for the cryo tubes (find_reachable_healing_beaker()), made when one's wanted
 ))
 
-/// Reagent type -> when somebody last went to look for it and found none (a doctor with no antitoxin pill for a poisoned patient, a cryo
-/// cell with no beaker for it): bot_note_chem_demand().
+/// Reagent type -> where somebody last went to look for it and found none, and when (a doctor with no antitoxin pill for a poisoned
+/// patient, a cryo cell with no beaker for it): area -> time, bot_note_chem_demand(). A chemist goes by what was wanted in its own Medbay.
 GLOBAL_LIST_EMPTY(bot_chem_demand)
-/// Asks of the chemist that haven't been made yet: bot_request, detail = the reagent.
+/// Asks of the chemist that haven't been made yet: bot_request -> the area of the chemist that heard it (bot_request.detail is the reagent).
 GLOBAL_LIST_EMPTY(bot_chem_wants)
 
-/// Somebody looked for this and Medbay had none.
-/proc/bot_note_chem_demand(reagent_type)
-	GLOB.bot_chem_demand[reagent_type] = world.time
+/// Somebody looked for this where they are and Medbay had none.
+/proc/bot_note_chem_demand(reagent_type, atom/where)
+	var/list/places = GLOB.bot_chem_demand[reagent_type]
+	if(!places)
+		places = list()
+		GLOB.bot_chem_demand[reagent_type] = places
+	places[get_area(where)] = world.time
 
 /// The machines this lab has beside the dispenser.
 /datum/bot_brain/proc/chem_lab_machines()
@@ -1011,10 +1015,16 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 		return null
 	var/list/stock = medbay_stock(fridge, near)
 	for(var/reagent in GLOB.bot_chem_demand.Copy())
-		if(world.time > GLOB.bot_chem_demand[reagent] + 15 MINUTES)
+		var/list/places = GLOB.bot_chem_demand[reagent]
+		var/mine = FALSE
+		for(var/area/where in places.Copy())
+			if(world.time > places[where] + 15 MINUTES)
+				places -= where
+			else if(is_medbay_chemistry(where))
+				mine = TRUE
+		if(!length(places))
 			GLOB.bot_chem_demand -= reagent
-			continue
-		if(stock[reagent] >= 2)
+		if(!mine || stock[reagent] >= 2)
 			continue
 		var/list/brew = planned_brew(reagent, null)
 		if(!brew)
@@ -1032,6 +1042,8 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 		if(world.time > R.made + 10 MINUTES || !who || who.stat == DEAD || QDELETED(who))
 			GLOB.bot_chem_wants -= R
 			continue
+		if(!is_medbay_chemistry(GLOB.bot_chem_wants[R]))
+			continue //heard by a chemist somewhere else
 		var/list/brew = planned_brew(R.detail, null)
 		if(!brew)
 			if(++R.failures >= 3)
@@ -1090,7 +1102,7 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 /datum/bot_request_kind/chem_order/attend(datum/bot_brain/bot, datum/bot_request/R)
 	if(!R.detail)
 		return
-	GLOB.bot_chem_wants |= R
+	GLOB.bot_chem_wants[R] = get_area(bot.owner)
 	bot_log(bot, "was asked for [bot_reagent_name(R.detail)]")
 	if(bot.state == BOT_STATE_WANDER && !bot.current_goal)
 		bot.assign_goal(new /datum/bot_goal/synthesize_medicine())
@@ -1273,7 +1285,7 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 		var/datum/bot_goal/take_from_fridge/G = new(F, wanted)
 		if(suspend_goal_for(G))
 			return TRUE
-	bot_note_chem_demand(wanted[antitox ? 1 : 2])
+	bot_note_chem_demand(wanted[antitox ? 1 : 2], owner)
 	bot_log(src, "nothing in the fridge for [bot_reagent_name(wanted[antitox ? 1 : 2])]: Medbay's gone without it")
 	return FALSE
 

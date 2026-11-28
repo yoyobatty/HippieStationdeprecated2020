@@ -198,7 +198,7 @@
 
 /datum/bot_scenario/chem_brew/order/post_spawn()
 	..()
-	GLOB.bot_chem_orders += list(list("label" = "unstable mutagen", "area" = /area/bot_gym, "by" = "Hydroponics"))
+	GLOB.bot_chem_orders += list(list("label" = "unstable mutagen", "area" = /area/bot_gym, "by" = "Hydroponics", "near" = get_area(bot)))
 
 /datum/bot_scenario/chem_brew/order/check()
 	if(bot_lost())

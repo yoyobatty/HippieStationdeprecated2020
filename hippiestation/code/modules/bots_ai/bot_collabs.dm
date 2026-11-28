@@ -296,6 +296,8 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	if(work_role() != "Chemist")
 		return null
 	for(var/list/order as anything in GLOB.bot_chem_orders)
+		if(gym_run && order["near"] && order["near"] != get_area(owner))
+			continue //a Bot Gym order made in another arena (the arenas share this list)
 		for(var/list/brew in GLOB.bot_brews)
 			if(brew["label"] == order["label"] && can_brew(brew))
 				return brew
