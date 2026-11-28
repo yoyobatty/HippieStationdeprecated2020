@@ -258,6 +258,9 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 		end_botany_project(TRUE)
 		return null
 	forget_lost_lab_trays()
+	var/datum/bot_goal/yield_fix = waiting_on_yield_fix() //a ripe mutant that would bear nothing, and diethylamine to be had (goals/plant_breeding.dm)
+	if(yield_fix)
+		return yield_fix
 	var/growing = FALSE
 	for(var/obj/machinery/hydroponics/H in P.lab_trays)
 		if(H.myseed && !H.dead && R.is_result(H.myseed))
