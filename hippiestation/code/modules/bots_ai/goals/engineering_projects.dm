@@ -192,7 +192,10 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 
 /datum/bot_goal/repair_apc/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/repair_apc/S = new
-	S.steps = list(new /datum/bot_step/take_tool/crowbar(), new /datum/bot_step/take_tool/screwdriver())
+	S.steps = list()
+	if(!(trouble in list("breaker off", "failed", "channels off"))) //those are the ID and the panel's buttons, no tools
+		S.steps += new /datum/bot_step/take_tool/crowbar()
+		S.steps += new /datum/bot_step/take_tool/screwdriver()
 	if(trouble == "smashed")
 		S.steps += new /datum/bot_step/take_tool/wirecutters()
 	S.steps += new /datum/bot_step/get_apc_supplies()
@@ -225,6 +228,11 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 /datum/bot_step/take_tool/wirecutters
 	tool_type = /obj/item/wirecutters
 
+/// How many times it's worth going for one kind of thing before it's none to be had: a part wanted three times is fetched three times (a
+/// fetch brings one), a stack twice (one stack, and another if that came up short).
+/proc/bot_fetch_tries(path, amount)
+	return ispath(path, /obj/item/stack) ? 2 : max(1, amount)
+
 /// What fixing this APC takes that isn't in the room: type -> how many (stacks: how much).
 /datum/bot_brain/proc/apc_needs(obj/machinery/power/apc/A)
 	. = list()
@@ -256,16 +264,30 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 		if(bot.apc_has(path, needs[path]))
 			continue
 		var/obj/item/wanted = path
-		if(LAZYFIND(tried, path))
+		if(LAZYACCESS(tried, path) >= bot_fetch_tries(path, needs[path]))
 			bot_log(bot, "none to be had of [initial(wanted.name)] for [A]")
 			return GOAL_STEP_FAIL
-		LAZYADD(tried, path)
+		LAZYSET(tried, path, LAZYACCESS(tried, path) + 1)
 		var/datum/bot_goal/acquire_item_type/get = new
 		get.item_type = path
 		get.lawful = TRUE
 		get.doing = "getting [initial(wanted.name)] for an APC"
 		return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 	return GOAL_STEP_SUCCESS
+
+/// The heaviest thing it's holding or carrying that isn't a tool: a crowbar or a screwdriver swung at the APC does the APC's own tool act, which
+/// takes the blow and does nothing. Any weapon-ish thing at all before a tool.
+/datum/bot_brain/proc/apc_smasher()
+	RETURN_TYPE(/obj/item)
+	var/obj/item/best
+	for(var/obj/item/I in owner.GetAllContents())
+		if(I.tool_behaviour || I.force <= 0 || istype(I, /obj/item/gun) || istype(I, /obj/item/stack) || istype(I, /obj/item/storage/backpack) || HAS_TRAIT(I, TRAIT_NODROP))
+			continue
+		if(I.loc == owner && !(I in owner.held_items))
+			continue //worn
+		if(!best || I.force > best.force)
+			best = I
+	return best || heaviest_smasher() //goals/crafting.dm: a tool's better than nothing
 
 /// What a player does next at this APC, from what it looks like now: one of a few words, or null when it's right. `pried`: the floor tile's
 /// been taken up at its turf, and goes back once the terminal's in.
@@ -299,6 +321,13 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 		return "lay tile"
 	if(!A.cell)
 		return A.opened ? "cell in" : "open"
+	var/needs_buttons = A.failure_timer || !A.operating || (A.cell.charge > 0 && (A.equipment == 0 || A.environ == 0))
+	if(needs_buttons)
+		// The window's the cover's: with the cover up (the hand takes the cell) or the wires bare nobody can work its buttons
+		if(A.panel_open)
+			return "close the panel"
+		if(A.opened)
+			return "close"
 	if(A.failure_timer)
 		return "reboot"
 	if(!A.operating)
@@ -322,8 +351,10 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 	var/pried = FALSE
 	var/last_action
 	var/repeats = 0
+	var/last_integrity = INFINITY
 
 /datum/bot_step/paced/fix_apc/start(datum/bot_brain/bot)
+	last_integrity = INFINITY
 	pried = FALSE
 	last_action = null
 	repeats = 0
@@ -338,8 +369,16 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 	var/action = bot.apc_next_action(A, pried)
 	if(!action)
 		return FALSE
-	// The same thing three times running and the APC no different: it isn't taking
-	if(action == last_action)
+	// The same thing three times running and the APC no different: it isn't taking (beating the cover off takes as many swings as it takes, so
+	// that one's judged by whether the frame's getting any weaker)
+	if(action == "smash")
+		if(A.obj_integrity >= last_integrity && ++repeats >= 6)
+			bot_log(bot, "[A]: the swings aren't doing anything - leaving it")
+			last_action = "stuck"
+			return FALSE
+		last_integrity = A.obj_integrity
+		last_action = action
+	else if(action == last_action)
 		if(++repeats >= 4)
 			bot_log(bot, "[A]: [action] isn't taking - leaving it")
 			last_action = "stuck"
@@ -352,7 +391,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 	switch(action)
 		if("smash")
 			// A cracked frame's cover can't be prised (apc.dm crowbar_act()): it's beaten off, as a player does
-			var/obj/item/hit = bot.heaviest_smasher()
+			var/obj/item/hit = bot.apc_smasher()
 			if(!hit)
 				return FALSE
 			bot.use_item_on(hit, A, TRUE)
@@ -367,7 +406,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 			bot.use_atom(A) //apc.dm attack_hand(): the cell comes out into the hand
 			wait_for = 3
 			return TRUE
-		if("unscrew board", "secure board")
+		if("unscrew board", "secure board", "close the panel")
 			var/obj/item/screwdriver/driver = bot.find_carried_tool(/obj/item/screwdriver)
 			if(!driver)
 				return FALSE
@@ -396,7 +435,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 					coil = locate() in next_to
 					if(coil)
 						break
-			if(!coil || !bot.try_pickup_target(coil))
+			if(!coil || !bot.try_pickup_target(coil, TRUE))
 				return FALSE
 			wait_for = 3
 			return TRUE
@@ -438,7 +477,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 				if(!tile)
 					pried = FALSE //no tile to be had: plating's a floor too
 					return TRUE
-				if(!bot.try_pickup_target(tile))
+				if(!bot.try_pickup_target(tile, TRUE))
 					pried = FALSE
 				return TRUE
 			bot.use_tool_on(tile, T)
@@ -463,6 +502,8 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 			if(A.coverlocked && !(A.stat & MAINT))
 				if(A.locked)
 					bot.human_pause(A)
+					if(QDELETED(A) || !H.Adjacent(A))
+						return FALSE
 					usr = H
 					bot.telemetry_ui_action(A, "swipe ID")
 					A.togglelock(H)
@@ -484,6 +525,8 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 			return TRUE
 		if("unlock", "lock")
 			bot.human_pause(A)
+			if(QDELETED(A) || !H.Adjacent(A))
+				return FALSE
 			usr = H
 			bot.telemetry_ui_action(A, "swipe ID")
 			A.togglelock(H)
@@ -504,7 +547,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 	if(!istype(A) || QDELETED(A))
 		return GOAL_STEP_FAIL
 	// Never left open: a cover off is a cell anybody can walk off with
-	if(A.opened && A.opened != BOT_APC_COVER_REMOVED && bot.owner.Adjacent(A) && !(A.stat & BROKEN))
+	if(A.opened && A.opened != BOT_APC_COVER_REMOVED && bot.owner.Adjacent(A) && !(A.stat & BROKEN) && A.has_electronics == BOT_APC_ELEC_SECURED)
 		var/obj/item/crowbar/bar = bot.find_carried_tool(/obj/item/crowbar)
 		if(bar)
 			bot.use_tool_on(bar, A)
@@ -769,10 +812,10 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	var/list/needs = bot.machine_needs(G.site)
 	for(var/path in needs)
 		var/obj/item/wanted = path
-		if(LAZYFIND(tried, path))
+		if(LAZYACCESS(tried, path) >= bot_fetch_tries(path, needs[path]))
 			bot_log(bot, "none to be had of [initial(wanted.name)] for the [G.result_name]")
 			return GOAL_STEP_FAIL
-		LAZYADD(tried, path)
+		LAZYSET(tried, path, LAZYACCESS(tried, path) + 1)
 		var/datum/bot_goal/acquire_item_type/away_from/get = new
 		get.item_type = path
 		get.lawful = TRUE
@@ -815,7 +858,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 				return list("wrench down", CF, /obj/item/wrench)
 			if(1)
 				if(!CF.circuit)
-					return board_to_fit(CF, /obj/item/circuitboard/computer)
+					return board_to_fit(CF, /obj/item/circuitboard/computer, result_type)
 				return list("screw the board in", CF, /obj/item/screwdriver)
 			if(2)
 				return list("wire", CF, /obj/item/stack/cable_coil)
@@ -830,7 +873,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 			if(1)
 				return list("wire", MF, /obj/item/stack/cable_coil)
 			if(2)
-				var/list/fit = board_to_fit(MF, /obj/item/circuitboard/machine)
+				var/list/fit = board_to_fit(MF, /obj/item/circuitboard/machine, result_type)
 				var/obj/item/circuitboard/machine/board = fit?[3] || bot_board_for_frame(MF)
 				if(!board)
 					return null
@@ -847,9 +890,10 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	return null
 
 /// The board for a frame: in hand if it's picked it up, else lying at the site (to be taken up first).
-/datum/bot_brain/proc/board_to_fit(obj/structure/frame/F, board_type)
+/datum/bot_brain/proc/board_to_fit(obj/structure/frame/F, board_type, result_type)
 	var/obj/item/circuitboard/board = find_carried_tool(board_type)
-	if(board && board.build_path)
+	// Only if it's this machine's: a bot that picked up another's board on the way builds the wrong thing
+	if(board && board.build_path && (ispath(board.build_path, result_type) || ispath(result_type, board.build_path)))
 		return list("put board in", F, board)
 	board = bot_board_for_frame(F)
 	return board ? list("take board", board, null) : null
@@ -892,7 +936,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 		var/got = reach(bot, on)
 		if(got != 1)
 			return got == 0
-		if(!bot.try_pickup_target(on))
+		if(!bot.try_pickup_target(on, TRUE))
 			return FALSE
 		wait_for = 3
 		return TRUE
@@ -903,7 +947,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 			var/got = reach(bot, tool)
 			if(got != 1)
 				return got == 0
-			if(!bot.try_pickup_target(tool))
+			if(!bot.try_pickup_target(tool, TRUE))
 				return FALSE
 			wait_for = 3
 			return TRUE
@@ -949,7 +993,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 /// A stack of this type with at least this much, lying at the site, taken up. Null if there isn't one.
 /proc/bot_pick_up_stack(datum/bot_brain/bot, turf/site, path, amount)
 	for(var/obj/item/stack/S as anything in bot_loose_parts(site, path))
-		if(S.get_amount() >= amount && bot.try_pickup_target(S))
+		if(S.get_amount() >= amount && bot.try_pickup_target(S, TRUE))
 			return S
 	return null
 
@@ -1154,8 +1198,8 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		return
 	if(!bot_rebuild_place_ok(T) || istype(where, /area/maintenance) || istype(where, /area/solar) || istype(where, /area/mine) || istype(where, /area/lavaland) || istype(where, /area/construction))
 		return
-	if(GLOB.bot_bad_floors[T])
-		return
+	if(GLOB.bot_bad_floors[T] || (locate(/obj/machinery/power/apc) in T) || (locate(/obj/machinery/power/terminal) in T))
+		return //(a tile prised up at an APC's terminal goes back down when the cable's in: the APC engineer's own)
 	if(length(GLOB.bot_bad_floors) >= BOT_BAD_FLOORS_MAX)
 		GLOB.bot_bad_floors.Cut(1, 2) //a whole deck blown out: the oldest are let go, they'll be seen when somebody walks by
 	GLOB.bot_bad_floors[T] = list("tile" = tile_type, "since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
@@ -1318,11 +1362,16 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /// A damaged tile prised up, damaged plating welded smooth, a tile laid: whatever the floor wants next.
 /datum/bot_step/paced/fix_floor
 	max_clicks = 8
+	var/made = 0
+
+/datum/bot_step/paced/fix_floor/start(datum/bot_brain/bot)
+	made = 0
+	return TRUE
 
 /datum/bot_step/paced/fix_floor/do_click(datum/bot_brain/bot)
 	var/turf/open/floor/F = bot.current_goal?.target
 	var/mob/living/carbon/human/H = bot.owner
-	if(!istype(F) || H.incapacitated() || !H.Adjacent(F))
+	if(!istype(F) || H.incapacitated() || !H.Adjacent(F) || ++made > max_clicks)
 		return FALSE
 	H.face_atom(F)
 	if(F.intact && (F.broken || F.burnt))
@@ -1458,15 +1507,17 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /// The panel open, the wires mended, the panel shut.
 /datum/bot_step/paced/fix_camera
 	max_clicks = 6
+	var/made = 0
 
 /datum/bot_step/paced/fix_camera/start(datum/bot_brain/bot)
+	made = 0
 	var/obj/machinery/camera/C = bot.current_goal?.target
 	return istype(C) && !QDELETED(C) && bot.owner.Adjacent(C)
 
 /datum/bot_step/paced/fix_camera/do_click(datum/bot_brain/bot)
 	var/obj/machinery/camera/C = bot.current_goal?.target
 	var/mob/living/carbon/human/H = bot.owner
-	if(!istype(C) || QDELETED(C) || H.incapacitated() || !H.Adjacent(C))
+	if(!istype(C) || QDELETED(C) || H.incapacitated() || !H.Adjacent(C) || ++made > max_clicks)
 		return FALSE
 	H.face_atom(C)
 	if(C.status && !C.panel_open)
@@ -1495,10 +1546,15 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 // a screwdriver to finish; or from nothing at a doorway: four sheets of metal for the assembly from the stack's menu, a wrench, a length of
 // cable, the electronics, a screwdriver.
 
+/// How long a frame somebody took apart on purpose is left to them
+#define BOT_BY_HAND_REST (10 MINUTES)
+
 /obj/structure/door_assembly
 	/// The access the airlock this frame came from had (set when it was destroyed): put back on the new electronics
 	var/list/bot_req_access
 	var/bot_one_access = FALSE
+	/// Taken apart by hand (deconstruct(TRUE)): somebody's moving or replacing it, so it isn't finished for them for a while
+	var/bot_by_hand_until = 0
 	/// Stood there when the map loaded: a mapper's unfinished doorway (Hippie has three in maintenance), not a wreck
 	var/bot_mapped = FALSE
 
@@ -1508,6 +1564,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /obj/machinery/door/airlock/deconstruct(disassembled = TRUE, mob/user)
 	var/turf/where = loc
+	gen_access() //req_access is made from its text the first time anything checks it: a door nobody's used yet has none
 	var/list/access = length(req_access) ? req_access.Copy() : null
 	var/one_of = FALSE
 	if(!access && length(req_one_access))
@@ -1520,6 +1577,8 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	if(frame)
 		frame.bot_req_access = access
 		frame.bot_one_access = one_of
+		if(disassembled)
+			frame.bot_by_hand_until = world.time + BOT_BY_HAND_REST
 
 /datum/bot_brain
 	var/doors_built = 0
@@ -1561,7 +1620,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	for(var/obj/structure/door_assembly/DA as anything in bot_instances_of(/obj/structure/door_assembly))
 		if(QDELETED(DA) || !isturf(DA.loc) || DA.z != owner.z || !(gym_run || is_station_level(DA.z)) || (gym_run && get_area(DA) != get_area(owner)))
 			continue
-		if((!DA.anchored && !gym_run) || DA.bot_mapped)
+		if((!DA.anchored && !gym_run) || DA.bot_mapped || world.time < DA.bot_by_hand_until)
 			continue //a frame somebody's carried about is not a doorway, and one the mapper left unfinished is theirs
 		var/key = REF(DA)
 		if(LAZYACCESS(machine_blocked, key) > world.time || taken_by_another(DA) || !bot_rebuild_place_ok(DA))
@@ -1653,10 +1712,10 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		if(bot.apc_has(path, needs[path]))
 			continue
 		var/obj/item/wanted = path
-		if(LAZYFIND(tried, path))
+		if(LAZYACCESS(tried, path) >= bot_fetch_tries(path, needs[path]))
 			bot_log(bot, "none to be had of [initial(wanted.name)] for the door at [bot_coord(G.site)]")
 			return GOAL_STEP_FAIL
-		LAZYADD(tried, path)
+		LAZYSET(tried, path, LAZYACCESS(tried, path) + 1)
 		var/datum/bot_goal/acquire_item_type/get = new
 		get.item_type = path
 		get.lawful = TRUE
@@ -1941,6 +2000,16 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /obj/structure/firelock_frame
 	/// Stood there when the map loaded: not a wreck
 	var/bot_mapped = FALSE
+	/// Taken apart by hand (deconstruct(TRUE)): somebody's moving it, so it's left to them for a while
+	var/bot_by_hand_until = 0
+
+/obj/machinery/door/firedoor/deconstruct(disassembled = TRUE)
+	var/turf/where = loc
+	. = ..()
+	if(disassembled && isturf(where))
+		var/obj/structure/firelock_frame/frame = locate() in where
+		if(frame)
+			frame.bot_by_hand_until = world.time + BOT_BY_HAND_REST
 
 /obj/structure/firelock_frame/Initialize(mapload)
 	. = ..()
@@ -1962,7 +2031,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	for(var/obj/structure/firelock_frame/F as anything in bot_instances_of(/obj/structure/firelock_frame))
 		if(QDELETED(F) || !isturf(F.loc) || F.z != owner.z || !(gym_run || is_station_level(F.z)) || (gym_run && get_area(F) != get_area(owner)))
 			continue
-		if(F.bot_mapped || (locate(/obj/machinery/door/firedoor) in F.loc))
+		if(F.bot_mapped || world.time < F.bot_by_hand_until || (locate(/obj/machinery/door/firedoor) in F.loc))
 			continue
 		var/key = REF(F)
 		if(LAZYACCESS(machine_blocked, key) > world.time || taken_by_another(F) || !bot_rebuild_place_ok(F))
@@ -2055,10 +2124,10 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		if(bot.apc_has(path, needs[path]))
 			continue
 		var/obj/item/wanted = path
-		if(LAZYFIND(tried, path))
+		if(LAZYACCESS(tried, path) >= bot_fetch_tries(path, needs[path]))
 			bot_log(bot, "none to be had of [initial(wanted.name)] for the firelock at [bot_coord(F)]")
 			return GOAL_STEP_FAIL
-		LAZYADD(tried, path)
+		LAZYSET(tried, path, LAZYACCESS(tried, path) + 1)
 		var/datum/bot_goal/acquire_item_type/get = new
 		get.item_type = path
 		get.lawful = TRUE
@@ -2272,6 +2341,9 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_goal/fix_firealarm/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/fix_firealarm/S = new
 	S.steps = list(new /datum/bot_step/take_tool/screwdriver(), new /datum/bot_step/take_tool/wirecutters(), new /datum/bot_step/take_tool/crowbar(), new /datum/bot_step/get_firealarm_parts())
+	var/obj/machinery/firealarm/alarm = target
+	if(istype(alarm) && !alarm.detecting)
+		S.steps.Insert(1, new /datum/bot_step/take_tool/multitool()) //the detector's reconnected with one
 	S.steps += steps_in()
 	S.steps += new /datum/bot_step/move_to()
 	S.steps += new /datum/bot_step/paced/fix_firealarm()
@@ -2303,10 +2375,10 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		if(bot.apc_has(path, needs[path]))
 			continue
 		var/obj/item/wanted = path
-		if(LAZYFIND(tried, path))
+		if(LAZYACCESS(tried, path) >= bot_fetch_tries(path, needs[path]))
 			bot_log(bot, "none to be had of [initial(wanted.name)] for the fire alarm at [bot_coord(get_turf(F))]")
 			return GOAL_STEP_FAIL
-		LAZYADD(tried, path)
+		LAZYSET(tried, path, LAZYACCESS(tried, path) + 1)
 		var/datum/bot_goal/acquire_item_type/get = new
 		get.item_type = path
 		get.lawful = TRUE
