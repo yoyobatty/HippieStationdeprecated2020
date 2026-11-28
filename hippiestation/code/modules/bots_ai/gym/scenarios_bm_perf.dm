@@ -600,3 +600,78 @@ GLOBAL_VAR_INIT(bot_gym_vanish_after, text2num(world.params["bot-gym-vanish"]))
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
 
+
+// ---------------------------------------------------------------------------------------------
+// Route searches through windows (can_breach_now(), bot_breach.dm)
+// ---------------------------------------------------------------------------------------------
+// A stress bench's tesla and aftermath phases (2026-11-28, spike-log=1, hippie_prof): 10 of the 17 ticks over 60 ms were bots' route searches
+// scoring the whole breach kit against every window and grille they passed (choose_breach_weapon 10-28 ms, is_carried 7-18 ms). These time
+// one search through a field of window columns and check what it finds.
+
+/datum/bot_scenario/breach_field
+	time_limit = 10 SECONDS
+	urgency_override = 2 //BOT_URGENCY_EMERGENCY: breaking through is allowed
+	layout = list(
+		"#########################",
+		"#.W.W.W.W.W.W.W.W.W.W.W.#",
+		"#.W.W.W.W.W.W.W.W.W.W.W.#",
+		"#.W.W.W.W.W.W.W.W.W.W.W.#",
+		"#BW.W.W.W.W.W.W.W.W.W.WG#",
+		"#.W.W.W.W.W.W.W.W.W.W.W.#",
+		"#.W.W.W.W.W.W.W.W.W.W.W.#",
+		"#.W.W.W.W.W.W.W.W.W.W.W.#",
+		"#########################")
+	var/searched = FALSE
+
+/datum/bot_scenario/breach_field/make_goal()
+	return null //the scenario searches for it
+
+/// One route search to G the way the hack-and-break pass makes it: how many times the kit was scored against an obstacle in it
+/// (choose_breach_weapon(), counted by name: null on a build without the count), and the tiles and windows on the route. Counted, not
+/// timed: a search can yield and go on a tick later, and the gym's ticks are full of other arenas.
+/datum/bot_scenario/breach_field/proc/search()
+	var/counted = ("breach_choices" in brain.vars)
+	var/before = counted ? brain.vars["breach_choices"] : 0
+	var/list/path = brain.try_path_to_no_climb(first_marker("G"), null)
+	var/windows = 0
+	for(var/turf/T in path)
+		if(locate(/obj/structure/window) in T)
+			windows++
+	return list(counted ? brain.vars["breach_choices"] - before : null, length(path), windows)
+
+/datum/bot_scenario/breach_field/armed
+	name = "perf: armed and in danger, a route search through a field of 66 windows finds the way through them, and how long it takes"
+	desc = "Eleven columns of grille and window between the bot and G, a fire axe in hand, urgency emergency. The hack-and-break pass goes through them. Logged: how many times the kit was scored against an obstacle in the search (before the per-tick answers in can_breach_now(), once for every window and grille it looked at)."
+	kit_hands = list(/obj/item/twohanded/fireaxe)
+
+/datum/bot_scenario/breach_field/armed/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(searched)
+		return BOT_GYM_PENDING
+	searched = TRUE
+	var/list/first = search()
+	sleep(world.tick_lag) //the next tick: answers worked out again
+	var/list/second = search()
+	log_line("route search through the window field, armed: the kit scored [isnull(first[1]) ? "(not counted)" : first[1]] times ([first[2]] tiles, [first[3]] windows on it); again a tick on: [isnull(second[1]) ? "(not counted)" : second[1]] times")
+	if(!first[2] || first[3] < 11)
+		fail_reason = "no route through the windows with a fire axe in hand ([first[2]] tiles, [first[3]] windows)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/breach_field/unarmed
+	name = "perf: unarmed and in danger, a route search through a field of windows finds no way through them (control)"
+	desc = "The same field with nothing in hand: nothing to break a window with, so no route. Passes before the per-tick answers too: it guards against one bot's answer standing for another's."
+
+/datum/bot_scenario/breach_field/unarmed/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(searched)
+		return BOT_GYM_PENDING
+	searched = TRUE
+	var/list/result = search()
+	log_line("route search through the window field, unarmed: the kit scored [isnull(result[1]) ? "(not counted)" : result[1]] times ([result[2]] tiles)")
+	if(result[2])
+		fail_reason = "found a route through the windows with nothing to break them ([result[2]] tiles, [result[3]] windows)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
