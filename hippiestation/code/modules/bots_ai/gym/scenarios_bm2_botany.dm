@@ -1205,6 +1205,7 @@
 	name = "bm2 botany: a project the botanist picks for itself out of the game's lists, to the counter"
 	desc = "The mad scientist picks its own project (a mutant species, a crazy plant or a written recipe) and carries it through: buys, hacks, mutates, extracts and splices what it needs, grows it, and leaves some on the counter."
 	time_limit = 570 SECONDS
+	time_lapse = 40 //4 s a cycle, half the speed of the other scenarios: plants don't die of waiting while the bot is off hacking and splicing
 	layout = list(
 		"################",
 		"#B.............#",

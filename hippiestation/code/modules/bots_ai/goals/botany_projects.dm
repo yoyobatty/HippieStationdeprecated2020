@@ -87,7 +87,14 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 		. += new path
 
 /proc/bot_seed_is_experimental(obj/item/seeds/S)
-	return copytext(S.name, 1, 13) == "experimental"
+	if(copytext(S.name, 1, 13) == "experimental")
+		return TRUE
+	// A seed copied out of produce (the harvest's and the extractor's Copy()) comes out with the plain name and the genes: it is what a
+	// recipe's result is, whatever it is called. Carrots with a drug in them went into the kitchen's fridge as kitchen carrots.
+	for(var/datum/botany_recipe/R as anything in GLOB.bot_botany_recipes + GLOB.bot_botany_generated)
+		if(length(R.genes) && R.is_result(S))
+			return TRUE
+	return FALSE
 
 /// S is an unmodified packet of exactly this species (a blue tomato is not a tomato).
 /proc/bot_seed_is_plain(obj/item/seeds/S, species)
