@@ -858,3 +858,10 @@
 	name = "chem planned: lipolicide, the intermediates made in beakers of their own and poured together"
 	reagent = /datum/reagent/toxin/lipolicide
 	time_limit = 200 SECONDS
+
+/// Only the plain beakers (50u) a lab hands out: the plan is the size of the beaker it'll put in the dispenser, not of the biggest one about.
+/datum/bot_scenario/chem_planned/plain_beaker
+	name = "chem planned: charcoal in plain 50u beakers (the plan fits the beaker it has)"
+	reagent = /datum/reagent/medicine/charcoal
+	kit_backpack = list(/obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/syringe)
+	time_limit = 250 SECONDS
