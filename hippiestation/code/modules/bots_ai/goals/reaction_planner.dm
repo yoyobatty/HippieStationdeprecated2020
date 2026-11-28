@@ -930,6 +930,7 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 	doing = "making what somebody asked for"
 	walks_there = FALSE
 	needs_place = FALSE
+	precedence = 2 //names the medicine: before "chemist, could I get some tricord?" (heal_chems, goals/powergame.dm), which any "chemist ... please" is
 
 /datum/bot_request_kind/chem_order/matches(lower_msg, named, turf/near)
 	if(!bot_text_has_any(lower_msg, GLOB.bot_order_words) || !bot_text_has_any(lower_msg, role_words + list("pills", "pill", "patch", "patches", "medicine")))
