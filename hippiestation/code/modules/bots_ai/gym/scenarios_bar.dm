@@ -44,7 +44,10 @@
 		if(G.reagents.total_volume < 25)
 			fail_reason = "put out a glass with only [G.reagents.total_volume]u in it"
 			return BOT_GYM_FAIL
-		if(length(G.reagents.reagent_list) != 1)
+		// Mixed: the drink is most of what's in the glass (poured and left in separate parts, no part of it is). A drink made of other drinks
+		// leaves a unit or two of what it came from.
+		var/datum/reagent/master = G.reagents.get_master_reagent()
+		if(!master || master.volume < G.reagents.total_volume * 0.75)
 			fail_reason = "the glass holds [length(G.reagents.reagent_list)] separate things - it never mixed into a drink"
 			return BOT_GYM_FAIL
 		return BOT_GYM_PASS

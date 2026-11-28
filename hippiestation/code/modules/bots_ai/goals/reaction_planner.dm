@@ -272,6 +272,11 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/list/sources
 	/// "heat", "cool", "press", "spin" -> TRUE for the machines the lab has.
 	var/list/machines
+	/// Reagent type -> which machine it comes from (the booze dispenser, the soda dispenser), for a bar: a drink's pours are put in the order
+	/// that has the fewest trips between them.
+	var/list/groups
+	/// The drinks this planner's bar makes (bot_planned_drinks()).
+	var/list/menu
 	var/list/memo = list()
 	var/list/busy = list()
 	/// Plans made so far: "type|capacity" -> brew list (or FALSE for none).
@@ -280,18 +285,23 @@ GLOBAL_LIST_EMPTY(bot_planners)
 /datum/bot_planner/New(list/source_types, list/machine_names)
 	. = ..()
 	sources = list()
+	groups = list()
 	for(var/type in source_types)
 		sources[type] = TRUE
+		var/group = source_types[type]
+		if(!isnull(group) && group != TRUE)
+			groups[type] = group
 	machines = list()
 	for(var/name in machine_names)
 		machines[name] = TRUE
 	bot_index_reactions()
 
-/// The planner for these dispensers and machines (kept: the same lab asks again and again).
+/// The planner for these dispensers and machines (kept: the same lab asks again and again). `source_types` may map each to a group.
 /proc/bot_planner_for(list/source_types, list/machine_names)
 	var/list/sorted = list()
 	for(var/type in source_types)
-		sorted += "[type]"
+		var/group = source_types[type]
+		sorted += (!isnull(group) && group != TRUE) ? "[type]=[group]" : "[type]"
 	sortTim(sorted, GLOBAL_PROC_REF(cmp_text_asc))
 	var/list/machine_sorted = list()
 	for(var/name in machine_names)
@@ -432,6 +442,21 @@ GLOBAL_LIST_EMPTY(bot_planners)
 				pour = list()
 				stages += list(list("add", pour, "units"))
 			pour[step[2]] = (pour[step[2]] || 0) + CEILING(step[3], BOT_PLAN_STEP)
+			if(length(groups))
+				// What comes from the same machine goes in together, the order kept within it
+				var/list/by_group = list()
+				for(var/reagent in pour)
+					var/key = "[groups[reagent] || 0]"
+					if(!by_group[key])
+						by_group[key] = list()
+					by_group[key][reagent] = pour[reagent]
+				var/list/regrouped = list()
+				for(var/key in sortTim(by_group.Copy(), GLOBAL_PROC_REF(cmp_text_asc), TRUE))
+					for(var/reagent in by_group[key])
+						regrouped[reagent] = by_group[key][reagent]
+				pour.Cut()
+				for(var/reagent in regrouped)
+					pour[reagent] = regrouped[reagent]
 			continue
 		pour = null
 		switch(step[1])
@@ -460,7 +485,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 
 /datum/bot_planner/proc/plan_node(datum/bot_plan_node/root, reagent, capacity)
 	var/list/best
-	var/best_yield = 0
+	var/best_score = 0
 	var/list/meant = list()
 	collect_reactions(root, meant)
 	// Which orders keep the strays out at all, tried small: most recipes work in the order they're written, a few need another
@@ -475,16 +500,23 @@ GLOBAL_LIST_EMPTY(bot_planners)
 			if(!S)
 				continue
 			var/made = S.amounts[reagent] || 0
-			if(made < BOT_PLAN_MIN_YIELD || made <= best_yield)
+			// What's poured and never reacted is in the way, as bad as what's not made: a drink with a splash of something else in it
+			// isn't quite the drink.
+			var/raw = 0
+			for(var/left in S.amounts)
+				if(sources[left] && left != reagent)
+					raw += S.amounts[left]
+			var/score = made - raw
+			if(made < BOT_PLAN_MIN_YIELD || score <= best_score)
 				continue
-			best_yield = made
+			best_score = score
 			var/list/stages = compile_for(root, cycles, variant)
 			var/list/leaves = list()
 			for(var/list/stage in stages)
 				if(stage[1] == "add")
 					for(var/r in stage[2])
 						leaves[r] = (leaves[r] || 0) + stage[2][r]
-			best = list("reagent" = reagent, "stages" = stages, "yield" = made, "peak" = S.peak, "leaves" = leaves, "capacity" = capacity,
+			best = list("reagent" = reagent, "stages" = stages, "yield" = made, "raw_left" = raw, "peak" = S.peak, "leaves" = leaves, "capacity" = capacity,
 				"machines" = machines_in(stages), "planned" = TRUE, "steps" = length(stages), "order" = variant)
 			break //the first order that works at this size
 	return best
@@ -641,6 +673,28 @@ GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
 	if(left <= 0 && greedy_clicks < best_clicks)
 		best = greedy
 	return best || greedy
+
+/// This many units of a reagent into the beaker in a dispenser, by its buttons: the amount row, then the reagent's, a click at a time at a
+/// person's pace (a drink at the bar). FALSE if the machine won't. A reagent whose button pours something else (two reagents called
+/// the same) is poured the old way.
+/datum/bot_brain/proc/pour_by_buttons(obj/machinery/chem_dispenser/D, reagent, units)
+	if(QDELETED(D) || !D.beaker)
+		return FALSE
+	var/datum/reagent/R = reagent
+	var/key = ckey(initial(R.name))
+	if(GLOB.name2reagent[key] != reagent)
+		return dispense_into_beaker(D, reagent, units) //goals/synthesize_medicine.dm
+	units = max(CEILING(units, BOT_PLAN_STEP), BOT_PLAN_STEP)
+	for(var/list/segment in bot_button_presses(units, D.amount, D.beaker.possible_transfer_amounts))
+		if(segment[1] != D.amount)
+			human_pause(D)
+			if(QDELETED(D) || !D.beaker || !owner.Adjacent(D) || !press(D, "amount", list("target" = segment[1])))
+				return FALSE
+		for(var/i in 1 to segment[2])
+			human_pause(D)
+			if(QDELETED(D) || !D.beaker || !owner.Adjacent(D) || !press(D, "dispense", list("reagent" = key)))
+				return FALSE
+	return TRUE
 
 /// Pours at a dispenser with its buttons: the amount row, then the reagent, a click at a time, each at a person's pace. `amounts` is
 /// reagent type -> units, each a multiple of the smallest button. The beaker's in the machine already.
@@ -908,3 +962,132 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 		if(findtext(lower_msg, name) && (!found || length(name) > length(found)))
 			found = name
 	return found ? names[found] : null
+
+// ---------------------------------------------------------------------------------------------
+// The bar: every drink the game has a recipe for
+// ---------------------------------------------------------------------------------------------
+
+/// A drink the planner worked out from the game's recipes (goals/bartender.dm's /datum/bot_drink is the hand-written six).
+/datum/bot_drink/planned
+	/// The reagent it makes.
+	var/reagent
+	/// How strong it is: the boozepwr of what's in it, by volume (0 for a soft drink).
+	var/strength = 0
+	/// Units poured per glass, whole: what the dispensers' buttons make.
+	var/total = 0
+	/// What the planner says a glass comes to.
+	var/yield = 0
+
+GLOBAL_LIST_EMPTY(bot_planned_drinks)
+GLOBAL_VAR_INIT(bot_drinks_planned, FALSE)
+
+/// Whether a reagent is a drink: a glass of it has a name of its own.
+/proc/bot_is_drink(reagent_type)
+	if(!ispath(reagent_type, /datum/reagent/consumable))
+		return FALSE
+	if(ispath(reagent_type, /datum/reagent/consumable/ethanol))
+		return TRUE
+	var/datum/reagent/R = reagent_type
+	return initial(R.glass_name) != "glass of ...what?"
+
+/// Every drink a bar of the stock dispensers (the booze dispenser and the soda dispenser) can pour, as /datum/bot_drink/planned, built the
+/// first time it's asked for: the recipes are the game's (/datum/chemical_reaction), the ingredients are what those two machines give.
+/proc/bot_planned_drinks()
+	if(GLOB.bot_drinks_planned)
+		return GLOB.bot_planned_drinks
+	GLOB.bot_drinks_planned = TRUE
+	if(!GLOB.chemical_reagents_list)
+		build_chemical_reagent_list()
+	var/list/sources = list()
+	var/group = 0
+	for(var/dispenser_type in list(/obj/machinery/chem_dispenser/drinks/beer, /obj/machinery/chem_dispenser/drinks))
+		group++
+		var/obj/machinery/chem_dispenser/D = new dispenser_type(null) //its own list: a stock one, as the map has them
+		for(var/reagent in D.dispensable_reagents)
+			if(!sources[reagent])
+				sources[reagent] = group
+		qdel(D)
+	var/datum/bot_planner/P = bot_planner_for(sources, list())
+	P.menu = list()
+	for(var/reagent in bot_makeable_reagents())
+		if(sources[reagent] || !bot_is_drink(reagent))
+			continue
+		var/list/plan = P.plan(reagent, 50) //a glass holds 50
+		if(!plan)
+			continue
+		var/datum/reagent/R = GLOB.chemical_reagents_list[reagent]
+		var/datum/bot_drink/planned/D = new
+		D.name = lowertext(R.name)
+		D.reagent = reagent
+		D.pours = list()
+		var/list/pours = plan["leaves"]
+		var/booze = 0
+		for(var/r in pours)
+			D.pours[r] = pours[r]
+			D.total += pours[r]
+			var/datum/reagent/ingredient = GLOB.chemical_reagents_list[r]
+			if(istype(ingredient, /datum/reagent/consumable/ethanol))
+				var/datum/reagent/consumable/ethanol/E = ingredient
+				booze += E.boozepwr * pours[r]
+		D.strength = D.total ? booze / D.total : 0
+		D.yield = plan["yield"]
+		P.menu += D
+	GLOB.bot_planned_drinks = P.menu
+	return GLOB.bot_planned_drinks
+
+/// A drink on the bar's list by name: the planned ones, the longest name a line has in it.
+/proc/bot_planned_drink_named(lower_msg)
+	var/datum/bot_drink/planned/found
+	for(var/datum/bot_drink/planned/D as anything in bot_planned_drinks())
+		if(findtext(lower_msg, D.name) && (!found || length(D.name) > length(found.name)))
+			found = D
+	return found
+
+/datum/bot_brain
+	/// The drink it'd have again: asked for the first time and liked (bot_drink_to_order()).
+	var/datum/bot_drink/favourite_drink
+	/// Bartender: drink name -> times poured this shift, so the whole list comes round and not the same six.
+	var/list/bar_served
+	/// Bartender: who's been served what, by weakref, for "the usual".
+	var/list/bar_regulars
+	/// Bartender: the usual it's just decided to pour (pick_drink_to_mix()).
+	var/datum/bot_drink/bar_usual_for
+
+/// What this bot asks the bartender for: its favourite more often than not, otherwise by how it feels. Somebody who's had enough goes soft;
+/// somebody shaken by what they've seen goes for something strong; the rest take what takes their fancy.
+/proc/bot_drink_to_order(datum/bot_brain/B)
+	var/list/menu = bot_planned_drinks()
+	if(!length(menu))
+		return length(GLOB.bot_bar_menu) ? pick(GLOB.bot_bar_menu) : null
+	if(B.favourite_drink && prob(55))
+		return B.favourite_drink
+	var/drunk = B.owner.drunkenness >= 25
+	var/rattled = B.hardened || B.is_paranoid()
+	var/list/weights = list()
+	for(var/datum/bot_drink/planned/D as anything in menu)
+		var/w = 1
+		if(drunk)
+			w = D.strength ? 0.05 : 4
+		else if(rattled)
+			w = D.strength > 40 ? 3 : (D.strength ? 1.5 : 0.3)
+		else if(B.sociability > 0.6)
+			w = (D.strength > 15 && D.strength <= 40) ? 2 : 1
+		else if(B.temper < 0.3)
+			w = D.strength ? 1 : 1.5 //the easygoing have whatever
+		weights[D] = w
+	var/datum/bot_drink/choice = pickweight(weights)
+	if(choice && !B.favourite_drink && prob(40))
+		B.favourite_drink = choice
+	return choice
+
+/// Drinks the people in the bar usually have, the ones the bartender knows by sight.
+/datum/bot_brain/proc/regulars_drinks_in_view()
+	. = list()
+	if(!length(bar_regulars))
+		return
+	for(var/mob/living/carbon/human/H in view(8, owner))
+		if(H == owner || H.stat != CONSCIOUS)
+			continue
+		var/drink = bar_regulars[WEAKREF(H)]
+		if(drink)
+			. += drink
