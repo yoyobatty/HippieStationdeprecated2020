@@ -535,3 +535,118 @@
 		return BOT_GYM_FAIL
 	if(. == BOT_GYM_FAIL && !fail_reason)
 		fail_reason = "[bot_reagent_name_of(reagent)] didn't come out"
+
+// ---------------------------------------------------------------------------------------------
+// What the chemist decides to make
+// ---------------------------------------------------------------------------------------------
+
+/// A lab with Medbay's chemical fridge, stocked to what Medbay wants of each medicine but what's left out, and a chemist given the plain goal
+/// (the same one a round gives it) to see what it picks.
+/datum/bot_scenario/chem_planned/picks
+	layout = list(
+		"#########",
+		"#D.H.P.C#",
+		"#.......#",
+		"#.B.Y.b.#",
+		"#......M#",
+		"#########")
+	time_limit = 300 SECONDS
+	/// Reagents that aren't stocked: what the chemist should make one of.
+	var/list/left_out = list()
+	/// Reagents any of which will do.
+	var/list/wanted_any = list()
+	var/obj/machinery/smartfridge/chemistry/fridge
+
+/datum/bot_scenario/chem_planned/picks/build_tile(turf/T, char)
+	if(char == "Y")
+		fridge = place(char, new /obj/machinery/smartfridge/chemistry(T))
+		return
+	return ..()
+
+/datum/bot_scenario/chem_planned/picks/setup()
+	var/list/uses = GLOB.vars["bot_medicine_uses"]
+	if(!length(uses)) //without the table: a full fridge all the same, of bicaridine
+		for(var/i in 1 to 30)
+			var/obj/item/reagent_containers/pill/P = new(fridge)
+			P.reagents.add_reagent(/datum/reagent/medicine/bicaridine, 15)
+		return
+	for(var/reagent in uses)
+		if(reagent in left_out)
+			continue
+		var/list/use = uses[reagent]
+		for(var/i in 1 to use[3] + 1)
+			var/obj/item/reagent_containers/pill/P = new(fridge)
+			P.reagents.add_reagent(reagent, 15)
+	fridge.update_icon()
+
+/datum/bot_scenario/chem_planned/picks/post_spawn()
+	..()
+	// Three healing pills of its own in the bag, so what it makes for itself isn't the first thing (brew_for_self(), goals/chem_lab.dm)
+	for(var/i in 1 to 3)
+		var/obj/item/reagent_containers/pill/P = new(bot.back)
+		P.reagents.add_reagent(/datum/reagent/medicine/tricordrazine, 15)
+
+/datum/bot_scenario/chem_planned/picks/make_goal()
+	return new /datum/bot_goal/synthesize_medicine() //its own choice of brew
+
+/// What it made, in the fridge or on it: a pill or patch of any of what's wanted.
+/datum/bot_scenario/chem_planned/picks/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/things = list()
+	things += fridge.contents
+	things += bot.GetAllContents(/obj/item/reagent_containers)
+	for(var/obj/item/reagent_containers/C in things)
+		if(!istype(C, /obj/item/reagent_containers/pill))
+			continue
+		for(var/reagent in wanted_any)
+			if(C.reagents.get_reagent_amount(reagent) >= 5) //the scenario stocked none of these: it made it
+				log_line("made [C] with [round(C.reagents.get_reagent_amount(reagent), 0.1)]u of [bot_reagent_name_of(reagent)]")
+				return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/chem_planned/picks/shortage
+	name = "chem picks: the fridge is short of toxin medicine, so the chemist makes some"
+	desc = "Medbay's fridge has what it wants of every medicine but charcoal and antitoxin. The chemist, given the plain goal, picks one of those and makes it, rather than the bicaridine it always made."
+	left_out = list(/datum/reagent/medicine/charcoal, /datum/reagent/medicine/antitoxin)
+	wanted_any = list(/datum/reagent/medicine/charcoal, /datum/reagent/medicine/antitoxin)
+
+/datum/bot_scenario/chem_planned/picks/demand
+	name = "chem picks: a doctor went without potassium iodide, so the chemist makes some though the fridge is full"
+	desc = "Medbay's fridge is stocked to what it wants of everything but potassium iodide, and a doctor went looking for some a minute ago. The chemist makes it."
+	left_out = list(/datum/reagent/medicine/potass_iodide)
+	wanted_any = list(/datum/reagent/medicine/potass_iodide)
+	time_limit = 90 SECONDS
+
+/datum/bot_scenario/chem_planned/picks/demand/setup()
+	..()
+	if(text2path("/datum/bot_planner")) //the fix's: by name, so "before" compiles
+		call("/proc/bot_note_chem_demand")(/datum/reagent/medicine/potass_iodide)
+
+/// Asked at the counter: "Chemist, can I get some perfluorodecalin please?"
+/datum/bot_scenario/chem_planned/picks/asked
+	name = "chem picks: somebody at the counter asks the chemist for perfluorodecalin, and gets it"
+	desc = "Medbay's fridge is full of everything but perfluorodecalin. Somebody asks the chemist for some out loud. It says it will, makes it, and says it's in the fridge."
+	left_out = list(/datum/reagent/medicine/perfluorodecalin)
+	wanted_any = list(/datum/reagent/medicine/perfluorodecalin)
+	time_limit = 200 SECONDS
+	var/mob/living/carbon/human/customer
+
+/datum/bot_scenario/chem_planned/picks/asked/make_goal()
+	return null //it's the asking that starts it
+
+/datum/bot_scenario/chem_planned/picks/asked/post_spawn()
+	..()
+	customer = stand_in(get_step(first_marker("B"), EAST), "Casey Customer")
+	addtimer(CALLBACK(src, PROC_REF(ask)), 2 SECONDS)
+
+/datum/bot_scenario/chem_planned/picks/asked/proc/ask()
+	if(result != BOT_GYM_PENDING || QDELETED(customer))
+		return
+	log_line("customer: \"Chemist, can I get some perfluorodecalin please?\"")
+	customer.say("Chemist, can I get some perfluorodecalin please?")
+
+/datum/bot_scenario/chem_planned/picks/asked/check()
+	. = ..()
+	if(. == BOT_GYM_PASS && !bot_said_starting("Perfluorodecalin for Casey"))
+		return BOT_GYM_PENDING

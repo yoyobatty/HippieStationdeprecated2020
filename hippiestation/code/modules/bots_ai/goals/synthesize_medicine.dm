@@ -145,10 +145,13 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	if(!fridge)
 		for(var/obj/item/reagent_containers/pill/P in range(4, M))
 			stock++
+	// Whatever's short of what Medbay wants (goals/reaction_planner.dm) comes before "the fridge has enough": the want-per-medicine table says
+	// what enough is, where a count of everything in it was a full fridge of bicaridine
+	recipe = recipe || bot.brew_for_shortage(fridge, M)
 	if(!recipe && stock >= BOT_MEDICINE_STOCK)
 		bot.chemistry_blocked_until = world.time + 5 MINUTES
 		return
-	recipe = recipe || bot.brew_for_shortage(fridge, M) || bot.pick_medicine_recipe() //what the fridge is short of, then what it always made
+	recipe = recipe || bot.pick_medicine_recipe() //what it always made
 	dispenser = D
 	master = M
 	target = D
