@@ -200,10 +200,14 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /datum/bot_brain/proc/carried_produce()
 	. = list()
 	var/obj/item/storage/bag/plants/bag = carried_plant_bag()
-	if(!bag)
-		return
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in bag)
-		. += G
+	if(bag)
+		for(var/obj/item/G in bag)
+			if(G.bot_plant_seed()) //food, or a log or a bloom (goals/plant_breeding.dm)
+				. += G
+	// A log or a boll of cotton it picked up by hand went where put_away() found room (the backpack, as often as the bag).
+	for(var/obj/item/grown/G in owner.GetAllContents())
+		if(G.bot_is_harvest() && !(G in .))
+			. += G
 
 /// Produce in the bag bound for the kitchen fridge.
 /datum/bot_brain/proc/carried_produce_count()
@@ -278,7 +282,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	return istype(I, /obj/item/reagent_containers/glass/bucket) || istype(I, /obj/item/storage/bag/plants) \
 		|| istype(I, /obj/item/cultivator) || istype(I, /obj/item/reagent_containers/glass/bottle/nutrient) \
 		|| istype(I, /obj/item/reagent_containers/spray/pestspray) || istype(I, /obj/item/seeds) \
-		|| istype(I, /obj/item/shovel/spade) || istype(I, /obj/item/plant_analyzer) || istype(I, /obj/item/reagent_containers/food/snacks/grown)
+		|| istype(I, /obj/item/shovel/spade) || istype(I, /obj/item/plant_analyzer) || istype(I, /obj/item/reagent_containers/food/snacks/grown) || istype(I, /obj/item/grown)
 
 /// Puts a held item away without ever wearing it - a bucket's slot_flags include the head, and
 /// equip_to_appropriate_slot() would happily put it there. Seed packets go in the backpack: the
@@ -754,6 +758,12 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		var/obj/item/reagent_containers/food/snacks/grown/G = locate() in here
 		if(G && bot.has_room_for(G))
 			return bot.take_botany_item(G)
+	// What isn't food (tower-cap logs, cotton, blooms) the plant bag's harvest leaves on the floor, whatever the bot holds: it picks those
+	// up itself, a piece at a time, into the bag, the way a player does (hydroponics.dm attackby(): the bag only takes the food).
+	if(harvested)
+		for(var/obj/item/grown/loose in here)
+			if(loose.bot_is_harvest() && bot.has_room_for(loose))
+				return bot.take_botany_item(loose)
 	var/plant = tray.myseed?.plantname
 	var/theirs = bot.tray_reserved_by_other(tray) //another botanist's line or project: watered and fed, but not ours to harvest, plant or clear
 	if(tray.dead && !theirs)
@@ -1005,14 +1015,15 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	for(var/obj/item/seeds/S as anything in bot.carried_seeds())
 		if(!only_type || bot_seed_is_plain(S, only_type))
 			have[S.plantname] = TRUE
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in bot.carried_produce())
+	for(var/obj/item/G in bot.carried_produce())
 		if(length(queue) >= species)
 			break
-		if(!G.seed || have[G.seed.plantname])
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(!sd || have[sd.plantname])
 			continue
-		if(only_type ? !bot_seed_is_plain(G.seed, only_type) : !bot.is_stockable(G))
+		if(only_type ? !bot_seed_is_plain(sd, only_type) : !bot.is_stockable(G))
 			continue
-		have[G.seed.plantname] = TRUE
+		have[sd.plantname] = TRUE
 		queue += G
 	return length(queue)
 

@@ -74,10 +74,9 @@ GLOBAL_LIST_INIT(bot_unsafe_species, list(
 		I.species = path
 		I.plantname = S.plantname
 		I.children = S.mutatelist.Copy()
-		// Food produce only: the bot's produce handling (the plant bag's harvest, the lots, the extractor queue) is for
-		// /obj/item/reagent_containers/food/snacks/grown. Steel caps, cotton, bamboo and sunflowers are /obj/item/grown logs and blooms that
-		// nothing here picks up, and a project that mutated one just lost its tower caps over and over (random project 24).
-		I.harvestable = S.yield != -1 && ispath(S.product, /obj/item/reagent_containers/food/snacks/grown)
+		// Food, or what is not food: a tower cap's log, a boll of cotton, a bloom (/obj/item/grown). A harvest of those is picked up off
+		// the floor by hand, since the plant bag only takes the food of a tile (hydroponics.dm attackby()).
+		I.harvestable = S.yield != -1 && (ispath(S.product, /obj/item/reagent_containers/food/snacks/grown) || ispath(S.product, /obj/item/grown))
 		I.perennial = !!S.get_gene(/datum/plant_gene/trait/repeated_harvest)
 		I.potency = S.potency
 		I.yield = S.yield
@@ -449,6 +448,20 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 // ---------------------------------------------------------------------------------------------
 // Selective breeding: a line of one crop, generation after generation
 // ---------------------------------------------------------------------------------------------
+
+/// The seed a piece of produce came from, for anything a harvest makes: food, or what is not food (a log, a boll of cotton, a bloom).
+/obj/item/proc/bot_plant_seed()
+	return null
+
+/obj/item/reagent_containers/food/snacks/grown/bot_plant_seed()
+	return seed
+
+/obj/item/grown/bot_plant_seed()
+	return seed
+
+/// Whether a /obj/item/grown thing is what its seed grows, not what is left of it (a banana peel, a stripped husk).
+/obj/item/grown/proc/bot_is_harvest()
+	return seed && ispath(seed.product) && istype(src, seed.product)
 
 /// What a seed's stats are, as the plant analyzer reads them.
 /proc/bot_seed_stats(obj/item/seeds/S)
@@ -957,11 +970,13 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 /// The produce of the line's species the bot has on it or at its feet.
 /datum/bot_brain/proc/line_produce_held()
 	. = list()
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in owner.GetAllContents())
-		if(G.seed && G.seed.type == botany_line.species)
+	for(var/obj/item/G in owner.GetAllContents())
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(sd && sd.type == botany_line.species)
 			. += G
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in get_turf(owner))
-		if(G.seed && G.seed.type == botany_line.species)
+	for(var/obj/item/G in get_turf(owner))
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(sd && sd.type == botany_line.species)
 			. += G
 
 /// What was just harvested from a tray of the line: the produce that wasn't there before.
@@ -1023,7 +1038,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 			if(L.score_of(L.scans[H]) > L.score_of(L.scans[top]))
 				top = H
 		order -= top
-		for(var/obj/item/reagent_containers/food/snacks/grown/G in L.lots[top])
+		for(var/obj/item/G in L.lots[top])
 			if(!QDELETED(G) && (G in held))
 				queue += G
 	need = L.trays_wanted + BOT_LINE_STOCK_SPARE
@@ -1131,15 +1146,16 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	if(!istype(T) || !bot.owner.Adjacent(T) || left >= BOT_LINE_COUNTER_MAX)
 		return FALSE
 	var/on_counter = 0
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in T.loc)
-		if(G.seed && G.seed.type == L.species)
+	for(var/obj/item/G in T.loc)
+		var/obj/item/seeds/sd = G.bot_plant_seed()
+		if(sd && sd.type == L.species)
 			on_counter++
 	if(on_counter >= BOT_LINE_COUNTER_MAX)
 		return FALSE
 	var/obj/item/best
 	var/best_s = -1
-	for(var/obj/item/reagent_containers/food/snacks/grown/G in bot.line_produce_held())
-		var/s = L.score_of(bot_seed_stats(G.seed))
+	for(var/obj/item/G in bot.line_produce_held())
+		var/s = L.score_of(bot_seed_stats(G.bot_plant_seed()))
 		if(s > best_s)
 			best = G
 			best_s = s
