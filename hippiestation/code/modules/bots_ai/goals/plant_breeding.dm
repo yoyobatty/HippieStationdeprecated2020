@@ -102,13 +102,11 @@ GLOBAL_LIST_INIT(bot_unsafe_species, list(
 				C.parents |= path
 	return infos
 
-/// The cheapest chain of mutations from anything in `have` (species -> what it costs to have one) to `target`: list(root, ..., target),
-/// or null. A hop's cost is how many species its parent can mutate into (the chance of landing on this one is one in that) plus the
-/// time a grow-out takes; what a hop into a species that mutates onward costs is the same, and the chain is just the sum.
-/proc/bot_mutation_chain(target, list/have)
+/// What it costs to get hold of every species there is, from anything in `have` (species -> what it costs to have one), and the species
+/// each is mutated from on the cheapest way: list("cost" = species -> cost, "via" = species -> its parent on that way). A hop's cost is
+/// how many species its parent can mutate into (the chance of landing on this one is one in that) plus the time a grow-out takes.
+/proc/bot_mutation_map(list/have)
 	var/list/infos = bot_seed_infos()
-	if(!infos[target])
-		return null
 	var/list/cost = list()
 	var/list/via = list()
 	for(var/root in have)
@@ -131,6 +129,17 @@ GLOBAL_LIST_INIT(bot_unsafe_species, list(
 					cost[child] = total
 					via[child] = parent
 					changed = TRUE
+	return list("cost" = cost, "via" = via)
+
+/// The cheapest chain of mutations from anything in `have` to `target`: list(root, ..., target), or null. `map` is bot_mutation_map(have)
+/// if the caller has it already, for asking about a lot of species.
+/proc/bot_mutation_chain(target, list/have, list/map)
+	if(!bot_seed_infos()[target])
+		return null
+	if(!map)
+		map = bot_mutation_map(have)
+	var/list/cost = map["cost"]
+	var/list/via = map["via"]
 	if(isnull(cost[target]))
 		return null
 	var/list/chain = list(target)
@@ -276,9 +285,11 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 /datum/bot_brain/proc/make_gene_recipe(base_species, gene_count = 2, forced_gene)
 	var/list/infos = bot_seed_infos()
 	var/list/have = mutation_sources()
+	var/list/map = bot_mutation_map(have)
+	var/list/costs = map["cost"]
 	var/list/donors = bot_gene_donors()
 	var/datum/bot_seed_info/B = infos[base_species]
-	if(!B || !B.harvestable || (isnull(have[base_species]) && !length(bot_mutation_chain(base_species, have))))
+	if(!B || !B.harvestable || isnull(costs[base_species]))
 		return null
 	var/obj/item/seeds/probe = new base_species(null)
 	var/list/picked = list() //list(gene, donor)
@@ -294,8 +305,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		for(var/donor in donors[gene])
 			if(donor == base_species)
 				continue
-			var/c = isnull(have[donor]) ? bot_mutation_chain_cost(bot_mutation_chain(donor, have), have) : have[donor]
-			if(c < best_cost)
+			var/c = costs[donor]
+			if(!isnull(c) && c < best_cost)
 				best_cost = c
 				best_donor = donor
 		if(!best_donor || best_cost > 24)
@@ -364,6 +375,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 /// A project for the mad scientist: mostly the graph's species and crazy plants, with the written ones for a weapon now and then.
 /datum/bot_brain/proc/pick_generated_recipe(can_splice)
 	var/list/have = mutation_sources()
+	var/list/map = bot_mutation_map(have)
+	var/list/costs = map["cost"]
 	var/roll = rand(100)
 	if(roll <= 45 || !can_splice)
 		var/list/infos = bot_seed_infos()
@@ -372,11 +385,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			var/datum/bot_seed_info/I = infos[species]
 			if(!length(I.parents) || !I.harvestable || (species in GLOB.bot_unsafe_species) || (species in have))
 				continue
-			var/chain = bot_mutation_chain(species, have)
-			if(!chain)
-				continue
-			var/c = bot_mutation_chain_cost(chain, have)
-			if(c > 30)
+			var/c = costs[species]
+			if(isnull(c) || c > 30)
 				continue
 			var/seen = 0
 			for(var/datum/botany_recipe/R in GLOB.bot_botany_recipes)
@@ -462,7 +472,11 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/started
 	var/failures = 0
 	var/shown_off = FALSE
-	var/said_start = FALSE
+	/// Asked Chemistry for what the stat wants, and went to the NutriMax for it.
+	var/asked_chems = FALSE
+	var/nutrimax_buys = 0
+	/// Trays given their booster since they were planted.
+	var/list/boosted = list()
 	var/obj/machinery/hydroponics/best_tray
 
 /datum/botany_line/New(species, stat, trays_wanted, max_generations)
@@ -718,6 +732,9 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			end_breeding_line(FALSE) //nowhere to get one: it can't read what it's breeding
 			return null
 		return botany_supply_goal("analyzer")
+	var/datum/bot_goal/for_the_stat = line_chems_goal(L)
+	if(for_the_stat)
+		return for_the_stat
 	if(L.ready_to_select())
 		return new /datum/bot_goal/botany_project_errand/breed_select()
 	if(length(L.lots))
@@ -736,6 +753,42 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			return null
 		return new /datum/bot_goal/botany_project_errand/plant_project_seed/line(H, S, L.species)
 	return null //growing: the tray round looks after the trays
+
+/// Fetching what its stat is helped by: what Chemistry has left on the counter, or the NutriMax's diethylamine (behind its panel); and the
+/// order to Chemistry for the saltpetre, once.
+/datum/bot_brain/proc/line_chems_goal(datum/botany_line/L)
+	if(L.final)
+		return null
+	for(var/reagent in L.boosters())
+		if(carried_reagent_holder(reagent, bot_booster_dose(reagent)))
+			continue
+		var/obj/item/reagent_containers/loose = find_loose_reagent(reagent, bot_booster_dose(reagent))
+		if(loose)
+			return new /datum/bot_goal/botany_project_errand/botany_pickup(loose)
+	if(!L.asked_chems)
+		line_ask_for_chems(L)
+	// A bottle holds 30u: one dose of 25 for one tray. One bought for each tray that's waiting on its dose (the machine has five).
+	if(L.nutrimax_buys >= 6 || !(/datum/reagent/diethylamine in L.boosters()) || carried_reagent_holder(/datum/reagent/diethylamine, bot_booster_dose(/datum/reagent/diethylamine)))
+		return null
+	var/waiting = 0
+	for(var/obj/machinery/hydroponics/H as anything in L.trays)
+		if(!QDELETED(H) && H.myseed && !H.dead && !H.harvest && !(H in L.boosted))
+			waiting++
+	if(!waiting)
+		return null
+	var/bottle = /obj/item/reagent_containers/glass/bottle/diethylamine
+	var/obj/machinery/vending/V = find_botany_vendor(/obj/machinery/vending/hydronutrients, list(bottle))
+	if(V)
+		L.nutrimax_buys++
+		return new /datum/bot_goal/botany_supply(bottle, "diethylamine")
+	for(var/obj/machinery/vending/hydronutrients/shop as anything in bot_instances_of(/obj/machinery/vending/hydronutrients))
+		if(!botany_in_reach(shop) || shop.extended_inventory || is_botany_supply_blocked("hack"))
+			continue
+		for(var/datum/data/vending_product/R in shop.hidden_records)
+			if(R.product_path == bottle && R.amount > 0)
+				return new /datum/bot_goal/botany_project_errand/hack_seed_vendor(shop) //it sells the bottle behind its panel
+	L.nutrimax_buys = 6 //nothing to be had
+	return null
 
 /datum/bot_brain/proc/nearest_of(list/things)
 	var/atom/best
@@ -806,6 +859,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	stock -= S
 	scans -= H
 	lots -= H
+	boosted -= H
 
 // --- analysing and harvesting a line's tray, from the tray visit (care_for_tray, tend_hydroponics.dm) ---
 
@@ -1027,6 +1081,188 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		if(bot.is_botany_tool(held))
 			bot.put_away_botany(held)
 	return GOAL_STEP_SUCCESS
+
+// ---------------------------------------------------------------------------------------------
+// Handing them out
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_brain
+	var/next_hand_out_time = 0
+	/// Weakref of somebody it has offered something to -> when.
+	var/list/offered_to
+
+/// A prize it could pass on: produce out of a project or a line (a showpiece, a gag; not what it keeps to throw at an attacker, and not a
+/// line's lot waiting for its selection), or a crop bred up to a good size.
+/datum/bot_brain/proc/spare_showpiece()
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in owner.GetAllContents())
+		if(!G.seed || is_line_lot(G))
+			continue
+		var/datum/botany_recipe/R = bot_botany_recipe_of(G)
+		if(R)
+			if(R.use == "show" || R.use == "joke")
+				return G
+		else if(G.seed.potency >= 55 && (G.seed.type in GLOB.bot_botany_crops) && !bot_seed_is_experimental(G.seed))
+			return G
+	return null
+
+/// Somebody close by who'd take one: awake, nobody it has a quarrel with, and not offered something lately.
+/datum/bot_brain/proc/someone_to_offer_to()
+	for(var/mob/living/carbon/human/H in view(5, owner))
+		if(H == owner || H.stat != CONSCIOUS || H.incapacitated() || bot_is_wanted(H) || trusts_not(H))
+			continue
+		var/until = LAZYACCESS(offered_to, WEAKREF(H))
+		if(until && until > world.time)
+			continue
+		return H
+	return null
+
+/datum/bot_duty/hand_out_produce
+	name = "handing out what it grew"
+	jobs = list("Botanist")
+	tier = BOT_DUTY_LEISURE
+	pastime = TRUE
+	priority = 1
+	interval_min = 100
+	interval_max = 300
+
+/datum/bot_duty/hand_out_produce/try_start(datum/bot_brain/bot)
+	if(world.time < bot.next_hand_out_time)
+		return FALSE
+	var/obj/item/G = bot.spare_showpiece()
+	if(!G)
+		return FALSE
+	var/mob/living/carbon/human/who = bot.someone_to_offer_to()
+	if(!who)
+		return FALSE
+	return bot.assign_goal(new /datum/bot_goal/offer_produce(who, G))
+
+/// Walks up to somebody and sets one down for them, the way anything is passed over in this game (lend_tool(), bot_chatter.dm).
+/datum/bot_goal/offer_produce
+	var/obj/item/offered
+
+/datum/bot_goal/offer_produce/New(mob/living/who, obj/item/I)
+	. = ..()
+	target = who
+	offered = I
+
+/datum/bot_goal/offer_produce/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/botany_errand/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/offer_produce())
+	return list(S)
+
+/datum/bot_goal/offer_produce/on_give_up(datum/bot_brain/bot)
+	bot.next_hand_out_time = world.time + 2 MINUTES
+
+/datum/bot_step/offer_produce/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/offer_produce/G = bot.current_goal
+	var/mob/living/who = G?.target
+	var/obj/item/I = G?.offered
+	if(!istype(G) || QDELETED(who) || QDELETED(I) || who.stat != CONSCIOUS || get_dist(bot.owner, who) > 2 || !(I in bot.owner.GetAllContents()))
+		return GOAL_STEP_FAIL
+	if(!bot.ready_in_hand(I))
+		return GOAL_STEP_FAIL
+	bot.human_pause(who)
+	bot_say(bot.owner, pick("Here, have one. I grew it myself.", "Try one of these, fresh from Hydroponics.", "Want one? They came out well."))
+	bot.hand_beat()
+	if(QDELETED(I) || !(I in bot.owner.held_items) || QDELETED(who))
+		return GOAL_STEP_FAIL
+	bot.owner.dropItemToGround(I)
+	LAZYSET(bot.offered_to, WEAKREF(who), world.time + 10 MINUTES)
+	bot.next_hand_out_time = world.time + rand(3 MINUTES, 6 MINUTES)
+	bot_log(bot, "gave [who] [I]")
+	bot_tally("produce handed out")
+	return GOAL_STEP_SUCCESS
+
+// ---------------------------------------------------------------------------------------------
+// Chems for the line: what hydroponics.dm's applyChemicals() does with them
+// ---------------------------------------------------------------------------------------------
+//
+// Saltpetre: potency +1 for every 2u poured, and a chance of production speed +1 (one in 100 of the dose). Diethylamine: yield +1 for
+// every 50u (25u rounds up), and health and nutrients as a bonus. Both stay in the seed, so the seeds that come out of the tray have them
+// too, and the line carries them from one generation to the next. Saltpetre is Chemistry's to make (an order on GLOB.bot_chem_orders,
+// bot_collabs.dm), diethylamine is behind the NutriMax's panel.
+
+/// What each booster is poured at, in units.
+/proc/bot_booster_dose(reagent)
+	if(ispath(reagent, /datum/reagent/saltpetre))
+		return 20
+	return 25
+
+/// What a line's stat is helped by.
+/datum/botany_line/proc/boosters()
+	switch(stat)
+		if("potency", "production")
+			return list(/datum/reagent/saltpetre)
+		if("yield")
+			return list(/datum/reagent/diethylamine)
+		if("bigger")
+			return list(/datum/reagent/saltpetre, /datum/reagent/diethylamine)
+	return list()
+
+/// A brew Chemistry can make to order, added to its list the first time a line asks for it.
+/proc/bot_register_botany_brews()
+	if(!islist(GLOB.bot_brews))
+		return
+	for(var/list/brew in GLOB.bot_brews)
+		if(brew["label"] == "saltpetre")
+			return
+	GLOB.bot_brews += list(list("label" = "saltpetre", "reagent" = /datum/reagent/saltpetre, "kind" = "order", "form" = "beaker", "stages" = list(
+		list("add", list(/datum/reagent/potassium = 20, /datum/reagent/nitrogen = 20, /datum/reagent/oxygen = 60)),
+	)))
+
+/// A container the bot has with at least `min` units of reagent in it, one it can pour out of.
+/datum/bot_brain/proc/carried_reagent_holder(reagent, min)
+	for(var/obj/item/reagent_containers/C in owner.GetAllContents())
+		if(C.is_drainable() && C.reagents?.get_reagent_amount(reagent) >= min)
+			return C
+	return null
+
+/// One left lying about (a beaker Chemistry brought over) with at least `min` units of reagent in it.
+/datum/bot_brain/proc/find_loose_reagent(reagent, min)
+	glance_at_items()
+	for(var/obj/item/reagent_containers/C as anything in bot_instances_of(/obj/item/reagent_containers/glass))
+		if(isturf(C.loc) && botany_in_reach(C) && C.reagents?.get_reagent_amount(reagent) >= min && knows_of(C))
+			return C
+	return null
+
+/// What to pour on a line's tray right now, as list(container, reagent), or null: its stat's booster, once a generation, while the plant is
+/// young and not on its last crop.
+/datum/bot_brain/proc/line_boost_for(obj/machinery/hydroponics/H)
+	var/datum/botany_line/L = botany_line
+	if(!L || L.final || !(H in L.trays) || !H.myseed || H.dead || H.harvest || (H in L.boosted))
+		return null
+	for(var/reagent in L.boosters())
+		var/obj/item/reagent_containers/C = carried_reagent_holder(reagent, bot_booster_dose(reagent))
+		if(C)
+			return list(C, reagent)
+	return null
+
+/// Sets how much a click pours (using the container in hand cycles the amounts, as a player does) and pours it on the tray.
+/datum/bot_brain/proc/pour_dose(obj/item/reagent_containers/C, obj/machinery/hydroponics/H, want)
+	if(want in C.possible_transfer_amounts)
+		for(var/i in 1 to length(C.possible_transfer_amounts))
+			if(C.amount_per_transfer_from_this == want || !toggle_in_hand(C))
+				break
+	return botany_use(C, H)
+
+/datum/bot_brain/proc/line_pour_boost(list/boost, obj/machinery/hydroponics/H)
+	var/obj/item/reagent_containers/C = boost[1]
+	var/reagent = boost[2]
+	var/datum/botany_line/L = botany_line
+	var/datum/reagent/R = reagent
+	bot_log(src, "pouring [bot_booster_dose(reagent)]u of [initial(R.name)] on the [H.myseed?.plantname] in [H] to push its [L.stat_name()]")
+	L.boosted += H
+	return pour_dose(C, H, bot_booster_dose(reagent))
+
+/// Asks Chemistry for what the line's stat wants that the bay can't give it (the NutriMax has no saltpetre).
+/datum/bot_brain/proc/line_ask_for_chems(datum/botany_line/L)
+	L.asked_chems = TRUE
+	if(!(/datum/reagent/saltpetre in L.boosters()))
+		return
+	bot_register_botany_brews()
+	GLOB.bot_chem_orders += list(list("label" = "saltpetre", "area" = /area/hydroponics, "by" = "Hydroponics"))
+	bot_log(src, "asked Chemistry for saltpetre for the [L.plantname] line")
+	bot_say(owner, ";Chemistry, could I get a beaker of saltpetre in Hydroponics? It's for breeding the [L.plantname].")
 
 #undef BOT_LINE_COUNTER_MAX
 #undef BOT_HOP_COST
