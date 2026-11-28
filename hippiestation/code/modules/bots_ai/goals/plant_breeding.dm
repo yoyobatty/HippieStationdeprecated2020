@@ -729,6 +729,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		generations = is_mad_scientist() ? 4 : 3
 	botany_line = new /datum/botany_line(species, stat, trays_wanted, generations)
 	bot_log(src, "starting to breed [botany_line.plantname] for [botany_line.stat_name()] on [botany_line.trays_wanted] trays, [botany_line.max_generations] generations")
+	if(!gym_scripted)
+		bot_say(owner, pick("Let's see how big [lowertext(botany_line.plantname)] can get.", "Time to breed some better [lowertext(botany_line.plantname)].", "I'm going to work on the [lowertext(botany_line.plantname)] for a while."))
 	return botany_line
 
 /datum/bot_brain/proc/end_breeding_line(success)
