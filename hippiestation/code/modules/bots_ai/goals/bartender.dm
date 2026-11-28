@@ -188,6 +188,8 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	// A regular's come in: their usual, if it isn't already out on the bar for them
 	var/list/usual = regulars_drinks_in_view()
 	for(var/datum/bot_drink/D as anything in usual)
+		if(LAZYACCESS(bar_usual_until, D.name) > world.time)
+			continue //poured for them not long ago: they're not on their third
 		if(can_mix(D) && !drink_out_on_bar(D))
 			bar_usual_for = D
 			return D
@@ -239,7 +241,10 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	var/datum/bot_goal/mix_drink/G = new(D)
 	G.order = order
 	G.usual = bot.bar_usual_for == D
-	return bot.assign_goal(G)
+	var/started = bot.assign_goal(G)
+	if(started && G.usual)
+		LAZYSET(bot.bar_usual_until, D.name, world.time + 3 MINUTES) //they're not on their third
+	return started
 
 /datum/bot_brain/proc/continue_bar_round()
 	if(prob((1 - diligence) * 40))

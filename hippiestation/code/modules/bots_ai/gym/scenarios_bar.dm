@@ -44,10 +44,14 @@
 		if(G.reagents.total_volume < 25)
 			fail_reason = "put out a glass with only [G.reagents.total_volume]u in it"
 			return BOT_GYM_FAIL
-		// Mixed: the drink is most of what's in the glass (poured and left in separate parts, no part of it is). A drink made of other drinks
-		// leaves a unit or two of what it came from.
-		var/datum/reagent/master = G.reagents.get_master_reagent()
-		if(!master || master.volume < G.reagents.total_volume * 0.75)
+		// Mixed: what's left of what the machines pour is a third of the glass at most (poured and never reacted, all of it would be). One
+		// thing in the glass is a drink poured as it is (a beer). A drink made of other drinks leaves some of them.
+		var/list/pours = ("bot_planned_sources" in GLOB.vars) ? GLOB.vars["bot_planned_sources"] : null
+		var/unmixed = 0
+		for(var/datum/reagent/R in G.reagents.reagent_list)
+			if(length(pours) ? (R.type in pours) : TRUE)
+				unmixed += R.volume
+		if(length(G.reagents.reagent_list) != 1 && unmixed > G.reagents.total_volume * 0.34)
 			fail_reason = "the glass holds [length(G.reagents.reagent_list)] separate things - it never mixed into a drink"
 			return BOT_GYM_FAIL
 		return BOT_GYM_PASS
