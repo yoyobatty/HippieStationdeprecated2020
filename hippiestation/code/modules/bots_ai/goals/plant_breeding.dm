@@ -778,8 +778,10 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	if(length(empty) || length(L.trays) < L.trays_wanted)
 		var/obj/item/seeds/S = best_line_seed(L, stock)
 		if(!S)
-			if(length(L.trays) > length(empty))
-				return null //the trays that have plants carry on: the stock was short this time, the next pick makes up for it
+			// Short of seeds at the start: more off the MegaSeed's shelf if it has them. Later on, the trays that have plants carry on and
+			// the next pick makes up for it.
+			if(length(L.trays) > length(empty) && (L.generation || !find_seed_vendor_for(L.species) || L.failures >= 4))
+				return null
 			return line_get_seeds_goal(L)
 		var/obj/machinery/hydroponics/H = length(empty) ? nearest_of(empty) : claim_line_tray()
 		if(!H)

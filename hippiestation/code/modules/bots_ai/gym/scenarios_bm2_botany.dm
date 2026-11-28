@@ -539,7 +539,7 @@
 	..()
 	pack(/obj/item/shovel/spade)
 	var/obj/item/reagent_containers/glass/beaker/bluespace/B = new(bot)
-	B.reagents.add_reagent(/datum/reagent/toxin/mutagen, 150)
+	B.reagents.add_reagent(/datum/reagent/toxin/mutagen, 300) //wheat goes to oats or meat wheat, one time in two: six tries is a long way past bad luck
 	bot.equip_to_slot_or_del(B, ITEM_SLOT_BACKPACK)
 
 /datum/bot_scenario/botany/bm2/project/mutate_oats/botany_check()
@@ -848,9 +848,10 @@
 /datum/bot_scenario/botany/bm2/project/two_hops/post_spawn()
 	..()
 	pack(/obj/item/shovel/spade)
-	var/obj/item/reagent_containers/glass/beaker/bluespace/B = new(bot)
-	B.reagents.add_reagent(/datum/reagent/toxin/mutagen, 300)
-	bot.equip_to_slot_or_del(B, ITEM_SLOT_BACKPACK)
+	for(var/i in 1 to 2) //a tomato mutates into a blue one one time in three, and every miss costs 50u: 600u is a few hops' worth of bad luck
+		var/obj/item/reagent_containers/glass/beaker/bluespace/B = new(bot)
+		B.reagents.add_reagent(/datum/reagent/toxin/mutagen, 300)
+		bot.equip_to_slot_or_del(B, ITEM_SLOT_BACKPACK)
 
 /datum/bot_scenario/botany/bm2/project/two_hops/botany_check()
 	if(!recipe)
