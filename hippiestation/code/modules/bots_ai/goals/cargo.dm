@@ -264,6 +264,10 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	var/datum/bot_request/asked = bot_next_cargo_request()
 	if(asked)
 		return SSshuttle.supply_packs[asked.detail]
+	// Then the crate a bounty's waiting on (goals/job_extras.dm)
+	var/datum/supply_pack/for_bounty = bot_bounty_pack_wanted()
+	if(for_bounty)
+		return for_bounty
 	if(GLOB.bot_cargo_saving_for) //saving up for somebody's: no staples before it
 		return null
 	var/list/affordable = list()
@@ -425,6 +429,7 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 			if(asked)
 				bot_station_request_ordered(asked, order, bot) // a requests console's crate request: off the cargo console's list
 			GLOB.bot_cargo_last_order = world.time
+			bot_bounty_note_order(pack) //goals/job_extras.dm
 			bot.orders_placed++
 			C.say("Order placed: [pack.name].")
 			bot_log(bot, "ordered [pack.name] ([pack.cost] credits)")
