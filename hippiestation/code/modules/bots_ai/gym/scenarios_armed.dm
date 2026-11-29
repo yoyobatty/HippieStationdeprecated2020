@@ -574,6 +574,30 @@
 			GLOB.bot_requests -= R
 	return ..()
 
+/datum/bot_scenario/brigged/kept_in_brig/hands_clear
+	name = "brig: waiting by the door with a hurt prisoner for a doctor, the medipen it came with goes back in the bag"
+	desc = "As the prisoner kept in the Brig, with an epinephrine medipen in the officer's hand from the job before. It's put away as the wait begins; a weapon or cuffs would stay. Officers waited with a medipen in hand for most of it, never using it (batches bm3_pairO/Q and janA, 2026-11-28: the medipen in the active hand in 1333 of 1685 samples), and the judge's least human windows of all were those waits."
+	/// When the wait for a doctor began.
+	var/waited_since = 0
+
+/datum/bot_scenario/brigged/kept_in_brig/hands_clear/post_spawn()
+	..()
+	bot.put_in_active_hand(new /obj/item/reagent_containers/hypospray/medipen(bot))
+
+/datum/bot_scenario/brigged/kept_in_brig/hands_clear/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_strategy/S = brain.current_strategy
+	if(!(S && brain.current_step_index <= length(S.steps) && istype(S.steps[brain.current_step_index], /datum/bot_step/paced/brig_care_wait)))
+		return BOT_GYM_PENDING
+	waited_since ||= world.time
+	if(world.time < waited_since + 3 SECONDS)
+		return BOT_GYM_PENDING
+	if(locate(/obj/item/reagent_containers/hypospray/medipen) in bot.held_items)
+		fail_reason = "waited with the medipen in its hand"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/brigged/searched_clean
 	name = "brig: somebody arrested for carrying contraband with none on them is searched and let go"
 	desc = "An officer has somebody in cuffs who's wanted for Possession of Dangerous Equipment, but has nothing of the kind on them. It searches them, uncuffs them and lets them go. The user was arrested for a sword they'd thrown away three minutes earlier."
