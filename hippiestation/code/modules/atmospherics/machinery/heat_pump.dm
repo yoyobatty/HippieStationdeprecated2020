@@ -24,11 +24,13 @@
 /// The most a side's own gas changes temperature in one atmos tick: its network evens the change out between ticks, so this caps how
 /// hard the unit leans on a loop at once, not how much heat it moves over a minute
 #define HEAT_PUMP_MAX_STEP 20
+/// The most its power limit can be set to, in W
+#define HEAT_PUMP_POWER_CAP 200000
 
 /obj/machinery/atmospherics/components/binary/heat_pump
 	name = "station heat pump"
 	desc = "The station's heat pump: it moves heat out of the chilled loop on its input side into the condenser loop on its output side."
-	icon_state = "volpump_map-2"
+	icon_state = "volpump_on_map-2"
 	shift_underlay_only = FALSE // the whole unit sits on its piping layer with its pipes, not just the pipe stubs
 	color = "#9cc8ff"
 	can_unwrench = TRUE
@@ -58,11 +60,11 @@
 
 /obj/machinery/atmospherics/components/binary/heat_pump/layer1
 	piping_layer = 1
-	icon_state = "volpump_map-1"
+	icon_state = "volpump_on_map-1"
 
 /obj/machinery/atmospherics/components/binary/heat_pump/layer3
 	piping_layer = 3
-	icon_state = "volpump_map-3"
+	icon_state = "volpump_on_map-3"
 
 /obj/machinery/atmospherics/components/binary/heat_pump/Initialize(mapload)
 	. = ..()
@@ -72,8 +74,9 @@
 	STOP_PROCESSING(SSmachines, src)
 	return ..()
 
+/// Running, like any pump, whenever it's switched on and has power: idle at its setpoint is still running, as a fridge's is
 /obj/machinery/atmospherics/components/binary/heat_pump/update_icon_nopipes()
-	icon_state = on && is_operational() && last_power > 0 ? "volpump_on" : "volpump_off"
+	icon_state = on && is_operational() ? "volpump_on" : "volpump_off"
 
 /// The heat pump's one step on two parcels of gas: up to `budget` joules of work spent to cool `cold_air` toward `setpoint`, the heat
 /// and the work put into `hot_air`. Returns list(heat moved, work spent, COP), all in joules. A proc of its own so the gym can check
@@ -132,37 +135,54 @@
 	. += "<span class='notice'>Input (chilled loop): [round(last_cold, 0.1)] K, cooled no further than [cold_setpoint] K. Output (condenser loop): [round(last_hot, 0.1)] K.</span>"
 	. += "<span class='notice'>Moving [DisplayPower(last_heat_moved)] of heat on [DisplayPower(last_power)] (COP [round(last_cop, 0.01)]), at most [DisplayPower(max_power)].</span>"
 
-/obj/machinery/atmospherics/components/binary/heat_pump/ui_interact(mob/user)
-	var/t = "<div class='statusDisplay'>"
-	t += "Status: [on ? "running" : "off"][is_operational() ? "" : " (no power)"]<br>"
-	t += "Heat moved: [DisplayPower(last_heat_moved)] | Power drawn: [DisplayPower(last_power)] | COP: [round(last_cop, 0.01)]<br><br>"
-	t += "<B>Chilled loop</B> (input): [round(last_cold, 0.1)] K, setpoint [cold_setpoint] K<br>"
-	t += "<B>Condenser loop</B> (output): [round(last_hot, 0.1)] K<br></div>"
-	t += "<A href='?src=[REF(src)];toggle=1'>[on ? "Turn off" : "Turn on"]</A> "
-	t += "| Setpoint: <A href='?src=[REF(src)];setpoint=-10'>-10</A> <A href='?src=[REF(src)];setpoint=10'>+10</A> "
-	t += "| Max power: <A href='?src=[REF(src)];power=-10000'>-10 kW</A> <A href='?src=[REF(src)];power=10000'>+10 kW</A> ([DisplayPower(max_power)])"
-	var/datum/browser/popup = new(user, "heat_pump", name, 520, 220)
-	popup.set_content(t)
-	popup.open()
+/obj/machinery/atmospherics/components/binary/heat_pump/ui_interact(mob/user, ui_key = "main", datum/tgui/ui = null, force_open = FALSE, 																		datum/tgui/master_ui = null, datum/ui_state/state = GLOB.default_state)
+	ui = SStgui.try_update_ui(user, src, ui_key, ui, force_open)
+	if(!ui)
+		ui = new(user, src, ui_key, "heat_pump", name, 430, 440, master_ui, state)
+		ui.open()
 
-/obj/machinery/atmospherics/components/binary/heat_pump/attack_hand(mob/user)
-	. = ..()
-	if(.)
-		return
-	ui_interact(user)
+/obj/machinery/atmospherics/components/binary/heat_pump/ui_data()
+	var/list/data = list()
+	var/datum/gas_mixture/cold_air = airs[1]
+	var/datum/gas_mixture/hot_air = airs[2]
+	data["on"] = on
+	data["powered"] = is_operational()
+	data["running"] = last_power > 0
+	data["cold"] = cold_air ? cold_air.temperature : 0
+	data["cold_pressure"] = cold_air ? cold_air.return_pressure() : 0
+	data["hot"] = hot_air ? hot_air.temperature : 0
+	data["hot_pressure"] = hot_air ? hot_air.return_pressure() : 0
+	data["setpoint"] = cold_setpoint
+	data["setpoint_min"] = round(TCMB)
+	data["setpoint_max"] = T20C
+	data["heat_moved"] = last_heat_moved
+	data["power"] = last_power
+	data["max_power"] = max_power
+	data["max_power_cap"] = HEAT_PUMP_POWER_CAP
+	data["cop"] = last_cop
+	return data
 
-/obj/machinery/atmospherics/components/binary/heat_pump/Topic(href, href_list)
-	if(..() || !usr.canUseTopic(src, BE_CLOSE))
+/obj/machinery/atmospherics/components/binary/heat_pump/ui_act(action, params)
+	if(..())
 		return
-	if(href_list["toggle"])
-		on = !on
-		investigate_log("was turned [on ? "on" : "off"] by [key_name(usr)]", INVESTIGATE_ATMOS)
-		update_icon()
-	if(href_list["setpoint"])
-		cold_setpoint = clamp(cold_setpoint + text2num(href_list["setpoint"]), TCMB, T20C)
-	if(href_list["power"])
-		max_power = clamp(max_power + text2num(href_list["power"]), 0, 200000)
-	ui_interact(usr)
+	switch(action)
+		if("power")
+			on = !on
+			investigate_log("was turned [on ? "on" : "off"] by [key_name(usr)]", INVESTIGATE_ATMOS)
+			. = TRUE
+		if("setpoint")
+			var/target = !isnull(params["target"]) ? text2num(params["target"]) : cold_setpoint + text2num(params["adjust"])
+			if(!isnull(target))
+				cold_setpoint = clamp(round(target), round(TCMB), T20C)
+				investigate_log("had its setpoint set to [cold_setpoint] K by [key_name(usr)]", INVESTIGATE_ATMOS)
+				. = TRUE
+		if("max_power")
+			var/target = !isnull(params["target"]) ? text2num(params["target"]) : max_power + text2num(params["adjust"])
+			if(!isnull(target))
+				max_power = clamp(round(target), 0, HEAT_PUMP_POWER_CAP)
+				investigate_log("had its power limit set to [DisplayPower(max_power)] by [key_name(usr)]", INVESTIGATE_ATMOS)
+				. = TRUE
+	update_icon()
 
 // ---------------------------------------------------------------------------------------------
 // The thermostatic diverter
@@ -414,3 +434,4 @@
 #undef HEAT_PUMP_COP_MAX
 #undef HEAT_PUMP_HOT_CAP
 #undef HEAT_PUMP_MAX_STEP
+#undef HEAT_PUMP_POWER_CAP
