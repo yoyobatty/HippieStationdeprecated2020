@@ -1,0 +1,354 @@
+{
+ "schema": 1,
+ "name": "Void floor",
+ "settings": {
+  "period": 8,
+  "frames": 24,
+  "frame_delay": 1,
+  "target": "hippie",
+  "preview_shape": "room",
+  "preview_ambient": 0.3,
+  "preview_floor": "#3A3D44"
+ },
+ "nodes": [
+  {
+   "id": "solid1",
+   "type": "Solid",
+   "params": {
+    "color": "#020208FF"
+   },
+   "pos": [
+    40.0,
+    40.0
+   ]
+  },
+  {
+   "id": "flowmap2",
+   "type": "FlowMap",
+   "params": {
+    "scale": 0.3,
+    "seed": 2
+   },
+   "pos": [
+    40.0,
+    520.0
+   ]
+  },
+  {
+   "id": "noise3",
+   "type": "Noise",
+   "params": {
+    "style": "fbm",
+    "scale": 0.3,
+    "octaves": 5,
+    "contrast": 1.4,
+    "drift_x": 0,
+    "drift_y": 0,
+    "seed": 40,
+    "animate": false
+   },
+   "pos": [
+    40.0,
+    160.0
+   ]
+  },
+  {
+   "id": "colorramp4",
+   "type": "ColorRamp",
+   "params": {
+    "stops": "0:#00000000,0.15:#00000000,0.4:#5A24C890,0.7:#D050C0E0,1:#FFC0F0FF"
+   },
+   "pos": [
+    260.0,
+    160.0
+   ]
+  },
+  {
+   "id": "layer5",
+   "type": "Layer",
+   "params": {
+    "blend": "add",
+    "alpha": 1.0,
+    "hidden": false
+   },
+   "pos": [
+    480.0,
+    160.0
+   ]
+  },
+  {
+   "id": "displace6",
+   "type": "Displace",
+   "params": {
+    "size": 8,
+    "pulse": 6
+   },
+   "pos": [
+    700.0,
+    160.0
+   ]
+  },
+  {
+   "id": "noise7",
+   "type": "Noise",
+   "params": {
+    "style": "fbm",
+    "scale": 0.45,
+    "octaves": 4,
+    "contrast": 1.6,
+    "drift_x": 0,
+    "drift_y": 0,
+    "seed": 77,
+    "animate": false
+   },
+   "pos": [
+    40.0,
+    320.0
+   ]
+  },
+  {
+   "id": "colorramp8",
+   "type": "ColorRamp",
+   "params": {
+    "stops": "0:#00000000,0.5:#00000000,0.8:#0E6E8AA0,1:#7BF0FFE0"
+   },
+   "pos": [
+    260.0,
+    320.0
+   ]
+  },
+  {
+   "id": "layer9",
+   "type": "Layer",
+   "params": {
+    "blend": "add",
+    "alpha": 0.85,
+    "hidden": false
+   },
+   "pos": [
+    480.0,
+    320.0
+   ]
+  },
+  {
+   "id": "flow10",
+   "type": "Flow",
+   "params": {
+    "size": 10,
+    "period": 20,
+    "swap": true
+   },
+   "pos": [
+    700.0,
+    320.0
+   ]
+  },
+  {
+   "id": "glints11",
+   "type": "Glints",
+   "params": {
+    "count": 4,
+    "size": 0.6,
+    "length": 0.7,
+    "cross": false,
+    "seed": 9
+   },
+   "pos": [
+    40.0,
+    680.0
+   ]
+  },
+  {
+   "id": "layer12",
+   "type": "Layer",
+   "params": {
+    "blend": "add",
+    "alpha": 1.0,
+    "hidden": false
+   },
+   "pos": [
+    480.0,
+    680.0
+   ]
+  },
+  {
+   "id": "glints13",
+   "type": "Glints",
+   "params": {
+    "count": 1,
+    "size": 1.3,
+    "length": 0.35,
+    "cross": true,
+    "seed": 21
+   },
+   "pos": [
+    40.0,
+    820.0
+   ]
+  },
+  {
+   "id": "colorramp14",
+   "type": "ColorRamp",
+   "params": {
+    "stops": "0:#00000000,1:#FFF4D8FF"
+   },
+   "pos": [
+    260.0,
+    820.0
+   ]
+  },
+  {
+   "id": "layer15",
+   "type": "Layer",
+   "params": {
+    "blend": "add",
+    "alpha": 1.0,
+    "hidden": false
+   },
+   "pos": [
+    480.0,
+    820.0
+   ]
+  },
+  {
+   "id": "bloom16",
+   "type": "Bloom",
+   "params": {
+    "threshold": "#505050FF",
+    "size": 2,
+    "offset": 1,
+    "alpha": 200
+   },
+   "pos": [
+    700.0,
+    820.0
+   ]
+  },
+  {
+   "id": "output17",
+   "type": "Output",
+   "params": {
+    "name": "void_floor",
+    "turf_type": "",
+    "turf_name": "window to the void",
+    "emissive": true,
+    "glow_color": "#5A3CB0FF",
+    "light_range": 2,
+    "light_power": 0.6,
+    "light_color": "#7A5CFFFF",
+    "rim": true,
+    "rim_color": "#8A6CFF90",
+    "rim_width": 3,
+    "min_graphics": "medium"
+   },
+   "pos": [
+    1160.0,
+    380.0
+   ]
+  }
+ ],
+ "links": [
+  {
+   "from": "noise3",
+   "from_port": "out",
+   "to": "colorramp4",
+   "to_port": "in"
+  },
+  {
+   "from": "colorramp4",
+   "from_port": "out",
+   "to": "layer5",
+   "to_port": "tex"
+  },
+  {
+   "from": "layer5",
+   "from_port": "out",
+   "to": "displace6",
+   "to_port": "in"
+  },
+  {
+   "from": "flowmap2",
+   "from_port": "out",
+   "to": "displace6",
+   "to_port": "map"
+  },
+  {
+   "from": "noise7",
+   "from_port": "out",
+   "to": "colorramp8",
+   "to_port": "in"
+  },
+  {
+   "from": "colorramp8",
+   "from_port": "out",
+   "to": "layer9",
+   "to_port": "tex"
+  },
+  {
+   "from": "layer9",
+   "from_port": "out",
+   "to": "flow10",
+   "to_port": "in"
+  },
+  {
+   "from": "flowmap2",
+   "from_port": "out",
+   "to": "flow10",
+   "to_port": "map"
+  },
+  {
+   "from": "glints11",
+   "from_port": "out",
+   "to": "layer12",
+   "to_port": "tex"
+  },
+  {
+   "from": "glints13",
+   "from_port": "out",
+   "to": "colorramp14",
+   "to_port": "in"
+  },
+  {
+   "from": "colorramp14",
+   "from_port": "out",
+   "to": "layer15",
+   "to_port": "tex"
+  },
+  {
+   "from": "layer15",
+   "from_port": "out",
+   "to": "bloom16",
+   "to_port": "in"
+  },
+  {
+   "from": "solid1",
+   "from_port": "out",
+   "to": "output17",
+   "to_port": "base"
+  },
+  {
+   "from": "displace6",
+   "from_port": "out",
+   "to": "output17",
+   "to_port": "layer1"
+  },
+  {
+   "from": "flow10",
+   "from_port": "out",
+   "to": "output17",
+   "to_port": "layer2"
+  },
+  {
+   "from": "layer12",
+   "from_port": "out",
+   "to": "output17",
+   "to_port": "layer3"
+  },
+  {
+   "from": "bloom16",
+   "from_port": "out",
+   "to": "output17",
+   "to_port": "layer4"
+  }
+ ]
+}
