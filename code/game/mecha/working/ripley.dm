@@ -181,6 +181,9 @@
 /obj/mecha/working/ripley/Topic(href, href_list)
 	..()
 	if(href_list["drop_from_cargo"])
+		// hippie -- the base Topic() returns nothing, so the call above never stopped anyone outside the mech unloading it (Paradise e0f0ec151b8)
+		if(usr != occupant || usr.incapacitated())
+			return
 		var/obj/O = locate(href_list["drop_from_cargo"]) in cargo
 		if(O)
 			occupant_message("<span class='notice'>You unload [O].</span>")
