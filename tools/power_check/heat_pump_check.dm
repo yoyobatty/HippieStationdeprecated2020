@@ -91,6 +91,12 @@
 	var/datum/pipeline/condenser = pump.parents[2]
 	hp_check(pump.nodes[1] && pump.nodes[2], "the heat pump is joined on both sides")
 	hp_check(chilled && condenser && chilled != condenser, "its two sides are two networks")
+	// Pipes draw their layer's offset into their icon states; a machine is moved by pixels to match (PIPING_LAYER_SHIFT), across its axis
+	var/shift = (pump.piping_layer - PIPING_LAYER_DEFAULT) * PIPING_LAYER_P_Y
+	var/drawn_ok = (pump.dir & (EAST|WEST)) ? (pump.pixel_y == shift && pump.pixel_x == 0) : (pump.pixel_x == shift && pump.pixel_y == 0)
+	hp_check(drawn_ok, "it's drawn on its pipes' layer (offset [pump.pixel_x],[pump.pixel_y] for layer [pump.piping_layer])")
+	var/turf/pump_turf = get_turf(pump)
+	hp_check(istype(pump_turf, /turf/open/floor/plating) && length(pump_turf.GetComponents(/datum/component/decal)), "it stands on plating in a box of hazard stripes ([pump_turf.type])")
 	hp_log("    chilled loop: [hp_air(chilled)]")
 	hp_log("    condenser loop: [hp_air(condenser)]")
 
@@ -153,6 +159,12 @@
 			if(isspaceturf(H.loc))
 				space_he++
 		hp_check(radiator && radiator != condenser && space_he >= 6, "its other side is the radiator ([space_he] heat exchange pipes in space)")
+		var/open_ends = 0
+		for(var/obj/machinery/atmospherics/pipe/P in radiator?.members)
+			for(var/i in 1 to P.device_type)
+				if(!P.nodes[i])
+					open_ends++
+		hp_check(!open_ends, "the radiator is a closed ring ([open_ends] open pipe ends)")
 		hp_check(radiator?.air?.moles[/datum/gas/freon] > 10, "the radiator is charged with freon ([round(radiator?.air?.return_pressure())] kPa)")
 
 	// A few minutes of it running. The networks are looked up afresh each time: one that's rebuilt is a new datum.
