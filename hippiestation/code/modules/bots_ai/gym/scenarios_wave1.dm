@@ -1735,3 +1735,158 @@
 /datum/bot_scenario/duty/hop_paperwork/release_run()
 	for(var/atom/A in placed["t"] + placed["q"])
 		qdel(A)
+
+// ---------------------------------------------------------------------------------------------
+// Capstone 4: hidden research off the evidence locker (goals/science_evidence.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// The officer's the bot under test; the scientist who asks is a stand-in whose duty is run by hand.
+/datum/bot_scenario/evidence_for_science
+	name = "capstone 4: Science asks for the emag in evidence, an officer brings it, and Illegal Technology shows on the tree"
+	desc = "An emag in the evidence locker, a scientist by the destructive analyzer and an officer. The scientist asks for it on the radio, the officer takes it out of the locker and brings it over, and once it's analysed the Syndicate node is on the tree."
+	job = "Security Officer"
+	time_limit = 90 SECONDS
+	layout = list(
+		"###########",
+		"#B.......q#",
+		"#.........#",
+		"#.s.A.C...#",
+		"###########")
+	var/obj/machinery/computer/rdconsole/console
+	var/obj/item/card/emag/emag
+	var/mob/living/carbon/human/scientist
+	var/asked = FALSE
+
+/datum/bot_scenario/evidence_for_science/setup()
+	place("A", new /obj/machinery/rnd/destructive_analyzer(first_marker("A")))
+	console = new /obj/machinery/computer/rdconsole/core(first_marker("C"))
+	console.stored_research = new /datum/techweb
+	console.SyncRDevices()
+	place("C", console)
+	var/obj/structure/closet/secure_closet/evidence/E = place("q", new /obj/structure/closet/secure_closet/evidence(first_marker("q")))
+	E.locked = FALSE
+	emag = new(E)
+	E.close()
+
+/datum/bot_scenario/evidence_for_science/make_goal()
+	return null
+
+/datum/bot_scenario/evidence_for_science/post_spawn()
+	..()
+	brain.register_security()
+	scientist = second_bot(first_marker("s"), "Ines Kowal")
+	scientist.mind.assigned_role = "Scientist"
+
+/datum/bot_scenario/evidence_for_science/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!asked)
+		asked = TRUE
+		var/datum/bot_duty/D = new /datum/bot_duty/ask_evidence_for_research
+		if(!D.try_start(scientist.bot_brain))
+			fail_reason = "the scientist didn't ask: [console.stored_research.hidden_nodes["syndicate_basic"] ? "" : "no hidden Syndicate node, "]worth=[bot_research_worth(emag, console.stored_research)]"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	if(!console.stored_research.hidden_nodes["syndicate_basic"])
+		return BOT_GYM_PASS
+	// Delivered: the scientist's analysis takes it from there (its duty, run by hand as it's a stand-in)
+	if(isturf(emag.loc) && get_dist(emag, scientist) <= 1 && !brain.is_carried(emag) && !scientist.bot_brain.current_goal)
+		var/datum/bot_duty/R = new /datum/bot_duty/rnd_analysis
+		scientist.bot_brain.gym_scripted = FALSE
+		R.try_start(scientist.bot_brain)
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/evidence_for_science/release_run()
+	var/list/asked_list = GLOB.vars["bot_evidence_asked"]
+	asked_list -= REF(emag)
+	qdel(first_placed("q"))
+	qdel(emag)
+	qdel(scientist)
+
+/// w1e: a face behind a mask read as "Unknown", so everybody masked was "wearing somebody else's ID", a Captain in a hardsuit among them.
+/datum/bot_scenario/duty/id_check_masked
+	name = "id check: somebody in a gas mask with their own ID is let by, not taken for a thief"
+	desc = "An officer at its post and the Captain in a gas mask, wearing the Captain's own ID. It asks, can't see the face, and lets them by."
+	job = "Security Officer"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#B..c...#",
+		"#########")
+	var/mob/living/carbon/human/masked
+
+/datum/bot_scenario/duty/id_check_masked/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/id_check")
+
+/datum/bot_scenario/duty/id_check_masked/post_spawn()
+	masked = second_bot(first_marker("c"), "Rhea Stone")
+	var/obj/item/card/id/captains = new /obj/item/card/id/captains_spare(masked)
+	captains.registered_name = masked.real_name
+	captains.assignment = "Captain"
+	masked.equip_to_slot_or_del(captains, ITEM_SLOT_ID)
+	masked.equip_to_slot_or_del(new /obj/item/clothing/mask/gas(masked), ITEM_SLOT_MASK)
+	..()
+	brain.register_security()
+	bot.equip_to_slot_or_del(new /obj/item/restraints/handcuffs(bot), ITEM_SLOT_LPOCKET)
+
+/datum/bot_scenario/duty/id_check_masked/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "IDCHECK: ") && findtext(line, "is wearing"))
+			fail_reason = copytext(line, findtext(line, "IDCHECK:"))
+			return BOT_GYM_FAIL
+		if(findtext(line, "face hidden"))
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/id_check_masked/release_run()
+	var/list/checked = GLOB.vars["bot_id_checked"]
+	checked -= REF(masked)
+	qdel(masked)
+
+/// w1e: the Warden called in "1 laser gun short" eight times, each one a laser an officer had drawn at red alert.
+/datum/bot_scenario/duty/armory_round_drawn
+	name = "warden: a gun an officer has drawn from the armory isn't called in as missing"
+	desc = "The first count had a laser gun, and it's in an officer's hands now. The Warden counts, and calls nothing in."
+	job = "Warden"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#B..k..o#",
+		"#########")
+	var/mob/living/carbon/human/officer
+
+/datum/bot_scenario/duty/armory_round_drawn/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/armory_round")
+
+/datum/bot_scenario/duty/armory_round_drawn/setup()
+	place("k", new /obj/structure/rack(first_marker("k")))
+	GLOB.vars["bot_armory_counts"][REF(arena_area)] = list(/obj/item/gun/energy/laser = 1)
+
+/datum/bot_scenario/duty/armory_round_drawn/post_spawn()
+	officer = second_bot(first_marker("o"), "Pat Greer")
+	officer.mind.assigned_role = "Security Officer"
+	officer.bot_brain.register_security()
+	officer.put_in_hands(new /obj/item/gun/energy/laser(officer))
+	..()
+	brain.register_security()
+
+/datum/bot_scenario/duty/armory_round_drawn/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "ARMORY: short"))
+			fail_reason = copytext(line, findtext(line, "ARMORY:"))
+			return BOT_GYM_FAIL
+		if(findtext(line, "ARMORY: all there"))
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/armory_round_drawn/release_run()
+	var/list/counts = GLOB.vars["bot_armory_counts"]
+	counts -= REF(arena_area)
+	qdel(first_placed("k"))
+	qdel(officer)

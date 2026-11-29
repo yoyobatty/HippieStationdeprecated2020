@@ -43,7 +43,9 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 
 /// What analysing this would get the station, or null: a node id, or RESEARCH_MATERIAL_RECLAMATION_ID for its points.
 /proc/bot_research_worth(obj/item/I, datum/techweb/web)
-	if(!istype(I) || !web || I.tool_behaviour || is_type_in_typecache(I, GLOB.bot_analysis_keep) || I.bot_handout_for)
+	// A traitor's kit is never the department's own: an emag is a card (/obj/item/card, kept out with the IDs) and the Syndicate node's
+	// key (goals/science_evidence.dm)
+	if(!istype(I) || !web || I.tool_behaviour || is_type_in_typecache(I, GLOB.bot_analysis_keep) && !is_type_in_typecache(I, GLOB.bot_contraband) || I.bot_handout_for)
 		return null
 	var/list/boosts = techweb_item_boost_check(I) //node id -> list(point type = points), whatever its comment says
 	for(var/id in boosts)
