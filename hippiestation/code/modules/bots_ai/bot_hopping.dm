@@ -433,6 +433,7 @@ GLOBAL_VAR(bot_power_out_drill)
 		bot.put_away(transfer.card)
 		transfer.done = TRUE
 		bot_log(bot, "HOP: gave [transfer.who] access to [transfer.access_names]")
+		bot.note_paperwork("[transfer.who]: access to [transfer.access_names]") //goals/hop_paperwork.dm
 		bot_tally("access given")
 		return FALSE
 	var/datum/job/J = SSjob.GetJob(transfer.job)
@@ -449,6 +450,7 @@ GLOBAL_VAR(bot_power_out_drill)
 	bot.put_away(transfer.card)
 	transfer.done = TRUE
 	bot_log(bot, "HOPPER: made [transfer.who] a [transfer.job]")
+	bot.note_paperwork("[transfer.who]: transferred to [transfer.job]") //goals/hop_paperwork.dm
 	bot_tally("transfers")
 	return FALSE
 
