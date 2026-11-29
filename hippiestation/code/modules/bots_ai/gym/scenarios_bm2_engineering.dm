@@ -1344,6 +1344,29 @@
 	for(var/obj/machinery/telecomms/S in placed["Q"])
 		qdel(S)
 
+/// The message monitor console joins GLOB.telecomms_list too. Shift batches of 2026-11-28 caught about 20 bot exceptions a
+/// shift from the engineers' look reading `toggled` off it ("undefined variable /obj/machinery/computer/message_monitor/var/toggled").
+/datum/bot_scenario/duty/telecomms_off/beside_monitor
+	name = "telecomms: a message monitor console in the list doesn't stop the engineer switching the server back on"
+	desc = "A message monitor console goes into the telecomms list ahead of the switched-off server. The engineer's look goes past it and switches the server on."
+	layout = list(
+		"############",
+		"#B.....M...#",
+		"#.....Q....#",
+		"############")
+
+/datum/bot_scenario/duty/telecomms_off/beside_monitor/setup()
+	for(var/turf/T in markers["M"])
+		var/obj/machinery/computer/message_monitor/C = place("M", new /obj/machinery/computer/message_monitor(T))
+		GLOB.telecomms_list -= C
+		GLOB.telecomms_list.Insert(1, C)
+	..()
+
+/datum/bot_scenario/duty/telecomms_off/beside_monitor/release_run()
+	for(var/obj/machinery/computer/message_monitor/C in placed["M"])
+		qdel(C)
+	..()
+
 /datum/bot_scenario/duty/telecomms_off/is_on
 	name = "telecomms: a server that's on is left alone (a multitool would switch it off)"
 	desc = "The server's on. The engineer has nothing to do there and never goes for it. Passes after fifteen seconds."
