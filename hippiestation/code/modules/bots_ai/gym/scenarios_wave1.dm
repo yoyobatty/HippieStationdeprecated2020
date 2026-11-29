@@ -2038,3 +2038,32 @@
 	for(var/turf/T in arena_area)
 		for(var/obj/item/reagent_containers/glass/bottle/B in T)
 			qdel(B)
+
+/// Capstone 7: the mutators go on one line till it's certain to mutate, not one each round the pens. Unit-style, slimes made and gone.
+/datum/bot_scenario/mutator_on_the_line_to_rainbow
+	name = "capstone 7: a mutator goes on the slime already dosed and at 70%, not a fresh one with the same new colours to come"
+	desc = "Two grey slimes, the same four unseen children: one at 30% to mutate and undosed, one at 70% with a mutator in it already. The mutator's worth more on the second."
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/mutator_on_the_line_to_rainbow/make_goal()
+	return null
+
+/datum/bot_scenario/mutator_on_the_line_to_rainbow/check()
+	var/turf/T = get_turf(bot)
+	var/mob/living/simple_animal/slime/fresh = new(T, "grey")
+	var/mob/living/simple_animal/slime/dosed = new(T, "grey")
+	fresh.mutation_chance = 30
+	dosed.mutation_chance = 70
+	dosed.mutator_amount = 1
+	var/a = call(text2path("/proc/bot_mutator_score"))(fresh)
+	var/b = call(text2path("/proc/bot_mutator_score"))(dosed)
+	qdel(fresh)
+	qdel(dosed)
+	if(b > a)
+		return BOT_GYM_PASS
+	fail_reason = "fresh [a], dosed [b]"
+	return BOT_GYM_FAIL
