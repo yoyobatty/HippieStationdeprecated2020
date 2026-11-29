@@ -29,6 +29,7 @@
 	name = "station heat pump"
 	desc = "The station's heat pump: it moves heat out of the chilled loop on its input side into the condenser loop on its output side."
 	icon_state = "volpump_map-2"
+	shift_underlay_only = FALSE // the whole unit sits on its piping layer with its pipes, not just the pipe stubs
 	color = "#9cc8ff"
 	can_unwrench = TRUE
 	construction_type = /obj/item/pipe/directional
@@ -173,6 +174,7 @@
 	name = "thermostatic diverter"
 	desc = "Sends gas one way when it's at or above its set temperature, the other way when it's below."
 	icon_state = "filter_off"
+	shift_underlay_only = FALSE
 	can_unwrench = TRUE
 	construction_type = /obj/item/pipe/trinary/flippable
 	pipe_state = "filter"

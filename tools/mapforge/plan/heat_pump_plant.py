@@ -6,14 +6,16 @@ The user's layout (2026-11-29): the plant goes in the turbine/incinerator room, 
 conditioner's lines (no canisters anywhere), heat exchangers stay out of common rooms and under the floor, and the telecomms coil is
 their own design. Everything new is on piping layer 3, except the plates on distro and waste.
 
-- Turbine room (x145-151, y78-83): the heat pump at (148,80), the only thing of the plant in sight. Under the floor: waste's plate pair
+- Turbine room (x145-151, y78-83): the heat pump at (148,80), on plating in a box of hazard stripes, the only thing of the
+  plant in sight. Under the floor: waste's plate pair
   at (148,83)/(147,83), off a new manifold at (149,83), and distro's at (148,82)/(147,82), off a new manifold at (149,82).
 - Chilled loop (cyan, freon at 80 K): from the waste pair round through the north wall to the door (149,84), down x149 to the heat
   pump's input, and out the door along a 76-tile hidden line (route_pipe.py: in walls and under floors through aft maintenance,
   virology's wall, atmos's north edge, the aft hallway and the forge's south wall) to the telecomms server room's north wall, and the
   user's coil under the server room's floor.
 - Condenser loop (orange, freon at 293 K): the heat pump's output, distro's pair, and a line west through the wall to a thermostatic
-  valve on the lattice outside (142,80), which mixes the loop with a space radiator (x141-142, y72-79) when it runs over 300 K.
+  valve on the lattice outside (142,80), which mixes the loop with a space radiator (x141-142, y72-79: a ring of heat exchange
+  pipes from a T under the valve) when it runs over 300 K.
 - Charged by three pipe charge helpers (chilled, condenser, radiator); they fill the networks at round start and go.
 """
 
@@ -48,8 +50,11 @@ LABELS = {
 }
 
 # --- the turbine room ---
+# The heat pump stands on bare plating in a box of hazard stripes (the user, 2026-11-29)
+TURFS = [(148, 80, '/turf/open/floor/plating', None)]
 PLACE = [
     (148, 80, '/obj/machinery/atmospherics/components/binary/heat_pump/layer3', {'dir': W}),   # input east, output west
+    (148, 80, '/obj/effect/turf_decal/stripes/box', {}),
     # waste's plates and the chilled loop
     (148, 83, PLATE, {'dir': E}),
     (147, 83, PLATE + '/layer3', {'dir': W}),
@@ -75,16 +80,19 @@ PLACE = [
     (144, 81, H, {'dir': E}),                     # through the west wall
     (143, 81, H_VISIBLE, {'dir': E}),
     (142, 81, H_VISIBLE, {'dir': SE}),
-    # the valve and the radiator, on the lattice outside
+    # the valve and the radiator, on the lattice outside: a ring from a T under the valve, down x142 and back up x141 into the T
     (142, 80, '/obj/machinery/atmospherics/components/binary/thermostatic_valve/layer3', {'dir': S, 'setpoint': 300}),
-    (142, 79, JUNCTION, {'dir': S}),
-] + [(142, y, HE, {'dir': N}) for y in range(73, 79)] + [
+    (142, 79, '/obj/machinery/atmospherics/pipe/manifold/orange/visible/layer3', {'dir': E}),   # N (the valve), S, W
+    (142, 78, JUNCTION, {'dir': S}),
+    (141, 78, JUNCTION, {'dir': S}),
+    (141, 79, H_VISIBLE, {'dir': SE}),            # back into the T
+] + [(142, y, HE, {'dir': N}) for y in range(73, 78)] + [
     (142, 72, HE, {'dir': NW}),
     (141, 72, HE, {'dir': NE}),
-] + [(141, y, HE, {'dir': N}) for y in range(73, 79)] + [
+] + [(141, y, HE, {'dir': N}) for y in range(73, 78)] + [
     (142, 75, CHARGE, {'piping_layer': 3, 'pressure': 2000}),
-] + [(x, y, LATTICE, {}) for x, y in [(141, 72), (141, 73), (141, 74), (141, 75), (141, 76), (141, 78), (142, 72), (142, 73), (142, 74),
-                                     (142, 75), (142, 76), (142, 78), (142, 79)]]
+] + [(x, y, LATTICE, {}) for x, y in [(141, 72), (141, 73), (141, 74), (141, 75), (141, 76), (141, 78), (141, 79), (142, 72), (142, 73),
+                                     (142, 74), (142, 75), (142, 76), (142, 78), (142, 79)]]
 
 # --- the chilled line, the door (149,84) to the telecomms server room's north wall (route_pipe.py) ---
 CHILLED_LINE = [
