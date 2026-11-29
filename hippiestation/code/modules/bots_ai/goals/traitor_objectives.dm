@@ -24,6 +24,10 @@
 			continue
 		if(L.requires_console && !L.linked_console?.stored_research?.researched_designs[D.id])
 			continue
+		// A department's own lathe prints only its department's designs, and the disk is Science's: in bm3_setL run3 a traitor
+		// tried Engineering's protolathe fifteen times and never got a disk (user_try_print_id() turns it down)
+		if(!isnull(L.allowed_department_flags) && !(D.departmental_flags & L.allowed_department_flags))
+			continue
 		if(!bot_lathe_can_afford(L, D, 1)) //goals/rnd_bench.dm
 			continue
 		var/dist = get_dist(owner, L)
@@ -58,12 +62,36 @@
 
 /// No disk yet: a lathe to print one. With one: a console to put the research on it.
 /datum/bot_goal/traitor_download/resolve_target(datum/bot_brain/bot)
-	target = bot.carried_tech_disk() ? bot.find_download_console() : bot.find_disk_lathe()
+	// No protolathe of Science's it can use: the disk's an autolathe design too (goals/assistant_lathe.dm)
+	target = bot.carried_tech_disk() ? bot.find_download_console() : (bot.find_disk_lathe() || bot.find_public_autolathe(FALSE))
 
 /datum/bot_goal/traitor_download/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_download/S = new
+	if(istype(target, /obj/machinery/autolathe))
+		S.steps = list(new /datum/bot_step/disk_from_autolathe())
+		return list(S)
 	S.steps = list(new /datum/bot_step/move_to(), istype(target, /obj/machinery/computer/rdconsole) ? new /datum/bot_step/paced/copy_research() : new /datum/bot_step/paced/print_tech_disk())
 	return list(S)
+
+/// The disk off an autolathe: its own print errand, started next as a goal of its own (it fetches sheets for a dry lathe, and a goal
+/// suspended for another can't suspend itself again for the sheets), and the download picked up again once the disk's on it.
+/datum/bot_step/disk_from_autolathe/execute(datum/bot_brain/bot)
+	if(bot.carried_tech_disk())
+		return GOAL_STEP_SUCCESS
+	var/obj/machinery/autolathe/L = bot.current_goal?.target
+	if(!istype(L))
+		return GOAL_STEP_FAIL
+	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_disk_print), L), TRUE)
+	return GOAL_STEP_SUCCESS
+
+/datum/bot_brain/proc/start_disk_print(obj/machinery/autolathe/L)
+	if(QDELETED(L) || carried_tech_disk())
+		return FALSE
+	var/datum/bot_goal/autolathe_print/G = new(L, /obj/item/disk/tech_disk)
+	G.lawful = FALSE
+	G.breaks_in = TRUE //the only autolathe is behind Cargo's door on both maps
+	G.doing = "on an errand"
+	return assign_goal(G)
 
 /datum/bot_goal/traitor_download/on_success(datum/bot_brain/bot)
 	if(istype(target, /obj/machinery/computer/rdconsole))

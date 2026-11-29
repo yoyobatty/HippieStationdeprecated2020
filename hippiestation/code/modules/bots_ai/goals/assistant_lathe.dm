@@ -53,8 +53,20 @@ GLOBAL_LIST_INIT(bot_assistant_lathe_wants, list(
 			return FALSE
 	return TRUE
 
+/// The sheets an autolathe's short of for one of this design, metal first, or null if it isn't short of either.
+/proc/bot_autolathe_short_of(obj/machinery/autolathe/L, datum/design/D)
+	var/datum/component/material_container/materials = L.GetComponent(/datum/component/material_container)
+	if(!materials || !D)
+		return null
+	var/coeff = ispath(D.build_path, /obj/item/stack) ? 1 : L.prod_coeff
+	if(materials.amount(MAT_METAL) < (D.materials[MAT_METAL] || 0) * coeff)
+		return /obj/item/stack/sheet/metal
+	if(materials.amount(MAT_GLASS) < (D.materials[MAT_GLASS] || 0) * coeff)
+		return /obj/item/stack/sheet/glass
+	return null
+
 /// The nearest working autolathe this bot can walk to lawfully, or null. A Bot Gym bot's is in its arena.
-/datum/bot_brain/proc/find_public_autolathe()
+/datum/bot_brain/proc/find_public_autolathe(lawful = TRUE)
 	var/list/near = list()
 	for(var/obj/machinery/autolathe/L as anything in bot_instances_of(/obj/machinery/autolathe))
 		if(QDELETED(L) || L.z != my_z() || L.disabled || L.panel_open || !L.is_operational())
@@ -72,7 +84,7 @@ GLOBAL_LIST_INIT(bot_assistant_lathe_wants, list(
 		if(!nearest)
 			return null
 		near -= nearest
-		if(can_walk_lawfully_to(nearest))
+		if(!lawful || can_walk_lawfully_to(nearest)) //a traitor's goes in where it has to (traitor_download breaks_in)
 			return nearest
 	return null
 
@@ -130,6 +142,7 @@ GLOBAL_LIST_INIT(bot_assistant_lathe_wants, list(
 	var/mob/living/carbon/human/H = bot.owner
 	var/obj/machinery/autolathe/L = target
 	if(QDELETED(L) || !design || L.disabled || !L.is_operational())
+		bot_log_verbose(bot, "autolathe print: [QDELETED(L) ? "no lathe" : (!design ? "no autolathe design for [item_path]" : "the lathe's [L.disabled ? "disabled" : "not working"]")]")
 		return GOAL_STEP_FAIL
 	if(bot.find_carried_tool(item_path))
 		bot.telemetry_event("autolathe_print", list("item" = "[initial(design.name)]", "area" = get_area_name(L, TRUE)))
@@ -138,14 +151,16 @@ GLOBAL_LIST_INIT(bot_assistant_lathe_wants, list(
 	switch(step.stage)
 		if("start", "fed")
 			if(!bot_autolathe_can_print(L, design))
-				if(step.stage == "fed")
-					return GOAL_STEP_FAIL //fed it and it still can't: something else is wanted (glass), or the sheets went elsewhere
-				var/obj/item/stack/sheet/metal/M = locate() in H.GetAllContents(/obj/item/stack/sheet/metal)
+				var/sheet_type = bot_autolathe_short_of(L, design)
+				if(!sheet_type || ++step.actions > 12)
+					bot_log_verbose(bot, "autolathe print: [sheet_type ? "fed it twelve times" : "short of nothing it can fetch"], and it still can't print  [initial(design.name)]")
+					return GOAL_STEP_FAIL //short of nothing it can fetch, or fed again and again and it still can't
+				var/obj/item/stack/sheet/M = locate(sheet_type) in H.GetAllContents()
 				if(!M)
-					if(++step.tries > 3)
+					if(++step.tries > 4)
 						return GOAL_STEP_FAIL
 					var/datum/bot_goal/acquire_item_type/fetch = new
-					fetch.item_type = /obj/item/stack/sheet/metal
+					fetch.item_type = sheet_type
 					fetch.lawful = TRUE
 					return bot.suspend_goal_for(fetch) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 				if(!H.Adjacent(L))
@@ -153,7 +168,7 @@ GLOBAL_LIST_INIT(bot_assistant_lathe_wants, list(
 				if(!bot.draw_with_beat(M)) //goals/engineering_projects.dm
 					return GOAL_STEP_FAIL
 				bot.use_tool_on(M, L) //material_container: the sheets go into the lathe
-				bot_log(bot, "AUTOLATHE: fed [L] some metal for \a [initial(design.name)]")
+				bot_log(bot, "AUTOLATHE: fed [L] some [M.name] for \a [initial(design.name)]")
 				step.stage = "fed"
 				return step.again(bot, 1 SECONDS)
 			if(!H.Adjacent(L))
