@@ -1883,7 +1883,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	var/list/found = list()
 	var/list/in_sight = view(7, owner)
 	var/calls_failing = bot_radio_calls_failing()
-	for(var/obj/machinery/telecomms/M as anything in GLOB.telecomms_list)
+	for(var/obj/machinery/telecomms/M in GLOB.telecomms_list) // the list also holds the message monitor console, not a telecomms machine
 		if(QDELETED(M) || M.toggled || M.z != owner.z || !(gym_run || is_station_level(M.z)) || (M.flags_1 & NODECONSTRUCT_1))
 			continue
 		if(gym_run && get_area(M) != get_area(owner))
@@ -2218,7 +2218,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	var/list/stops = list()
 	// Telecomms, one machine of the room, and a few APCs from different rooms of the station
 	var/list/candidates = list()
-	for(var/obj/machinery/telecomms/M as anything in GLOB.telecomms_list)
+	for(var/obj/machinery/telecomms/M in GLOB.telecomms_list) // the list also holds the message monitor console, not a telecomms machine
 		if(!QDELETED(M) && M.z == bot.owner.z && (bot.gym_run ? get_area(M) == get_area(bot.owner) : TRUE))
 			candidates += M
 	if(length(candidates))
