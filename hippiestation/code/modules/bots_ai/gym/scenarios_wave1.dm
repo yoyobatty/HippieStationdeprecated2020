@@ -1953,3 +1953,40 @@
 	for(var/turf/T in arena_area)
 		for(var/obj/structure/alien/weeds/W in T)
 			qdel(W)
+
+/// Capstone 7: the slime that goes when the pens are full. Unit-style: the choice itself, on slimes made and gone in the same tick.
+/datum/bot_scenario/slime_thinning_keeps_the_frontier
+	name = "capstone 7: with the pens full, a dead-end colour goes before a commoner one that can still turn into something new"
+	desc = "Two grey slimes (every child of grey seen already) and three orange (dark purple, yellow and red not seen yet). The grey goes, not the commoner orange."
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/slime_thinning_keeps_the_frontier/make_goal()
+	return null
+
+/datum/bot_scenario/slime_thinning_keeps_the_frontier/check()
+	var/list/seen = GLOB.vars["bot_slime_colours"]
+	var/list/had = seen.Copy()
+	for(var/c in list("grey", "orange", "metal", "blue", "purple"))
+		seen[c] = TRUE
+	for(var/c in list("red", "yellow", "dark purple"))
+		seen -= c
+	var/list/slimes = list()
+	var/turf/T = get_turf(bot)
+	for(var/c in list("grey", "grey", "orange", "orange", "orange"))
+		var/mob/living/simple_animal/slime/S = new(T, c)
+		S.set_nutrition(S.get_hunger_nutrition() + 100)
+		slimes += S
+	var/mob/living/simple_animal/slime/picked = bot_commonest_slime(slimes)
+	var/colour = picked?.colour
+	for(var/mob/living/simple_animal/slime/S in slimes)
+		qdel(S)
+	seen.Cut()
+	seen += had
+	if(colour == "grey")
+		return BOT_GYM_PASS
+	fail_reason = "thinned out [colour || "nothing"]"
+	return BOT_GYM_FAIL
