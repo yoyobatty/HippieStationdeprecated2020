@@ -17,6 +17,8 @@
 	var/hijack_canister_ref
 	var/hijack_kitted = FALSE
 	var/hijack_lit = FALSE
+	/// Fire closets it's been to (REF): one that came up empty isn't gone back to (batch hj4: the same one four times)
+	var/list/hijack_closets_tried
 
 /// Its hijack kit: a fire suit and a helmet for the heat, a lighter. TRUE when it has all three on it.
 /datum/bot_brain/proc/hijack_kit_missing()
@@ -68,9 +70,15 @@
 
 /datum/bot_duty/hijack_prep/try_start(datum/bot_brain/bot)
 	var/obj/docking_port/mobile/emergency/E = SSshuttle.emergency
-	if(!E || !bot.hijack_objective() || bot.state != BOT_STATE_WANDER)
+	if(!E || !bot.hijack_objective())
+		return FALSE
+	if(bot.state != BOT_STATE_WANDER && !(E.mode == SHUTTLE_ESCAPE && bot.state == BOT_STATE_GOAL && !istype(bot.current_goal, /datum/bot_goal/sabotage_plasma)))
 		return FALSE
 	if(bot.hijack_canister())
+		// Under way: the fire, from here as well as the evacuation duty (a hijacker of batch hj4 had the canister aboard and spent the
+		// flight filling a plasma tank off it for its other objective)
+		if(bot.hijack_light_up())
+			return TRUE
 		return bot.hijack_bring_canister() //ready: to departures while it's coming
 	// Ready well before it's needed: with the shuttle's three minutes out spent at departures, five of six hijackers in batch hj2 never were
 	if(E.mode != SHUTTLE_CALL && (E.mode != SHUTTLE_IDLE || world.time < SSticker.round_start_time + 10 MINUTES))
@@ -98,7 +106,7 @@
 	var/obj/structure/closet/firecloset/best
 	var/best_dist
 	for(var/obj/structure/closet/firecloset/F as anything in bot_instances_of(/obj/structure/closet/firecloset))
-		if(QDELETED(F) || F.z != owner.z || F.welded || (F.locked && !F.allowed(owner)))
+		if(QDELETED(F) || F.z != owner.z || F.welded || (F.locked && !F.allowed(owner)) || (REF(F) in hijack_closets_tried))
 			continue
 		var/dist = get_dist(owner, F)
 		if(dist > 50 || (best && dist >= best_dist) || !can_walk_lawfully_to(F))
@@ -128,6 +136,7 @@
 		return GOAL_STEP_FAIL
 	if(!H.Adjacent(F))
 		return step.go_to(bot, F)
+	LAZYOR(bot.hijack_closets_tried, REF(F))
 	if(!F.opened)
 		bot.use_atom(F)
 		if(!F.opened)
