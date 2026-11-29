@@ -4,7 +4,8 @@
 // toward what suits it, and animates the client's lighting plane master's colour there. The light map is multiplied up, so a
 // tile with no light on it stays black: dim light gets easier to see, darkness doesn't go away.
 //
-// Medium graphics and up. Off while something else decides how dark looks (lighting_alpha: night vision, mesons and co.).
+// Medium graphics and up, and only with EYE_ADAPTATION in the config (off by default since 2026-11-29). Off while something
+// else decides how dark looks (lighting_alpha: night vision, mesons and co.).
 // The tone curve on the light map, which keeps bright from flattening out, is in lighting_corner/update_objects() and the
 // engine: both in code/__DEFINES/~hippie_defines/lighting_tone.dm.
 
@@ -82,6 +83,8 @@ SUBSYSTEM_DEF(eye_adapt)
 
 /// Whether this player's eyes adjust at all just now
 /datum/controller/subsystem/eye_adapt/proc/wants_adapting(client/C, mob/M)
+	if(!CONFIG_GET(flag/eye_adaptation)) // off unless the config turns it on (the user, 2026-11-29); eyes already adapted ease back
+		return FALSE
 	if((engine_cant && SSlighting.native) || isnewplayer(M))
 		return FALSE
 	if(M.lighting_alpha != LIGHTING_PLANE_ALPHA_VISIBLE)

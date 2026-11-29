@@ -95,6 +95,10 @@
 	var/shift = (pump.piping_layer - PIPING_LAYER_DEFAULT) * PIPING_LAYER_P_Y
 	var/drawn_ok = (pump.dir & (EAST|WEST)) ? (pump.pixel_y == shift && pump.pixel_x == 0) : (pump.pixel_x == shift && pump.pixel_y == 0)
 	hp_check(drawn_ok, "it's drawn on its pipes' layer (offset [pump.pixel_x],[pump.pixel_y] for layer [pump.piping_layer])")
+	hp_check(pump.icon_state == "volpump_on", "it looks like it's running, switched on and powered ([pump.icon_state])")
+	var/list/window = pump.ui_data()
+	hp_check(window["on"] && !isnull(window["cold"]) && !isnull(window["hot"]) && window["setpoint"] == pump.cold_setpoint && window["max_power_cap"] > 0, "its tgui window's data is complete (chilled [round(window["cold"], 0.1)] K, condenser [round(window["hot"], 0.1)] K, setpoint [window["setpoint"]] K)")
+	hp_check(!CONFIG_GET(flag/eye_adaptation), "eye adaptation is off (EYE_ADAPTATION isn't in the config)")
 	var/turf/pump_turf = get_turf(pump)
 	hp_check(istype(pump_turf, /turf/open/floor/plating) && length(pump_turf.GetComponents(/datum/component/decal)), "it stands on plating in a box of hazard stripes ([pump_turf.type])")
 	hp_log("    chilled loop: [hp_air(chilled)]")

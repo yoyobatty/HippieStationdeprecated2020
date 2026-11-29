@@ -100,3 +100,5 @@
 	max_val = 100
 
 /datum/config_entry/flag/byond_profiler	// with AUTO_PROFILE: BYOND's own profiler (world.Profile) even when hippie_prof.dll can do it (profiler.dm)
+
+/datum/config_entry/flag/eye_adaptation	// players' eyes slowly get used to the dark (lighting/eye_adapt.dm); off unless set

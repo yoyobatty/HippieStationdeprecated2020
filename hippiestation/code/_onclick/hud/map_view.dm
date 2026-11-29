@@ -153,7 +153,7 @@ GLOBAL_LIST_EMPTY(map_view_starlights)
 /// viewer's eyes adapt (Graphics Medium and up). Animated over `time`: the picture refreshes every couple of seconds.
 /proc/map_view_expose(obj/screen/plane_master/lighting_copy, mob/viewer, turf/eye, time = 0)
 	var/exposure = 1
-	if(eye && (!viewer?.client?.prefs || viewer.client.prefs.graphics_quality() >= GRAPHICS_QUALITY_MEDIUM) && !(SSeye_adapt.engine_cant && SSlighting.native))
+	if(eye && CONFIG_GET(flag/eye_adaptation) && (!viewer?.client?.prefs || viewer.client.prefs.graphics_quality() >= GRAPHICS_QUALITY_MEDIUM) && !(SSeye_adapt.engine_cant && SSlighting.native))
 		var/brightness = SSeye_adapt.eye_brightness_at(eye, 7, 7)
 		if(brightness >= 0)
 			exposure = clamp(EYE_ADAPT_KEY / max(brightness, 0.01), 1, EYE_ADAPT_MAX)

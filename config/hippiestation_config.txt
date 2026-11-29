@@ -93,3 +93,7 @@ PLAYER_LOG_CKEY yoyobatty
 ## put an https proxy in front of it and give its address as DASHBOARD_URL. DASHBOARD_LOCAL_ONLY keeps it on this machine either way.
 #DASHBOARD_BIND_ALL
 #DASHBOARD_URL https://dashboard.example.org
+
+## Eye adaptation: each player's lighting is slowly turned up a little in dim places and back down in bright light
+## (Graphics Medium and up). Off unless this is uncommented.
+#EYE_ADAPTATION

@@ -81,6 +81,7 @@ import { CircuitPrinter } from './interfaces/CircuitPrinter';
 import { Gps } from './interfaces/Gps';
 import { GravityGenerator } from './interfaces/GravityGenerator';
 import { GulagItemReclaimer } from './interfaces/GulagItemReclaimer';
+import { HeatPump } from './interfaces/HeatPump';
 import { HelpWindow } from './interfaces/HelpWindow';
 import { Holodeck } from './interfaces/Holodeck';
 import { IdConsole } from './interfaces/IdConsole';
@@ -771,6 +772,11 @@ const ROUTES = {
     component: () => GulagItemReclaimer,
     scrollable: true,
     theme: 'security',
+  },
+  heat_pump: {
+    component: () => HeatPump,
+    scrollable: false,
+    theme: 'atmos',
   },
   holodeck: {
     component: () => Holodeck,
