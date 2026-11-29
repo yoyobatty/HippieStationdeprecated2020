@@ -154,11 +154,64 @@
 		var/turf/landing = bot_disposal_landing(B)
 		if(!landing || get_dist(landing, owner) < 4 || (region && region[landing]))
 			continue
+		if(!landing_has_way_out(B, landing))
+			continue
 		if(region && !bot_beside_in(B, region))
 			continue
 		best = B
 		best_dist = dist
 	return best
+
+/// Bin (REF) and the card's access -> list(when worked out, whether its landing has a way out)
+GLOBAL_LIST_EMPTY(bot_bin_way_out)
+
+/// Whether a bin's landing lets out somewhere: a walk from it, through doors this bot's card opens, gets to a hallway or a good stretch of
+/// floor. A chemist running from a traitor in the w1b batch flushed itself to Xenobiology's outlet, a sealed corner of the lab, and stood
+/// there three minutes with no way to anywhere. Worked out once per bin and card for ten minutes.
+/datum/bot_brain/proc/landing_has_way_out(obj/machinery/disposal/bin/B, turf/landing)
+	if(gym_run)
+		return TRUE //an arena has no hallways and is small: its escape scenarios are about the bin, not the station beyond
+	var/obj/item/card/id/card = owner.get_idcard(FALSE)
+	var/key = "[REF(B)]|[card ? jointext(card.access, ",") : ""]"
+	var/list/known = GLOB.bot_bin_way_out[key]
+	if(known && world.time < known[1] + 10 MINUTES)
+		return known[2]
+	var/way_out = bot_flood_finds_way_out(landing, card)
+	GLOB.bot_bin_way_out[key] = list(world.time, way_out)
+	return way_out
+
+/// A flood of up to 150 tiles from T over open floor, through doors the card opens: TRUE once it reaches a hallway or 80 tiles.
+/proc/bot_flood_finds_way_out(turf/T, obj/item/card/id/card)
+	var/list/seen = list()
+	seen[T] = TRUE //list(T = TRUE) would key the text "T"
+	var/list/queue = list(T)
+	var/i = 1
+	while(i <= length(queue) && i <= 150)
+		var/turf/here = queue[i++]
+		if(istype(get_area(here), /area/hallway) || i >= 80)
+			return TRUE
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(here, d)
+			if(!next || seen[next] || next.density || isspaceturf(next))
+				continue
+			seen[next] = TRUE
+			var/blocked = FALSE
+			for(var/obj/O in next)
+				if(!O.density)
+					continue
+				var/obj/machinery/door/D = O
+				if(istype(D))
+					if(D.welded || (istype(D, /obj/machinery/door/airlock) && D:locked) || !D.check_access(card))
+						blocked = TRUE
+						break
+					continue
+				if(istype(O, /obj/structure/table) || istype(O, /obj/machinery/disposal))
+					continue //climbed over, as a player does
+				blocked = TRUE
+				break
+			if(!blocked)
+				queue += next
+	return FALSE
 
 /proc/bot_beside_in(atom/A, list/region)
 	for(var/d in GLOB.alldirs)
