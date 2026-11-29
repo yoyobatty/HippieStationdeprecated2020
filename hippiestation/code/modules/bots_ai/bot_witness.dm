@@ -307,6 +307,9 @@ GLOBAL_LIST_INIT(bot_trespass_lines, list(
 		if(isturf(owner.loc) && get_dist(owner, assailant) <= 5 && !istype(current_goal, /datum/bot_goal/run_from) && !istype(current_goal, /datum/bot_goal/seek_medbay_healing))
 			run_from(assailant, "badly hurt, and somebody's getting hurt in here")
 		return
+	// The bartender keeps order in its bar: a warning, then the shotgun (goals/bartender_extras.dm)
+	if(bar_keep_order(assailant, victim))
+		return
 	// A nanosuit: anybody, any time, whatever their nerve and however many are on it already (goals/fight_the_suit.dm)
 	if(bot_suit_to_fight(assailant) && takes_on_suits(assailant))
 		take_on_the_suit(assailant)
