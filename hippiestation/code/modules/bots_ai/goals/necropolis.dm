@@ -1,0 +1,183 @@
+// Capstone 1 of CAPSTONE_SCOPE_2026-11-29, the first step: a necropolis chest off a tendril. Miners left the tendrils alone (exploring.dm
+// keeps everybody out of the megafauna's arenas, rightly), and a tendril is what a miner with a kinetic accelerator takes on first:
+//
+//  - in close (the accelerator's bolt goes three tiles), the tendril's watchers, goliaths or legions fought as they come (fight_fauna())
+//  - the tendril shot till it breaks (250 integrity, a few dozen kinetic bolts): it drops a chest and starts to collapse
+//  - five seconds to get the chest clear, pulled away from it, before the ground within two tiles of it goes to chasm (necropolis_tendril.dm)
+//  - the chest opened and what's in it taken, and back to the base as ever
+//
+// Shaft miners on Lavaland, healthy, with a charged accelerator, the bolder of them (nerve), one tendril at a time.
+
+/// Tendril (REF) -> when this miner may try it again
+/datum/bot_brain
+	var/list/tendril_rests
+
+/datum/bot_brain/proc/tendril_to_raid()
+	if(!find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
+		return null
+	var/obj/structure/spawner/lavaland/best
+	var/best_dist
+	for(var/obj/structure/spawner/lavaland/T as anything in GLOB.tendrils)
+		if(QDELETED(T) || T.z != owner.z || LAZYACCESS(tendril_rests, REF(T)) > world.time)
+			continue
+		if(gym_run && get_area(T) != get_area(owner))
+			continue
+		var/dist = get_dist(owner, T)
+		if(dist > 35 || (best && dist >= best_dist))
+			continue
+		best = T
+		best_dist = dist
+	return best
+
+/datum/bot_duty/tendril_raid
+	name = "taking on a tendril"
+	jobs = list("Shaft Miner")
+	tier = BOT_DUTY_WORK
+	priority = 20
+	interval_min = 300
+	interval_max = 900
+
+/datum/bot_duty/tendril_raid/try_start(datum/bot_brain/bot)
+	if(bot.state != BOT_STATE_WANDER || (!bot.on_lavaland() && !bot.gym_run))
+		return FALSE
+	if(bot.owner.health < bot.owner.maxHealth * 0.85 || bot.has_pressing_need())
+		return FALSE
+	if(bot.nerve < 0.45 && bot.playstyle != BOT_STYLE_POWERGAMER && !bot.is_apex())
+		return FALSE
+	var/obj/structure/spawner/lavaland/T = bot.tendril_to_raid()
+	if(!T)
+		return FALSE
+	LAZYSET(bot.tendril_rests, REF(T), world.time + 15 MINUTES)
+	return bot.assign_goal(new /datum/bot_goal/tendril_raid(T))
+
+/datum/bot_goal/tendril_raid
+	lawful = TRUE
+	doing = "going after a tendril"
+	var/obj/structure/spawner/lavaland/tendril
+	var/turf/tendril_turf
+	var/obj/structure/closet/crate/necropolis/chest
+	var/shots = 0
+	/// When the ground goes: five seconds after it broke
+	var/collapse_at = 0
+
+/datum/bot_goal/tendril_raid/New(obj/structure/spawner/lavaland/T)
+	. = ..()
+	tendril = T
+	tendril_turf = get_turf(T)
+	target = T
+
+/datum/bot_goal/tendril_raid/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = chest || tendril_turf
+
+/datum/bot_goal/tendril_raid/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/tendril_raid/on_give_up(datum/bot_brain/bot)
+	bot.owner.stop_pulling()
+
+/datum/bot_goal/tendril_raid/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	if(H.health < H.maxHealth * 0.6 && !QDELETED(tendril))
+		bot_log(bot, "TENDRIL: too hurt to go on, [shots] shots in")
+		return GOAL_STEP_FAIL //the base: the miners' own running back (fight_fauna()) takes it from here
+	switch(step.stage)
+		if("start")
+			if(QDELETED(tendril))
+				collapse_at = world.time + 5 SECONDS
+				step.stage = "chest"
+				return step.again(bot, 1)
+			var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+			if(!KA)
+				return GOAL_STEP_FAIL
+			var/dist = get_dist(H, tendril)
+			if(dist > 3)
+				if(++step.actions > 100)
+					return GOAL_STEP_FAIL
+				bot.pursue(tendril, "follow", force = TRUE)
+				return step.again(bot, 1 SECONDS)
+			bot.stop_pursuit()
+			// The tendril first, as fast as the accelerator recharges: every half minute it lets out another, and a miner who turned on the
+			// goliath first had the next one on it too, held by both sets of tentacles (gym, 2026-11-29: 0 of 4). Down, it lets out no more.
+			if(!bot.ready_in_hand(KA))
+				return GOAL_STEP_FAIL
+			if(!KA.can_shoot())
+				return step.again(bot, 5) //recharging
+			if(!shots)
+				bot_log(bot, "TENDRIL: shooting [tendril] in [get_area_name(tendril, TRUE)]")
+				bot_say(H, pick(";Going for a tendril.", "Right, this one's coming down.", "Tendril. Let's have it."))
+			H.a_intent = INTENT_HARM
+			H.face_atom(tendril)
+			H.changeNext_move(CLICK_CD_RANGE)
+			INVOKE_ASYNC(KA, TYPE_PROC_REF(/obj/item/gun, afterattack), tendril, H, FALSE, null)
+			shots++
+			if(shots > 120)
+				bot_log(bot, "TENDRIL: [shots] shots and it's still standing")
+				return GOAL_STEP_FAIL
+			return step.again(bot, 5)
+		if("chest")
+			// Out of the middle with the chest before the ground goes: five seconds (/obj/effect/collapse)
+			if(!chest)
+				for(var/obj/structure/closet/crate/necropolis/C in range(1, tendril_turf))
+					chest = C
+					break
+				if(!chest)
+					bot_log(bot, "TENDRIL: it's down, and no chest to be seen")
+					return GOAL_STEP_FAIL
+				bot_log(bot, "TENDRIL: down after [shots] shots: the chest out before it collapses")
+			if(QDELETED(chest))
+				bot_log(bot, "TENDRIL: the chest went into the chasm")
+				return GOAL_STEP_FAIL
+			// Nearly out of time and still within the two tiles that go: the chest let go, and clear of it
+			if(collapse_at && world.time > collapse_at - 1 SECONDS && get_dist(H, tendril_turf) <= 2)
+				H.stop_pulling()
+				bot.stop_pursuit()
+				var/turf/out = get_step_away(H, tendril_turf)
+				if(out)
+					step(H, get_dir(H, out))
+				if(world.time > collapse_at + 1 SECONDS)
+					bot_log(bot, "TENDRIL: no time to get the chest clear")
+					return GOAL_STEP_FAIL
+				return step.again(bot, 2)
+			if(get_dist(chest, tendril_turf) >= 3)
+				H.stop_pulling()
+				step.stage = "open"
+				return step.again(bot, 1 SECONDS)
+			if(H.pulling != chest)
+				if(!H.Adjacent(chest))
+					bot.pursue(chest, "follow", force = TRUE)
+					return step.again(bot, 2)
+				bot.stop_pursuit()
+				H.start_pulling(chest)
+				if(H.pulling != chest)
+					return GOAL_STEP_FAIL
+			// A step away from the hole, pulling
+			var/turf/away = get_step_away(H, tendril_turf)
+			if(away && !away.density && !istype(away, /turf/open/lava) && !istype(away, /turf/open/chasm))
+				step(H, get_dir(H, away))
+			return step.again(bot, 2)
+		if("open")
+			if(QDELETED(chest))
+				return GOAL_STEP_FAIL
+			if(!H.Adjacent(chest))
+				return step.go_to(bot, chest)
+			if(!chest.opened)
+				bot.use_atom(chest)
+				bot.human_pause(chest)
+				if(!chest.opened)
+					return GOAL_STEP_FAIL
+			var/list/got = list()
+			for(var/obj/item/I in get_turf(chest))
+				if(I.anchored || length(got) >= 4)
+					continue
+				if(bot.try_pickup_target(I, TRUE))
+					bot.stow_item(I)
+					got += I.name
+			bot_log(bot, "CAPSTONE: necropolis chest off a tendril: [length(got) ? english_list(got) : "nothing I could carry"]")
+			bot.telemetry_event("capstone", list("what" = "necropolis chest", "loot" = english_list(got)))
+			bot_tally("necropolis chests opened")
+			bot_say(H, pick(";Tendril's down. Got the chest.", ";Necropolis chest! [length(got) ? "[got[1]]." : ""]"))
+			return GOAL_STEP_SUCCESS
+	return GOAL_STEP_FAIL

@@ -660,6 +660,10 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 	var/obj/item/gun/G = ready_lethal_gun() || slime_gun() //a laser, an e-gun on its kill setting, anything firing bullets
 	if(!G)
 		return FALSE //nothing it carries does it harm from here: its hands then
+	// The accelerator's bolt goes three tiles and stops (kinetic projectile range): a miner fired it 22 times at a goliath six and seven
+	// tiles off and never touched it (the tendril gym, 2026-11-29). Closer first: the fight closes in.
+	if(istype(G, /obj/item/gun/energy/kinetic_accelerator) && get_dist(owner, target) > 3)
+		return FALSE
 	if(world.time < next_taser_time || !has_clear_shot(target) || !ready_in_hand(G))
 		return FALSE
 	owner.a_intent = INTENT_HARM
