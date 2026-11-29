@@ -1,0 +1,191 @@
+// The Warden's armory round (jobs scope wave 2 task 22). A Warden spent most of a shift between jobs, and the armory was never looked
+// at: a traitor could walk off with the riot shotguns and nobody knew till they were wanted. What a Warden does on a quiet shift:
+//
+//  - walks the armory and counts what's on the racks: the first count of the shift is the one to check against
+//  - anything short since then is called in to Security ("Armory's two energy guns short")
+//  - an energy gun on the rack that's run down goes in a recharger, and back on its rack once it's full
+//
+// Only what's in sight on the racks and tables: the lockers stay shut.
+
+/// Armory area (or the gym's) -> list(gun type -> count) of the shift's first count
+GLOBAL_LIST_EMPTY(bot_armory_counts)
+
+/// The guns in sight in an area, by type.
+/proc/bot_armory_tally(area/A)
+	. = list()
+	for(var/turf/T in A)
+		for(var/obj/item/gun/G in T)
+			.[G.type] = (.[G.type] || 0) + 1
+
+/// The station's armory, or the gym arena it's tested in.
+/datum/bot_brain/proc/my_armory()
+	if(gym_run)
+		return get_area(owner)
+	for(var/area/ai_monitored/security/armory/A in GLOB.sortedAreas)
+		if(A.z == my_z())
+			return A
+	return null
+
+/// An energy gun lying in the armory that wants charging.
+/proc/bot_armory_low_gun(area/A)
+	for(var/turf/T in A)
+		for(var/obj/item/gun/energy/G in T)
+			if(G.can_charge && G.cell && G.cell.charge < G.cell.maxcharge * 0.6)
+				return G
+	return null
+
+/datum/bot_duty/armory_round
+	name = "checking the armory"
+	jobs = list("Warden")
+	tier = BOT_DUTY_WORK
+	priority = 15
+	interval_min = 2400
+	interval_max = 4800
+
+/datum/bot_duty/armory_round/try_start(datum/bot_brain/bot)
+	if(bot.state != BOT_STATE_WANDER || bot.dangerous_suspect_in_sight())
+		return FALSE
+	var/area/A = bot.my_armory()
+	if(!A)
+		return FALSE
+	var/turf/inside
+	for(var/turf/open/T in A)
+		if(!T.density && !(locate(/obj/structure/rack) in T) && !(locate(/obj/structure/table) in T) && bot.can_walk_lawfully_to(T))
+			inside = T
+			break
+	if(!inside)
+		return FALSE
+	return bot.assign_goal(new /datum/bot_goal/armory_round(A, inside))
+
+/datum/bot_goal/armory_round
+	lawful = TRUE
+	doing = "checking the armory"
+	holds_for_calls = TRUE
+	var/area/armory
+	var/turf/inside
+	var/obj/item/gun/energy/charging
+	var/turf/charging_from
+
+/datum/bot_goal/armory_round/New(area/A, turf/T)
+	. = ..()
+	armory = A
+	inside = T
+	target = T
+
+/datum/bot_goal/armory_round/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/armory_round/on_give_up(datum/bot_brain/bot)
+	if(!QDELETED(charging) && charging.loc == bot.owner)
+		bot.set_down(charging) //picked up again by go_back_for_set_down(), not carried off for good
+
+/datum/bot_goal/armory_round/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	switch(step.stage)
+		if("start")
+			if(get_area(H) != armory)
+				return step.go_to(bot, inside)
+			step.tries = 0
+			step.stage = "count"
+			bot.human_pause(inside)
+			return step.again(bot, 2 SECONDS)
+		if("count")
+			var/list/now = bot_armory_tally(armory)
+			var/key = REF(armory)
+			var/list/first = GLOB.bot_armory_counts[key]
+			if(!first)
+				GLOB.bot_armory_counts[key] = now.Copy()
+				bot_log(bot, "ARMORY: first count, [bot_armory_summary(now)]")
+			else
+				var/list/short = list()
+				for(var/path in first)
+					var/missing = first[path] - (now[path] || 0)
+					if(missing > 0)
+						var/obj/item/gun/G = path
+						short += "[missing] [initial(G.name)][missing > 1 ? "s" : ""]"
+				if(length(short))
+					var/line = english_list(short)
+					bot_say(H, ";[pick("Armory check: we're [line] short.", "Heads up, the armory's [line] short.", "Somebody's been in the armory: [line] gone.")]")
+					bot_log(bot, "ARMORY: short [line]")
+					bot.telemetry_event("armory_short", list("short" = line))
+					bot_tally("armory shortfalls called in")
+					GLOB.bot_armory_counts[key] = now.Copy() //called in once, not every round
+				else
+					bot_log(bot, "ARMORY: all there, [bot_armory_summary(now)]")
+			bot_tally("armory rounds")
+			var/obj/item/gun/energy/low = bot_armory_low_gun(armory)
+			if(!low || !bot.nearest_free_recharger())
+				return GOAL_STEP_SUCCESS
+			charging = low
+			charging_from = get_turf(low)
+			step.tries = 0
+			step.stage = "take"
+			return step.again(bot, 1 SECONDS)
+		if("take")
+			if(QDELETED(charging))
+				return GOAL_STEP_FAIL
+			if(charging.loc != H)
+				return step.fetch(bot, charging)
+			var/obj/machinery/recharger/R = bot.nearest_free_recharger()
+			if(!R)
+				return GOAL_STEP_FAIL
+			step.tries = 0
+			step.stage = "charge"
+			target = R
+			return step.again(bot, 5)
+		if("charge")
+			var/obj/machinery/recharger/R = target
+			if(QDELETED(charging) || !istype(R) || QDELETED(R))
+				return GOAL_STEP_FAIL
+			if(charging.loc == R)
+				if(charging.cell.charge < charging.cell.maxcharge && ++step.actions < 100)
+					return step.again(bot, 3 SECONDS)
+				if(!H.Adjacent(R))
+					return step.go_to(bot, R)
+				bot.use_atom(R) //out into a hand
+				if(charging.loc != H)
+					return GOAL_STEP_FAIL
+				step.tries = 0
+				step.stage = "back"
+				return step.again(bot, 5)
+			if(charging.loc != H)
+				return GOAL_STEP_FAIL
+			if(!H.Adjacent(R))
+				return step.go_to(bot, R)
+			if(R.charging)
+				return ++step.tries > 20 ? GOAL_STEP_FAIL : step.again(bot, 3 SECONDS)
+			bot.use_item_on(charging, R)
+			if(R.charging != charging)
+				return GOAL_STEP_FAIL
+			bot_log(bot, "ARMORY: charging [charging] at [R]")
+			return step.again(bot, 3 SECONDS)
+		if("back")
+			if(QDELETED(charging) || charging.loc != H)
+				return GOAL_STEP_FAIL
+			var/obj/structure/rack/rack = locate() in charging_from
+			var/obj/structure/table/table = locate() in charging_from
+			if(rack || table)
+				if(!H.Adjacent(charging_from))
+					return step.go_to(bot, charging_from)
+				bot.use_item_on(charging, rack || table) //on the rack, as a player clicks it there
+			else
+				if(get_turf(H) != charging_from) //on the floor where it lay: stood there and dropped
+					if(++step.tries > 6)
+						return GOAL_STEP_FAIL
+					return bot.suspend_goal_for(new /datum/bot_goal/walk_up_to(charging_from)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+				H.dropItemToGround(charging)
+			if(charging.loc != charging_from)
+				return GOAL_STEP_FAIL
+			bot_log(bot, "ARMORY: [charging] charged and back on the rack")
+			bot_tally("armory guns charged")
+			return GOAL_STEP_SUCCESS
+	return GOAL_STEP_FAIL
+
+/proc/bot_armory_summary(list/tally)
+	var/list/parts = list()
+	for(var/path in tally)
+		var/obj/item/gun/G = path
+		parts += "[tally[path]] [initial(G.name)]"
+	return length(parts) ? english_list(parts) : "nothing on the racks"

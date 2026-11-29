@@ -1430,3 +1430,61 @@
 
 /datum/bot_scenario/sleeper_doses_itself/release_run()
 	qdel(sleeper)
+
+// ---------------------------------------------------------------------------------------------
+// The Warden's armory round (goals/warden_armory.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/armory_round
+	name = "warden: counts the armory, calls in a missing gun, charges a flat one and racks it again"
+	desc = "The shift's first count had two energy guns and a shotgun; one energy gun is gone, and the one left is at a fifth. The Warden counts, calls in the missing one, takes the flat one to the recharger and puts it back on its rack charged."
+	job = "Warden"
+	time_limit = 120 SECONDS
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#..k.k...#",
+		"#.......q#",
+		"##########")
+	var/obj/item/gun/energy/e_gun/flat
+
+/datum/bot_scenario/duty/armory_round/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/armory_round")
+
+/datum/bot_scenario/duty/armory_round/setup()
+	var/list/racks = markers["k"]
+	place("k", new /obj/structure/rack(racks[1]))
+	place("k", new /obj/structure/rack(racks[2]))
+	flat = new(racks[1])
+	place("k", flat)
+	flat.cell.charge = flat.cell.maxcharge * 0.2
+	flat.update_icon()
+	place("k", new /obj/item/gun/ballistic/shotgun/riot(racks[2]))
+	var/obj/machinery/recharger/R = place("q", new /obj/machinery/recharger(first_marker("q")))
+	R.anchored = TRUE
+	GLOB.vars["bot_armory_counts"][REF(arena_area)] = list(/obj/item/gun/energy/e_gun = 2, /obj/item/gun/ballistic/shotgun/riot = 1)
+
+/datum/bot_scenario/duty/armory_round/post_spawn()
+	..()
+	brain.register_security()
+
+/datum/bot_scenario/duty/armory_round/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/called = FALSE
+	for(var/line in transcript)
+		if(findtext(line, "ARMORY: short") && findtext(line, "energy gun"))
+			called = TRUE
+	if(!called)
+		return BOT_GYM_PENDING
+	var/list/racks = markers["k"]
+	if(flat.loc == racks[1] && flat.cell.charge >= flat.cell.maxcharge * 0.9)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/armory_round/release_run()
+	var/list/counts = GLOB.vars["bot_armory_counts"]
+	counts -= REF(arena_area)
+	for(var/atom/A in placed["k"] + placed["q"])
+		qdel(A)
