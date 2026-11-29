@@ -201,6 +201,51 @@
 
 /datum/bot_step/load_self
 	var/atom/machine_target
+	var/doses = 0
+
+/// What a sleeper's occupant wants next, from what's wrong with them: epinephrine in crit (the only thing the sleeper gives then), saline
+/// when short of blood, perfluorodecalin for suffocation, then bicaridine or kelotane for the worse of brute and burn. Null if nothing it
+/// can give now helps.
+/proc/bot_sleeper_dose_for(obj/machinery/sleeper/S, mob/living/carbon/human/H)
+	var/list/wants = list()
+	if(H.health <= 0)
+		wants += /datum/reagent/medicine/epinephrine
+	if(H.blood_volume < BLOOD_VOLUME_SAFE)
+		wants += /datum/reagent/medicine/salglu_solution
+	if(H.getOxyLoss() > 30)
+		wants += /datum/reagent/medicine/perfluorodecalin
+	var/brute = H.getBruteLoss()
+	var/burn = H.getFireLoss()
+	if(brute >= burn && brute > 10)
+		wants += list(/datum/reagent/medicine/bicaridine, /datum/reagent/medicine/kelotane)
+	else if(burn > 10)
+		wants += list(/datum/reagent/medicine/kelotane, /datum/reagent/medicine/bicaridine)
+	for(var/chem in wants)
+		if((chem in S.available_chems) && S.chem_allowed(chem) && !(burn <= 10 && chem == /datum/reagent/medicine/kelotane) && !(brute <= 10 && chem == /datum/reagent/medicine/bicaridine))
+			return chem
+	return null
+
+/// A dose from inside, then another look a few seconds on: done once it's well (or no better for a minute and a half), out if it's left
+/// the sleeper.
+/datum/bot_step/load_self/proc/treat_tick(datum/bot_brain/bot, obj/machinery/sleeper/S)
+	var/mob/living/carbon/human/H = bot.owner
+	var/datum/reagent/chem = bot_sleeper_dose_for(S, H)
+	if(chem && S.inject_chem(chem, H))
+		doses++
+		bot_log(bot, "dosed myself with [initial(chem.name)] in [S] (health [round(H.health)])")
+	addtimer(CALLBACK(src, PROC_REF(treat_on), bot, bot.current_goal, S), 4 SECONDS)
+
+/datum/bot_step/load_self/proc/treat_on(datum/bot_brain/bot, datum/bot_goal/goal, obj/machinery/sleeper/S)
+	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
+		return
+	if(QDELETED(S) || S.occupant != bot.owner)
+		bot_log(bot, "out of the sleeper (now in [bot.owner.loc], [S?.occupant ? "[S.occupant] in it" : "empty"])")
+		bot.advance_goal_step(FALSE)
+		return
+	if(bot.owner.health >= 80 || ++doses > 22)
+		bot.advance_goal_step(TRUE)
+		return
+	treat_tick(bot, S)
 
 /datum/bot_step/load_self/New(atom/M)
 	. = ..()
@@ -224,8 +269,11 @@
 		if(S.occupant != bot.owner)
 			return GOAL_STEP_FAIL
 		bot_log(bot, "climbed into [S] to treat myself")
-		S.inject_chem(pick(/datum/reagent/medicine/bicaridine, /datum/reagent/medicine/kelotane), bot.owner)
-		return GOAL_STEP_SUCCESS
+		// Dosed for what's wrong, and again while it's still hurt, as a player works the sleeper's buttons from inside. It used to be one
+		// 10u shot of bicaridine or kelotane at random: an officer at 13 health with 85 brute got kelotane twice and bled out lying in the
+		// Brig's sleeper (w1c batch, run 11)
+		treat_tick(bot, S)
+		return GOAL_STEP_PENDING
 	if(istype(machine_target, /obj/machinery/atmospherics/components/unary/cryo_cell))
 		var/obj/machinery/atmospherics/components/unary/cryo_cell/C = machine_target
 		if(C.occupant)

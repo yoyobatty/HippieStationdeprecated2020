@@ -1348,3 +1348,85 @@
 /datum/bot_scenario/brigged/record_note/release_run()
 	GLOB.data_core.security -= record
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// The Captain's medals (goals/hop_extras.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/captain_medal
+	name = "captain: opens the medal box with its ID and pins a medal on the crew's best worker"
+	desc = "A Captain with its ID, the locked medal box on a table, an engineer who's patched five holes and an assistant who's done nothing. It unlocks the box, takes a medal out (not its own), walks to the engineer and pins it on the jumpsuit."
+	job = "Captain"
+	time_limit = 60 SECONDS
+	layout = list(
+		"##########",
+		"#B..t....#",
+		"#......e.#",
+		"#.a......#",
+		"##########")
+	var/mob/living/carbon/human/engineer
+	var/mob/living/carbon/human/idler
+
+/datum/bot_scenario/duty/captain_medal/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/captain_medal")
+
+/datum/bot_scenario/duty/captain_medal/setup()
+	place("t", new /obj/item/storage/lockbox/medal(first_marker("t")))
+
+/datum/bot_scenario/duty/captain_medal/post_spawn()
+	engineer = second_bot(first_marker("e"), "Tess Harlow")
+	engineer.bot_brain.vars["hull_patched"] = 5
+	idler = second_bot(first_marker("a"), "Joe Pell")
+	give_job_id(list(ACCESS_CAPTAIN))
+	..()
+
+/datum/bot_scenario/duty/captain_medal/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/obj/item/clothing/accessory/medal/M in idler.w_uniform)
+		fail_reason = "pinned it on the idler"
+		return BOT_GYM_FAIL
+	for(var/obj/item/clothing/accessory/medal/M in engineer.w_uniform)
+		if(istype(M, /obj/item/clothing/accessory/medal/gold/captain))
+			fail_reason = "gave its own medal away"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/captain_medal/release_run()
+	qdel(first_placed("t"))
+	qdel(engineer)
+	qdel(idler)
+
+/// Shift w1c run 11: an officer at 13 health with 85 brute climbed into the Brig's sleeper, got 10u of kelotane (burn medicine) and
+/// nothing more, and died in it.
+/datum/bot_scenario/sleeper_doses_itself
+	name = "sleeper: badly beaten, it doses itself for brute and keeps at it till it's well"
+	desc = "A bot at 85 brute beside a sleeper. It climbs in, injects bicaridine (not kelotane), and keeps dosing from inside till it's over 80 health, alive."
+	layout = list(
+		"#######",
+		"#B.2..#",
+		"#######")
+	time_limit = 120 SECONDS
+	var/obj/machinery/sleeper/sleeper
+
+/datum/bot_scenario/sleeper_doses_itself/setup()
+	sleeper = place("2", new /obj/machinery/sleeper(first_marker("2")))
+
+/datum/bot_scenario/sleeper_doses_itself/post_spawn()
+	bot.adjustBruteLoss(85)
+
+/datum/bot_scenario/sleeper_doses_itself/make_goal()
+	return new /datum/bot_goal/seek_medbay_healing()
+
+/datum/bot_scenario/sleeper_doses_itself/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.reagents.has_reagent(/datum/reagent/medicine/kelotane))
+		fail_reason = "kelotane for brute"
+		return BOT_GYM_FAIL
+	return bot.health >= 80 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/sleeper_doses_itself/release_run()
+	qdel(sleeper)
