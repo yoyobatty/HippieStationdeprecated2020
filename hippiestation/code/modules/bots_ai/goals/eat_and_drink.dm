@@ -175,6 +175,17 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		return FALSE //it'll be brought over (goals/bartender_extras.dm)
 	return bot.assign_goal(new /datum/bot_goal/have_drink())
 
+/// Somebody at work a long way from the kitchen, with a cook on shift: something to eat asked for over the radio, a third of the time.
+/datum/bot_brain/proc/radio_a_food_order()
+	if(gym_run || !prob(35) || !bot_on_duty(list("Cook"), owner) || !has_headset())
+		return FALSE
+	if(!is_my_department(get_area(owner)) || istype(get_area(owner), /area/crew_quarters/kitchen))
+		return FALSE
+	var/obj/structure/table/T = find_serving_table()
+	if(!T || get_dist(owner, T) < 30)
+		return FALSE
+	return call_for(/datum/bot_request_kind/food_order, pick("Kitchen, could you send something to eat over to [get_area_name(owner, TRUE)]?", "Cook, any chance of a meal brought up to [get_area_name(owner, TRUE)]? I can't get away.", "Kitchen, I'm starving in [get_area_name(owner, TRUE)]. Anything going?"))
+
 /// Somebody at work a long way from the bar, with a bartender on shift: a drink asked for over the radio, to be brought over, a third of
 /// the time. Nobody did in the w1a batch: every one of the bar's 27 orders was said at the bar.
 /datum/bot_brain/proc/radio_a_drink_order()
@@ -200,8 +211,13 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	doing = "getting something to eat"
 	/// What it's eating, once that's in hand.
 	var/obj/item/reagent_containers/food/snacks/food
+	/// A dish brought over to it: that one, beside it
+	var/obj/item/reagent_containers/food/snacks/given
 
 /datum/bot_goal/have_meal/resolve_target(datum/bot_brain/bot)
+	if(given && !QDELETED(given) && isturf(given.loc) && get_dist(bot.owner, given) <= 2)
+		target = given //brought over to it (goals/assistant_lathe.dm deliver_item)
+		return
 	food = bot.carried_food()
 	if(food)
 		target = bot.owner
@@ -213,6 +229,10 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		// Nothing out on the counter and the cook's right there: it asks (goals/recipe_engine.dm) rather than walking off to a machine
 		if(!target && bot.ask_the_cook())
 			bot.meal_retry_time = world.time + 90 SECONDS
+			return
+		// At work a long way from the kitchen: asked for over the radio, to be brought over (goals/recipe_engine.dm cook_recipe)
+		if(!target && tries == 1 && bot.radio_a_food_order())
+			bot.meal_retry_time = world.time + 4 MINUTES
 			return
 		target ||= bot.find_fare_vendor(list(/obj/machinery/vending/snack), /obj/item/reagent_containers/food/snacks, BOT_MEAL_REACH)
 		if(!target || (bot.can_walk_lawfully_to(target) && !bot.in_bad_air(target))) //not a plate in a room with no air: it was set out for, refused, and picked again, 21 times

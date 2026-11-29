@@ -362,4 +362,9 @@ GLOBAL_LIST_EMPTY(bot_lathe_asks)
 	bot_log(bot, "DELIVERY: took [thing] over to [who] in [get_area_name(who, TRUE)]")
 	bot.telemetry_event("deliver_item", list("item" = "[thing]", "area" = get_area_name(who, TRUE)))
 	bot_tally("things delivered by hand")
+	// A bot that asked for food gets on with eating it (goals/eat_and_drink.dm)
+	if(istype(thing, /obj/item/reagent_containers/food/snacks) && who.bot_brain && who.bot_brain.state == BOT_STATE_WANDER && !who.bot_brain.current_goal)
+		var/datum/bot_goal/have_meal/M = new
+		M.given = thing
+		who.bot_brain.assign_goal(M)
 	return GOAL_STEP_SUCCESS

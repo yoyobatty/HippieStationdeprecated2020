@@ -1070,3 +1070,44 @@
 		fail_reason = "went for it with nothing to hit it with"
 		return BOT_GYM_FAIL
 	return istype(brain.current_goal, /datum/bot_goal/run_from) || get_dist(bot, carp) >= 6 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// A dish carried over to a crewman who radioed for it, and eaten by them.
+/datum/bot_scenario/meal_to_go
+	name = "kitchen: a dish carried over to a crewman who radioed for it is eaten by them"
+	desc = "A burger on the counter for a crewman at the far end of a long room. The cook takes it over and sets it down beside them; they eat it."
+	job = "Cook"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#####################",
+		"#Bt................C#",
+		"#...................#",
+		"#####################")
+	var/obj/item/reagent_containers/food/snacks/burger/plain/dish
+	var/mob/living/carbon/human/customer
+	var/bites_before
+
+/datum/bot_scenario/meal_to_go/setup()
+	var/list/tables = markers["t"]
+	dish = new(tables[1])
+	place("t", dish)
+
+/datum/bot_scenario/meal_to_go/post_spawn()
+	..()
+	customer = second_bot(first_marker("C"), "Hal Hungry")
+	customer.bot_brain.gym_scripted = FALSE
+	customer.bot_brain.next_wander_time = world.time + 10 MINUTES
+	brain.gym_scripted = FALSE
+
+/datum/bot_scenario/meal_to_go/make_goal()
+	var/path = text2path("/datum/bot_goal/deliver_item")
+	return path ? new path(dish, customer) : null
+
+/datum/bot_scenario/meal_to_go/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(dish))
+		return BOT_GYM_PASS //eaten up
+	return (dish in customer.held_items) && dish.bitecount > 0 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/meal_to_go/release_run()
+	qdel(dish)
