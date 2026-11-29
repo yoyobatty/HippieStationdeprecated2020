@@ -366,6 +366,12 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		bot_log_verbose(src, "saw [slip_on(T)] floor at [bot_coord(T)]")
 	return seen
 
+/// What it knows is underfoot there without a look: the floor it has just wet itself (a janitor's mopping, goals/janitor.dm). Seen, for
+/// `how_long`.
+/datum/bot_brain/proc/note_footing(turf/T, how_long)
+	if(T)
+		LAZYSET(footing_looks, REF(T), world.time + how_long)
+
 /// About to step on to `next`: what's underfoot two tiles ahead is looked at. Water ahead, and it walks till it's past. Something that'll
 /// put it down anyway, and it takes the tile beside it if one's free and goes on from there. Returns the tile to step on to.
 /datum/bot_brain/proc/mind_the_footing(turf/next)
