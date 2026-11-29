@@ -3423,6 +3423,7 @@
 #include "hippiestation\code\modules\atmospherics\gasmixtures\gas_types.dm"
 #include "hippiestation\code\modules\atmospherics\gasmixtures\reactions.dm"
 #include "hippiestation\code\modules\atmospherics\machinery\airalarm.dm"
+#include "hippiestation\code\modules\atmospherics\machinery\heat_pump.dm"
 #include "hippiestation\code\modules\atmospherics\machinery\components\binary_devices\pump.dm"
 #include "hippiestation\code\modules\atmospherics\machinery\components\binary_devices\volume_pump.dm"
 #include "hippiestation\code\modules\atmospherics\machinery\portable\canister.dm"
