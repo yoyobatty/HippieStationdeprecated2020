@@ -4092,6 +4092,7 @@
 #include "hippiestation\code\modules\power\power_tgui.dm"
 #include "hippiestation\code\modules\power\black_hole.dm"
 #include "hippiestation\code\modules\power\supermatter_looks.dm"
+#include "hippiestation\code\modules\power\tesla_looks.dm"
 #include "hippiestation\code\modules\power\singularity_pull.dm"
 #include "hippiestation\code\modules\power\singularity_stages.dm"
 #include "hippiestation\code\modules\power\singularity_swallow.dm"
