@@ -921,3 +921,41 @@
 
 /datum/bot_scenario/duty/firing_range/release_run()
 	qdel(board)
+
+// ---------------------------------------------------------------------------------------------
+// The Captain's inspections (goals/hop_extras.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/captain_inspection
+	name = "captain: inspects a department, looks about, and finds the mess on the floor"
+	desc = "A Captain and a room with blood on the floor in three places. It walks in, has a look about and notes the mess (the janitor's to be called for)."
+	job = "Captain"
+	time_limit = 60 SECONDS
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#..o.o.o.#",
+		"##########")
+
+/datum/bot_scenario/duty/captain_inspection/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/captain_inspection")
+
+/datum/bot_scenario/duty/captain_inspection/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "INSPECTION:"))
+			if(findtext(line, "3 mess"))
+				return BOT_GYM_PASS
+			fail_reason = copytext(line, findtext(line, "INSPECTION:"))
+			return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/captain_inspection/setup()
+	for(var/turf/T in markers["o"])
+		place("o", new /obj/effect/decal/cleanable/blood(T))
+
+/datum/bot_scenario/duty/captain_inspection/release_run()
+	for(var/obj/effect/decal/cleanable/C in placed["o"])
+		qdel(C)

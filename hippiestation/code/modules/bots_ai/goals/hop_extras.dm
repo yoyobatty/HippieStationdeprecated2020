@@ -269,3 +269,118 @@
 	return step.again(bot, bot.shot_interval(G) + rand(0, 8)) //foundation/gunfight.dm
 
 #undef BOT_RANGE_GAP
+
+// ---------------------------------------------------------------------------------------------
+// The Captain's inspections (jobs scope wave 2 task 30)
+// ---------------------------------------------------------------------------------------------
+// A Captain (56% of a shift between jobs) goes round a department now and then: into its main room, a look about, a word with whoever's
+// working there, and what it found said on the radio. A mess is the janitor's and a smashed window the engineers', called for from the
+// spot as anybody would (bot_requests.dm). A pastime: not while the station's in trouble.
+
+#define BOT_INSPECTION_GAP (12 MINUTES)
+
+/// The rooms a Captain inspects, in turn: area type -> what it's called on the radio.
+GLOBAL_LIST_INIT(bot_inspection_rooms, list(
+	/area/engine/engineering = "Engineering",
+	/area/medical/medbay/central = "Medbay",
+	/area/science/research = "Research",
+	/area/quartermaster/storage = "Cargo",
+	/area/crew_quarters/kitchen = "the kitchen",
+	/area/hydroponics = "Hydroponics",
+	/area/security/brig = "the Brig",
+	/area/crew_quarters/bar = "the bar",
+))
+
+/datum/bot_brain
+	var/next_inspection = 0
+	var/inspection_turn = 0
+
+/datum/bot_duty/captain_inspection
+	name = "inspecting a department"
+	jobs = list("Captain")
+	pastime = TRUE
+	interval_min = 900
+	interval_max = 1800
+
+/datum/bot_duty/captain_inspection/try_start(datum/bot_brain/bot)
+	if(world.time < bot.next_inspection || (bot.state == BOT_STATE_GOAL && bot.current_goal))
+		return FALSE
+	bot.next_inspection = world.time + BOT_INSPECTION_GAP
+	var/list/rooms = GLOB.bot_inspection_rooms
+	for(var/i in 1 to length(rooms))
+		bot.inspection_turn = bot.inspection_turn % length(rooms) + 1
+		var/area_type = rooms[bot.inspection_turn]
+		var/area/A = bot.gym_run ? get_area(bot.owner) : GLOB.areas_by_type[area_type]
+		if(!A)
+			continue
+		var/turf/T = bot.nearest_spot_in(A)
+		if(T && bot.can_walk_lawfully_to(T))
+			return bot.assign_goal(new /datum/bot_goal/captain_inspection(T, rooms[area_type]))
+	return FALSE
+
+/datum/bot_goal/captain_inspection
+	lawful = TRUE
+	doing = "inspecting a department"
+	var/room_name
+	var/looks = 0
+
+/datum/bot_goal/captain_inspection/New(turf/T, name)
+	. = ..()
+	target = T
+	room_name = name
+	doing = "inspecting [name]"
+
+/datum/bot_goal/captain_inspection/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/captain_inspection/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	var/turf/T = target
+	var/area/room = get_area(T)
+	if(get_area(H) != room)
+		return step.go_to(bot, T)
+	if(looks < 3) //a look about: a machine, a person, the floor
+		var/list/things = list()
+		for(var/obj/machinery/M in view(5, H))
+			things += M
+		for(var/mob/living/carbon/human/other in view(5, H))
+			if(other != H)
+				things += other
+		if(length(things))
+			bot.human_pause(pick(things))
+		looks++
+		return step.again(bot, rand(10, 25))
+	// A word with somebody working here
+	var/mob/living/carbon/human/staff
+	for(var/mob/living/carbon/human/other in view(5, H))
+		if(other != H && other.stat == CONSCIOUS && other.mind?.assigned_role)
+			staff = other
+			break
+	if(staff)
+		H.face_atom(staff)
+		bot_say(H, pick("How are things in here, [staff.first_name()]?", "Everything running smoothly, [staff.first_name()]?", "Keep up the good work, [staff.first_name()].", "Anything you need from Command, [staff.first_name()]?"))
+	// What it found
+	var/messes = 0
+	var/broken = 0
+	for(var/turf/F in view(6, H))
+		if(get_area(F) != room)
+			continue
+		if(bot.turf_has_mess(F))
+			messes++
+		for(var/obj/structure/grille/G in F)
+			if(G.broken || !(locate(/obj/structure/window) in F))
+				broken++
+	if(messes >= 3)
+		bot.call_for(/datum/bot_request_kind/janitor, pick("Janitor to [room_name], please. It's a mess in here.", "Can the janitor come to [room_name]? The floor needs seeing to."))
+	else if(broken)
+		bot.call_for(/datum/bot_request_kind/engineer, pick("Engineering, there's a broken window in [room_name].", "Engineer to [room_name], a window's out."))
+	else if(prob(50))
+		bot_say(H, ";[pick("Just been round [room_name]: looking good.", "[capitalize(room_name)]'s in good order. Well done.", "Inspected [room_name]. No complaints.")]")
+	bot_log(bot, "INSPECTION: [room_name] - [messes] mess(es), [broken] broken window(s)")
+	bot.telemetry_event("inspection", list("room" = room_name, "messes" = messes, "broken" = broken))
+	bot_tally("inspections")
+	return GOAL_STEP_SUCCESS
+
+#undef BOT_INSPECTION_GAP
