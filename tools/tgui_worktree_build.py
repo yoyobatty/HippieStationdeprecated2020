@@ -11,6 +11,13 @@ write into the other checkout's node_modules. The lockfiles have to match; it ch
   python tools/tgui_worktree_build.py [--from <checkout>]     (default: the main checkout, the repo's first worktree)
 
 An unchanged tree builds a bundle byte-identical to the committed one (checked 2026-11-29), so a diff in tgui.bundle.js is your change.
+
+WARNING: while the junctions are up (during a build, or after one that was killed before it could take them down), never run
+`git worktree remove --force` on this worktree or `rm -rf` its tgui-next: both delete through junctions into the other checkout.
+That wiped the main tree's tgui source on 2026-11-08. If a build was killed, take them down first: `python -c "import
+tools.tgui_worktree_build as t; t.remove('tgui-next')"` from the worktree root, or delete each junction on its own. The other
+way, which the project's notes prefer, is `yarn install --frozen-lockfile` in the worktree (quick from the yarn cache). Its
+workspace links then point only at this worktree's own packages.
 """
 import _winapi
 import argparse
