@@ -1,0 +1,10 @@
+Logging in...Sun Nov 29 10:22:19 2026
+Auto-safety mode: safe (working directory access)
+World opened on network port 57793.
+Welcome BYOND! (5.0 Public Version 516.1689)
+BYOND 516.1689
+same filter values on two objects: BUG: bad arg name 'size'
+each filter unique (tiny x offsets): OK
+connected
+Logged in as Yoyobatty.
+exit 0

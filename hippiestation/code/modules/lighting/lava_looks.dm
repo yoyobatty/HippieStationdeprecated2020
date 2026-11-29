@@ -213,8 +213,12 @@
 /obj/screen/plane_master/proc/lava_filters(flow, haze)
 	. = list()
 	if(flow && lava_flow_size)
-		. += filter(type = "displace", render_source = lava_flow_first(), size = lava_flow_size)
-		. += filter(type = "displace", render_source = lava_flow_second(), size = 0)
+		// Each plane's flows a hair apart (an x offset under 0.1 px, by plane): an animate() chain on a filter stops with "bad
+		// arg name 'size'" when another plane has a filter of the same values, as the swapped planes' did at times
+		// (tools/byond_reports/filter_animate_clash)
+		var/hair = abs(plane) * 0.001
+		. += filter(type = "displace", render_source = lava_flow_first(), size = lava_flow_size, x = hair)
+		. += filter(type = "displace", render_source = lava_flow_second(), size = 0, x = hair + 0.0005)
 	if(haze)
 		. += filter(type = "displace", render_source = HEAT_HAZE_RENDER_TARGET, size = HEAT_HAZE_DISPLACE_SIZE)
 	if(lava_threshold)

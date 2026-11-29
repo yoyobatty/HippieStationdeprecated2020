@@ -9,34 +9,34 @@
 
 // Hidden planes, read by the ones below
 /// Reflections of things standing or floating in water, added in by the reflection plane
-#define WATER_SELF_REFLECTION_PLANE -45
+#define WATER_SELF_REFLECTION_PLANE -400
 #define WATER_SELF_REFLECTION_RENDER_TARGET "*WATER_SELF_REFLECTION_PLANE"
 /// What the reflection plane leaves out of its mirror, like things in the water
-#define WATER_UNMIRRORED_PLANE -44
+#define WATER_UNMIRRORED_PLANE -399
 #define WATER_UNMIRRORED_RENDER_TARGET "*WATER_UNMIRRORED_PLANE"
 /// The waves over things under the water, used to bend them on the game world plane
-#define WATER_REFRACT_PLANE -43
+#define WATER_REFRACT_PLANE -398
 #define WATER_REFRACT_RENDER_TARGET "*WATER_REFRACT_PLANE"
 /// The slope of the water's waves, rings and wakes, used to bend and light the water
-#define WATER_RIPPLE_PLANE -42
+#define WATER_RIPPLE_PLANE -397
 #define WATER_RIPPLE_RENDER_TARGET "*WATER_RIPPLE_PLANE"
 /// Each water tile's mirror map, which flips the tile above it into the water
-#define WATER_MIRROR_PLANE -41
+#define WATER_MIRROR_PLANE -396
 #define WATER_MIRROR_RENDER_TARGET "*WATER_MIRROR_PLANE"
 /// How much of a mirror the water is at each pixel, from the slope of its waves
-#define WATER_FRESNEL_PLANE -40
+#define WATER_FRESNEL_PLANE -395
 #define WATER_FRESNEL_RENDER_TARGET "*WATER_FRESNEL_PLANE"
 /// The water's shape, used to cut the water effects to it
-#define WATER_MASK_PLANE -39
+#define WATER_MASK_PLANE -394
 #define WATER_MASK_RENDER_TARGET "*WATER_MASK_PLANE"
 /// A band along the water's edges, made from the water mask, where there's always a little foam
-#define WATER_EDGE_BAND_PLANE -38
+#define WATER_EDGE_BAND_PLANE -393
 #define WATER_EDGE_BAND_RENDER_TARGET "*WATER_EDGE_BAND_PLANE"
 /// Where foam shows: steep waves and the band along the water's edges
-#define WATER_FOAM_DRIVE_PLANE -37
+#define WATER_FOAM_DRIVE_PLANE -392
 #define WATER_FOAM_DRIVE_RENDER_TARGET "*WATER_FOAM_DRIVE_PLANE"
 /// Glints of the light on the water, added over the lighting
-#define WATER_SPECULAR_PLANE -36
+#define WATER_SPECULAR_PLANE -391
 #define WATER_SPECULAR_RENDER_TARGET "*WATER_SPECULAR_PLANE"
 
 // Drawn planes, under the floor plane, so reflections go between the water and what stands in it
