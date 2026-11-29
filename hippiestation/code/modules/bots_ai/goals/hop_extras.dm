@@ -182,3 +182,90 @@
 		use_item_on(P, desk)
 		bot_log(src, "left [P] on the desk with the report")
 	case_photos = null
+
+// ---------------------------------------------------------------------------------------------
+// The firing range (jobs scope wave 2 task 27)
+// ---------------------------------------------------------------------------------------------
+// On a quiet shift an officer puts a few rounds into a target on the range (MetaStation's, in /area/security/range; the Hippie map has
+// none), from a few tiles back, its own gun in hand, at a player's pace. A pastime: not while the station's in trouble.
+
+#define BOT_RANGE_GAP (20 MINUTES)
+
+/datum/bot_brain
+	var/next_range_visit = 0
+
+/// A target on a security range, or in a Bot Gym bot's arena, it can get to.
+/datum/bot_brain/proc/find_range_target()
+	for(var/obj/item/target/T as anything in bot_instances_of(/obj/item/target))
+		if(QDELETED(T) || T.z != my_z() || !isturf(T.loc))
+			continue
+		var/area/A = get_area(T)
+		if(gym_run ? A != get_area(owner) : !istype(A, /area/security/range))
+			continue
+		if(can_walk_lawfully_to(T))
+			return T
+	return null
+
+/datum/bot_duty/firing_range
+	name = "target practice"
+	jobs = list("Security Officer", "Warden", "Head of Security")
+	pastime = TRUE
+	interval_min = 1200
+	interval_max = 3000
+
+/datum/bot_duty/firing_range/try_start(datum/bot_brain/bot)
+	if(world.time < bot.next_range_visit || (bot.state == BOT_STATE_GOAL && bot.current_goal) || !bot.find_usable_gun())
+		return FALSE
+	bot.next_range_visit = world.time + BOT_RANGE_GAP
+	var/obj/item/target/T = bot.find_range_target()
+	return T ? bot.assign_goal(new /datum/bot_goal/target_practice(T)) : FALSE
+
+/datum/bot_goal/target_practice
+	lawful = TRUE
+	exclusive = TRUE //one at the target
+	doing = "at the firing range"
+	var/shots = 0
+	var/shots_wanted
+
+/datum/bot_goal/target_practice/New(obj/item/target/T)
+	. = ..()
+	target = T
+	shots_wanted = rand(3, 6)
+
+/datum/bot_goal/target_practice/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/target_practice/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	var/obj/item/target/T = target
+	if(QDELETED(T) || !isturf(T.loc))
+		return GOAL_STEP_FAIL
+	var/dist = get_dist(H, T)
+	if(dist > 7 || !(T in view(7, H)))
+		if(++step.tries > 6)
+			return GOAL_STEP_FAIL
+		return step.go_to(bot, T)
+	if(dist < 3) //a few tiles back from it
+		var/turf/back = get_step_away(H, T)
+		if(back && !back.density && !is_blocked_turf(back, TRUE) && ++step.actions < 20)
+			step_towards(H, back)
+			return step.again(bot, 4)
+	var/obj/item/gun/G = bot.find_usable_gun()
+	if(!G || !bot.ready_in_hand(G))
+		return GOAL_STEP_FAIL
+	if(shots >= shots_wanted)
+		bot_log(bot, "RANGE: [shots] shots at [T]")
+		bot.telemetry_event("range", list("shots" = shots))
+		bot_tally("target practice")
+		return GOAL_STEP_SUCCESS
+	H.face_atom(T)
+	if(shots == 0)
+		bot.human_pause(T) //the aim
+	H.changeNext_move(CLICK_CD_RANGE)
+	INVOKE_ASYNC(G, TYPE_PROC_REF(/obj/item/gun, afterattack), T, H, FALSE, null)
+	shots++
+	return step.again(bot, bot.shot_interval(G) + rand(0, 8)) //foundation/gunfight.dm
+
+#undef BOT_RANGE_GAP

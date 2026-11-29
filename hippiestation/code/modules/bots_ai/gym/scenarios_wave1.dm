@@ -875,3 +875,49 @@
 
 /datum/bot_scenario/detective_photo/release_run()
 	GLOB.bot_closed_cases -= REF(body)
+
+// ---------------------------------------------------------------------------------------------
+// The firing range (goals/hop_extras.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// A target that counts what hits it.
+/obj/item/target/bot_gym_counting
+	var/hits = 0
+
+/obj/item/target/bot_gym_counting/bullet_act(obj/item/projectile/P)
+	hits++
+	return ..()
+
+/datum/bot_scenario/duty/firing_range
+	name = "security: a quiet shift, an officer goes to the range and puts a few shots into the target"
+	desc = "An officer with a disabler and a target at the far end of the room. It stands a few tiles back and fires three to six shots at it, a moment apart."
+	job = "Security Officer"
+	time_limit = 40 SECONDS
+	kit_backpack = list(/obj/item/gun/energy/disabler)
+	layout = list(
+		"###########",
+		"#B........#",
+		"#.......T.#",
+		"###########")
+	var/obj/item/target/bot_gym_counting/board
+
+/datum/bot_scenario/duty/firing_range/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/firing_range")
+
+/datum/bot_scenario/duty/firing_range/setup()
+	for(var/obj/item/storage/toolbox/X in first_marker("T")) //T is a toolbox in the legend
+		qdel(X)
+	board = place("T", new /obj/item/target/bot_gym_counting(first_marker("T")))
+
+/datum/bot_scenario/duty/firing_range/post_spawn()
+	..()
+	brain.register_security()
+
+/datum/bot_scenario/duty/firing_range/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return board.hits >= 3 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/firing_range/release_run()
+	qdel(board)
