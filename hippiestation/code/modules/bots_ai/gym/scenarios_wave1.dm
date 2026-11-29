@@ -1576,3 +1576,60 @@
 /datum/bot_scenario/duty/evidence_hand_in/release_run()
 	qdel(first_placed("q"))
 	qdel(found)
+
+// ---------------------------------------------------------------------------------------------
+// ID checks (goals/security_id_check.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/id_check
+	name = "id check: an officer at its post catches somebody wearing the Captain's ID, and lets the honest one by"
+	desc = "An officer at its post; an assistant with its own ID and another wearing the Captain's. It asks both, lets the first go, and arrests the second for theft."
+	job = "Security Officer"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#########",
+		"#B..a...#",
+		"#...c...#",
+		"#########")
+	var/mob/living/carbon/human/honest
+	var/mob/living/carbon/human/thief
+
+/datum/bot_scenario/duty/id_check/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/id_check")
+
+/datum/bot_scenario/duty/id_check/post_spawn()
+	honest = second_bot(first_marker("a"), "Lou Varga")
+	var/obj/item/card/id/mine = new(honest)
+	mine.registered_name = honest.real_name
+	mine.assignment = "Assistant"
+	honest.equip_to_slot_or_del(mine, ITEM_SLOT_ID)
+	thief = second_bot(first_marker("c"), "Dale Moss")
+	var/obj/item/card/id/captains = new /obj/item/card/id/captains_spare(thief)
+	captains.registered_name = "Rhea Stone"
+	captains.assignment = "Captain"
+	thief.equip_to_slot_or_del(captains, ITEM_SLOT_ID)
+	..()
+	brain.register_security()
+	bot.equip_to_slot_or_del(new /obj/item/restraints/handcuffs(bot), ITEM_SLOT_LPOCKET)
+
+/datum/bot_scenario/duty/id_check/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/honest_ok = FALSE
+	for(var/line in transcript)
+		if(findtext(line, "IDCHECK: Lou Varga") && findtext(line, "fine"))
+			honest_ok = TRUE
+		if(findtext(line, "IDCHECK: Lou Varga is wearing"))
+			fail_reason = "took the honest one's own ID for somebody else's"
+			return BOT_GYM_FAIL
+	if(honest_ok && (thief.handcuffed || brain.state == BOT_STATE_ARREST && brain.arrest_suspect == thief))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/id_check/release_run()
+	var/list/checked = GLOB.vars["bot_id_checked"]
+	checked -= REF(honest)
+	checked -= REF(thief)
+	qdel(honest)
+	qdel(thief)
