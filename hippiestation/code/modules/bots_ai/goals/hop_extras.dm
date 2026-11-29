@@ -384,3 +384,150 @@ GLOBAL_LIST_INIT(bot_inspection_rooms, list(
 	return GOAL_STEP_SUCCESS
 
 #undef BOT_INSPECTION_GAP
+
+// ---------------------------------------------------------------------------------------------
+// The Captain's medals (jobs scope wave 2 task 29)
+// ---------------------------------------------------------------------------------------------
+// Once a shift, past the twenty minute mark, the Captain takes a medal out of the medal box (a lockbox its ID opens) and pins it on
+// whoever's done the most for the station: patients treated, holes patched, drinks and dishes served, machines upgraded, orders filled,
+// bots built. The pin's the medal's own (medal attack(): on help intent, a moment, onto the jumpsuit), and the station hears why.
+
+/// The work a medal's for, as the brain's own counters: var name -> weight
+GLOBAL_LIST_INIT(bot_medal_deeds, list("hull_patched" = 5, "machines_upgraded" = 2, "bots_built" = 3, "drinks_served" = 0.5, "dishes_served" = 0.5, "orders_placed" = 1, "requests_ordered" = 2, "designs_printed" = 0.5))
+
+/datum/bot_brain
+	var/medal_given = FALSE
+
+/// Whoever's done the most this shift, by the counters, alive and on the station, not the Captain: list(mob, a line for why) or null.
+/datum/bot_brain/proc/medal_recipient()
+	var/datum/bot_brain/best
+	var/best_score = 4 //something worth a medal
+	var/best_deed
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(B == src || QDELETED(B.owner) || B.owner.stat != CONSCIOUS || B.owner.z != owner.z || B.gone_loud() || !istype(B.owner.w_uniform, /obj/item/clothing/under))
+			continue
+		if(gym_run && get_area(B.owner) != get_area(owner))
+			continue
+		var/score = 0
+		var/top_deed
+		var/top_part = 0
+		for(var/deed in GLOB.bot_medal_deeds)
+			var/part = (B.vars[deed] || 0) * GLOB.bot_medal_deeds[deed]
+			score += part
+			if(part > top_part)
+				top_part = part
+				top_deed = deed
+		if(score > best_score)
+			best = B
+			best_score = score
+			best_deed = top_deed
+	if(!best)
+		return null
+	var/static/list/why = list("hull_patched" = "keeping the hull together", "machines_upgraded" = "keeping the station's machines in shape", "bots_built" = "Robotics' fine work", "drinks_served" = "keeping the bar going", "dishes_served" = "feeding the crew", "orders_placed" = "keeping Cargo running", "requests_ordered" = "getting everybody what they asked for", "designs_printed" = "the lathe work")
+	return list(best.owner, why[best_deed] || "outstanding service")
+
+/datum/bot_duty/captain_medal
+	name = "giving out a medal"
+	jobs = list("Captain")
+	pastime = TRUE
+	interval_min = 1200
+	interval_max = 2400
+
+/datum/bot_duty/captain_medal/try_start(datum/bot_brain/bot)
+	if(bot.medal_given || (bot.state == BOT_STATE_GOAL && bot.current_goal))
+		return FALSE
+	if(!bot.gym_run && world.time < SSticker.round_start_time + 20 MINUTES)
+		return FALSE
+	var/list/pick = bot.medal_recipient()
+	if(!pick)
+		return FALSE
+	var/obj/item/clothing/accessory/medal/M = locate() in bot.owner.GetAllContents()
+	var/obj/item/storage/lockbox/medal/box = locate() in bot.owner.GetAllContents()
+	if(!M && !box)
+		box = bot.find_lawful_item(/obj/item/storage/lockbox/medal, 80) //goals/clown_pranks.dm
+		if(!box)
+			return FALSE
+	bot.medal_given = TRUE //once a shift, however it goes
+	return bot.assign_goal(new /datum/bot_goal/give_medal(pick[1], pick[2]))
+
+/datum/bot_goal/give_medal
+	lawful = TRUE
+	doing = "giving somebody a medal"
+	var/datum/weakref/who_ref
+	var/why
+
+/datum/bot_goal/give_medal/New(mob/living/carbon/human/H, reason)
+	. = ..()
+	who_ref = WEAKREF(H)
+	why = reason
+	target = H
+
+/datum/bot_goal/give_medal/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/give_medal/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	var/mob/living/carbon/human/who = who_ref?.resolve()
+	if(QDELETED(who) || who.stat != CONSCIOUS)
+		return GOAL_STEP_FAIL
+	var/obj/item/clothing/accessory/medal/M
+	for(var/obj/item/clothing/accessory/medal/each in H.GetAllContents())
+		if(!istype(each.loc, /obj/item/clothing/under) && !istype(each, /obj/item/clothing/accessory/medal/gold/captain)) //not one it's wearing, nor its own
+			M = each
+			break
+	if(!M)
+		var/obj/item/storage/lockbox/medal/box = locate() in H.GetAllContents()
+		if(!box)
+			if(++step.tries > 2)
+				return GOAL_STEP_FAIL
+			var/obj/item/storage/lockbox/medal/found = bot.find_lawful_item(/obj/item/storage/lockbox/medal, 80)
+			if(!found)
+				return GOAL_STEP_FAIL
+			if(!isturf(found.loc))
+				var/datum/bot_goal/acquire_item_type/fetch = new
+				fetch.item_type = /obj/item/storage/lockbox/medal
+				fetch.lawful = TRUE
+				return bot.suspend_goal_for(fetch) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+			return step.fetch(bot, found)
+		// The box opened with its ID, as the Captain does (lockbox attackby()), and a medal taken out
+		if(SEND_SIGNAL(box, COMSIG_IS_STORAGE_LOCKED))
+			var/obj/item/card/id/card = H.get_idcard(TRUE)
+			if(!card || !bot.ready_in_hand(box))
+				return GOAL_STEP_FAIL
+			bot.use_tool_on(card, box)
+			if(SEND_SIGNAL(box, COMSIG_IS_STORAGE_LOCKED))
+				return GOAL_STEP_FAIL
+		var/obj/item/clothing/accessory/medal/inside
+		for(var/obj/item/clothing/accessory/medal/each in box)
+			if(!istype(each, /obj/item/clothing/accessory/medal/gold/captain)) //the Captain's own, not to give away
+				inside = each
+				break
+		if(!inside)
+			return GOAL_STEP_FAIL
+		bot.human_pause(box)
+		if(!SEND_SIGNAL(box, COMSIG_TRY_STORAGE_TAKE, inside, H.drop_location()) || !H.put_in_hands(inside))
+			return GOAL_STEP_FAIL
+		return step.again(bot, 5)
+	if(!H.Adjacent(who))
+		if(++step.actions > 120)
+			return GOAL_STEP_FAIL
+		bot.pursue(who, "follow")
+		return step.again(bot, 1 SECONDS)
+	bot.stop_pursuit()
+	if(!bot.ready_in_hand(M))
+		return GOAL_STEP_FAIL
+	H.face_atom(who)
+	bot_say(H, pick("[who.first_name()], this is for [why].", "On behalf of the station, [who.first_name()]: for [why].", "Hold still, [who.first_name()]. You've earned this."))
+	var/old_intent = H.a_intent
+	H.a_intent = INTENT_HELP
+	M.attack(who, H) //the pin: a moment, onto the jumpsuit (medal attack())
+	H.a_intent = old_intent
+	if(!istype(M.loc, /obj/item/clothing/under))
+		return ++step.tries > 3 ? GOAL_STEP_FAIL : step.again(bot, 2 SECONDS)
+	bot_say(H, ";[who.real_name] has been awarded \a [M.name] for [why].")
+	bot_log(bot, "MEDAL: pinned [M] on [who] for [why]")
+	bot.telemetry_event("medal", list("who" = "[who]", "why" = why))
+	bot_tally("medals awarded")
+	return GOAL_STEP_SUCCESS
