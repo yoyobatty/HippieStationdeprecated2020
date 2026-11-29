@@ -226,9 +226,9 @@
 	return list(S)
 
 /// Anybody up and able to see it from where they stand, crew or silicon: what a traitor waits for an empty corridor for.
-/datum/bot_brain/proc/watched_by_anyone()
+/datum/bot_brain/proc/watched_by_anyone(list/but)
 	for(var/mob/living/L in view(BOT_SIGHT_RANGE, owner))
-		if(L == owner || L.stat != CONSCIOUS || !(ishuman(L) || issilicon(L)) || is_blind(L))
+		if(L == owner || L.stat != CONSCIOUS || !(ishuman(L) || issilicon(L)) || is_blind(L) || (L in but))
 			continue
 		return TRUE
 	return FALSE
