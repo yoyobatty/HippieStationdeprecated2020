@@ -122,14 +122,21 @@ GLOBAL_LIST_INIT(bot_head_jobs, list("Captain", "Head of Personnel", "Head of Se
 /datum/bot_goal/id_check/proc/judge_id(datum/bot_brain/bot, mob/living/carbon/human/who)
 	var/mob/living/carbon/human/H = bot.owner
 	var/obj/item/card/id/card = who.wear_id?.GetID()
-	var/face = who.get_face_name(null)
+	// "Unknown" for a face behind a mask or a helmet: get_face_name(null) is get_face_name() (a null argument takes the default), and it
+	// made everybody masked somebody else (24 "stolen IDs" in the w1e batch, a Captain in a hardsuit wearing "Rowan Kessler's ID")
+	var/face = who.get_face_name("")
 	bot_tally("ID checks")
 	if(!card)
 		bot_say(H, pick("No ID? Get one from the HoP.", "You need an ID on you. Head of Personnel, today."))
 		bot_log(bot, "IDCHECK: [who] has no ID")
 		bot.telemetry_event("id_check", list("result" = "none"))
 		return
-	if(!face || card.registered_name == face)
+	if(!face)
+		bot_say(H, pick("Mask off a second? ...Fine, go on.", "Can't see your face, but alright. On your way."))
+		bot_log(bot, "IDCHECK: [who] - face hidden, let by on [card.registered_name]'s ID")
+		bot.telemetry_event("id_check", list("result" = "masked"))
+		return
+	if(card.registered_name == face)
 		bot_say(H, pick("Thanks, on your way.", "All good.", "Go ahead."))
 		bot_log(bot, "IDCHECK: [who] - [card.registered_name], fine")
 		bot.telemetry_event("id_check", list("result" = "own"))
