@@ -819,3 +819,21 @@
 	qdel(lathe)
 	for(var/obj/item/I in placed["M"])
 		qdel(I)
+
+/// The drink brought over is drunk by whoever asked for it.
+/datum/bot_scenario/drink_to_go/drunk
+	name = "bar: a drink carried over to a crewman who asked for it is drunk by them"
+	desc = "The same, the customer a crew member of its own: once the glass is set down beside them they pick it up and drink it."
+
+/datum/bot_scenario/drink_to_go/drunk/post_spawn()
+	customer = second_bot(first_marker("C"), "Dee Drinker")
+	customer.bot_brain.gym_scripted = FALSE
+	customer.bot_brain.next_wander_time = world.time + 10 MINUTES //stays where it is
+	brain.gym_scripted = FALSE
+
+/datum/bot_scenario/drink_to_go/drunk/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(glass))
+		return BOT_GYM_PASS
+	return glass.reagents.total_volume < 30 && (glass in customer.held_items) ? BOT_GYM_PASS : BOT_GYM_PENDING
