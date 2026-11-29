@@ -1,0 +1,628 @@
+// Lava's looks, from Paradise (lava-looks ef1a698ac5d..ae5cb1f5646, 2026-11-29): smoothed lava is one connected pool of flowing
+// layers instead of a sprite per tile. Molten lava, cooler darker lava and white-hot lava where a moving heat map says, two webs
+// of bright veins sliding through each other, crust coming up in clusters and sinking again, the rock beside it glowing with
+// trails of lava left on it, all cooling towards the shore. Bubbles burst, sparks rise, the shore lights the ground further, and a
+// player standing by it sees the heat glare at the edges of the screen.
+//
+// Each layer is a plane under the floor plane (planes in ~hippie_defines/lava_looks.dm), cut by masks the heat map makes on
+// hidden planes and moved by two flow maps. Every plane is a full screen pass each frame, so they're only on the screen of
+// players near lava, as the pool water's are (pool_water_planes.dm).
+//
+// Kept from Hippie: the glow and bloom (emissive_glow.dm's planes: all of hot lava is lit, the rock rim isn't, and the halo
+// round it is the one every glow has) and the heat haze (heat_haze.dm, Medium graphics and up). Paradise's preference to turn
+// distortion off is Hippie's Low graphics: no flow and no haze, as nothing moves by itself there.
+
+/// Number of heat haze variants, so tiles next to each other don't ripple in step
+#define LAVA_HAZE_KINDS 4
+/// How many of them have versions for a pool's west and east edges, that don't spill onto the ground there
+#define LAVA_HAZE_EDGE_KINDS 2
+/// Number of ember variants in lava_embers.dmi; as many tiles again get none
+#define LAVA_EMBER_KINDS 6
+/// Hot lava's connected surface repeats every this many tiles each way
+#define LAVA_SURFACE_SIZE 8
+/// Number of bubble variants; one hot lava tile in LAVA_BUBBLE_EVERY gets one
+#define LAVA_BUBBLE_KINDS 8
+#define LAVA_BUBBLE_EVERY 4
+/// Light range and power of lava at the edge of a pool, which lights the ground around it
+#define LAVA_SHORE_LIGHT_RANGE 4
+#define LAVA_SHORE_LIGHT_POWER 1.25
+/// How near hot lava a player stands to see the heat at the edges of their screen, in tiles
+#define LAVA_HEAT_SCREEN_RANGE 2
+/// Tiles a side of a map chunk, for whether a player is near lava
+#define LAVA_EFFECT_CHUNK 16
+
+// ---- The turf
+
+/turf/open/lava
+	light_color = LIGHT_COLOR_MOLTEN_LAVA
+	/// Does this lava get the flowing surface, embers, bright shore light and heat at the screen's edges? Smoothed lava only: the
+	/// surface's edges go by the smoothing
+	var/hot_looks = FALSE
+
+/turf/open/lava/smooth
+	hot_looks = TRUE
+	// Under the floor plane, with its layers over it
+	plane = LAVA_PLANE
+
+/turf/open/lava/smooth/Initialize(mapload)
+	// Before the parent call, so its first light is already the right one
+	if(is_lava_shore())
+		light_range = LAVA_SHORE_LIGHT_RANGE
+		light_power = LAVA_SHORE_LIGHT_POWER
+	. = ..()
+	lava_effect_count(src, 1)
+	var/ember_kind = (x * 5 + y * 11) % (LAVA_EMBER_KINDS * 2)
+	if(ember_kind < LAVA_EMBER_KINDS)
+		add_overlay(get_lava_embers(ember_kind))
+	if(!mapload)
+		update_lava_lights_around(src)
+
+/turf/open/lava/smooth/Destroy(force)
+	lava_effect_count(src, -1)
+	return ..()
+
+/turf/open/lava/smooth/ChangeTurf(path, list/new_baseturfs, flags)
+	. = ..()
+	// The lava round it may be at the shore now
+	if(.)
+		update_lava_lights_around(.)
+
+/// Hot lava's overlays for its current sprite: the surface's pieces, then the glow, the edges for its smoothing and the haze, one
+/// list so the edges' multiplies always come after the layers they darken. Replaces emissive_glow_hazards.dm's glow
+/turf/open/lava/smooth/update_lava_glow()
+	var/list/glow = get_lava_surface(x, y) + list(get_lava_glow(icon, icon_state, EMISSIVE_PLANE), get_lava_glow(icon, icon_state, EMISSIVE_BLOOM_PLANE))
+	if(!isnull(smoothing_junction) && smoothing_junction != 255)
+		glow += get_lava_edge(smoothing_junction)
+	if(hazy)
+		// No spill onto the ground beside a pool's west or east edge; the junction's EAST and WEST bits are lava there
+		var/side = ""
+		if(!isnull(smoothing_junction))
+			side = "[(smoothing_junction & WEST) ? "" : "w"][(smoothing_junction & EAST) ? "" : "e"]"
+		glow += lava_heat_haze((x * 7 + y * 13) % (side ? LAVA_HAZE_EDGE_KINDS : LAVA_HAZE_KINDS), side)
+	if(glow ~= lava_glow)
+		return
+	if(lava_glow)
+		cut_overlay(lava_glow)
+	lava_glow = glow
+	add_overlay(glow)
+
+/// Is this lava at the edge of its pool, next to something that isn't lava?
+/turf/open/lava/proc/is_lava_shore()
+	for(var/turf/T as anything in RANGE_TURFS(1, src))
+		if(!istype(T, /turf/open/lava))
+			return TRUE
+	return FALSE
+
+/// Gives hot lava the bright light at the shore and the normal one inside the pool
+/turf/open/lava/proc/update_lava_light()
+	if(!hot_looks || !(flags_1 & INITIALIZED_1))
+		return
+	var/shore = is_lava_shore()
+	var/want_range = shore ? LAVA_SHORE_LIGHT_RANGE : initial(light_range)
+	if(light_range != want_range)
+		set_light(want_range, shore ? LAVA_SHORE_LIGHT_POWER : initial(light_power))
+
+/// Updates the light of the lava on and around `centre` after it turned into lava or stopped being lava
+/proc/update_lava_lights_around(turf/centre)
+	for(var/turf/open/lava/L in RANGE_TURFS(1, centre))
+		L.update_lava_light()
+
+/**
+ * Returns the glow overlay for a lava sprite on `plane`, shared by every tile with that sprite.
+ *
+ * On the emissive plane all of hot lava is lit, dark crust too, and the rock rim isn't: alpha from red over blue, since the rock
+ * in the edge sprites is pure grey and every lava colour is redder than blue. It keeps its own colours there, not Paradise's white:
+ * lighting v2 spreads the emissive plane's colours into a wide glow (lighting_v2.dm), and white over the whole pool washed it out
+ * to a pale yellow. On the bloom plane it keeps its colours, with alpha from brightness, so the molten rock glows round it and
+ * the grey crust doesn't.
+ */
+/proc/get_lava_glow(icon, icon_state, plane)
+	var/static/list/made = list()
+	var/key = "[icon]|[icon_state]|[plane]"
+	. = made[key]
+	if(.)
+		return
+	var/mutable_appearance/glow = mutable_appearance(icon, icon_state, FLOAT_LAYER, plane)
+	if(plane == EMISSIVE_PLANE)
+		glow.color = list(1, 0, 0, 25, 0, 1, 0, 0, 0, 0, 1, -25, 0, 0, 0, 0, 0, 0, 0, 0)
+	else
+		glow.color = list(1, 0, 0, 3, 0, 1, 0, 2.4, 0, 0, 1, 0.6, 0, 0, 0, 0, 0, 0, 0, -1.44)
+	glow.appearance_flags |= KEEP_APART
+	made[key] = glow
+	return glow
+
+/// Returns hot lava's pieces at map position `x`, `y`: its layers, heat map and flow maps, and maybe a bubble
+/proc/get_lava_surface(x, y)
+	var/static/list/made = list()
+	var/piece = "[x % LAVA_SURFACE_SIZE]-[y % LAVA_SURFACE_SIZE]"
+	var/bubble = ((x * 7 + y * 3) % LAVA_BUBBLE_EVERY) ? -1 : (x * 3 + y * 5) % LAVA_BUBBLE_KINDS
+	var/key = "[piece]|[bubble]"
+	. = made[key]
+	if(.)
+		return
+	. = list(
+		mutable_appearance(LAVA_SURFACE_ICON, "molten-[piece]"),
+		mutable_appearance(LAVA_SURFACE_ICON, "red-[piece]", FLOAT_LAYER, LAVA_RED_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "causticA-[piece]", FLOAT_LAYER, LAVA_CAUSTIC_A_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "causticB-[piece]", FLOAT_LAYER, LAVA_CAUSTIC_B_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "hot-[piece]", FLOAT_LAYER, LAVA_HOT_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "crust-[piece]", FLOAT_LAYER, LAVA_CRUST_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "rockglow-[piece]", FLOAT_LAYER, LAVA_ROCK_GLOW_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "trail-[piece]", FLOAT_LAYER, LAVA_TRAIL_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "trailorder-[piece]", FLOAT_LAYER, LAVA_TRAIL_ORDER_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "heata-[piece]", FLOAT_LAYER, LAVA_HEAT_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "heatb-[piece]", FLOAT_LAYER, LAVA_HEAT_B_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "flowa-[piece]", FLOAT_LAYER, LAVA_FLOW_A_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "flowb-[piece]", FLOAT_LAYER, LAVA_FLOW_B_PLANE),
+	)
+	if(bubble >= 0)
+		. += mutable_appearance(LAVA_SURFACE_ICON, "bubble-[bubble]")
+	made[key] = .
+
+/// Returns hot lava's edge for smoothing `junction`: the rock over the floor, the heat map cooled towards it, still flow
+/proc/get_lava_edge(junction)
+	var/static/list/made = list()
+	. = made["[junction]"]
+	if(.)
+		return
+	var/mutable_appearance/cooling = mutable_appearance(LAVA_SURFACE_ICON, "cooling-[junction]", FLOAT_LAYER, LAVA_HEAT_PLANE)
+	cooling.blend_mode = BLEND_MULTIPLY
+	var/mutable_appearance/cooling_b = mutable_appearance(LAVA_SURFACE_ICON, "cooling-[junction]", FLOAT_LAYER, LAVA_HEAT_B_PLANE)
+	cooling_b.blend_mode = BLEND_MULTIPLY
+	. = list(
+		cooling,
+		cooling_b,
+		mutable_appearance(LAVA_SURFACE_ICON, "cool-[junction]", FLOAT_LAYER, LAVA_COOLING_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "rim-[junction]", FLOAT_LAYER, FLOOR_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "calm-[junction]", FLOAT_LAYER, LAVA_FLOW_A_PLANE),
+		mutable_appearance(LAVA_SURFACE_ICON, "calm-[junction]", FLOAT_LAYER, LAVA_FLOW_B_PLANE),
+	)
+	made["[junction]"] = .
+
+/// Returns sparks rising off lava for `kind`, on a hidden plane shown over the lighting, so they never catch clicks
+/proc/get_lava_embers(kind)
+	var/static/list/made = list()
+	. = made["[kind]"]
+	if(.)
+		return
+	var/mutable_appearance/embers = mutable_appearance('hippiestation/icons/effects/lava_embers.dmi', "embers-[kind]", FLOAT_LAYER, LAVA_EMBER_PLANE)
+	embers.appearance_flags = KEEP_APART | RESET_COLOR | RESET_ALPHA | RESET_TRANSFORM
+	. = made["[kind]"] = embers
+
+// ---- The planes
+
+/obj/screen/plane_master
+	/// Is this plane master one of lava's, off the screen of players away from lava?
+	var/lava_effect = FALSE
+	/// How far this plane flows with hot lava's two flow maps, in pixels
+	var/lava_flow_size = 0
+	/// How long one wave of this plane's flow takes to pass
+	var/lava_flow_period = LAVA_FLOW_PERIOD
+	/// Does this plane use the two flow maps the other way round, so its waves differ from the other planes'?
+	var/lava_flow_swapped = FALSE
+	/// Render target of the mask a lava layer shows through
+	var/lava_mask_target
+	/// Render target of a second mask it shows through as well
+	var/lava_second_mask_target
+	/// Does the layer show where its mask isn't, instead of where it is?
+	var/lava_mask_inverse = FALSE
+	/// Colour matrix turning hot lava's heat map (red, times alpha) into a layer's mask in alpha
+	var/list/lava_threshold
+
+/// The filters of one of lava's planes: the flow, then the heat haze, then the masks it's cut to
+/obj/screen/plane_master/proc/lava_filters(flow, haze)
+	. = list()
+	if(flow && lava_flow_size)
+		. += filter(type = "displace", render_source = lava_flow_first(), size = lava_flow_size)
+		. += filter(type = "displace", render_source = lava_flow_second(), size = 0)
+	if(haze)
+		. += filter(type = "displace", render_source = HEAT_HAZE_RENDER_TARGET, size = HEAT_HAZE_DISPLACE_SIZE)
+	if(lava_threshold)
+		. += filter(type = "layer", render_source = LAVA_HEAT_RENDER_TARGET)
+		. += filter(type = "layer", render_source = LAVA_HEAT_B_RENDER_TARGET, blend_mode = BLEND_ADD)
+		. += filter(type = "color", color = lava_threshold)
+	if(lava_mask_target && lava_mask_inverse)
+		. += filter(type = "alpha", render_source = lava_mask_target, flags = MASK_INVERSE)
+	else if(lava_mask_target)
+		. += filter(type = "alpha", render_source = lava_mask_target)
+	if(lava_second_mask_target)
+		. += filter(type = "alpha", render_source = lava_second_mask_target)
+
+/// The flow map this plane moves by first, and second, a quarter wave behind
+/obj/screen/plane_master/proc/lava_flow_first()
+	return lava_flow_swapped ? LAVA_FLOW_B_RENDER_TARGET : LAVA_FLOW_A_RENDER_TARGET
+
+/obj/screen/plane_master/proc/lava_flow_second()
+	return lava_flow_swapped ? LAVA_FLOW_A_RENDER_TARGET : LAVA_FLOW_B_RENDER_TARGET
+
+/// The rebuilt filters for this player: flowing on Medium graphics and up, and the drawn ones bent by the haze while it's on
+/obj/screen/plane_master/proc/set_lava_filters(mob/mymob)
+	var/moving = mymob?.client?.prefs?.graphics_quality() >= GRAPHICS_QUALITY_MEDIUM
+	var/hidden = copytext(render_target, 1, 2) == "*"
+	filters = lava_filters(moving, moving && !hidden && mymob?.hud_used?.heat_haze_on)
+	if(!moving || !lava_flow_size)
+		return
+	// Found by render source, as Paradise does: taken as filters[1] and filters[2], the two planes with the flow maps swapped
+	// got a runtime ("bad arg name 'size'") each time their filters were put on
+	var/flow_a
+	var/flow_b
+	for(var/dm_filter/flow as anything in filters)
+		if(flow.type != "displace")
+			continue
+		if(flow.render_source == lava_flow_first())
+			flow_a = flow
+		else if(flow.render_source == lava_flow_second())
+			flow_b = flow
+	if(!flow_a || !flow_b)
+		return
+	// The two flow maps' sizes going round as cos and sin make their waves travel
+	var/quarter = lava_flow_period / 4
+	animate(flow_a, size = 0, time = quarter, loop = -1, easing = SINE_EASING | EASE_IN)
+	animate(size = -lava_flow_size, time = quarter, easing = SINE_EASING | EASE_OUT)
+	animate(size = 0, time = quarter, easing = SINE_EASING | EASE_IN)
+	animate(size = lava_flow_size, time = quarter, easing = SINE_EASING | EASE_OUT)
+	animate(flow_b, size = lava_flow_size, time = quarter, loop = -1, easing = SINE_EASING | EASE_OUT)
+	animate(size = 0, time = quarter, easing = SINE_EASING | EASE_IN)
+	animate(size = -lava_flow_size, time = quarter, easing = SINE_EASING | EASE_OUT)
+	animate(size = 0, time = quarter, easing = SINE_EASING | EASE_IN)
+
+/obj/screen/plane_master/backdrop(mob/mymob)
+	. = ..()
+	if(lava_effect)
+		set_lava_filters(mymob)
+
+// No shared parent type: the hud makes one of every plane master type, so a parent would be one more plane master
+
+/// Hot lava itself, the turfs, with its molten layer, flowing gently. Clickable, since the lava turfs are drawn on it
+/obj/screen/plane_master/lava_molten
+	lava_effect = TRUE
+	appearance_flags = PLANE_MASTER
+	name = "lava plane master"
+	plane = LAVA_PLANE
+	lava_flow_size = LAVA_FLOW_SIZE
+
+/// Cooler, darker lava where the heat map is cooler, flowing with the molten layer
+/obj/screen/plane_master/lava_red
+	lava_effect = TRUE
+	appearance_flags = PLANE_MASTER
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "cooling lava plane master"
+	plane = LAVA_RED_PLANE
+	lava_flow_size = LAVA_FLOW_SIZE
+	lava_mask_target = LAVA_RED_MASK_RENDER_TARGET
+
+/// Bright veins added over the lava, sliding through the second caustic layer, fading out where the lava is cooler
+/obj/screen/plane_master/lava_caustic_a
+	lava_effect = TRUE
+	appearance_flags = PLANE_MASTER
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava caustic plane master"
+	plane = LAVA_CAUSTIC_A_PLANE
+	blend_mode = BLEND_ADD
+	lava_flow_size = LAVA_CAUSTIC_FLOW_SIZE
+	lava_flow_period = LAVA_CAUSTIC_FLOW_PERIOD
+	lava_mask_target = LAVA_RED_MASK_RENDER_TARGET
+	lava_mask_inverse = TRUE
+
+/// The second layer of bright veins, larger, moving further, slower and the other way round from the first
+/obj/screen/plane_master/lava_caustic_b
+	lava_effect = TRUE
+	appearance_flags = PLANE_MASTER
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava caustic plane master"
+	plane = LAVA_CAUSTIC_B_PLANE
+	blend_mode = BLEND_ADD
+	lava_flow_size = LAVA_CAUSTIC_B_FLOW_SIZE
+	lava_flow_period = LAVA_CAUSTIC_B_FLOW_PERIOD
+	lava_flow_swapped = TRUE
+	lava_mask_target = LAVA_RED_MASK_RENDER_TARGET
+	lava_mask_inverse = TRUE
+
+/// White-hot lava where the heat map is hottest, flowing with the molten layer under it
+/obj/screen/plane_master/lava_hot
+	lava_effect = TRUE
+	appearance_flags = PLANE_MASTER
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "white-hot lava plane master"
+	plane = LAVA_HOT_PLANE
+	lava_flow_size = LAVA_FLOW_SIZE
+	lava_mask_target = LAVA_HOT_MASK_RENDER_TARGET
+
+/// Bits of crust where the heat map is coolest, coming up crisp in clusters and sinking again as it moves
+/obj/screen/plane_master/lava_crust
+	lava_effect = TRUE
+	appearance_flags = PLANE_MASTER
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava crust plane master"
+	plane = LAVA_CRUST_PLANE
+	lava_mask_target = LAVA_CRUST_MASK_RENDER_TARGET
+
+/// A subtle orange glow added on the rock near the lava, strongest at its edge
+/obj/screen/plane_master/lava_rock_glow
+	lava_effect = TRUE
+	appearance_flags = PLANE_MASTER
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava rock glow plane master"
+	plane = LAVA_ROCK_GLOW_PLANE
+	blend_mode = BLEND_ADD
+	lava_mask_target = LAVA_CRUST_MASK_RENDER_TARGET
+	lava_second_mask_target = LAVA_NEAR_MASK_RENDER_TARGET
+
+/// What lava leaves on the rock near it: pooled cracks, edge film, specks, each pixel there or not as the rock cools
+/obj/screen/plane_master/lava_trail
+	lava_effect = TRUE
+	appearance_flags = PLANE_MASTER
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava trail plane master"
+	plane = LAVA_TRAIL_PLANE
+	lava_mask_target = LAVA_CRUST_MASK_RENDER_TARGET
+	lava_second_mask_target = LAVA_TRAIL_ORDER_RENDER_TARGET
+
+/obj/screen/plane_master/lava_trail/lava_filters(flow, haze)
+	. = ..()
+	. += filter(type = "bloom", threshold = "#000000", size = 1, offset = 1, alpha = 120)
+
+/// Lava cooling towards the shore, multiplied over all its layers: orange, dark red, near black at the rock
+/obj/screen/plane_master/lava_cooling
+	lava_effect = TRUE
+	appearance_flags = PLANE_MASTER
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava cooling plane master"
+	plane = LAVA_COOLING_PLANE
+	blend_mode = BLEND_MULTIPLY
+
+/// Hidden plane with hot lava's first heat layer, half the weights for its layers, moving with the two flow maps
+/obj/screen/plane_master/lava_heat
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava heat plane master"
+	plane = LAVA_HEAT_PLANE
+	render_target = LAVA_HEAT_RENDER_TARGET
+	lava_flow_size = LAVA_HEAT_FLOW_SIZE
+	lava_flow_period = LAVA_HEAT_FLOW_PERIOD
+
+/// Hidden plane with hot lava's second heat layer, moving further, slower and the other way round from the first
+/obj/screen/plane_master/lava_heat_b
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava heat plane master"
+	plane = LAVA_HEAT_B_PLANE
+	render_target = LAVA_HEAT_B_RENDER_TARGET
+	lava_flow_size = LAVA_HEAT_B_FLOW_SIZE
+	lava_flow_period = LAVA_HEAT_B_FLOW_PERIOD
+	lava_flow_swapped = TRUE
+
+/// Hidden plane with only filters: the white-hot layer's mask, where the heat map is over 0.671
+/obj/screen/plane_master/lava_hot_mask
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "white-hot lava mask plane master"
+	plane = LAVA_HOT_MASK_PLANE
+	render_target = LAVA_HOT_MASK_RENDER_TARGET
+	lava_threshold = list(0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -20.134, 0, 0, 0, 0)
+
+/// Hidden plane with only filters: the cooler lava's mask, where the heat map is under 0.516
+/obj/screen/plane_master/lava_red_mask
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "cooling lava mask plane master"
+	plane = LAVA_RED_MASK_PLANE
+	render_target = LAVA_RED_MASK_RENDER_TARGET
+	lava_threshold = list(0, 0, 0, -30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15.484, 0, 0, 0, 0)
+
+/// Hidden plane with only filters: the rock's mask, where the heat map is under 0.418, with a sharp edge
+/obj/screen/plane_master/lava_crust_mask
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava crust mask plane master"
+	plane = LAVA_CRUST_MASK_PLANE
+	render_target = LAVA_CRUST_MASK_RENDER_TARGET
+	lava_threshold = list(0, 0, 0, -40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16.719, 0, 0, 0, 0)
+
+/// Hidden plane with only filters: how near the lava's edge the rock is, 1 at the edge to 0 at 0.12 cooler (heat 0.298)
+/obj/screen/plane_master/lava_near_mask
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava edge mask plane master"
+	plane = LAVA_NEAR_MASK_PLANE
+	render_target = LAVA_NEAR_MASK_RENDER_TARGET
+	lava_threshold = list(0, 0, 0, 8.333, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -2.483, 0, 0, 0, 0)
+
+/// Hidden plane with each trail pixel's cooling order, times how near the lava it is, cut to whole pixels over 0.2
+/obj/screen/plane_master/lava_trail_order
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava trail order plane master"
+	plane = LAVA_TRAIL_ORDER_PLANE
+	render_target = LAVA_TRAIL_ORDER_RENDER_TARGET
+	lava_mask_target = LAVA_NEAR_MASK_RENDER_TARGET
+
+/obj/screen/plane_master/lava_trail_order/lava_filters(flow, haze)
+	. = ..()
+	// Only the alpha matters here, it's a mask
+	. += filter(type = "color", color = list(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 1, 1, 1, -8))
+
+/// Hidden plane with hot lava's first flow map, read by the flowing planes
+/obj/screen/plane_master/lava_flow_a
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava flow plane master"
+	plane = LAVA_FLOW_A_PLANE
+	render_target = LAVA_FLOW_A_RENDER_TARGET
+
+/// Hidden plane with hot lava's second flow map, a quarter wave on from the first
+/obj/screen/plane_master/lava_flow_b
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava flow plane master"
+	plane = LAVA_FLOW_B_PLANE
+	render_target = LAVA_FLOW_B_RENDER_TARGET
+
+/// Hidden plane with sparks rising off lava, glowing, behind mobs and objects. The relay below shows it over the lighting, so
+/// they're never dimmed
+/obj/screen/plane_master/lava_embers
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava embers plane master"
+	plane = LAVA_EMBER_PLANE
+	render_target = LAVA_EMBER_RENDER_TARGET
+
+/obj/screen/plane_master/lava_embers/lava_filters(flow, haze)
+	. = ..()
+	. += filter(type = "bloom", threshold = "#000000", size = 2, offset = 1, alpha = 200)
+	. += filter(type = "alpha", render_source = GAME_PLANE_RENDER_TARGET, flags = MASK_INVERSE)
+
+/// Lava's sparks over the lighting, on screen while the lava effects are on
+/obj/screen/lava_ember_relay
+	screen_loc = "SOUTHWEST"
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	plane = ABOVE_LIGHTING_PLANE
+	layer = ABOVE_LIGHTING_LAYER + 0.04
+	render_source = LAVA_EMBER_RENDER_TARGET
+	appearance_flags = PASS_MOUSE | NO_CLIENT_COLOR
+
+/// Glaring orange edges on the screen of a player standing by hot lava
+/obj/screen/fullscreen/lava_heat
+	icon = 'hippiestation/icons/effects/lava_heat_screen.dmi'
+	icon_state = "heat"
+	blend_mode = BLEND_ADD
+
+// ---- Only near lava
+
+/datum/hud
+	/// Are lava's planes on this player's screen? The watcher below turns them on near lava
+	var/lava_effects_on = FALSE
+	/// Lava's sparks over the lighting, on screen while the lava effects are on
+	var/obj/screen/lava_ember_relay/lava_embers
+
+/datum/hud/Destroy()
+	QDEL_NULL(lava_embers)
+	return ..()
+
+/datum/hud/proc/set_lava_effects(on)
+	lava_effects_on = on
+	var/client/viewer = mymob?.client
+	if(!lava_embers)
+		lava_embers = new
+	if(!on)
+		viewer?.screen -= lava_embers
+		remove_lava_planes()
+		return
+	for(var/plane in plane_masters)
+		var/obj/screen/plane_master/master = plane_masters[plane]
+		if(master.lava_effect)
+			master.backdrop(mymob)
+			viewer?.screen |= master
+	viewer?.screen |= lava_embers
+	// A displace filter put on as its map's plane comes on screen can come up blank (heat_haze.dm), so the flows go on again
+	addtimer(CALLBACK(src, PROC_REF(refresh_lava_flow)), 2 SECONDS)
+
+/datum/hud/proc/refresh_lava_flow()
+	if(!lava_effects_on)
+		return
+	for(var/plane in plane_masters)
+		var/obj/screen/plane_master/master = plane_masters[plane]
+		if(master.lava_effect && master.lava_flow_size)
+			master.backdrop(mymob)
+
+/// Takes lava's planes off the player's screen, since each costs a full screen pass every frame
+/datum/hud/proc/remove_lava_planes()
+	var/client/viewer = mymob?.client
+	if(!viewer)
+		return
+	for(var/plane in plane_masters)
+		var/obj/screen/plane_master/master = plane_masters[plane]
+		if(master.lava_effect)
+			viewer.screen -= master
+
+// Showing the hud again puts every plane master back on the screen and takes the relay off
+/datum/hud/plane_masters_update()
+	. = ..()
+	var/turf/here = get_turf(mymob?.client?.eye || mymob)
+	if(!lava_effects_on && here && lava_effects_near(here))
+		set_lava_effects(TRUE)
+	else if(lava_effects_on)
+		mymob?.client?.screen |= lava_embers
+	else
+		remove_lava_planes()
+
+/// Lava tiles per map chunk, a list of counts for each z-level, like heat_haze.dm's
+GLOBAL_LIST_EMPTY(lava_effect_chunks)
+GLOBAL_DATUM(lava_effects_watcher, /datum/lava_effects_watcher)
+
+/proc/lava_effect_count(turf/T, change)
+	if(!T?.z)
+		return
+	if(GLOB.lava_effect_chunks.len < T.z)
+		GLOB.lava_effect_chunks.len = T.z
+	var/list/counts = GLOB.lava_effect_chunks[T.z]
+	var/wide = CEILING(world.maxx / LAVA_EFFECT_CHUNK, 1)
+	if(!counts)
+		counts = new /list(wide * CEILING(world.maxy / LAVA_EFFECT_CHUNK, 1))
+		GLOB.lava_effect_chunks[T.z] = counts
+	var/index = round((T.x - 1) / LAVA_EFFECT_CHUNK) + round((T.y - 1) / LAVA_EFFECT_CHUNK) * wide + 1
+	counts[index] = max(0, counts[index] + change)
+	if(change > 0 && !GLOB.lava_effects_watcher)
+		GLOB.lava_effects_watcher = new
+
+/// Is there hot lava in T's chunk or the ones round it? That reaches a little past a player's screen, so the planes are on before
+/// any lava comes into view.
+/proc/lava_effects_near(turf/T)
+	if(!T || GLOB.lava_effect_chunks.len < T.z)
+		return FALSE
+	var/list/counts = GLOB.lava_effect_chunks[T.z]
+	if(!counts)
+		return FALSE
+	var/wide = CEILING(world.maxx / LAVA_EFFECT_CHUNK, 1)
+	var/high = counts.len / wide
+	var/cx = round((T.x - 1) / LAVA_EFFECT_CHUNK)
+	var/cy = round((T.y - 1) / LAVA_EFFECT_CHUNK)
+	for(var/y in max(cy - 1, 0) to min(cy + 1, high - 1))
+		for(var/x in max(cx - 1, 0) to min(cx + 1, wide - 1))
+			if(counts[x + y * wide + 1])
+				return TRUE
+	return FALSE
+
+/// Is there hot lava within LAVA_HEAT_SCREEN_RANGE tiles of T?
+/proc/lava_heat_near(turf/T)
+	if(!T)
+		return FALSE
+	for(var/turf/open/lava/L in RANGE_TURFS(LAVA_HEAT_SCREEN_RANGE, T))
+		if(L.hot_looks)
+			return TRUE
+	return FALSE
+
+/// Turns lava's planes on for players near lava and off for everyone else, and the heat at the screen's edges for the living
+/// standing right by it, once a second
+/datum/lava_effects_watcher
+
+/datum/lava_effects_watcher/New()
+	START_PROCESSING(SSprocessing, src)
+
+/datum/lava_effects_watcher/process()
+	for(var/client/C as anything in GLOB.clients)
+		var/mob/viewer = C.mob
+		var/datum/hud/hud = viewer?.hud_used
+		if(!hud)
+			continue
+		var/near = lava_effects_near(get_turf(C.eye))
+		if(near != hud.lava_effects_on)
+			hud.set_lava_effects(near)
+		if(near && isliving(viewer) && viewer.stat != DEAD && lava_heat_near(get_turf(viewer)))
+			if(!viewer.screens["lava_heat"])
+				var/obj/screen/fullscreen/heat = viewer.overlay_fullscreen("lava_heat", /obj/screen/fullscreen/lava_heat)
+				heat.alpha = 0
+				animate(heat, alpha = 255, time = 1 SECONDS)
+		else if(viewer.screens["lava_heat"])
+			viewer.clear_fullscreen("lava_heat", 1 SECONDS)
+
+#undef LAVA_HAZE_KINDS
+#undef LAVA_HAZE_EDGE_KINDS
+#undef LAVA_EMBER_KINDS
+#undef LAVA_SURFACE_SIZE
+#undef LAVA_BUBBLE_KINDS
+#undef LAVA_BUBBLE_EVERY
+#undef LAVA_SHORE_LIGHT_RANGE
+#undef LAVA_SHORE_LIGHT_POWER
+#undef LAVA_HEAT_SCREEN_RANGE
+#undef LAVA_EFFECT_CHUNK
