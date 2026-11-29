@@ -104,6 +104,13 @@ GLOBAL_LIST_EMPTY(bot_seat_claims)
 		if(!keep_holding(bot))
 			return FALSE
 		bot.holding_duty = src
+		// Security stands by the doors while it's docked: whoever comes aboard comes past it (goals/hijack_plasma.dm)
+		if(bot_shuttle_boarding() && !bot.owner.buckled)
+			var/turf/post = bot.shuttle_guard_spot()
+			if(post)
+				if(get_turf(bot.owner) != post && get_dist(bot.owner, post) <= 15)
+					return bot.assign_goal(new /datum/bot_goal/walk_up_to(post))
+				return TRUE
 		// Aboard but on its feet: sit down if there's a seat to be had, and at the very least get clear of the doors.
 		if(!bot.owner.buckled)
 			var/stuck_by_the_door = !bot.safe_standing_aboard()
@@ -112,6 +119,8 @@ GLOBAL_LIST_EMPTY(bot_seat_claims)
 		return TRUE
 	if(!time_to_go(bot) || bot.unfinished_business())
 		return FALSE
+	if(bot.hijack_bring_canister()) //goals/hijack_plasma.dm: a hijacker's canister aboard first
+		return TRUE
 	if(bot_shuttle_boarding())
 		return bot.assign_goal(new /datum/bot_goal/evacuate/board())
 	if(bot_in_departures(bot.owner))
@@ -121,6 +130,8 @@ GLOBAL_LIST_EMPTY(bot_seat_claims)
 
 /datum/bot_duty/evacuate/should_interrupt(datum/bot_brain/bot)
 	if(istype(bot.current_goal, /datum/bot_goal/evacuate) || bot_aboard_shuttle(bot.owner) || bot.on_lavaland() || !time_to_go(bot))
+		return FALSE
+	if(istype(bot.current_goal, /datum/bot_goal/sabotage_plasma/hijack)) //a hijacker's canister on its way aboard (goals/hijack_plasma.dm)
 		return FALSE
 	// Someone's life or liberty in hand: seen through, until the shuttle is nearly gone.
 	var/datum/bot_goal/G = bot.suspended_goal || bot.current_goal

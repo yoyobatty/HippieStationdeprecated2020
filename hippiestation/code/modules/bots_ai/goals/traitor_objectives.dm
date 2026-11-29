@@ -233,6 +233,10 @@
 		return FALSE
 	if(istype(current_goal, /datum/bot_goal/traitor_kill/robust/hijack))
 		return TRUE
+	// Its canister aboard and not alight yet (goals/hijack_plasma.dm): the fire first, under way, and the fight after
+	if(hijack_canister() && bot_aboard_shuttle(hijack_canister()) && !hijack_lit)
+		hijack_light_up()
+		return TRUE
 	var/list/aboard = bot_shuttle_loyalists()
 	var/mob/living/carbon/human/nearest
 	for(var/mob/living/carbon/human/H as anything in aboard)
