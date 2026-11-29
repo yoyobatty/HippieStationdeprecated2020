@@ -226,12 +226,22 @@ GLOBAL_VAR(bot_in_command)
 	var/datum/bot_wanted/W = bot_get_wanted_entry(foe)
 	return W && (W.severity >= BOT_CRIME_MURDER || bot_crime_is_violent(W.crime) || W.crime == "Possession of Dangerous Equipment") //a Syndicate weapon isn't a fire axe
 
+/// Wanted for nothing worse than damage to things, and not hurting anybody now: a vandal, a tider with an axe.
+/datum/bot_brain/proc/bot_only_breaking_things(mob/living/carbon/human/foe)
+	var/datum/bot_wanted/W = bot_get_wanted_entry(foe)
+	if(!W || W.kill_on_sight || W.severity >= BOT_CRIME_MURDER || bot_crime_is_violent(W.crime) || W.crime == "Possession of Dangerous Equipment")
+		return FALSE
+	return !foe_is_hurting_people(foe) && !bot_in_nanosuit(foe)
+
 /// Space Law's cases for lethal force, as far as a bot in a fight can tell. A greytider with a toolbox is none of them, nor one with a fire
 /// axe who's only breaking things.
 /datum/bot_brain/proc/bot_may_use_lethal_force(mob/living/foe)
-	if(GLOB.security_level >= SEC_LEVEL_RED)
-		return TRUE
 	if(!ishuman(foe))
+		return TRUE
+	// Red alert, against anybody but somebody who's only breaking things: in bm3_setK run3 the Head of Security, at red alert for a traitor,
+	// put seven laser shots into an engineer it had come to arrest for vandalism with a fire axe in his hands (the user's ruling: greytiders
+	// are never killed).
+	if(GLOB.security_level >= SEC_LEVEL_RED && !bot_only_breaking_things(foe))
 		return TRUE
 	if(bot_armed_and_dangerous(foe) && foe_is_hurting_people(foe))
 		return TRUE
