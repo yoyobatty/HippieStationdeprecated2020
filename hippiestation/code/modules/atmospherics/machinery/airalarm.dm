@@ -16,3 +16,11 @@
         /datum/gas/nitryl            = new/datum/tlv/no_checks,
         /datum/gas/pluoxium            = new/datum/tlv/no_checks
     )
+
+/// Freon in the room: the heat pump's coolant leaking from a loop (atmospherics/machinery/heat_pump.dm). Dangerous like plasma, except
+/// where an alarm ignores plasma (a plasmaman's room), where it ignores freon too. No alarm had a limit for it, so a burst loop went
+/// unnoticed.
+/obj/machinery/airalarm/Initialize(mapload)
+	. = ..()
+	if(!(/datum/gas/freon in TLV))
+		TLV[/datum/gas/freon] = istype(TLV[/datum/gas/plasma], /datum/tlv/no_checks) ? new /datum/tlv/no_checks : new /datum/tlv/dangerous

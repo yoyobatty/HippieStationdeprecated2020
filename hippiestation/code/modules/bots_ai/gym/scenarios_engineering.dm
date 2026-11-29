@@ -830,3 +830,62 @@
 	QDEL_NULL(loop)
 	. = ..()
 
+// ---------------------------------------------------------------------------------------------
+// The station heat pump (atmospherics/machinery/heat_pump.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Two parcels of freon at the given temperatures, for heat_pump_step().
+/datum/bot_scenario/heat_pump_step/proc/freon_parcel(temperature, moles = 10)
+	var/datum/gas_mixture/G = new(200)
+	ASSERT_GAS(/datum/gas/freon, G)
+	G.moles[/datum/gas/freon] = moles
+	G.temperature = temperature
+	return G
+
+/datum/bot_scenario/heat_pump_step
+	name = "atmos: the heat pump's step cools the cold side, warms the hot side by that plus the power spent, and stops at its setpoint"
+	desc = "heat_pump_step() on gas it makes itself: the cold side loses heat, the hot side gains that heat and the work, the work stays within the budget, and the cold side goes no colder than its setpoint. The station heat pump moves the heat of the chilled loop (servers, waste, the engine) into the condenser loop that warms distro."
+	layout = list(
+		"#####",
+		"#.B.#",
+		"#####")
+	time_limit = 10 SECONDS
+
+/datum/bot_scenario/heat_pump_step/make_goal()
+	return null
+
+/datum/bot_scenario/heat_pump_step/check()
+	// A modest budget: the step is limited by the work it may spend.
+	var/datum/gas_mixture/cold = freon_parcel(300)
+	var/datum/gas_mixture/hot = freon_parcel(290)
+	var/before = cold.thermal_energy() + hot.thermal_energy()
+	var/list/step = call("/proc/heat_pump_step")(cold, hot, 50000, 150)
+	var/moved = step[1]
+	var/work = step[2]
+	var/after = cold.thermal_energy() + hot.thermal_energy()
+	log_line("budget 50 kJ: moved [round(moved)] J for [round(work)] J of work (COP [round(step[3], 0.01)]); cold 300 -> [round(cold.temperature, 0.1)] K, hot 290 -> [round(hot.temperature, 0.1)] K")
+	if(moved <= 0 || cold.temperature >= 300 || hot.temperature <= 290)
+		fail_reason = "moved no heat, or moved it the wrong way"
+		return BOT_GYM_FAIL
+	if(work > 50000 * 1.0001)
+		fail_reason = "spent [work] J of work on a 50 kJ budget"
+		return BOT_GYM_FAIL
+	if(abs((after - before) - work) > max(1, work * 0.001))
+		fail_reason = "energy not conserved: the pair gained [round(after - before)] J for [round(work)] J of work"
+		return BOT_GYM_FAIL
+	// A budget to spare: the cold side stops at its setpoint.
+	cold = freon_parcel(300)
+	hot = freon_parcel(290)
+	call("/proc/heat_pump_step")(cold, hot, 1e12, 150)
+	log_line("budget to spare: cold 300 -> [round(cold.temperature, 0.1)] K, hot 290 -> [round(hot.temperature, 0.1)] K")
+	if(abs(cold.temperature - 150) > 0.5)
+		fail_reason = "the cold side ended at [cold.temperature] K, not its 150 K setpoint"
+		return BOT_GYM_FAIL
+	// Nothing to spend: nothing moves.
+	cold = freon_parcel(300)
+	hot = freon_parcel(290)
+	call("/proc/heat_pump_step")(cold, hot, 0, 150)
+	if(cold.temperature != 300 || hot.temperature != 290)
+		fail_reason = "moved heat with no power"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
