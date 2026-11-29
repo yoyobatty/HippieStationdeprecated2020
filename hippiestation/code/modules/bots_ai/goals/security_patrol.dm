@@ -298,6 +298,15 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 
 #undef BOT_DIED_OF_IT_WINDOW
 
+/// A line added to the notes of somebody's security record, as an officer types one into the records console after an arrest (wave 2 of
+/// the jobs scope: "it sets criminal status and writes notes after an arrest").
+/proc/bot_note_on_record(mob/living/carbon/human/H, line)
+	var/datum/data/record/R = bot_find_security_record(H)
+	if(!R)
+		return
+	var/notes = R.fields["notes"]
+	R.fields["notes"] = (!notes || notes == "No notes.") ? line : "[notes]<br>[line]"
+
 /proc/bot_set_criminal_status(mob/living/carbon/human/H, status)
 	var/datum/data/record/R = bot_find_security_record(H)
 	if(!R || R.fields["criminal"] == status)
@@ -1994,6 +2003,7 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 		T.update_icon()
 		GLOB.bot_brig_sentences[T] = WEAKREF(P)
 	bot_set_criminal_status(P, "Incarcerated")
+	bot_note_on_record(P, "[station_time_timestamp()]: brigged in [T.name] for [sentence / 600] min, [crime], by [bot.owner.real_name].")
 	bot_clear_wanted(P)
 	if(P.bot_brain)
 		P.bot_brain.last_charge = crime //what it says it's in for (bot_asks.dm)
