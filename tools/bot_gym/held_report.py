@@ -6,7 +6,7 @@ A player puts a tool back on the belt or in the bag once the job's done and walk
 hands the biggest tell (2026-11-28): something in the active hand in 57% of a bot's calm samples against 22% of the player's,
 screwdrivers, handcuffs, gas masks and a desk lamp carried round on wanders.
 
-Usage: python tools/bot_gym/held_report.py [--top N] <run or batch dir>...
+Usage: python tools/bot_gym/held_report.py [--top N] <run or batch dir>...  (two dirs: also what's held more in the second)
 Output, per argument: the share of between-jobs time with something in a hand (active, other, either), the median and 90th
 percentile of how long a thing stays held once the bot is between jobs, the items held longest in total, and the goals that
 picked those up (from the pickup/draw event that put the item in hand). The player's line is all its awake samples with
@@ -28,8 +28,22 @@ def runs_under(path):
     return sorted({os.path.dirname(p) for p in glob.glob(os.path.join(path, '**', 'bot_telemetry.jsonl*'), recursive=True)})
 
 
+def run_jobs(run):
+    """Name -> job, from the round's manifest.log ("[time]  \\ Name \\ Job \\ ...")."""
+    jobs = {}
+    path = os.path.join(run, 'manifest.log')
+    if os.path.exists(path):
+        for line in open(path, encoding='utf-8', errors='replace'):
+            parts = [x.strip() for x in line.split('\\')]
+            if len(parts) >= 3 and parts[1]:
+                jobs[parts[1]] = parts[2]
+    return jobs
+
+
 def scan_bots(run, out):
-    """Adds this run's bots to out: samples between jobs, held time by item and by taking goal, stretch lengths."""
+    """Adds this run's bots to out: samples between jobs, held time by item and by taking goal, stretch lengths, and the same
+    by job (out['jobs'])."""
+    jobs = run_jobs(run)
     took = {}  # (bot, item name) -> goal it was taken up in
     last = {}  # bot -> (t, ah, ih, between)
     stretch = {}  # (bot, item) -> seconds held so far between jobs
@@ -62,6 +76,12 @@ def scan_bots(run, out):
         if not between:
             continue
         out['time'] += dt
+        j = out['jobs'].setdefault(jobs.get(b, '?'), {'time': 0.0, 'either': 0.0, 'items': collections.Counter()})
+        j['time'] += dt
+        if held_now:
+            j['either'] += dt
+        for item in held_now:
+            j['items'][item] += dt
         if r.get('ah'):
             out['active'] += dt
         if r.get('ih'):
@@ -107,7 +127,7 @@ def scan_player(run, out):
 
 def blank():
     return {'time': 0.0, 'active': 0.0, 'other': 0.0, 'either': 0.0, 'items': collections.Counter(),
-            'by_goal': collections.Counter(), 'goal_items': collections.Counter(), 'stretches': []}
+            'by_goal': collections.Counter(), 'goal_items': collections.Counter(), 'stretches': [], 'jobs': {}}
 
 
 def pct(a, b):
@@ -119,6 +139,7 @@ def main():
     ap.add_argument('dirs', nargs='+')
     ap.add_argument('--top', type=int, default=15)
     args = ap.parse_args()
+    sets = []
     for target in args.dirs:
         bots, player = blank(), blank()
         runs = runs_under(target)
@@ -146,6 +167,33 @@ def main():
         if player['time']:
             print('  player items: ' + ', '.join('%s %.1f%%' % (it, pct(s, player['time'])) for it, s in player['items'].most_common(8)))
         print()
+        sets.append((target, bots))
+    # Two sets (before, after): what's held more between jobs now, by the goal that took it up and the item. A drop in humanness
+    # from fuller hands (pool w1c+w1d, 2026-11-29) shows here as the pairs that gained the most share.
+    if len(sets) == 2 and sets[0][1]['time'] and sets[1][1]['time']:
+        (na, a), (nb, b) = sets
+        share = lambda d, k: pct(d['goal_items'][k], d['time'])
+        keys = set(a['goal_items']) | set(b['goal_items'])
+        moved = sorted(keys, key=lambda k: share(b, k) - share(a, k))
+        print('What is held more between jobs in %s than in %s (share of between-jobs time, by taking goal and item):' % (nb, na))
+        for k in moved[::-1][:args.top]:
+            print('    %+5.2f%%  (%4.2f -> %4.2f)  %-30s %s' % (share(b, k) - share(a, k), share(a, k), share(b, k), k[0][:30], k[1]))
+        print('  and less:')
+        for k in moved[:5]:
+            print('    %+5.2f%%  (%4.2f -> %4.2f)  %-30s %s' % (share(b, k) - share(a, k), share(a, k), share(b, k), k[0][:30], k[1]))
+        # By job: whose hands got fuller, and with what
+        rows = []
+        for job in set(a['jobs']) & set(b['jobs']):
+            ja, jb = a['jobs'][job], b['jobs'][job]
+            if ja['time'] < 1000 or jb['time'] < 1000:
+                continue
+            gain = collections.Counter({k: pct(jb['items'][k], jb['time']) - pct(ja['items'][k], ja['time'])
+                                        for k in set(ja['items']) | set(jb['items'])})
+            rows.append((pct(jb['either'], jb['time']) - pct(ja['either'], ja['time']), job, pct(ja['either'], ja['time']),
+                         pct(jb['either'], jb['time']), ', '.join('%s %+.1f' % kv for kv in gain.most_common(3))))
+        print('By job (either hand, share of its between-jobs time; the items that gained most):')
+        for row in sorted(rows, reverse=True):
+            print('    %+5.1f  %-24s %5.1f -> %5.1f   %s' % row)
 
 
 if __name__ == '__main__':

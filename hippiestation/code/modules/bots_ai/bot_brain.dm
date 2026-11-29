@@ -1297,7 +1297,16 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 /datum/bot_brain/proc/try_vend_snack()
 	if(world.time < next_snack_time)
 		return FALSE
-	var/obj/machinery/vending/V = locate(/obj/machinery/vending) in oview(2, owner)
+	// A snack or a drink: what people buy on a stroll. It was any machine at all, a random thing off it: a wardrobe's duffel bag or
+	// satchel the bot couldn't wear (it had a bag on), a YouTool's wrench, a multitool off the Engi-Vend, carried in a hand till the
+	// next job wanted it (a late-joining officer bought a duffel bag off the SecDrobe and held it, pool w1c+w1d run 11; things picked up
+	// between jobs and held then, held_report.py: wrench 0.5% -> 1.3% of the time, security duffel bag 0.1% -> 0.7%). Full hands are
+	// the Turing judge's strongest tell.
+	var/obj/machinery/vending/V
+	for(var/obj/machinery/vending/each in oview(2, owner))
+		if(is_type_in_typecache(each, GLOB.bot_snack_vendors))
+			V = each
+			break
 	if(!V || V.panel_open || (V.stat & (BROKEN|NOPOWER)))
 		return FALSE
 	next_snack_time = world.time + rand(600, 1800) //one trip to the machine every so often, whether or not it sells anything
@@ -1447,3 +1456,13 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 		GLOB.bot_crew_members -= src
 		QDEL_NULL(bot_brain)
 	return ..()
+
+/// What a bot buys from on a stroll (try_vend_snack()): food, drink, a smoke.
+GLOBAL_LIST_INIT(bot_snack_vendors, typecacheof(list(
+	/obj/machinery/vending/snack,
+	/obj/machinery/vending/cola,
+	/obj/machinery/vending/coffee,
+	/obj/machinery/vending/cigarette,
+	/obj/machinery/vending/sovietsoda,
+	/obj/machinery/vending/sustenance,
+)))
