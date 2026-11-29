@@ -641,7 +641,7 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	var/datum/bot_strategy/cargo/S = new
 	var/datum/bot_step/move_to/aboard = new
 	aboard.step_target = spot
-	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/pickup_item(), aboard, new /datum/bot_step/bounty_put_down())
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/pickup_item/bounty(), aboard, new /datum/bot_step/bounty_put_down())
 	// And off it again: the shuttle won't go with somebody stood aboard (supply.dm check_blacklist(), the console's safety warning)
 	var/turf/off = bot.bounty_stage_spot()
 	if(off)
@@ -656,6 +656,24 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 /datum/bot_goal/bounty_carry/load/on_give_up(datum/bot_brain/bot)
 	if(target)
 		LAZYSET(bot.cargo_blocked, target, world.time + 1 MINUTES)
+
+/// The one it set off for, or another of the staged ones at its feet: any of them does for the bounty. Soap lying in the way is soap
+/// underfoot (slip_on(), bot_hazards.dm), and the walk to one soap stopped short beside another, two tiles off the first, every try (the
+/// full gym's "three soaps" scenario, 2026-11-29).
+/datum/bot_step/pickup_item/bounty/execute(datum/bot_brain/bot)
+	. = ..()
+	if(. != GOAL_STEP_FAIL)
+		return
+	var/datum/bot_goal/bounty_carry/G = bot.current_goal
+	var/datum/bot_bounty_plan/plan = GLOB.bot_bounty_plan
+	if(!istype(G) || !plan)
+		return
+	for(var/obj/item/I in orange(1, bot.owner))
+		if(isturf(I.loc) && (WEAKREF(I) in plan.staged) && bot.try_pickup_target(I, TRUE))
+			bot_log(bot, "took [I] beside me for the bounty instead")
+			G.target = I
+			G.thing = WEAKREF(I)
+			return GOAL_STEP_SUCCESS
 
 /datum/bot_step/bounty_put_down/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/bounty_carry/G = bot.current_goal
