@@ -1,0 +1,106 @@
+// The Head of Personnel and Ian (jobs scope 2026-11-29, wave 2 task 19). A HoP spent 65% of a shift between jobs (job_time.py, bm3_setK/L).
+// Ian is the HoP's corgi, and a player in the job keeps an eye on him: a pat on the head now and then (dog attack_hand() on help intent: the
+// heart and the happy yap), and a bite of something set down by him, which a corgi goes for by itself (dog.dm's movement_target). A pastime:
+// not while the station's in trouble.
+
+/// Between one visit to Ian and the next, for one bot.
+#define BOT_IAN_GAP (8 MINUTES)
+/// How far off Ian can be for the HoP to go to him.
+#define BOT_IAN_REACH 40
+
+/datum/bot_brain
+	var/next_ian_visit = 0
+
+/// The station's corgi, alive, on this level and near enough, or null. A Bot Gym bot's is in its arena.
+/datum/bot_brain/proc/find_ian()
+	for(var/mob/living/simple_animal/pet/dog/corgi/C in GLOB.mob_living_list)
+		if(C.stat == DEAD || C.z != my_z() || get_dist(owner, C) > BOT_IAN_REACH)
+			continue
+		if(gym_run ? get_area(C) != get_area(owner) : !istype(C, /mob/living/simple_animal/pet/dog/corgi/Ian))
+			continue
+		return can_walk_lawfully_to(C) ? C : null
+	return null
+
+/datum/bot_duty/visit_ian
+	name = "seeing to Ian"
+	jobs = list("Head of Personnel")
+	pastime = TRUE
+	interval_min = 600
+	interval_max = 1500
+
+/datum/bot_duty/visit_ian/try_start(datum/bot_brain/bot)
+	if(world.time < bot.next_ian_visit || (bot.state == BOT_STATE_GOAL && bot.current_goal))
+		return FALSE
+	bot.next_ian_visit = world.time + BOT_IAN_GAP
+	var/mob/living/simple_animal/pet/dog/corgi/C = bot.find_ian()
+	return C ? bot.assign_goal(new /datum/bot_goal/visit_ian(C)) : FALSE
+
+/datum/bot_goal/visit_ian
+	lawful = TRUE
+	doing = "seeing to Ian"
+	var/pats = 0
+	var/pats_wanted
+
+/datum/bot_goal/visit_ian/New(mob/living/simple_animal/pet/dog/corgi/C)
+	. = ..()
+	target = C
+	pats_wanted = rand(2, 3)
+
+/datum/bot_goal/visit_ian/resolve_target(datum/bot_brain/bot)
+	var/mob/living/simple_animal/pet/dog/corgi/C = target
+	if(!istype(C) || QDELETED(C) || C.stat == DEAD)
+		target = null
+
+/datum/bot_goal/visit_ian/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/visit_ian/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	var/mob/living/simple_animal/pet/dog/corgi/C = target
+	if(!istype(C) || QDELETED(C) || C.stat == DEAD)
+		return GOAL_STEP_FAIL
+	if(!H.Adjacent(C))
+		if(++step.actions > 40)
+			return GOAL_STEP_FAIL
+		bot.pursue(C, "follow") //he wanders: followed rather than walked to where he was
+		return step.again(bot, 1 SECONDS)
+	bot.stop_pursuit()
+	if(pats < pats_wanted)
+		if(H.get_active_held_item()) //a pat wants an empty hand
+			if(H.get_inactive_held_item())
+				bot.make_hand_free()
+			else
+				H.swap_hand()
+			if(H.get_active_held_item())
+				return GOAL_STEP_FAIL
+		H.face_atom(C)
+		bot.human_pause(C)
+		if(QDELETED(C) || !H.Adjacent(C))
+			return step.again(bot, 5)
+		var/old_intent = H.a_intent
+		H.a_intent = INTENT_HELP
+		C.attack_hand(H) //the pat: a heart and a yap
+		H.a_intent = old_intent
+		H.changeNext_move(CLICK_CD_MELEE)
+		pats++
+		if(pats == 1 && prob(50))
+			bot_say(H, pick("Who's a good boy?", "Hey, Ian.", "Good boy, Ian.", "There's my boy."))
+		return step.again(bot, rand(15, 30))
+	// Now and then something to eat, set down by him: he'll have it himself
+	if(prob(40))
+		for(var/obj/item/reagent_containers/food/snacks/F in H.GetAllContents())
+			if(istype(F, /obj/item/reagent_containers/food/snacks/grown) || istype(F, /obj/item/reagent_containers/food/snacks/pie/cream))
+				continue
+			if(bot.ready_in_hand(F))
+				H.dropItemToGround(F)
+				bot_log(bot, "IAN: set [F] down by Ian")
+			break
+	bot_log(bot, "IAN: gave Ian [pats] pat\s")
+	bot.telemetry_event("ian", list("pats" = pats))
+	bot_tally("visits to Ian")
+	return GOAL_STEP_SUCCESS
+
+#undef BOT_IAN_GAP
+#undef BOT_IAN_REACH

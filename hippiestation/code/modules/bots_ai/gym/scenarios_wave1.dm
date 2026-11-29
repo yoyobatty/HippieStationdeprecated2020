@@ -683,3 +683,42 @@
 /datum/bot_scenario/griefed/officer/armed/lethal/axe_vandal/at_red/release_run()
 	GLOB.security_level = isnull(level_before) ? SEC_LEVEL_GREEN : level_before
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// The HoP and Ian (goals/hop_extras.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/visit_ian
+	name = "HoP: goes over to the corgi and gives him a few pats"
+	desc = "A Head of Personnel and a corgi across the room. It walks over and pats him two or three times, a moment between each."
+	job = "Head of Personnel"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#B......#",
+		"#.....D.#",
+		"#########")
+	var/mob/living/simple_animal/pet/dog/corgi/dog
+	var/pats = 0
+
+/datum/bot_scenario/duty/visit_ian/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/visit_ian")
+
+/datum/bot_scenario/duty/visit_ian/setup()
+	dog = new(first_marker("D"))
+	dog.wander = FALSE
+	RegisterSignal(dog, COMSIG_ATOM_ATTACK_HAND, PROC_REF(patted))
+
+/datum/bot_scenario/duty/visit_ian/proc/patted(datum/source, mob/user)
+	SIGNAL_HANDLER
+	if(user == bot)
+		pats++
+
+/datum/bot_scenario/duty/visit_ian/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return pats >= 2 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/visit_ian/release_run()
+	qdel(dog)
