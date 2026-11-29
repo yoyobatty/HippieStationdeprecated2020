@@ -126,8 +126,8 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 	if(!best)
 		return null
 	for(var/mob/living/simple_animal/slime/S as anything in slimes)
-		if(S.colour == best && !S.buckled && !S.Target && !S.rabid && S.nutrition >= S.get_hunger_nutrition())
-			return S
+		if(S.colour == best && !S.buckled && !S.Target && !S.rabid && S.nutrition >= S.get_hunger_nutrition() && S.mutation_chance < 60)
+			return S //not one on its way to rainbow (the mutators, goals/xeno_extracts.dm)
 	return null
 
 /datum/bot_duty/xenobiology
@@ -180,6 +180,10 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 		if(!GLOB.bot_slime_colours[S.colour])
 			GLOB.bot_slime_colours[S.colour] = TRUE
 			fresh += S.colour
+			bot_log(src, "XENO: first [S.colour] slime of the shift ([length(GLOB.bot_slime_colours)] colours)")
+			if(S.colour == "rainbow")
+				bot_log(src, "CAPSTONE: a rainbow slime, [length(GLOB.bot_slime_colours)] colours bred this shift")
+				bot_tally("rainbow slimes")
 	if(length(fresh) && length(GLOB.bot_slime_colours) > length(fresh) && !gym_scripted)
 		say_after_typing(":n [english_list(fresh)] slime[length(fresh) > 1 ? "s" : ""] in the pens now.")
 

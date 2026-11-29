@@ -384,10 +384,7 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 		else if(istype(potion, /obj/item/slimepotion/slime/mutator))
 			if(S.mutator_amount >= 3)
 				continue
-			score = 0
-			for(var/colour in list(S.slime_mutation[1], S.slime_mutation[2], S.slime_mutation[3], S.slime_mutation[4]))
-				if(!GLOB.bot_slime_colours[colour])
-					score++ //a colour nobody's bred yet this shift
+			score = bot_mutator_score(S)
 		else
 			return
 		if(isnull(best_score) || score > best_score)
@@ -395,6 +392,17 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			slime = S
 	if(slime)
 		target = X
+
+/// How much a mutator's worth on this slime: a colour nobody's bred yet this shift among its children, a point each; and one line
+/// pushed all the way (capstone 7, CAPSTONE_SCOPE_2026-11-29). A slime whose splits are certain to mutate (100%) has rainbow babies (slime
+/// powers.dm), and a mutator's 12% three times over doesn't get one slime there; its children carry the chance on (5 either way) and take
+/// three more each. So the one already dosed, or born of one, first.
+/proc/bot_mutator_score(mob/living/simple_animal/slime/S)
+	. = 0
+	for(var/colour in list(S.slime_mutation[1], S.slime_mutation[2], S.slime_mutation[3], S.slime_mutation[4]))
+		if(!GLOB.bot_slime_colours[colour])
+			.++
+	. += S.mutation_chance / 20 + (S.mutator_amount ? 2 : 0)
 
 /datum/bot_goal/xeno_extract/use_potion/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	if(QDELETED(potion))
