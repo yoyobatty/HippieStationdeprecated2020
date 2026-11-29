@@ -551,6 +551,56 @@ GLOBAL_LIST_EMPTY(t_ray_views)
 	. = ..()
 	. += "<span class='notice'>Its T-ray scanner is [t_ray_on ? "on" : "off"], set to show [t_ray_filter_text()]. Alt-click it to change that.</span>"
 
+// Ghosts: the Ghost tab's T-ray view is this same view, from a T-ray only the ghost has. It reaches the edge of the ghost's screen,
+// follows the ghost about, glows in the dark and shows everything until T-ray filter (also in the Ghost tab) narrows it. It replaces
+// tg's, which drew one still picture of what was round the ghost when it was turned on, and kept one on/off between all ghosts.
+
+/obj/item/t_ray_ghost
+	name = "ghostly T-ray"
+	t_ray_filter = T_RAY_SHOW_ALL
+	var/on = FALSE
+
+/obj/item/t_ray_ghost/t_ray_range(mob/viewer)
+	if(!on || !isobserver(viewer) || !viewer.client)
+		return 0
+	var/mob/dead/observer/ghost = viewer
+	if(ghost.ghost_t_ray != src)
+		return 0
+	var/list/size = getviewsize(viewer.client.view)
+	return CEILING(max(size[1], size[2]) / 2, 1)
+
+/mob/dead/observer
+	/// The Ghost tab's T-ray, made the first time it's turned on
+	var/obj/item/t_ray_ghost/ghost_t_ray
+
+/mob/dead/observer/Destroy()
+	if(ghost_t_ray)
+		t_ray_view_stop(src, ghost_t_ray)
+		QDEL_NULL(ghost_t_ray)
+	return ..()
+
+/mob/dead/observer/tray_view()
+	set category = "Ghost"
+	set name = "T-ray view"
+	set desc = "Toggles a view of what's under the floor round you, as a T-ray scanner shows it"
+	if(!ghost_t_ray)
+		ghost_t_ray = new
+	ghost_t_ray.on = !ghost_t_ray.on
+	if(ghost_t_ray.on)
+		t_ray_view_start(src, ghost_t_ray)
+		to_chat(src, "<span class='notice'>T-ray view on, showing [ghost_t_ray.t_ray_filter_text()]. T-ray filter, in the Ghost tab, changes that.</span>")
+	else
+		t_ray_view_stop(src, ghost_t_ray)
+		to_chat(src, "<span class='notice'>T-ray view off.</span>")
+
+/mob/dead/observer/verb/tray_filter()
+	set category = "Ghost"
+	set name = "T-ray filter"
+	set desc = "Sets the T-ray view to show everything under the floor, or only cables, pipes or disposals"
+	if(!ghost_t_ray)
+		ghost_t_ray = new
+	ghost_t_ray.cycle_t_ray_filter(src)
+
 #undef T_RAY_REFRESH
 #undef T_RAY_ALPHA
 #undef T_RAY_STASH_ALPHA
