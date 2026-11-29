@@ -3491,6 +3491,7 @@
 #include "hippiestation\code\modules\bots_ai\goals\acquire_tool.dm"
 #include "hippiestation\code\modules\bots_ai\goals\assistant.dm"
 #include "hippiestation\code\modules\bots_ai\goals\assistant_lathe.dm"
+#include "hippiestation\code\modules\bots_ai\goals\clown_pranks.dm"
 #include "hippiestation\code\modules\bots_ai\goals\blob.dm"
 #include "hippiestation\code\modules\bots_ai\goals\blob_tactics.dm"
 #include "hippiestation\code\modules\bots_ai\goals\bartender.dm"

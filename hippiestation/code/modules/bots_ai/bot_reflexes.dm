@@ -165,6 +165,8 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	var/atom/holding = what_holds_me()
 	if(!holding || !owner.can_resist())
 		return FALSE
+	if(istype(current_goal, /datum/bot_goal/locker_ambush) && holding == current_goal.target)
+		return FALSE //in there on purpose: the clown's waiting to jump out (goals/clown_pranks.dm)
 	next_struggle_time = world.time + CLICK_CD_RESIST + rand(0, 8)
 	// What takes real time, a player leaves running: pressing it again would only start over.
 	var/obj/item/restraints/cuffs = holding
