@@ -13,6 +13,7 @@
 //   The deeper the fire in front of it, the bigger it is drawn, so a big fire has a wall of flame at its back.
 // - open air to one side only: its flames lean out into it. A wind leans them its way, and a strong one streams them out.
 // A fire's size follows how much it burns or how hot it is, whichever is bigger, and above 5000 K it burns paler.
+// Past 20000 K it burns blue as a gas flame, searing; a fire burning more tritium than plasma burns green (2026-11-29).
 // A fire that catches leaps up in a short burst; one that goes out leaves embers that cool and wink out, and a wisp of
 // smoke. Its light is warm firelight, further and brighter for bigger flames. tg's update_color() calls flame_light()
 // for it (LINDA_fire.dm). Ruling 2026-11-27: flames only, so the pools of light that pulse round one fire in four
@@ -37,6 +38,9 @@
 /// A fire burns paler and whiter above this, and goes back below FLAME_HOT_END. The gap stops a fire flicking between the two.
 #define FLAME_HOT_START 5000
 #define FLAME_HOT_END 4500
+/// Past this a fire burns blue-white, searing (a fusion or a big plasma fire's heat), and goes back below FLAME_SEARING_END
+#define FLAME_SEARING_START 20000
+#define FLAME_SEARING_END 18000
 /// How far the light round the flames is blurred, and how strong it is (0 to 255)
 #define FLAME_GLOW_BLUR 16
 #define FLAME_GLOW_ALPHA 170
@@ -298,8 +302,10 @@ GLOBAL_LIST_EMPTY(merged_flames_off_turfs)
 	// How our flames look
 	/// 1, 2 or 3 for a small, middling or big fire
 	var/flame_size = 1
-	/// Whether we burn paler and hotter
-	var/flame_hot = FALSE
+	/// How hot we burn: 0 as a fire does, 1 paler and hotter, 2 searing blue-white
+	var/flame_hot = 0
+	/// "trit" when we burn mostly tritium, which burns green; null for plasma's orange
+	var/flame_gas
 	/// "bed", "inner", "edge" or "climb": what is round us
 	var/flame_form = "edge"
 	/// -1 or 1 to lean our flames out to the west or east, where there's open air on that side only
@@ -383,13 +389,29 @@ GLOBAL_LIST_EMPTY(merged_flames_off_turfs)
 
 /// Draws us as a small (1), middling (2) or big (3) fire, as hot as we are now
 /obj/effect/hotspot/proc/set_flame_size(size)
-	var/hot = flame_hot ? (temperature > FLAME_HOT_END) : (temperature > FLAME_HOT_START)
-	if(size == flame_size && hot == flame_hot)
+	var/hot = 0
+	if(temperature > (flame_hot == 2 ? FLAME_SEARING_END : FLAME_SEARING_START))
+		hot = 2
+	else if(temperature > (flame_hot ? FLAME_HOT_END : FLAME_HOT_START))
+		hot = 1
+	var/gas = flame_fuel_gas()
+	if(size == flame_size && hot == flame_hot && gas == flame_gas)
 		return
 	flame_size = size
 	flame_hot = hot
+	flame_gas = gas
 	update_flames()
 	flame_light()
+
+/// What we burn, for the flames' colour: "trit" when there's more tritium than plasma in the air, null otherwise
+/obj/effect/hotspot/proc/flame_fuel_gas()
+	var/turf/open/T = loc
+	if(!istype(T) || !T.air)
+		return null
+	var/list/gases = T.air.moles
+	var/trit = gases[/datum/gas/tritium] || 0
+	var/tox = gases[/datum/gas/plasma] || 0
+	return trit > tox ? "trit" : null
 
 /// Whether a turf is burning
 /proc/flame_burning(turf/T)
@@ -476,7 +498,11 @@ GLOBAL_LIST_EMPTY(merged_flames_off_turfs)
 	var/static/list/ranges = list(2, 3, 3)
 	var/static/list/powers = list(0.9, 1.1, 1.3)
 	var/colour = flame_hot ? "#FFD69C" : colours[flame_size]
-	var/power = powers[flame_size] + (flame_hot ? 0.2 : 0)
+	if(flame_hot == 2)
+		colour = "#D6E2FF"
+	if(flame_gas == "trit")
+		colour = flame_hot ? "#D8FFC8" : "#8CFF6A"
+	var/power = powers[flame_size] + (flame_hot ? 0.2 * flame_hot : 0)
 	var/range = ranges[flame_size]
 	if(colour == light_color && range == light_range && power == light_power)
 		return
@@ -519,7 +545,7 @@ GLOBAL_LIST_EMPTY(merged_flames_off_turfs)
 	if(!flame_layer && !(locate(/obj/effect/abstract/flame_layer/embers) in loc))
 		var/obj/effect/abstract/flame_layer/flare = new(loc)
 		flare.layer = MASSIVE_OBJ_LAYER + (world.maxy - flare.y) / 10000 + 0.00001
-		flare.add_overlay(flame_flare_overlay(loc))
+		flare.add_overlay(flame_flare_overlay(loc, flame_hot, flame_gas))
 		QDEL_IN(flare, FLAME_FLARE)
 	var/obj/effect/abstract/flame_layer/fresh = new(loc)
 	// Rows nearer the viewer draw over the rows behind, as their flames rise in front of those
@@ -527,15 +553,15 @@ GLOBAL_LIST_EMPTY(merged_flames_off_turfs)
 	// A deep fire's back edge is drawn bigger: as big as the burning tiles in front of it
 	var/size = (flame_form == "edge" || flame_form == "climb") ? max(flame_size, flame_depth) : flame_size
 	// Every burning tile draws its piece of the bed's texture; only the tiles deep in the fire say where it shows
-	var/list/parts = list(flame_bed_overlay(loc))
+	var/list/parts = list(flame_bed_overlay(loc, flame_hot, flame_gas))
 	// Up a wall they keep to the wall; elsewhere a wind leans them its way over the way they lean into open air
 	if(flame_form == "bed")
 		parts += flame_bed_mask_overlay(size)
-		parts += flame_overlay("inner", size, flame_hot, flame_wind, loc, flame_blown)
+		parts += flame_overlay("inner", size, flame_hot, flame_wind, loc, flame_blown, flame_gas)
 	else if(flame_form == "climb")
-		parts += flame_overlay(flame_form, size, flame_hot, flame_lean, loc)
+		parts += flame_overlay(flame_form, size, flame_hot, flame_lean, loc, FALSE, flame_gas)
 	else
-		parts += flame_overlay(flame_form, size, flame_hot, flame_wind || flame_lean, loc, flame_blown)
+		parts += flame_overlay(flame_form, size, flame_hot, flame_wind || flame_lean, loc, flame_blown, flame_gas)
 	if((flame_form == "edge" || flame_form == "climb") && size > 1)
 		parts += flame_smoke_overlay(size, loc)
 	if(size > 1)
@@ -581,10 +607,10 @@ GLOBAL_LIST_EMPTY(merged_flames_off_turfs)
 
 // The parts below take their layer's see-through-ness, so they fade with it
 
-/proc/flame_overlay(form, size, hot, lean, turf/where, blown = FALSE)
+/proc/flame_overlay(form, size, hot, lean, turf/where, blown = FALSE, gas = null)
 	var/static/list/made = list()
 	var/kind = flame_shape(where)
-	var/key = "[form][size][hot][lean][blown]-[kind]"
+	var/key = "[form][size][hot][lean][blown][gas]-[kind]"
 	if(made[key])
 		return made[key]
 	// Baked from a small fire simulation, one sheet a size, as they differ in height. Leaning ones lean east, streaming ones
@@ -597,25 +623,40 @@ GLOBAL_LIST_EMPTY(merged_flames_off_turfs)
 	// Leaning flames are drawn leaning east; mirrored they lean west. The others are mirrored for half the turfs.
 	if(lean ? (lean < 0) : (kind >= FLAME_SHAPES))
 		flames.transform = matrix(-1, 0, 0, 0, 1, 0)
-	// A hot fire burns paler: more yellow-white, its cool tips orange rather than red
-	if(hot)
-		flames.color = list(1, 0, 0, 0, 0.8, 0, 0, 0, 0.65, 0, 0.2, 0.3)
+	flames.color = flame_colour_matrix(hot, gas)
 	flames.appearance_flags = KEEP_APART | PIXEL_SCALE
 	made[key] = flames
 	return flames
 
+/// The colour matrix for flames as hot as `hot` (0, 1 or 2) burning `gas`; null leaves the baked orange flames as they are.
+/// The sprites are orange to yellow, red at the cool tips: the matrices below take their brightness (red and green) and
+/// paint it over again.
+/proc/flame_colour_matrix(hot, gas)
+	if(gas == "trit") // tritium burns green, paler green-white when hot
+		if(hot)
+			return list(0.4, 0.75, 0.3, 0.25, 0.45, 0.2, 0, 0, 0.3, 0.04, 0.1, 0.04)
+		return list(0.25, 0.75, 0.15, 0.15, 0.5, 0.1, 0, 0, 0.2, 0, 0.05, 0)
+	switch(hot)
+		if(1) // paler: more yellow-white, its cool tips orange rather than red
+			return list(1, 0, 0, 0, 0.8, 0, 0, 0, 0.65, 0, 0.2, 0.3)
+		if(2) // searing: blue as a gas flame, white-blue in its middle
+			return list(0.35, 0.5, 0.95, 0.2, 0.35, 0.6, 0, 0, 0.3, 0.02, 0.05, 0.15)
+	return null
+
 /// The piece of the bed's texture that a turf shows: one texture four tiles square, so neighbours join with no seam
-/proc/flame_bed_overlay(turf/where)
+/proc/flame_bed_overlay(turf/where, hot = 0, gas = null)
 	var/static/list/made = list()
 	var/state = "bed-[where.x % 4][where.y % 4]"
-	if(made[state])
-		return made[state]
+	var/key = "[state][hot][gas]"
+	if(made[key])
+		return made[key]
 	// The sheet is 64x64 with the piece in the middle
 	var/mutable_appearance/bed = mutable_appearance('hippiestation/icons/effects/flame_bed.dmi', state, plane = FIRE_BED_PLANE)
 	bed.pixel_x = -16
 	bed.pixel_y = -16
 	bed.appearance_flags = KEEP_APART | PIXEL_SCALE
-	made[state] = bed
+	bed.color = flame_colour_matrix(hot, gas)
+	made[key] = bed
 	return bed
 
 /// A soft blob, solid over its tile and fading out round it, saying the bed shows here
@@ -645,18 +686,20 @@ GLOBAL_LIST_EMPTY(merged_flames_off_turfs)
 	return heat
 
 /// The burst of a fire catching, played once: from the same fire simulation as the flames, on the big sheet
-/proc/flame_flare_overlay(turf/where)
+/proc/flame_flare_overlay(turf/where, hot = 0, gas = null)
 	var/static/list/made = list()
 	var/kind = flame_shape(where)
-	if(made["[kind]"])
-		return made["[kind]"]
+	var/key = "[kind][hot][gas]"
+	if(made[key])
+		return made[key]
 	var/mutable_appearance/flare = mutable_appearance('hippiestation/icons/effects/flame_room3.dmi', "ignite-[kind % FLAME_SHAPES]", plane = FIRE_PLANE)
 	flare.pixel_x = -32
 	flare.pixel_y = -8
 	if(kind >= FLAME_SHAPES)
 		flare.transform = matrix(-1, 0, 0, 0, 1, 0)
 	flare.appearance_flags = KEEP_APART | PIXEL_SCALE
-	made["[kind]"] = flare
+	flare.color = flame_colour_matrix(hot, gas)
+	made[key] = flare
 	return flare
 
 /// The embers a fire leaves, cooling and winking out once
@@ -706,6 +749,8 @@ GLOBAL_LIST_EMPTY(merged_flames_off_turfs)
 #undef FLAME_KINDS
 #undef FLAME_HOT_START
 #undef FLAME_HOT_END
+#undef FLAME_SEARING_START
+#undef FLAME_SEARING_END
 #undef FLAME_GLOW_BLUR
 #undef FLAME_GLOW_ALPHA
 #undef FLAME_SURGE
