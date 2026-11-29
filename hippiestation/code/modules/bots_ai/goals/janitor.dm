@@ -1,7 +1,7 @@
 // Janitor: keeps the station clean the way a player janitor does it - a mop in one hand and a bucket of
 // water in the other, working outwards from wherever it is. Blood, vomit and oil before plain dirt; dead
 // light tubes swapped with the light replacer; galoshes from the JaniDrobe first, so it doesn't go over
-// on its own wet floor (without them it walks while it mops).
+// on its own wet floor (without them it walks over what it has mopped, and runs everywhere else).
 //
 // The mechanics, all the player's own clicks:
 //  - mop on bucket wets it 5u a click (bucket/attackby()); the bucket fills 20u a click at a water tank
@@ -29,6 +29,9 @@
 	var/list/janitor_open_areas
 	/// When to next think about the JaniDrobe.
 	var/janitor_wardrobe_retry = 0
+	/// Until when it's still working out the way to the JaniDrobe (the janitor duty's try_start()): a time, so a search that never came
+	/// back (a runtime) can't hold the duty up for good.
+	var/janitor_wardrobe_looking = 0
 	/// Until when it's known there's no water to be had for the mop (janitor_has_water()).
 	var/janitor_dry_until = 0
 	/// Until when it's known there's no mop it can get to (janitor_can_get_mop()).
@@ -255,12 +258,25 @@
 /datum/bot_duty/janitor/try_start(datum/bot_brain/bot)
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
 		return FALSE //a chained continuation arriving after something else took the goal slot
-	// Kit first: galoshes and the light replacer, once.
+	if(world.time < bot.janitor_wardrobe_looking)
+		return FALSE //still working out the way to the JaniDrobe (below): nothing else in the meantime
+	// Kit first: galoshes and the light replacer, once. The way to the JaniDrobe is a route search, which can sleep, and the duty can be
+	// asked again while it does (its own tick, a goal chained on): that ask skipped the JaniDrobe, the next look being put off already,
+	// and took a mess; the search woke to a goal slot that was full, and the galoshes waited five minutes (the gym's "sixty-odd tiles
+	// off", every run of a batch at once under load, 2026-11-28). The next look is put off once the search has an answer.
 	if(world.time >= bot.janitor_wardrobe_retry)
-		bot.janitor_wardrobe_retry = world.time + 5 MINUTES
 		var/list/wanted = bot.janitor_wardrobe_wants()
-		if(length(wanted) && bot.find_janidrobe(wanted) && bot.assign_goal(new /datum/bot_goal/janitor_wardrobe()))
-			return TRUE
+		if(length(wanted))
+			bot.janitor_wardrobe_looking = world.time + 10 SECONDS
+			var/obj/machinery/vending/drobe = bot.find_janidrobe(wanted)
+			bot.janitor_wardrobe_looking = 0
+			if(!drobe)
+				bot.janitor_wardrobe_retry = world.time + 5 MINUTES
+			else if(bot.state == BOT_STATE_GOAL && bot.current_goal)
+				return FALSE //something else took the goal slot while it looked: the JaniDrobe next time
+			else if(bot.assign_goal(new /datum/bot_goal/janitor_wardrobe()))
+				bot.janitor_wardrobe_retry = world.time + 5 MINUTES
+				return TRUE
 	// No mop to be had (there is one on the whole station, and two janitors): no mopping, until one turns up.
 	var/can_mop = bot.find_carried_tool(/obj/item/mop) || bot.janitor_can_get_mop()
 	var/obj/effect/decal/cleanable/mess = can_mop ? bot.pick_mess() : null
@@ -317,7 +333,10 @@
 		LAZYSET(bot.janitor_blocked, spot, world.time + 5 MINUTES)
 		target = null
 		return
-	careful = !bot.has_noslip_shoes() //no galoshes: it walks, or it's flat on its back on the first wet tile
+	// No galoshes: it runs there like anybody, and walks over wet floor as anybody does (mind_the_footing(), bot_hazards.dm), its own
+	// mopping certainly (mop_floor). It used to walk the whole job, the way there included: a station has one pair of galoshes (the
+	// JaniDrobe's, and no custodial closet on either map), so a second janitor walked every mop job of the shift (batch bm3_janB,
+	// 2026-11-28: 4 of 12 janitors never got any).
 
 /datum/bot_goal/mop_mess/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/janitor/S = new
@@ -553,6 +572,8 @@
 	if(mop.reagents.total_volume >= before)
 		LAZYSET(bot.janitor_blocked, spot, world.time + 2 MINUTES) //the stroke never landed (jostled, or the tile's out of reach after all)
 		spot = null
+	else
+		bot.note_footing(spot, 2 MINUTES) //it knows the tile's wet: it just mopped it (walked over, not run on, with no galoshes)
 	return TRUE
 
 /datum/bot_step/paced/mop_floor/finish(datum/bot_brain/bot)

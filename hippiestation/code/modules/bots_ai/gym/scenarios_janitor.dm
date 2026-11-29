@@ -52,7 +52,7 @@
 
 /datum/bot_scenario/duty/janitor/mops_blood
 	name = "janitor mops up blood"
-	desc = "Three pools of blood down a corridor, a mop and a bucket of water by the door. The janitor picks both up, wets the mop in the bucket and mops each pool - mop in hand, and walking, since it has no galoshes."
+	desc = "Three pools of blood down a corridor, a mop and a bucket of water by the door. The janitor picks both up, wets the mop in the bucket and mops each pool - mop in hand, and walking over what it has mopped, since it has no galoshes."
 	layout = list(
 		"###########",
 		"#BMU.o.oo.#",
@@ -113,8 +113,26 @@
 		return BOT_GYM_FAIL
 	return ..()
 
+/datum/bot_scenario/duty/janitor/runs_there
+	name = "janitor with no galoshes runs to the mess down the hall and walks over what it has mopped"
+	desc = "No galoshes to be had, and blood at the far end of a long corridor, two pools a tile apart. It runs down the corridor and walks over the tile it has just mopped to the second, without going over. It walked the whole job, there included: a station has one pair of galoshes, and a second janitor walked every mop job of the shift (batch bm3_janB, 2026-11-28: 4 of 12 janitors never got any)."
+	layout = list(
+		"################################",
+		"#BMU........................o.o#",
+		"################################")
+	/// Seen running on the way, in the middle of a mop job.
+	var/ran = FALSE
+
+/datum/bot_scenario/duty/janitor/runs_there/check()
+	if(istype(brain.current_goal, /datum/bot_goal/mop_mess) && brain.pursuing_kind && bot.m_intent == MOVE_INTENT_RUN)
+		ran = TRUE
+	. = ..()
+	if(. == BOT_GYM_PASS && !ran)
+		fail_reason = "walked the whole way there"
+		return BOT_GYM_FAIL
+
 /datum/bot_scenario/duty/janitor/hands_free
-	name = "janitor mops with the mop in hand and the bucket back in the bag"
+	name ="janitor mops with the mop in hand and the bucket back in the bag"
 	desc = "A welder in one hand from another job, the mop and a bucket of water in its bag, blood down the corridor. The welder goes away and the bucket back in the bag once the mop's wet: it mops with the mop and nothing else in its hands. The bucket went round in the other hand from the first dunk to the last stroke (batches bm3_pairO/Q, 2026-11-28: both hands full in two thirds of the janitor's mopping windows)."
 	layout = list(
 		"###########",
