@@ -171,3 +171,42 @@
 /datum/bot_scenario/vend_broke/release_run()
 	for(var/obj/machinery/vending/V in placed["Q"])
 		qdel(V)
+
+/// The new-ID duty was Security's alone: bm3_setK run2's only cargo technician came out of the brig with no card, couldn't get into the
+/// cargo bay, and gave up on the supply console every few seconds for the rest of the shift.
+/datum/bot_scenario/chat/officer_with_no_id_asks_the_hop/cargo
+	name = "asks: a cargo technician who's lost its ID asks the HoP for a new one"
+	desc = "A cargo technician with no card radios the HoP, who makes a card out in its name as a Cargo Technician with the cargo bay's access and brings it over."
+
+/datum/bot_scenario/chat/officer_with_no_id_asks_the_hop/cargo/post_spawn()
+	give_job_id(list(ACCESS_CHANGE_IDS, ACCESS_HEADS, ACCESS_HOP))
+	brain.gym_scripted = FALSE
+	visitor = second_bot(first_marker("C"), "Cass Cargo")
+	visitor.mind.assigned_role = "Cargo Technician"
+	for(var/obj/item/card/id/mine in visitor.GetAllContents())
+		qdel(mine)
+	manifest_entry = new
+	manifest_entry.fields["name"] = visitor.real_name
+	manifest_entry.fields["rank"] = "Cargo Technician"
+	GLOB.data_core.general += manifest_entry
+	addtimer(CALLBACK(src, PROC_REF(officer_looks)), looks_at)
+
+/datum/bot_scenario/chat/officer_with_no_id_asks_the_hop/cargo/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/obj/item/card/id/card in visitor.GetAllContents() + range(1, visitor))
+		if(card.registered_name != visitor.real_name)
+			continue
+		if(card.assignment != "Cargo Technician" || !(ACCESS_CARGO in card.access))
+			fail_reason = "made the card out as [card.assignment], [length(card.access)] accesses"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// As the officer's look, but only if the duty is one a cargo technician has at all (it used to be Security's alone).
+/datum/bot_scenario/chat/officer_with_no_id_asks_the_hop/cargo/officer_looks()
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/new_id_from_hop)
+	if(D && !QDELETED(visitor?.bot_brain) && !D.applies_to(visitor.bot_brain))
+		log_line("the new-ID duty isn't a cargo technician's")
+		return
+	return ..()

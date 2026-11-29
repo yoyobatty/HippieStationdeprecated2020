@@ -354,14 +354,19 @@ GLOBAL_LIST_EMPTY(bot_handovers)
 		return TRUE
 	return FALSE
 
-/// An officer with no ID of its own on it, between jobs: it asks the HoP for a new one, once its prisoner has gone to somebody else.
+/// Anybody with no ID of its own on it, between jobs: it asks the HoP for a new one (an officer once its prisoner has gone to somebody else).
+/// It was Security's alone: in bm3_setK run2 the only cargo technician came out of the brig without its card, couldn't get into the cargo
+/// bay, and gave up on the supply console every few seconds for the rest of the shift; nothing was ordered after the first minute.
 /datum/bot_duty/new_id_from_hop
 	name = "asking the HoP for a new ID"
-	jobs = list("Security Officer", "Warden", "Head of Security", "Detective")
+	jobs = null
 	tier = BOT_DUTY_URGENT
 	priority = 18
 	interval_min = 50
 	interval_max = 100
+
+/datum/bot_duty/new_id_from_hop/applies_to(datum/bot_brain/bot)
+	return bot.work_role() != "Head of Personnel" //the one it would be asking
 
 /datum/bot_duty/new_id_from_hop/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.owner.incapacitated() || bot.owner.handcuffed || bot.owner.bot_life_sentence || bot.is_in_active_cell(bot.owner) || bot.gone_loud())
@@ -382,7 +387,8 @@ GLOBAL_LIST_EMPTY(bot_handovers)
 		var/datum/weakref/asker_ref = entry[2]
 		if(asker_ref?.resolve() == bot && bot.another_officer_with_access())
 			return FALSE //the prisoner first, while there's somebody to take them
-	bot.call_for(/datum/bot_request_kind/new_id, pick("HoP, I've lost my ID and I need a new one printed. I'm [bot.owner.real_name], Security.", "HoP, I need a new ID, mine's gone. [bot.owner.real_name], Security Officer."))
+	var/job = bot.work_role() || "Assistant"
+	bot.call_for(/datum/bot_request_kind/new_id, pick("HoP, I've lost my ID and I need a new one printed. I'm [bot.owner.real_name], [job].", "HoP, I need a new ID, mine's gone. [bot.owner.real_name], [job]."))
 	return FALSE
 
 #undef BOT_HANDOVER_WAIT
