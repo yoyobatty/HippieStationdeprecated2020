@@ -1,6 +1,6 @@
 // The supermatter's looks (2026-11-29): veins of energy flowing up inside the crystal, a halo with slow rays round it, specks of
 // light rising off it, lightning crackling off it when it runs hot, fractures glowing through it as it's damaged, and space
-// pulling in round it as it nears delamination (the black hole's lens plane, black_hole.dm). Calm gold at rest, white-hot at
+// pulling in round it as it nears delamination (the singularity's ripple lens, effects_distortion.dm). Calm gold at rest, white-hot at
 // high power, deep red as it breaks up. Sprites from tools/supermatter_gen/supermatter.py, grey and tinted here.
 //
 // Each part is an effect in the crystal's vis_contents, so it can fade and change colour smoothly by itself. The crystal only
@@ -16,8 +16,10 @@
 #define SM_WARP_DAMAGE 0.55
 
 /obj/machinery/power/supermatter_crystal
-	/// The parts of its look, by name: core, cracks, aura, arcs, warp, motes
+	/// The parts of its look, by name: core, cracks, aura, arcs, motes
 	var/list/sm_parts
+	/// How strongly space is pulled in round it, 0 to 1, from past SM_WARP_DAMAGE to delamination
+	var/sm_pull = 0
 	/// The power and damage steps its look was last set for
 	var/sm_look_key
 
@@ -70,6 +72,10 @@
 	if(!QDELETED(src))
 		sm_update_looks()
 
+/// Space pulls in round it near delamination, as round a singularity of stage one to three
+/obj/machinery/power/supermatter_crystal/gravity_lens_size()
+	return sm_pull * 5
+
 /// Makes the parts of its look, for the crystal's own sprite (the engine's or a shard's)
 /obj/machinery/power/supermatter_crystal/proc/sm_build_parts()
 	var/crystal = istype(src, /obj/machinery/power/supermatter_crystal/shard) ? "darkmatter_shard" : "darkmatter"
@@ -96,10 +102,6 @@
 	arcs.blend_mode = BLEND_ADD
 	arcs.add_overlay(emissive_glow(SM_FX96, "arcs"))
 	sm_parts["arcs"] = arcs
-	var/obj/effect/sm_part/big/warp = new
-	warp.icon_state = "warp"
-	warp.plane = BLACK_HOLE_LENS_PLANE
-	sm_parts["warp"] = warp
 	var/obj/effect/sm_part/motes = new
 	motes.alpha = 255
 	motes.particles = new /particles/sm_motes
@@ -137,11 +139,9 @@
 		cracks.cut_overlays()
 		cracks.add_overlay(emissive_glow(SM_FX32, cracks.icon_state))
 	animate(cracks, alpha = crack_level ? 255 : 0, color = BlendRGB("#FFB070", "#FF2A10", hurt), time = time)
-	var/obj/effect/sm_part/warp = sm_parts["warp"]
-	var/pull = clamp((hurt - SM_WARP_DAMAGE) / (1 - SM_WARP_DAMAGE), 0, 1)
-	animate(warp, alpha = round(255 * pull), time = time)
-	if(pull > 0)
-		black_hole_lens_source(src)
+	sm_pull = clamp((hurt - SM_WARP_DAMAGE) / (1 - SM_WARP_DAMAGE), 0, 1)
+	if(sm_pull > 0)
+		gravity_lens_add(src)
 	var/obj/effect/sm_part/motes = sm_parts["motes"]
 	motes.particles.spawning = 0.3 + 2.2 * heat + 1.5 * hurt
 	motes.particles.color = tint

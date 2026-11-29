@@ -103,7 +103,7 @@ GLOBAL_VAR_INIT(keycheck_running, FALSE)
 				else
 					S.vis_contents.Cut()
 				sleep(look ? 3 SECONDS : 1 SECONDS)
-				kc_log("[state[1]] [lit ? "lit" : "dark"] [look ? "new" : "old"]: power [S.power], damage [S.damage], key [S.sm_look_key], lens on [H.hud_used?.black_hole_lens_on]")
+				kc_log("[state[1]] [lit ? "lit" : "dark"] [look ? "new" : "old"]: power [S.power], damage [S.damage], key [S.sm_look_key], lens size [S.gravity_lens_size()]")
 				sm_shot("[state[1]]_[lit ? "lit" : "dark"]_[look ? "after" : "before"]")
 		qdel(S)
 		sleep(1 SECONDS)

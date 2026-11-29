@@ -8,9 +8,8 @@ hippiestation/icons/effects/supermatter_fx32.dmi:
   cracks<N>_<crystal>   fractures glowing through it, N = 1..3, each level adding to the last
   mote             a soft speck of light for the particles that rise off it
 hippiestation/icons/effects/supermatter_fx96.dmi (centred on the crystal, 32 px out each way):
-  aura             a soft halo with slow rays turning (24 frames, one ray spacing a loop)
+  aura             a soft halo with uneven flickering rays turning (24 frames, looped)
   arcs             lightning crackling off it (16 frames, some dark: it flickers)
-  warp             a displacement map: space pulled in round it, read like the black hole's lens
 <crystal> is darkmatter (the engine) or darkmatter_shard.
 """
 import argparse
@@ -26,7 +25,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools", "fxgraph"))
 sys.path.insert(0, os.path.join(ROOT, "tools", "mapmerge2"))
 sys.path.insert(0, os.path.join(ROOT, "tools", "blackhole_gen"))
 import dmi  # noqa: E402
-from blackhole import lens_map, write_dmi_sized  # noqa: E402
+from blackhole import write_dmi_sized  # noqa: E402
 
 CRYSTALS = ("darkmatter", "darkmatter_shard")
 
@@ -228,8 +227,6 @@ def main():
     ys, xs = np.nonzero(big)
     states96.append(("aura", aura_frames((xs.mean(), ys.mean())), 1))
     states96.append(("arcs", arc_frames(big), 1))
-    warp = lens_map(96, 26.0, theta_e=0.32)
-    states96.append(("warp", [warp], 1))
     out32 = os.path.join(ROOT, "hippiestation", "icons", "effects", "supermatter_fx32.dmi")
     out96 = os.path.join(ROOT, "hippiestation", "icons", "effects", "supermatter_fx96.dmi")
     write_dmi_sized(out32, 32, states32)
