@@ -44,6 +44,17 @@
 	genes = list(list(/datum/reagent/toxin/acid/fluacid, /obj/item/seeds/nettle/death), list(/datum/plant_gene/trait/squash, /obj/item/seeds/tomato))
 	announce = "Hydroponics has ACID MELONS. They burst when you throw them. Fluorosulfuric acid. Some on the counter, don't eat them."
 
+/// Capstone 8 (CAPSTONE_SCOPE_2026-11-29): Ambrosia Gaia off the mutation chain, then bred to 100 potency (goals/plant_breeding.dm,
+/// end_botany_project() starts the line). An apex mad scientist's.
+/datum/botany_recipe/ambrosia_gaia
+	name = "ambrosia gaia"
+	base = /obj/item/seeds/ambrosia/gaia
+	use = "joke"
+	announce = "Hydroponics has Ambrosia Gaia growing. Now to see how strong it'll get."
+	/// Bred on for this stat to this value once it's grown
+	var/breed_stat = "potency"
+	var/breed_to = 100
+
 /datum/botany_recipe/death_nettles
 	name = "death nettles"
 	base = /obj/item/seeds/nettle/death
@@ -170,6 +181,9 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 // The project
 // ---------------------------------------------------------------------------------------------
 
+/// One Gaia capstone a shift at most
+GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
+
 /datum/botany_project
 	var/datum/botany_recipe/recipe
 	/// Lab tray -> the species it should end up growing.
@@ -226,6 +240,10 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 			continue
 		options += R
 	// Most of the time it's something out of the game's own mutation graph or gene pool, not one of the written ones (goals/plant_breeding.dm)
+	// An apex mad scientist goes for the capstone now and then: Ambrosia Gaia to 100 potency
+	if(is_apex() && prob(40) && !GLOB.bot_gaia_capstone_started)
+		GLOB.bot_gaia_capstone_started = TRUE
+		return new /datum/botany_recipe/ambrosia_gaia
 	var/datum/botany_recipe/made = pick_generated_recipe(can_splice)
 	if(made && (!length(options) || prob(70)))
 		return made
@@ -236,7 +254,13 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 		return
 	bot_log(src, "botany project [botany_project.recipe.name] [success ? "done" : "abandoned"]")
 	release_trays(botany_project.lab_trays)
+	var/datum/botany_recipe/ambrosia_gaia/capstone = botany_project.recipe
 	botany_project = null
+	// The capstone goes on: Gaia bred for potency till it's at 100, or fifteen generations (goals/plant_breeding.dm)
+	if(success && istype(capstone) && start_breeding_line(capstone.base, capstone.breed_stat, null, 15))
+		botany_line.target_value = capstone.breed_to
+		bot_log(src, "CAPSTONE: breeding [botany_line.plantname] on to [capstone.breed_stat] [capstone.breed_to]")
+		return
 	next_botany_project_time = world.time + (success ? rand(15 MINUTES, 25 MINUTES) : rand(5 MINUTES, 10 MINUTES))
 
 /datum/bot_brain/proc/is_project_tray(obj/machinery/hydroponics/H)
