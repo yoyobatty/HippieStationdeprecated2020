@@ -1,0 +1,14 @@
+Logging in...Sun Nov 29 08:42:47 2026
+Auto-safety mode: safe (working directory access)
+World opened on network port 59987.
+Welcome BYOND! (5.0 Public Version 516.1689)
+BYOND 516.1689
+not kept: render_source 'some|other|text|8'
+not kept: render_source 'some|other|text|8'
+kept: render_source '*source_c-0-1'
+kept: render_source '*source_d-0-1'
+BUG: 2 of 2 not-kept render_sources changed
+(unused: some|other|text|8)
+connected
+Logged in as Yoyobatty.
+exit 0
