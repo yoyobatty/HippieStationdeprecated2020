@@ -13,7 +13,7 @@ A 2020 /tg/station fork (upstream HippieStation/HippieStationdeprecated2020) bro
 - `hippiestation.dme` is the only dme. Never touch `tgstation.dme`.
 
 ## Systems
-- **Bot crew:** `hippiestation/code/modules/bots_ai/`. `bot_brain.dm` holds the states (wander, combat, goal, arrest), `goals/` has one file per job or task, `gym/` has the test scenarios, and `GOAP_REFERENCE.md` covers job loops and objectives. For any change, use the `bot-ai-testing` skill.
+- **Bot crew:** `hippiestation/code/modules/bots_ai/`. `bot_brain.dm` holds the states (wander, combat, goal, arrest), `goals/` has one file per job or task, `gym/` has the test scenarios, and `GOAP_REFERENCE.md` covers job loops and objectives. For any change, use the `bot-ai-testing` skill (`.claude/skills/bot-ai-testing/SKILL.md` in the main checkout; `.claude/` is git-ignored, so in a worktree read it there by path).
 - **tgui:**
   - DM side: `code/modules/tgui/` (`ui_interact`, `ui_data`, `ui_act`).
   - Windows: `tgui-next/packages/tgui/interfaces/*.js` (Inferno), each registered in `routes.js` `ROUTES` under its interface name in snake_case.
@@ -28,6 +28,7 @@ A 2020 /tg/station fork (upstream HippieStation/HippieStationdeprecated2020) bro
 - Compile: `"/c/Program Files (x86)/BYOND/bin/dm.exe" hippiestation.dme`, then `tools/lint/run_lint.sh`. A new lint error blocks. Passing lint doesn't mean it compiles, and compiling doesn't mean it works.
 - To test behaviour, run headless: `dd.exe <dmb> <port> -trusted -invisible -params "..."`. Start the round first, because SSair, SSobj and SSexplosions don't run in the lobby. Most tools build their own dmb, so `hippiestation.dmb` stays free for other sessions.
 - Shell scripts start with `unset __COMPAT_LAYER` (dm.exe leaks handles with it set).
+- Before any dd.exe, DreamSeeker or dm.exe run: `python tools/gpu_share.py wait <what>`. Last Light's timed runs have priority. About 69 older scripts in `tools/` still start dd.exe without it: call it yourself first.
 
 ## Tools (`tools/`)
 - Cross-project kit (skill `devkit`, `python "C:/Users/Keegan Eaton/devkit/dk.py" TOOL`): `toolfind` first, then `probe` (stalls, hot code of dd.exe), `abkit` (A/B stats), `lookkit` (shots, diffs, golden images), `shrink`/`bisect` (repro, breaking commit; worktree-safe), `timeline` (merged round logs), `tuner` (live sliders), `gpu` (who holds or blocks the GPU).
@@ -40,6 +41,7 @@ A 2020 /tg/station fork (upstream HippieStation/HippieStationdeprecated2020) bro
 - `timewarp/`: fast-forwards headless runs. `byond_reports/`: BYOND engine bug repros.
 
 ## Working in this tree
-- Other Claude sessions share this folder and its git index. Add and commit named paths only (`git commit -F msg -- <paths>`). Never revert a file you didn't change. Stage `hippiestation.dme` one line at a time (`stage_dme_line.py` in the skill).
+- Other Claude sessions share this folder and its git index. Add and commit named paths only (`git commit -F msg -- <paths>`). Never revert a file you didn't change, never amend, never `git checkout -- <file>` to undo, never rewrite a script another session may be running.
+- `hippiestation.dme`: stage it one line at a time (`stage_dme_line.py` in the skill), then commit with no pathspec (`git commit -F msg`, the index only). Never name `hippiestation.dme` after `--`: that commits the whole working file, every session's include lines with it (pushed by mistake 2026-11-09, 11-10 and 11-14).
 - Keep each file's line endings, since many are upstream CRLF. Use Edit, and check with `git diff --stat`.
 - Commit or push only when asked. No Claude attribution lines in commits.
