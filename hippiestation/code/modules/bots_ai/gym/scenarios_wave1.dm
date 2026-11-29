@@ -722,3 +722,48 @@
 
 /datum/bot_scenario/duty/visit_ian/release_run()
 	qdel(dog)
+
+// ---------------------------------------------------------------------------------------------
+// Traitors: the research download (goals/traitor_objectives.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// A traitor after the research with no Science lathe it can use: the technology disk off an autolathe. bm3_setL run3: a traitor tried
+/// Engineering's protolathe fifteen times, which doesn't print Science's designs, and never got a disk.
+/datum/bot_scenario/traitor_disk_autolathe
+	name = "traitor: after the research with no Science lathe to use, it prints the technology disk at an autolathe"
+	desc = "A traitor with a download objective, an empty autolathe, and metal and glass on the floor. It feeds the lathe both and prints the technology disk."
+	job = "Atmospheric Technician"
+	time_limit = 90 SECONDS
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#......A.#",
+		"#.M..G...#",
+		"##########")
+	var/obj/machinery/autolathe/lathe
+
+/datum/bot_scenario/traitor_disk_autolathe/setup()
+	lathe = place("A", new /obj/machinery/autolathe(first_marker("A")))
+	place("M", new /obj/item/stack/sheet/metal(first_marker("M"), 10))
+	place("G", new /obj/item/stack/sheet/glass(first_marker("G"), 10))
+
+/datum/bot_scenario/traitor_disk_autolathe/New()
+	. = ..()
+	max_goal_attempts = 6 //the download goal hands over to the print errand, and is issued again after
+
+/datum/bot_scenario/traitor_disk_autolathe/make_goal()
+	var/datum/objective/download/O = new
+	O.target_amount = 10
+	O.owner = bot.mind
+	var/path = text2path("/datum/bot_goal/traitor_download")
+	return new path(O)
+
+/datum/bot_scenario/traitor_disk_autolathe/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return (locate(/obj/item/disk/tech_disk) in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/traitor_disk_autolathe/release_run()
+	qdel(lathe)
+	for(var/obj/item/I in placed["M"] + placed["G"])
+		qdel(I)
