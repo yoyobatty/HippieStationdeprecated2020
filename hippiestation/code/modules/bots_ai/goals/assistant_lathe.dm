@@ -107,7 +107,10 @@ GLOBAL_LIST_INIT(bot_assistant_lathe_wants, list(
 	if(!want)
 		return FALSE
 	var/obj/machinery/autolathe/L = bot.find_public_autolathe()
-	return L ? bot.assign_goal(new /datum/bot_goal/autolathe_print(L, want)) : FALSE
+	if(L)
+		return bot.assign_goal(new /datum/bot_goal/autolathe_print(L, want))
+	bot.ask_cargo_to_print(want) //no lathe it can get at: Cargo's asked to print it (below)
+	return FALSE
 
 /datum/bot_goal/autolathe_print
 	lawful = TRUE
@@ -200,3 +203,163 @@ GLOBAL_LIST_INIT(bot_assistant_lathe_wants, list(
 #undef BOT_LATHE_GAP
 #undef BOT_LATHE_REACH
 #undef BOT_LATHE_SHEETS
+
+// ---------------------------------------------------------------------------------------------
+// Asking Cargo to print it
+// ---------------------------------------------------------------------------------------------
+// Both maps keep their one autolathe in the cargo office, behind Cargo's door: in twelve Bot Shifts (w1a) no assistant printed anything.
+// A player without the access asks over the radio, and a cargo technician prints it and brings it round: Cargo's work too, where it
+// spends 78% of a shift between jobs.
+
+/// Somebody's ask for a print, as the call it came in (detail: the item path) -> TRUE
+GLOBAL_LIST_EMPTY(bot_lathe_asks)
+
+/datum/bot_request_kind/lathe_print
+	name = "print order"
+	jobs = list("Cargo Technician", "Quartermaster")
+	role_words = list("cargo", "quartermaster", "qm")
+	ack_lines = list("Sure, I'll print you one.", "One moment, I'll run it off the lathe.", "Can do.", "Coming up.")
+	doing = "printing something somebody asked for"
+	walks_there = FALSE
+	needs_place = FALSE
+	precedence = 3 //"cargo, print me a crowbar" isn't a crate order
+
+/datum/bot_request_kind/lathe_print/matches(lower_msg, named, turf/near)
+	if(!bot_text_has_any(lower_msg, role_words) || !bot_text_has_any(lower_msg, list("print", "lathe", "make me")))
+		return FALSE
+	return !!bot_lathe_item_named(lower_msg)
+
+/// The autolathe item a line names: one of the tool words (bot_chatter.dm) the autolathe can print.
+/proc/bot_lathe_item_named(lower_msg)
+	for(var/word in GLOB.bot_tool_words)
+		if(findtext(lower_msg, word) && bot_autolathe_design_for(GLOB.bot_tool_words[word]))
+			return GLOB.bot_tool_words[word]
+	return null
+
+/datum/bot_request_kind/lathe_print/read_details(datum/bot_request/R, lower_msg)
+	R.detail = bot_lathe_item_named(lower_msg)
+
+/datum/bot_request_kind/lathe_print/attend(datum/bot_brain/bot, datum/bot_request/R)
+	if(!ispath(R.detail))
+		return
+	GLOB.bot_lathe_asks[R] = TRUE
+	if(bot.state == BOT_STATE_WANDER && !bot.current_goal)
+		var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/cargo_print_for)
+		D?.try_start(bot)
+
+/// The assistant's side: no autolathe it can walk to, so it asks Cargo. Once every quarter hour at most.
+/datum/bot_brain/proc/ask_cargo_to_print(path)
+	if(world.time < next_assistant_lathe_ask)
+		return FALSE
+	next_assistant_lathe_ask = world.time + 15 MINUTES
+	var/obj/item/I = path
+	var/what = initial(I.name)
+	return call_for(/datum/bot_request_kind/lathe_print, pick("Cargo, could you print me \a [what] on your autolathe?", "Cargo, any chance of \a [what] off the lathe?", "Anybody in Cargo? I need \a [what] printed."), path)
+
+/datum/bot_brain
+	var/next_assistant_lathe_ask = 0
+
+/datum/bot_duty/cargo_print_for
+	name = "printing something somebody asked for"
+	jobs = list("Cargo Technician", "Quartermaster")
+	interval_min = 100
+	interval_max = 300
+
+/datum/bot_duty/cargo_print_for/try_start(datum/bot_brain/bot)
+	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
+		return FALSE
+	for(var/datum/bot_request/R as anything in GLOB.bot_lathe_asks)
+		var/mob/living/carbon/human/asker = R.caller_ref?.resolve()
+		if(world.time > R.made + 15 MINUTES || !istype(asker) || asker.stat == DEAD || !ispath(R.detail))
+			GLOB.bot_lathe_asks -= R
+			continue
+		if(R.taken_by && R.taken_by != bot && !QDELETED(R.taken_by))
+			continue
+		var/obj/machinery/autolathe/L = bot.find_public_autolathe()
+		if(!L)
+			return FALSE
+		var/datum/bot_goal/autolathe_print/G = new(L, R.detail)
+		G.for_request = R
+		if(bot.find_carried_tool(R.detail))
+			GLOB.bot_lathe_asks -= R
+			return bot.assign_goal(new /datum/bot_goal/deliver_item(bot.find_carried_tool(R.detail), asker)) //has one on it already
+		if(bot.assign_goal(G))
+			R.taken_by = bot
+			return TRUE
+	return FALSE
+
+/datum/bot_goal/autolathe_print
+	/// Printed for somebody's ask (bot_lathe_asks): taken round to them after
+	var/datum/bot_request/for_request
+
+/datum/bot_goal/autolathe_print/on_success(datum/bot_brain/bot)
+	var/datum/bot_request/R = for_request
+	if(!R)
+		return
+	GLOB.bot_lathe_asks -= R
+	var/mob/living/carbon/human/asker = R.caller_ref?.resolve()
+	var/obj/item/made_one = bot.find_carried_tool(item_path)
+	if(istype(asker) && made_one)
+		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_deliver_item), made_one, asker))
+
+/datum/bot_brain/proc/start_deliver_item(obj/item/I, mob/living/carbon/human/who)
+	if(QDELETED(I) || QDELETED(who) || who.stat == DEAD)
+		return FALSE
+	return assign_goal(new /datum/bot_goal/deliver_item(I, who))
+
+/// Something carried over to somebody and set down beside them, on a table if there's one by them: hands are the only way this game passes
+/// a thing over.
+/datum/bot_goal/deliver_item
+	lawful = TRUE
+	doing = "taking something over to somebody"
+	var/obj/item/thing
+	var/datum/weakref/who_ref
+
+/datum/bot_goal/deliver_item/New(obj/item/I, mob/living/carbon/human/who)
+	. = ..()
+	thing = I
+	who_ref = WEAKREF(who)
+	target = who
+
+/datum/bot_goal/deliver_item/resolve_target(datum/bot_brain/bot)
+	var/mob/living/carbon/human/who = who_ref?.resolve()
+	target = (QDELETED(thing) || QDELETED(who) || who.stat == DEAD) ? null : who
+
+/datum/bot_goal/deliver_item/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/deliver_item/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	var/mob/living/carbon/human/who = who_ref?.resolve()
+	if(QDELETED(thing) || QDELETED(who) || who.stat == DEAD)
+		return GOAL_STEP_FAIL
+	if(!bot.is_carried(thing))
+		if(!isturf(thing.loc) || ++step.tries > 3)
+			return GOAL_STEP_FAIL
+		return step.fetch(bot, thing)
+	if(!H.Adjacent(who))
+		if(++step.actions > 120)
+			return GOAL_STEP_FAIL
+		bot.pursue(who, "follow")
+		return step.again(bot, 1 SECONDS)
+	bot.stop_pursuit()
+	if(!bot.ready_in_hand(thing))
+		return GOAL_STEP_FAIL
+	var/obj/structure/table/T
+	for(var/turf/next in get_adjacent_open_turfs(who))
+		T = locate() in next
+		if(T && H.Adjacent(T))
+			break
+		T = null
+	if(T)
+		bot.use_tool_on(thing, T)
+	else
+		H.dropItemToGround(thing)
+	H.face_atom(who)
+	bot_say(H, pick("Here's your [thing.name], [who.first_name()].", "[capitalize(thing.name)] for you, [who.first_name()].", "There you go, one [thing.name]."))
+	bot_log(bot, "DELIVERY: took [thing] over to [who] in [get_area_name(who, TRUE)]")
+	bot.telemetry_event("deliver_item", list("item" = "[thing]", "area" = get_area_name(who, TRUE)))
+	bot_tally("things delivered by hand")
+	return GOAL_STEP_SUCCESS
