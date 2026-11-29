@@ -21,6 +21,7 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 		var/opened = GLOB.bot_breach_opened[now]
 		GLOB.bot_breach_opened -= now
 		log_game("BREACH: shut after [round((world.time - opened) / 10)] s at [AREACOORD(now)] ([path])")
+		bot_note_hole_shut(now) //goals/atmos_reair.dm: the room may want air
 
 /// A tile of the station that's just become space, with floor beside it: a hole in the hull.
 /proc/bot_note_breach(turf/T)
