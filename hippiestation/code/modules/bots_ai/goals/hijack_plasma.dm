@@ -238,6 +238,7 @@
 /// Suited, breathing from its tank, the valve open, back a few steps, and the lighter in.
 /datum/bot_goal/sabotage_plasma/hijack_fire
 	doing = "taking the shuttle"
+	on_internals = TRUE //its tank stays open through it (emergency_internals())
 
 /datum/bot_goal/sabotage_plasma/hijack_fire/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
