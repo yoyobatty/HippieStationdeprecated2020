@@ -54,6 +54,13 @@ GLOBAL_LIST_INIT(bot_bag_rubbish, typecacheof(list(/obj/item/trash, /obj/item/ci
 	var/buckets = 0
 	var/nutrients = 0
 	var/list/stacks_seen = list()
+	// What else filled them by the end of a shift in batches bm3_janA/B (2026-11-28), most bags 21/21: a spare jumpsuit, labcoat or apron
+	// it isn't wearing, a second fire extinguisher, toys and flowers picked up somewhere, the kitchen's flour and milk, a third and fourth
+	// snack, and a medic's beakers with a drop left in them, five or seven at a time.
+	var/cook = work_role() == "Cook"
+	var/keeps_toys = (work_role() in list("Clown", "Mime"))
+	var/extinguishers = 0
+	var/snacks = 0
 	for(var/obj/item/I in pack.contents)
 		if(keeps_a_slip && istype(I, /obj/item/grown/bananapeel))
 			keeps_a_slip = FALSE
@@ -64,6 +71,26 @@ GLOBAL_LIST_INIT(bot_bag_rubbish, typecacheof(list(/obj/item/trash, /obj/item/ci
 				continue
 		if(istype(I, /obj/item/reagent_containers/food/condiment/saltshaker) || istype(I, /obj/item/reagent_containers/food/condiment/peppermill))
 			.[I] = BOT_BAG_TABLE //they belong on a table
+			continue
+		if(!cook && work_role() != "Bartender" && istype(I, /obj/item/reagent_containers/food/condiment))
+			.[I] = BOT_BAG_TABLE //flour, milk, enzyme: the kitchen's
+			continue
+		if(istype(I, /obj/item/clothing/under) || istype(I, /obj/item/clothing/suit/toggle/labcoat) || istype(I, /obj/item/clothing/suit/apron))
+			.[I] = BOT_BAG_TABLE //spare clothes it isn't wearing; a suit worth having for an emergency (fire, space, radiation) stays
+			continue
+		if(istype(I, /obj/item/extinguisher))
+			if(++extinguishers > 1)
+				.[I] = BOT_BAG_TABLE
+			continue
+		if(!keeps_toys && istype(I, /obj/item/toy))
+			.[I] = BOT_BAG_TABLE
+			continue
+		if(!botanist && istype(I, /obj/item/grown))
+			.[I] = BOT_BAG_TABLE //a flower or a log, Botany's
+			continue
+		if(!cook && !botanist && istype(I, /obj/item/reagent_containers/food/snacks))
+			if(++snacks > 2) //one for later and one for after: the rest it was never going to eat
+				.[I] = BOT_BAG_TABLE
 			continue
 		if(istype(I, /obj/item/clothing/shoes))
 			.[I] = BOT_BAG_TABLE //it's wearing a pair
@@ -85,7 +112,8 @@ GLOBAL_LIST_INIT(bot_bag_rubbish, typecacheof(list(/obj/item/trash, /obj/item/ci
 			continue
 		// Beakers with something in them stay: a brew, or somebody's order
 		if(istype(I, /obj/item/reagent_containers/glass/beaker))
-			if(!I.reagents?.total_volume && ++empty_beakers > (medic ? 3 : 1))
+			// A drop left in it is as good as empty: no brew or order is a few units, and a medic fetched a clean one every time (find_empty_beaker())
+			if(I.reagents?.total_volume < 5 && ++empty_beakers > (medic ? 3 : 1))
 				.[I] = BOT_BAG_TABLE
 			continue
 		var/obj/item/grenade/chem_grenade/case = I
@@ -153,17 +181,23 @@ GLOBAL_LIST_INIT(bot_bag_rubbish, typecacheof(list(/obj/item/trash, /obj/item/ci
 /datum/bot_duty/clear_bag/try_start(datum/bot_brain/bot)
 	if((bot.bag_cleared_at && world.time < bot.bag_cleared_at + 10 MINUTES) || !bot.bag_nearly_full())
 		return FALSE
-	var/list/out = bot.bag_clear_out()
+	var/datum/bot_goal/clear_bag/G = bot.clear_bag_goal()
+	return G && bot.assign_goal(G)
+
+/// A goal to clear out its bag of what bag_clear_out() says can go, or null if nothing can. A cook in the middle of a dish asks for one too
+/// (cook_drive, goals/recipe_engine.dm).
+/datum/bot_brain/proc/clear_bag_goal()
+	var/list/out = bag_clear_out()
 	if(!length(out))
-		return FALSE
-	bot.bag_cleared_at = world.time
+		return null
+	bag_cleared_at = world.time
 	var/datum/bot_goal/clear_bag/G = new
 	for(var/obj/item/I as anything in out)
 		if(out[I] == BOT_BAG_BIN)
 			LAZYADD(G.to_bin, I)
 		else
 			LAZYADD(G.to_table, I)
-	return bot.assign_goal(G)
+	return G
 
 /datum/bot_goal/clear_bag
 	lawful = TRUE
