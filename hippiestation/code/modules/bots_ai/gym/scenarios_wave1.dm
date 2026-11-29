@@ -1890,3 +1890,66 @@
 	counts -= REF(arena_area)
 	qdel(first_placed("k"))
 	qdel(officer)
+
+// ---------------------------------------------------------------------------------------------
+// A xeno nest (goals/xeno_nest.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/clear_xeno_nest
+	name = "xeno nest: an officer with a fire axe clears the eggs first, then the weed node and the resin"
+	desc = "Two alien eggs, a weed node and a resin wall in the room, no xeno about. The officer smashes the eggs, then the node, then the wall."
+	job = "Security Officer"
+	time_limit = 90 SECONDS
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#..e.e...#",
+		"#....n.r.#",
+		"##########")
+	var/list/eggs = list()
+	var/obj/structure/alien/weeds/node/node
+	var/obj/structure/alien/resin/wall/wall
+	var/egg_gone_at = 0
+	var/node_gone_at = 0
+
+/datum/bot_scenario/duty/clear_xeno_nest/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/clear_xeno_nest")
+
+/datum/bot_scenario/duty/clear_xeno_nest/setup()
+	for(var/turf/T in markers["e"])
+		var/obj/structure/alien/egg/E = new(T)
+		E.status = "growing"
+		eggs += place("e", E)
+	node = place("n", new /obj/structure/alien/weeds/node(first_marker("n")))
+	wall = place("r", new /obj/structure/alien/resin/wall(first_marker("r")))
+
+/datum/bot_scenario/duty/clear_xeno_nest/post_spawn()
+	..()
+	brain.register_security()
+	bot.put_in_hands(new /obj/item/twohanded/fireaxe(bot))
+
+/datum/bot_scenario/duty/clear_xeno_nest/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/eggs_left = 0
+	for(var/obj/structure/alien/egg/E in eggs)
+		if(!QDELETED(E) && E.status != "burst")
+			eggs_left++
+	if(!eggs_left && !egg_gone_at)
+		egg_gone_at = world.time
+	if(QDELETED(node) && !node_gone_at)
+		node_gone_at = world.time
+	if(node_gone_at && eggs_left)
+		fail_reason = "went for the weed node with an egg still there"
+		return BOT_GYM_FAIL
+	if(!eggs_left && QDELETED(node) && QDELETED(wall))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/clear_xeno_nest/release_run()
+	for(var/atom/A in placed["e"] + placed["n"] + placed["r"])
+		qdel(A)
+	for(var/turf/T in arena_area)
+		for(var/obj/structure/alien/weeds/W in T)
+			qdel(W)
