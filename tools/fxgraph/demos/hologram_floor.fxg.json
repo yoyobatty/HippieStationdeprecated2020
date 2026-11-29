@@ -1,0 +1,287 @@
+{
+ "schema": 1,
+ "name": "Hologram floor",
+ "settings": {
+  "period": 2,
+  "frames": 16,
+  "frame_delay": 1,
+  "target": "hippie",
+  "preview_shape": "pool",
+  "preview_ambient": 0.2,
+  "preview_floor": "#3A3D44"
+ },
+ "nodes": [
+  {
+   "id": "solid1",
+   "type": "Solid",
+   "params": {
+    "color": "#03121CFF"
+   },
+   "pos": [
+    40.0,
+    40.0
+   ]
+  },
+  {
+   "id": "grid2",
+   "type": "Grid",
+   "params": {
+    "cells": 1,
+    "width": 0.8,
+    "glow": 2.0
+   },
+   "pos": [
+    40.0,
+    160.0
+   ]
+  },
+  {
+   "id": "colorramp3",
+   "type": "ColorRamp",
+   "params": {
+    "stops": "0:#00000000,0.5:#0F7FA0A0,1:#9CF6FFFF"
+   },
+   "pos": [
+    260.0,
+    160.0
+   ]
+  },
+  {
+   "id": "layer4",
+   "type": "Layer",
+   "params": {
+    "blend": "add",
+    "alpha": 1.0,
+    "hidden": false
+   },
+   "pos": [
+    480.0,
+    160.0
+   ]
+  },
+  {
+   "id": "wave5",
+   "type": "Wave",
+   "params": {
+    "x": 0,
+    "y": 48,
+    "size": 0.7,
+    "period": 3
+   },
+   "pos": [
+    700.0,
+    160.0
+   ]
+  },
+  {
+   "id": "bloom6",
+   "type": "Bloom",
+   "params": {
+    "threshold": "#303030FF",
+    "size": 1.6,
+    "offset": 0.6,
+    "alpha": 170
+   },
+   "pos": [
+    920.0,
+    160.0
+   ]
+  },
+  {
+   "id": "scanlines7",
+   "type": "Scanlines",
+   "params": {
+    "spacing": 4,
+    "speed": 2,
+    "softness": 0.2
+   },
+   "pos": [
+    40.0,
+    320.0
+   ]
+  },
+  {
+   "id": "colorramp8",
+   "type": "ColorRamp",
+   "params": {
+    "stops": "0:#00000000,1:#47E3FFA0"
+   },
+   "pos": [
+    260.0,
+    320.0
+   ]
+  },
+  {
+   "id": "layer9",
+   "type": "Layer",
+   "params": {
+    "blend": "add",
+    "alpha": 1.0,
+    "hidden": false
+   },
+   "pos": [
+    480.0,
+    320.0
+   ]
+  },
+  {
+   "id": "noise10",
+   "type": "Noise",
+   "params": {
+    "style": "fbm",
+    "scale": 1.5,
+    "octaves": 3,
+    "contrast": 2.2,
+    "drift_x": 1,
+    "drift_y": 0,
+    "seed": 8,
+    "animate": true
+   },
+   "pos": [
+    40.0,
+    480.0
+   ]
+  },
+  {
+   "id": "levels11",
+   "type": "Levels",
+   "params": {
+    "low": 0.6,
+    "high": 1.0,
+    "smooth": true,
+    "invert": false,
+    "to_alpha": false
+   },
+   "pos": [
+    260.0,
+    480.0
+   ]
+  },
+  {
+   "id": "colorramp12",
+   "type": "ColorRamp",
+   "params": {
+    "stops": "0:#00000000,1:#B8FFFF70"
+   },
+   "pos": [
+    480.0,
+    480.0
+   ]
+  },
+  {
+   "id": "layer13",
+   "type": "Layer",
+   "params": {
+    "blend": "add",
+    "alpha": 1.0,
+    "hidden": false
+   },
+   "pos": [
+    700.0,
+    480.0
+   ]
+  },
+  {
+   "id": "output14",
+   "type": "Output",
+   "params": {
+    "name": "hologram_floor",
+    "turf_type": "",
+    "turf_name": "hard-light floor",
+    "emissive": true,
+    "glow_color": "#40D8FFFF",
+    "light_range": 2,
+    "light_power": 0.7,
+    "light_color": "#40D8FFFF",
+    "rim": true,
+    "rim_color": "#000000A0",
+    "rim_width": 4,
+    "min_graphics": "medium"
+   },
+   "pos": [
+    1160.0,
+    240.0
+   ]
+  }
+ ],
+ "links": [
+  {
+   "from": "grid2",
+   "from_port": "out",
+   "to": "colorramp3",
+   "to_port": "in"
+  },
+  {
+   "from": "colorramp3",
+   "from_port": "out",
+   "to": "layer4",
+   "to_port": "tex"
+  },
+  {
+   "from": "layer4",
+   "from_port": "out",
+   "to": "wave5",
+   "to_port": "in"
+  },
+  {
+   "from": "wave5",
+   "from_port": "out",
+   "to": "bloom6",
+   "to_port": "in"
+  },
+  {
+   "from": "scanlines7",
+   "from_port": "out",
+   "to": "colorramp8",
+   "to_port": "in"
+  },
+  {
+   "from": "colorramp8",
+   "from_port": "out",
+   "to": "layer9",
+   "to_port": "tex"
+  },
+  {
+   "from": "noise10",
+   "from_port": "out",
+   "to": "levels11",
+   "to_port": "in"
+  },
+  {
+   "from": "levels11",
+   "from_port": "out",
+   "to": "colorramp12",
+   "to_port": "in"
+  },
+  {
+   "from": "colorramp12",
+   "from_port": "out",
+   "to": "layer13",
+   "to_port": "tex"
+  },
+  {
+   "from": "solid1",
+   "from_port": "out",
+   "to": "output14",
+   "to_port": "base"
+  },
+  {
+   "from": "bloom6",
+   "from_port": "out",
+   "to": "output14",
+   "to_port": "layer1"
+  },
+  {
+   "from": "layer9",
+   "from_port": "out",
+   "to": "output14",
+   "to_port": "layer2"
+  },
+  {
+   "from": "layer13",
+   "from_port": "out",
+   "to": "output14",
+   "to_port": "layer3"
+  }
+ ]
+}

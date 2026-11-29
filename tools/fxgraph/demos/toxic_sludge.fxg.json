@@ -1,0 +1,302 @@
+{
+ "schema": 1,
+ "name": "Toxic sludge",
+ "settings": {
+  "period": 4,
+  "frames": 24,
+  "frame_delay": 1,
+  "target": "hippie",
+  "preview_shape": "river",
+  "preview_ambient": 0.55,
+  "preview_floor": "#3A3D44"
+ },
+ "nodes": [
+  {
+   "id": "flowmap1",
+   "type": "FlowMap",
+   "params": {
+    "scale": 0.4,
+    "seed": 19
+   },
+   "pos": [
+    40.0,
+    380.0
+   ]
+  },
+  {
+   "id": "noise2",
+   "type": "Noise",
+   "params": {
+    "style": "fbm",
+    "scale": 0.8,
+    "octaves": 5,
+    "contrast": 1.2,
+    "drift_x": 0,
+    "drift_y": 0,
+    "seed": 31,
+    "animate": false
+   },
+   "pos": [
+    40.0,
+    40.0
+   ]
+  },
+  {
+   "id": "colorramp3",
+   "type": "ColorRamp",
+   "params": {
+    "stops": "0:#1B2405FF,0.5:#4C6B0EFF,0.85:#8FD61FFF,1:#D9FF6BFF"
+   },
+   "pos": [
+    260.0,
+    40.0
+   ]
+  },
+  {
+   "id": "layer4",
+   "type": "Layer",
+   "params": {
+    "blend": "normal",
+    "alpha": 1.0,
+    "hidden": false
+   },
+   "pos": [
+    480.0,
+    40.0
+   ]
+  },
+  {
+   "id": "flow5",
+   "type": "Flow",
+   "params": {
+    "size": 4,
+    "period": 12,
+    "swap": false
+   },
+   "pos": [
+    700.0,
+    40.0
+   ]
+  },
+  {
+   "id": "noise6",
+   "type": "Noise",
+   "params": {
+    "style": "cells",
+    "scale": 1.5,
+    "octaves": 4,
+    "contrast": 1.0,
+    "drift_x": 0,
+    "drift_y": 0,
+    "seed": 4,
+    "animate": false
+   },
+   "pos": [
+    40.0,
+    200.0
+   ]
+  },
+  {
+   "id": "colorramp7",
+   "type": "ColorRamp",
+   "params": {
+    "stops": "0:#2A2310FF,0.6:#4A3F1CFF,1:#6E6232FF"
+   },
+   "pos": [
+    260.0,
+    200.0
+   ]
+  },
+  {
+   "id": "layer8",
+   "type": "Layer",
+   "params": {
+    "blend": "normal",
+    "alpha": 1.0,
+    "hidden": false
+   },
+   "pos": [
+    480.0,
+    200.0
+   ]
+  },
+  {
+   "id": "flow9",
+   "type": "Flow",
+   "params": {
+    "size": 4,
+    "period": 12,
+    "swap": false
+   },
+   "pos": [
+    700.0,
+    200.0
+   ]
+  },
+  {
+   "id": "mask10",
+   "type": "Mask",
+   "params": {
+    "low": 0.3,
+    "high": 0.38,
+    "invert": true,
+    "flow_with": "flow"
+   },
+   "pos": [
+    920.0,
+    200.0
+   ]
+  },
+  {
+   "id": "bubbles11",
+   "type": "Bubbles",
+   "params": {
+    "count": 2,
+    "size": 4.5,
+    "seed": 12
+   },
+   "pos": [
+    40.0,
+    540.0
+   ]
+  },
+  {
+   "id": "colorramp12",
+   "type": "ColorRamp",
+   "params": {
+    "stops": "0:#00000000,0.4:#7DBF2AB0,1:#F4FFB8FF"
+   },
+   "pos": [
+    260.0,
+    540.0
+   ]
+  },
+  {
+   "id": "layer13",
+   "type": "Layer",
+   "params": {
+    "blend": "normal",
+    "alpha": 1.0,
+    "hidden": false
+   },
+   "pos": [
+    480.0,
+    540.0
+   ]
+  },
+  {
+   "id": "output14",
+   "type": "Output",
+   "params": {
+    "name": "toxic_sludge",
+    "turf_type": "",
+    "turf_name": "toxic sludge",
+    "emissive": false,
+    "glow_color": "#FFFFFFFF",
+    "light_range": 2,
+    "light_power": 0.5,
+    "light_color": "#9CFF3AFF",
+    "rim": true,
+    "rim_color": "#0D1200C8",
+    "rim_width": 6,
+    "min_graphics": "medium"
+   },
+   "pos": [
+    1160.0,
+    240.0
+   ]
+  }
+ ],
+ "links": [
+  {
+   "from": "noise2",
+   "from_port": "out",
+   "to": "colorramp3",
+   "to_port": "in"
+  },
+  {
+   "from": "colorramp3",
+   "from_port": "out",
+   "to": "layer4",
+   "to_port": "tex"
+  },
+  {
+   "from": "layer4",
+   "from_port": "out",
+   "to": "flow5",
+   "to_port": "in"
+  },
+  {
+   "from": "flowmap1",
+   "from_port": "out",
+   "to": "flow5",
+   "to_port": "map"
+  },
+  {
+   "from": "noise6",
+   "from_port": "out",
+   "to": "colorramp7",
+   "to_port": "in"
+  },
+  {
+   "from": "colorramp7",
+   "from_port": "out",
+   "to": "layer8",
+   "to_port": "tex"
+  },
+  {
+   "from": "layer8",
+   "from_port": "out",
+   "to": "flow9",
+   "to_port": "in"
+  },
+  {
+   "from": "flowmap1",
+   "from_port": "out",
+   "to": "flow9",
+   "to_port": "map"
+  },
+  {
+   "from": "flow9",
+   "from_port": "out",
+   "to": "mask10",
+   "to_port": "in"
+  },
+  {
+   "from": "noise2",
+   "from_port": "out",
+   "to": "mask10",
+   "to_port": "mask"
+  },
+  {
+   "from": "bubbles11",
+   "from_port": "out",
+   "to": "colorramp12",
+   "to_port": "in"
+  },
+  {
+   "from": "colorramp12",
+   "from_port": "out",
+   "to": "layer13",
+   "to_port": "tex"
+  },
+  {
+   "from": "flow5",
+   "from_port": "out",
+   "to": "output14",
+   "to_port": "layer1"
+  },
+  {
+   "from": "mask10",
+   "from_port": "out",
+   "to": "output14",
+   "to_port": "layer2"
+  },
+  {
+   "from": "layer13",
+   "from_port": "out",
+   "to": "output14",
+   "to_port": "layer3"
+  }
+ ]
+}
