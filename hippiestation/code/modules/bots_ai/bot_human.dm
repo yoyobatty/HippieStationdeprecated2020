@@ -216,9 +216,20 @@
 	// nobody carries a lamp about once the trouble's over.
 	if(istype(I, /obj/item/flashlight/lamp))
 		return TRUE
+	// A toolbox or a toolbelt there's no room for goes the same way, unless its job works out of one (Engineering, Robotics). Taken up
+	// for a tool in it or to swing at somebody, it went round in a hand from one job to the next, the bag being full: toolboxes for 5.7%
+	// of the time between jobs (batch bm3_setG, 2026-11-28: emergency 2.7%, mechanical 2.2%, electrical 0.8%), a Captain with one for a
+	// quarter of the shift, and empty hands are the Turing judge's strongest tell after the walking. Its tools are where it left them
+	// (bot_knowledge.dm), for the next job that wants one.
+	if((istype(I, /obj/item/storage/toolbox) || istype(I, /obj/item/storage/belt/utility)) && !works_out_of_a_toolbox())
+		return TRUE
 	if(worth_going_back_for(I) || bot_keeps_in_hand(I) || traitor_keeps_hold_of(I) || istype(I, /obj/item/storage) || I.reagents?.total_volume)
 		return FALSE
 	return istype(I, /obj/item/clothing) || I.w_class >= WEIGHT_CLASS_BULKY
+
+/// Whether its job works out of a toolbox, and keeps one about: Engineering, Robotics.
+/datum/bot_brain/proc/works_out_of_a_toolbox()
+	return ("engineering" in my_departments()) || work_role() == "Roboticist"
 
 /// Puts one thing away between jobs: an input of its own (a key, a click on the bag), a beat after the last.
 /datum/bot_brain/proc/tidy_away(obj/item/I)
@@ -240,9 +251,16 @@
 	if(!leaves_behind(I))
 		LAZYSET(kept_in_hand, WEAKREF(I), world.time + 2 MINUTES) //no room: it carries it, and looks again in a while
 		return
-	bot_log(src, "no room for [I] - leaving it here")
+	// On a table beside it if there's one, as a person puts a thing down, not the floor
+	var/obj/structure/table/beside = locate() in orange(1, owner)
+	if(beside && owner.Adjacent(beside))
+		use_tool_on(I, beside) //table/attackby(): put down on it
+		if(QDELETED(owner) || QDELETED(I))
+			return
+	bot_log(src, "no room for [I] - leaving it [isturf(I.loc) && I.loc != get_turf(owner) ? "on the table" : "here"]")
 	bot_tally("left behind between jobs")
-	owner.dropItemToGround(I)
+	if(I in owner.held_items)
+		owner.dropItemToGround(I)
 	LAZYSET(let_go_of, WEAKREF(I), world.time + 30 MINUTES)
 
 /// Whether it left I behind between jobs not long ago (tidy_away()): a stroll doesn't pick it straight back up.

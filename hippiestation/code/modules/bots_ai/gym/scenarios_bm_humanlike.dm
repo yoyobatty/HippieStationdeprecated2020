@@ -926,8 +926,9 @@
 	return BOT_GYM_FAIL
 
 /datum/bot_scenario/bmhl/tidy/toolbox_kept
-	name = "hands: a toolbox too big for its bag stays in its hand between jobs (control)"
-	desc = "No job and a mechanical toolbox in hand (bulky: no bag takes it). People carry toolboxes about, so it's kept, not left on the floor. Passes before tidy_hands() too: it guards against putting down what's worth keeping."
+	name = "hands: an engineer's toolbox too big for its bag stays in its hand between jobs (control)"
+	desc = "No job and a mechanical toolbox in a Station Engineer's hand (bulky: no bag takes it). An engineer works out of its toolbox, so it's kept, not left on the floor. Passes before tidy_hands() too: it guards against putting down what's worth keeping."
+	job = "Station Engineer"
 	kit_hands = list(/obj/item/storage/toolbox/mechanical)
 	time_limit = 12 SECONDS
 
@@ -941,6 +942,30 @@
 
 /datum/bot_scenario/bmhl/tidy/toolbox_kept/on_timeout()
 	return BOT_GYM_PASS
+
+/datum/bot_scenario/bmhl/tidy/toolbox_left
+	name = "hands: an assistant with a toolbox too big for its bag puts it on the table beside it between jobs"
+	desc = "No job, a mechanical toolbox in an Assistant's hand and a table beside it. Not a job that works out of a toolbox: it goes on the table, as a lamp does, and the bot walks off with empty hands. Toolboxes were in a hand for 5.7% of the time between jobs (batch bm3_setG, 2026-11-28), a Captain with one for a quarter of the shift."
+	job = "Assistant"
+	kit_hands = list(/obj/item/storage/toolbox/mechanical)
+	layout = list(
+		"#######",
+		"#..Bt.#",
+		"#######")
+
+/datum/bot_scenario/bmhl/tidy/toolbox_left/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(locate(/obj/item/storage/toolbox) in bot.held_items)
+		return BOT_GYM_PENDING
+	if(!(locate(/obj/item/storage/toolbox) in first_marker("t")))
+		fail_reason = "the toolbox isn't on the table"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bmhl/tidy/toolbox_left/on_timeout()
+	fail_reason = "still holding the toolbox between jobs"
+	return BOT_GYM_FAIL
 
 /datum/bot_scenario/bmhl/tidy/on_its_own
 	name = "hands: an ordinary bot between jobs puts the crowbar in its hand away by itself"
