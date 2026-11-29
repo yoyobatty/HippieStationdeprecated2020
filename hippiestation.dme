@@ -3498,6 +3498,7 @@
 #include "hippiestation\code\modules\bots_ai\goals\atmos_reair.dm"
 #include "hippiestation\code\modules\bots_ai\goals\warden_armory.dm"
 #include "hippiestation\code\modules\bots_ai\goals\contraband_sweep.dm"
+#include "hippiestation\code\modules\bots_ai\goals\security_id_check.dm"
 #include "hippiestation\code\modules\bots_ai\goals\blob.dm"
 #include "hippiestation\code\modules\bots_ai\goals\blob_tactics.dm"
 #include "hippiestation\code\modules\bots_ai\goals\bartender.dm"
