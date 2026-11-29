@@ -315,6 +315,14 @@ GLOBAL_LIST_EMPTY(bot_gym_kitchen_turfs)
 			if(isturf(G.loc) && in_bar(G) && get_dist(owner, G) <= BOT_BAR_SHOTGUN_REACH)
 				gun = G
 				break
+		if(gun && !owner.Adjacent(gun))
+			LAZYREMOVE(bar_warned, ref)
+			if(state == BOT_STATE_GOAL)
+				drop_goals("a fight in the bar")
+			if(assign_goal(new /datum/bot_goal/bar_shotgun(gun, assailant)))
+				bot_log(src, "BAR: [assailant] kept at it - going for the shotgun")
+				return TRUE
+			gun = null
 		if(gun && !try_pickup_target(gun, TRUE))
 			gun = null
 	if(gun)
@@ -326,6 +334,39 @@ GLOBAL_LIST_EMPTY(bot_gym_kitchen_turfs)
 	LAZYREMOVE(bar_warned, ref)
 	step_in_against(assailant) //bot_witness.dm
 	return TRUE
+
+/// Over to the bar's shotgun, picked up, and on to whoever's fighting.
+/datum/bot_goal/bar_shotgun
+	doing = "getting the shotgun"
+	var/obj/item/gun/ballistic/shotgun/doublebarrel/gun
+	var/datum/weakref/brawler_ref
+
+/datum/bot_goal/bar_shotgun/New(obj/item/gun/G, mob/living/carbon/human/brawler)
+	. = ..()
+	gun = G
+	target = G
+	brawler_ref = WEAKREF(brawler)
+
+/datum/bot_goal/bar_shotgun/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/bar_shotgun/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/brawler = brawler_ref?.resolve()
+	if(QDELETED(gun) || QDELETED(brawler) || brawler.stat == DEAD)
+		return GOAL_STEP_FAIL
+	if(!bot.is_carried(gun))
+		if(!isturf(gun.loc) || ++step.tries > 2)
+			return GOAL_STEP_FAIL
+		return step.fetch(bot, gun)
+	bot.ready_in_hand(gun)
+	bot_log(bot, "BAR: [brawler] kept at it - taking the shotgun to them")
+	bot.telemetry_event("bar_order", list("step" = "shotgun", "who" = "[brawler]"))
+	bot_tally("bar shotgun drawn")
+	bot_say(bot.owner, pick("I warned you!", "Right, that's it.", "Out. Now."))
+	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, step_in_against), brawler), TRUE)
+	return GOAL_STEP_SUCCESS
 
 #undef BOT_BAR_WARNING_HOLDS
 #undef BOT_BAR_SHOTGUN_REACH
