@@ -2067,3 +2067,116 @@
 		return BOT_GYM_PASS
 	fail_reason = "fresh [a], dosed [b]"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Capstone 1, first step: a tendril (goals/necropolis.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/tendril_raid
+	name = "capstone 1: a miner shoots down a tendril, gets its chest clear before the ground goes, and opens it (or backs off alive, too hurt)"
+	desc = "A goliath tendril at the far end of the room and a miner with a kinetic accelerator. It closes to three tiles, shoots the tendril down (fighting what comes out of it), pulls the chest clear of the collapse, opens it and takes what's inside."
+	job = "Shaft Miner"
+	time_limit = 180 SECONDS
+	layout = list(
+		"#############",
+		"#B..........#",
+		"#...........#",
+		"#.........z.#",
+		"#...........#",
+		"#############")
+	var/obj/structure/spawner/lavaland/tendril
+	var/next_note = 0
+	var/retreated = FALSE
+	var/retreated_at = 0
+
+/datum/bot_scenario/duty/tendril_raid/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/tendril_raid")
+
+/datum/bot_scenario/duty/tendril_raid/setup()
+	tendril = place("z", new /obj/structure/spawner/lavaland/goliath(first_marker("z")))
+	// Lavaland's thin air: the accelerator does its full damage only under 50 kPa (lavaland_equipment_pressure_check())
+	arena_area.outdoors = TRUE
+	for(var/turf/open/T in arena_area)
+		var/datum/gas_mixture/G = T.return_air()
+		for(var/gas in G.moles)
+			G.moles[gas] *= 0.3
+		T.air_update_turf()
+
+/datum/bot_scenario/duty/tendril_raid/post_spawn()
+	ADD_TRAIT(bot, TRAIT_NOBREATH, "bot gym") //the thin air isn't what's tried here: before the duty looks
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK) //a miner's kit for Lavaland's air
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen/engi(bot), ITEM_SLOT_BELT)
+	var/obj/item/old = bot.wear_suit
+	if(old)
+		qdel(old)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/hooded/explorer(bot), ITEM_SLOT_OCLOTHING) //what a miner goes out in
+	..()
+	bot.put_in_hands(new /obj/item/gun/energy/kinetic_accelerator(bot))
+	brain.nerve = 0.8
+
+/datum/bot_scenario/duty/tendril_raid/check()
+	if(world.time > next_note)
+		next_note = world.time + 10 SECONDS
+		var/list/mobs = list()
+		for(var/mob/living/simple_animal/hostile/asteroid/A in arena_area)
+			mobs += "[A.name] [A.health]/[A.maxHealth]"
+		var/turf/T = get_turf(bot)
+		log_line("tendril [QDELETED(tendril) ? "down" : tendril.obj_integrity], [english_list(mobs, "no fauna")], [round(T?.return_air()?.return_pressure())] kPa, bot [bot.health]")
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "CAPSTONE: necropolis chest"))
+			return BOT_GYM_PASS
+		if(findtext(line, "TENDRIL: too hurt"))
+			retreated = TRUE
+		if(findtext(line, "TENDRIL: ") && (findtext(line, "chasm") || findtext(line, "no time") || findtext(line, "still standing")))
+			fail_reason = copytext(line, findtext(line, "TENDRIL:"))
+			return BOT_GYM_FAIL
+	// Backed off hurt (two goliaths on it can be too much for anybody) and still alive half a minute on: the right call, not a failure
+	if(retreated && !retreated_at)
+		retreated_at = world.time
+	if(retreated_at && world.time > retreated_at + 30 SECONDS && bot.stat != DEAD)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/tendril_raid/release_run()
+	qdel(tendril)
+	for(var/turf/T in arena_area)
+		for(var/atom/movable/AM in T)
+			if(istype(AM, /mob/living/simple_animal/hostile/asteroid) || istype(AM, /obj/structure/closet/crate/necropolis) || istype(AM, /obj/effect/collapse))
+				qdel(AM)
+		if(istype(T, /turf/open/chasm))
+			T.ChangeTurf(/turf/open/floor/plating)
+
+// ---------------------------------------------------------------------------------------------
+// Capstone 10: the hijacker's kit (goals/hijack_plasma.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/hijack_kit_from_fire_closet
+	name = "capstone 10: a hijacker gets its fire suit, helmet, mask and tank out of a fire closet in one stop"
+	desc = "A fire closet across the room. The hijacker opens it, takes the fire suit, the red hardhat, the gas mask and the oxygen tank, and shuts it."
+	time_limit = 30 SECONDS
+	layout = list(
+		"#########",
+		"#B.....q#",
+		"#########")
+
+/datum/bot_scenario/hijack_kit_from_fire_closet/setup()
+	place("q", new /obj/structure/closet/firecloset(first_marker("q")))
+
+/datum/bot_scenario/hijack_kit_from_fire_closet/make_goal()
+	var/path = text2path("/datum/bot_goal/hijack_kit")
+	return new path(first_placed("q"))
+
+/datum/bot_scenario/hijack_kit_from_fire_closet/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/have = bot.GetAllContents()
+	if((locate(/obj/item/clothing/suit/fire) in have) && (locate(/obj/item/clothing/head/hardhat/red) in have) && (locate(/obj/item/tank/internals) in have))
+		var/obj/structure/closet/C = first_placed("q")
+		return C.opened ? BOT_GYM_PENDING : BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/hijack_kit_from_fire_closet/release_run()
+	qdel(first_placed("q"))
