@@ -837,3 +837,41 @@
 	if(QDELETED(glass))
 		return BOT_GYM_PASS
 	return glass.reagents.total_volume < 30 && (glass in customer.held_items) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// The detective's photos (goals/hop_extras.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/detective_photo
+	name = "detective: with a camera, it photographs the body before it scans it"
+	desc = "A body on the floor and a detective with a camera and its scanner. It takes a photo of the scene, then scans the body."
+	job = "Detective"
+	time_limit = 40 SECONDS
+	kit_backpack = list(/obj/item/camera/detective, /obj/item/detective_scanner)
+	layout = list(
+		"#########",
+		"#B......#",
+		"#.....V.#",
+		"#########")
+	var/mob/living/carbon/human/body
+
+/datum/bot_scenario/detective_photo/post_spawn()
+	body = stand_in(first_marker("V"), "Vic Body")
+	body.mind_initialize()
+	body.mind.assigned_role = "Assistant"
+	body.death()
+	brain.note_casualty(body)
+	..()
+
+/datum/bot_scenario/detective_photo/make_goal()
+	return new /datum/bot_goal/investigate_body(body)
+
+/datum/bot_scenario/detective_photo/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/obj/item/photo/P in bot.GetAllContents())
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/detective_photo/release_run()
+	GLOB.bot_closed_cases -= REF(body)

@@ -59,7 +59,7 @@ GLOBAL_LIST_EMPTY(bot_closed_cases)
 
 /datum/bot_goal/investigate_body/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/investigate_body/S = new
-	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/scan_body(), new /datum/bot_step/paced/question_witnesses()) //the questions and the call in: goals/job_extras.dm
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/photograph_scene(), new /datum/bot_step/paced/scan_body(), new /datum/bot_step/paced/question_witnesses()) //the photo: goals/hop_extras.dm. The questions and the call in: goals/job_extras.dm
 	return list(S)
 
 /// What it scanned is written up and left in Security (goals/job_extras.dm)
