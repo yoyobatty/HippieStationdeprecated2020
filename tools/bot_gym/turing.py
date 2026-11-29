@@ -781,6 +781,18 @@ def cmd_score(args):
                 col = Xm[:, i]
                 med = float(np.nanmedian(col)) if np.isfinite(col).any() else float('nan')
                 print('    %-24s %+.2f   median %8.3f, training mean %8.3f' % (judge.cols[i], mean_pull[i], med, judge.mu[i]))
+            r['pull'] = mean_pull
+            r['pull_mean'] = np.nanmean(Xm, 0)
+        # What moved between the sets: each feature's change in mean contribution, the ones that cost the most first. A drop in
+        # humanness shared by every job (pool_w1c+w1d, 2026-11-29) shows here as the tell that changed, where each set's own worst
+        # pulls look alike.
+        if len(results) > 1 and 'pull' in results[0] and 'pull' in results[1]:
+            d = results[1]['pull'] - results[0]['pull']
+            print('\n  What moved from #1 to #2 (change in mean contribution; the feature\'s mean in each set):')
+            for i in np.argsort(d)[:8]:
+                print('    %-24s %+.3f   mean %8.3f -> %8.3f' % (judge.cols[i], d[i], results[0]['pull_mean'][i], results[1]['pull_mean'][i]))
+            for i in np.argsort(d)[::-1][:4]:
+                print('    %-24s %+.3f   mean %8.3f -> %8.3f' % (judge.cols[i], d[i], results[0]['pull_mean'][i], results[1]['pull_mean'][i]))
 
     print('\nMost bot-like windows (one a bot):')
     worst = []

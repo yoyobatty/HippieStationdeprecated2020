@@ -1633,3 +1633,49 @@
 	checked -= REF(thief)
 	qdel(honest)
 	qdel(thief)
+
+/// Pool w1c+w1d: a late-joining officer bought a duffel bag off the SecDrobe on a stroll and held it, its back taken by its own bag.
+/datum/bot_scenario/stroll_buys_a_snack_not_a_bag
+	name = "vending: on a stroll it buys from the snack machine, never off the wardrobe beside it"
+	desc = "A bot with money between a SecDrobe and a snack machine, a stroll's purchase due five times over. It buys snacks, and nothing off the wardrobe."
+	layout = list(
+		"#######",
+		"#q.B.Q#",
+		"#######")
+	time_limit = 30 SECONDS
+	var/tries = 0
+
+/datum/bot_scenario/stroll_buys_a_snack_not_a_bag/setup()
+	place("q", new /obj/machinery/vending/wardrobe/sec_wardrobe(first_marker("q")))
+	var/obj/machinery/vending/snack/S = place("Q", new /obj/machinery/vending/snack(first_marker("Q")))
+	S.onstation = TRUE
+
+/datum/bot_scenario/stroll_buys_a_snack_not_a_bag/make_goal()
+	return null
+
+/datum/bot_scenario/stroll_buys_a_snack_not_a_bag/post_spawn()
+	..()
+	give_job_id()
+
+/datum/bot_scenario/stroll_buys_a_snack_not_a_bag/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/obj/item/I in bot.GetAllContents())
+		if(istype(I, /obj/item/storage/backpack) && I != bot.back || istype(I, /obj/item/clothing) && !(I in bot.get_equipped_items()))
+			fail_reason = "bought [I] off the wardrobe"
+			return BOT_GYM_FAIL
+	if(tries >= 5)
+		for(var/line in transcript)
+			if(findtext(line, "bought") && findtext(line, "Getmore"))
+				return BOT_GYM_PASS
+		fail_reason = "bought nothing off the snack machine either"
+		return BOT_GYM_FAIL
+	if(world.time > brain.mid_click_until)
+		tries++
+		brain.next_snack_time = 0
+		brain.try_vend_snack()
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/stroll_buys_a_snack_not_a_bag/release_run()
+	qdel(first_placed("q"))
+	qdel(first_placed("Q"))
