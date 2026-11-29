@@ -105,6 +105,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/game/mecha/equipment/tools/mining_tools.dm
 ## code/game/mecha/mech_fabricator.dm (buttons pressed with nothing there: guards, testkit fuzz_ui)
 ## code/game/mecha/mecha_defense.dm (facing armour goes by the mech's facing; it took dir2angle(src), null, so every hit from the north was a backstab)
+## code/game/mecha/working/ripley.dm (only the pilot unloads the cargo; the unload link worked for anyone, Paradise e0f0ec151b8)
 ## code/game/objects/effects/decals/cleanable.dm (a decal that never merges skips the walk of the tile's decals)
 ## code/game/objects/effects/effect_system/effects_other.dm
 ## code/game/objects/effects/effect_system/effects_smoke.dm
@@ -142,7 +143,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/game/objects/items/tools/wirecutters.dm !Should be modularized. Can be done easily.
 ## code/game/objects/items/toys.dm (user, not usr: null when a bot does it)
 ## code/game/objects/items/twohanded.dm (spear/CheckParts(): the explosive lance is handed over, keeps the old spear's make, and the old spear and tip are deleted, not put in a deleted spear)
-## code/game/objects/obj_defense.dm (bullets hit from the side their flight angle points back to; pushes say where they came from)
+## code/game/objects/obj_defense.dm (bullets hit from the side their flight angle points back to; pushes say where they came from; junk thrown at a singularity doesn't damage what's in its way)
 ## code/game/objects/structures/barsigns.dm
 ## code/game/objects/structures/door_assembly.dm (user, not usr: null when a bot does it)
 ## code/game/objects/structures/electricchair.dm (runtime or qdel loop on a bare or deleted thing: guards, testkit sweep)

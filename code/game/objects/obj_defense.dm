@@ -54,6 +54,10 @@
 
 /obj/hitby(atom/movable/AM, skipcatch, hitpush, blocked, datum/thrownthing/throwingdatum)
 	..()
+	// hippie -- junk a singularity pulls in is thrown at it every pull and hit whatever stood in the way, like the engine's own
+	// emitters and collectors (Paradise 16ac3b89fdc)
+	if(istype(throwingdatum?.target, /obj/singularity))
+		return
 	take_damage(AM.throwforce, BRUTE, "melee", 1, get_dir(src, AM))
 
 /obj/ex_act(severity, target)
