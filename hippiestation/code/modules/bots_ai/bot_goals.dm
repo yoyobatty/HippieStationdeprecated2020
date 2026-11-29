@@ -577,7 +577,8 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		return FALSE
 	// Aboard the evacuation shuttle there is nowhere to go but the shuttle: once it leaves, what's outside the
 	// hull is hyperspace (goals/evacuate.dm). A doctor hurt at launch once set off for a first-aid kit 85 tiles away.
-	if(bot_staying_aboard(owner) && !bot_aboard_shuttle(goal.target))
+	// Not a hijacker's canister left at the door while it's still docked (goals/hijack_plasma.dm): batch hj4 had one refuse it four times
+	if(bot_staying_aboard(owner) && !bot_aboard_shuttle(goal.target) && !(istype(goal, /datum/bot_goal/sabotage_plasma/hijack) && bot_shuttle_boarding()))
 		bot_log(src, "[goal.target] isn't aboard the shuttle - not leaving it for [goal.type]")
 		return FALSE
 	// A radiation storm coming or blowing, and under cover from it (goals/rad_storm.dm): nothing out in it is worth going out for till it's

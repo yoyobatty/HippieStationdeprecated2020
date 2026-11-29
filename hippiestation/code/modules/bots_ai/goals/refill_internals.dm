@@ -606,6 +606,10 @@
 		return
 	if(istype(current_goal, /datum/bot_goal/seek_air) || istype(current_goal, /datum/bot_goal/evacuate))
 		return
+	// A hijacker in its fire suit on its tank, in the fire it set on the shuttle (goals/hijack_plasma.dm): that's where it means to be. In
+	// batch hj5 seven had the canister aboard and every one dropped the fire for "can't breathe here" as the plasma came out.
+	if(hijack_kitted && owner.internal && bot_aboard_shuttle(owner))
+		return
 	if(!in_the_flames() && (turf_air_is_breathable(get_turf(owner)) || is_space_protected_without_boots() || working_on_internals_at(get_turf(owner))))
 		return
 	next_air_trip_time = world.time + 3 SECONDS //a fire spreads faster than the ten this used to wait
