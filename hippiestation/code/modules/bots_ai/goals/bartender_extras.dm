@@ -273,3 +273,54 @@ GLOBAL_LIST_EMPTY(bot_gym_kitchen_turfs)
 #undef BOT_BAR_EXTRAS_GAP
 #undef BOT_DRINK_TO_GO_DIST
 #undef BOT_BAR_DISHES
+
+// ---------------------------------------------------------------------------------------------
+// Keeping order (wave 1 task 15; the user's ruling: the full list)
+// ---------------------------------------------------------------------------------------------
+// A fight in the bar: the bartender tells them to take it outside, once. If the same somebody's still at it within two minutes, the
+// bartender takes up the bar's shotgun (two beanbag rounds as it comes, ammo_box/magazine/internal/shot) and steps in.
+
+/// How long a warning holds: the same somebody at it again inside this gets the shotgun.
+#define BOT_BAR_WARNING_HOLDS (2 MINUTES)
+/// How far off the bar's shotgun can be for the bartender to go for it in the middle of a fight.
+#define BOT_BAR_SHOTGUN_REACH 6
+
+/datum/bot_brain
+	/// weakref -> when it was told to take it outside
+	var/list/bar_warned
+
+/// Called from on_saw_violence() (bot_witness.dm). TRUE if the bartender's dealt with it, warning or shotgun.
+/datum/bot_brain/proc/bar_keep_order(mob/living/carbon/human/assailant, mob/living/carbon/human/victim)
+	if(work_role() != "Bartender" || !in_bar(victim) || !in_bar(owner) || bot_is_wanted(victim))
+		return FALSE
+	var/datum/weakref/ref = WEAKREF(assailant)
+	var/warned_at = LAZYACCESS(bar_warned, ref)
+	if(!warned_at || world.time > warned_at + BOT_BAR_WARNING_HOLDS)
+		LAZYSET(bar_warned, ref, world.time)
+		owner.face_atom(assailant)
+		bot_say(owner, pick("Hey! [assailant.first_name()], take it outside!", "Not in my bar, [assailant.first_name()]. Knock it off.", "That's enough! Last warning, [assailant.first_name()].", "Oi! No fighting in here."))
+		bot_log(src, "BAR: warned [assailant] off fighting in the bar")
+		telemetry_event("bar_order", list("step" = "warning", "who" = "[assailant]"))
+		bot_tally("bar warnings")
+		return TRUE
+	// Still at it: the shotgun
+	var/obj/item/gun/ballistic/shotgun/doublebarrel/gun = locate() in owner.GetAllContents()
+	if(!gun)
+		for(var/obj/item/gun/ballistic/shotgun/doublebarrel/G as anything in bot_instances_of(/obj/item/gun/ballistic/shotgun/doublebarrel))
+			if(isturf(G.loc) && in_bar(G) && get_dist(owner, G) <= BOT_BAR_SHOTGUN_REACH)
+				gun = G
+				break
+		if(gun && !try_pickup_target(gun, TRUE))
+			gun = null
+	if(gun)
+		ready_in_hand(gun)
+		bot_log(src, "BAR: [assailant] kept at it - taking the shotgun to them")
+		telemetry_event("bar_order", list("step" = "shotgun", "who" = "[assailant]"))
+		bot_tally("bar shotgun drawn")
+		bot_say(owner, pick("I warned you!", "Right, that's it.", "Out. Now."))
+	LAZYREMOVE(bar_warned, ref)
+	step_in_against(assailant) //bot_witness.dm
+	return TRUE
+
+#undef BOT_BAR_WARNING_HOLDS
+#undef BOT_BAR_SHOTGUN_REACH

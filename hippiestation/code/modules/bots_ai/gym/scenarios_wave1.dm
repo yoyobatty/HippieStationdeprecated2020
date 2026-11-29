@@ -544,3 +544,63 @@
 
 /datum/bot_scenario/drink_to_go/release_run()
 	qdel(glass)
+
+/// A fight in the bar: a warning first, then the shotgun.
+/datum/bot_scenario/bar_keeps_order
+	name = "bar: a fight in the bar gets a warning, and the same man still at it gets the bar's shotgun"
+	desc = "Somebody's beating a customer up in the bar. The bartender tells him to take it outside; when he's at it again, it takes the shotgun off the table and steps in."
+	job = "Bartender"
+	time_limit = 30 SECONDS
+	layout = list(
+		"#########",
+		"#B.t....#",
+		"#....AV.#",
+		"#########")
+	var/mob/living/carbon/human/brawler
+	var/mob/living/carbon/human/customer
+	var/obj/item/gun/ballistic/shotgun/doublebarrel/gun
+	var/warned = FALSE
+
+/datum/bot_scenario/bar_keeps_order/make_goal()
+	return null
+
+/datum/bot_scenario/bar_keeps_order/setup()
+	var/list/tables = markers["t"]
+	gun = new(tables[1])
+	place("t", gun)
+
+/datum/bot_scenario/bar_keeps_order/post_spawn()
+	..()
+	brain.gym_scripted = FALSE
+	brain.nerve = 0.2 //a timid bartender: without the bar to keep, it'd run from this
+	brawler = second_bot(first_marker("A"), "Bram Brawler")
+	customer = second_bot(first_marker("V"), "Cleo Customer")
+	addtimer(CALLBACK(src, PROC_REF(fight)), 1 SECONDS)
+	addtimer(CALLBACK(src, PROC_REF(fight)), 7 SECONDS)
+
+/datum/bot_scenario/bar_keeps_order/proc/fight()
+	if(result != BOT_GYM_PENDING || QDELETED(brain))
+		return
+	brain.next_witness_time = 0
+	brain.on_saw_violence(brawler, customer)
+
+/datum/bot_scenario/bar_keeps_order/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/warnings = list()
+	for(var/line in transcript)
+		if(findtext(line, "warned Bram Brawler"))
+			warnings += line
+	if(length(warnings) > 1)
+		fail_reason = "warned him twice"
+		return BOT_GYM_FAIL
+	if(length(warnings) && (gun in bot.held_items) && brain.attacker == brawler)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bar_keeps_order/on_timeout()
+	fail_reason = "[(gun in bot.held_items) ? "has the shotgun" : "no shotgun"], [brain.attacker == brawler ? "on him" : "not on him"]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bar_keeps_order/release_run()
+	qdel(gun)
