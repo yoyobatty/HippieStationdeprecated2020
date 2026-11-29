@@ -3502,6 +3502,7 @@
 #include "hippiestation\code\modules\bots_ai\goals\hop_paperwork.dm"
 #include "hippiestation\code\modules\bots_ai\goals\science_evidence.dm"
 #include "hippiestation\code\modules\bots_ai\goals\xeno_nest.dm"
+#include "hippiestation\code\modules\bots_ai\goals\capstone_virus.dm"
 #include "hippiestation\code\modules\bots_ai\goals\blob.dm"
 #include "hippiestation\code\modules\bots_ai\goals\blob_tactics.dm"
 #include "hippiestation\code\modules\bots_ai\goals\bartender.dm"

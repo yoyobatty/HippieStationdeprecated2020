@@ -1990,3 +1990,51 @@
 		return BOT_GYM_PASS
 	fail_reason = "thinned out [colour || "nothing"]"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Capstone 9: a healing virus (goals/capstone_virus.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/healing_strain
+	name = "capstone 9: a virologist tests drops of plasma in the flu, keeps the good symptoms and mixes a strain of four"
+	desc = "Virology's fridge (flu, plasma), two more bottles of plasma, a dropper, a beaker and the PanDEMIC. It tests, keeps a culture of each good new symptom, mixes four into one strain, names it and bottles it."
+	job = "Virologist"
+	time_limit = 300 SECONDS
+	layout = list(
+		"##########",
+		"#B..f....#",
+		"#..t..P..#",
+		"##########")
+	var/obj/machinery/computer/pandemic/pandemic
+
+/datum/bot_scenario/duty/healing_strain/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/healing_strain")
+
+/datum/bot_scenario/duty/healing_strain/setup()
+	place("f", new /obj/machinery/smartfridge/chemistry/virology/preloaded(first_marker("f")))
+	pandemic = place("P", new /obj/machinery/computer/pandemic(first_marker("P")))
+	var/turf/T = first_marker("t")
+	place("t", new /obj/item/reagent_containers/glass/beaker/large(T))
+	place("t", new /obj/item/reagent_containers/dropper(T))
+	place("t", new /obj/item/reagent_containers/glass/bottle/plasma(T))
+	place("t", new /obj/item/reagent_containers/glass/bottle/plasma(T))
+
+/datum/bot_scenario/duty/healing_strain/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "CAPSTONE: virus strain"))
+			return BOT_GYM_PASS
+		if(findtext(line, "STRAIN: gave up") || findtext(line, "STRAIN: out of plasma"))
+			fail_reason = copytext(line, findtext(line, "STRAIN:"))
+			return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/healing_strain/release_run()
+	GLOB.vars["bot_strain_made"] = FALSE
+	for(var/atom/A in placed["f"] + placed["P"] + placed["t"])
+		qdel(A)
+	for(var/turf/T in arena_area)
+		for(var/obj/item/reagent_containers/glass/bottle/B in T)
+			qdel(B)
