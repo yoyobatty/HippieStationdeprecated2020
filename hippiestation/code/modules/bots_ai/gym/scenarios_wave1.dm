@@ -767,3 +767,55 @@
 	qdel(lathe)
 	for(var/obj/item/I in placed["M"] + placed["G"])
 		qdel(I)
+
+/// An assistant's radioed ask for a print: the cargo technician feeds the empty lathe, prints the crowbar and takes it over.
+/datum/bot_scenario/duty/cargo_print_for
+	name = "cargo: an assistant asked for a crowbar off the autolathe, and the technician prints it and brings it over"
+	desc = "An assistant across the room has asked Cargo for a crowbar. The cargo technician fetches metal for the empty autolathe, prints the crowbar and sets it down beside the assistant."
+	job = "Cargo Technician"
+	time_limit = 120 SECONDS
+	layout = list(
+		"############",
+		"#B.........#",
+		"#.....A....#",
+		"#.M.......C#",
+		"############")
+	var/obj/machinery/autolathe/lathe
+	var/mob/living/carbon/human/asker
+	var/datum/bot_request/request
+
+/datum/bot_scenario/duty/cargo_print_for/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/cargo_print_for")
+
+/datum/bot_scenario/duty/cargo_print_for/setup()
+	lathe = place("A", new /obj/machinery/autolathe(first_marker("A")))
+	place("M", new /obj/item/stack/sheet/metal(first_marker("M"), 10))
+
+/datum/bot_scenario/duty/cargo_print_for/post_spawn()
+	..()
+	asker = second_bot(first_marker("C"), "Ash Asker")
+	var/kind_type = text2path("/datum/bot_request_kind/lathe_print")
+	var/datum/bot_request_kind/kind = kind_type ? (locate(kind_type) in GLOB.bot_request_kinds) : null
+	var/list/asks = GLOB.vars["bot_lathe_asks"]
+	if(!kind || !islist(asks))
+		return
+	request = bot_new_request(kind, asker, FREQ_COMMON, get_turf(asker))
+	request.detail = /obj/item/crowbar
+	asks[request] = TRUE
+
+/datum/bot_scenario/duty/cargo_print_for/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/obj/item/crowbar/C in range(1, asker))
+		if(isturf(C.loc) && C.materials?[MAT_METAL])
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/cargo_print_for/release_run()
+	var/list/asks = GLOB.vars["bot_lathe_asks"]
+	if(islist(asks))
+		asks -= request
+	qdel(lathe)
+	for(var/obj/item/I in placed["M"])
+		qdel(I)
