@@ -36,10 +36,13 @@
 	use_power = IDLE_POWER_USE
 	idle_power_usage = 50
 	on = TRUE
-	/// The cold side's gas is cooled no further than this, in K
+	/// The cold side's gas is cooled no further than this, in K. Telecomms servers get noisy above 200 K (signal_quality.dm), and the
+	/// room's coil trades heat only past a 20 K difference, so a loop held at 150 K keeps the room under about 170 K. Colder costs far
+	/// more power: at 80 K the COP is about 0.2, at 150 K about 0.5, against about 4 kW from the servers. The loop is charged at 80 K
+	/// (its pipe charge helper), so the room starts cold and the heat pump runs once the servers have warmed the loop past this.
 	var/cold_setpoint = 150
-	/// The most power it draws, in W
-	var/max_power = 60000
+	/// The most power it draws, in W. The station's grid has about 250 kW at round start and most of it is in use.
+	var/max_power = 30000
 	/// Joules of work it may still spend before the next power tick (process())
 	var/energy_budget = 0
 	/// Joules of work spent and heat moved out of the cold side since the last power tick
@@ -220,6 +223,189 @@
 	to_chat(user, "<span class='notice'>You set [src] to divert at [setpoint] K.</span>")
 	investigate_log("was set to [setpoint] K by [key_name(user)]", INVESTIGATE_ATMOS)
 	return TRUE
+
+// ---------------------------------------------------------------------------------------------
+// The loops' charge
+// ---------------------------------------------------------------------------------------------
+
+/// A closed loop's charge, mapped like any mapping helper: put one on a tile of the loop, set to the loop's piping layer. Once SSair has
+/// built the pipe networks it fills the one there (its pipes and every machine's air on it) with its gas at its pressure and
+/// temperature, and goes. The heat pump's loops come charged with freon this way, as a real air conditioner's lines do from the
+/// factory: no canister on the station. Mapped pipes otherwise start empty.
+/obj/effect/mapping_helpers/pipe_charge
+	name = "pipe charge helper"
+	icon_state = "field_dir"
+	/// The gas it fills the network with
+	var/gas_type = /datum/gas/freon
+	/// The network's pressure once filled, in kPa
+	var/pressure = 1000
+	/// The gas's temperature, in K
+	var/temperature = T20C
+	/// The piping layer of the pipe on this tile it charges
+	var/piping_layer = PIPING_LAYER_DEFAULT
+
+/obj/effect/mapping_helpers/pipe_charge/Initialize(mapload)
+	. = ..()
+	if(!mapload)
+		return INITIALIZE_HINT_QDEL
+	addtimer(CALLBACK(src, PROC_REF(charge), 0), 1 SECONDS)
+	return INITIALIZE_HINT_NORMAL
+
+/obj/effect/mapping_helpers/pipe_charge/proc/charge(tries)
+	if(QDELETED(src))
+		return
+	var/obj/machinery/atmospherics/pipe/pipe
+	for(var/obj/machinery/atmospherics/pipe/P in loc)
+		if(P.piping_layer == piping_layer)
+			pipe = P
+			break
+	if(!pipe)
+		log_mapping("[src] at [AREACOORD(src)] has no pipe on layer [piping_layer] to charge")
+		qdel(src)
+		return
+	if(!pipe.parent)
+		if(tries < 30)
+			addtimer(CALLBACK(src, PROC_REF(charge), tries + 1), 2 SECONDS)
+		else
+			qdel(src)
+		return
+	var/datum/pipeline/net = pipe.parent
+	var/volume = 0
+	for(var/datum/gas_mixture/G as anything in net.return_air())
+		volume += G.volume
+	var/datum/gas_mixture/air = net.air
+	ASSERT_GAS(gas_type, air)
+	air.temperature = temperature
+	air.moles[gas_type] += pressure * volume / (R_IDEAL_GAS_EQUATION * temperature)
+	PIPE_AIR_TOUCH(air)
+	net.reconcile_air()
+	qdel(src)
+
+// ---------------------------------------------------------------------------------------------
+// The thermostatic valve
+// ---------------------------------------------------------------------------------------------
+
+/// A thermostatic mixing valve. While the gas at its input (node 1) is at or above its setpoint, it swaps a share of the gas on its two
+/// sides each tick, so the condenser loop and its radiator mix a little at a time; under the setpoint it's shut and each side keeps what
+/// it has. The first gas through fills an empty radiator, and a radiator behind it can dead-end: no return pump. A plain valve opening
+/// the two networks into one at once doesn't work here: a radiator that has sat shut in space is at 20-90 K, and that cold all at once
+/// took the loop to 223 K and chilled distro through its plates (tools/power_check/heat_pump_check.dm, 2026-11-29).
+/obj/machinery/atmospherics/components/binary/thermostatic_valve
+	name = "thermostatic valve"
+	desc = "Mixes the gas on its two sides a little at a time while the gas at its input is at or above its set temperature."
+	icon_state = "dvalve_map-2"
+	can_unwrench = TRUE
+	shift_underlay_only = FALSE
+	construction_type = /obj/item/pipe/binary
+	pipe_state = "dvalve"
+	color = "#ffb070"
+	/// Mixes while its input is at or above this, in K
+	var/setpoint = 300
+	/// The share of each side's gas swapped a tick while it's mixing
+	var/mix_ratio = 0.1
+	/// Mixing this tick
+	var/open = FALSE
+
+/obj/machinery/atmospherics/components/binary/thermostatic_valve/layer1
+	piping_layer = 1
+	icon_state = "dvalve_map-1"
+
+/obj/machinery/atmospherics/components/binary/thermostatic_valve/layer3
+	piping_layer = 3
+	icon_state = "dvalve_map-3"
+
+/obj/machinery/atmospherics/components/binary/thermostatic_valve/update_icon_nopipes()
+	icon_state = "dvalve_[open ? "on" : "off"]"
+
+/obj/machinery/atmospherics/components/binary/thermostatic_valve/process_atmos()
+	..()
+	var/datum/gas_mixture/input = airs[1]
+	var/datum/gas_mixture/output = airs[2]
+	var/now_open = nodes[1] && nodes[2] && input && output && input.total_moles() && input.temperature >= setpoint
+	if(now_open != open)
+		open = now_open
+		update_icon_nopipes()
+	if(!open)
+		return
+	var/datum/gas_mixture/from_input = input.remove_ratio(mix_ratio)
+	var/datum/gas_mixture/from_output = output.remove_ratio(mix_ratio)
+	if(from_output)
+		input.merge(from_output)
+	if(from_input)
+		output.merge(from_input)
+	update_parents()
+
+/obj/machinery/atmospherics/components/binary/thermostatic_valve/examine(mob/user)
+	. = ..()
+	. += "<span class='notice'>It mixes its two sides while its input is at or above [setpoint] K, and it's [open ? "mixing" : "shut"]. Use a multitool on it to change the setting.</span>"
+
+/obj/machinery/atmospherics/components/binary/thermostatic_valve/multitool_act(mob/living/user, obj/item/I)
+	var/new_setpoint = input(user, "Mix at or above (K):", name, setpoint) as null|num
+	if(isnull(new_setpoint) || !user.canUseTopic(src, BE_CLOSE))
+		return TRUE
+	setpoint = clamp(round(new_setpoint), TCMB, 5000)
+	to_chat(user, "<span class='notice'>You set [src] to mix at [setpoint] K.</span>")
+	investigate_log("was set to [setpoint] K by [key_name(user)]", INVESTIGATE_ATMOS)
+	return TRUE
+
+// ---------------------------------------------------------------------------------------------
+// Under the floor
+// ---------------------------------------------------------------------------------------------
+// The heat pump's loops work out of sight, like a refrigerator's coils: the heat exchange pipes that cool a room and the plate heat
+// exchangers that couple a loop to distro or waste go under the floor tiles. Under an intact floor (or a wall) they're hidden, as
+// hidden pipes are, and a t-ray scanner shows them; pull the tile and they're there to fix. A heat exchange pipe trades heat with
+// the air of the turf it's on whether it's seen or not.
+
+/// A heat exchange pipe under the floor: cools (or warms) the room above it
+/obj/machinery/atmospherics/pipe/heat_exchanging/simple/underfloor
+	name = "underfloor heat exchange pipe"
+	desc = "A heat exchange pipe laid under the floor tiles, trading heat with the room above it."
+	level = 1
+
+/obj/machinery/atmospherics/pipe/heat_exchanging/simple/underfloor/layer3
+	piping_layer = 3
+
+/obj/machinery/atmospherics/pipe/heat_exchanging/simple/underfloor/hide(i)
+	if(isturf(loc))
+		invisibility = i ? INVISIBILITY_MAXIMUM : 0
+	update_icon()
+
+/// Where an underfloor coil meets the loop's ordinary pipe
+/obj/machinery/atmospherics/pipe/heat_exchanging/junction/underfloor
+	level = 1
+
+/obj/machinery/atmospherics/pipe/heat_exchanging/junction/underfloor/layer3
+	piping_layer = 3
+
+/obj/machinery/atmospherics/pipe/heat_exchanging/junction/underfloor/hide(i)
+	if(isturf(loc))
+		invisibility = i ? INVISIBILITY_MAXIMUM : 0
+	update_icon()
+
+/// One plate of a heat exchanger pair under the floor: the pair evens out its two networks' temperatures, as the visible ones do
+/obj/machinery/atmospherics/components/unary/heat_exchanger/underfloor
+	name = "plate heat exchanger"
+	desc = "One half of a plate heat exchanger laid under the floor, evening out the temperatures of two pipe networks."
+	level = 1
+
+/obj/machinery/atmospherics/components/unary/heat_exchanger/underfloor/layer1
+	piping_layer = 1
+	icon_state = "he_map-1"
+
+/obj/machinery/atmospherics/components/unary/heat_exchanger/underfloor/layer3
+	piping_layer = 3
+	icon_state = "he_map-3"
+
+/obj/machinery/atmospherics/components/unary/heat_exchanger/underfloor/atmosinit()
+	. = ..()
+	if(isturf(loc))
+		var/turf/T = loc
+		hide(T.intact)
+
+/obj/machinery/atmospherics/components/unary/heat_exchanger/underfloor/hide(intact)
+	if(isturf(loc))
+		invisibility = intact ? INVISIBILITY_MAXIMUM : 0
+	return ..()
 
 #undef HEAT_PUMP_CARNOT_FRACTION
 #undef HEAT_PUMP_COP_MIN

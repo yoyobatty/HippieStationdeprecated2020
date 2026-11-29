@@ -12,6 +12,22 @@ bash tools/mapforge/run_zone_check.sh <name> x1,y1,x2,y2 [hippiestation] # boot 
 
 Output: `data/mapforge/<name>.dmm` (whole-map copy), `data/previews/mapforge/<name>_{before,after,wiring,sheet}.png`.
 
+## Plumbing plans on an existing map (`place_atoms.py`, `plan_overlay.py`)
+
+For pipework too fiddly to route by hand (a new loop on a free piping layer, through walls, with machines in it). A plan
+is a Python file of `PLACE`, `REPLACE` and `REMOVE` lists in game coordinates; `plan/heat_pump_plant.py` is one.
+
+```
+python tools/mapforge/place_atoms.py plan/x.py [map.dmm] [--apply]     # dry run (or write), then the join check
+python tools/mapforge/plan_overlay.py plan/x.py --before old.dmm       # before/after renders, the plan drawn over them
+```
+
+`place_atoms.py` writes through `forge/dmm.py`'s `merge_write`, so untouched tiles keep their keys, and runs
+`forge/atmos.py`'s join check over the tiles it touched. `plan_overlay.py` colours each of the plan's pipe networks,
+numbers its machines with a legend (`LABELS`, `NETWORK_NAMES` and `REGION` in the plan), and writes
+`data/previews/mapforge/<plan>_{before,after,plan,sheet}.png`. Pretty renders need `data/mapforge/smoothing.txt`
+(`smooth_dump.sh`).
+
 ## Generated departments (`forge/proc`, the node graph)
 
 A department can also come from a chain of nodes instead of a drawing. Each node takes the geometry (tiles with
