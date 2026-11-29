@@ -981,6 +981,8 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/errands = 0
 	var/same_in_a_row = 0
 	var/last_sig
+	/// Its bag's been cleared out for this dish already (below).
+	var/cleared_bag = FALSE
 
 /datum/bot_step/cook_drive/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/cook_dish/cook_recipe/G = bot.current_goal
@@ -1010,6 +1012,20 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	if(same_in_a_row >= 2)
 		bot_log(bot, "[G.dish.name]: [A.desc] isn't getting anywhere - giving it up")
 		return GOAL_STEP_FAIL
+	// Both hands full and no room on it for the next thing: the bag's cleared of what it doesn't need first (goals/clear_bag.dm), the dish's
+	// own things staying, so what's fetched next has somewhere to go. Each fetch used to set the last thing down "for a moment" by the
+	// fridge, out of the dish's reach (its hands, its bag and the prep table): fetched again, the next set down for it, round and round,
+	// till the dish was given up for errands (batch bm3_pairD, 2026-11-28: 33 times). Laying the dish's things on the prep table instead
+	// broke the machine recipes, which count only what's carried (77ed572a, reverted). What filled a cook's bag was a toolbelt, tools, fire
+	// extinguishers and drinks (batches bm3_janA/B and pairQ/R).
+	if(!cleared_bag && (A.kind == "fetch" || A.kind == "vend") && !bot.room_to_carry(null))
+		cleared_bag = TRUE
+		var/datum/bot_goal/clear_bag/out = bot.clear_bag_goal()
+		if(out)
+			errands++
+			bot_log(bot, "[G.dish.name]: no room on me - clearing out my bag first")
+			if(bot.suspend_goal_for(out))
+				return GOAL_STEP_PENDING
 	errands++
 	bot_log(bot, "[G.dish.name]: [A.desc]")
 	var/datum/bot_goal/fetch_ingredient/kitchen_task/T = new(A, G)

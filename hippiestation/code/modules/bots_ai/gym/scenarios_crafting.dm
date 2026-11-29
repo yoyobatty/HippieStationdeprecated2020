@@ -510,6 +510,75 @@
 	if(!brain.find_carried_tool(/obj/item/crowbar))
 		return "walked past the crowbar"
 
+/// What filled bags by the end of a shift in batches bm3_janA/B (2026-11-28): a medic's beakers with a drop left in each, a spare jumpsuit, two fire
+/// extinguishers.
+/datum/bot_scenario/clear_bag/medic_leftovers
+	name = "items: a doctor's bag of beakers with a drop left in each, a spare jumpsuit and two extinguishers, cleared down to what it uses"
+	desc = "A Medical Doctor whose bag is full of seven beakers each with a couple of units left in, a jumpsuit it isn't wearing, two fire extinguishers and a first-aid kit. Four beakers, the jumpsuit and an extinguisher go on the table; three beakers, an extinguisher and the kit stay. A drop in a beaker kept it, and medics fetched a clean one every brew: five or seven in a bag."
+	job = "Medical Doctor"
+	kit_backpack = list(/obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/glass/beaker,
+		/obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/glass/beaker, /obj/item/reagent_containers/glass/beaker,
+		/obj/item/reagent_containers/glass/beaker, /obj/item/clothing/under/rank/janitor, /obj/item/extinguisher, /obj/item/extinguisher, /obj/item/storage/firstaid/regular)
+
+/datum/bot_scenario/clear_bag/medic_leftovers/post_spawn()
+	..()
+	for(var/obj/item/reagent_containers/glass/beaker/B in bot.GetAllContents())
+		B.reagents.add_reagent(/datum/reagent/water, 2)
+
+/datum/bot_scenario/clear_bag/medic_leftovers/on_timeout()
+	return BOT_GYM_FAIL //with check()'s last count as the reason
+
+/datum/bot_scenario/clear_bag/medic_leftovers/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/beakers = 0
+	var/extinguishers = 0
+	var/suits = 0
+	for(var/obj/item/I in bot.GetAllContents())
+		if(istype(I, /obj/item/reagent_containers/glass/beaker))
+			beakers++
+		else if(istype(I, /obj/item/extinguisher))
+			extinguishers++
+		else if(istype(I, /obj/item/clothing/under/rank/janitor))
+			suits++
+	if(beakers < 3 || extinguishers < 1)
+		fail_reason = "cleared out what it'd keep (beakers [beakers], extinguishers [extinguishers])"
+		return BOT_GYM_FAIL
+	if(beakers == 3 && extinguishers == 1 && !suits)
+		return BOT_GYM_PASS
+	fail_reason = "still on it: [beakers] beakers, [extinguishers] extinguishers, [suits] spare jumpsuits"
+	return BOT_GYM_PENDING
+
+/// The rest of it, on an Assistant: a labcoat, a toy, the kitchen's flour, four snacks.
+/datum/bot_scenario/clear_bag/odds_and_ends
+	name = "items: a bag of a labcoat, a toy, a sack of flour and four snacks, the labcoat, toy, flour and two snacks on the table"
+	desc = "An Assistant whose bag is full of a labcoat, a toy, a sack of flour, four bars of candy and cigarette butts. The butts to the bin; the labcoat, the toy, the flour and two of the snacks on the table; two snacks stay."
+	kit_backpack = list(/obj/item/clothing/suit/toggle/labcoat, /obj/item/toy/crayon/red, /obj/item/reagent_containers/food/condiment/flour,
+		/obj/item/reagent_containers/food/snacks/candy, /obj/item/reagent_containers/food/snacks/candy, /obj/item/reagent_containers/food/snacks/candy,
+		/obj/item/reagent_containers/food/snacks/candy, /obj/item/storage/firstaid/regular, /obj/item/cigbutt, /obj/item/cigbutt, /obj/item/cigbutt,
+		/obj/item/cigbutt, /obj/item/cigbutt, /obj/item/cigbutt, /obj/item/cigbutt, /obj/item/cigbutt)
+
+/datum/bot_scenario/clear_bag/odds_and_ends/on_timeout()
+	return BOT_GYM_FAIL //with check()'s last count as the reason
+
+/datum/bot_scenario/clear_bag/odds_and_ends/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/snacks = 0
+	var/junk = 0
+	for(var/obj/item/I in bot.GetAllContents())
+		if(istype(I, /obj/item/reagent_containers/food/snacks/candy))
+			snacks++
+		else if(istype(I, /obj/item/clothing/suit/toggle/labcoat) || istype(I, /obj/item/toy) || istype(I, /obj/item/reagent_containers/food/condiment/flour))
+			junk++
+	if(snacks < 2)
+		fail_reason = "cleared out the snacks it'd keep ([snacks] left)"
+		return BOT_GYM_FAIL
+	if(snacks == 2 && !junk)
+		return BOT_GYM_PASS
+	fail_reason = "still on it: [snacks] snacks, [junk] of the labcoat, toy and flour"
+	return BOT_GYM_PENDING
+
 /// The same with what filled bags in batch bm3_pairD: four empty beakers, four grenade casings, two stacks of cable and a bucket, on an Assistant.
 /datum/bot_scenario/clear_bag/brew_leftovers
 	name = "items: a bag full of empty beakers, grenade casings and a bucket, the spares go on a table and one or two of each stays"
