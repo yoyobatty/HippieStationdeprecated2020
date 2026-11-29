@@ -3559,6 +3559,7 @@
 #include "hippiestation\code\modules\bots_ai\goals\sabotage.dm"
 #include "hippiestation\code\modules\bots_ai\goals\sabotage_accidents.dm"
 #include "hippiestation\code\modules\bots_ai\goals\sabotage_bomb.dm"
+#include "hippiestation\code\modules\bots_ai\goals\sabotage_deathtrap.dm"
 #include "hippiestation\code\modules\bots_ai\goals\sabotage_engine.dm"
 #include "hippiestation\code\modules\bots_ai\goals\sabotage_grenades.dm"
 #include "hippiestation\code\modules\bots_ai\goals\sabotage_slimes.dm"

@@ -412,6 +412,9 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 			body_to_hide = null
 		else if(!watched_by_anyone()) //goals/traitor.dm
 			return body
+	var/mob/living/carbon/human/at_mercy = deathtrap_victim() //goals/sabotage_deathtrap.dm: alive, into the trap
+	if(at_mercy)
+		return at_mercy
 	if(greytider && world.time < beaten_foe_at + BOT_BIN_PRANK_TIME)
 		var/mob/living/carbon/human/H = beaten_foe?.resolve()
 		if(istype(H) && H.stat != DEAD && isturf(H.loc) && get_dist(H, owner) <= 6 && H.z == owner.z && !H.buckled && H.incapacitated() && !bot_is_officer(H))
@@ -431,7 +434,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 			continue
 		if(gym_run && get_area(B) != get_area(owner))
 			continue
-		if(victim.stat != DEAD && !bot_disposal_landing(B))
+		if(victim.stat != DEAD && !deathtrap_ready && !bot_disposal_landing(B)) //for the death trap, the bins that end in the recycler are the point
 			continue
 		if(!gym_run && !can_walk_lawfully_to(B))
 			continue
@@ -448,7 +451,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	interval_max = 10 SECONDS
 
 /datum/bot_duty/stuff_in_bin/try_start(datum/bot_brain/bot)
-	if(!bot.greytider && !bot.body_to_hide)
+	if(!bot.greytider && !bot.body_to_hide && !bot.deathtrap_ready)
 		return FALSE
 	var/mob/living/carbon/human/victim = bot.someone_to_bin()
 	if(!victim)

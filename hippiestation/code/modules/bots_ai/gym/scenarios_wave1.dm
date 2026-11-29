@@ -1144,3 +1144,47 @@
 
 /datum/bot_scenario/past_a_mule/release_run()
 	qdel(mule)
+
+// ---------------------------------------------------------------------------------------------
+// The death factory (goals/sabotage_deathtrap.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/deathtrap_emag
+	name = "deathtrap: a traitor with an emag burns out the recycler's safety sensors"
+	desc = "A traitor with an emag and the disposal room's recycler. It walks up to it, nobody about, and emags it: the bins kill now."
+	job = "Janitor"
+	time_limit = 30 SECONDS
+	kit_backpack = list(/obj/item/card/emag)
+	layout = list(
+		"#########",
+		"#B.....R#",
+		"#########")
+	var/obj/machinery/recycler/recycler
+
+/datum/bot_scenario/deathtrap_emag/setup()
+	recycler = place("R", new /obj/machinery/recycler(first_marker("R")))
+
+/datum/bot_scenario/deathtrap_emag/make_goal()
+	var/path = text2path("/datum/bot_goal/emag_recycler")
+	return path ? new path(recycler) : null
+
+/datum/bot_scenario/deathtrap_emag/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return (recycler.obj_flags & EMAGGED) && brain.vars["deathtrap_ready"] ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/deathtrap_emag/release_run()
+	qdel(recycler)
+
+/// The trap set, a traitor stuffs somebody it has in cuffs, alive and awake, into the bin.
+/datum/bot_scenario/disposals_prank/deathtrap
+	name = "deathtrap: the recycler emagged, a traitor puts somebody it has in cuffs into the bin, alive"
+	desc = "The trap's set. A traitor alone with a cuffed crewman, awake, and a bin nearby: it drags them over, stuffs them in and flushes."
+
+/datum/bot_scenario/disposals_prank/deathtrap/post_spawn()
+	victim = stand_in(first_marker("C"), "Casey Visitor")
+	victim.handcuffed = new /obj/item/restraints/handcuffs(victim)
+	victim.update_handcuffed()
+	bot.mind.add_antag_datum(/datum/antagonist/traitor)
+	if("deathtrap_ready" in brain.vars)
+		brain.vars["deathtrap_ready"] = TRUE
