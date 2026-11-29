@@ -133,6 +133,9 @@ GLOBAL_LIST_INIT(bot_bag_rubbish, typecacheof(list(/obj/item/trash, /obj/item/ci
 			else
 				stacks_seen += kind
 			continue
+		if(istype(I, /obj/item/reagent_containers/glass/bottle/nutrient) && !I.reagents?.total_volume)
+			.[I] = BOT_BAG_BIN //an empty one: a botanist with seven of them in its bag fetched a new one each time the last ran dry
+			continue
 		if(botanist && istype(I, /obj/item/reagent_containers/glass/bottle/nutrient))
 			if(++nutrients > 2)
 				.[I] = BOT_BAG_TABLE //on Hydroponics' table, for the next tray

@@ -585,6 +585,34 @@
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// The same, with a table by the techfab: once the recharger's done, the RPED goes on it rather than round with the engineer for the rest of the
+/// shift (return_department_rped(), goals/rnd_bench.dm).
+/datum/bot_scenario/duty/department_upgrades/rped_left
+	name = "upgrades: the engineer's upgrade round done, it leaves the RPED on the table by the techfab, not in its hand"
+	desc = "As the engineer fitting the recharger, with a table by the techfab. With nothing left to fit, the RPED goes on the table for next time. Too big for any bag, it went round in the engineer's hand for the rest of the shift and was set down for everything else it picked up (batch bm3_openB, 2026-11-28: 103 times, 79 of them by engineers)."
+	layout = list(
+		"#########",
+		"#B..y..u#",
+		"#...t...#",
+		"#########")
+	time_limit = 150 SECONDS
+
+/datum/bot_scenario/duty/department_upgrades/rped_left/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/upgraded = FALSE
+	for(var/obj/item/stock_parts/capacitor/C in recharger.component_parts)
+		if(C.rating >= 2 && !recharger.panel_open)
+			upgraded = TRUE
+	if(!upgraded)
+		return BOT_GYM_PENDING
+	return (locate(/obj/item/storage/part_replacer) in first_marker("t")) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/department_upgrades/rped_left/on_timeout()
+	var/obj/item/storage/part_replacer/R = locate() in bot.held_items
+	fail_reason = R ? "still holding the RPED" : "the RPED isn't on the table"
+	return BOT_GYM_FAIL
+
 /// An APC that's on the grid as far as anyone can tell: an arena has no grid to power it.
 /obj/machinery/power/apc/bot_gym_on_grid
 

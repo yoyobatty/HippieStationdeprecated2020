@@ -679,6 +679,14 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(!istype(H) || QDELETED(H))
 		return GOAL_STEP_FAIL
 	LAZYINITLIST(tried)
+	// Its bag nearly full, it's cleared out between trays (goals/clear_bag.dm), not only in a quiet moment, which a botanist hardly has: with
+	// it full, every tool drawn for a tray set the last one down on the floor (batch bm3_openB, 2026-11-28: the bucket 204 times, nutrient
+	// bottles 220, the plant bag 49), the bags 21/21 with empty bottles of Robust Harvest and the harvest itself.
+	if(!("clear" in tried) && bot.bag_nearly_full() && (!bot.bag_cleared_at || world.time >= bot.bag_cleared_at + 5 MINUTES))
+		tried += "clear"
+		var/datum/bot_goal/clear_bag/out = bot.clear_bag_goal()
+		if(out && bot.suspend_goal_for(out))
+			return GOAL_STEP_PENDING
 	for(var/key in bot.visit_supplies(H))
 		if(key in tried)
 			continue

@@ -175,6 +175,51 @@
 		return BOT_GYM_PENDING
 	return BOT_GYM_PASS
 
+/// A mid-shift botanist's backpack, full of the empty nutrient bottles it fetched a new one for each time the last ran dry (batch bm3_openB,
+/// 2026-11-28: bags 21/21, seven bottles of Robust Harvest in one).
+/datum/bot_scenario/botany/full_bag
+	name = "botanist with its backpack full of empty nutrient bottles bins them between trays, and tends the tray with room for its tools"
+	desc = "A weedy, thirsty tray, a bucket and a water tank, and the botanist's backpack full of empty bottles of Robust Harvest. Its bag nearly full, it clears it out first: the empties in the bin. Then it waters and weeds with room in the bag for whichever tool it isn't using. With the bag full, every tool drawn for a tray set the last one down on the floor (the bucket 204 times in a batch, nutrient bottles 220)."
+	layout = list(
+		"###########",
+		"#B.u.H.K..#",
+		"#.n.......#",
+		"###########")
+	time_limit = 120 SECONDS
+
+/datum/bot_scenario/botany/full_bag/setup()
+	place("n", new /obj/machinery/disposal/bin(first_marker("n")))
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	plant(H, /obj/item/seeds/wheat, water = 5)
+	H.weedlevel = 10
+
+/datum/bot_scenario/botany/full_bag/post_spawn()
+	..()
+	for(var/obj/item/cultivator/C in bot.GetAllContents())
+		qdel(C)
+	new /obj/item/cultivator(first_marker("u")) //by the bucket: picked up with the bucket in a hand and no room in the bag
+	bot.put_in_active_hand(new /obj/item/reagent_containers/glass/bottle/nutrient/rh(bot)) //a full one in hand from the last tray: both hands full with the bucket
+	for(var/i in 1 to 21) //no room left in it: all 21 of its slots
+		var/obj/item/reagent_containers/glass/bottle/nutrient/rh/R = new(bot.back)
+		R.reagents.clear_reagents()
+
+/datum/bot_scenario/botany/full_bag/botany_check()
+	if(bot_transcript_said("setting the bucket down for a moment"))
+		fail_reason = "set the bucket down for want of room"
+		return BOT_GYM_FAIL
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	var/binned = 0
+	for(var/obj/item/reagent_containers/glass/bottle/nutrient/N in first_placed("n"))
+		binned++
+	return (H.waterlevel >= 60 && H.weedlevel <= 0 && binned >= 15) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/full_bag/on_timeout()
+	var/binned = 0
+	for(var/obj/item/reagent_containers/glass/bottle/nutrient/N in first_placed("n"))
+		binned++
+	fail_reason = "[binned] of the 21 empty bottles in the bin"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/botany/flush_toxic_tray
 	name = "botanist flushes a toxic tray"
 	desc = "Toxicity at 50 in a tray already full of water. Overwater it - several buckets, refilling at the tank in between - until the toxin is down."
