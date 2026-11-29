@@ -1679,3 +1679,59 @@
 /datum/bot_scenario/stroll_buys_a_snack_not_a_bag/release_run()
 	qdel(first_placed("q"))
 	qdel(first_placed("Q"))
+
+// ---------------------------------------------------------------------------------------------
+// The HoP's paperwork (goals/hop_paperwork.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/hop_paperwork
+	name = "hop: writes up the transfers it did, stamps the sheet and files it, the desk's pen and stamp put back"
+	desc = "A HoP with two changes from its console to write up, a desk with a paper bin, a pen and the HoP's stamp, and a filing cabinet. It writes them on a sheet, stamps it, files it in the cabinet, and leaves the pen and stamp on the desk."
+	job = "Head of Personnel"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#########",
+		"#B......#",
+		"#..ttt..#",
+		"#......q#",
+		"#########")
+	var/obj/item/pen/pen
+	var/obj/item/stamp/hop/stamp
+	var/obj/structure/filingcabinet/cabinet
+
+/datum/bot_scenario/duty/hop_paperwork/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/hop_paperwork")
+
+/datum/bot_scenario/duty/hop_paperwork/setup()
+	var/list/desk = markers["t"]
+	place("t", new /obj/item/paper_bin(desk[1]))
+	pen = place("t", new /obj/item/pen(desk[2]))
+	stamp = place("t", new /obj/item/stamp/hop(desk[3]))
+	cabinet = place("q", new /obj/structure/filingcabinet(first_marker("q")))
+
+/datum/bot_scenario/duty/hop_paperwork/post_spawn()
+	..()
+	call(brain, "note_paperwork")("Lou Varga: transferred to Botanist")
+	call(brain, "note_paperwork")("Dale Moss: access to Hydroponics")
+
+/datum/bot_scenario/duty/hop_paperwork/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/paper/P = locate() in cabinet
+	if(!P)
+		return BOT_GYM_PENDING
+	if(!findtext(P.info, "Lou Varga") || !findtext(P.info, "Dale Moss"))
+		fail_reason = "filed a sheet without both changes on it"
+		return BOT_GYM_FAIL
+	if(!LAZYLEN(P.stamped))
+		fail_reason = "filed it unstamped"
+		return BOT_GYM_FAIL
+	var/list/desk = markers["t"]
+	if(pen.loc != desk[2] || stamp.loc != desk[3])
+		return BOT_GYM_PENDING //back on the desk first
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/hop_paperwork/release_run()
+	for(var/atom/A in placed["t"] + placed["q"])
+		qdel(A)
