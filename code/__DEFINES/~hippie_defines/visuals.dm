@@ -135,3 +135,16 @@
 /// Fires are drawn here first, out of sight, so their light can be spread round them before they're shown
 #define FIRE_PLANE -386
 #define FIRE_RENDER_TARGET "*FIRE_PLANE"
+
+// The singularity as a black hole (hippiestation/code/modules/power/black_hole.dm, sprite from tools/blackhole_gen)
+#define BLACK_HOLE_ICON 'hippiestation/icons/effects/black_hole.dmi'
+/// The sprite's width and height, in pixels
+#define BLACK_HOLE_SIZE 320
+/// Hidden plane with each black hole's lens map
+#define BLACK_HOLE_LENS_PLANE -420
+#define BLACK_HOLE_LENS_RENDER_TARGET "*BLACK_HOLE_LENS_PLANE"
+/// How far, in pixels, the world is bent at most, and from how many tiles away a player sees it
+#define BLACK_HOLE_LENS_SIZE 40
+#define BLACK_HOLE_LENS_REACH 20
+/// The disk's light, the gold of its hot gas
+#define LIGHT_COLOR_BLACK_HOLE "#FFB25C"
