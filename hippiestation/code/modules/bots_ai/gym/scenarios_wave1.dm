@@ -1216,3 +1216,30 @@
 		if(findtext(line, "called in") && findtext(line, "Attempted Murder")) //the arena has no Security for the record: the call's what counts
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// The janitor's lizard is coded hostile (it hunts cockroaches) but harms nobody: left alone.
+/datum/bot_scenario/monster_officer/lizard
+	name = "monsters: the janitor's pet lizard isn't a monster: an officer leaves it alone"
+	desc = "MetaStation's Wags-His-Tail: a hostile mob by its type, two damage at most. The officer doesn't go for it."
+	time_limit = 10 SECONDS
+
+/datum/bot_scenario/monster_officer/lizard/post_spawn()
+	brain.gym_scripted = FALSE
+	brain.register_security()
+	carp = null
+	lizard = new(first_marker("X"))
+	lizard.toggle_ai(AI_OFF)
+
+/datum/bot_scenario/monster_officer/lizard/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.attacker == lizard)
+		fail_reason = "went for the lizard"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/monster_officer/lizard/release_run()
+	qdel(lizard)
+
+/datum/bot_scenario/monster_officer
+	var/mob/living/simple_animal/hostile/lizard/lizard
