@@ -282,7 +282,7 @@ GLOBAL_LIST(tesla_zap_check)
 	//Alright, we've done our loop, now lets see if was anything interesting in range
 	if(closest_atom)
 		//common stuff
-		source.Beam(closest_atom, icon_state="lightning[rand(1,12)]", time=5, maxdistance = INFINITY)
+		tesla_bolt_draw(source, closest_atom, 5) // hippie -- glowing forked bolts (hippiestation/code/modules/power/tesla_looks.dm)
 		if(!(tesla_flags & TESLA_ALLOW_DUPLICATES))
 			LAZYSET(shocked_targets, closest_atom, TRUE)
 		var/zapdir = get_dir(source, closest_atom)

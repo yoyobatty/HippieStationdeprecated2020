@@ -311,6 +311,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/power/lighting.dm (user, not usr: null when a bot does it; lighting v2: a tube's glow keeps its strength when v2 dims the fixture's light, update_icon(); fire alarms keep full strength and night shift dims with day, update())
 ## code/modules/power/singularity/singularity.dm (eat() eats what is in reach and queues the rest for the fast pull loop: hippiestation/code/modules/power/singularity_pull.dm)
 ## code/modules/power/smes.dm (user, not usr: null when a bot does it)
+## code/modules/power/tesla/energy_ball.dm (tesla_zap() draws its bolt with tesla_bolt_draw(): hippiestation/code/modules/power/tesla_looks.dm)
 ## code/modules/power/turbine.dm (the console's power readout before the turbine first runs)
 ## code/modules/projectiles/guns/misc/blastcannon.dm (a pinless cannon's pin is made inside it)
 ## code/modules/projectiles/guns/misc/grenade_launcher.dm (user, not usr: null when a bot does it)
