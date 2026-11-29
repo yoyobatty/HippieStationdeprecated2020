@@ -14,6 +14,9 @@
 GLOBAL_VAR_INIT(distortion_counter, 0)
 GLOBAL_LIST_EMPTY(distortion_shockwaves) // client = how many shockwaves they're seeing right now
 GLOBAL_DATUM(gravity_lens_controller, /datum/gravity_lens_controller)
+/// Things besides the singularities that bend the view round them while their gravity_lens_size() is above 0 (a supermatter
+/// near delamination). Added with gravity_lens_add()
+GLOBAL_LIST_EMPTY(gravity_lens_extra)
 // The lens is a few ripples stacked on top of each other, a wide one over the whole disc and smaller ones over its core,
 // as list(name, share of the radius, share of the strength). Ripples with the same period and falloff are drawn in one pass.
 GLOBAL_LIST_INIT(gravity_lens_layers, list(list("gravity_lens_disc", 1, 0.5), list("gravity_lens_mid", 0.6, 0.5), list("gravity_lens_core", 0.3, 0.6)))
@@ -115,6 +118,18 @@ GLOBAL_LIST_INIT(gravity_lens_layers, list(list("gravity_lens_disc", 1, 0.5), li
 	. = ..()
 	gravity_lens_wake()
 
+/// How strongly something bends the view round it, on the singularity's scale of sizes (1 to 11); 0 for not at all
+/atom/proc/gravity_lens_size()
+	return 0
+
+/obj/singularity/gravity_lens_size()
+	return current_size
+
+/// Has the lens bend the view round `A` too, for as long as its gravity_lens_size() is above 0 and it exists
+/proc/gravity_lens_add(atom/A)
+	GLOB.gravity_lens_extra |= A
+	gravity_lens_wake()
+
 /**
   * Bends the view of everyone near a singularity around it, the way its gravity would bend the light. Only the
   * background is bent, the space and parallax layers and the floor, all in step with each other. Everything on the game
@@ -132,6 +147,11 @@ GLOBAL_LIST_INIT(gravity_lens_layers, list(list("gravity_lens_disc", 1, 0.5), li
 		if(istype(S, /obj/singularity/narsie) || istype(S, /obj/singularity/energy_ball))
 			continue
 		lenses += S
+	for(var/atom/A as anything in GLOB.gravity_lens_extra)
+		if(QDELETED(A))
+			GLOB.gravity_lens_extra -= A
+		else if(A.z && A.gravity_lens_size() > 0)
+			lenses += A
 	// Where the rings have got to in their flow inwards. When it wraps round the pattern is exactly the same as it
 	// was one period ago, so the rings jump back without anyone seeing it.
 	var/phase = round(world.time) % GRAVITY_LENS_FLOW_TIME
@@ -145,19 +165,19 @@ GLOBAL_LIST_INIT(gravity_lens_layers, list(list("gravity_lens_disc", 1, 0.5), li
 		STOP_PROCESSING(SSfastprocess, src)
 		GLOB.gravity_lens_controller = null
 
-/datum/gravity_lens_controller/proc/lens_radius(obj/singularity/S)
-	return max(GRAVITY_LENS_MIN_RADIUS, S.current_size * GRAVITY_LENS_RADIUS_PER_SIZE)
+/datum/gravity_lens_controller/proc/lens_radius(atom/S)
+	return max(GRAVITY_LENS_MIN_RADIUS, S.gravity_lens_size() * GRAVITY_LENS_RADIUS_PER_SIZE)
 
 /datum/gravity_lens_controller/proc/update_client(client/C, list/lenses, flow, wrapped)
 	var/list/planes = distortion_planes(C.mob, TRUE)
 	if(!planes.len)
 		return
-	var/obj/singularity/nearest
+	var/atom/nearest
 	var/nearest_distance = INFINITY
 	var/list/nearest_offset
 	if(lenses.len)
 		var/view_reach = distortion_view_reach(C)
-		for(var/obj/singularity/S in lenses)
+		for(var/atom/S as anything in lenses)
 			var/list/offset = distortion_offset(C, S)
 			if(!offset)
 				continue
@@ -171,7 +191,7 @@ GLOBAL_LIST_INIT(gravity_lens_layers, list(list("gravity_lens_disc", 1, 0.5), li
 	var/radius
 	var/shift
 	if(nearest)
-		strength = clamp(nearest.current_size * GRAVITY_LENS_SIZE_PER_SIZE, 3, GRAVITY_LENS_MAX_SIZE)
+		strength = clamp(nearest.gravity_lens_size() * GRAVITY_LENS_SIZE_PER_SIZE, 3, GRAVITY_LENS_MAX_SIZE)
 		strength *= 1 + sin(world.time * 15) * GRAVITY_LENS_SHIMMER // slowly pulses
 		radius = lens_radius(nearest) * world.icon_size
 		shift = GRAVITY_LENS_PERIOD * (1 - flow) // shifting the radius by a period moves the rings inwards by one

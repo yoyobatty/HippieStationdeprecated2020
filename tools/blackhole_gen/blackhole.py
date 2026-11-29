@@ -2,9 +2,9 @@
 
     python tools/blackhole_gen/blackhole.py [--size 320] [--frames 24] [--preview]     (from the repo root)
 
-Writes hippiestation/icons/effects/black_hole.dmi: "hole" (the hole, its disk and photon ring, animated), "glow" (the same
-lit parts for the emissive planes), and "lens" (a displacement map: how far the light from behind is bent, read by the floor
-and game world planes). --preview also writes data/previews/black_hole/*.png.
+Writes hippiestation/icons/effects/black_hole.dmi: "hole" (the hole, its disk and photon ring, animated) and "glow" (the same
+lit parts for the emissive planes). --preview also writes data/previews/black_hole/*.png. The view round it is bent by the
+singularity's ripple lens (effects_distortion.dm); lens_map() (a displace filter's map, a thin lens) is kept for other uses.
 
 The physics, in units of the hole's mass (M = 1, horizon at r = 2):
 - Each ray from the camera is traced back along a null geodesic, u'' = 3u^2 - u (u = 1/r, against the angle phi in the ray's
@@ -102,7 +102,7 @@ def ring_noise(theta, logr, seed, frame, frames):
 
 
 def render(size=320, frames=24, inclination=80.0, fov=26.0, seed=4):
-    """(frames, size, size, 4) hole images, (frames, ..) glow images, and the (size, size, 4) lens map"""
+    """(frames, size, size, 4) hole images and (frames, ..) glow images"""
     half = size / 2
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
     # Sky coordinates in M: x right, y up
@@ -208,8 +208,7 @@ def render(size=320, frames=24, inclination=80.0, fov=26.0, seed=4):
     glows = np.stack(glows)
     holes = soften(holes)
     glows = soften(glows)
-    lens = lens_map(size, fov)
-    return holes, glows, lens
+    return holes, glows
 
 
 def soften(imgs):
@@ -254,8 +253,8 @@ def main():
     ap.add_argument("--preview", action="store_true")
     ap.add_argument("--out", default=os.path.join(ROOT, "hippiestation", "icons", "effects", "black_hole.dmi"))
     a = ap.parse_args()
-    holes, glows, lens = render(a.size, a.frames, a.inclination)
-    write_dmi_sized(a.out, a.size, [("hole", list(holes), 2), ("glow", list(glows), 2), ("lens", [lens], 1)])
+    holes, glows = render(a.size, a.frames, a.inclination)
+    write_dmi_sized(a.out, a.size, [("hole", list(holes), 2), ("glow", list(glows), 2)])
     print(a.out, os.path.getsize(a.out) // 1024, "KB")
     if a.preview:
         from PIL import Image
@@ -266,7 +265,6 @@ def main():
             im = holes[i]
             rgb = bg * (1 - im[..., 3:]) + im[..., :3] * im[..., 3:]
             Image.fromarray((rgb * 255).astype(np.uint8)).save(os.path.join(d, f"hole_{i}.png"))
-        Image.fromarray((lens[..., :3] * 255).astype(np.uint8)).save(os.path.join(d, "lens.png"))
 
 
 def write_dmi_sized(path, size, states):
