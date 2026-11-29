@@ -1260,3 +1260,56 @@
 
 /datum/bot_scenario/disposals_prank/deathtrap/fight/make_goal()
 	return null
+
+// ---------------------------------------------------------------------------------------------
+// Re-airing a room (goals/atmos_reair.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/reair_room
+	name = "atmos: a hole's just been shut and the room's thin, the technician brings an air canister and fills it"
+	desc = "The room's at half pressure, its hole just patched. An air canister across the room: the atmos technician drags it over, sets it to one atmosphere, opens it, and shuts it again once the room's back up."
+	job = "Atmospheric Technician"
+	time_limit = 90 SECONDS
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#..X...Q.#",
+		"#........#",
+		"##########")
+	var/obj/machinery/portable_atmospherics/canister/air/canister
+	var/turf/hole
+
+/datum/bot_scenario/duty/reair_room/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/reair_room")
+
+/datum/bot_scenario/duty/reair_room/setup()
+	canister = place("Q", new /obj/machinery/portable_atmospherics/canister/air(first_marker("Q")))
+	hole = first_marker("X")
+	for(var/turf/open/T in arena_area)
+		var/datum/gas_mixture/G = T.return_air()
+		for(var/gas in G.moles)
+			G.moles[gas] *= 0.5
+		T.air_update_turf()
+	var/list/shut = GLOB.vars["bot_shut_holes"]
+	if(islist(shut))
+		shut[hole] = world.time
+
+/datum/bot_scenario/duty/reair_room/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/gas_mixture/G = hole.return_air()
+	if(G.return_pressure() >= 90 && !canister.valve_open && get_dist(canister, hole) <= 3)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/reair_room/on_timeout()
+	var/datum/gas_mixture/G = hole.return_air()
+	fail_reason = "the room at [round(G.return_pressure())] kPa, the canister [canister.valve_open ? "open" : "shut"], [get_dist(canister, hole)] tiles from the hole"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/reair_room/release_run()
+	var/list/shut = GLOB.vars["bot_shut_holes"]
+	if(islist(shut))
+		shut -= hole
+	qdel(canister)
