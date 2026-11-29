@@ -4,6 +4,7 @@
 #   ... colour                                                 only coloured or near-white pixels (the off state dims it all)
 #   ... changed                                                also coloured pixels that clearly differ, brighter or not
 #   ... saturated                                              only strongly coloured pixels (no smoke, blades, grey casing)
+#   ... vivid                                                  only deep colours (no pale tint painted round a lamp)
 #   ... box=x0,y0,x1,y1                                        only pixels inside that rectangle
 #   <sheet>: !<state> ...                                      never a mask for those, whatever pattern would
 #   <sheet>: *<suffix> - *<other suffix>                       every state that has an off twin by that pattern ("* - *-off")
@@ -41,6 +42,8 @@ icons/obj/chemical.dmi: dispenser bright=150
 icons/obj/chemical.dmi: mixer0 - mixer0_nopower
 icons/obj/chemical.dmi: mixer1 - mixer1_nopower
 icons/obj/vending.dmi: smartfridge1 smartfridge2 smartfridge3 - smartfridge-off changed
+# SMES lamps: their 2x2 cores only, not the pale tint painted round each (lit, the tint glowed and the panel bloomed into one block)
+icons/obj/power.dmi: smes-op0 smes-op1 smes-oc0 smes-oc1 bright=1 vivid
 
 # Handheld, worn and eyes
 icons/obj/lighting.dmi: lampgreen-on - lampgreen box=13,2,27,11

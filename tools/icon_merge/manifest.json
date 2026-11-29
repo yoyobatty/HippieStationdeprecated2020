@@ -4394,7 +4394,8 @@
    "ccharger1"
   ],
   "glow": [
-   "icons/obj/power.dmi: light1 light0 - light-p"
+   "icons/obj/power.dmi: light1 light0 - light-p",
+   "icons/obj/power.dmi: smes-op0 smes-op1 smes-oc0 smes-oc1 bright=1 vivid"
   ],
   "glow_colours": {
    "light0_glow": [
@@ -4404,15 +4405,35 @@
    "light1_glow": [
     "#37FF37",
     3
+   ],
+   "smes-oc0_glow": [
+    "#FFC104",
+    4
+   ],
+   "smes-oc1_glow": [
+    "#FFC104",
+    2
+   ],
+   "smes-op0_glow": [
+    "#FF3412",
+    4
+   ],
+   "smes-op1_glow": [
+    "#41FF0E",
+    4
    ]
   },
   "glow_hand": [],
   "glow_made": [
    "light1_glow",
-   "light0_glow"
+   "light0_glow",
+   "smes-op0_glow",
+   "smes-op1_glow",
+   "smes-oc0_glow",
+   "smes-oc1_glow"
   ],
   "only": {},
-  "out": "a5dcddbee70543348cab1fd1bb857d0e44809068",
+  "out": "0cc6b615bf353f6b1d11c120562f1bc77c0809eb",
   "replaced": [
    "apcox-0",
    "apcox-1",

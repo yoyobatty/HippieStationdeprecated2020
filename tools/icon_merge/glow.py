@@ -12,7 +12,9 @@ tg draws most screens and indicator lights into the machine's own sprite, so tho
 (intercom-p), where the grey casing comes out brighter too. "changed" also keeps coloured pixels that clearly differ from
 the off state, brighter or not: for off states that blank the screen with a flat bright panel (some vending machines).
 "saturated" keeps only strongly coloured pixels, not even near-white ones: a lamp's light, not the smoke, fan blades or
-grey casing that change with it. "box=x0,y0,x1,y1" keeps only pixels inside that rectangle (0,0 top left): a row of LEDs.
+grey casing that change with it. "vivid" keeps only deep colours, not the pale tint painted round a small lamp to fake its
+glow in a lit room (the SMES's lamps): lit, that tint glowed too and the bloom ran a panel of lamps into one block.
+"box=x0,y0,x1,y1" keeps only pixels inside that rectangle (0,0 top left): a row of LEDs.
 "<sheet>: !<state> ..." never makes a mask for those states, whatever pattern would: things with no light of their own.
 
 A "<lit>_glow" state already in the merged sheet (drawn by hand in the Hippie twin) wins over the made one, which is how a
@@ -41,6 +43,7 @@ RECOLOURED = 60     # or this much change in some channel, if it's not dark
 RECOLOURED_LUMA = 80
 COLOURED = 48       # "colour": channel spread a kept pixel needs, unless it's near white
 NEAR_WHITE = 200
+VIVID_FLOOR = 160   # "vivid": a kept pixel's weakest channel is under this (the SMES's lamp tints are 196 and up)
 
 
 def read_rules():
@@ -58,7 +61,7 @@ def read_rules():
             rules.setdefault(sheet, []).append((' '.join(line.split()), [w[1:] for w in words], None, None, {'never'}))
             continue
         flags = set()
-        while words and (words[-1] in ('colour', 'changed', 'saturated') or words[-1].startswith('box=')):
+        while words and (words[-1] in ('colour', 'changed', 'saturated', 'vivid') or words[-1].startswith('box=')):
             flags.add(words.pop())
         off, cut = None, None
         if '-' in words:
@@ -122,6 +125,8 @@ def mask_frame(lit_im, off_im, cut, flags=frozenset()):
                 keep = coloured(p)
             if keep and 'saturated' in flags:
                 keep = max(p[0], p[1], p[2]) - min(p[0], p[1], p[2]) >= COLOURED
+            if keep and 'vivid' in flags:
+                keep = min(p[0], p[1], p[2]) < VIVID_FLOOR and max(p[0], p[1], p[2]) - min(p[0], p[1], p[2]) >= COLOURED
             if keep:
                 dst[x, y] = p
                 kept += 1

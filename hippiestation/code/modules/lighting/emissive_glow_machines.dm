@@ -91,12 +91,14 @@
 	if((stat & BROKEN) || panel_open)
 		set_emissive_glow(null)
 		return
+	// The lamps glow by their masks, their 2x2 cores (glow.txt): the pale tint painted round each lamp glowed too, and the bloom
+	// ran the panel into one flat yellow block in the dark. The charge bar has no tint round it.
 	var/list/lights = list()
-	lights += emissive_glow(icon, outputting ? "smes-op1" : "smes-op0", SOUTH, emissive_glow_alpha)
+	lights += emissive_glow(icon, outputting ? "smes-op1_glow" : "smes-op0_glow", SOUTH, emissive_glow_alpha)
 	if(inputting)
-		lights += emissive_glow(icon, "smes-oc1", SOUTH, emissive_glow_alpha)
+		lights += emissive_glow(icon, "smes-oc1_glow", SOUTH, emissive_glow_alpha)
 	else if(input_attempt)
-		lights += emissive_glow(icon, "smes-oc0", SOUTH, emissive_glow_alpha)
+		lights += emissive_glow(icon, "smes-oc0_glow", SOUTH, emissive_glow_alpha)
 	var/charge_level = chargedisplay()
 	if(charge_level > 0)
 		lights += emissive_glow(icon, "smes-og[charge_level]", SOUTH, emissive_glow_alpha)
