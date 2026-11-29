@@ -608,7 +608,9 @@
 		return
 	// A hijacker in its fire suit on its tank, in the fire it set on the shuttle (goals/hijack_plasma.dm): that's where it means to be. In
 	// batch hj5 seven had the canister aboard and every one dropped the fire for "can't breathe here" as the plasma came out.
-	if(hijack_kitted && owner.internal && bot_aboard_shuttle(owner))
+	if(hijack_kitted && bot_aboard_shuttle(owner))
+		if(!owner.internal)
+			internals_on_for_work() //its tank open again: the reflex above shut it while the cabin's air was still good (batch hj6)
 		return
 	if(!in_the_flames() && (turf_air_is_breathable(get_turf(owner)) || is_space_protected_without_boots() || working_on_internals_at(get_turf(owner))))
 		return
