@@ -1488,3 +1488,91 @@
 	counts -= REF(arena_area)
 	for(var/atom/A in placed["k"] + placed["q"])
 		qdel(A)
+
+// ---------------------------------------------------------------------------------------------
+// Contraband sweeps (goals/contraband_sweep.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/contraband_sweep
+	name = "sweep: an officer goes through the lockers, finds a stashed emag and puts it in evidence"
+	desc = "Two shut lockers, an emag in one, and the evidence locker. The officer opens both, takes the emag, shuts them again, and puts the emag in the evidence locker."
+	job = "Security Officer"
+	time_limit = 90 SECONDS
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#..k..k..#",
+		"#.......q#",
+		"##########")
+	var/obj/item/card/emag/stash
+
+/datum/bot_scenario/duty/contraband_sweep/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/contraband_sweep")
+
+/datum/bot_scenario/duty/contraband_sweep/setup()
+	var/list/spots = markers["k"]
+	var/obj/structure/closet/empty_one = place("k", new /obj/structure/closet(spots[1]))
+	var/obj/structure/closet/stash_one = place("k", new /obj/structure/closet(spots[2]))
+	empty_one.close()
+	stash = new(stash_one)
+	stash_one.close()
+	var/obj/structure/closet/secure_closet/evidence/E = place("q", new /obj/structure/closet/secure_closet/evidence(first_marker("q")))
+	E.locked = FALSE
+	E.update_icon()
+
+/datum/bot_scenario/duty/contraband_sweep/post_spawn()
+	..()
+	brain.register_security()
+
+/datum/bot_scenario/duty/contraband_sweep/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/structure/closet/E = first_placed("q")
+	if(stash.loc != E)
+		return BOT_GYM_PENDING
+	for(var/obj/structure/closet/C in placed["k"])
+		if(C.opened)
+			return BOT_GYM_PENDING //shut again first
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/contraband_sweep/release_run()
+	var/list/swept = GLOB.vars["bot_swept_lockers"]
+	for(var/atom/A in placed["k"] + placed["q"])
+		swept -= REF(A)
+		qdel(A)
+	qdel(stash)
+
+/datum/bot_scenario/duty/evidence_hand_in
+	name = "sweep: an officer with an emag it picked up puts it in the evidence locker"
+	desc = "An officer with a found emag in its bag and the evidence locker in the room, no lockers to sweep. It puts the emag in evidence."
+	job = "Security Officer"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#######",
+		"#B...q#",
+		"#######")
+	var/obj/item/card/emag/found
+
+/datum/bot_scenario/duty/evidence_hand_in/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/contraband_sweep")
+
+/datum/bot_scenario/duty/evidence_hand_in/setup()
+	var/obj/structure/closet/secure_closet/evidence/E = place("q", new /obj/structure/closet/secure_closet/evidence(first_marker("q")))
+	E.locked = FALSE
+	E.update_icon()
+
+/datum/bot_scenario/duty/evidence_hand_in/post_spawn()
+	found = new(bot.back || get_turf(bot))
+	..()
+	brain.register_security()
+
+/datum/bot_scenario/duty/evidence_hand_in/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return found.loc == first_placed("q") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/evidence_hand_in/release_run()
+	qdel(first_placed("q"))
+	qdel(found)
