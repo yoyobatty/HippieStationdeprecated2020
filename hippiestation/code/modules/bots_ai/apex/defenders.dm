@@ -9,7 +9,7 @@
 // The surviving half is in apex/survivors.dm.
 
 /// Where people gather: what a strike is aimed at (goals/sabotage.dm sabotage_crowd_spot() picks from the same rooms)
-GLOBAL_LIST_INIT(bot_crowd_rooms, list(/area/crew_quarters/bar, /area/crew_quarters/cafeteria, /area/hallway/primary, /area/crew_quarters/fitness, /area/hallway/secondary/exit/departure_lounge))
+GLOBAL_LIST_INIT(bot_crowd_rooms, list(/area/crew_quarters/bar, /area/crew_quarters/cafeteria, /area/hallway/primary, /area/crew_quarters/fitness, /area/hallway/secondary/exit/departure_lounge, /area/shuttle/escape)) //the shuttle: a hijacker's plasma (goals/hijack_plasma.dm)
 /// Where a tank bomb is nobody's business either: what a saboteur's maxcap is left in (goals/sabotage_bomb.dm bomb_spot())
 GLOBAL_LIST_INIT(bot_no_bomb_rooms, list(/area/bridge, /area/security))
 /// Somebody seen dragging plasma into a crowd: REF -> until when it's not called in again

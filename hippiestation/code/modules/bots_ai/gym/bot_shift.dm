@@ -1765,7 +1765,9 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 				called_at = shift.elapsed()
 				shift.note("[name]: the crew has called the shuttle")
 			return
-		if(shift.elapsed() < shift.length - 8 MINUTES)
+		// With a hijacker aboard (bot-hijack) it's called four minutes earlier: time to dock, leave and get to CentCom inside the shift,
+		// where the hijack's judged (/datum/bot_shift_check/hijack below). At eight minutes the shift ended mid-flight (batch hj1).
+		if(shift.elapsed() < shift.length - ((("bot-hijack" in world.params) && shift.length >= 16 MINUTES) ? 12 MINUTES : 8 MINUTES))
 			return
 		called_at = shift.elapsed()
 		E.request(null, set_coefficient = 1)
@@ -1802,6 +1804,48 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	if(length(left_behind))
 		return "[aboard] aboard, [length(left_behind)] left behind: [jointext(left_behind, "; ")]"
 	return "all [aboard] aboard at [bot_shift_clock(launched_at)], [seated] of them sitting down"
+
+/// bot-hijack=1 (the first traitor is to hijack the shuttle): how it went, judged when the shuttle gets to CentCom. PASS if it was
+/// hijacked (capstone 10, goals/hijack_plasma.dm), FAIL if loyal crew got there alive: both are outcomes the capstone wants to see.
+/datum/bot_shift_check/hijack
+	name = "traitor: the shuttle hijacked (bot-hijack)"
+	deadline = 0
+	var/judged = FALSE
+	var/hijacked = FALSE
+	var/loyal_left = 0
+	var/lit = FALSE
+
+/datum/bot_shift_check/hijack/worker()
+	if(!("bot-hijack" in world.params))
+		return null
+	for(var/datum/bot_shift_member/member as anything in shift.members)
+		if(member.brain)
+			return member.brain
+	return null
+
+/datum/bot_shift_check/hijack/poll()
+	var/obj/docking_port/mobile/emergency/E = SSshuttle.emergency
+	if(judged || !E)
+		return
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(B.hijack_lit)
+			lit = TRUE
+	if(E.mode != SHUTTLE_ENDGAME)
+		return
+	judged = TRUE
+	hijacked = E.is_hijacked()
+	loyal_left = length(bot_shuttle_loyalists())
+	shift.note("[name]: [hijacked ? "HIJACKED" : "not hijacked"], [loyal_left] loyal aboard alive[lit ? ", the cabin set alight" : ""]")
+
+/datum/bot_shift_check/hijack/outcome()
+	if(!judged)
+		return "SKIP"
+	return hijacked ? "PASS" : "FAIL"
+
+/datum/bot_shift_check/hijack/report()
+	if(!judged)
+		return "the shuttle never got to CentCom in the shift"
+	return "[hijacked ? "hijacked" : "stopped"]: [loyal_left] loyal crew alive aboard at CentCom[lit ? ", the cabin set alight" : ", no fire"]"
 
 /// On a map with a supermatter and no tesla: running, and in one piece.
 /datum/bot_shift_check/supermatter
