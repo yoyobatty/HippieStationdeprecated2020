@@ -119,6 +119,13 @@
 	// The floor bends under the ripples
 	return list(filter(type = "displace", render_source = WATER_RIPPLE_RENDER_TARGET, size = POOL_REFRACTION))
 
+// No filters, so it's taken off the screen away from water: the plane draws the same without it
+/obj/screen/plane_master/water
+	name = "water plane master"
+	plane = WATER_PLANE
+	appearance_flags = PLANE_MASTER
+	water_effect_removable = TRUE
+
 /obj/screen/plane_master/water_edge
 	name = "water edge plane master"
 	plane = WATER_EDGE_PLANE
@@ -183,11 +190,11 @@
 	water_effect_only = TRUE
 
 /obj/screen/plane_master/water_relief_shade/water_filters()
-	// 1 + 0.18 * (how much it faces the light), so lit sides come out white and the multiply leaves them alone.
-	// Blue darkens less, so shade goes deeper blue, not grey
+	// 1 + 0.045 * (how much it faces the light), so lit sides come out white and the multiply leaves them alone.
+	// Blue darkens less, so shade goes deeper blue, not grey. A quarter of the first look's 0.18 (Paradise 2b19c96424d)
 	return list(
 		filter(type = "layer", render_source = WATER_RIPPLE_RENDER_TARGET),
-		filter(type = "color", color = list(-0.216, -0.216, -0.144, 0, -0.288, -0.288, -0.192, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1.252, 1.252, 1.168, 0)),
+		filter(type = "color", color = list(-0.054, -0.054, -0.036, 0, -0.072, -0.072, -0.048, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1.063, 1.063, 1.042, 0)),
 		filter(type = "alpha", render_source = WATER_MASK_RENDER_TARGET),
 	)
 
@@ -203,10 +210,10 @@
 	render_target = WATER_RELIEF_LIGHT_RENDER_TARGET
 
 /obj/screen/plane_master/water_relief_light/water_filters()
-	// Pale light, as strong as 0.18 * (how much it faces the light)
+	// Pale light, as strong as 0.045 * (how much it faces the light)
 	return list(
 		filter(type = "layer", render_source = WATER_RIPPLE_RENDER_TARGET),
-		filter(type = "color", color = list(0, 0, 0, -0.216, 0, 0, 0, -0.288, 0, 0, 0, 0, 0, 0, 0, 0, 0.85, 0.97, 1, 0.252)),
+		filter(type = "color", color = list(0, 0, 0, -0.054, 0, 0, 0, -0.072, 0, 0, 0, 0, 0, 0, 0, 0, 0.85, 0.97, 1, 0.063)),
 		filter(type = "alpha", render_source = WATER_MASK_RENDER_TARGET),
 	)
 
@@ -324,13 +331,17 @@
 	var/water_effects_on = FALSE
 	/// The glints over the lighting, on screen while the water effects are on
 	var/obj/screen/water_glint_relay/water_glints
+	/// The pool look's animated pieces, hidden on this player's screen while the water effects are on (set_pool_look_sources())
+	var/list/pool_look_sources
 
 /datum/hud/Destroy()
 	QDEL_NULL(water_glints)
+	QDEL_LIST(pool_look_sources)
 	return ..()
 
 /datum/hud/proc/set_water_effects(on)
 	water_effects_on = on
+	set_pool_look_sources(on)
 	var/client/viewer = mymob?.client
 	for(var/plane in plane_masters)
 		var/obj/screen/plane_master/master = plane_masters[plane]
@@ -349,6 +360,25 @@
 	// The game world bends under the water, while there's water about
 	var/obj/screen/plane_master/game_world = plane_masters["[GAME_PLANE]"]
 	game_world?.backdrop(mymob)
+
+/// Puts the pool look's animated pieces on this player's screen, all at once so they run in step, or takes them off. Every
+/// pool tile shows a copy of one (get_pool_look_copy()), so the light and ripples join up across tiles however late each tile
+/// came into view
+/datum/hud/proc/set_pool_look_sources(on)
+	var/client/viewer = mymob?.client
+	if(!viewer)
+		return
+	if(!on)
+		if(pool_look_sources)
+			viewer.screen -= pool_look_sources
+		return
+	if(!pool_look_sources)
+		pool_look_sources = list()
+		for(var/piece in GLOB.pool_look_synced)
+			for(var/px in 0 to 3)
+				for(var/py in 0 to 3)
+					pool_look_sources += new /obj/screen/pool_look_source(null, "[piece]-[px]-[py]")
+	viewer.screen |= pool_look_sources
 
 /// Takes the shown water planes off the player's screen, since each costs a full screen pass every frame
 /datum/hud/proc/remove_water_planes()
@@ -415,7 +445,11 @@ GLOBAL_DATUM(water_effects_watcher, /datum/water_effects_watcher)
 		var/near = !!water_effects_near(get_turf(C.eye))
 		if(near != hud.water_effects_on)
 			hud.set_water_effects(near)
-		else if(!near)
+		else if(near)
+			// Showing the hud again empties the screen, which takes the pool look's pieces off with it
+			if(!hud.pool_look_sources || !(hud.pool_look_sources[1] in C.screen))
+				hud.set_pool_look_sources(TRUE)
+		else
 			// Showing the hud again puts every plane master back on the screen
 			hud.remove_water_planes()
 

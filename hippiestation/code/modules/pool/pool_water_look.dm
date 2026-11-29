@@ -3,6 +3,9 @@
 // waves (pool_waves.dm) that bend the floor and what's under the water, reflections of the room in the surface, swimmers
 // waist deep and things sinking or floating (pool_swimmers.dm), rings and splashes when anything goes in, and wet footprints
 // after. Drained, a pool is its edge and floor. The controller's chemicals and blood tint the surface (set_pool_tint()).
+// Paradise's follow-up (2026-11-29): two webs of light drifting across the whole pool in step, ripples and glints coming and
+// going on top, the waterline lapping at the coping, the far wall under the water, the pool's tiles calmer when deep. Its sea
+// for beaches isn't here: tg's beach water never had the pool look.
 
 /turf/open/pool
 	icon = POOL_WATER_ICON
@@ -22,8 +25,12 @@
 	var/list/pool_edge_overlays
 	/// The darkening for how far the tile is from dry land, swapped when land nearby changes
 	var/mutable_appearance/pool_depth_underlay
-	/// The light on the pool floor, swapped when the depth changes
-	var/mutable_appearance/pool_caustics
+	/// The light drifting on the pool floor, swapped when the depth changes
+	var/list/pool_caustics
+	/// The depth's colours over the surface, swapped when the depth changes
+	var/mutable_appearance/pool_depth_tint
+	/// The pool's tiles calmed for the water's depth, swapped when the depth changes
+	var/mutable_appearance/pool_calm
 	/// Everything drawn only while there's water in the pool: rays, glints, foam, bubbles and the reflection's maps
 	var/list/pool_water_overlays
 	/// The waves of the pool this tile is part of
@@ -123,8 +130,8 @@ GLOBAL_LIST_INIT(pool_edge_floors, list(
 
 /// Colour and alpha of the light on the pool floor for each look
 GLOBAL_LIST_INIT(pool_caustic_colours, list(
-	"pool" = list("#B0FCF0", 255),
-	"deep" = list("#BEEBFF", 255),
+	"pool" = list("#8CFAF0", 255),
+	"deep" = list("#94F2FF", 255),
 ))
 
 /// How much of the light on the pool floor is left under 0, 1, 2 and 3 tiles of water
@@ -132,8 +139,8 @@ GLOBAL_LIST_INIT(pool_caustic_fade, list(1, 0.86, 0.72, 0.6))
 
 /// Colour and alpha of the water's surface for each look
 GLOBAL_LIST_INIT(pool_surface_colours, list(
-	"pool" = list("#00BAC4", 100),
-	"deep" = list("#3478BE", 125),
+	"pool" = list("#10C8E4", 95),
+	"deep" = list("#0EA2E6", 110),
 ))
 
 /// Gets a pool sprite appearance, made once and shared by every tile
@@ -148,6 +155,60 @@ GLOBAL_LIST_INIT(pool_surface_colours, list(
 		made[key] = appearance
 		. = appearance
 
+/// Pieces of the pool look that run across tiles, so every tile shows the same moment of them, see /obj/screen/pool_look_source
+GLOBAL_LIST_INIT(pool_look_synced, list("causticsa", "causticsb", "ripples"))
+
+/// Gets a tile's copy of one of the pool look's animated pieces, made once and shared. The copy shows the player's own hidden
+/// piece (set_pool_look_sources()), so all tiles are in step however late they were seen. With a colour it's light, added on
+/proc/get_pool_look_copy(state, plane, colour = null, alpha = 255)
+	var/static/list/made = list()
+	var/key = "[state]|[plane]|[colour]|[alpha]"
+	. = made[key]
+	if(!.)
+		var/mutable_appearance/copy = mutable_appearance(null, null, FLOAT_LAYER, plane)
+		// Kept in a list: a mutable appearance's render_source doesn't hold on to its text (BYOND 516.1689), so once the proc's
+		// own copy of it was gone, later text took its place and the copies showed nothing (tools/byond_reports/ma_render_source)
+		var/static/list/kept_names = list()
+		var/name = "*pool_look_[state]"
+		kept_names[name] = TRUE
+		copy.render_source = name
+		copy.color = colour
+		copy.alpha = alpha
+		if(colour)
+			copy.blend_mode = BLEND_ADD
+		made[key] = copy
+		. = copy
+
+/// Gets a coloured, see-through copy of an appearance, made once and shared
+/proc/get_pool_tint(mutable_appearance/base, colour, alpha)
+	var/static/list/made = list()
+	var/key = "[base.icon_state]|[base.plane]|[colour]|[alpha]"
+	. = made[key]
+	if(!.)
+		var/mutable_appearance/tint = new(base)
+		tint.color = colour
+		tint.alpha = alpha
+		. = made[key] = tint
+
+/// Gets a sprite from POOL_LOOKS_ICON, made once and shared
+/proc/get_pool_look_appearance(state, plane, layer = FLOAT_LAYER)
+	var/static/list/made = list()
+	var/key = "[state]|[plane]|[layer]"
+	. = made[key]
+	if(!.)
+		. = made[key] = mutable_appearance(POOL_LOOKS_ICON, state, layer, plane)
+
+/// One animated piece of the pool look, hidden on a player's screen: the pool's tiles copy it, see get_pool_look_copy()
+/obj/screen/pool_look_source
+	icon = POOL_LOOKS_ICON
+	screen_loc = "1,1"
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+
+/obj/screen/pool_look_source/Initialize(mapload, state)
+	. = ..()
+	icon_state = state
+	render_target = "*pool_look_[state]"
+
 /// Gets a pool sprite state as an icon for filters, made once
 /proc/get_pool_filter_icon(state)
 	var/static/list/made = list()
@@ -155,18 +216,17 @@ GLOBAL_LIST_INIT(pool_surface_colours, list(
 	if(!.)
 		. = made[state] = icon(POOL_WATER_ICON, state)
 
-/// Adds what only shows with water in the pool: shafts of light, glints, foam flecks, bubbles, and the reflection's mirror map
-/// and flat water for the waves to be drawn over
+/// Adds what only shows with water in the pool: glints, ripples, foam flecks, bubbles, and the reflection's mirror map and flat
+/// water for the waves to be drawn over
 /turf/open/pool/proc/add_water_overlays()
 	if(pool_water_overlays)
 		cut_overlay(pool_water_overlays)
-	var/list/light = GLOB.pool_caustic_colours[water_look]
 	var/tile = "[x % 4][3 - y % 4]"
 	pool_water_overlays = list(
-		// Shafts of light down through the water
-		get_pool_appearance("rays_[tile]", WATER_RAYS_PLANE, FLOAT_LAYER, light[1], light[2]),
-		// Glints, repeating every 4x4 tiles
-		get_pool_appearance("sparkle_[tile]", WATER_SHINE_PLANE),
+		// Glints flashing now and then, and thin ripple lines spreading on the surface, repeating every 4x4 tiles. On the water
+		// plane, which nothing bends (Paradise 2b19c96424d; the shafts of light down through the water went with it)
+		get_pool_look_appearance("sparkles-[x % 4]-[y % 4]", WATER_PLANE),
+		get_pool_look_copy("ripples-[x % 4]-[y % 4]", WATER_PLANE),
 		// Foam flecks, which only show at the water's edges and on steep waves
 		get_pool_appearance("foam_[tile]", WATER_FOAM_PLANE),
 		// Each tile mirrors the one above it into the water
@@ -197,6 +257,11 @@ GLOBAL_LIST_INIT(pool_surface_colours, list(
 		// Over the pool floor and under mobs, who get their own water from the waist down
 		new_overlays += get_pool_appearance("[base_icon_state]_water-[junction]", FLOAT_PLANE, FLOAT_LAYER, surface_colour, surface[2] + (pool_tint ? 40 : 0))
 		new_overlays += get_pool_appearance("[base_icon_state]_water-[junction]", WATER_MASK_PLANE)
+		// A pool's waterline lapping at the coping, and its north inner wall seen from the south, under the water
+		if(edge_style == "coping" || edge_style == "deck")
+			new_overlays += get_pool_look_appearance("[base_icon_state]_laps-[junction]", WATER_SHINE_PLANE)
+			if(!(junction & NORTH))
+				new_overlays += get_pool_look_appearance("[base_icon_state]_wall-[junction]", FLOAT_PLANE)
 	// With dry land south, the near edge is drawn over anyone in the pool so their legs don't show over it
 	if(!(junction & SOUTH))
 		new_overlays += get_pool_appearance("[base_icon_state]_lip-[junction]", GAME_PLANE, ABOVE_MOB_LAYER + 0.01)
@@ -233,11 +298,33 @@ GLOBAL_LIST_INIT(pool_surface_colours, list(
 		if(new_underlay)
 			underlays += new_underlay
 		pool_depth_underlay = new_underlay
-	// Light on the floor, fainter in deeper water. An overlay, so it's drawn over the depth's darkening
-	var/depth = clamp(round((depths[1] + depths[2] + depths[3] + depths[4]) / 4, 1), 0, POOL_MAX_DEPTH)
+	var/average = (depths[1] + depths[2] + depths[3] + depths[4]) / 4
+	// The pool's tiles calmer the deeper it is, as seen through more water; the depth's colours over the surface, deeper blue
+	// further from the edge, blended corner to corner (Paradise 2b19c96424d, abca8f4c946)
+	var/mutable_appearance/new_calm = filled ? get_pool_tint(get_pool_look_appearance("solid", POOL_FLOOR_PLANE), "#4595C7", round(40 + 20 * average)) : null
+	var/mutable_appearance/new_tint = filled ? get_pool_appearance("depth-[depths[1]][depths[2]][depths[3]][depths[4]]", FLOAT_PLANE) : null
+	if(new_calm != pool_calm)
+		if(pool_calm)
+			cut_overlay(pool_calm)
+		if(new_calm)
+			add_overlay(new_calm)
+		pool_calm = new_calm
+	if(new_tint != pool_depth_tint)
+		if(pool_depth_tint)
+			cut_overlay(pool_depth_tint)
+		if(new_tint)
+			add_overlay(new_tint)
+		pool_depth_tint = new_tint
+	// Two webs of light drifting through each other on the floor, the finer one in drifting bright patches, fainter in deeper
+	// water. Overlays, so they're drawn over the depth's darkening
+	var/depth = clamp(round(average, 1), 0, POOL_MAX_DEPTH)
 	var/list/light = GLOB.pool_caustic_colours[water_look]
-	var/mutable_appearance/new_caustics = filled ? get_pool_appearance("caustics_[x % 4][3 - y % 4]", POOL_FLOOR_PLANE, FLOAT_LAYER, light[1], round(light[2] * GLOB.pool_caustic_fade[depth + 1])) : null
-	if(new_caustics != pool_caustics)
+	var/fade = round(light[2] * GLOB.pool_caustic_fade[depth + 1])
+	var/list/new_caustics = filled ? list(
+		get_pool_look_copy("causticsb-[x % 4]-[y % 4]", WATER_PLANE, light[1], fade),
+		get_pool_look_copy("causticsa-[x % 4]-[y % 4]", WATER_PLANE, light[1], fade),
+	) : null
+	if(new_caustics?[1] != pool_caustics?[1])
 		if(pool_caustics)
 			cut_overlay(pool_caustics)
 		if(new_caustics)

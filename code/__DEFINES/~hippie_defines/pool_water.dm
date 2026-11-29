@@ -3,6 +3,8 @@
 
 /// The water sprites
 #define POOL_WATER_ICON 'hippiestation/icons/turf/pool_water.dmi'
+/// The water's moving light, ripples and glints, and the waterline lapping at the coping (Paradise pool-water, 2026-11-29)
+#define POOL_LOOKS_ICON 'hippiestation/icons/turf/pool_looks.dmi'
 // Pool water smooths against pool water only (SMOOTH_GROUP_POOL_WATER, code/__HELPERS/icon_smoothing.dm): anything else is dry land
 
 // Hidden planes, read by the ones below
@@ -39,7 +41,10 @@
 
 // Drawn planes, under the floor plane, so reflections go between the water and what stands in it
 /// The bottom of a pool, seen through the water
-#define POOL_FLOOR_PLANE -22
+#define POOL_FLOOR_PLANE -23
+/// The light drifting through the water, ripples and glints: over the floor and under the water's colour, and bent by nothing,
+/// since bending one-pixel lines made them clump bright and vanish
+#define WATER_PLANE -22
 /// Pool water turfs: the pool's edge and the water's colour
 #define WATER_EDGE_PLANE -21
 /// Shafts of light down through the water, added on top
