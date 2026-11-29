@@ -12,7 +12,7 @@ GLOBAL_LIST_INIT(bot_round_machines, list(
 	"science" = list(/obj/machinery/computer/rdconsole, /obj/machinery/rnd/production/protolathe, /obj/machinery/rnd/server),
 	"security" = list(/obj/machinery/door_timer, /obj/machinery/computer/secure_data, /obj/machinery/computer/security),
 	"supply" = list(/obj/machinery/computer/cargo, /obj/machinery/requests_console),
-	"command" = list(/obj/machinery/computer/communications, /obj/machinery/computer/card),
+	"command" = list(/obj/machinery/computer/communications, /obj/machinery/computer/card, /obj/machinery/computer/crew, /obj/machinery/computer/security), //the bridge's crew monitor and cameras too (jobs scope wave 2 task 31)
 ))
 
 /// How many stops on a round.
