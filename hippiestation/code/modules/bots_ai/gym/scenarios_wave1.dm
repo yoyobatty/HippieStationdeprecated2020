@@ -210,3 +210,214 @@
 		log_line("the new-ID duty isn't a cargo technician's")
 		return
 	return ..()
+
+/// The HoP's PDA took in a cargo technician's card left for an access change (bm3_setK run2): the console never found it again, and the
+/// technician spent the shift locked out of the cargo bay.
+/datum/bot_scenario/pda_keeps_own_card
+	name = "tidying: somebody else's ID in its hand doesn't go into its own PDA, its own does"
+	desc = "A bot with an empty PDA holds a card in somebody else's name: its tidy-up leaves that card in its hand. Given its own card instead, the tidy-up puts that one in the PDA."
+	job = "Head of Personnel"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/verdict
+
+/datum/bot_scenario/pda_keeps_own_card/make_goal()
+	return null
+
+/datum/bot_scenario/pda_keeps_own_card/post_spawn()
+	..()
+	for(var/obj/item/card/id/mine in bot.GetAllContents())
+		qdel(mine)
+	var/obj/item/pda/P = new(bot)
+	bot.equip_to_slot_or_del(P, ITEM_SLOT_BELT)
+	var/obj/item/card/id/theirs = new(get_turf(bot))
+	theirs.registered_name = "Cass Cargo"
+	theirs.assignment = "Cargo Technician"
+	bot.put_in_active_hand(theirs)
+	brain.consolidate_id_into_pda()
+	if(P.id == theirs)
+		verdict = "put Cass Cargo's card into its own PDA"
+		return
+	var/obj/item/card/id/own = new(get_turf(bot))
+	own.registered_name = bot.real_name
+	own.assignment = "Head of Personnel"
+	theirs.forceMove(get_turf(bot))
+	bot.put_in_active_hand(own)
+	brain.consolidate_id_into_pda()
+	verdict = P.id == own ? "ok" : "didn't put its own card in its PDA"
+
+/datum/bot_scenario/pda_keeps_own_card/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!verdict)
+		return BOT_GYM_PENDING
+	if(verdict == "ok")
+		return BOT_GYM_PASS
+	fail_reason = verdict
+	return BOT_GYM_FAIL
+
+/// An airlock that counts its access-denied buzzes.
+/obj/machinery/door/airlock/bot_gym_counting
+	var/denies = 0
+
+/obj/machinery/door/airlock/bot_gym_counting/do_animate(animation)
+	if(animation == "deny")
+		denies++
+	return ..()
+
+/// 352 runs of three refusals in the same tick in 12 Bot Shifts (bm3_setK/L): a bot on an errand tried a door its card doesn't open, was
+/// buzzed, and tried it twice more at once before giving it up.
+/datum/bot_scenario/door_buzzes_once
+	name = "doors: on an errand, a door its card doesn't open buzzes at it once, not three times running"
+	desc = "A bot on a lawful walk to a table behind an airlock that wants Command access it hasn't got. The door turns it down once; it gives the door up and doesn't try it again straight after."
+	job = "Assistant"
+	time_limit = 20 SECONDS
+	layout = list(
+		"########",
+		"#B..Q.t#",
+		"########")
+	var/obj/machinery/door/airlock/bot_gym_counting/door
+	var/obj/item/card/id/card
+
+/datum/bot_scenario/door_buzzes_once/setup()
+	door = place("Q", new /obj/machinery/door/airlock/bot_gym_counting(first_marker("Q")))
+	door.req_access = list(ACCESS_HEADS)
+
+/datum/bot_scenario/door_buzzes_once/post_spawn()
+	..()
+	card = give_job_id(list(ACCESS_HEADS)) //the route's planned through the door with this...
+
+/datum/bot_scenario/door_buzzes_once/make_goal()
+	var/obj/structure/table/T = locate() in first_marker("t")
+	addtimer(CALLBACK(src, PROC_REF(lose_access)), 2) //...and the card's lost it by the time the bot's at the door, as a demotion does
+	return new /datum/bot_goal/walk_up_to(T || first_marker("t"))
+
+/datum/bot_scenario/door_buzzes_once/proc/lose_access()
+	if(card)
+		card.access = list()
+
+/datum/bot_scenario/door_buzzes_once/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(door.denies > 1)
+		fail_reason = "buzzed [door.denies] times"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 15 SECONDS ? (door.denies == 1 ? BOT_GYM_PASS : BOT_GYM_FAIL) : BOT_GYM_PENDING
+
+/datum/bot_scenario/door_buzzes_once/on_timeout()
+	fail_reason = "buzzed [door.denies] times"
+	return door.denies == 1 ? BOT_GYM_PASS : BOT_GYM_FAIL
+
+/datum/bot_scenario/door_buzzes_once/release_run()
+	qdel(door)
+
+// ---------------------------------------------------------------------------------------------
+// The clown's pranks (goals/clown_pranks.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Letters: B the clown, C the Captain.
+/datum/bot_scenario/duty/clown_pie
+	name = "clown: a cream pie in its bag, it walks up to the Captain and creams him"
+	desc = "A clown with a cream pie in its bag and the Captain across the room. It gets within throwing range, takes the pie in hand and throws it: the Captain's creamed."
+	job = "Clown"
+	time_limit = 40 SECONDS
+	kit_backpack = list(/obj/item/reagent_containers/food/snacks/pie/cream, /obj/item/bikehorn)
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#......C.#",
+		"##########")
+	var/mob/living/carbon/human/captain
+
+/datum/bot_scenario/duty/clown_pie/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/clown_pie")
+
+/datum/bot_scenario/duty/clown_pie/post_spawn()
+	..()
+	captain = second_bot(first_marker("C"), "Cal Captain")
+	captain.mind.assigned_role = "Captain"
+
+/datum/bot_scenario/duty/clown_pie/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return captain?.creamed ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/clown_pie/on_timeout()
+	fail_reason = "the Captain's face is clean"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/clown_crayon
+	name = "clown: a crayon in its bag, it draws something on the floor"
+	desc = "A clown with a red crayon. It picks a drawing on the crayon's window and draws it on the arena floor."
+	job = "Clown"
+	time_limit = 30 SECONDS
+	kit_backpack = list(/obj/item/toy/crayon/red)
+	layout = list(
+		"#########",
+		"#B......#",
+		"#.......#",
+		"#########")
+
+/datum/bot_scenario/duty/clown_crayon/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/clown_crayon")
+
+/datum/bot_scenario/duty/clown_crayon/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/turf/T in arena_area)
+		if(locate(/obj/effect/decal/cleanable/crayon) in T)
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/clown_ambush
+	name = "clown: hides in a locker, and jumps out at somebody walking past"
+	desc = "A clown and an empty locker. It climbs in and pulls the door shut; once somebody comes up beside the locker it bursts out with a honk."
+	job = "Clown"
+	time_limit = 60 SECONDS
+	kit_backpack = list(/obj/item/bikehorn)
+	layout = list(
+		"#########",
+		"#B......#",
+		"#....Q..#",
+		"#.......#",
+		"#########")
+	var/obj/structure/closet/locker
+	var/mob/living/carbon/human/passer
+	var/hid = FALSE
+
+/datum/bot_scenario/duty/clown_ambush/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/clown_ambush")
+
+/datum/bot_scenario/duty/clown_ambush/setup()
+	locker = place("Q", new /obj/structure/closet(first_marker("Q")))
+
+/datum/bot_scenario/duty/clown_ambush/post_spawn()
+	..()
+	passer = second_bot(first_marker("B"), "Pip Passer")
+	passer.forceMove(locate(arena_area.x, arena_area.y, arena_area.z) || get_turf(passer))
+
+/datum/bot_scenario/duty/clown_ambush/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.loc == locker && !hid)
+		hid = TRUE
+		addtimer(CALLBACK(src, PROC_REF(walk_past)), 3 SECONDS)
+	if(hid && bot.loc != locker && locker.opened)
+		return get_dist(bot, passer) <= 2 ? BOT_GYM_PASS : BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/clown_ambush/proc/walk_past()
+	if(result != BOT_GYM_PENDING || QDELETED(passer))
+		return
+	var/turf/T = get_step(locker, WEST)
+	passer.forceMove(T)
+
+/datum/bot_scenario/duty/clown_ambush/on_timeout()
+	fail_reason = hid ? "hid, but never came out at them" : "never got in the locker"
+	return BOT_GYM_FAIL

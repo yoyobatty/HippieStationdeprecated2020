@@ -743,6 +743,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		// is somewhere it has no business being (pursuit_is_lawful(), bot_movement.dm).
 		if(pursuit_is_lawful())
 			bot_log(src, "[D] won't open for me - going another way")
+			door_refused_for_good(D)
 			return FALSE
 		if(medical_kept_out_of(D))
 			return FALSE
@@ -755,7 +756,10 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		bot_log(src, "[D] didn't open - access denied, trying to hack it ([describe_pursuit_purpose()])")
 		if(try_hack_door(D))
 			return TRUE
-		return try_smash_door(D)
+		if(try_smash_door(D))
+			return TRUE
+		door_refused_for_good(D)
+		return FALSE
 		// Climbing (tables, racks, ...) is a MouseDrop_T (drag-yourself-onto-it) mechanic,
 	// not attack_hand() - call the structure's own climb proc directly rather than
 	// trying to simulate the drag. But only if the bot isn't already standing on a
@@ -1324,6 +1328,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	var/obj/item/card/id/id_card = owner.get_idcard(TRUE)
 	if(!id_card || istype(id_card.loc, /obj/item/pda))
 		return FALSE //no card carried, or already done
+	if(id_card.registered_name != owner.real_name)
+		return FALSE //somebody else's in its hand: the HoP's PDA swallowed a cargo technician's card left for an access change (bm3_setK run2),
+		//the console then never found it, and the technician went the rest of the shift locked out of the cargo bay
 	var/obj/item/pda/pda = locate(/obj/item/pda) in owner
 	if(!pda || pda.id)
 		return FALSE //no PDA carried, or its slot's already got a card in it
@@ -1973,6 +1980,13 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		|| istype(current_goal, /datum/bot_goal/wrench_grounding_rod) \
 		|| istype(current_goal, /datum/bot_goal/activate_field_generator) \
 		|| istype(current_goal, /datum/bot_goal/activate_atmos_pump)
+
+/// A door that's turned it down with nothing it can do about it (no access, nothing to pry, hack or smash it with): the next failure on it
+/// gives up on it, as a player gives up after one buzz. It took three goes in the same tick before, each one the door's access-denied
+/// buzz: 352 of those runs in 12 Bot Shifts (bm3_setK/L), 66 of them at Medbay's doors.
+/datum/bot_brain/proc/door_refused_for_good(obj/machinery/door/D)
+	last_failed_blocker = D
+	failed_blocker_count = max(failed_blocker_count, 2)
 
 /datum/bot_brain/proc/handle_blocker_failure(atom/blocker)
 	// This used to try seek_tool_for_obstacle() FIRST, unconditionally, and only track
