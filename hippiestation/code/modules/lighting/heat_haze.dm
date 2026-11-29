@@ -23,7 +23,9 @@
 	. = ..()
 	if(!hazy)
 		return
-	add_overlay(lava_heat_haze((x * 7 + y * 13) % LAVA_HAZE_KINDS))
+	// Smoothed lava picks its haze by its edges, with the rest of its looks (lava_looks.dm)
+	if(!hot_looks)
+		add_overlay(lava_heat_haze((x * 7 + y * 13) % LAVA_HAZE_KINDS))
 	heat_haze_count(src, 1)
 
 /turf/open/lava/Destroy(force)
@@ -32,17 +34,19 @@
 	return ..()
 
 /// The ripple map over lava, `kind` 0 to LAVA_HAZE_KINDS - 1: half a tile wider than the tile each side and two tiles high, so a
-/// lake's tiles run into one haze. Made once and shared by every lava tile.
-/proc/lava_heat_haze(kind)
+/// lake's tiles run into one haze. Made once and shared by every lava tile. `side` "w", "e" or "we" (kinds 0 and 1 only): a
+/// pool's west or east edge, whose haze doesn't spill onto the ground there (Paradise ae5cb1f5646)
+/proc/lava_heat_haze(kind, side = "")
 	var/static/list/made = list()
-	. = made["[kind]"]
+	var/state = side ? "shimmer-[kind]-[side]" : "shimmer-[kind]"
+	. = made[state]
 	if(.)
 		return
-	var/mutable_appearance/shimmer = mutable_appearance('hippiestation/icons/effects/lava_haze.dmi', "shimmer-[kind]", plane = HEAT_HAZE_PLANE)
+	var/mutable_appearance/shimmer = mutable_appearance('hippiestation/icons/effects/lava_haze.dmi', state, plane = HEAT_HAZE_PLANE)
 	shimmer.appearance_flags = KEEP_APART | RESET_COLOR | RESET_ALPHA | RESET_TRANSFORM
 	shimmer.pixel_x = -16
 	. = shimmer
-	made["[kind]"] = .
+	made[state] = .
 
 // ---- Near something hazy: counted per chunk, a list of counts for each z-level
 
@@ -129,6 +133,11 @@ GLOBAL_DATUM(heat_haze_watcher, /datum/heat_haze_watcher)
 	for(var/plane in list("[FLOOR_PLANE]", "[GAME_PLANE]"))
 		var/obj/screen/plane_master/master = plane_masters[plane]
 		master?.backdrop(mymob)
+	// Lava's own planes, under the floor plane, bend with it too (lava_looks.dm)
+	for(var/plane in plane_masters)
+		var/obj/screen/plane_master/master = plane_masters[plane]
+		if(master.lava_effect)
+			master.backdrop(mymob)
 
 /obj/screen/plane_master/proc/add_heat_haze(mob/mymob)
 	if(!mymob?.hud_used?.heat_haze_on || mymob.client?.prefs?.graphics_quality() < GRAPHICS_QUALITY_MEDIUM)
