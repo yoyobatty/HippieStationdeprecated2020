@@ -104,3 +104,81 @@
 
 #undef BOT_IAN_GAP
 #undef BOT_IAN_REACH
+
+// ---------------------------------------------------------------------------------------------
+// The detective's camera (jobs scope wave 2 task 32)
+// ---------------------------------------------------------------------------------------------
+// A detective photographs the scene before it touches anything: a camera from wherever one's lying (the detective's office has one on both
+// maps), a photo of the body (camera afterattack(), the picture into its hand), and the photos left on the Security desk with the forensic
+// report (goals/job_extras.dm leave_report).
+
+/datum/bot_brain
+	/// Photos of the scene it's taken for the case it's on, to go on the desk with the report
+	var/list/case_photos
+	var/camera_looked_for = FALSE
+
+/datum/bot_duty/detective_camera
+	name = "picking up a camera"
+	jobs = list("Detective")
+	interval_min = 300
+	interval_max = 600
+
+/datum/bot_duty/detective_camera/try_start(datum/bot_brain/bot)
+	if(bot.camera_looked_for || bot.find_carried_tool(/obj/item/camera))
+		return FALSE
+	bot.camera_looked_for = TRUE //once a shift: a camera it can't get at isn't looked for again
+	var/atom/where = bot.find_lawful_item(/obj/item/camera, 80) //goals/clown_pranks.dm
+	if(!where)
+		return FALSE
+	var/datum/bot_goal/acquire_item_type/fetch = new
+	fetch.item_type = /obj/item/camera
+	fetch.lawful = TRUE
+	return bot.assign_goal(fetch)
+
+/// A photo of the body, if it has a camera with film in it. Never holds the case up: no camera, no photo.
+/datum/bot_step/paced/photograph_scene
+	max_clicks = 3
+	optional = TRUE //no camera: on to the scan
+	var/taken = FALSE
+
+/datum/bot_step/paced/photograph_scene/start(datum/bot_brain/bot)
+	taken = FALSE
+	var/obj/item/camera/C = bot.find_carried_tool(/obj/item/camera)
+	return C && C.pictures_left > 0
+
+/datum/bot_step/paced/photograph_scene/do_click(datum/bot_brain/bot)
+	var/mob/living/carbon/human/body = bot.current_goal?.target
+	var/obj/item/camera/C = bot.find_carried_tool(/obj/item/camera)
+	if(taken || QDELETED(body) || !C || !bot.ready_in_hand(C))
+		return FALSE
+	var/list/before = list()
+	for(var/obj/item/photo/P in bot.owner.GetAllContents())
+		before += P
+	bot.human_pause(body)
+	bot.use_item_on(C, body) //the shutter: camera afterattack()
+	taken = TRUE
+	wait_for = 2 SECONDS
+	for(var/obj/item/photo/P in bot.owner.GetAllContents() + range(1, bot.owner))
+		if(!(P in before) && (P.loc == bot.owner || P.loc?.loc == bot.owner || isturf(P.loc)))
+			if(isturf(P.loc))
+				bot.try_pickup_target(P)
+			bot.stow_or_drop(P)
+			LAZYADD(bot.case_photos, WEAKREF(P))
+			bot_log(bot, "DETECTIVE: photographed the scene in [get_area_name(body, TRUE)]")
+			bot_tally("crime scenes photographed")
+			break
+	return TRUE
+
+/datum/bot_step/paced/photograph_scene/finish(datum/bot_brain/bot)
+	return GOAL_STEP_SUCCESS
+
+/// The case's photos on the desk beside the report.
+/datum/bot_brain/proc/leave_case_photos(atom/desk)
+	for(var/datum/weakref/ref as anything in case_photos)
+		var/obj/item/photo/P = ref.resolve()
+		if(QDELETED(P) || !(P in owner.GetAllContents()) || !ready_in_hand(P))
+			continue
+		human_pause(desk)
+		use_item_on(P, desk)
+		bot_log(src, "left [P] on the desk with the report")
+	case_photos = null

@@ -1301,6 +1301,7 @@ GLOBAL_LIST_INIT(bot_clown_rehearsals, list("practises a pratfall, carefully.", 
 		return GOAL_STEP_FAIL //it's still in the hand: the desk wouldn't take it
 	bot_log(bot, "left [P] on the desk in [get_area_name(where, TRUE)]")
 	bot_tally("forensic reports filed")
+	bot.leave_case_photos(where) //goals/hop_extras.dm
 	bot_say(bot.owner, pick("Left the forensic report on the desk for Security.", "Case notes are on the desk, if anybody wants them.", "Report's on the desk. Prints and all."))
 	return GOAL_STEP_SUCCESS
 
