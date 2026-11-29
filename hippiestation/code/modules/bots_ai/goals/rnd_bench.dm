@@ -1218,7 +1218,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		return FALSE
 	var/obj/machinery/M = bot.next_department_upgrade()
 	if(!M)
-		return FALSE
+		return bot.return_department_rped(fab)
 	// Carried, on the techfab, or wherever it was set down in the department: one dropped putting out a techfab fire had the engineer
 	// printing a second
 	var/obj/item/storage/part_replacer/rped = bot.find_rped() || (locate(/obj/item/storage/part_replacer) in get_turf(fab))
@@ -1263,10 +1263,59 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	if(!next)
 		bot.upgrade_round = null
 		bot.rnd_bench_blocked_until = world.time + 3 MINUTES
-		return FALSE
+		return bot.return_department_rped(fab)
 	var/datum/bot_goal/fit_upgrades/fit = new(next)
 	fit.chain_duty = type
 	return bot.assign_goal(fit)
+
+/// The department's RPED back by its techfab once there's nothing left to fit: on the nearest table, or the floor beside it. Too big for any
+/// bag (WEIGHT_CLASS_HUGE), it went round in the engineer's hand for the rest of the shift and was set down "for a moment" for everything
+/// else it picked up (batch bm3_openB, 2026-11-28: 103 times, 79 of them by engineers). The next round finds it there (find_rped(), the
+/// department's loose one).
+/datum/bot_brain/proc/return_department_rped(obj/machinery/rnd/production/fab)
+	var/obj/item/storage/part_replacer/R = locate() in owner.held_items
+	if(!R || QDELETED(fab))
+		return FALSE
+	var/obj/structure/table/T = nearest_table(fab) //goals/clear_bag.dm
+	return assign_goal(new /datum/bot_goal/put_department_rped_back(R, T || fab))
+
+/datum/bot_goal/put_department_rped_back
+	lawful = TRUE
+	doing = "putting the RPED back"
+	var/obj/item/storage/part_replacer/rped
+
+/datum/bot_goal/put_department_rped_back/New(obj/item/storage/part_replacer/R, atom/where)
+	. = ..()
+	rped = R
+	target = where
+
+/datum/bot_goal/put_department_rped_back/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(rped) || !(rped in bot.owner.held_items))
+		target = null
+
+/datum/bot_goal/put_department_rped_back/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/robotics/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/set_rped_down())
+	return list(S)
+
+/// On the table, or, with none near, on the floor by the techfab: never clicked on the techfab itself, which an RPED would upgrade.
+/datum/bot_step/set_rped_down/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/put_department_rped_back/G = bot.current_goal
+	if(!istype(G) || QDELETED(G.rped) || !(G.rped in bot.owner.held_items))
+		return GOAL_STEP_SUCCESS
+	if(!bot.owner.Adjacent(G.target))
+		return GOAL_STEP_FAIL
+	bot.human_pause(G.target)
+	if(QDELETED(G.rped) || !(G.rped in bot.owner.held_items))
+		return GOAL_STEP_SUCCESS
+	if(istype(G.target, /obj/structure/table))
+		bot.use_tool_on(G.rped, G.target) //table/attackby(): put down on it
+	if(G.rped in bot.owner.held_items)
+		bot.owner.dropItemToGround(G.rped)
+	bot_log(bot, "left the RPED [istype(G.target, /obj/structure/table) ? "on the table" : "by [G.target]"] for next time")
+	return GOAL_STEP_SUCCESS
+
+/datum/bot_step/set_rped_down
 
 /// print_or_ask(), at the department's own techfab.
 /datum/bot_brain/proc/print_for_department(obj/machinery/rnd/production/fab, datum/design/D, amount)
