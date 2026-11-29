@@ -1313,3 +1313,38 @@
 	if(islist(shut))
 		shut -= hole
 	qdel(canister)
+
+/// Brigged, and a note on the record: when, where, how long, for what and by whom.
+/datum/bot_scenario/brigged/record_note
+	name = "brig: once the timer's started, the officer puts a note on the prisoner's security record"
+	desc = "The usual brigging, with a security record for the prisoner: once sentenced, the record's notes say the cell, the minutes, the charge and the officer."
+	var/datum/data/record/record
+
+/datum/bot_scenario/brigged/record_note/post_spawn()
+	..()
+	// A name of its own: runs side by side share the records, and find_record() takes the first by name
+	prisoner.real_name = "Pat Prisoner [run_index]"
+	prisoner.name = prisoner.real_name
+	var/obj/item/card/id/card = prisoner.wear_id
+	if(istype(card))
+		card.registered_name = prisoner.real_name
+	record = new
+	record.fields["name"] = prisoner.real_name
+	record.fields["id"] = "gym[rand(1, 99999)]"
+	record.fields["criminal"] = "*Arrest*"
+	record.fields["mi_crim"] = list()
+	record.fields["ma_crim"] = list()
+	record.fields["notes"] = "No notes."
+	GLOB.data_core.security += record
+
+/datum/bot_scenario/brigged/record_note/check()
+	. = ..()
+	if(. != BOT_GYM_PASS)
+		return
+	if(!findtext(record.fields["notes"], "brigged in"))
+		fail_reason = "notes: [record.fields["notes"]]"
+		return BOT_GYM_FAIL
+
+/datum/bot_scenario/brigged/record_note/release_run()
+	GLOB.data_core.security -= record
+	return ..()
