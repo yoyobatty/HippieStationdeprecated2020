@@ -1013,3 +1013,60 @@
 	UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
 	for(var/obj/O in placed["Q"] + placed["t"])
 		qdel(O)
+
+// ---------------------------------------------------------------------------------------------
+// Monsters on the station (goals/monster_response.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/monster_officer
+	name = "monsters: a space carp in the room, an officer goes for it before it bites anybody"
+	desc = "An officer with a baton and a carp at the far end of the room, held where it is. The officer takes it on."
+	job = "Security Officer"
+	time_limit = 20 SECONDS
+	kit_hands = list(/obj/item/melee/baton/loaded)
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#......X.#",
+		"##########")
+	var/mob/living/simple_animal/hostile/carp/carp
+
+/datum/bot_scenario/monster_officer/make_goal()
+	return null
+
+/datum/bot_scenario/monster_officer/post_spawn()
+	..()
+	brain.gym_scripted = FALSE
+	brain.register_security()
+	carp = new(first_marker("X"))
+	carp.AIStatus = AI_OFF //held where it is: it never goes for anybody, so a fight is the bot's own doing
+	carp.toggle_ai(AI_OFF)
+
+/datum/bot_scenario/monster_officer/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return brain.attacker == carp ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/monster_officer/release_run()
+	qdel(carp)
+
+/datum/bot_scenario/monster_officer/assistant
+	name = "monsters: a space carp in the room, a timid assistant gets clear of it"
+	desc = "The same carp, and an assistant with nothing to hit it with and little nerve: it doesn't stand about by it, it gets away."
+	job = "Assistant"
+	kit_hands = null
+
+/datum/bot_scenario/monster_officer/assistant/post_spawn()
+	brain.gym_scripted = FALSE
+	brain.nerve = 0.2
+	carp = new(first_marker("X"))
+	carp.toggle_ai(AI_OFF)
+	bot.forceMove(get_step(get_step(carp, WEST), WEST)) //two tiles from it, with the room behind it to get away into
+
+/datum/bot_scenario/monster_officer/assistant/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.attacker == carp)
+		fail_reason = "went for it with nothing to hit it with"
+		return BOT_GYM_FAIL
+	return istype(brain.current_goal, /datum/bot_goal/run_from) || get_dist(bot, carp) >= 6 ? BOT_GYM_PASS : BOT_GYM_PENDING
