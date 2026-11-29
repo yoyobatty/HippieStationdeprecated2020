@@ -342,7 +342,9 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		LAZYSET(called_out, ref, world.time + BOT_AI_CALLOUT_GAP)
 		say_it(":s [H.name], [get_area_name(T, TRUE)].")
 		bot_dispatch_security(T, H.name, owner) //goals/security_tactics.dm: the AI's radio call, so only if it gets out
-		if(istype(H.wear_suit, /obj/item/clothing/suit/space/hardsuit/nano))
+		// A nanosuit, or somebody who's killed (wanted for murder, or to be killed on sight): bolted in where they are, alone, for
+		// Security (the scenario backlog's "lockdowns and the AI bolting a killer in")
+		if(istype(H.wear_suit, /obj/item/clothing/suit/space/hardsuit/nano) || W.kill_on_sight || W.severity >= BOT_CRIME_MURDER)
 			lock_down_around(H)
 		return
 
