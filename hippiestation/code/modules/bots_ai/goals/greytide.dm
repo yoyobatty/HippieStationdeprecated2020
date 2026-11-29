@@ -412,6 +412,8 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	bot.stop_pursuit()
 	var/integrity_before = mark.obj_integrity
 	var/obj/target_now = mark
+	if(bot.owner.get_active_held_item() == W)
+		bot.wield_for_swing(W) //bot_fighting.dm
 	bot.use_item_on(W, target_now, TRUE)
 	if(QDELETED(target_now) || !bot.tide_value(target_now, W))
 		bot.things_smashed++

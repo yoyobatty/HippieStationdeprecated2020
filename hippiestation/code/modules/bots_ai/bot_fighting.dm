@@ -15,6 +15,21 @@
 	var/next_weapon_reach = 0
 
 /// How hard this hits in a bot's hands.
+/// A two-handed weapon in the active hand wielded before a swing at a thing, the other hand cleared for it (into the bag, or down):
+/// its force is half or less one-handed. An officer swung a fire axe one-handed at an alien egg for a minute (gym, 2026-11-29), and a
+/// greytider's smash spree did the same at every window. TRUE if it's ready to swing.
+/datum/bot_brain/proc/wield_for_swing(obj/item/W)
+	var/obj/item/twohanded/two = W
+	if(!istype(two) || two.wielded)
+		return TRUE
+	if(owner.get_active_held_item() != two)
+		return FALSE
+	var/obj/item/other = owner.get_inactive_held_item()
+	if(other && !istype(other, /obj/item/twohanded/offhand))
+		stow_or_drop(other)
+	two.wield(owner)
+	return two.wielded
+
 /proc/bot_weapon_force(obj/item/I)
 	if(I.item_flags & (NOBLUDGEON|ABSTRACT) || istype(I, /obj/item/twohanded/spear/explosive)) //a lance is for a nanosuit only (goals/fight_the_suit.dm)
 		return 0
