@@ -37,6 +37,11 @@ GLOBAL_LIST_EMPTY(bot_monster_called)
 		return R.revealed //an unrevealed one can't be seen
 	if(("neutral" in M.faction) || ("station" in M.faction))
 		return FALSE //somebody's pet, a friendly golem's summons
+	// Coded hostile but harmless: the janitor's lizard hunts cockroaches (MetaStation's Wags-His-Tail, 2 damage at most), and a dozen of
+	// the crew went for it in the dt1 batch
+	var/mob/living/simple_animal/hostile/S = M
+	if(istype(S) && S.melee_damage_upper < 5 && !S.ranged)
+		return FALSE
 	return TRUE
 
 /proc/bot_refresh_monsters()
