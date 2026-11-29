@@ -578,14 +578,14 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 // the bar duty still takes it off to pour the moment there's an order or the counter's short. Its breaks are its own.
 
 /// A spot behind the bar: a floor tile by one of the bar's drinks dispensers, nearest first, that it can get to.
-/datum/bot_brain/proc/behind_bar_spot()
+/datum/bot_brain/proc/behind_bar_spot(turf/not_here)
 	var/list/spots = list()
 	for(var/obj/machinery/chem_dispenser/drinks/D as anything in bot_instances_of(/obj/machinery/chem_dispenser/drinks))
 		if(QDELETED(D) || !in_bar(D))
 			continue
 		for(var/turf/open/T in get_adjacent_open_turfs(D))
-			if(in_bar(T) && !is_blocked_turf(T, TRUE) && !(locate(/obj/structure/chair) in T))
-				spots[T] = get_dist(owner, T)
+			if(T != not_here && in_bar(T) && !is_blocked_turf(T, TRUE) && !(locate(/obj/structure/chair) in T))
+				spots[T] = not_here ? rand(1, 10) : get_dist(owner, T) //moving along: any of them, not the nearest every time
 	return nearest_reachable_bar_thing(spots)
 
 /// Back behind the bar if it's wandered off, or a while longer there if it's there: TRUE if that's what it's gone to do.
@@ -593,7 +593,19 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	var/area/here = get_area(owner)
 	if(in_bar(owner))
 		for(var/obj/machinery/chem_dispenser/drinks/D in range(2, owner))
-			next_wander_time = max(next_wander_time, world.time + rand(1 MINUTES, 3 MINUTES)) //there: stays a while
+			// There: it stays a while, once. Every look used to push the stay on by another one to three minutes, so with nothing ordered a
+			// bartender stood on one tile for four minutes and more (sil1, w1a: 4 of 24 shifts flagged it frozen). After the stay it moves
+			// along behind the bar, as a bartender does between customers.
+			if(!bar_stay_until)
+				bar_stay_until = world.time + rand(40 SECONDS, 90 SECONDS)
+				next_wander_time = max(next_wander_time, bar_stay_until)
+				return FALSE
+			if(world.time < bar_stay_until)
+				return FALSE
+			bar_stay_until = 0
+			var/turf/along = behind_bar_spot(get_turf(owner))
+			if(along && along != get_turf(owner))
+				return assign_goal(new /datum/bot_goal/mind_the_bar(along))
 			return FALSE
 	if(!prob(70))
 		return FALSE
@@ -602,6 +614,10 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		return FALSE
 	bot_log_verbose(src, "back behind the bar from [here]")
 	return assign_goal(new /datum/bot_goal/mind_the_bar(T))
+
+/datum/bot_brain
+	/// Behind the bar: until when it stays where it is (start_minding_bar())
+	var/bar_stay_until = 0
 
 /datum/bot_goal/mind_the_bar
 	lawful = TRUE

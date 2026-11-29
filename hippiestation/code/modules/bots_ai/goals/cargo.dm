@@ -436,7 +436,9 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 			// ordered 50 glass four times in eight game minutes, for a staple, a call and a console request, and the 2000 credits of
 			// silver Science asked for then couldn't be afforded.
 			var/ordered_at = GLOB.bot_cargo_pack_ordered_at[pack.type]
-			if(asked && ordered_at && world.time < ordered_at + BOT_CARGO_SAME_PACK_GAP)
+			// Not a requests console's (its request has to come off the cargo console's list as an order), nor one due a delivery
+			// to somebody's door (bot_cargo_deliveries): in the sil1 batch both drills failed when "it's in the bay" answered them.
+			if(asked && ordered_at && world.time < ordered_at + BOT_CARGO_SAME_PACK_GAP && !asked.station_request && !GLOB.bot_cargo_deliveries[pack.type])
 				GLOB.bot_cargo_requests -= asked
 				if(asked.station_request && asked.station_request.status != "done")
 					asked.station_request.set_status("done", bot.station_request_name())
