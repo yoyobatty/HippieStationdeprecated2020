@@ -112,3 +112,19 @@
 			if(I.item == item_path && U.telecrystals >= I.cost && I.limited_stock != 0)
 				return TRUE
 	return FALSE
+
+/// In a fight with somebody now down, stunned or cuffed, nobody else about: the fight's off and they're binned. TRUE if it's on that.
+/datum/bot_brain/proc/try_deathtrap_on(mob/living/carbon/human/H)
+	if(!is_bot_traitor() || H.stat == DEAD || !isturf(H.loc) || H.buckled)
+		return FALSE
+	if(!(H.stat != CONSCIOUS || H.handcuffed || H.IsParalyzed() || H.IsUnconscious() || !(H.mobility_flags & MOBILITY_STAND)))
+		return FALSE
+	if(watched_by_anyone(list(H)))
+		return FALSE
+	var/obj/machinery/disposal/bin/B = bin_for(H) //goals/disposals.dm
+	if(!B)
+		return FALSE
+	disengage_combat("into the trap with them")
+	bot_log(src, "DEATHTRAP: [H] is down - into [B] with them")
+	bot_tally("deathtrap victims binned")
+	return assign_goal(new /datum/bot_goal/stuff_in_bin(H, B))

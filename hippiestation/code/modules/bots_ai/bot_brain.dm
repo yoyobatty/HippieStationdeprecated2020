@@ -419,6 +419,9 @@
 	if(QDELETED(attacker) || attacker.stat == DEAD)
 		disengage_combat("they're down")
 		return
+	// The death trap set (goals/sabotage_deathtrap.dm): somebody it's put down goes in a bin alive, not finished on the floor
+	if(deathtrap_ready && ishuman(attacker) && try_deathtrap_on(attacker))
+		return
 	// Crew fight to stop an attack, not to finish someone: once they're on the floor, cuffed or out cold, it's over. Two hunters
 	// kicked a greytider to death on a hallway floor, with a doctor one of them. Only somebody out for trouble puts the boot in.
 	var/mob/living/carbon/restrained = attacker

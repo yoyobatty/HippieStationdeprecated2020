@@ -1243,3 +1243,20 @@
 
 /datum/bot_scenario/monster_officer
 	var/mob/living/simple_animal/hostile/lizard/lizard
+
+/// In a fight, the trap set: the one it's knocked down goes in the bin alive, not finished on the floor.
+/datum/bot_scenario/disposals_prank/deathtrap/fight
+	name = "deathtrap: the trap set, a traitor in a fight with somebody it's knocked down puts them in the bin"
+	desc = "The trap's set. A traitor fighting a crewman who's on the floor, stunned: it stops hitting, drags them to the bin and flushes them."
+
+/datum/bot_scenario/disposals_prank/deathtrap/fight/post_spawn()
+	victim = stand_in(first_marker("C"), "Casey Visitor")
+	victim.Paralyze(40 SECONDS)
+	bot.mind.add_antag_datum(/datum/antagonist/traitor)
+	if("deathtrap_ready" in brain.vars)
+		brain.vars["deathtrap_ready"] = TRUE
+	brain.gym_scripted = FALSE
+	brain.on_attacked(victim, "punched", null) //in the fight with them
+
+/datum/bot_scenario/disposals_prank/deathtrap/fight/make_goal()
+	return null
