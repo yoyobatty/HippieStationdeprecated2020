@@ -37,7 +37,7 @@ GLOBAL_LIST_INIT(emissive_glow_sheets, list(
 	"icons/obj/machines/teleporter.dmi" = list("controller" = "controller_glow", "controller-c" = "controller-c_glow", "tele1" = "tele1_glow"),
 	"icons/obj/machines/turret_control.dmi" = list("control_kill" = "control_kill_glow", "control_standby" = "control_standby_glow", "control_stun" = "control_stun_glow"),
 	"icons/obj/monitors.dmi" = list("alarm0" = "alarm0_glow", "alarm1" = "alarm1_glow", "alarm2" = "alarm2_glow", "auth_on" = "auth_on_glow"),
-	"icons/obj/power.dmi" = list("light0" = "light0_glow", "light1" = "light1_glow"),
+	"icons/obj/power.dmi" = list("light0" = "light0_glow", "light1" = "light1_glow", "smes-oc0" = "smes-oc0_glow", "smes-oc1" = "smes-oc1_glow", "smes-op0" = "smes-op0_glow", "smes-op1" = "smes-op1_glow"),
 	"icons/obj/radio.dmi" = list("intercom" = "intercom_glow"),
 	"icons/obj/recycling.dmi" = list("grinder-o1" = "grinder-o1_glow", "grinder-o1bld" = "grinder-o1bld_glow"),
 	"icons/obj/singularity.dmi" = list("emitter_+a" = "emitter_+a_glow", "emitter_+u" = "emitter_+u_glow", "singularity_s1" = "singularity_s1_glow"),
