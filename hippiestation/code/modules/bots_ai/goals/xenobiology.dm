@@ -102,13 +102,26 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 /// One of the colour there's most of, as long as there are two of it: one of each stays, to carry on the line. It has to have
 /// eaten lately. A hungry slime out of its pen goes for the nearest person, and it took one scientist down to a corridor floor
 /// and killed it there.
+/// Which colour goes is the breeder's call (capstone 7, CAPSTONE_SCOPE_2026-11-29: the full slime chart): the one with least left to
+/// give, a colour whose children (mutation_table()) have all been seen this shift, before one that can still turn into something
+/// new; among those alike, the commonest. Thinning the commonest alone kept whatever the pens happened to fill with, and the chart
+/// never got past the second tier on purpose.
 /proc/bot_commonest_slime(list/slimes)
 	var/list/counts = list()
+	var/list/unseen_children = list()
 	for(var/mob/living/simple_animal/slime/S as anything in slimes)
 		counts[S.colour]++
+		if(isnull(unseen_children[S.colour]))
+			var/fresh = 0
+			for(var/child in S.mutation_table(S.colour))
+				if(child && child != S.colour && !GLOB.bot_slime_colours[child])
+					fresh++
+			unseen_children[S.colour] = fresh
 	var/best
 	for(var/colour in counts)
-		if(counts[colour] >= 2 && (!best || counts[colour] > counts[best]))
+		if(counts[colour] < 2)
+			continue
+		if(!best || unseen_children[colour] < unseen_children[best] || unseen_children[colour] == unseen_children[best] && counts[colour] > counts[best])
 			best = colour
 	if(!best)
 		return null
