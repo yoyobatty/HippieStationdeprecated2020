@@ -53,11 +53,13 @@ GLOBAL_LIST_EMPTY(bot_security_brains) //every living security-job bot_brain, se
 GLOBAL_LIST_EMPTY(bot_security_wanted) //weakref(mob) -> /datum/bot_wanted
 GLOBAL_LIST_EMPTY(bot_recent_aggression) //"[REF(attacker)]>[REF(victim)]" -> world.time
 GLOBAL_LIST_EMPTY(bot_brig_sentences) //door_timer -> weakref(prisoner), see check_finished_sentences()
+GLOBAL_LIST_EMPTY(bot_brig_cellmates) //door_timer -> weakref(the second prisoner put in with the first when the brig was full, find_cell_to_share())
 
 /// Both brig lists here are keyed by the cell's timer: one blown up stayed in them, a hard delete (3-4 a disaster round)
 /obj/machinery/door_timer/Destroy()
 	GLOB.bot_brig_cell_interiors -= src
 	GLOB.bot_brig_sentences -= src
+	GLOB.bot_brig_cellmates -= src
 	return ..()
 GLOBAL_LIST_EMPTY(bot_brig_cell_interiors) //door_timer -> list of turfs inside that cell
 
@@ -534,7 +536,8 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 /proc/bot_serving_sentence(mob/living/carbon/human/H)
 	for(var/obj/machinery/door_timer/T as anything in GLOB.bot_brig_sentences)
 		var/datum/weakref/ref = GLOB.bot_brig_sentences[T]
-		if(!QDELETED(T) && T.timing && ref?.resolve() == H && (get_turf(H) in bot_get_cell_interior(T)))
+		var/datum/weakref/mate = GLOB.bot_brig_cellmates[T]
+		if(!QDELETED(T) && T.timing && (ref?.resolve() == H || mate?.resolve() == H) && (get_turf(H) in bot_get_cell_interior(T)))
 			return TRUE
 	return FALSE
 
@@ -1209,12 +1212,27 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 			continue
 		var/datum/weakref/ref = GLOB.bot_brig_sentences[T]
 		GLOB.bot_brig_sentences -= T
+		var/datum/weakref/mate_ref = GLOB.bot_brig_cellmates[T]
+		GLOB.bot_brig_cellmates -= T
+		var/mob/living/carbon/human/mate = mate_ref?.resolve()
+		if(mate)
+			bot_set_criminal_status(mate, "Discharged")
+			bot_log(src, "[mate]'s sentence in [T] finished with their cellmate's - record set to Discharged")
 		var/mob/living/carbon/human/P = ref?.resolve()
 		if(!P)
 			continue
 		bot_set_criminal_status(P, "Discharged")
-		bot_say(owner, ":s [P.name]'s sentence in [T.name] is up, released.")
+		bot_say(owner, ":s [P.name][mate ? " and [mate.name]" : ""]'s sentence in [T.name] is up, released.")
 		bot_log(src, "[P]'s sentence in [T] finished - record set to Discharged")
+	// A cellmate whose first prisoner was taken out early (to Medbay, a trial): released on the timer like anybody
+	for(var/obj/machinery/door_timer/T in GLOB.bot_brig_cellmates)
+		if(QDELETED(T) || (!T.timing && !GLOB.bot_brig_sentences[T]))
+			var/datum/weakref/mate_ref = GLOB.bot_brig_cellmates[T]
+			GLOB.bot_brig_cellmates -= T
+			var/mob/living/carbon/human/mate = mate_ref?.resolve()
+			if(mate && !QDELETED(T))
+				bot_set_criminal_status(mate, "Discharged")
+				bot_log(src, "[mate]'s sentence in [T] finished - record set to Discharged")
 
 // ============================================================
 // Calls for help
@@ -1483,7 +1501,77 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 		if(!best || d < best_dist)
 			best = T
 			best_dist = d
+	return best || find_cell_to_share(prisoner)
+
+/// No empty cell: one with a single prisoner in it, serving long enough, that a second can go in with, as officers double up when the
+/// brig's full. Bot Shifts bm3_setK/L: 224 times an officer with a prisoner found no free cell, 16 waited cuffed over 3 game minutes, up
+/// to 10.8, most of them in for Major Vandalism. Nobody in for violence on either side (bot_crime_is_violent()), and not a cell with no
+/// room for two.
+/proc/bot_in_for_violence(mob/living/carbon/human/H)
+	var/datum/bot_wanted/W = bot_get_wanted_entry(H)
+	if(W)
+		return bot_crime_is_violent(W.crime)
+	var/list/rec = bot_describe_record_crimes(H)
+	return rec && bot_crime_is_violent(rec[1])
+
+/datum/bot_brain/proc/find_cell_to_share(mob/living/prisoner)
+	if(bot_in_for_violence(prisoner))
+		bot_log_verbose(src, "sharing a cell: [prisoner] is in for violence")
+		return null
+	var/obj/machinery/door_timer/best
+	var/best_left
+	for(var/obj/machinery/door_timer/T as anything in bot_instances_of(/obj/machinery/door_timer))
+		if(T.z != owner.z || !T.timing || (T.stat & (NOPOWER|BROKEN)) || GLOB.bot_brig_cellmates[T])
+			continue
+		if(gym_run && get_area(T) != get_area(owner))
+			continue
+		var/datum/weakref/ref = GLOB.bot_brig_sentences[T]
+		var/mob/living/carbon/human/first = ref?.resolve()
+		if(!first || first == prisoner || bot_in_for_violence(first) || T.time_left() < 1 MINUTES)
+			bot_log_verbose(src, "sharing [T.name]: [first ? (bot_in_for_violence(first) ? "[first] is in for violence" : "[T.time_left() / 10] s left") : "no prisoner of its own on record"]")
+			continue
+		var/list/interior = bot_get_cell_interior(T)
+		var/free_tiles = 0
+		var/others = 0
+		for(var/turf/I in interior)
+			if(GLOB.bot_open_trapdoors[I])
+				continue
+			var/someone = FALSE
+			for(var/mob/living/carbon/C in I)
+				if(C.stat != DEAD && C != owner && C != prisoner)
+					someone = TRUE
+					others++
+			if(!someone)
+				free_tiles++
+		if(others != 1 || !free_tiles)
+			bot_log_verbose(src, "sharing [T.name]: [others] in it, [free_tiles] free tile(s)")
+			continue
+		if(!best || T.time_left() > best_left)
+			best = T
+			best_left = T.time_left()
+	if(best)
+		bot_log(src, "no empty cell for [prisoner] - in with the prisoner in [best.name] ([DisplayTimeText(best_left)] left)")
 	return best
+
+/// A tile of a cell with nobody on it (but the one being brought in), for a second prisoner (find_cell_to_share()): beside the locker if
+/// one of those is free, the cell's processing is done at the locker.
+/proc/bot_free_cell_turf(obj/machinery/door_timer/T, mob/living/prisoner)
+	var/obj/structure/closet/locker = bot_find_cell_locker(T)
+	var/turf/fallback
+	for(var/turf/I in bot_get_cell_interior(T))
+		if(GLOB.bot_open_trapdoors[I] || is_blocked_turf(I, TRUE))
+			continue
+		var/someone = FALSE
+		for(var/mob/living/carbon/C in I)
+			if(C.stat != DEAD && C != prisoner)
+				someone = TRUE
+				break
+		if(someone)
+			continue
+		if(locker && get_dist(I, locker) <= 1)
+			return I
+		fallback = fallback || I
+	return fallback
 
 // The interior tile deepest from the door (preferring one next to the cell locker, where
 // confiscated items go) - the bot drags the prisoner there, then swaps places with them
@@ -1649,7 +1737,7 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 		bot.hand_over_prisoner(prisoner, "can't work [T.name]'s door")
 		return
 	bot_cell_wait_end(prisoner)
-	var/turf/D = bot_pick_deep_cell_turf(T)
+	var/turf/D = T.timing ? bot_free_cell_turf(T, prisoner) : bot_pick_deep_cell_turf(T) //in with somebody: a tile of the cell nobody's on
 	if(!D)
 		return
 	cell_timer = T
@@ -1890,10 +1978,21 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 		severity = rec[2]
 	var/sentence = bot_sentence_for(crime, severity)
 	bot.owner.changeNext_move(CLICK_CD_MELEE)
-	T.set_timer(sentence)
-	T.timer_start()
-	T.update_icon()
-	GLOB.bot_brig_sentences[T] = WEAKREF(P)
+	if(T.timing && GLOB.bot_brig_sentences[T])
+		// In with somebody already serving (find_cell_to_share()): the timer's put up to the longer of the two, never down
+		if(sentence > T.time_left())
+			T.set_timer(world.time - T.activation_time + sentence)
+		for(var/obj/structure/closet/secure_closet/brig/C in T.targets)
+			if(!C.opened && !C.broken)
+				C.locked = TRUE //unlocked for the orange (process_prisoner), locked again as timer_start() would have
+				C.update_icon()
+		T.update_icon()
+		GLOB.bot_brig_cellmates[T] = WEAKREF(P)
+	else
+		T.set_timer(sentence)
+		T.timer_start()
+		T.update_icon()
+		GLOB.bot_brig_sentences[T] = WEAKREF(P)
 	bot_set_criminal_status(P, "Incarcerated")
 	bot_clear_wanted(P)
 	if(P.bot_brain)

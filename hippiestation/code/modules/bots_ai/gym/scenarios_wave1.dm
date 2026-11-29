@@ -604,3 +604,56 @@
 
 /datum/bot_scenario/bar_keeps_order/release_run()
 	qdel(gun)
+
+// ---------------------------------------------------------------------------------------------
+// Security: two to a cell when the brig's full (goals/security_patrol.dm find_cell_to_share())
+// ---------------------------------------------------------------------------------------------
+
+/// The only cell has somebody in it, eight minutes to go. A second prisoner for a minor charge goes in with them, and the timer isn't
+/// cut short for the first.
+/datum/bot_scenario/brigged/shared
+	name = "brig: the only cell has a prisoner in it, so the second goes in with them and the timer's not cut short"
+	desc = "The brig's one cell is running, eight minutes left, with somebody in it. The officer brings Pat in on a minor charge: no free cell, so Pat goes in with the first prisoner, processed into orange as usual, and the timer still runs at least as long as the first had left."
+	var/mob/living/carbon/human/first
+	var/left_before
+
+/datum/bot_scenario/brigged/shared/post_spawn()
+	..()
+	var/datum/bot_wanted/W = GLOB.bot_security_wanted[WEAKREF(prisoner)]
+	if(W)
+		W.crime = "Major Vandalism" //what most of the full-brig cases were in for: not violence
+		W.severity = BOT_CRIME_MAJOR
+	brain.register_security()
+	first = stand_in(get_step(first_marker("l"), WEST), "Fran First")
+	timer.set_timer(8 MINUTES)
+	timer.timer_start()
+	left_before = timer.time_left()
+	GLOB.bot_brig_sentences[timer] = WEAKREF(first)
+
+/datum/bot_scenario/brigged/shared/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/mates = GLOB.vars["bot_brig_cellmates"]
+	var/datum/weakref/ref = islist(mates) ? mates[timer] : null
+	if(ref?.resolve() != prisoner)
+		return BOT_GYM_PENDING
+	if(!timer.timing || timer.time_left() < left_before - (world.time - start_time) - 10)
+		fail_reason = "the first prisoner's time was cut: [timer.time_left() / 10] s left"
+		return BOT_GYM_FAIL
+	var/list/interior = bot_get_cell_interior(timer)
+	if(!(get_turf(prisoner) in interior) || !(get_turf(first) in interior))
+		fail_reason = "not both in the cell"
+		return BOT_GYM_FAIL
+	if(!istype(prisoner.w_uniform, /obj/item/clothing/under/rank/prisoner))
+		return BOT_GYM_PENDING
+	return prisoner.handcuffed ? BOT_GYM_PENDING : BOT_GYM_PASS
+
+/datum/bot_scenario/brigged/shared/on_timeout()
+	fail_reason = "Pat never went in with the first prisoner"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/brigged/shared/release_run()
+	var/list/mates = GLOB.vars["bot_brig_cellmates"]
+	if(islist(mates))
+		mates -= timer
+	return ..()
