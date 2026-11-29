@@ -99,9 +99,17 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 				GLOB.bot_armory_counts[key] = now.Copy()
 				bot_log(bot, "ARMORY: first count, [bot_armory_summary(now)]")
 			else
+				// What Security's own drew from it (red alert, arm_up(): goals/security_tactics.dm) isn't gone: in the w1e batch the Warden
+				// called in "1 laser gun short" eight times, each one an officer's laser
+				var/list/out_with_security = list()
+				for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+					if(QDELETED(B.owner) || !B.is_security_job() || B.is_bot_traitor())
+						continue
+					for(var/obj/item/gun/G in B.owner.GetAllContents())
+						out_with_security[G.type] = (out_with_security[G.type] || 0) + 1
 				var/list/short = list()
 				for(var/path in first)
-					var/missing = first[path] - (now[path] || 0)
+					var/missing = first[path] - (now[path] || 0) - (out_with_security[path] || 0)
 					if(missing > 0)
 						var/obj/item/gun/G = path
 						short += "[missing] [initial(G.name)][missing > 1 ? "s" : ""]"
