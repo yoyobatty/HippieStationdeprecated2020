@@ -1951,6 +1951,25 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		if(!clear_one_blocker(blocker))
 			return handle_blocker_failure(blocker)
 		return FALSE
+	// A MULE or another of the station's bots stood in a corridor: walked into on help intent, as a player walks into one, and the bump
+	// swaps with it or pushes it along (living/MobBump()). It was "nothing bot AI knows how to clear": a MULE parked in a maintenance
+	// corridor held a scientist up (w1b run12), and a crate on one never reached Science (bm3_setK run4).
+	// A MULE can't be swapped with or pushed (harm intent, MOVE_FORCE_STRONG, no CANPUSH: mulebot.dm): it's a blocker like a locked door,
+	// so the route round it is looked for after a try or two rather than walking into it for ever.
+	var/mob/living/simple_animal/bot/station_bot = blocker
+	if(istype(station_bot) && isturf(station_bot.loc))
+		if(istype(station_bot, /mob/living/simple_animal/bot/mulebot) || station_bot.anchored)
+			bot_log_verbose(src, "obstruction check: [station_bot] won't be got past - another way round")
+			return handle_blocker_failure(station_bot)
+		var/old_intent = owner.a_intent
+		owner.a_intent = INTENT_HELP
+		var/turf/before = get_turf(owner)
+		step(owner, get_dir(owner, T))
+		owner.a_intent = old_intent
+		if(get_turf(owner) != before)
+			bot_log_verbose(src, "obstruction check: walked into [station_bot] and swapped with it")
+			return FALSE
+		return handle_blocker_failure(station_bot)
 	bot_log_verbose(src, "obstruction check: blocker [blocker] isn't an /obj - nothing bot AI knows how to clear")
 	return FALSE
 
