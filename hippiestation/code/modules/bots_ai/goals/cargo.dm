@@ -28,6 +28,10 @@ GLOBAL_LIST_INIT(bot_cargo_staples, list(
 	/datum/supply_pack/medical/supplies,
 ))
 
+/// Pack type -> when it was last ordered.
+GLOBAL_LIST_EMPTY(bot_cargo_pack_ordered_at)
+/// How long after ordering a crate the same one isn't bought again for an ask or a staple.
+#define BOT_CARGO_SAME_PACK_GAP (15 MINUTES)
 /// When cargo (any of them) last put an order in.
 GLOBAL_VAR_INIT(bot_cargo_last_order, 0)
 /// Crates left somewhere between the shuttle and the bay, to be gone back for.
@@ -273,6 +277,9 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	var/list/affordable = list()
 	for(var/pack_type in GLOB.bot_cargo_staples)
 		var/datum/supply_pack/P = SSshuttle.supply_packs[pack_type]
+		var/ordered_at = P && GLOB.bot_cargo_pack_ordered_at[P.type]
+		if(ordered_at && world.time < ordered_at + BOT_CARGO_SAME_PACK_GAP)
+			continue //the last one's hardly been opened
 		if(P && bot_cargo_spendable(budget) - P.cost >= BOT_CARGO_KEEP_FOR_ASKS)
 			affordable += P
 	if(!length(affordable))
@@ -425,6 +432,18 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 					asked = R
 					break
 			var/mob/living/asker = asked?.caller_ref?.resolve()
+			// The same crate ordered a few minutes ago is in the bay or on its way: said so, not bought again. One shift (bm3_setL run2)
+			// ordered 50 glass four times in eight game minutes, for a staple, a call and a console request, and the 2000 credits of
+			// silver Science asked for then couldn't be afforded.
+			var/ordered_at = GLOB.bot_cargo_pack_ordered_at[pack.type]
+			if(asked && ordered_at && world.time < ordered_at + BOT_CARGO_SAME_PACK_GAP)
+				GLOB.bot_cargo_requests -= asked
+				if(asked.station_request && asked.station_request.status != "done")
+					asked.station_request.set_status("done", bot.station_request_name())
+				bot_log(bot, "not ordering [pack.name] again: one was ordered [DisplayTimeText(world.time - ordered_at)] ago")
+				if(asker)
+					bot.say_after_typing(bot_radio_prefix(asked.radio_freq) + "[asker.first_name()], there's [lowertext(pack.name)] already [bot_supply_shuttle_away() ? "on its way" : "in the cargo bay"] - help yourself.")
+				return GOAL_STEP_SUCCESS
 			if(asked)
 				GLOB.bot_cargo_requests -= asked
 				bot.requests_ordered++
@@ -432,6 +451,7 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 			order.generateRequisition(get_turf(C))
 			order.approved_by = cargo_ledger_signature(bot.owner)
 			SSshuttle.shoppinglist += order
+			GLOB.bot_cargo_pack_ordered_at[pack.type] = world.time
 			if(asked)
 				bot_station_request_ordered(asked, order, bot) // a requests console's crate request: off the cargo console's list
 			GLOB.bot_cargo_last_order = world.time

@@ -71,3 +71,103 @@
 		fail_reason = "went to print a tool it already had"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 18 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Fixes found on the way (2026-11-29, bm3_setK/L)
+// ---------------------------------------------------------------------------------------------
+
+/// One shift ordered 50 glass four times in eight game minutes, and Science's silver then couldn't be paid for.
+/datum/bot_scenario/cargo_staples/same_pack
+	name = "cargo: glass ordered a few minutes ago isn't picked again as a staple"
+	desc = "The silo's out of metal and glass, and a crate of glass was ordered two minutes ago. Choosing three hundred times what to put in for with nothing asked for, it never picks glass; metal still comes up most."
+
+/datum/bot_scenario/cargo_staples/same_pack/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	GLOB.bot_cargo_saving_for = null
+	var/glass = 0
+	var/picked = 0
+	var/list/ordered_at = GLOB.vars["bot_cargo_pack_ordered_at"] //by name: the fix adds it. Set and put back in this one tick.
+	var/list/ordered_before = islist(ordered_at) ? ordered_at.Copy() : null
+	if(ordered_before)
+		ordered_at.Cut()
+		ordered_at[/datum/supply_pack/materials/glass50] = world.time - 2 MINUTES
+	for(var/i in 1 to 300)
+		var/datum/supply_pack/P = brain.pick_supply_pack()
+		if(!P)
+			continue
+		picked++
+		if(istype(P, /datum/supply_pack/materials/glass50))
+			glass++
+	if(ordered_before)
+		ordered_at.Cut()
+		ordered_at += ordered_before
+	if(picked < 250)
+		fail_reason = "only picked [picked] of 300 times"
+		return BOT_GYM_FAIL
+	if(glass)
+		fail_reason = "picked glass [glass] times of [picked], two minutes after ordering it"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A vending machine that counts the times it turns a card down.
+/obj/machinery/vending/snack/bot_gym_counting
+	var/refusals = 0
+
+/obj/machinery/vending/snack/bot_gym_counting/say(message, bubble_type, list/spans = list(), sanitize = TRUE, datum/language/language = null, ignore_spam = FALSE, forced = null)
+	if(findtext(message, "do not possess the funds"))
+		refusals++
+	return ..()
+
+/// 68 refusals in 12 shifts: a quartermaster with 0 credits tried six seed packs in a second.
+/datum/bot_scenario/vend_broke
+	name = "vending: turned down for lack of money, it doesn't try the next thing on the list straight after"
+	desc = "A bot with 5 credits on its card goes to buy three snacks one after another. The machine turns the first down; the other two aren't tried."
+	job = "Assistant"
+	time_limit = 30 SECONDS
+	layout = list(
+		"######",
+		"#BQ..#",
+		"######")
+	var/done = FALSE
+
+/datum/bot_scenario/vend_broke/make_goal()
+	return null
+
+/datum/bot_scenario/vend_broke/setup()
+	for(var/turf/T in markers["Q"])
+		var/obj/machinery/vending/snack/bot_gym_counting/V = place("Q", new /obj/machinery/vending/snack/bot_gym_counting(T))
+		V.onstation = TRUE
+
+/datum/bot_scenario/vend_broke/post_spawn()
+	..()
+	var/obj/item/card/id/C = give_job_id()
+	C.registered_account.adjust_money(5 - C.registered_account.account_balance)
+	INVOKE_ASYNC(src, PROC_REF(shop))
+
+/datum/bot_scenario/vend_broke/proc/shop()
+	var/obj/machinery/vending/V = first_placed("Q")
+	var/list/snacks = list()
+	for(var/datum/data/vending_product/R in V.product_records)
+		if((R.custom_price || V.default_price) > 5 && R.amount > 0)
+			snacks += R.product_path
+		if(length(snacks) >= 3)
+			break
+	for(var/path in snacks)
+		brain.vend_from(V, path)
+	done = TRUE
+
+/datum/bot_scenario/vend_broke/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!done)
+		return BOT_GYM_PENDING
+	var/obj/machinery/vending/snack/bot_gym_counting/V = first_placed("Q")
+	if(V.refusals == 1)
+		return BOT_GYM_PASS
+	fail_reason = "turned down [V.refusals] times"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/vend_broke/release_run()
+	for(var/obj/machinery/vending/V in placed["Q"])
+		qdel(V)

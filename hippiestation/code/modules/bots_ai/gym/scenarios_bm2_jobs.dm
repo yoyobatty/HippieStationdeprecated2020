@@ -1151,6 +1151,10 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 	GLOB.bot_cargo_saving_for = null
 	var/metal_or_glass = 0
 	var/picked = 0
+	// What was ordered lately (goals/cargo.dm) set aside for the picks, all in this tick: a pack ordered a few minutes ago isn't picked again
+	var/list/ordered_at = GLOB.vars["bot_cargo_pack_ordered_at"]
+	var/list/ordered_before = islist(ordered_at) ? ordered_at.Copy() : null
+	ordered_at?.Cut()
 	for(var/i in 1 to 300)
 		var/datum/supply_pack/P = brain.pick_supply_pack()
 		if(!P)
@@ -1158,6 +1162,9 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		picked++
 		if(istype(P, /datum/supply_pack/materials/metal50) || istype(P, /datum/supply_pack/materials/glass50))
 			metal_or_glass++
+	if(ordered_before)
+		ordered_at.Cut()
+		ordered_at += ordered_before
 	if(picked < 250)
 		fail_reason = "only picked [picked] of 300 times: the budget didn't cover it"
 		return BOT_GYM_FAIL

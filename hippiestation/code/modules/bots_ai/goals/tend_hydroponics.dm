@@ -507,6 +507,12 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 // Vending, replicating /obj/machinery/vending/ui_act("vend") (_vending.dm) against a real ID
 // ---------------------------------------------------------------------------------------------
 
+/datum/bot_brain
+	/// After a vending machine turned the card down: not tried again till then, unless there's more on the card than there was.
+	/// Bot Shifts of 2026-11-28 had 68 refusals in 12 shifts, a quartermaster with 0 credits trying six seed packs in a second.
+	var/vend_broke_until = 0
+	var/vend_broke_balance = 0
+
 /// Presses the vend button for product_path. Returns the dispensed item (on the vendor's tile,
 /// where a player picks it up from) or null.
 /datum/bot_brain/proc/vend_from(obj/machinery/vending/V, product_path)
@@ -518,6 +524,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		bot_log(src, "[V] has no [product_path] left")
 		return null
 	var/datum/data/vending_product/R = records[1]
+	if(V.onstation && world.time < vend_broke_until)
+		var/obj/item/card/id/card = owner.get_idcard(TRUE)
+		if(card?.registered_account && card.registered_account.account_balance <= vend_broke_balance)
+			bot_log(src, "not trying [V] for [R.name]: [card.registered_account.account_balance] cr on my card, and it turned me down a moment ago")
+			return null //a player whose card was refused doesn't try the next thing on the list straight after
 	telemetry_action = "vend [R.name] from [V]"
 	human_pause(V)
 	telemetry_action = null
@@ -542,6 +553,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 			price = R.custom_premium_price || V.extra_price //contraband costs even staff
 		if(price && !account.adjust_money(-price))
 			bot_log(src, "can't afford [R.name] from [V] ([price] cr, [account.account_balance] on my card)")
+			vend_broke_until = world.time + 5 MINUTES
+			vend_broke_balance = account.account_balance
 			V.say("You do not possess the funds to purchase [R.name].")
 			if(V.icon_deny)
 				flick(V.icon_deny, V)
