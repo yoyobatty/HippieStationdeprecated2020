@@ -1,16 +1,18 @@
 // The station heat pump, and the thermostatic diverter it works with (the user's design, 2026-11-29: hb3_night/HEAT_PUMP_DESIGN_2026-11-29.md).
 //
 // A thermomachine is a room's air conditioner, not a plant: it heats or cools a pipe from nothing, a small room's worth. The station
-// heat pump is the plant. It's the thermoelectric generator run backwards: a core between two circulators, wired to the grid. Gas
-// flowing through its cold circulator (the chilled loop) is cooled toward a setpoint, and the heat taken out, with the power spent to
-// move it, goes into the gas flowing through its hot circulator (the condenser loop, which warms distro). Energy is conserved: what
-// the hot side gains is what the cold side lost plus the power drawn. How much power a joule of cooling costs is half of what Carnot
-// allows for the two sides' temperatures, so pulling heat out of something cold into something hot costs more, as it does in a real
-// chiller.
+// heat pump is the plant: an inline unit between two pipe networks, the chilled loop on its input side and the condenser loop on its
+// output side, run off its room's power like any machine. It takes heat out of the chilled loop toward a setpoint and puts that heat,
+// with the power spent to move it, into the condenser loop, which warms distro. Energy is conserved: what the hot side gains is what
+// the cold side lost plus the power drawn. How much power a joule of cooling costs is half of what Carnot allows for the two sides'
+// temperatures, so pulling heat out of something cold into something hot costs more, as it does in a real chiller.
+//
+// It moves no gas. A pipe network here is one mixture, evened out across all its pipes and machines (pipe_engine.dm), so a unit
+// touching each loop works on the whole of it. (A thermoelectric generator's pair of circulators does the same for gas that has to
+// flow; that layout, three tiles in a row with pipes off both ends, didn't fit where the plant goes on the Hippie map.)
 //
 // The thermostatic diverter sends the gas at its inlet one way when it's at or above its setpoint and the other way when it's below:
-// a loop goes through its space radiator only when it's too hot, and the condenser loop through distro's heat exchanger only while
-// distro wants the heat.
+// the condenser loop goes through its space radiator only when it's too hot.
 
 /// What share of the Carnot limit a real heat pump manages
 #define HEAT_PUMP_CARNOT_FRACTION 0.5
@@ -19,41 +21,55 @@
 #define HEAT_PUMP_COP_MAX 10
 /// The hottest it'll make its hot side
 #define HEAT_PUMP_HOT_CAP 2000
+/// The most a side's own gas changes temperature in one atmos tick: its network evens the change out between ticks, so this caps how
+/// hard the unit leans on a loop at once, not how much heat it moves over a minute
+#define HEAT_PUMP_MAX_STEP 20
 
-/obj/machinery/power/generator/heat_pump
+/obj/machinery/atmospherics/components/binary/heat_pump
 	name = "station heat pump"
-	desc = "The station's heat pump: it moves heat out of the chilled loop on one side into the condenser loop on the other, on power from the grid."
+	desc = "The station's heat pump: it moves heat out of the chilled loop on its input side into the condenser loop on its output side."
+	icon_state = "volpump_map-2"
 	color = "#9cc8ff"
-	/// Running, by its switch
-	var/on = TRUE
+	can_unwrench = TRUE
+	construction_type = /obj/item/pipe/directional
+	pipe_state = "volumepump"
+	use_power = IDLE_POWER_USE
+	idle_power_usage = 50
+	on = TRUE
 	/// The cold side's gas is cooled no further than this, in K
 	var/cold_setpoint = 150
 	/// The most power it draws, in W
-	var/max_power = 100000
+	var/max_power = 60000
 	/// Joules of work it may still spend before the next power tick (process())
 	var/energy_budget = 0
-	/// Joules of work spent since the last power tick, to be put on the grid's load
+	/// Joules of work spent and heat moved out of the cold side since the last power tick
 	var/spent_since_power = 0
-	/// Heat moved out of the cold side since the last power tick, in J
 	var/moved_since_power = 0
-	/// What the window shows: the last power tick's average power drawn and heat moved (W), and the last COP and temperatures
+	/// What its window shows: the last power tick's average power drawn and heat moved (W), and the last COP and temperatures
 	var/last_power = 0
 	var/last_heat_moved = 0
 	var/last_cop = 0
-	var/last_cold_in = 0
-	var/last_cold_out = 0
-	var/last_hot_in = 0
-	var/last_hot_out = 0
+	var/last_cold = 0
+	var/last_hot = 0
 
-/obj/machinery/power/generator/heat_pump/update_icon()
-	cut_overlays()
-	if(stat & (NOPOWER|BROKEN))
-		return
-	var/L = clamp(round(last_power / max(1, max_power) * 11), 0, 11)
-	if(L)
-		add_overlay(image('icons/obj/power.dmi', "teg-op[L]"))
-	if(hot_circ && cold_circ)
-		add_overlay("teg-oc[lastcirc]")
+/obj/machinery/atmospherics/components/binary/heat_pump/layer1
+	piping_layer = 1
+	icon_state = "volpump_map-1"
+
+/obj/machinery/atmospherics/components/binary/heat_pump/layer3
+	piping_layer = 3
+	icon_state = "volpump_map-3"
+
+/obj/machinery/atmospherics/components/binary/heat_pump/Initialize(mapload)
+	. = ..()
+	START_PROCESSING(SSmachines, src) //its power, a tick at a time (process())
+
+/obj/machinery/atmospherics/components/binary/heat_pump/Destroy()
+	STOP_PROCESSING(SSmachines, src)
+	return ..()
+
+/obj/machinery/atmospherics/components/binary/heat_pump/update_icon_nopipes()
+	icon_state = on && is_operational() && last_power > 0 ? "volpump_on" : "volpump_off"
 
 /// The heat pump's one step on two parcels of gas: up to `budget` joules of work spent to cool `cold_air` toward `setpoint`, the heat
 /// and the work put into `hot_air`. Returns list(heat moved, work spent, COP), all in joules. A proc of its own so the gym can check
@@ -75,78 +91,74 @@
 	hot_air.temperature = min(hot_temperature + (moved + work) / hot_capacity, HEAT_PUMP_HOT_CAP)
 	return list(moved, work, cop)
 
-/obj/machinery/power/generator/heat_pump/process_atmos()
-	if(!cold_circ || !hot_circ)
+/obj/machinery/atmospherics/components/binary/heat_pump/process_atmos()
+	..()
+	if(!on || !is_operational() || !nodes[1] || !nodes[2])
 		return
-	var/datum/gas_mixture/cold_air = cold_circ.return_transfer_air()
-	var/datum/gas_mixture/hot_air = hot_circ.return_transfer_air()
-	if(cold_air && hot_air)
-		last_cold_in = cold_air.temperature
-		last_hot_in = hot_air.temperature
-		if(on && powernet && !(stat & BROKEN))
-			var/list/step = heat_pump_step(cold_air, hot_air, energy_budget, cold_setpoint)
-			moved_since_power += step[1]
-			spent_since_power += step[2]
-			energy_budget = max(0, energy_budget - step[2])
-			if(step[3])
-				last_cop = step[3]
-		last_cold_out = cold_air.temperature
-		last_hot_out = hot_air.temperature
-	if(hot_air)
-		var/datum/gas_mixture/hot_circ_air1 = hot_circ.airs[1]
-		hot_circ_air1.merge(hot_air)
-	if(cold_air)
-		var/datum/gas_mixture/cold_circ_air1 = cold_circ.airs[1]
-		cold_circ_air1.merge(cold_air)
-	var/circ = "[cold_circ.last_pressure_delta > 0 ? "1" : "0"][hot_circ.last_pressure_delta > 0 ? "1" : "0"]"
-	if(circ != lastcirc)
-		lastcirc = circ
-		update_icon()
-	updateDialog()
+	var/datum/gas_mixture/cold_air = airs[1]
+	var/datum/gas_mixture/hot_air = airs[2]
+	last_cold = cold_air.temperature
+	last_hot = hot_air.temperature
+	// No more than a step's worth on its own gas at once: a big change on the unit's few hundred litres would overshoot before its
+	// network evened it out.
+	var/step_budget = min(energy_budget, HEAT_PUMP_MAX_STEP * cold_air.heat_capacity())
+	var/list/step = heat_pump_step(cold_air, hot_air, step_budget, max(cold_setpoint, last_cold - HEAT_PUMP_MAX_STEP))
+	if(!step[2])
+		return
+	moved_since_power += step[1]
+	spent_since_power += step[2]
+	energy_budget = max(0, energy_budget - step[2])
+	last_cop = step[3]
+	update_parents()
 
-/// A power tick: the work it did goes on the grid's load, and the next tick's budget is what the grid can spare, up to its limit.
-/obj/machinery/power/generator/heat_pump/process()
+/// A power tick: the work done since the last one is billed to the room's power, and the next tick's budget is set.
+/obj/machinery/atmospherics/components/binary/heat_pump/process()
 	var/seconds = SSmachines.wait / 10
 	last_power = spent_since_power / seconds
 	last_heat_moved = moved_since_power / seconds
-	if(powernet && last_power > 0)
-		add_load(last_power)
 	spent_since_power = 0
 	moved_since_power = 0
-	energy_budget = (on && powernet) ? min(max_power, max(0, surplus())) * seconds : 0
+	if(last_power > 0)
+		use_power(last_power)
+	energy_budget = (on && is_operational()) ? max_power * seconds : 0
 	update_icon()
 
-/obj/machinery/power/generator/heat_pump/get_menu(include_link = TRUE)
-	var/t = ""
-	if(!powernet)
-		t += "<span class='bad'>Unable to connect to the power network!</span>"
-	else if(cold_circ && hot_circ)
-		t += "<div class='statusDisplay'>"
-		t += "Status: [on ? "running" : "off"]<br>"
-		t += "Heat moved: [DisplayPower(last_heat_moved)] | Power drawn: [DisplayPower(last_power)] | COP: [round(last_cop, 0.01)]<br><br>"
-		t += "<B>Chilled side</B> (cold circulator): in [round(last_cold_in, 0.1)] K, out [round(last_cold_out, 0.1)] K, setpoint [cold_setpoint] K<br>"
-		t += "<B>Condenser side</B> (hot circulator): in [round(last_hot_in, 0.1)] K, out [round(last_hot_out, 0.1)] K<br>"
-		t += "</div>"
-		t += "<A href='?src=[REF(src)];toggle=1'>[on ? "Turn off" : "Turn on"]</A> "
-		t += "| Setpoint: <A href='?src=[REF(src)];setpoint=-10'>-10</A> <A href='?src=[REF(src)];setpoint=10'>+10</A> "
-		t += "| Max power: <A href='?src=[REF(src)];power=-20000'>-20 kW</A> <A href='?src=[REF(src)];power=20000'>+20 kW</A> ([DisplayPower(max_power)])<br>"
-	else
-		t += "<span class='bad'>Unable to locate both circulators!</span>"
-	if(include_link)
-		t += "<div><A href='?src=[REF(src)];close=1'>Close</A></div>"
-	return t
+/obj/machinery/atmospherics/components/binary/heat_pump/examine(mob/user)
+	. = ..()
+	. += "<span class='notice'>Input (chilled loop): [round(last_cold, 0.1)] K, cooled no further than [cold_setpoint] K. Output (condenser loop): [round(last_hot, 0.1)] K.</span>"
+	. += "<span class='notice'>Moving [DisplayPower(last_heat_moved)] of heat on [DisplayPower(last_power)] (COP [round(last_cop, 0.01)]), at most [DisplayPower(max_power)].</span>"
 
-/obj/machinery/power/generator/heat_pump/Topic(href, href_list)
-	if(!usr.canUseTopic(src, BE_CLOSE))
+/obj/machinery/atmospherics/components/binary/heat_pump/ui_interact(mob/user)
+	var/t = "<div class='statusDisplay'>"
+	t += "Status: [on ? "running" : "off"][is_operational() ? "" : " (no power)"]<br>"
+	t += "Heat moved: [DisplayPower(last_heat_moved)] | Power drawn: [DisplayPower(last_power)] | COP: [round(last_cop, 0.01)]<br><br>"
+	t += "<B>Chilled loop</B> (input): [round(last_cold, 0.1)] K, setpoint [cold_setpoint] K<br>"
+	t += "<B>Condenser loop</B> (output): [round(last_hot, 0.1)] K<br></div>"
+	t += "<A href='?src=[REF(src)];toggle=1'>[on ? "Turn off" : "Turn on"]</A> "
+	t += "| Setpoint: <A href='?src=[REF(src)];setpoint=-10'>-10</A> <A href='?src=[REF(src)];setpoint=10'>+10</A> "
+	t += "| Max power: <A href='?src=[REF(src)];power=-10000'>-10 kW</A> <A href='?src=[REF(src)];power=10000'>+10 kW</A> ([DisplayPower(max_power)])"
+	var/datum/browser/popup = new(user, "heat_pump", name, 520, 220)
+	popup.set_content(t)
+	popup.open()
+
+/obj/machinery/atmospherics/components/binary/heat_pump/attack_hand(mob/user)
+	. = ..()
+	if(.)
+		return
+	ui_interact(user)
+
+/obj/machinery/atmospherics/components/binary/heat_pump/Topic(href, href_list)
+	if(..() || !usr.canUseTopic(src, BE_CLOSE))
 		return
 	if(href_list["toggle"])
 		on = !on
 		investigate_log("was turned [on ? "on" : "off"] by [key_name(usr)]", INVESTIGATE_ATMOS)
+		update_icon()
 	if(href_list["setpoint"])
 		cold_setpoint = clamp(cold_setpoint + text2num(href_list["setpoint"]), TCMB, T20C)
 	if(href_list["power"])
-		max_power = clamp(max_power + text2num(href_list["power"]), 0, 500000)
-	return ..()
+		max_power = clamp(max_power + text2num(href_list["power"]), 0, 200000)
+	ui_interact(usr)
 
 // ---------------------------------------------------------------------------------------------
 // The thermostatic diverter
@@ -213,3 +225,4 @@
 #undef HEAT_PUMP_COP_MIN
 #undef HEAT_PUMP_COP_MAX
 #undef HEAT_PUMP_HOT_CAP
+#undef HEAT_PUMP_MAX_STEP
