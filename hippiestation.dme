@@ -3716,6 +3716,7 @@
 #include "hippiestation\code\modules\bots_ai\gym\scenarios_bm2_jobs.dm"
 #include "hippiestation\code\modules\bots_ai\gym\scenarios_bm2_engineering.dm"
 #include "hippiestation\code\modules\bots_ai\gym\scenarios_wave1.dm"
+#include "hippiestation\code\modules\bots_ai\gym\scenarios_capstone.dm"
 #include "hippiestation\code\modules\cargo\order_ledger.dm"
 #include "hippiestation\code\modules\cargo\packs.dm"
 #include "hippiestation\code\modules\client\asset_cache.dm"

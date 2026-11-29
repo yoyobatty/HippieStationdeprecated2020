@@ -485,6 +485,8 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/list/best_stats
 	var/generation = 0
 	var/max_generations = 3
+	/// Bred until the stat is at least this (a capstone's, goals/botany_projects.dm), within max_generations. Null for a fixed run.
+	var/target_value
 	/// The generation that's growing now goes in on Robust Harvest and isn't selected from: it's the harvest.
 	var/final = FALSE
 	var/complete = FALSE
@@ -633,7 +635,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	if(final)
 		complete = TRUE
 	else
-		if(generation >= max_generations)
+		if(generation >= max_generations || (target_value && best_stats && best_stats[stat] >= target_value))
 			final = TRUE
 		if(perennial)
 			replant = trays.Copy() //the plants are still in them, bearing again: out they come, and the stock goes in
