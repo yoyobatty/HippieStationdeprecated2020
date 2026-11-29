@@ -536,6 +536,11 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	bot.telemetry_event("drag_onto", list("what" = "[victim]", "onto" = "[B]"))
 	bot_log(bot, "putting [victim] in [B]")
 	INVOKE_ASYNC(B, TYPE_PROC_REF(/obj/machinery/disposal, stuff_mob_in), victim, bot.owner)
+	// Anybody who sees somebody alive put in a bin calls it in: the death trap's victims (goals/sabotage_deathtrap.dm) go missing otherwise
+	if(victim.stat != DEAD && ishuman(victim))
+		var/deadly = bot.deathtrap_ready
+		for(var/datum/bot_brain/W as anything in bot_witnesses_of(bot.owner, list(victim, bot.owner)))
+			W.react_to_sight(CALLBACK(W, TYPE_PROC_REF(/datum/bot_brain, call_it_in), bot.owner, deadly ? "Attempted Murder" : "Assault", "is stuffing [victim.name] into the disposals", deadly ? BOT_CRIME_MURDER : BOT_CRIME_MINOR, victim))
 	wait_for = 5
 	return TRUE
 

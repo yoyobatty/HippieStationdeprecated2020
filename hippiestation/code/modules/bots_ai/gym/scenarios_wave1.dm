@@ -1188,3 +1188,31 @@
 	bot.mind.add_antag_datum(/datum/antagonist/traitor)
 	if("deathtrap_ready" in brain.vars)
 		brain.vars["deathtrap_ready"] = TRUE
+
+/// Seen stuffing somebody alive into the bin: called in.
+/datum/bot_scenario/disposals_prank/deathtrap/seen
+	name = "deathtrap: somebody who sees a crewman stuffed alive into the bin calls it in"
+	desc = "The same, with a crewman of the station looking on from across the room. Once the cuffed crewman goes in, the witness calls it in to Security."
+	var/mob/living/carbon/human/witness
+
+/datum/bot_scenario/disposals_prank/deathtrap/seen/post_spawn()
+	..()
+	witness = second_bot(locate(first_marker("o").x - 1, first_marker("o").y, first_marker("o").z), "Wes Witness")
+	witness.bot_brain.gym_scripted = FALSE
+	witness.bot_brain.next_wander_time = world.time + 10 MINUTES
+
+/datum/bot_scenario/disposals_prank/deathtrap/seen/make_goal()
+	// The trap's victim stuffed regardless of being seen: the witness is the point here
+	if(goal_attempts > 1)
+		return null
+	var/path = text2path("/datum/bot_goal/stuff_in_bin")
+	var/obj/machinery/disposal/bin/B = first_placed("n")
+	return path ? new path(victim, B) : null
+
+/datum/bot_scenario/disposals_prank/deathtrap/seen/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "called in") && findtext(line, "Attempted Murder")) //the arena has no Security for the record: the call's what counts
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
