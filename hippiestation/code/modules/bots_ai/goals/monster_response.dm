@@ -70,7 +70,7 @@ GLOBAL_LIST_EMPTY(bot_monster_called)
 			continue
 		if(gym_run && get_area(M) != get_area(owner))
 			continue
-		if(!(M in view(7, owner)))
+		if(!(M in view(7, owner)) || bot_monster_contained(M, owner))
 			continue
 		nearest = M
 		nearest_dist = dist
@@ -92,6 +92,19 @@ GLOBAL_LIST_EMPTY(bot_monster_called)
 		on_attacked(nearest, "stepped in", null)
 		return TRUE
 	if(nearest_dist <= 5 && !istype(current_goal, /datum/bot_goal/run_from))
-		run_from(nearest, "\a [nearest.name]'s about")
-		return TRUE
+		return run_from(nearest, "\a [nearest.name]'s about") //only TRUE if it's off: a way out it couldn't find froze it where it stood, the tick ended here every two seconds
+	return FALSE
+
+/// Behind glass or a wall from this bot: a slime pen's gold-core monsters, a carp outside the window. It can see them, they can't get to it.
+/// In the w1b batch a Chief Engineer and a chemist stood frozen three minutes in Xenobiology, a monster in a pen in sight and no way to run
+/// from it.
+/proc/bot_monster_contained(mob/living/M, mob/living/watcher)
+	for(var/turf/T in getline(watcher, M))
+		if(T == get_turf(watcher) || T == get_turf(M))
+			continue
+		if(T.density)
+			return TRUE
+		for(var/obj/O in T)
+			if(O.density && (istype(O, /obj/structure/window) || istype(O, /obj/structure/grille) || istype(O, /obj/machinery/door)))
+				return TRUE
 	return FALSE
