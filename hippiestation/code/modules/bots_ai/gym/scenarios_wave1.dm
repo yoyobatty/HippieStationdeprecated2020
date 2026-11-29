@@ -1111,3 +1111,36 @@
 
 /datum/bot_scenario/meal_to_go/release_run()
 	qdel(dish)
+
+// ---------------------------------------------------------------------------------------------
+// Station bots in the way (bot_items.dm try_clear_obstruction())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/past_a_mule
+	name = "doors: a MULE parked in a one-wide corridor, it goes the other way round instead of walking into it"
+	desc = "A MULE, which can't be swapped with or pushed, stands in the short way to the far table. The bot gives that way up and goes round by the other corridor."
+	job = "Assistant"
+	time_limit = 30 SECONDS
+	layout = list(
+		"##########",
+		"#B...X..t#",
+		"#.######.#",
+		"#........#",
+		"##########")
+	var/mob/living/simple_animal/bot/mulebot/mule
+
+/datum/bot_scenario/past_a_mule/setup()
+	mule = new(first_marker("X"))
+	mule.on = FALSE
+
+/datum/bot_scenario/past_a_mule/make_goal()
+	var/obj/structure/table/T = locate() in first_marker("t")
+	return new /datum/bot_goal/walk_up_to(T)
+
+/datum/bot_scenario/past_a_mule/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return get_dist(bot, first_marker("t")) <= 1 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/past_a_mule/release_run()
+	qdel(mule)
