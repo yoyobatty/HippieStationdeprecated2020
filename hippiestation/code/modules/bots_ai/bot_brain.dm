@@ -290,6 +290,8 @@
 		return
 	if(length(GLOB.blob_cores) && dodge_blob()) //goals/blob.dm: off its edge, whatever else is going on
 		return
+	if(notice_monsters()) //goals/monster_response.dm: a spider, a carp, a xenomorph in sight
+		return
 	if(world.time >= GLOB.bot_hazards_refresh_at) //bot_hazards.dm
 		bot_refresh_hazards()
 	if(talk_pause_until && hold_still_for_talk()) //bot_asks.dm: somebody said "wait"
