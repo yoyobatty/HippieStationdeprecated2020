@@ -171,7 +171,25 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 /datum/bot_duty/have_a_drink/try_start(datum/bot_brain/bot)
 	if(!prob(40 + bot.sociability * 40))
 		return FALSE
+	if(bot.radio_a_drink_order())
+		return FALSE //it'll be brought over (goals/bartender_extras.dm)
 	return bot.assign_goal(new /datum/bot_goal/have_drink())
+
+/// Somebody at work a long way from the bar, with a bartender on shift: a drink asked for over the radio, to be brought over, a third of
+/// the time. Nobody did in the w1a batch: every one of the bar's 27 orders was said at the bar.
+/datum/bot_brain/proc/radio_a_drink_order()
+	if(gym_run || !prob(35) || owner.drunkenness >= 20 || !bot_on_duty(list("Bartender"), owner) || !has_headset())
+		return FALSE
+	if(!is_my_department(get_area(owner)) || istype(get_area(owner), /area/crew_quarters/bar))
+		return FALSE
+	var/obj/structure/table/counter = find_bar_counter()
+	if(!counter || get_dist(owner, counter) < 30)
+		return FALSE
+	var/list/menu = bot_planned_drinks()
+	var/datum/bot_drink/D = length(menu) ? pick(menu) : pick(GLOB.bot_bar_menu)
+	if(!D)
+		return FALSE
+	return call_for(/datum/bot_request_kind/bar_order, pick("Bartender, could you send  [D.name] over to [get_area_name(owner, TRUE)]?", "Bartender, any chance of  [D.name]? I'm stuck in [get_area_name(owner, TRUE)].", "Could the bar bring me  [D.name]? [get_area_name(owner, TRUE)]."), D)
 
 // ---------------------------------------------------------------------------------------------
 // A meal
@@ -279,7 +297,14 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	lawful = TRUE
 	doing = "getting a drink"
 
+/datum/bot_goal/have_drink
+	/// A drink brought over to it (goals/bartender_extras.dm): that one, beside it
+	var/obj/item/reagent_containers/food/drinks/given
+
 /datum/bot_goal/have_drink/resolve_target(datum/bot_brain/bot)
+	if(given && !QDELETED(given) && isturf(given.loc) && get_dist(bot.owner, given) <= 2)
+		target = given
+		return
 	// Something the bartender has poured, if the bar's near enough - a regular will cross the station for it -
 	// and it hasn't had enough already. Otherwise a machine. Whichever's nearest with a way to it.
 	for(var/tries in 1 to 4)

@@ -166,6 +166,11 @@ GLOBAL_LIST_INIT(bot_not_a_dish, typecacheof(list(/obj/item/reagent_containers/f
 	bot_log(bot, "BAR: took [glass] over to [who] in [get_area_name(who, TRUE)]")
 	bot.telemetry_event("drink_to_go", list("drink" = "[glass]", "area" = get_area_name(who, TRUE)))
 	bot_tally("drinks taken to go")
+	// A bot that asked for it drinks it, there and then
+	if(who.bot_brain && who.bot_brain.state == BOT_STATE_WANDER && !who.bot_brain.current_goal)
+		var/datum/bot_goal/have_drink/D = new
+		D.given = glass
+		who.bot_brain.assign_goal(D)
 	return GOAL_STEP_SUCCESS
 
 // ---------------------------------------------------------------------------------------------
