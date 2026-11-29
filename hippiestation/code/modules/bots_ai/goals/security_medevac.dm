@@ -302,6 +302,12 @@
 	// means to when no doctor has got to them in the time.
 	until = world.time + 150 SECONDS
 	asked_at = world.time
+	// What's still in its hands from the job before goes away, a weapon or cuffs staying (bot_keeps_in_hand()): it stood the whole wait with an
+	// epinephrine medipen it never used in its hand (batches bm3_pairO/Q and janA, 2026-11-28: 1333 of 1685 samples), the goal chained on
+	// to the last with no tidy-up between, and these waits were the Turing judge's least human windows of all (0.19, both hands full).
+	for(var/obj/item/I in bot.owner.held_items)
+		if(!bot_keeps_in_hand(I) && bot.put_away(I))
+			bot.hand_beat()
 	var/said_at = world.time
 	bot_say(bot.owner, ":m [P.name] is [P.stat == CONSCIOUS ? "white as a sheet" : "down"] in cuffs in [get_area_name(P, TRUE)], just inside the front door. Can a doctor come? I'll let you in.")
 	//bot_radio.dm: the prisoner's the patient, not the officer; asked for if the call gets out

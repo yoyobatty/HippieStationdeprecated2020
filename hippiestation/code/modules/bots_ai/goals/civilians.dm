@@ -198,6 +198,8 @@ GLOBAL_LIST_INIT(bot_desk_areas, list(
 	// Medbay's floor with nobody to see to, and Engineering's between jobs (between jobs 50% and 41%, batch bm3_pairB)
 	"Medical Doctor" = list(/area/medical/medbay/central),
 	"Station Engineer" = list(/area/engine/engineering),
+	// Atmospherics, between jobs 55% of a shift (batch bm3_pairB)
+	"Atmospheric Technician" = list(/area/engine/atmos),
 ))
 /// When somebody last said over the radio that the HoP's desk is open.
 GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
@@ -210,15 +212,17 @@ GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
 /datum/bot_brain/proc/find_desk_chair()
 	var/list/chairs = list() //chair -> how far off
 	var/list/area_types = GLOB.bot_desk_areas[work_role()]
-	if(gym_run)
-		for(var/obj/structure/chair/C in get_area(owner))
-			chairs[C] = get_dist(owner, C)
-	else
+	// Not a stool: it can't be sat on (can_buckle 0), and the walk over ended in a give-up. Left out before the four nearest are looked at:
+	// counted among them, Hippie's Atmospherics had nothing but stools nearest the door and no chair was ever found (2026-11-28).
+	var/list/rooms = gym_run ? list(get_area(owner)) : list()
+	if(!gym_run)
 		for(var/area_type in area_types)
 			var/area/office = GLOB.areas_by_type[area_type]
-			if(!office)
-				continue
-			for(var/obj/structure/chair/C in office)
+			if(office)
+				rooms += office
+	for(var/area/room as anything in rooms)
+		for(var/obj/structure/chair/C in room)
+			if(C.can_buckle && C.z == owner.z)
 				chairs[C] = get_dist(owner, C)
 	var/tries = 0
 	while(length(chairs) && tries++ < 4)
@@ -227,8 +231,7 @@ GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
 			if(!nearest || chairs[C] < chairs[nearest])
 				nearest = C
 		chairs -= nearest
-		// Not a stool: it can't be sat on (can_buckle 0), and the walk over ended in a give-up
-		if(QDELETED(nearest) || !nearest.can_buckle || nearest.z != owner.z || nearest.has_buckled_mobs() || LAZYACCESS(desk_blocked, nearest) > world.time)
+		if(QDELETED(nearest) || nearest.has_buckled_mobs() || LAZYACCESS(desk_blocked, nearest) > world.time)
 			continue
 		var/turf/seat = get_turf(nearest)
 		if(locate(/mob/living) in (seat.contents - owner))

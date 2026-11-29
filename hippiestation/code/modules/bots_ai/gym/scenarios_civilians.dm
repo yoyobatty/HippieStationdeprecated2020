@@ -393,6 +393,9 @@
 	job = "Cargo Technician"
 	var/start_area = /area/quartermaster/office
 	var/list/post_areas = list(/area/quartermaster/office, /area/quartermaster/sorting)
+	/// Where to be put down instead of the post's first floor tile: the first in an area outside it. Atmospherics' own first is in a sealed
+	/// gas chamber.
+	var/start_from_area
 
 /datum/bot_scenario/duty/civilian/checkpoint_post/cargo/post_spawn()
 	give_job_id(list(ACCESS_MAILSORTING, ACCESS_CARGO, ACCESS_MAINT_TUNNELS))
@@ -408,7 +411,8 @@
 	if(!post)
 		log_line("not applicable: no [start_area] on this map")
 		return BOT_GYM_PASS
-	for(var/turf/open/floor/T in post)
+	var/area/from = start_from_area ? (locate(start_from_area) in GLOB.sortedAreas) : post
+	for(var/turf/open/floor/T in from || post)
 		if(!is_blocked_turf(T, TRUE))
 			bot.forceMove(T)
 			break
@@ -417,10 +421,40 @@
 	var/obj/structure/chair/C = brain.find_desk_chair()
 	brain.gym_run = was
 	log_line("chair: [C || "none"] in [C ? get_area_name(C, TRUE) : "-"]")
+	if(!C && !post_seats())
+		log_line("not applicable: no chair to sit on at the post on this map (MetaStation's Engineering has none)")
+		return BOT_GYM_PASS
+	if(!C && post_spoiled())
+		log_line("not applicable: another station-wide scenario has the post (its chairs taken, or a hole blown in its floor)")
+		return BOT_GYM_PASS
 	if(!C || !is_type_in_list(get_area(C), post_areas))
 		fail_reason = "no chair at its post ([C ? get_area_name(C, TRUE) : "none"])"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// How many chairs that can be sat on there are at the post.
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/proc/post_seats()
+	. = 0
+	for(var/at in post_areas)
+		for(var/obj/structure/chair/X in GLOB.areas_by_type[at])
+			if(X.can_buckle)
+				.++
+
+/// Whether another station-wide scenario has the post just now: every chair that can be sat on has somebody on it or in it, or there's a hole
+/// to space in its floor. They share the real rooms, and the ones mending Engineering blow holes in it (this found no way to its chair).
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/proc/post_spoiled()
+	var/seats = 0
+	for(var/at in post_areas)
+		if(locate(/turf/open/space) in GLOB.areas_by_type[at])
+			return TRUE
+		for(var/obj/structure/chair/X in GLOB.areas_by_type[at])
+			if(!X.can_buckle)
+				continue
+			seats++
+			var/turf/seat = get_turf(X)
+			if(!X.has_buckled_mobs() && !(locate(/mob/living) in (seat.contents - bot)))
+				return FALSE
+	return seats > 0
 
 /datum/bot_scenario/duty/civilian/checkpoint_post/cargo/robotics
 	name = "station: a roboticist's desk duty finds it a chair in the robotics lab (MAP=hippiestation)"
@@ -452,9 +486,20 @@
 /datum/bot_scenario/duty/civilian/checkpoint_post/cargo/doctor/post_spawn()
 	give_job_id(list(ACCESS_MEDICAL, ACCESS_SURGERY, ACCESS_MAINT_TUNNELS))
 
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/atmos
+	name = "station: an atmos technician's desk duty finds it a chair in Atmospherics it can get to (MAP=hippiestation)"
+	desc = "On the station's map, the desk duty applies to an Atmospheric Technician, and the chair it picks is in Atmospherics."
+	job = "Atmospheric Technician"
+	start_area = /area/engine/atmos
+	post_areas = list(/area/engine/atmos)
+	start_from_area = /area/hallway/primary/aft //in from the hallway, as from anywhere else
+
+/datum/bot_scenario/duty/civilian/checkpoint_post/cargo/atmos/post_spawn()
+	give_job_id(list(ACCESS_ATMOSPHERICS, ACCESS_ENGINE, ACCESS_MAINT_TUNNELS))
+
 /datum/bot_scenario/duty/civilian/checkpoint_post/cargo/engineer
 	name = "station: an engineer's desk duty finds it a chair in Engineering (MAP=hippiestation)"
-	desc = "On the station's map, the desk duty applies to a Station Engineer, and the chair it picks is in Engineering."
+	desc = "On the station's map, the desk duty applies to a Station Engineer, and the chair it picks is in Engineering. Run it with the desk posts (\"desk duty finds\"), not after the engineers mending the real Engineering room (\"station: a\" or \"engineer\"): what they leave of the room has no way to its chair from anywhere."
 	job = "Station Engineer"
 	start_area = /area/engine/engineering
 	post_areas = list(/area/engine/engineering)
