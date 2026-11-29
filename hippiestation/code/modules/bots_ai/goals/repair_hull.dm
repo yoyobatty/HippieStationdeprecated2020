@@ -8,12 +8,19 @@
 // vents once it's shut.
 
 GLOBAL_LIST_EMPTY(bot_hull_breaches)
+/// Hole -> when it opened: how long holes stay open, for tools/bot_gym/repair_report.py (the "BREACH:" lines in game.log)
+GLOBAL_LIST_EMPTY(bot_breach_opened)
 
 /turf/ChangeTurf(path, list/new_baseturfs, flags)
 	. = ..()
 	// What it became, not what was asked for: a floor scraped away asks for /turf/baseturf_bottom, made space in there.
 	if(length(GLOB.bot_brains) && istype(., /turf/open/space))
 		bot_note_breach(.)
+	else if(length(GLOB.bot_breach_opened) && GLOB.bot_breach_opened[.])
+		var/turf/now = .
+		var/opened = GLOB.bot_breach_opened[now]
+		GLOB.bot_breach_opened -= now
+		log_game("BREACH: shut after [round((world.time - opened) / 10)] s at [AREACOORD(now)] ([path])")
 
 /// A tile of the station that's just become space, with floor beside it: a hole in the hull.
 /proc/bot_note_breach(turf/T)
@@ -25,6 +32,9 @@ GLOBAL_LIST_EMPTY(bot_hull_breaches)
 	if(!bot_hull_standing_spot(T))
 		return
 	GLOB.bot_hull_breaches |= T
+	if(!GLOB.bot_breach_opened[T])
+		GLOB.bot_breach_opened[T] = world.time
+		log_game("BREACH: opened at [AREACOORD(T)]")
 	bot_crew_noticed_breach(T) //bot_talk_more.dm: whoever's nearest says so
 
 /// Floor beside the hole to work from: open, not space, not blocked.
