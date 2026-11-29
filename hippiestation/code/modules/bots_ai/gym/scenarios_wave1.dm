@@ -959,3 +959,57 @@
 /datum/bot_scenario/duty/captain_inspection/release_run()
 	for(var/obj/effect/decal/cleanable/C in placed["o"])
 		qdel(C)
+
+/// Behind the bar with nothing to do: a while on one spot, then along to another. It used to stand four minutes and more.
+/datum/bot_scenario/duty/bar_moves_along
+	name = "bar: nothing ordered and the counter full, the bartender doesn't stand on one tile two minutes"
+	desc = "Four drinks out on the counter, two drinks dispensers, nobody ordering. The bartender stays behind the bar, a while in one spot and then another, never two minutes on the same tile."
+	job = "Bartender"
+	time_limit = 170 SECONDS
+	layout = list(
+		"##########",
+		"#B.QQ....#",
+		"#..t.....#",
+		"##########")
+	var/longest_still = 0
+	var/still_since
+
+/datum/bot_scenario/duty/bar_moves_along/New()
+	. = ..()
+	duty_type = /datum/bot_duty/bartender
+
+/datum/bot_scenario/duty/bar_moves_along/setup()
+	for(var/turf/T in markers["Q"])
+		place("Q", new /obj/machinery/chem_dispenser/drinks(T))
+	var/list/tables = markers["t"]
+	for(var/i in 1 to 4)
+		var/obj/item/reagent_containers/food/drinks/drinkingglass/G = new(tables[1])
+		G.reagents.add_reagent(/datum/reagent/consumable/ethanol/beer, 30)
+		place("t", G)
+
+/datum/bot_scenario/duty/bar_moves_along/post_spawn()
+	..()
+	still_since = world.time
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(moved))
+
+/datum/bot_scenario/duty/bar_moves_along/proc/moved()
+	SIGNAL_HANDLER
+	longest_still = max(longest_still, world.time - still_since)
+	still_since = world.time
+
+/datum/bot_scenario/duty/bar_moves_along/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/now_still = world.time - still_since
+	if(max(longest_still, now_still) >= 2 MINUTES)
+		fail_reason = "stood [round(max(longest_still, now_still) / 10)] s on one tile"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 160 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bar_moves_along/on_timeout()
+	return check()
+
+/datum/bot_scenario/duty/bar_moves_along/release_run()
+	UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
+	for(var/obj/O in placed["Q"] + placed["t"])
+		qdel(O)
