@@ -311,6 +311,14 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 			if(usual_drink)
 				LAZYSET(bot.bar_regulars, order.caller_ref, usual_drink)
 		var/mob/living/who = order.caller_ref?.resolve()
+		// Somebody who radioed it in from elsewhere: carried over to them (goals/bartender_extras.dm)
+		if(ishuman(who) && !bot.in_bar(who) && who.z == bot.owner.z && get_dist(who, bot.owner) > 12 && glass && !QDELETED(glass))
+			var/line = "[capitalize(drink.name)] for [who.first_name()] - I'll bring it over."
+			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
+			bot_log(bot, "said \"[line]\"")
+			var/obj/item/drink_glass = glass
+			bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_drink_to_go), drink_glass, who))
+			return
 		if(who)
 			var/line = "[capitalize(drink.name)] for [who.first_name()], on the bar."
 			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)

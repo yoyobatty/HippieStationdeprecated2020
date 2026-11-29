@@ -421,3 +421,126 @@
 /datum/bot_scenario/duty/clown_ambush/on_timeout()
 	fail_reason = hid ? "hid, but never came out at them" : "never got in the locker"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// The bartender's extras (goals/bartender_extras.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Letters: t a table (the counter, the one nearest the bartender), e an empty glass on the floor, T a second table with an empty on it.
+/datum/bot_scenario/duty/bar_empties
+	name = "bar: empty glasses left about the bar are gathered up and set back on the counter"
+	desc = "Two empty glasses on the floor and one on a far table. The bartender picks them up, two at a time, and sets them on its counter."
+	job = "Bartender"
+	time_limit = 60 SECONDS
+	layout = list(
+		"##########",
+		"#Bt......#",
+		"#...e..e.#",
+		"#.......t#",
+		"##########")
+
+/datum/bot_scenario/duty/bar_empties/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/bar_empties")
+
+/datum/bot_scenario/duty/bar_empties/setup()
+	for(var/turf/T in markers["e"])
+		place("e", new /obj/item/reagent_containers/food/drinks/drinkingglass(T))
+	var/list/tables = markers["t"]
+	var/turf/far = tables[length(tables)]
+	place("e", new /obj/item/reagent_containers/food/drinks/drinkingglass(far))
+
+/datum/bot_scenario/duty/bar_empties/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/tables = markers["t"]
+	var/turf/counter = tables[1]
+	var/on_counter = 0
+	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in counter)
+		on_counter++
+	return on_counter >= 3 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bar_empties/release_run()
+	for(var/obj/item/I in placed["e"])
+		qdel(I)
+
+/// Letters: t the bar's table, k the kitchen's counter (two dishes on it), B the bartender.
+/datum/bot_scenario/duty/kitchen_pass
+	name = "bar: dishes the cook's put out on the kitchen counter are carried through to a bar table"
+	desc = "Two dishes on the kitchen's counter at the far end and nothing to eat at the bar. The bartender takes one through to the bar's table."
+	job = "Bartender"
+	time_limit = 60 SECONDS
+	layout = list(
+		"###########",
+		"#Bt..t..k.#",
+		"#.......k.#",
+		"###########")
+
+/datum/bot_scenario/duty/kitchen_pass/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/kitchen_pass")
+
+/datum/bot_scenario/duty/kitchen_pass/setup()
+	for(var/turf/T in markers["k"])
+		new /obj/structure/table(T)
+		var/list/kitchen = GLOB.vars["bot_gym_kitchen_turfs"]
+		kitchen?.Add(T)
+		place("k", new /obj/item/reagent_containers/food/snacks/burger/plain(T))
+
+/datum/bot_scenario/duty/kitchen_pass/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/turf/T in markers["t"])
+		if(locate(/obj/item/reagent_containers/food/snacks/burger) in T)
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/kitchen_pass/release_run()
+	for(var/turf/T in markers["k"])
+		var/list/kitchen = GLOB.vars["bot_gym_kitchen_turfs"]
+		kitchen?.Remove(T)
+		var/obj/structure/table/K = locate() in T
+		qdel(K)
+	for(var/obj/item/I in placed["k"])
+		qdel(I)
+
+/// A drink radioed in from across the station, carried over.
+/datum/bot_scenario/drink_to_go
+	name = "bar: a drink somebody radioed in for from elsewhere is carried over and set down beside them"
+	desc = "A glass of gin and tonic on the counter, for a crewman at the far end of a long room. The bartender picks it up, walks it over and sets it down beside them."
+	job = "Bartender"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#####################",
+		"#Bt................C#",
+		"#...................#",
+		"#####################")
+	var/obj/item/reagent_containers/food/drinks/drinkingglass/glass
+	var/mob/living/carbon/human/customer
+
+/datum/bot_scenario/drink_to_go/setup()
+	var/list/tables = markers["t"]
+	glass = new(tables[1])
+	glass.reagents.add_reagent(/datum/reagent/consumable/ethanol/gin, 20)
+	glass.reagents.add_reagent(/datum/reagent/consumable/tonic, 10)
+	place("t", glass)
+
+/datum/bot_scenario/drink_to_go/post_spawn()
+	customer = stand_in(first_marker("C"), "Dee Drinker")
+	..()
+
+/datum/bot_scenario/drink_to_go/make_goal()
+	var/path = text2path("/datum/bot_goal/drink_to_go")
+	if(!path)
+		return null
+	return new path(glass, customer)
+
+/datum/bot_scenario/drink_to_go/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(glass) || !isturf(glass.loc))
+		return BOT_GYM_PENDING
+	return get_dist(glass, customer) <= 1 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/drink_to_go/release_run()
+	qdel(glass)
