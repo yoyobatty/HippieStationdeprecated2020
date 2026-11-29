@@ -960,6 +960,18 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	if(order)
 		LAZYREMOVE(bot.food_orders, order)
 		var/mob/living/who = order.caller_ref?.resolve()
+		// Asked for from somewhere else: taken over to them (goals/assistant_lathe.dm deliver_item), as the bar does drinks
+		var/obj/item/made_dish
+		for(var/obj/item/D in dishes)
+			if(!QDELETED(D))
+				made_dish = D
+				break
+		if(ishuman(who) && made_dish && who.z == bot.owner.z && !bot.in_kitchen(who) && get_dist(who, bot.owner) > 12)
+			var/line = "[capitalize(lowertext(dish.name))] for [who.first_name()] - I'll bring it over."
+			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
+			bot_log(bot, "said \"[line]\"")
+			bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_deliver_item), made_dish, who))
+			return ..()
 		if(who)
 			var/line = "[capitalize(lowertext(dish.name))] for [who.first_name()], on the counter."
 			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
