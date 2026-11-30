@@ -280,3 +280,10 @@ GLOBAL_VAR_INIT(machine_cost_audit_done, FALSE)
 /proc/machine_cost_test_shuttle_timer_stop()
 	SSshuttle.emergency.timer = 0
 	return TRUE
+
+/// For sleep_check.py: the equipment power of the area `thing` is in, off (0) or on (1), as an APC's update() sets it
+/proc/machine_cost_test_area_power(atom/thing, on)
+	var/area/A = get_area(thing)
+	A.power_equip = on
+	A.power_change()
+	return A.power_equip

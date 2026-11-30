@@ -424,8 +424,15 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 /// The bot stays: start() may still be using it, and gym bots are never deleted.
 /datum/bot_scenario/proc/release_run()
 	for(var/varname in vars)
-		if(varname != "bot" && isatom(vars[varname]))
+		var/value = vars[varname]
+		if(varname != "bot" && isatom(value))
 			vars[varname] = null
+		else if(islist(value) && varname != "vars" && varname != "markers" && varname != "placed") // a scenario's own list of what it made (blobs_at_start): held, every one of them was hard-deleted (2026-11-30)
+			var/list/L = value
+			for(var/thing in L)
+				if(isatom(thing))
+					vars[varname] = list()
+					break
 	markers = list()
 	placed = list()
 

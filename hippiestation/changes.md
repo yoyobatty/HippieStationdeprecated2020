@@ -356,3 +356,5 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/vending/_vending.dm ("the the": BYOND adds the article itself, testkit sweep)
 ## code/modules/zombie/organs.dm (the infection coming out of a zombie being deleted doesn't turn it back)
 ## code/modules/power/cell.dm (a cell joins SSobj only if it charges itself)
+## code/modules/antagonists/blob/structures/core.dm (a core leaves its overmind's blobs_legit before it forgets the overmind)
+## code/modules/antagonists/blob/overmind.dm (an overmind lets go of its strain, which points back at it)
