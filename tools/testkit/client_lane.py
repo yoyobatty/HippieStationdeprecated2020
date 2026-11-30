@@ -54,8 +54,13 @@ def connect(server, timeout=120):
 	if others:
 		raise tk.TestkitError("a DreamSeeker is already open (pid %s): close the game first; one runs per machine" % others)
 	tk.gpu_wait("dreamseeker.exe port %d" % server.port)
+	# Minimized and without the keyboard: a test game opens behind the user's windows and never takes their input (their rule,
+	# 2026-11-13). shot.ps1 shows a minimized window for its picture without activating it.
+	si = subprocess.STARTUPINFO()
+	si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+	si.wShowWindow = 7  # SW_SHOWMINNOACTIVE
 	proc = subprocess.Popen([os.path.join(tk.BYOND_BIN, "dreamseeker.exe"), "byond://127.0.0.1:%d##guest" % server.port],
-		env=tk.clean_env(), creationflags=0x00000008)
+		env=tk.clean_env(), creationflags=0x00000008, startupinfo=si)
 	set_client_pid(server, proc.pid)
 	deadline = time.time() + timeout
 	while time.time() < deadline:

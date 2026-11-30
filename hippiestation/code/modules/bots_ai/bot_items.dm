@@ -498,7 +498,48 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		return FALSE
 	if(!C.opened && !C.locked)
 		use_atom(C)
+	if(C.opened)
+		note_opened_locker(C)
 	return C.opened
+
+/// A locker or crate it opened, to shut again after (shut_my_lockers()): secure ones anywhere, and any in a department or a public room.
+/// Maintenance junk is left as found, open or not, as players do.
+/datum/bot_brain/proc/note_opened_locker(obj/structure/closet/C)
+	if(C.secure || !istype(get_area(C), /area/maintenance))
+		LAZYSET(opened_lockers, WEAKREF(C), world.time)
+		bot_log_verbose(src, "opened [C]: to shut after")
+
+/datum/bot_brain
+	/// Secure lockers it opened (weakref -> when), to shut and lock again once it's done there (shut_my_lockers())
+	var/list/opened_lockers
+
+/// A locker it opened (note_opened_locker()), shut again once it's finished at it, and locked if it's a secure one: not while what it's after is still in there, and only from
+/// beside it. Bots took what they came for and walked off, and Security's, the heads' and the Warden's lockers stood open all shift for
+/// anybody (the user, watching a round, 2026-11-30). Locked as a player does it, by alt-clicking the shut locker (closet togglelock()).
+/datum/bot_brain/proc/shut_my_lockers()
+	for(var/datum/weakref/ref as anything in opened_lockers)
+		var/obj/structure/closet/C = ref.resolve()
+		if(QDELETED(C) || !C.opened)
+			LAZYREMOVE(opened_lockers, ref)
+			continue
+		if(world.time < opened_lockers[ref] + 2 SECONDS || owner.incapacitated())
+			continue
+		var/atom/T = current_goal?.target
+		if(T && (T == C || get_turf(T) == get_turf(C)))
+			continue //still taking from it
+		if(!owner.Adjacent(C))
+			if(get_dist(owner, C) > 2)
+				LAZYREMOVE(opened_lockers, ref) //gone off: it isn't walked back to, as nobody would mid-errand
+			continue
+		if(get_turf(C) == get_turf(owner) || (C.density == FALSE && (locate(/mob/living) in get_turf(C))))
+			continue //somebody stood in it: no shutting them in
+		C.close(owner)
+		if(C.secure && !C.opened && !C.locked && C.allowed(owner))
+			C.togglelock(owner, TRUE)
+		bot_log_verbose(src, "shut [C][C.locked ? " and locked it" : ""]")
+		bot_tally("lockers shut behind")
+		LAZYREMOVE(opened_lockers, ref)
+		return
 
 // Doors open via attack_hand()'s access check, so use_atom() (a bare-hand click) is
 // correct for them - but attack_hand() on most other dense structures (windows in
@@ -822,6 +863,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		bot_log(src, "opening [C] to get past it")
 		human_pause(C)
 		C.open(owner)
+		if(C.opened)
+			note_opened_locker(C)
 		if(!C.density)
 			return TRUE
 	// Something that could be moved out of the way (a locked locker, a canister, a fuel tank, a crate behind a crate): pushed along,

@@ -2212,3 +2212,653 @@
 
 /datum/bot_scenario/corridor_blocked_by_somebody/release_run()
 	qdel(blocker)
+
+// ---------------------------------------------------------------------------------------------
+// Brig and lockers (the user, watching a filmed round, 2026-11-30)
+// ---------------------------------------------------------------------------------------------
+
+/// A cell for a test: brig door at "d", timer at "i", locker at "l" if the layout has one, a bed at "b", a flasher at "f".
+/datum/bot_scenario/proc/build_test_cell()
+	var/id = "gymcell[rand(1, 99999)]"
+	var/obj/machinery/door/window/brigdoor/door = new(first_marker("d"))
+	door.dir = SOUTH
+	door.id = id
+	place("d", door)
+	var/list/targets = list(door)
+	if(length(markers["l"]))
+		var/obj/structure/closet/secure_closet/brig/locker = new(first_marker("l"))
+		locker.id = id
+		place("l", locker)
+		targets += locker
+	if(length(markers["b"]))
+		place("b", new /obj/structure/bed(first_marker("b")))
+	if(length(markers["f"]))
+		var/obj/machinery/flasher/F = new(first_marker("f"))
+		F.id = id
+		place("f", F)
+		targets += F
+	var/obj/machinery/door_timer/timer = new(first_marker("i"))
+	timer.id = id
+	timer.targets = targets
+	timer.stat &= ~BROKEN
+	place("i", timer)
+	return timer
+
+/// The HoS and an officer stood in Cell 1 with its prisoner for good, "I want a lawyer": staff in a running cell walk out of it.
+/datum/bot_scenario/staff_leave_running_cell
+	name = "brig: the HoS in a cell with a sentence running in it doesn't count itself as doing the prisoner's time"
+	desc = "A cell with a prisoner serving and its timer running, the HoS stood in it. It leaves the cell, and never talks like the prisoner."
+	job = "Head of Security"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#...i...#",
+		"####d####",
+		"###B.p###",
+		"###...###",
+		"#########")
+	var/obj/machinery/door_timer/timer
+	var/mob/living/carbon/human/prisoner
+
+/datum/bot_scenario/staff_leave_running_cell/setup()
+	timer = build_test_cell()
+
+/datum/bot_scenario/staff_leave_running_cell/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG))
+	prisoner = stand_in(first_marker("p"), "Lou Inmate")
+	GLOB.bot_brig_sentences[timer] = WEAKREF(prisoner)
+	timer.set_timer(5 MINUTES)
+	timer.timer_start()
+	..()
+
+/datum/bot_scenario/staff_leave_running_cell/make_goal()
+	return null
+
+/datum/bot_scenario/staff_leave_running_cell/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// A gym bot with no goal runs only its reflexes, so the rule itself is asked: does it count itself as doing this cell's time (which
+	// is what kept it there, pacing and talking like the prisoner), and will a stroll take it to a tile of the cell?
+	if(brain.my_cell_timer())
+		fail_reason = "the HoS counts itself as serving in [timer]"
+		return BOT_GYM_FAIL
+	var/list/inside = bot_get_cell_interior(timer)
+	for(var/turf/T in inside)
+		if(T != get_turf(bot) && brain.is_wanderable_turf(T))
+			fail_reason = "a stroll would take it to [T] in the cell"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/staff_leave_running_cell/release_run()
+	GLOB.bot_brig_sentences -= timer
+	qdel(prisoner)
+	for(var/atom/A in placed["i"] + placed["d"])
+		qdel(A)
+
+/// The filmed miner went on a greytide raid: nobody with a real job rolls greytider.
+/datum/bot_scenario/greytide_jobs
+	name = "greytide: a Shaft Miner, an officer and an engineer never roll greytider; assistants still do"
+	desc = "Personalities rolled 300 times each for a Shaft Miner, a Security Officer and a Station Engineer: never a greytider. For an assistant, about two in three."
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/greytide_jobs/make_goal()
+	return null
+
+/datum/bot_scenario/greytide_jobs/check()
+	var/old_role = bot.mind.assigned_role
+	var/list/counts = list()
+	for(var/role in list("Shaft Miner", "Security Officer", "Station Engineer", "Assistant"))
+		bot.mind.assigned_role = role
+		var/n = 0
+		for(var/i in 1 to 300)
+			brain.roll_personality()
+			if(brain.greytider)
+				n++
+		counts[role] = n
+	bot.mind.assigned_role = old_role
+	brain.roll_personality()
+	if(counts["Shaft Miner"] || counts["Security Officer"] || counts["Station Engineer"])
+		fail_reason = "greytiders: miner [counts["Shaft Miner"]], officer [counts["Security Officer"]], engineer [counts["Station Engineer"]]"
+		return BOT_GYM_FAIL
+	if(counts["Assistant"] < 150)
+		fail_reason = "assistants only [counts["Assistant"]] of 300"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Security and the heads never break in for gear, whatever their playstyle; greytiders still do.
+/datum/bot_scenario/raid_jobs
+	name = "raids: a powergamer officer or Captain doesn't break in for gloves; a greytide assistant does"
+	desc = "The break-in-for-gear duty asked of a powergamer Security Officer, a powergamer Captain and a greytider assistant."
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/raid_jobs/make_goal()
+	return null
+
+/datum/bot_scenario/raid_jobs/check()
+	var/datum/bot_duty/raid/D = new
+	var/old_role = bot.mind.assigned_role
+	var/list/got = list()
+	for(var/role in list("Security Officer", "Captain"))
+		bot.mind.assigned_role = role
+		brain.set_playstyle(BOT_STYLE_POWERGAMER)
+		brain.greytider = FALSE
+		got[role] = D.applies_to(brain)
+	bot.mind.assigned_role = "Assistant"
+	brain.greytider = TRUE
+	got["Assistant"] = D.applies_to(brain)
+	bot.mind.assigned_role = old_role
+	if(got["Security Officer"] || got["Captain"] || !got["Assistant"])
+		fail_reason = "officer [got["Security Officer"]], Captain [got["Captain"]], greytide assistant [got["Assistant"]]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Secure lockers stood open all shift: one it opens for something is shut and locked again.
+/datum/bot_scenario/secure_locker_shut
+	name = "lockers: an officer takes the HUD out of a security locker, then shuts and locks it"
+	desc = "A locked security locker with a security HUD in it. The officer opens it, takes the HUD, and shuts and locks it again."
+	job = "Security Officer"
+	time_limit = 40 SECONDS
+	layout = list(
+		"########",
+		"#B...q.#",
+		"########")
+	var/obj/structure/closet/secure_closet/security/locker
+
+/datum/bot_scenario/secure_locker_shut/setup()
+	locker = place("q", new /obj/structure/closet/secure_closet/security(first_marker("q")))
+
+/datum/bot_scenario/secure_locker_shut/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG))
+	var/obj/item/glasses = bot.glasses
+	if(glasses)
+		qdel(glasses)
+	..()
+
+/datum/bot_scenario/secure_locker_shut/make_goal()
+	return new /datum/bot_goal/acquire_item_type/sec_hud()
+
+/datum/bot_scenario/secure_locker_shut/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!(locate(/obj/item/clothing/glasses/hud/security/sunglasses) in bot.GetAllContents()))
+		return BOT_GYM_PENDING
+	if(locker.opened || !locker.locked)
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/secure_locker_shut/release_run()
+	qdel(locker)
+
+/// The Warden's locker sat full all shift: the Warden takes the security belt and sechailer out of it and puts them on.
+/datum/bot_scenario/warden_locker_gear
+	name = "warden: takes the security belt and the sechailer out of its locker and wears them, and shuts the locker"
+	desc = "The Warden's own locker (locked, its access) and the Warden. It opens it, puts on the full security belt and the sechailer, and shuts and locks it."
+	job = "Warden"
+	time_limit = 60 SECONDS
+	layout = list(
+		"########",
+		"#B...q.#",
+		"########")
+	var/obj/structure/closet/secure_closet/warden/locker
+
+/datum/bot_scenario/warden_locker_gear/setup()
+	locker = place("q", new /obj/structure/closet/secure_closet/warden(first_marker("q")))
+
+/datum/bot_scenario/warden_locker_gear/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG, ACCESS_ARMORY))
+	..()
+
+/datum/bot_scenario/warden_locker_gear/make_goal()
+	return new /datum/bot_goal/engineer_gear()
+
+/datum/bot_scenario/warden_locker_gear/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!istype(bot.belt, /obj/item/storage/belt/security) || !istype(bot.wear_mask, /obj/item/clothing/mask/gas/sechailer))
+		return BOT_GYM_PENDING
+	return (locker.opened || !locker.locked) ? BOT_GYM_PENDING : BOT_GYM_PASS
+
+/datum/bot_scenario/warden_locker_gear/release_run()
+	qdel(locker)
+
+/// Somebody serving who goes for the cell: flashed from the timer, cuffed again and buckled to the bed.
+/datum/bot_scenario/duty/rowdy_prisoner
+	name = "brig: a prisoner going for the cell window is flashed, cuffed again and buckled to the cell's bed"
+	desc = "A prisoner uncuffed in a running cell, down as having gone for the window. The officer flashes the cell from its timer, goes in, cuffs them and buckles them to the bed."
+	job = "Security Officer"
+	kit_backpack = list(/obj/item/restraints/handcuffs)
+	time_limit = 60 SECONDS
+	layout = list(
+		"#########",
+		"#B..i...#",
+		"####d####",
+		"###.p.###",
+		"###f.b###",
+		"#########")
+	var/obj/machinery/door_timer/timer
+	var/mob/living/carbon/human/prisoner
+
+/datum/bot_scenario/duty/rowdy_prisoner/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/cell_order")
+
+/datum/bot_scenario/duty/rowdy_prisoner/setup()
+	timer = build_test_cell()
+
+/datum/bot_scenario/duty/rowdy_prisoner/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG))
+	prisoner = stand_in(first_marker("p"), "Rex Rowdy")
+	GLOB.bot_brig_sentences[timer] = WEAKREF(prisoner)
+	timer.set_timer(5 MINUTES)
+	timer.timer_start()
+	var/list/rowdy = GLOB.vars["bot_rowdy_prisoners"]
+	rowdy[WEAKREF(prisoner)] = world.time
+	..()
+	brain.register_security()
+
+/datum/bot_scenario/duty/rowdy_prisoner/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return (prisoner.handcuffed && istype(prisoner.buckled, /obj/structure/bed)) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/rowdy_prisoner/release_run()
+	GLOB.bot_brig_sentences -= timer
+	var/list/rowdy = GLOB.vars["bot_rowdy_prisoners"]
+	rowdy -= WEAKREF(prisoner)
+	qdel(prisoner)
+	for(var/atom/A in placed["i"] + placed["d"] + placed["b"] + placed["f"])
+		qdel(A)
+
+/// Wall flashers: an officer beside a flasher's button, with the one it's after in the flasher's range, presses it.
+/datum/bot_scenario/wall_flasher_pressed
+	name = "flashers: an officer beside a wall flasher's button presses it with a suspect in the flasher's range"
+	desc = "A wall flasher by a suspect, its button beside the officer (out of the flash's reach itself). Asked to take the suspect down, the officer presses the button, and the suspect's flashed down."
+	job = "Security Officer"
+	time_limit = 15 SECONDS
+	layout = list(
+		"###########",
+		"#Bk....F.s#",
+		"###########")
+	var/mob/living/carbon/human/suspect
+	var/pressed = FALSE
+
+/datum/bot_scenario/wall_flasher_pressed/setup()
+	var/id = "gymflash[rand(1, 99999)]"
+	var/obj/machinery/flasher/F = place("F", new /obj/machinery/flasher(first_marker("F")))
+	F.id = id
+	var/obj/machinery/button/flasher/B = place("k", new /obj/machinery/button/flasher(first_marker("k")))
+	var/obj/item/assembly/control/flasher/C = B.device
+	C.id = id
+
+/datum/bot_scenario/wall_flasher_pressed/post_spawn()
+	suspect = stand_in(first_marker("s"), "Ned Nervy")
+	..()
+	brain.register_security()
+
+/datum/bot_scenario/wall_flasher_pressed/make_goal()
+	return null
+
+/datum/bot_scenario/wall_flasher_pressed/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!pressed)
+		pressed = TRUE
+		call(brain, "try_wall_flasher")(suspect)
+		return BOT_GYM_PENDING
+	if(suspect.IsParalyzed())
+		return BOT_GYM_PASS
+	fail_reason = "the suspect wasn't flashed"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/wall_flasher_pressed/release_run()
+	qdel(suspect)
+	for(var/atom/A in placed["F"] + placed["k"])
+		qdel(A)
+
+/// A Research Director stood in Xenobiology's airlock 760 s (Bot Shift batch w3a, 2026-11-30): a strict bot "put right" a door the
+/// cycling airlock's console had bolted open, and the console waited for good for the bolts it was owed, every button press ignored.
+/datum/bot_scenario/cycled_airlock_left_alone
+	name = "doors: a cycling airlock's door isn't taken for a department bolted open, and a cycle that can't finish is dropped"
+	desc = "Two airlocks worked by an access console, and a plain one. The console's two aren't counted as doors to put right or bolt open; a plain door is. With the inner door's bolts lifted mid-cycle, the console is free again within about ten seconds."
+	time_limit = 30 SECONDS
+	layout = list(
+		"#########",
+		"#B..i.e.#",
+		"#..c....#",
+		"#.....p.#",
+		"#########")
+	var/obj/machinery/doorButtons/airlock_controller/console
+	var/obj/machinery/door/airlock/inner
+	var/obj/machinery/door/airlock/outer
+	var/obj/machinery/door/airlock/plain
+	var/checked = FALSE
+	var/stuck_at = 0
+
+/datum/bot_scenario/cycled_airlock_left_alone/setup()
+	var/tag = "gymcycle[rand(1, 99999)]"
+	inner = place("i", new /obj/machinery/door/airlock/research(first_marker("i")))
+	inner.id_tag = "[tag]_in"
+	outer = place("e", new /obj/machinery/door/airlock/research(first_marker("e")))
+	outer.id_tag = "[tag]_out"
+	plain = place("p", new /obj/machinery/door/airlock/research(first_marker("p")))
+	plain.id_tag = "[tag]_plain"
+	console = place("c", new /obj/machinery/doorButtons/airlock_controller(first_marker("c")))
+	console.interiorAirlock = inner
+	console.exteriorAirlock = outer
+
+/datum/bot_scenario/cycled_airlock_left_alone/make_goal()
+	return null
+
+/datum/bot_scenario/cycled_airlock_left_alone/check()
+	var/cycled = text2path("/proc/bot_cycled_airlock")
+	if(!checked)
+		checked = TRUE
+		if(!cycled || !call(cycled)(inner) || !call(cycled)(outer))
+			fail_reason = "a door the console works counts as a department door to bolt open or put right"
+			return BOT_GYM_FAIL
+		if(call(cycled)(plain))
+			fail_reason = "a plain door with an id tag counts as cycled"
+			return BOT_GYM_FAIL
+		// Mid-cycle with the inner door's bolts lifted, as put_door_right() left it: the console waits for bolts it never gets
+		console.busy = 4 //CYCLE_EXTERIOR
+		inner.unbolt()
+		stuck_at = world.time
+		return BOT_GYM_PENDING
+	if(!console.busy)
+		return BOT_GYM_PASS
+	if(world.time > stuck_at + 15 SECONDS)
+		fail_reason = "the console was still cycling 15 s on, every button press ignored"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/cycled_airlock_left_alone/release_run()
+	for(var/atom/A in placed["i"] + placed["e"] + placed["p"] + placed["c"])
+		qdel(A)
+
+/// A bleeding traitor was taken off the drip the moment it crossed the pale line, under it again seconds later, and put on and off
+/// sixteen times in a minute by three doctors, told to hold still 90 s each time: it stood in Medbay seven minutes (batch w3a, 2026-11-30).
+/datum/bot_scenario/give_blood/to_normal
+	name = "medical rounds: blood goes in till they're back to normal, not just past pale, and they're free to go after"
+	desc = "A patient a little under the pale line on a drip. The doctor keeps it going till their blood's back to normal (or the pack's run dry), and once the needle's out they aren't still being told to stay put."
+	var/mob/living/carbon/human/sitter
+
+/datum/bot_scenario/give_blood/to_normal/post_spawn()
+	give_job_id(list(ACCESS_MEDICAL))
+	sitter = second_bot(first_marker("C"), "Pale Patient")
+	patient = sitter
+	patient.blood_volume = 450
+
+/datum/bot_scenario/give_blood/to_normal/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(drip.attached == patient)
+		given = TRUE
+		return BOT_GYM_PENDING
+	if(!given)
+		return BOT_GYM_PENDING
+	if(patient.blood_volume < BLOOD_VOLUME_NORMAL - 10 && drip.beaker?.reagents?.total_volume)
+		fail_reason = "took them off the drip at [round(patient.blood_volume)] blood with [round(drip.beaker.reagents.total_volume)]u left in the pack"
+		return BOT_GYM_FAIL
+	if(patient.bot_brain && patient.bot_brain.stand_still_until > world.time)
+		fail_reason = "the needle's out, and they're still told to stay put [round((patient.bot_brain.stand_still_until - world.time) / 10)] s more"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/give_blood/to_normal/release_run()
+	qdel(sitter)
+
+/// Officers in a cell subduing its prisoner were noted as rowdy themselves and cuffed by colleagues, and three officers settled the
+/// same prisoner at once (Bot Shift batch w3a, 2026-11-30).
+/datum/bot_scenario/duty/rowdy_prisoner/only_inmates
+	name = "brig: an officer hitting out in a cell isn't taken for a rowdy prisoner, and one officer sees to a prisoner, not three"
+	desc = "A running cell with its prisoner and an officer in it. The officer's swings aren't noted as rowdy; the prisoner's are. Once one officer's on the prisoner, a second doesn't take it on as well."
+	var/mob/living/carbon/human/officer_in
+	var/mob/living/carbon/human/second
+	var/noted = FALSE
+
+/datum/bot_scenario/duty/rowdy_prisoner/only_inmates/post_spawn()
+	..() //the prisoner, the timer running, and the officer's ID
+	var/list/rowdy = GLOB.vars["bot_rowdy_prisoners"]
+	rowdy -= WEAKREF(prisoner) //noted below the way a fight notes it, not by hand
+	officer_in = stand_in(get_step(first_marker("p"), EAST), "Ofc Inside")
+	officer_in.mind_initialize()
+	officer_in.mind.assigned_role = "Security Officer"
+	second = second_bot(get_step(first_marker("B"), EAST), "Ofc Second")
+	second.mind.assigned_role = "Security Officer"
+	var/note = text2path("/proc/bot_note_rowdy")
+	call(note)(officer_in, prisoner, "attacked")
+	call(note)(officer_in, timer, "attacked")
+	for(var/datum/weakref/ref as anything in rowdy)
+		if(ref.resolve() == officer_in)
+			fail_reason = "the officer in the cell was noted as a rowdy prisoner"
+	call(note)(prisoner, first_placed("d"), "attacked")
+	for(var/datum/weakref/ref as anything in rowdy)
+		if(ref.resolve() == prisoner)
+			noted = TRUE
+
+/datum/bot_scenario/duty/rowdy_prisoner/only_inmates/check()
+	if(fail_reason)
+		return BOT_GYM_FAIL
+	if(!noted)
+		fail_reason = "the prisoner going for the cell door wasn't noted"
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.current_goal?.target != prisoner && brain.suspended_goal?.target != prisoner)
+		return BOT_GYM_PENDING
+	var/list/found = call(second.bot_brain, "rowdy_prisoner")()
+	if(found)
+		fail_reason = "a second officer took on [found[1]] as well"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/rowdy_prisoner/only_inmates/release_run()
+	qdel(officer_in)
+	qdel(second)
+	..()
+
+/// A miner shooting a goldgrub danced three tiles back and forth for a minute of a shift, kiting it as it would a goliath (batch w3b, 2026-11-30).
+/datum/bot_scenario/mining/goldgrub_no_dance
+	name = "miner: a goldgrub isn't kited: no stepping back from it while the accelerator recharges"
+	desc = "A goldgrub (no claws, no shot) three tiles off, which the miner's taken on, its accelerator recharging. It doesn't step back from it as it does from a goliath: two seconds on it's no further off than it was."
+	time_limit = 8 SECONDS
+	kit_hands = list(/obj/item/gun/energy/kinetic_accelerator)
+	kit_backpack = list(/obj/item/pickaxe)
+	layout = list(
+		"#####################",
+		"#...................#",
+		"#...................#",
+		"#.......B..y........#",
+		"#...................#",
+		"#...................#",
+		"#####################")
+	var/mob/living/simple_animal/hostile/asteroid/goldgrub/grub
+	var/started_at
+
+/datum/bot_scenario/mining/goldgrub_no_dance/setup()
+	..()
+	grub = new(first_marker("y"))
+	grub.toggle_ai(AI_OFF)
+
+/datum/bot_scenario/mining/goldgrub_no_dance/post_spawn()
+	..()
+	for(var/obj/item/gun/energy/kinetic_accelerator/KA in bot.GetAllContents())
+		KA.overheat = TRUE //recharging, and not done for the length of the scenario
+		KA.empty()
+
+/datum/bot_scenario/mining/goldgrub_no_dance/make_goal()
+	return null
+
+/datum/bot_scenario/mining/goldgrub_no_dance/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!started_at)
+		started_at = world.time
+		brain.on_attacked(grub, "attacked", null)
+		return BOT_GYM_PENDING
+	if(world.time < started_at + 2 SECONDS)
+		return BOT_GYM_PENDING
+	if(get_dist(bot, grub) > 3)
+		fail_reason = "backed off to [get_dist(bot, grub)] tiles from a goldgrub, as if it could hurt it"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/mining/goldgrub_no_dance/release_run()
+	qdel(grub)
+
+/// A miner in the Ripley "rode" the mining shuttle forty times in a minute without it moving: from inside, the console is never in reach,
+/// and the step ended as if the shuttle were on its way (Bot Shift batch w3b, 2026-11-30). The station's own shuttle, so by name, on
+/// bot-map=hippiestation: MAP=hippiestation tools/bot_gym/run_bot_gym.sh "out of the Ripley to work the shuttle" 1
+/datum/bot_scenario/mech_at_shuttle_console
+	name = "mining: a miner in the Ripley aboard the shuttle gets out of it to work the console"
+	desc = "The mining shuttle in at the station, a miner in a Ripley aboard it beside the console, sent to ride it down. It climbs out to work the console. (It's stopped before it sends the shuttle, so the dock is left as it was.)"
+	job = "Shaft Miner"
+	time_limit = 30 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/obj/mecha/working/ripley/ripley
+	var/not_applicable
+	var/setup_problem
+
+/datum/bot_scenario/mech_at_shuttle_console/post_spawn()
+	give_job_id(list(ACCESS_MAINT_TUNNELS, ACCESS_MINING, ACCESS_MINING_STATION, ACCESS_CARGO, ACCESS_MAILSORTING))
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen(bot), ITEM_SLOT_BELT)
+	var/obj/docking_port/mobile/M = bot_mining_shuttle()
+	var/obj/machinery/computer/shuttle/mining/C = bot_mining_shuttle_console()
+	if(!M || !C || !SSshuttle.getDock("mining_home"))
+		not_applicable = TRUE
+		return
+	if(!bot_mining_shuttle_at("mining_home"))
+		setup_problem = "setup: the mining shuttle isn't sat idle at the station's dock"
+		return
+	var/turf/open/spot
+	for(var/turf/open/floor/T in orange(1, C))
+		if(M.shuttle_areas[T.loc] && !is_blocked_turf(T, TRUE))
+			spot = T
+			break
+	if(!spot)
+		setup_problem = "setup: no free floor beside the shuttle console"
+		return
+	ripley = new(spot)
+	bot.forceMove(spot)
+	ripley.moved_inside(bot) //the bot's own way in (goals/rped_rounds.dm), from beside it
+	if(brain.in_mech() != ripley)
+		setup_problem = "setup: the miner didn't get into the Ripley"
+
+/datum/bot_scenario/mech_at_shuttle_console/make_goal()
+	return not_applicable || setup_problem ? null : new /datum/bot_goal/ride_mining_shuttle("mining_away")
+
+/datum/bot_scenario/mech_at_shuttle_console/check()
+	if(not_applicable)
+		log_line("not applicable: this map has no mining shuttle")
+		return BOT_GYM_PASS
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!brain.in_mech())
+		brain.stop_pursuit()
+		brain.drop_goals("the scenario's seen it out of the Ripley") //not on to send the shuttle away from the dock
+		return bot_aboard_mining_shuttle(bot) ? BOT_GYM_PASS : BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mech_at_shuttle_console/release_run()
+	if(ripley)
+		ripley.go_out()
+		qdel(ripley)
+	. = ..()
+
+/// The filmed mech miner rode the shuttle there and back every nine seconds on a near-empty tank: Lavaland sent it home for the tank, and
+/// the station sent it straight back down without filling it (2026-11-30). The station's mining dock, so by name, on bot-map=hippiestation:
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "isn't sent down on a tank that's running out" 1
+/datum/bot_scenario/miner_low_tank_stays_up
+	name = "mining: a miner whose tank is running out isn't sent down on it, it fills it first"
+	desc = "A miner in the station's mining dock with all its kit, its mask on and its tank down to a fifth. The mining round doesn't send it down to Lavaland on that (where it would turn straight back for its tank); it goes to fill it, or stays up."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	station_wide = TRUE
+	kit_backpack = list(/obj/item/pickaxe, /obj/item/t_scanner/adv_mining_scanner, /obj/item/gun/energy/kinetic_accelerator, /obj/item/survivalcapsule)
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/not_applicable
+	var/setup_problem
+	var/checked = FALSE
+
+/datum/bot_scenario/miner_low_tank_stays_up/post_spawn()
+	give_job_id(list(ACCESS_MAINT_TUNNELS, ACCESS_MINING, ACCESS_MINING_STATION, ACCESS_CARGO, ACCESS_MAILSORTING))
+	var/area/dock_area = GLOB.areas_by_type[/area/quartermaster/miningdock]
+	if(!dock_area || !SSshuttle.getDock("mining_home"))
+		not_applicable = TRUE
+		return
+	var/turf/open/start
+	for(var/turf/open/floor/T in dock_area)
+		if(!is_blocked_turf(T, TRUE))
+			start = T
+			break
+	if(!start)
+		setup_problem = "setup: no floor in the mining dock"
+		return
+	bot.forceMove(start)
+	// The kit a miner wants before going down (miner_missing_gear()): in its hands and pockets, wherever its bag is
+	for(var/path in list(/obj/item/pickaxe, /obj/item/gun/energy/kinetic_accelerator))
+		if(!brain.find_carried_tool(path))
+			bot.put_in_hands(new path(bot))
+	if(!brain.find_carried_tool(/obj/item/t_scanner/adv_mining_scanner))
+		bot.equip_to_slot_or_del(new /obj/item/t_scanner/adv_mining_scanner(bot), ITEM_SLOT_LPOCKET)
+	if(!brain.find_carried_tool(/obj/item/survivalcapsule))
+		bot.equip_to_slot_or_del(new /obj/item/survivalcapsule(bot), ITEM_SLOT_RPOCKET)
+	if(!istype(bot.wear_mask, /obj/item/clothing/mask/gas))
+		qdel(bot.wear_mask)
+		bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	if(!brain.eva_tank())
+		if(!bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen/engi(bot), ITEM_SLOT_SUITSTORE))
+			bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen/engi(bot), ITEM_SLOT_BELT)
+	var/obj/item/tank/internals/tank = brain.eva_tank()
+	if(tank)
+		// the gauge read full when it was handed out (tank_needs_refill()), and it's down to a fifth now
+		brain.last_seen_internals_tank = tank
+		brain.internals_tank_max_pressure_seen = max(tank.air_contents.return_pressure(), 1000)
+		tank.air_contents.parse_gas_string("o2=[round(0.15 * tank.volume / 6, 0.01)];TEMP=293.15")
+	if(!brain.ready_for_lavaland() || brain.miner_missing_gear() || !brain.tank_running_out())
+		setup_problem = "setup: ready [brain.ready_for_lavaland()], missing [brain.miner_missing_gear()], tank running out [brain.tank_running_out()]"
+
+/datum/bot_scenario/miner_low_tank_stays_up/make_goal()
+	return null
+
+/datum/bot_scenario/miner_low_tank_stays_up/check()
+	if(not_applicable)
+		log_line("not applicable: this map has no mining dock")
+		return BOT_GYM_PASS
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(!checked)
+		checked = TRUE
+		var/datum/bot_duty/mining/D = new
+		D.try_start(brain)
+		var/datum/bot_goal/G = brain.current_goal
+		log_line("the mining round's next goal: [G ? G.type : "none"]")
+		var/datum/bot_goal/ride_mining_shuttle/ride = G
+		var/down = (istype(ride) && ride.destination == "mining_away") || istype(G, text2path("/datum/bot_goal/take_mech_down"))
+		brain.stop_pursuit()
+		brain.drop_goals("the scenario's seen what it chose")
+		if(down)
+			fail_reason = "sent down to Lavaland on a tank that's running out"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING

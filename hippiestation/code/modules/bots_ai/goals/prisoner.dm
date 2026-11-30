@@ -14,8 +14,19 @@
 	var/turf/here = get_turf(owner)
 	for(var/obj/machinery/door_timer/T as anything in bot_instances_of(/obj/machinery/door_timer))
 		if(T.timing && T.z == here?.z && (here in bot_get_cell_interior(T)))
+			// Security and the heads in a running cell are in it for work, unless the brig has them down as its prisoner: a HoS and an
+			// officer who answered a call from Cell 1 stood in there with the prisoner for good, "I want a lawyer", "How long have I got?",
+			// pacing the cell as if serving the time (the filmed miner's round, 2026-11-30)
+			if((is_security_job() || (work_role() in GLOB.command_positions)) && !bot_cell_prisoner(T, owner))
+				return null
 			return T
 	return null
+
+/// Whether the brig's own records have H serving in this cell (bot_brig_sentences, bot_brig_cellmates: goals/security_patrol.dm).
+/proc/bot_cell_prisoner(obj/machinery/door_timer/T, mob/living/H)
+	var/datum/weakref/first = GLOB.bot_brig_sentences[T]
+	var/datum/weakref/second = GLOB.bot_brig_cellmates[T]
+	return first?.resolve() == H || second?.resolve() == H
 
 /// The sort that tries the cell: a traitor, a hothead, a bold one who doesn't play it straight.
 /datum/bot_brain/proc/escape_minded()

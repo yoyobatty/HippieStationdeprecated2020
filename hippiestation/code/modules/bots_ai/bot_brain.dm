@@ -244,6 +244,8 @@
 			if(world.time >= next_air_check_time)
 				next_air_check_time = world.time + 10
 				manage_internals()
+			if(opened_lockers)
+				shut_my_lockers() //bot_items.dm: like tidying its hands, part of finishing a job, not an errand
 		return
 	if(owner.stat == DEAD)
 		// Not PROCESS_KILL: a bot brought back with the defibrillator (goals/treat_patient.dm) has to pick up where it
@@ -292,6 +294,8 @@
 		return
 	if(notice_monsters()) //goals/monster_response.dm: a spider, a carp, a xenomorph in sight
 		return
+	if(opened_lockers)
+		shut_my_lockers() //bot_items.dm: secure lockers it opened, shut and locked once it's done at them
 	if(world.time >= GLOB.bot_hazards_refresh_at) //bot_hazards.dm
 		bot_refresh_hazards()
 	if(talk_pause_until && hold_still_for_talk()) //bot_asks.dm: somebody said "wait"
@@ -1111,7 +1115,7 @@
 	// paces its own. An officer's ID opens the cell door with the timer running: one strolled into Cell 3 for a look round partway
 	// through a ten-minute sentence, swapped places with the janitor in there, and the janitor walked off without its things.
 	var/obj/machinery/door_timer/running_cell = active_cell_of(T)
-	if(running_cell && running_cell != active_cell_of(owner))
+	if(running_cell && running_cell != my_cell_timer()) //goals/prisoner.dm: the cell it's serving in, not one it walked into for work
 		return FALSE
 	for(var/obj/structure/S in T)
 		// Nor behind plastic flaps: not dense, but nobody gets through them standing up (plasticflaps CanPass()). The kitchen cold room's

@@ -249,7 +249,10 @@
 	if(QDELETED(D) || QDELETED(patient) || D.attached != patient)
 		bot.advance_goal_step(TRUE) //taken off, or torn out, already
 		return
-	if(world.time < done_by && D.beaker?.reagents?.total_volume && patient.blood_volume < BLOOD_VOLUME_SAFE)
+	// On till they're back to a normal amount, not just over the pale line: a bleeding traitor was taken off the moment it crossed
+	// BLOOD_VOLUME_SAFE, was under it again seconds later, and three doctors put it on and off a drip sixteen times in a minute, each
+	// one telling it to hold still for 90 s; it stood in Medbay seven minutes of a shift (Bot Shift batch w3a, 2026-11-30)
+	if(world.time < done_by && D.beaker?.reagents?.total_volume && patient.blood_volume < BLOOD_VOLUME_NORMAL)
 		patient.bot_brain?.hold_still_for(10 SECONDS)
 		addtimer(CALLBACK(src, PROC_REF(check_drip), bot), 2 SECONDS)
 		return
@@ -258,6 +261,8 @@
 		D.MouseDrop(patient) //attached: this takes it off
 		usr = null
 		bot_log(bot, "took [patient] off [D]")
+		if(patient.bot_brain)
+			patient.bot_brain.stand_still_until = min(patient.bot_brain.stand_still_until, world.time) //free to go
 		if(!bot.gym_scripted)
 			bot_say(bot.owner, pick("There you go, [patient.first_name()].", "That's you done. Take it easy.", "All done - you should feel better soon."))
 	bot.advance_goal_step(TRUE)

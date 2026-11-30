@@ -340,6 +340,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 // bookkeeping is deferred a tick, which also lets the hit's damage land first so the
 // victim's stat reads post-hit (critted/killed) rather than pre-hit.
 /proc/bot_security_witness_combat(atom/user, atom/target, what_done, atom/object)
+	bot_note_rowdy(user, target, what_done) //goals/brig_order.dm: somebody serving time going for the cell or a cellmate
 	if(isobj(target))
 		if(what_done == "attacked")
 			bot_note_vandalism(user, target) //bot_witness.dm
@@ -1024,6 +1025,9 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	// Somebody dangerous on their feet: the flash first, which an energy sword doesn't block and puts them down for long enough to cuff
 	if(bot_too_dangerous(S) && !is_subdued(S) && S.get_eye_protection() <= 0 && try_flash(S)) //bot_playstyles.dm
 		return
+	// A wall flasher whose button's in reach, with them in its range: it takes the fight out of anybody without eye protection
+	if(!is_subdued(S) && S.get_eye_protection() <= 0 && try_wall_flasher(S)) //goals/brig_order.dm
+		return
 	var/obj/item/melee/baton/B = find_usable_baton()
 	owner.changeNext_move(CLICK_CD_MELEE)
 	if(B)
@@ -1397,6 +1401,29 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 
 /datum/bot_goal/respond_to_call/resolve_target(datum/bot_brain/bot)
 	target = caller_turf
+	// A call from inside a cell with time running: answered at its door, from outside. The HoS and an officer who walked in to answer
+	// one stood in Cell 1 with the prisoner from then on (the filmed miner's round, 2026-11-30)
+	var/obj/machinery/door_timer/cell = bot.active_cell_of(caller_turf)
+	if(cell)
+		var/list/inside = bot_get_cell_interior(cell)
+		var/turf/best
+		for(var/turf/open/T in range(4, caller_turf))
+			if((T in inside) || is_blocked_turf(T, TRUE) || bot.active_cell_of(T))
+				continue
+			if(!best || get_dist(T, caller_turf) < get_dist(best, caller_turf))
+				best = T
+		if(best)
+			target = best
+	// Nor anywhere it has no business: a call from behind a door it may not open is answered at the nearest spot it may reach
+	if(target && !bot.can_walk_lawfully_to(target))
+		var/turf/near
+		for(var/turf/open/T in range(5, target))
+			if(is_blocked_turf(T, TRUE) || bot.active_cell_of(T) || (near && get_dist(T, target) >= get_dist(near, target)))
+				continue
+			if(bot.can_walk_lawfully_to(T))
+				near = T
+		if(near)
+			target = near
 
 /datum/bot_goal/respond_to_call/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/respond_to_call())

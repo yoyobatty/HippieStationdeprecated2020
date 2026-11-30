@@ -52,8 +52,10 @@
 		diligence = rand(20, 70) / 100
 	if(role in list("Bartender", "Clown", "Chaplain", "Head of Personnel", "Curator", "DJ"))
 		sociability = max(sociability, 0.6)
-	// A third of the assistants are decent people. Everybody else mostly has a job to lose.
-	greytider = prob(role == "Assistant" ? 65 : (role == "Clown" ? 25 : ((role in GLOB.security_positions) || (role in GLOB.command_positions) ? 0 : 4)))
+	// A third of the assistants are decent people, and the odd clown isn't. Nobody with a real job greytides: the 4% everybody else had
+	// put a Shaft Miner, back from Lavaland with a full load, on a raid smashing grilles in maintenance and in a cell for it (the
+	// user, watching it, 2026-11-30: "pretty inappropriate for miners"; their ruling of 2026-10-31 was "assistants greytide").
+	greytider = prob(role == "Assistant" ? 65 : (role == "Clown" ? 25 : 0))
 	if(greytider)
 		temper = max(temper, 0.6)
 		nerve = max(nerve, 0.5)

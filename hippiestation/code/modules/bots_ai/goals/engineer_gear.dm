@@ -13,6 +13,14 @@
 /// What this engineer should be wearing, as list(item type = slot), in the order to fetch them.
 /datum/bot_brain/proc/engineer_gear_wanted()
 	. = list()
+	// Security out of its lockers the same way: the full security belt (baton, cuffs, flash, spare cuffs) an officer's or the Warden's
+	// locker has, and the Warden's sechailer. Nobody took anything out of them, and the Warden's locker sat full all shift (the user,
+	// watching a round, 2026-11-30: "warden doesn't even take any of his stuff inside it").
+	var/role = work_role()
+	if(role == "Security Officer" || role == "Warden")
+		.[/obj/item/storage/belt/security] = ITEM_SLOT_BELT
+	if(role == "Warden")
+		.[/obj/item/clothing/mask/gas/sechailer] = ITEM_SLOT_MASK
 	if(!is_power_engineer_job())
 		return
 	if(work_role() == "Chief Engineer")

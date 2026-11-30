@@ -195,17 +195,21 @@
 				run_from(beast, "nothing to fight [beast] with")
 			return TRUE
 		return FALSE
+	// Nothing to keep away from in a beast that does no harm (a goldgrub: no claws, no shot, it only runs and burrows): it's walked up to
+	// and shot, with no stepping back between shots. A miner danced three tiles back and forth for a minute of a shift shooting one
+	// (Bot Shift batch w3b, 2026-11-30).
+	var/harmless = beast.melee_damage_upper <= 0 && !beast.ranged
 	// Between shots the accelerator recharges for a second and a half: it keeps moving, away from the beast, as a player does, instead of
 	// standing there for its tentacles (range seven) and its fists (a goliath's shot-down cooldown is a second a hit). The shot is from three
 	// tiles, and a step in again when it's ready.
-	if(!KA.can_shoot() && get_dist(owner, beast) <= BOT_FAUNA_KITE_RANGE && world.time >= next_fauna_step)
+	if(!harmless && !KA.can_shoot() && get_dist(owner, beast) <= BOT_FAUNA_KITE_RANGE && world.time >= next_fauna_step)
 		if(fauna_kite_step(beast, KA))
 			return TRUE
 	// Not let close: a goliath's tentacles hold whoever they come up under, and one that's next to them beats them while they're held - a
 	// miner shooting one point blank was beaten to death in twenty seconds. From three tiles off, held is all it is: they're slow. A step
 	// back keeps them there, and the shot comes between steps. (Running from them instead left a goliath stood in the only tunnel home,
 	// and the miner behind it ran out of air.)
-	if(get_dist(owner, beast) <= 2 && world.time >= next_fauna_step)
+	if(!harmless && get_dist(owner, beast) <= 2 && world.time >= next_fauna_step)
 		next_fauna_step = world.time + 6
 		stop_pursuit()
 		var/turf/was = get_turf(owner)
