@@ -1783,7 +1783,9 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 			weight *= 1.5
 		else if(dish.effort > 9)
 			weight *= 0.4
-		menu[dish] = weight
+		// Whole numbers: pickweight() draws rand(1, total), so a menu of one dish weighted 0.13 (out twice, made five times, a big one)
+		// drew nothing and the cook started a goal for a null dish (mech_up2 run 12)
+		menu[dish] = max(1, round(weight * 10))
 	engine_menu_note = "[length(menu)] on the menu of [length(pool)] it thought of, [skipped_resting] resting, [skipped_plain] plain, [skipped_no_way] with no way"
 	if(category)
 		return menu
