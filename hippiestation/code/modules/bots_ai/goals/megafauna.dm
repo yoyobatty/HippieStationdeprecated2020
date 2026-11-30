@@ -297,6 +297,10 @@
 	. = ..()
 	target = T
 
+/datum/bot_goal/trek_to/on_success(datum/bot_brain/bot)
+	if(bot.is_miner())
+		bot.continue_mining_round() //at the outpost: the shuttle, the canister, whatever it came back for
+
 /datum/bot_goal/trek_to/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	var/datum/bot_step/paced/head_for_ruin/walk = new

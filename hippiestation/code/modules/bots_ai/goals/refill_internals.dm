@@ -256,6 +256,23 @@
 		bot_log(bot, "had to leave [tank] in [C] - will come back for it")
 	else if(target && !retrieve_only)
 		LAZYSET(bot.failed_refill_canisters, target, world.time + rand(1200, 1800)) //try a different one next - see find_oxygen_canister()
+	// Nearly out, in air it can't breathe, and that canister no good: to air first, not the next canister and the next. A miner aboard the
+	// mining shuttle on 55 kPa tried four canisters across the station in a second, none of them reachable, while the shuttle (its air
+	// Lavaland's, let in at the outpost) took it back down; it suffocated aboard (storm_after2 run2, Casey Nakamura; 5 of 9 air deaths there)
+	if(bot.tank_running_out() && !bot.air_is_breathable())
+		bot.next_air_trip_time = world.time + 15 SECONDS
+		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, air_after_failed_refill)), 1)
+
+/datum/bot_brain/proc/air_after_failed_refill()
+	if(QDELETED(owner) || owner.stat || air_is_breathable() || istype(current_goal, /datum/bot_goal/seek_air) || istype(current_goal, /datum/bot_goal/trek_to))
+		return
+	if(state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
+		return
+	bot_log(src, "no canister to be had and the air here's no good: off to air")
+	if(state == BOT_STATE_GOAL)
+		drop_goals("getting to air")
+	if(!assign_goal(new /datum/bot_goal/seek_air()))
+		dig_out_for_air()
 
 /datum/bot_strategy/refill_internals/New()
 	. = ..()
@@ -574,8 +591,33 @@
 	suspended_strategy = null
 	suspended_step_index = 0
 	state = BOT_STATE_WANDER
-	if(!assign_goal(new /datum/bot_goal/refill_internals()))
-		assign_goal(new /datum/bot_goal/seek_air())
+	if(!assign_goal(new /datum/bot_goal/refill_internals()) && !assign_goal(new /datum/bot_goal/seek_air()))
+		dig_out_for_air()
+
+/// No way to air by any path it knows, and the tank nearly gone: on Lavaland, dug back to the outpost through the rock, or to the nearest
+/// air there is (goals/megafauna.dm trek_to), the way a miner tunnels home. A miner out of its Ripley six tiles from the base had "no path"
+/// to it, wandered with no goal for the ten minutes its tank had left and suffocated (lavagen_new2 run1, Vic Sorrento); 9 of 14 miner
+/// deaths in that batch were empty tanks.
+/datum/bot_brain
+	var/next_overland_try = 0
+
+/datum/bot_brain/proc/dig_out_for_air()
+	if((!on_lavaland() && !gym_run) || istype(current_goal, /datum/bot_goal/trek_to) || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
+		return FALSE
+	if(world.time < next_overland_try)
+		return FALSE //a minute between: it was asked 606 times in 12 shifts, half of them given up at once (storm_after)
+	next_overland_try = world.time + 1 MINUTES
+	var/obj/docking_port/stationary/dock = bot_mining_dock(owner.z)
+	var/turf/to_air = dock ? get_turf(dock) : find_breathable_turf()
+	if(!to_air || get_dist(owner, to_air) <= 1)
+		return FALSE
+	var/datum/bot_goal/trek_to/dig = new(to_air)
+	dig.never_rests = TRUE
+	if(!assign_goal(dig))
+		return FALSE
+	bot_log(src, "no way back by any path: over the rock to [dock ? "the outpost" : "air"] at [bot_coord(to_air)]")
+	bot_tally("dug home for air")
+	return TRUE
 
 /// The nearest floor with air on it that the bot could stand on.
 /datum/bot_brain/proc/find_breathable_turf()

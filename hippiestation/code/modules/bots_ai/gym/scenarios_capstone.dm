@@ -168,3 +168,50 @@
 		fail_reason = "it isn't wearing its card"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// A miner cut off from air (goals/refill_internals.dm dig_out_for_air()): out of its Ripley on the far side of the rock with no path home,
+/// it digs back rather than wander till its tank runs out.
+/datum/bot_scenario/dig_out_for_air
+	name = "miner: no path to air and its tank running down, it digs through the rock to it rather than wander"
+	desc = "A miner in Lavaland's airless corner of the room, the only air on the far side of three tiles of rock, a pickaxe in its bag. It tunnels through to the air. Out of a Ripley six tiles from the outpost with no path, a miner wandered with no goal for the ten minutes its tank had left and suffocated (lavagen_new2 run1); 9 of 14 miner deaths in that batch were empty tanks."
+	job = "Shaft Miner"
+	time_limit = 60 SECONDS
+	layout = list(
+		"###########",
+		"#vvvRRR...#",
+		"#BvvRRR...#",
+		"#vvvRRR...#",
+		"###########")
+	var/asked = FALSE
+
+/datum/bot_scenario/dig_out_for_air/setup()
+	for(var/turf/T in markers["R"])
+		T.ChangeTurf(/turf/closed/mineral/volcanic, flags = CHANGETURF_IGNORE_AIR)
+
+/datum/bot_scenario/dig_out_for_air/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	var/obj/item/tank/internals/emergency_oxygen/tank = new(bot)
+	bot.equip_to_slot_or_del(tank, ITEM_SLOT_BELT)
+	tank.toggle_internals(bot)
+	bot.put_in_hands(new /obj/item/pickaxe(bot)) //the bag is full in the gym outfit
+
+/datum/bot_scenario/dig_out_for_air/make_goal()
+	return null
+
+/// The reflex's last resort, asked by name: a build without it has no such proc
+/datum/bot_scenario/dig_out_for_air/issue_goal()
+	if(asked || brain.current_goal)
+		return
+	asked = TRUE
+	if(!hascall(brain, "dig_out_for_air"))
+		log_line("no dig_out_for_air in this build: the bot has nothing to do but wander")
+		return
+	call(brain, "dig_out_for_air")()
+
+/datum/bot_scenario/dig_out_for_air/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/T = get_turf(bot)
+	if(T && T.x > first_marker("B").x + 3 && brain.turf_air_is_breathable(T))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
