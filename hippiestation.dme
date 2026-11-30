@@ -3339,6 +3339,7 @@
 #include "hippiestation\code\modules\admin\verbs\randomverbs.dm"
 #include "hippiestation\code\modules\admin\verbs\spawnfloorcluwne.dm"
 #include "hippiestation\code\modules\admin\verbs\spawnhuman.dm"
+#include "hippiestation\code\modules\admin\verbs\stop_weather.dm"
 #include "hippiestation\code\modules\admin\verbs\testdummy.dm"
 #include "hippiestation\code\modules\admin\view_variables\vv_windows.dm"
 #include "hippiestation\code\modules\admin\view_variables\vv_changes.dm"
