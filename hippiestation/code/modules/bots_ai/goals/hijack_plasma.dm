@@ -255,8 +255,10 @@
 
 /datum/bot_goal/sabotage_plasma/hijack_fire/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
+	// No steps back to throw from: in its fire suit it needn't, and on a full shuttle the walk to a throwing spot stuck and the lighter never
+	// went in (batch hj9, the valve open)
 	S.steps = list(new /datum/bot_step/hijack_suit_up(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/sabotage_open_canister/now(src),
-		new /datum/bot_step/move_to/sabotage_throw_spot(src), new /datum/bot_step/paced/sabotage_light_it(src))
+		new /datum/bot_step/paced/sabotage_light_it(src))
 	return list(S)
 
 /datum/bot_goal/sabotage_plasma/hijack_fire/on_success(datum/bot_brain/bot)
