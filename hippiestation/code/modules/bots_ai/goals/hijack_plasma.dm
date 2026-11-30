@@ -257,9 +257,32 @@
 	var/datum/bot_strategy/sabotage/S = new
 	// No steps back to throw from: in its fire suit it needn't, and on a full shuttle the walk to a throwing spot stuck and the lighter never
 	// went in (batch hj9, the valve open)
+	var/datum/bot_step/move_to/far_end = new
+	far_end.step_target = bot_shuttle_far_end(canister)
 	S.steps = list(new /datum/bot_step/hijack_suit_up(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/sabotage_open_canister/now(src),
 		new /datum/bot_step/paced/sabotage_light_it(src))
+	// Then away to the far end while it burns: a fire suit and hardhat cut the heat but don't make it immune, and both hijackers who lit the
+	// cabin in batch hj10 died of burns stood by the canister (166 and 192 burn)
+	if(far_end.step_target)
+		S.steps += far_end
 	return list(S)
+
+/// The shuttle floor furthest from what's burning.
+/proc/bot_shuttle_far_end(atom/from)
+	var/obj/docking_port/mobile/emergency/E = SSshuttle.emergency
+	if(!E?.shuttle_areas || !from)
+		return null
+	var/turf/best
+	var/best_dist = 0
+	for(var/area/A in E.shuttle_areas)
+		for(var/turf/open/floor/T in A)
+			if(is_blocked_turf(T, TRUE))
+				continue
+			var/d = get_dist(T, from)
+			if(d > best_dist)
+				best = T
+				best_dist = d
+	return best
 
 /datum/bot_goal/sabotage_plasma/hijack_fire/on_success(datum/bot_brain/bot)
 	bot.hijack_lit = TRUE
