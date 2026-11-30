@@ -278,7 +278,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/mob/living/carbon/monkey/combat.dm (glide matches the step delay: hippiestation/code/modules/glide/glide_match.dm)
 ## code/modules/mob/living/carbon/monkey/monkey.dm !Should be modularized. Can be done easily.
 ## code/modules/mob/living/carbon/update_icons.dm
-## code/modules/mob/living/inhand_holder.dm (release() from a holder whose holder was deleted off the map: no forceMove(null), no drop from a deleted mob)
+## code/modules/mob/living/inhand_holder.dm (release() from a holder whose holder was deleted off the map: no forceMove(null), no drop from a deleted mob; a held mob deleted inside it is let go and the holder goes)
 ## code/modules/mob/living/living.dm 
 ## code/modules/mob/living/living_defense.dm
 ## code/modules/mob/living/say.dm
@@ -358,3 +358,6 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/power/cell.dm (a cell joins SSobj only if it charges itself)
 ## code/modules/antagonists/blob/structures/core.dm (a core leaves its overmind's blobs_legit before it forgets the overmind)
 ## code/modules/antagonists/blob/overmind.dm (an overmind lets go of its strain, which points back at it)
+## code/modules/cargo/order.dm (a manifest losing an item from its crate never picks itself)
+## code/datums/components/_component.dm (AddComponent() on a deleted datum adds nothing)
+## code/modules/detectivework/detective_work.dm (prints, fibers and hidden prints on a deleted atom do nothing)
