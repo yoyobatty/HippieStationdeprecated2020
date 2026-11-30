@@ -223,6 +223,16 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 				break
 	if(!(is_miner() || pursuit == BOT_PURSUIT_EXPLORE) || !(on_lavaland() || gym_run) || world.time < next_taser_time || state == BOT_STATE_COMBAT || in_mech())
 		return //an explorer down there shoots what comes at it as well (goals/exploring.dm)
+	// Walking on with a beast a few tiles off: stopped and dealt with first (fight_fauna()), not walked up to. A miner's walk to the next rock
+	// face went to two tiles from a goliath it could see, and it was held and beaten to death (fauna_after run8, Lane Sorensen).
+	// Two tiles, not more: a walk that goes round one at three (bot_pathing keeps off them) is the right walk. Not on a tendril or a hunt,
+	// which fight their own fights.
+	if(pursuing_kind && !istype(current_goal, /datum/bot_goal/tendril_raid) && !istype(current_goal, /datum/bot_goal/megafauna_hunt))
+		var/mob/living/simple_animal/hostile/asteroid/close = fauna_close(2)
+		if(close)
+			stop_pursuit()
+			fight_fauna(close)
+			return
 	for(var/mob/living/simple_animal/hostile/asteroid/beast in view(BOT_SIGHT_RANGE, owner))
 		if(beast.stat == CONSCIOUS && try_shoot_at(beast))
 			return
@@ -261,6 +271,14 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	bot_tally("stepped off a goliath's tentacle")
 	owner.Move(best, get_dir(here, best))
 	return get_turf(owner) != here
+
+/// The nearest conscious beast of Lavaland's in sight within `range` tiles, or null
+/datum/bot_brain/proc/fauna_close(range)
+	var/mob/living/simple_animal/hostile/asteroid/best
+	for(var/mob/living/simple_animal/hostile/asteroid/beast in view(range, owner))
+		if(beast.stat == CONSCIOUS && (!best || get_dist(owner, beast) < get_dist(owner, best)))
+			best = beast
+	return best
 
 /// Whether a goliath's tentacle is showing on this tile and hasn't let go: it grabs whoever's on it a second after it shows.
 /proc/bot_tentacle_at(turf/T)
@@ -750,6 +768,15 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(bot.time_to_head_back())
 		bot_log_verbose(bot, "dig_out_ore: time to head back")
 		return FALSE
+	// A goliath or a legion close by: the pick down and the beast seen to first (fight_fauna(): the accelerator, a step back while it
+	// recharges). A miner kept digging with a goliath three tiles off, two shots between swings, and was held and beaten to death with the
+	// seam half dug (tank_disp6 run7, Terry Mwangi; 3 of 17 fauna deaths there were at the rock face).
+	var/mob/living/simple_animal/hostile/asteroid/beast = bot.fauna_close(5)
+	if(beast)
+		if(!bot.fight_fauna(beast))
+			return FALSE
+		wait_for = 3
+		return TRUE
 	var/obj/item/pickaxe/pick = bot.find_carried_tool(/obj/item/pickaxe)
 	if(!pick)
 		bot_log_verbose(bot, "dig_out_ore: no pick on me")
