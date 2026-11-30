@@ -3984,6 +3984,7 @@
 #include "hippiestation\code\modules\lighting\lighting_v2.dm"
 #include "hippiestation\code\modules\lighting\lighting_v2_lamps.dm"
 #include "hippiestation\code\modules\lighting\lighting_v2_space.dm"
+#include "hippiestation\code\modules\mapping\lavaland_gen.dm"
 #include "hippiestation\code\modules\mapping\map_engine.dm"
 #include "hippiestation\code\modules\mapping\random_maint_rooms.dm"
 #include "hippiestation\code\modules\mentor\follow.dm"

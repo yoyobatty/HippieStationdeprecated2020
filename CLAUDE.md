@@ -38,6 +38,9 @@ A 2020 /tg/station fork (upstream HippieStation/HippieStationdeprecated2020) bro
 - `mob_storm/`: replays a server stall headless (a spawned pile on one tile) and names what ran in each stall. A live freeze is in runtime.log's `MC watchdog alert` lines.
 - `power_check/`, `smooth_check/`, `circuit_check/`, `ban_check/`, `code_sweep/`: headless self-tests.
 - `keybind_check/`: real-client harnesses and screenshots (`shot.ps1`).
+- `lavaland_gen/`: what the round's Lavaland generator made (`run.sh <tag> <seeds>`, then `render.py` for the map picture
+  and numbers: ground reached on foot, exposed ore, fauna, tendrils, megafauna, ruins). The generator is
+  `hippiestation/code/modules/mapping/lavaland_gen.dm`; world param `lavaland-gen=old` gives tg's for A/B.
 - `timewarp/`: fast-forwards headless runs. `byond_reports/`: BYOND engine bug repros.
 
 ## Working in this tree
