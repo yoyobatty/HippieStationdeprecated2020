@@ -1970,8 +1970,31 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 			bot_log_verbose(src, "obstruction check: walked into [station_bot] and swapped with it")
 			return FALSE
 		return handle_blocker_failure(station_bot)
+	// Somebody stood in the way. One of the crew with nothing pressing steps aside for it, as a player does (walked_into_by()); when it
+	// can't (fighting, arresting, held, or a one-wide corridor with the queue behind it) it's another way round after three tries. It was "nothing bot AI knows how
+	// to clear" and the step was tried for ever: seven of the crew jammed nose to tail in a one-wide maintenance corridor for some 160
+	// seconds of the shift, one of them trying the same step 403 times (check batch w2a run6, MetaStation).
+	var/mob/living/carbon/human/person = blocker
+	if(istype(person) && isturf(person.loc))
+		// In a fight or an arrest, held up behind somebody on its own side: it waits there, as the second officer behind a colleague does
+		// (scenario "the second officer stops behind a colleague on the spot short of a dangerous man"), no asking them to move
+		var/datum/bot_brain/other = person.bot_brain
+		var/other_busy = other && (other.state == BOT_STATE_COMBAT || other.state == BOT_STATE_ARREST)
+		var/busy = state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST
+		if(busy && (other_busy || on_my_side(person)))
+			return FALSE
+		if(other && !other_busy)
+			var/turf/was = get_turf(person)
+			other.walked_into_by(owner) //bot_chatter.dm: a step aside, if it has nothing pressing
+			if(get_turf(person) != was)
+				return FALSE
+		. = handle_blocker_failure(person)
+		if(LAZYACCESS(failed_blockers, person))
+			LAZYSET(failed_blockers, person, world.time + 10 SECONDS) //a person moves on: a few seconds, not the minutes a locked door gets
+		return
 	bot_log_verbose(src, "obstruction check: blocker [blocker] isn't an /obj - nothing bot AI knows how to clear")
 	return FALSE
+
 
 // clear_one_blocker() failing doesn't necessarily mean the pursuit is doomed - it might
 // just need a tool the bot doesn't have yet, which seek_tool_for_obstacle() can go
