@@ -152,6 +152,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return TRUE
 		if(bot.time_to_head_back())
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
+		if(bot.megafauna_hunter() && (bot.try_mining_points() || bot.megafauna_errand())) //goals/megafauna.dm: the outpost's vendor, then the GPS and the hunt
+			return TRUE
 		return bot.assign_goal(new /datum/bot_goal/mine_ore())
 	if(!is_station_level(bot.my_z()))
 		return FALSE
@@ -191,7 +193,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	return E && (E.mode == SHUTTLE_CALL || E.mode == SHUTTLE_DOCKED || E.mode == SHUTTLE_IGNITING)
 
 /datum/bot_brain/proc/time_to_head_back()
-	if(bot_going_home_soon() || ore_in_satchel() >= BOT_MINER_LOAD)
+	if(bot_going_home_soon() || ore_in_satchel() >= BOT_MINER_LOAD || megafauna_loot_home) //a boss's chest, to show off (goals/megafauna.dm)
 		return TRUE
 	if(mining_since && world.time > mining_since + BOT_MINER_TRIP_LIMIT)
 		return TRUE
@@ -208,6 +210,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if((on_lavaland() || gym_run) && !in_mech())
 		if(dodge_tentacles())
 			return
+		note_megafauna() //goals/megafauna.dm: where a boss was seen
 		// A goliath about: the tentacles show for a second and the brain ticks once a second, so with one in sight it looks twice more in
 		// between rather than hoping a tick lands inside the second
 		for(var/mob/living/simple_animal/hostile/asteroid/goliath/G in view(BOT_SIGHT_RANGE, owner))
@@ -884,6 +887,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	return list(S)
 
 /datum/bot_goal/shelter_from_storm/on_success(datum/bot_brain/bot)
+	// The walk ends beside the tile under the roof, not on it: a miner stood one step out of the outpost's EVA door for most of a
+	// minute, the walk "done" and started again every second, and the storm burned her to death there (mf1, 2026-11-29). The last step in.
+	var/turf/cover = target
+	if(isturf(cover) && bot.out_in_the_open() && bot.owner.Adjacent(cover))
+		step_towards(bot.owner, cover)
 	bot.holding_duty = bot_duty_of(/datum/bot_duty/shelter_from_storm)
 
 // ---------------------------------------------------------------------------------------------

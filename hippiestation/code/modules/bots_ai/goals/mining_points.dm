@@ -21,6 +21,17 @@ GLOBAL_LIST_INIT(bot_miner_shopping, list(
 	/obj/item/storage/firstaid/brute,
 ))
 
+/// What a miner who means to take on a boss spends on (goals/megafauna.dm): the accelerator's damage mod before anything, then a medipen
+/// (the one it starts with gets used), a jaunter (the only way out of a drake fight going badly: it swoops on whoever runs), the cooldown mod, the scanner and the first-aid kit. It's what a player saves for.
+GLOBAL_LIST_INIT(bot_hunter_shopping, list(
+	/obj/item/borg/upgrade/modkit/damage,
+	/obj/item/reagent_containers/hypospray/medipen/survival,
+	/obj/item/wormhole_jaunter,
+	/obj/item/borg/upgrade/modkit/cooldown,
+	/obj/item/t_scanner/adv_mining_scanner,
+	/obj/item/storage/firstaid/brute,
+))
+
 /datum/bot_brain
 	var/mining_points_blocked_until = 0
 
@@ -29,6 +40,8 @@ GLOBAL_LIST_INIT(bot_miner_shopping, list(
 	for(var/obj/item/I in owner.GetAllContents(path))
 		if(path == /obj/item/t_scanner/adv_mining_scanner && istype(I, /obj/item/t_scanner/adv_mining_scanner/lesser))
 			continue
+		if(istype(I, /obj/item/reagent_containers/hypospray/medipen) && !I.reagents?.total_volume)
+			continue //spent
 		return TRUE
 	return FALSE
 
@@ -51,7 +64,7 @@ GLOBAL_LIST_INIT(bot_miner_shopping, list(
 
 /// What this miner would buy next with the points on its card, as the vendor's own entry for it, or null.
 /datum/bot_brain/proc/next_mining_purchase(obj/machinery/mineral/equipment_vendor/V, obj/item/card/id/card)
-	for(var/path in GLOB.bot_miner_shopping)
+	for(var/path in (megafauna_hunter() ? GLOB.bot_hunter_shopping : GLOB.bot_miner_shopping))
 		if(has_mining_gear(path))
 			continue
 		for(var/datum/data/mining_equipment/prize as anything in V.prize_list)
@@ -61,6 +74,9 @@ GLOBAL_LIST_INIT(bot_miner_shopping, list(
 
 /// Between trips, on the station: the voucher, the points in the machine, and something to spend them on. TRUE if it's off to do one.
 /datum/bot_brain/proc/try_mining_points()
+	var/obj/item/borg/upgrade/modkit/kit = modkit_to_fit() //goals/megafauna.dm: a mod bought and not on yet, the minute it's bought
+	if(kit && assign_goal(new /datum/bot_goal/fit_modkit(kit)))
+		return TRUE
 	if(world.time < mining_points_blocked_until)
 		return FALSE
 	var/obj/item/card/id/card = owner.get_idcard(FALSE)

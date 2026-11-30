@@ -295,7 +295,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/mob/living/simple_animal/hostile/hostile.dm (GainPatience() on a mob being deleted; DestroyObjectsInDirection() looks only at dense machines and structures; FindHidden() with the target gone)
 ## code/modules/mob/living/simple_animal/hostile/jungle/leaper.dm
 ## code/modules/mob/living/simple_animal/hostile/megafauna/bubblegum.dm (glide matches the step delay: hippiestation/code/modules/glide/glide_match.dm)
-## code/modules/mob/living/simple_animal/hostile/megafauna/drake.dm (crush, fire line and lava fall spread a crowd over ticks; fire and landing hit a mech from their side)
+## code/modules/mob/living/simple_animal/hostile/megafauna/drake.dm (crush, fire line and lava fall spread a crowd over ticks; fire and landing hit a mech from their side; the fire arena counts a bot crewman as played, so it gets its safe tiles)
 ## code/modules/mob/living/simple_animal/hostile/wizard.dm (the exile implant goes in a list)
 ## code/modules/mob/living/simple_animal/hostile/retaliate/retaliate.dm (keyed enemies, Retaliate() once a second, allies told only new enemies)
 ## code/modules/mob/living/simple_animal/slime/life.dm (glide matches the step delay: hippiestation/code/modules/glide/glide_match.dm)

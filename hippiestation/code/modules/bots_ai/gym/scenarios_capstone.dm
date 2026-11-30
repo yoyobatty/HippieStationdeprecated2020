@@ -28,3 +28,143 @@
 	if(line && line.species == /obj/item/seeds/ambrosia/gaia && line.target_value == 100)
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// Capstone 1, the megafauna step (goals/megafauna.dm): an ash drake at the far end of a long room, and a geared miner who sees it.
+/datum/bot_scenario/duty/drake_hunt
+	name = "capstone 1: a geared miner sees an ash drake, fights it from range dodging its fire, swoop and lava, and opens its chest"
+	desc = "An ash drake in a big room with a long tunnel out of it to the west in Lavaland's thin air, and a mid-skill bold miner with a kinetic accelerator (a damage mod and a cooldown mod on), two survival medipens in its webbing and an explorer suit. It spots the drake, goes after it, keeps two or three tiles off it while it shoots, gets off fire lines, out of the swoop's circle and off lava warnings, uses a medipen when it's hurt, and once the drake is down opens its chest and takes the loot. Backing off alive when it goes badly is no failure; dying is."
+	job = "Shaft Miner"
+	time_limit = 480 SECONDS
+	// A measure, not a test: a good fight with this kit is won about one time in three (CAPSTONE_SCOPE's bar). Run it by name, a dozen times.
+	ladder_only = TRUE
+	layout = list(
+		"###########################################################",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"#.........................B.......z......................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################...............................#",
+		"###########################################################")
+	var/mob/living/simple_animal/hostile/megafauna/dragon/drake
+	var/next_note = 0
+	var/retreated_at = 0
+	var/moves = 0
+	var/hurt_at_retreat = 0
+
+/datum/bot_scenario/duty/drake_hunt/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/megafauna_hunt") // by name: a build without the hunt has no such duty
+
+/datum/bot_scenario/duty/drake_hunt/setup()
+	// Lavaland's thin air: the accelerator does its full damage only under 50 kPa (lavaland_equipment_pressure_check())
+	arena_area.outdoors = TRUE
+	for(var/turf/open/T in arena_area)
+		var/datum/gas_mixture/G = T.return_air()
+		for(var/gas in G.moles)
+			G.moles[gas] *= 0.3
+		T.air_update_turf()
+	drake = new(first_marker("z"))
+	place("z", drake)
+
+/datum/bot_scenario/duty/drake_hunt/post_spawn()
+	ADD_TRAIT(bot, TRAIT_NOBREATH, "bot gym") //the thin air isn't what's tried here
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	var/obj/item/old = bot.wear_suit
+	if(old)
+		qdel(old)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/hooded/explorer(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen/engi(bot), ITEM_SLOT_SUITSTORE)
+	..()
+	// The explorer's webbing (what the voucher buys) with two survival medipens in it
+	var/obj/item/belt = bot.belt
+	if(belt)
+		qdel(belt)
+	var/obj/item/storage/belt/mining/webbing = new(bot)
+	for(var/i in 1 to 2)
+		new /obj/item/reagent_containers/hypospray/medipen/survival(webbing)
+	bot.equip_to_slot_or_del(webbing, ITEM_SLOT_BELT)
+	var/obj/item/gun/energy/kinetic_accelerator/KA = new(bot)
+	for(var/path in list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/cooldown))
+		var/obj/item/borg/upgrade/modkit/M = new path(bot)
+		M.install(KA, bot)
+	bot.put_in_hands(KA)
+	brain.nerve = 0.8
+	brain.skill_override = 0.7
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(bot_moved))
+
+/datum/bot_scenario/duty/drake_hunt/proc/bot_moved()
+	SIGNAL_HANDLER
+	moves++
+
+/datum/bot_scenario/duty/drake_hunt/check()
+	if(world.time > next_note)
+		next_note = world.time + 10 SECONDS
+		log_line("drake [QDELETED(drake) ? "gone" : "[drake.health]/[drake.maxHealth][drake.stat == DEAD ? " dead" : ""]"] at [QDELETED(drake) ? "-" : get_dist(bot, drake)] tiles, bot [bot.health], [moves] moves")
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "CAPSTONE: ash drake's chest opened"))
+			if(findtext(line, "nothing I could carry"))
+				fail_reason = "chest opened, nothing taken"
+				return BOT_GYM_FAIL
+			if(moves < 40)
+				fail_reason = "stood still for it ([moves] moves)"
+				return BOT_GYM_FAIL
+			return BOT_GYM_PASS
+		if(findtext(line, "MEGAFAUNA: away from") && !retreated_at)
+			retreated_at = world.time
+	// Backed off hurt, out down the tunnel and alive twenty seconds on: the right call when it's going badly
+	if(retreated_at && world.time > retreated_at + 20 SECONDS)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/drake_hunt/release_run()
+	UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
+	if(!QDELETED(drake))
+		qdel(drake)
+	for(var/turf/T in arena_area)
+		for(var/atom/movable/AM in T)
+			if(istype(AM, /obj/structure/closet/crate/necropolis) || istype(AM, /obj/effect/temp_visual) || istype(AM, /obj/effect/hotspot))
+				qdel(AM)
+		if(istype(T, /turf/open/lava) || istype(T, /turf/open/floor/plating/asteroid))
+			T.ChangeTurf(/turf/open/floor/plasteel, flags = CHANGETURF_INHERIT_AIR)
+
+/// Capstone 1, the kit (goals/mining_points.dm, goals/megafauna.dm): a miner who means to take on a drake spends on its accelerator first.
+/datum/bot_scenario/mining_points/hunter_mod
+	name = "capstone 1: a bold miner with 1,000 points buys the accelerator's damage mod and fits it"
+	desc = "A mid-skill bold miner with its accelerator and 1,000 mining points on its card. It buys the KA Damage Increase at the vendor rather than the scanner, takes the card back, then holds the accelerator in one hand and clicks the mod onto it. Miners never bought a mod, and none would have fitted one."
+	time_limit = 60 SECONDS
+	kit_backpack = list(/obj/item/gun/energy/kinetic_accelerator)
+
+/datum/bot_scenario/mining_points/hunter_mod/post_spawn()
+	card = give_job_id()
+	card.mining_points = 1000
+	brain.nerve = 0.8
+	brain.skill_override = 0.7
+
+/datum/bot_scenario/mining_points/hunter_mod/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/gun/energy/kinetic_accelerator/KA = brain.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+	if(!KA)
+		fail_reason = "no accelerator on it"
+		return BOT_GYM_FAIL
+	if((locate(/obj/item/t_scanner/adv_mining_scanner) in bot.GetAllContents()) && !(locate(/obj/item/t_scanner/adv_mining_scanner/lesser) in bot.GetAllContents()))
+		fail_reason = "bought the scanner instead"
+		return BOT_GYM_FAIL
+	if(!(locate(/obj/item/borg/upgrade/modkit/damage) in KA.modkits))
+		return BOT_GYM_PENDING
+	if(bot.get_idcard(FALSE) != card || !bot.wear_id)
+		fail_reason = "it isn't wearing its card"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
