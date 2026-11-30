@@ -922,6 +922,8 @@
 /datum/bot_scenario/mining_points/post_spawn()
 	card = give_job_id()
 	machine.points = 1500
+	brain.skill_override = 0.3 //an ordinary miner: one out for a drake shops for that first (goals/megafauna.dm megafauna_hunter())
+	brain.playstyle = BOT_STYLE_NORMAL
 
 /// The round a miner does between trips, as the mining duty asks it on the station (the gym's level isn't one)
 /datum/bot_scenario/mining_points/issue_goal()

@@ -460,6 +460,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 /// stop at 250 steps); every one the explorers tried by route alone was out of it.
 /datum/bot_step/paced/head_for_ruin
 	max_clicks = 400
+	/// For a walk out across Lavaland that isn't an explorer's trip (goals/megafauna.dm trek_to): the trip clock doesn't end it
+	var/any_errand = FALSE
 	var/stuck = 0
 	/// Whether it has looked for the walkable ground nearest the ruin from where it stands now.
 	var/looked = FALSE
@@ -477,7 +479,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/turf/spot = get_turf(bot.current_goal?.target)
 	var/mob/living/carbon/human/H = bot.owner
 	var/turf/here = get_turf(H)
-	if(!spot || !here || bot.explore_time_up() || H.incapacitated())
+	if(!spot || !here || (!any_errand && bot.explore_time_up()) || H.incapacitated())
 		return FALSE
 	if(get_dist(here, spot) <= 1 || here.z != spot.z)
 		return FALSE //there, or carried off by the shuttle

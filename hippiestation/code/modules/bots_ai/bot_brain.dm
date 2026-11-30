@@ -564,6 +564,9 @@
 	var/turf/open/T = owner.loc
 	if(istype(T) && T.active_hotspot)
 		return FALSE
+	// Six seconds on the floor, the gun dropped, with a drake about, is how a hunt ends: not while one is (goals/megafauna.dm holds_off_rolling())
+	if(current_goal?.holds_off_rolling(src))
+		return FALSE
 	bot_log(src, "on fire - stop, drop and roll")
 	INVOKE_ASYNC(owner, TYPE_VERB_REF(/mob/living, resist))
 	return TRUE
@@ -1399,6 +1402,11 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 			bot_log(src, "[user] went for me the moment the cuffs came off")
 		if(begin_arrest(user))
 			return
+	// A fight the goal is fighting itself, reading the thing's moves (goals/megafauna.dm): the blow is part of it, not a new fight
+	if(state == BOT_STATE_GOAL && current_goal?.fights_it_itself(src, user))
+		return
+	if(flee_megafauna(user))
+		return
 	combat_last_seen = world.time
 	combat_last_seen_turf = get_turf(user)
 	last_hit_by_attacker = world.time

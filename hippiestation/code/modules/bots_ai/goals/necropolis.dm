@@ -172,12 +172,18 @@
 			for(var/obj/item/I in get_turf(chest))
 				if(I.anchored || length(got) >= 4)
 					continue
+				// Still pulling it, the chest was dragged a tile on as it opened and what fell out was two tiles off: a step over first
+				H.stop_pulling()
+				if(!H.Adjacent(I) && ++step.tries <= 6)
+					step_towards(H, I)
+					return step.again(bot, 3)
 				if(bot.try_pickup_target(I, TRUE))
 					bot.stow_item(I)
 					got += I.name
 			bot_log(bot, "CAPSTONE: necropolis chest off a tendril: [length(got) ? english_list(got) : "nothing I could carry"]")
 			bot.telemetry_event("capstone", list("what" = "necropolis chest", "loot" = english_list(got)))
 			bot_tally("necropolis chests opened")
-			bot_say(H, pick(";Tendril's down. Got the chest.", ";Necropolis chest! [length(got) ? "[got[1]]." : ""]"))
+			if(length(got))
+				bot_say(H, pick(";Tendril's down. Got the chest.", ";Necropolis chest! [got[1]]."))
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL

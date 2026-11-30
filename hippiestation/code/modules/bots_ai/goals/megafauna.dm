@@ -1,0 +1,1004 @@
+// Capstone 1 of CAPSTONE_SCOPE_2026-11-29, the megafauna step: an ash drake killed and its chest brought home. The tendril (necropolis.dm)
+// is what any bold miner takes on; the drake is the game's own "medium" boss, and the one a good miner tries first. What a player does:
+//
+//  - the kit first: the accelerator with a damage mod (and a cooldown mod when the points run to it) from the mining vendor, a survival
+//    medipen, the explorer suit on (mining_points.dm buys and fits the mods)
+//  - the drake found where it was seen: a miner who saw one (note_megafauna()) remembers where, and says so on the radio for the others
+//  - the fight from just inside the accelerator's three tiles, never next to it (it bites for 40 through armour), moving all the time:
+//     - its fire breath runs out along three lines at whoever it's aimed at, a tile every tenth and a half of a second: off the line
+//       once the first flames show on it
+//     - the swoop: up into the air, down onto the tile it's after, a red circle there a second before it lands (75 brute to all
+//       round it): out of the circle, two tiles from the middle. Nothing hurts it while it's up, so no shots wasted on it
+//     - lava pools: the warning glow on a tile turns it to lava a second and a bit later: off it, and not onto another
+//     - under half health the fire arena: walls of fire round the target, lava coming up everywhere inside but a few safe tiles shown:
+//       onto one of those
+//  - the medipen when it's going badly, and away once it's worse than that: out of its sight, and the miners' own way home
+//  - its chest opened where it fell and what's inside carried home (spoils, exploring.dm)
+//
+// Every move goes through the dodge read below a tick at a time, with a reaction time from the skill dial (a player sees the tell
+// and then moves), and the steps at the bot's own walking pace.
+
+/// How long after a hunt (won, lost or broken off) before it goes for that one again
+#define BOT_MEGAFAUNA_REST (8 MINUTES)
+/// How long a sighting is worth going back for
+#define BOT_MEGAFAUNA_MEMORY (20 MINUTES)
+/// Out of the fight at this share of health, whatever the bot's nerve, and the medipen a bit above it
+#define BOT_MEGAFAUNA_RETREAT_AT 0.35
+#define BOT_MEGAFAUNA_PEN_AT 0.55
+/// The longest a fight goes on before it's given up as not going anywhere
+#define BOT_MEGAFAUNA_FIGHT_LIMIT (6 MINUTES)
+
+/datum/bot_brain
+	/// Megafauna (REF) -> list(turf last seen on, when)
+	var/list/megafauna_seen
+	/// Megafauna (REF) -> when it may be hunted again
+	var/list/megafauna_rests
+	var/next_megafauna_look = 0
+	var/next_gps_look = 0
+	var/gps_fetch_tried_until = 0
+	/// Hunts gone on, and how they ended, for the shift check
+	var/megafauna_hunts = 0
+	/// A boss's chest opened: home with it (time_to_head_back(), goals/mining.dm)
+	var/megafauna_loot_home = FALSE
+
+/// The bosses it knows how to fight. The ash drake only, for now: the colossus and bubblegum are for apex players and their tells are
+/// another set.
+/proc/bot_huntable_megafauna(mob/living/M)
+	return istype(M, /mob/living/simple_animal/hostile/megafauna/dragon) && !istype(M, /mob/living/simple_animal/hostile/megafauna/dragon/lesser) && !istype(M, /mob/living/simple_animal/hostile/megafauna/dragon/space_dragon)
+
+/// Whether a bot is playing this mob, where tg code asks for a client (the drake's fire arena gives a played mob its safe tiles)
+/proc/bot_plays(mob/living/L)
+	var/mob/living/carbon/human/H = L
+	return ishuman(L) && !isnull(H.bot_brain)
+
+/// What a goal fighting its own fight does with a blow from the thing it's fighting: FALSE hands it to the ordinary combat (on_attacked())
+/datum/bot_goal/proc/fights_it_itself(datum/bot_brain/bot, mob/living/user)
+	return FALSE
+
+/// A look round for a boss, every few seconds on Lavaland (mind_fauna()): where it was seen is kept, and the first to see it says so.
+/// A hunter with a GPS looks at its screen now and then too: the bosses show on it as signals ("Fiery Signal"), with where they are.
+/datum/bot_brain/proc/note_megafauna()
+	if(world.time < next_megafauna_look)
+		return
+	next_megafauna_look = world.time + 3 SECONDS
+	if(world.time >= next_gps_look && megafauna_hunter() && find_carried_tool(/obj/item/gps))
+		next_gps_look = world.time + 30 SECONDS
+		var/turf/here = get_turf(owner)
+		for(var/datum/component/gps/G as anything in GLOB.GPS_list)
+			var/mob/living/simple_animal/hostile/megafauna/M = G.parent
+			if(!istype(M) || M.stat == DEAD || !G.tracking || G.emped || M.z != here?.z || istype(M, /mob/living/simple_animal/hostile/megafauna/swarmer_swarm_beacon))
+				continue
+			var/key = REF(M)
+			if(!LAZYACCESS(megafauna_seen, key))
+				bot_log(src, "MEGAFAUNA: the GPS shows [G.gpstag] at [M.x], [M.y] ([get_dist(here, M)] tiles)")
+				bot_tally("megafauna found on the GPS")
+			LAZYSET(megafauna_seen, key, list(get_turf(M), world.time))
+	for(var/mob/living/simple_animal/hostile/megafauna/M in view(BOT_SIGHT_RANGE + 2, owner))
+		if(M.stat == DEAD || istype(M, /mob/living/simple_animal/hostile/megafauna/swarmer_swarm_beacon))
+			continue //the swarmers' beacon is a megafauna to the code, not to anybody looking at it
+		var/key = REF(M)
+		var/list/had = LAZYACCESS(megafauna_seen, key)
+		LAZYSET(megafauna_seen, key, list(get_turf(M), world.time))
+		if(!had)
+			bot_log(src, "MEGAFAUNA: saw [M] at [bot_coord(get_turf(M))]")
+			bot_tally("megafauna sighted")
+			if(is_miner() && !gym_run)
+				bot_say(owner, ";[M.name] out at [M.x], [M.y]. Keep clear.")
+				// Heard by the other miners on the radio, who know where to look now
+				for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+					if(B != src && B.owner && B.is_miner() && !LAZYACCESS(B.megafauna_seen, key))
+						LAZYSET(B.megafauna_seen, key, list(get_turf(M), world.time))
+
+/// A miner who'd go after a boss: the bold ones, who know what they're doing (mid skill and up), or who play to win.
+/datum/bot_brain/proc/megafauna_hunter()
+	if(!is_miner())
+		return FALSE
+	if(playstyle == BOT_STYLE_POWERGAMER || is_apex())
+		return TRUE
+	return skill_at_least(BOT_SKILL_MID) && nerve >= 0.45
+
+/// The accelerator's mods of one kind
+/proc/bot_ka_mods(obj/item/gun/energy/kinetic_accelerator/KA, path)
+	. = 0
+	for(var/obj/item/borg/upgrade/modkit/M in KA?.modkits)
+		if(istype(M, path))
+			.++
+
+/proc/bot_pen_list(mob/living/carbon/human/H)
+	var/list/out = list()
+	for(var/obj/item/reagent_containers/hypospray/medipen/P in H.GetAllContents())
+		out += "[P.reagents?.total_volume]u@[P.loc.name]"
+	return english_list(out, "none")
+
+/// A medipen with something in it that heals
+/datum/bot_brain/proc/healing_pen()
+	for(var/obj/item/reagent_containers/hypospray/medipen/pen in owner.GetAllContents())
+		if(pen.reagents?.total_volume && (pen.reagents.has_reagent(/datum/reagent/medicine/tricordrazine) || pen.reagents.has_reagent(/datum/reagent/medicine/epinephrine)))
+			return pen
+	return null
+
+/// What it's short of for a drake, or null when it has it all: the accelerator with a damage mod (an apex miner goes without), something
+/// to heal with, a suit with some armour.
+/datum/bot_brain/proc/megafauna_kit_short()
+	var/obj/item/gun/energy/kinetic_accelerator/KA = find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+	if(!KA)
+		return "an accelerator"
+	if(!bot_ka_mods(KA, /obj/item/borg/upgrade/modkit/damage) && !is_apex())
+		return "a damage mod"
+	if(!healing_pen())
+		return "a medipen"
+	if(!istype(owner.wear_suit, /obj/item/clothing/suit/hooded/explorer) && !istype(owner.wear_suit, /obj/item/clothing/suit/space/hardsuit/mining))
+		return "a suit"
+	// Air for the walk there, the fight and the walk back: a miner set off after a drake 200 tiles away on 87 kPa, turned back for air
+	// and suffocated aboard the shuttle (mf3 run6)
+	var/obj/item/tank/internals/tank = owner.internal || find_carried_tool(/obj/item/tank/internals)
+	if(on_lavaland() && (!tank || tank.air_contents.return_pressure() < 400))
+		return "air in its tank"
+	return null
+
+/// The boss it means to go after, and where it was last seen: one it saw or heard of, alive, on this level, not rested.
+/datum/bot_brain/proc/megafauna_to_hunt()
+	for(var/key in megafauna_seen)
+		var/list/seen = megafauna_seen[key]
+		var/mob/living/M = locate(key)
+		if(!istype(M) || M.stat == DEAD || world.time > seen[2] + BOT_MEGAFAUNA_MEMORY)
+			megafauna_seen -= key
+			return null //once round the list per look, to keep it short
+		if(!bot_huntable_megafauna(M) || M.z != owner.z || LAZYACCESS(megafauna_rests, key) > world.time)
+			continue
+		if(gym_run && get_area(M) != get_area(owner))
+			continue
+		return M
+	return null
+
+/datum/bot_duty/megafauna_hunt
+	name = "hunting a megafauna"
+	jobs = list("Shaft Miner")
+	tier = BOT_DUTY_WORK
+	priority = 22
+	interval_min = 200
+	interval_max = 600
+
+/datum/bot_duty/megafauna_hunt/try_start(datum/bot_brain/bot)
+	if(bot.megafauna_loot_home && !bot.on_lavaland() && !bot.gym_run)
+		bot.megafauna_loot_home = FALSE //home with it
+	if(bot.state != BOT_STATE_WANDER)
+		return FALSE
+	return bot.megafauna_errand()
+
+/// What a hunter does about a boss next, on Lavaland: the GPS, or the hunt. Asked by the duty and between the miner's own jobs down there
+/// (goals/mining.dm), since a miner's always at a rock face and the duty seldom gets a look in. TRUE if it's off to do one.
+/datum/bot_brain/proc/megafauna_errand()
+	var/datum/bot_brain/bot = src
+	if((!bot.on_lavaland() && !bot.gym_run) || bot.megafauna_loot_home)
+		return FALSE
+	if(!bot.megafauna_hunter() || bot.owner.health < bot.owner.maxHealth * 0.9 || bot.has_pressing_need() || bot_going_home_soon())
+		return FALSE
+	var/mob/living/M = bot.megafauna_to_hunt()
+	if(!M)
+		// Nothing seen yet: a GPS off the outpost's rack, as a miner going after one takes, to find it on the screen
+		if(!bot.gym_run && !bot.find_carried_tool(/obj/item/gps) && world.time >= bot.gps_fetch_tried_until && !bot.megafauna_kit_short())
+			bot.gps_fetch_tried_until = world.time + 10 MINUTES
+			var/obj/item/gps/best
+			for(var/obj/item/gps/G in range(30, bot.owner))
+				if(isturf(G.loc) && (!best || get_dist(bot.owner, G) < get_dist(bot.owner, best)))
+					best = G
+			if(best && bot.assign_goal(new /datum/bot_goal/take_item/exact(best)))
+				bot_log(bot, "MEGAFAUNA: taking [best] to look for a drake")
+				return TRUE
+		return FALSE
+	var/short = bot.megafauna_kit_short()
+	if(short)
+		bot_log(bot, "MEGAFAUNA: not going after [M] without [short]")
+		LAZYSET(bot.megafauna_rests, REF(M), world.time + 3 MINUTES)
+		return FALSE
+	LAZYSET(bot.megafauna_rests, REF(M), world.time + BOT_MEGAFAUNA_REST)
+	return bot.assign_goal(new /datum/bot_goal/megafauna_hunt(M))
+
+// ---------------------------------------------------------------------------------------------
+// The hunt
+// ---------------------------------------------------------------------------------------------
+
+/// A staged step with no cap on how often it runs: a fight is hundreds of looks (the goal keeps its own clock)
+/datum/bot_step/staged/hunt
+
+/datum/bot_step/staged/hunt/execute(datum/bot_brain/bot)
+	if(!bot.current_goal)
+		return GOAL_STEP_FAIL
+	. = bot.current_goal.staged_work(bot, src)
+	if(. == GOAL_STEP_FAIL)
+		bot_log(bot, "MEGAFAUNA: hunt ends at the [stage] stage")
+
+/// Whether a stop, drop and roll waits (try_put_self_out(), bot_brain.dm)
+/datum/bot_goal/proc/holds_off_rolling(datum/bot_brain/bot)
+	return FALSE
+
+/datum/bot_goal/megafauna_hunt/holds_off_rolling(datum/bot_brain/bot)
+	// In the suit with the hood up the flames don't get through (it doesn't heat): no roll at all while it's on
+	// Six seconds on the floor with the accelerator dropped, and a drake walks twelve tiles in that: never while it's about. In the suit with
+	// the hood up the flames burn out by themselves in a few seconds (the stacks go down) and the heat barely gets through.
+	return boss && !boss.stat && get_dist(bot.owner, boss) < 15
+
+/// A boss on it and no hunt of its own going: nobody stands and trades blows with a drake by accident. Away, the miners' way home.
+/datum/bot_brain/proc/flee_megafauna(mob/living/user)
+	if(!istype(user, /mob/living/simple_animal/hostile/megafauna) || world.time < next_run_for_it)
+		return FALSE
+	next_run_for_it = world.time + 20 SECONDS
+	bot_say(owner, pick(";Drake! Drake on me!", "Nope!", ";Megafauna, running!"))
+	return run_from(user, "[user] is on me")
+
+/datum/bot_goal/megafauna_hunt
+	lawful = TRUE
+	braves_bad_air = TRUE //Lavaland's air: the mask is on (dress_for_lavaland)
+	doing = "hunting an ash drake"
+	var/mob/living/simple_animal/hostile/megafauna/dragon/boss
+	var/datum/bot_brain/hunter
+	var/boss_name
+	var/turf/last_seen
+	var/turf/fell_at
+	var/obj/structure/closet/crate/necropolis/chest
+	var/fight_started = 0
+	var/search_until = 0
+	var/retreat_until = 0
+	var/cool_until = 0
+	var/turf/run_to
+	var/jaunt_until = 0
+	var/next_signal = 0
+	var/treks = 0
+	var/fighting_on = FALSE
+	var/next_move = 0
+	var/next_pen = 0
+	/// Danger (REF of the effect) -> when it was first seen: it counts once the reaction time has gone by
+	var/list/tells
+	/// The three lines of the breath it heard coming, and when it heard it
+	var/list/breath_line
+	var/breath_heard_at = 0
+	// Tallies for the log and the shift check
+	var/shots = 0
+	var/hits_taken = 0
+	var/dodges = 0
+	var/pens = 0
+	var/health_at_start = 0
+	var/last_health = 0
+	var/last_brute = 0
+	var/next_status = 0
+	var/open_tries = 0
+	var/take_tries = 0
+	var/list/loot_got
+	/// What was in the chest before it was opened
+	var/list/chest_held
+	/// What it had on its belt and ID slots at the start (weakref -> slot), to pick up if the fire takes the jumpsuit off it
+	var/list/kit_worn
+	var/boss_health_at_start = 0
+
+/datum/bot_goal/megafauna_hunt/New(mob/living/simple_animal/hostile/megafauna/dragon/M)
+	. = ..()
+	boss = M
+	boss_name = M.name
+	last_seen = get_turf(M)
+	target = M
+
+/datum/bot_goal/megafauna_hunt/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = chest || fell_at || last_seen
+
+/datum/bot_goal/megafauna_hunt/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged/hunt())
+	return list(S)
+
+/// Out across Lavaland to somewhere, digging through the rock on the way (exploring.dm head_for_ruin), and back to what sent it
+/datum/bot_goal/trek_to
+	lawful = TRUE
+	braves_bad_air = TRUE
+	doing = "heading out across Lavaland"
+
+/datum/bot_goal/trek_to/New(turf/T)
+	. = ..()
+	target = T
+
+/datum/bot_goal/trek_to/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	var/datum/bot_step/paced/head_for_ruin/walk = new
+	walk.any_errand = TRUE
+	S.steps = list(walk)
+	return list(S)
+
+/// The drake roars and breathes at somebody (drake.dm fire_cone()): every bot hunting it hears it, and sees which way it faces
+GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
+
+/proc/bot_drake_breathes(mob/living/simple_animal/hostile/megafauna/dragon/D, atom/at, list/lines)
+	for(var/datum/bot_goal/megafauna_hunt/G as anything in GLOB.bot_megafauna_hunts.Copy())
+		if(QDELETED(G.hunter) || G.hunter.current_goal != G)
+			GLOB.bot_megafauna_hunts -= G
+			continue
+		if(G.boss == D && (at || lines) && get_dist(G.hunter.owner, D) <= BOT_SIGHT_RANGE + 2)
+			G.heard_breath(at, lines)
+
+/datum/bot_goal/megafauna_hunt/proc/heard_breath(atom/at, list/lines)
+	breath_heard_at = world.time
+	breath_line = list()
+	if(lines) //the spiral of it, all round (mass_fire())
+		breath_line = lines.Copy()
+		return
+	for(var/offset in list(-40, 0, 40))
+		var/list/line = boss.line_target(offset, 15, at)
+		if(line)
+			breath_line |= line
+
+/datum/bot_goal/megafauna_hunt/fights_it_itself(datum/bot_brain/bot, mob/living/user)
+	if(user == boss)
+		hits_taken++
+		return TRUE
+	return FALSE
+
+/datum/bot_goal/megafauna_hunt/on_give_up(datum/bot_brain/bot)
+	bot.stop_pursuit()
+	bot.owner.stop_pulling()
+
+/// Reaction time, a tell to a move: an ordinary player a quarter of a second or so, an apex one a tenth
+/datum/bot_goal/megafauna_hunt/proc/reaction(datum/bot_brain/bot)
+	return max(1, round(4 - bot.get_skill() * 3))
+
+/// Whether a tell has been in sight long enough to have been taken in
+/datum/bot_goal/megafauna_hunt/proc/taken_in(datum/bot_brain/bot, atom/A)
+	var/key = REF(A)
+	var/first = tells[key]
+	if(!first)
+		tells[key] = world.time
+		return reaction(bot) <= 0
+	return world.time - first >= reaction(bot)
+
+/// Turf -> how much it would hurt to be on it in the next second, from what the bot can see: the swoop's red circle, a lava pool's glow,
+/// a fireball's mark, the flames of a breath coming down the line it's on. Only tells already taken in.
+/datum/bot_goal/megafauna_hunt/proc/read_danger(datum/bot_brain/bot)
+	var/mob/living/carbon/human/H = bot.owner
+	. = list()
+	if(!tells)
+		tells = list()
+	var/list/still = list()
+	for(var/obj/effect/E in range(5, H))
+		var/hurt = 0
+		var/spread = 0
+		if(istype(E, /obj/effect/temp_visual/dragon_swoop))
+			hurt = 200
+			spread = 1 //it lands on everything round the middle
+		else if(istype(E, /obj/effect/temp_visual/lava_warning))
+			hurt = 60 //and then it's lava
+		else if(istype(E, /obj/effect/temp_visual/target))
+			hurt = 45
+		else if(istype(E, /obj/effect/hotspot))
+			hurt = 90 //it sets whoever stands in it alight, and a miner alight near a drake burns for the rest of the fight
+		else
+			continue
+		still[REF(E)] = TRUE
+		if(!taken_in(bot, E))
+			continue
+		for(var/turf/T in range(spread, get_turf(E)))
+			.[T] = max(.[T], hurt)
+	// The breath: flames out from it towards the bot, the line the bot stands on is next. Off that line.
+	// The breath, from the roar (bot_drake_breathes()): three lines out from it, at where the bot was and forty degrees either side,
+	// as anybody who's fought one knows. Taken in a reaction time after the roar, and off them before the flames get there.
+	if(breath_heard_at && world.time >= breath_heard_at + reaction(bot) && world.time <= breath_heard_at + 25)
+		for(var/turf/T in breath_line)
+			.[T] = max(.[T], 50)
+	// Forget what's gone
+	for(var/key in tells)
+		if(!still[key])
+			tells -= key
+
+/// Where to stand next, out of the tiles round it: out of what's coming, inside the accelerator's reach but out of the bite, and
+/// moving round it rather than straight at or away. `away` for a retreat: as far off as it can get.
+/datum/bot_goal/megafauna_hunt/proc/best_tile(datum/bot_brain/bot, list/danger, reach, away = FALSE)
+	var/mob/living/carbon/human/H = bot.owner
+	var/turf/here = get_turf(H)
+	var/turf/best
+	var/best_score
+	var/swooping = !!boss?.swooping
+	// The swoop's red circle: out of it the shortest way, every tile of it as bad as the next, so by how far from its middle
+	var/list/circles = list()
+	var/list/safes = list()
+	for(var/obj/effect/temp_visual/lava_safe/S in range(3, here))
+		safes += get_turf(S)
+	for(var/obj/effect/temp_visual/dragon_swoop/C in range(3, here))
+		if(tells[REF(C)] && world.time - tells[REF(C)] >= reaction(bot))
+			circles += get_turf(C)
+	for(var/turf/open/T in range(1, here))
+		if(T != here && (is_blocked_turf(T, TRUE) || bot_turf_is_deadly(T) || isspaceturf(T)))
+			continue
+		var/score = -(danger[T] || 0)
+		for(var/turf/middle in circles)
+			score += min(get_dist(T, middle), 3) * 60
+		// The fire arena's safe tiles: onto the nearest, the way there scored by how close it gets
+		var/best_safe = 0
+		for(var/turf/safe in safes)
+			best_safe = max(best_safe, (3 - get_dist(T, safe)) * 50)
+		score += best_safe
+		if(boss && !boss.stat)
+			var/d = get_dist(T, boss)
+			if(away)
+				score += d * 6
+			else
+				if(d <= 1 && !swooping) //up there it bites nothing
+					score -= 80
+				else if(d == 2)
+					score -= swooping ? 15 : 25 //it walks a tile in half a second, and its breath is on whoever's at two before they can move
+				if(d > reach)
+					score -= (d - reach) * 10
+				if(T != here && d == get_dist(here, boss))
+					score += 2 //round it, not in and out
+			// Not into a corner: room to get out of the next swoop or lava, the open tiles round it counted
+			var/room = 0
+			for(var/turf/open/N in range(2, T))
+				if(!bot_turf_is_deadly(N) && !N.density)
+					room++
+			score += room * 2
+		// Never stood still in a fight: its breath goes where the bot was when it breathed, and a bot on the move is a tile off by the
+		// time the flames get there. In a retreat a step still costs something, so it doesn't dither.
+		if(T == here && !away)
+			score -= 6
+		else if(T != here && away)
+			score -= 3
+		if(isnull(best_score) || score > best_score)
+			best = T
+			best_score = score
+	return best
+
+/// One step to `T` at a walk the bot can actually make
+/datum/bot_goal/megafauna_hunt/proc/walk_one(datum/bot_brain/bot, turf/T)
+	var/mob/living/carbon/human/H = bot.owner
+	var/turf/here = get_turf(H)
+	if(!T || T == here || world.time < next_move || H.incapacitated())
+		return FALSE
+	bot.stop_pursuit()
+	H.Move(T, get_dir(here, T))
+	next_move = world.time + max(H.movement_delay(), 1)
+	return get_turf(H) != here
+
+/datum/bot_goal/megafauna_hunt/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	if(H.stat)
+		bot_log(bot, "MEGAFAUNA: down myself (stat [H.stat], [round(H.health)] health)")
+		return GOAL_STEP_FAIL
+	switch(step.stage)
+		if("start")
+			health_at_start = H.health
+			kit_worn = list()
+			for(var/slot in list(ITEM_SLOT_BELT, ITEM_SLOT_ID))
+				var/obj/item/worn = H.get_item_by_slot(slot)
+				if(worn)
+					kit_worn[WEAKREF(worn)] = slot
+			search_until = world.time + (bot.gym_run ? 3 MINUTES : 12 MINUTES) //it's a long walk across Lavaland
+			// The explorer suit's hood up: with it down the head burns in the drake's fire, and whoever's alight burns all over
+			var/obj/item/clothing/suit/hooded/suit = H.wear_suit
+			if(istype(suit) && !suit.suittoggled && !H.head)
+				suit.ToggleHood()
+				bot_log(bot, "MEGAFAUNA: hood up")
+			bot_log(bot, "MEGAFAUNA: going after [boss_name], last seen at [bot_coord(last_seen)]")
+			bot.telemetry_event("megafauna", list("what" = "hunt", "boss" = boss_name))
+			bot_tally("megafauna hunts")
+			hunter = bot
+			bot.megafauna_hunts++
+			GLOB.bot_megafauna_hunts |= src
+			step.stage = "find"
+			return step.again(bot, 1)
+		if("find")
+			if(QDELETED(boss) || boss.stat == DEAD)
+				bot_log(bot, "MEGAFAUNA: [boss_name] is gone")
+				return GOAL_STEP_FAIL
+			if(get_dist(H, boss) <= BOT_SIGHT_RANGE && (boss in view(BOT_SIGHT_RANGE, H)))
+				bot.stop_pursuit()
+				fight_started = world.time
+				boss_health_at_start = boss.health
+				bot_log(bot, "MEGAFAUNA: [boss_name] in sight at [bot_coord(get_turf(boss))], [boss.health]/[boss.maxHealth]: fighting it")
+				bot_say(H, pick(";Found the drake. Going in.", "Right. Let's do this.", "There you are."))
+				var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+				if(KA)
+					bot.ready_in_hand(KA)
+				step.stage = "fight" //and without it in hand, the fight's first look is for it on the floor
+				return step.again(bot, 1)
+			if(world.time > search_until)
+				bot_log(bot, "MEGAFAUNA: no sign of [boss_name] where it was")
+				LAZYREMOVE(bot.megafauna_seen, REF(boss))
+				LAZYSET(bot.megafauna_rests, REF(boss), world.time + 20 MINUTES)
+				return GOAL_STEP_FAIL
+			// To where it was seen, and on to where it is when it comes into sight; with a GPS, where the signal is now
+			if(world.time >= next_signal && bot.find_carried_tool(/obj/item/gps))
+				next_signal = world.time + 10 SECONDS
+				var/turf/now = get_turf(boss)
+				if(now && get_dist(now, last_seen) > 3)
+					last_seen = now
+					bot.stop_pursuit()
+			if(get_dist(H, last_seen) <= 1)
+				return step.again(bot, 1 SECONDS) //there, looking round
+			// A long way off across the rock (a GPS signal a hundred tiles away): walked and dug to, the way a miner tunnels
+			if(get_dist(H, last_seen) > BOT_SIGHT_RANGE * 2 && treks >= 3)
+				bot_log(bot, "MEGAFAUNA: no way across to [boss_name]")
+				LAZYSET(bot.megafauna_rests, REF(boss), world.time + 20 MINUTES)
+				return GOAL_STEP_FAIL
+			if(get_dist(H, last_seen) > BOT_SIGHT_RANGE * 2 && ++treks <= 3)
+				return bot.suspend_goal_for(new /datum/bot_goal/trek_to(last_seen)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+			if(!bot.pursuing_kind && !bot.pursue(last_seen, "follow", force = TRUE))
+				// No route to the very tile (it's stood on it): a step that way, as anybody walks up on something in the open
+				var/turf/toward = get_step_towards(H, last_seen)
+				if(!toward || is_blocked_turf(toward, TRUE) || bot_turf_is_deadly(toward) || !walk_one(bot, toward))
+					if(++step.tries > 20)
+						bot_log(bot, "MEGAFAUNA: no way to where [boss_name] was")
+						LAZYSET(bot.megafauna_rests, REF(boss), world.time + 20 MINUTES) //not again soon: the rock and lava between won't change
+						return GOAL_STEP_FAIL
+			return step.again(bot, 5)
+		if("fight")
+			return fight(bot, step)
+		if("cool off")
+			return cool_off(bot, step)
+		if("retreat")
+			return retreat(bot, step)
+		if("jaunt")
+			// Into the wormhole beside it, and home
+			if(!is_mining_level(H.z) && !bot.gym_run)
+				bot_log(bot, "MEGAFAUNA: jaunted out, home at [round(H.health)] health")
+				return GOAL_STEP_FAIL
+			var/obj/effect/portal/jaunt_tunnel/J = locate() in range(1, H)
+			if(J && !H.incapacitated())
+				walk_one(bot, get_turf(J))
+			if(world.time > jaunt_until)
+				step.stage = "fight" //it didn't open, or it closed: back to it
+			return step.again(bot, 2)
+		if("loot")
+			return loot(bot, step)
+		if("gather")
+			return gather(bot, step)
+	return GOAL_STEP_FAIL
+
+/datum/bot_goal/megafauna_hunt/proc/fight(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	if(QDELETED(boss) || boss.stat == DEAD)
+		fell_at = QDELETED(boss) ? (fell_at || get_turf(H)) : get_turf(boss)
+		bot_log(bot, "MEGAFAUNA: [boss_name] down after [round((world.time - fight_started) / 10)] s, [shots] shots, [dodges] dodges, [pens] medipens, health [H.health]")
+		bot.telemetry_event("megafauna", list("what" = "kill", "boss" = boss_name, "secs" = round((world.time - fight_started) / 10), "shots" = shots, "dodges" = dodges, "health" = H.health))
+		bot_tally("megafauna killed")
+		bot_say(H, pick(";DRAKE'S DOWN!", ";Got the ash drake!", "Yes! YES!"))
+		step.stage = "loot"
+		return step.again(bot, 1 SECONDS)
+	// Going badly: the medipen first, then out of it
+	// The survival pen is for both: its leporazine brings the heat down (the suit keeps the flames off, not all the heat)
+	if((H.health < H.maxHealth * BOT_MEGAFAUNA_PEN_AT || (H.on_fire && H.bodytemperature > BODYTEMP_HEAT_DAMAGE_LIMIT + 40)) && world.time >= next_pen)
+		var/obj/item/reagent_containers/hypospray/medipen/pen = bot.healing_pen()
+		if(!pen)
+			// Its belt on the floor beside it (the fire took the jumpsuit it hung from): picked up, and the pen out of it next look
+			for(var/datum/weakref/ref as anything in kit_worn)
+				var/obj/item/fallen = ref.resolve()
+				if(fallen && isturf(fallen.loc) && get_dist(H, fallen) <= 1 && bot.try_pickup_target(fallen, TRUE))
+					bot_log(bot, "MEGAFAUNA: grabbed [fallen] off the floor")
+					return step.again(bot, 2)
+			var/list/pens = list()
+			for(var/obj/item/reagent_containers/hypospray/medipen/P in H.GetAllContents())
+				pens += "[P] ([P.reagents?.total_volume]u in [P.loc])"
+			bot_log(bot, "MEGAFAUNA: no pen to use: [english_list(pens, "none on me")]")
+			next_pen = world.time + 15 SECONDS
+		else if(!bot.ready_in_hand(pen))
+			bot_log(bot, "MEGAFAUNA: couldn't get [pen] out of [pen.loc]")
+			next_pen = world.time + 3 SECONDS
+		else
+			next_pen = world.time + 15 SECONDS
+			pens++
+			bot_log(bot, "MEGAFAUNA: [pen] at [H.health] health, [round(H.bodytemperature)] K")
+			H.face_atom(H)
+			pen.melee_attack_chain(H, H)
+			if(!pen.reagents?.total_volume)
+				H.dropItemToGround(pen) //spent
+			bot.next_taser_time = world.time + 4 //and a beat before the accelerator's back in hand
+			return step.again(bot, 4)
+	// Out at a third of its health, or a sixth with the drake nearly down and nothing left to heal with: a good player presses a fight it's
+	// winning, and backs out of one it isn't
+	var/retreat_at = (boss.health < boss.maxHealth * 0.25 && !bot.healing_pen()) ? 0.15 : BOT_MEGAFAUNA_RETREAT_AT
+	if(H.health < H.maxHealth * retreat_at || world.time > fight_started + BOT_MEGAFAUNA_FIGHT_LIMIT)
+		// On foot there's no getting away from a drake (its swoop lands on whoever it's after, however far they run): the jaunter out, if
+		// it has one, and otherwise it fights on, which is the better chance
+		var/obj/item/wormhole_jaunter/jaunter = bot.find_carried_tool(/obj/item/wormhole_jaunter)
+		if(jaunter && !is_reserved_level(H.z) && world.time <= fight_started + BOT_MEGAFAUNA_FIGHT_LIMIT)
+			bot_log(bot, "MEGAFAUNA: jaunting out at [H.health] health, it at [boss.health]/[boss.maxHealth]")
+			bot.telemetry_event("megafauna", list("what" = "jaunt", "boss" = boss_name, "health" = H.health, "boss_health" = boss.health))
+			bot_tally("megafauna hunts jaunted out of")
+			if(bot.ready_in_hand(jaunter))
+				jaunter.attack_self(H) //the wormhole opens beside it, and it walks in (try_move_adjacent())
+			step.stage = "jaunt"
+			jaunt_until = world.time + 5 SECONDS
+			return step.again(bot, 2)
+		if(!jaunter && world.time <= fight_started + BOT_MEGAFAUNA_FIGHT_LIMIT)
+			if(!fighting_on)
+				fighting_on = TRUE
+				bot_log(bot, "MEGAFAUNA: hurt ([round(H.health)]) and nowhere to run from it: fighting on")
+				bot_say(H, pick("Come on then!", "Nowhere to go. Fine.", "It's you or me."))
+		else
+			bot_log(bot, "MEGAFAUNA: backing off [boss_name] at [H.health] health, it at [boss.health]/[boss.maxHealth] ([shots] shots, [dodges] dodges)")
+			bot.telemetry_event("megafauna", list("what" = "retreat", "boss" = boss_name, "health" = H.health, "boss_health" = boss.health))
+			bot_tally("megafauna hunts broken off")
+			bot_say(H, pick(";Drake's too much, pulling back.", "Nope. Out.", "Back off, back off!"))
+			retreat_until = world.time + 40 SECONDS
+			step.stage = "retreat"
+			return step.again(bot, 1)
+	var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+	if(!KA)
+		// Knocked out of its hands (thrown by the landing, a roll): picked back up if it's near, as anybody would
+		if(H.incapacitated())
+			return step.again(bot, 5)
+		var/obj/item/gun/energy/kinetic_accelerator/dropped = locate() in range(5, H)
+		if(dropped && isturf(dropped.loc))
+			if(H.Adjacent(dropped))
+				if(bot.try_pickup_target(dropped, TRUE))
+					bot_log(bot, "MEGAFAUNA: picked the accelerator back up")
+				return step.again(bot, 2)
+			// Over to it, still out of what's coming down
+			var/list/near = read_danger(bot)
+			var/turf/toward = get_step_towards(H, dropped)
+			if(toward && !(near[toward] >= 25) && !is_blocked_turf(toward, TRUE) && !bot_turf_is_deadly(toward))
+				walk_one(bot, toward)
+			else
+				walk_one(bot, best_tile(bot, near, 1))
+			return step.again(bot, 1)
+		bot_log(bot, "MEGAFAUNA: lost the accelerator")
+		return GOAL_STEP_FAIL
+	var/reach = 3 + bot_ka_mods(KA, /obj/item/borg/upgrade/modkit/range)
+	var/list/danger = read_danger(bot)
+	var/turf/here = get_turf(H)
+	note_hurt(bot)
+	// Where to be: out of what's coming first, then at range, then round it
+	// Alight and the heat getting through the suit: clear of it, well clear, and the roll there (cool_off())
+	if(H.on_fire && H.bodytemperature > BODYTEMP_HEAT_DAMAGE_LIMIT + 110)
+		bot_log(bot, "MEGAFAUNA: alight and burning ([round(H.bodytemperature)] K): off to put it out")
+		cool_until = world.time + 30 SECONDS
+		step.stage = "cool off"
+		return step.again(bot, 1)
+	var/turf/go = best_tile(bot, danger, reach)
+	if(go && go != here)
+		var/was_danger = danger[here] || 0
+		if(walk_one(bot, go) && was_danger >= 25)
+			dodges++
+			bot_tally("megafauna dodges")
+			bot_log_verbose(bot, "MEGAFAUNA: dodged ([was_danger]) to [bot_coord(go)]")
+	// The shot: in reach, not while it's up in the air (nothing touches it then), and a clear line
+	if(!boss.swooping && KA.can_shoot() && get_dist(H, boss) <= reach && world.time >= bot.next_taser_time && bot.has_clear_shot(boss))
+		if(H.get_active_held_item() != KA && !bot.ready_in_hand(KA))
+			return step.again(bot, 2)
+		H.a_intent = INTENT_HARM
+		H.face_atom(boss)
+		H.changeNext_move(CLICK_CD_RANGE)
+		bot.next_taser_time = world.time + CLICK_CD_RANGE
+		bot.telemetry_clicked(boss)
+		INVOKE_ASYNC(KA, TYPE_PROC_REF(/obj/item/gun, afterattack), boss, H, FALSE, null)
+		shots++
+	// Out of sight and reach for long (it flew off, or the bot was thrown): back to finding it
+	if(get_dist(H, boss) > BOT_SIGHT_RANGE + 3)
+		last_seen = get_turf(boss)
+		search_until = world.time + 1 MINUTES
+		step.stage = "find"
+	return step.again(bot, 1)
+
+/// What hurt it, and how it stands once a second, for the log
+/datum/bot_goal/megafauna_hunt/proc/note_hurt(datum/bot_brain/bot)
+	var/mob/living/carbon/human/H = bot.owner
+	var/turf/here = get_turf(H)
+	// What hurt it, for the log: what it stood on and where the drake was
+	if(last_health && H.health <= last_health - 8)
+		var/list/on = list()
+		for(var/obj/effect/E in here)
+			on += E.name
+		bot_log(bot, "MEGAFAUNA: hurt [last_health] to [H.health] (brute +[round(H.getBruteLoss() - last_brute)]) at [bot_coord(here)], drake [get_dist(H, boss)] off[boss.swooping ? " (swooping)" : ""], [H.on_fire ? "alight, " : ""]under me: [english_list(on, "nothing")]")
+	last_health = H.health
+	last_brute = H.getBruteLoss()
+	if(world.time >= next_status)
+		next_status = world.time + 1 SECONDS
+		bot_log_verbose(bot, "MEGAFAUNA: status [round(H.health)] (brute [round(H.getBruteLoss())], burn [round(H.getFireLoss())], oxy [round(H.getOxyLoss())][H.on_fire ? ", alight [H.fire_stacks]" : ""]), drake [get_dist(H, boss)] off [boss.health][boss.swooping ? " up" : ""], [shots] shots, temp [round(H.bodytemperature)], pens [bot_pen_list(H)], belt [H.belt ? "[H.belt] ([length(H.belt.contents)])" : "none"], hands [english_list(H.held_items, "empty")]")
+
+/// Away from it and out of its fire while the flames on it burn out, and back to it once they're out
+/datum/bot_goal/megafauna_hunt/proc/cool_off(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	if(QDELETED(boss) || boss.stat == DEAD)
+		step.stage = "fight"
+		return step.again(bot, 1)
+	if(!H.on_fire && !H.incapacitated())
+		bot_log(bot, "MEGAFAUNA: put out, back at it")
+		last_seen = get_turf(boss)
+		search_until = world.time + 1 MINUTES
+		step.stage = "find"
+		return step.again(bot, 1)
+	if(H.health < H.maxHealth * BOT_MEGAFAUNA_RETREAT_AT || world.time > cool_until)
+		retreat_until = world.time + 40 SECONDS
+		step.stage = "retreat"
+		return step.again(bot, 1)
+	if(H.incapacitated())
+		return step.again(bot, 3) //rolling
+	note_hurt(bot)
+	var/list/danger = read_danger(bot)
+	var/turf/here = get_turf(H)
+	var/turf/go = best_tile(bot, danger, 0, away = TRUE)
+	if(go && go != here)
+		walk_one(bot, go)
+	else if(world.time >= next_move && !bot.pursuing_kind)
+		var/turf/out = bot.furthest_open_floor_from(boss, 12)
+		if(out)
+			bot.pursue(out, "follow", force = TRUE)
+	return step.again(bot, 1)
+
+/datum/bot_goal/megafauna_hunt/proc/retreat(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	if(QDELETED(boss) || boss.stat == DEAD)
+		step.stage = "fight" //it died of what it had (the last bolt in the air)
+		return step.again(bot, 1)
+	var/far = get_dist(H, boss)
+	if((far > BOT_SIGHT_RANGE + 3 && boss.target != H) || world.time > retreat_until)
+		bot_log(bot, "MEGAFAUNA: away from [boss_name] at [H.health] health ([far] tiles)")
+		return GOAL_STEP_FAIL //and the miners' own way home from there (miner_unfit_for_the_mine())
+	note_hurt(bot)
+	var/list/danger = read_danger(bot)
+	var/turf/here = get_turf(H)
+	// Something coming down on it: out of that first, a tile at a time
+	var/threat = 0
+	for(var/turf/T in range(1, here))
+		threat = max(threat, danger[T] || 0)
+	if(threat >= 25 || far <= 4) //close, or something coming: a tile at a time, away from it
+		var/turf/go = best_tile(bot, danger, 0, away = TRUE)
+		if(go && go != here && walk_one(bot, go) && (danger[here] || 0) >= 25)
+			dodges++
+		return step.again(bot, 1)
+	// Otherwise the long way off, by route: down a tunnel, round a corner, out of its reach
+	if(!bot.pursuing_kind || !run_to || get_dist(H, run_to) <= 1)
+		run_to = bot.furthest_open_floor_from(boss, BOT_SIGHT_RANGE + 12)
+		if(run_to)
+			bot.pursue(run_to, "follow", force = TRUE)
+	return step.again(bot, 2)
+
+/datum/bot_goal/megafauna_hunt/proc/loot(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	if(!chest)
+		for(var/obj/structure/closet/crate/necropolis/C in range(2, fell_at))
+			chest = C
+			break
+		if(!chest)
+			bot_log(bot, "MEGAFAUNA: [boss_name]'s down and no chest to be seen")
+			return GOAL_STEP_FAIL
+	if(QDELETED(chest))
+		return GOAL_STEP_FAIL
+	if(H.incapacitated())
+		return step.again(bot, 5) //rolling the flames out, now it's down
+	// The accelerator first, if the roll put it on the floor (and the bot's own reflex goes after it too: one walk, not two)
+	if(!bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
+		var/obj/item/gun/energy/kinetic_accelerator/dropped = locate() in range(7, H)
+		if(dropped && isturf(dropped.loc))
+			if(H.Adjacent(dropped))
+				bot.stop_pursuit()
+				bot.try_pickup_target(dropped, TRUE)
+				return step.again(bot, 3)
+			if(++step.tries > 40)
+				return GOAL_STEP_FAIL
+			if(bot.pursue_target != dropped)
+				bot.pursue(dropped, "follow", force = TRUE)
+			return step.again(bot, 5)
+	// Not while the last of its fire's still falling
+	var/list/danger = read_danger(bot)
+	if(danger[get_turf(H)])
+		walk_one(bot, best_tile(bot, danger, 0))
+		return step.again(bot, 2)
+	if(!H.Adjacent(chest))
+		// Walked over (walk_up_to turns back from Lavaland's air, and the mask's on for it)
+		if(++step.tries > 40)
+			bot_log(bot, "MEGAFAUNA: can't get to [chest]")
+			return GOAL_STEP_FAIL
+		if(bot.pursue_target != chest)
+			bot.pursue(chest, "follow", force = TRUE)
+		return step.again(bot, 5)
+	bot.stop_pursuit()
+	if(!chest.opened)
+		chest_held = list()
+		for(var/obj/item/I in chest)
+			chest_held += I
+		bot.use_atom(chest)
+		bot.human_pause(chest)
+		if(!chest.opened)
+			if(++open_tries > 3)
+				bot_log(bot, "MEGAFAUNA: [chest] won't open")
+				return GOAL_STEP_FAIL
+			return step.again(bot, 1 SECONDS)
+	if(!loot_got)
+		loot_got = list()
+	var/list/got = loot_got
+	for(var/obj/item/I in get_turf(chest))
+		if(I.anchored || length(got) >= 4 || (chest_held && !(I in chest_held)))
+			continue //what was in it, not the bot's own medipen lying by it
+		if(bot.try_pickup_target(I, TRUE))
+			bot.stow_item(I)
+			got += I.name
+			LAZYADD(bot.spoils, WEAKREF(I))
+			I.AddComponent(/datum/component/bot_boss_loot, boss_name) //for the shift check: on the station, and whose
+		else
+			bot_log(bot, "MEGAFAUNA: couldn't take [I] (hands: [english_list(H.held_items, "empty")][H.incapacitated() ? ", down" : ""])")
+			if(++take_tries <= 5)
+				return step.again(bot, 1 SECONDS) //down rolling the flames out, or hands full for a moment: again
+	bot.megafauna_loot_home = TRUE
+	bot_log(bot, "CAPSTONE: [boss_name]'s chest opened: [length(got) ? english_list(got) : "nothing I could carry"]")
+	bot.telemetry_event("capstone", list("what" = "megafauna chest", "boss" = boss_name, "loot" = english_list(got)))
+	bot_tally("megafauna chests opened")
+	bot_say(H, pick(";Drake chest's mine. [length(got) ? "[got[1]]." : ""] Heading home.", ";Got the drake's loot, coming back up."))
+	step.stage = "gather"
+	return step.again(bot, 1 SECONDS)
+
+/// What fell off it in the fight, picked up before it goes: a jumpsuit burnt away takes the belt, the ID and the pockets with it
+/datum/bot_goal/megafauna_hunt/proc/gather(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	if(H.incapacitated())
+		return step.again(bot, 5)
+	for(var/datum/weakref/ref as anything in kit_worn)
+		var/obj/item/I = ref.resolve()
+		if(!I || (I in H.GetAllContents()) || !isturf(I.loc) || get_dist(H, I) > 7)
+			kit_worn -= ref
+			continue
+		if(!H.Adjacent(I))
+			if(++step.tries > 60)
+				return GOAL_STEP_SUCCESS
+			if(!bot.pursuing_kind)
+				bot.pursue(I, "follow", force = TRUE)
+			return step.again(bot, 5)
+		bot.stop_pursuit()
+		if(bot.try_pickup_target(I, TRUE))
+			var/slot = kit_worn[ref]
+			if(!slot || !bot.wear(I, slot))
+				bot.stow_item(I)
+			bot_log(bot, "MEGAFAUNA: picked [I] back up")
+		kit_worn -= ref
+		return step.again(bot, 3)
+	return GOAL_STEP_SUCCESS
+
+/// On boss loot, so the shift check can see when it gets to the station (bot_shift.dm megafauna check)
+/datum/component/bot_boss_loot
+	var/boss_name
+	var/came_home = FALSE
+
+/datum/component/bot_boss_loot/Initialize(boss)
+	if(!isitem(parent))
+		return COMPONENT_INCOMPATIBLE
+	boss_name = boss
+	GLOB.bot_boss_loot += src
+
+/datum/component/bot_boss_loot/Destroy()
+	GLOB.bot_boss_loot -= src
+	return ..()
+
+GLOBAL_LIST_EMPTY(bot_boss_loot)
+
+// ---------------------------------------------------------------------------------------------
+// Fitting the accelerator's mods (bought at the vendor, mining_points.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// A mod in its bag that isn't on the accelerator yet, and room on the accelerator for it
+/datum/bot_brain/proc/modkit_to_fit()
+	var/obj/item/gun/energy/kinetic_accelerator/KA = find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+	if(!KA)
+		return null
+	for(var/obj/item/borg/upgrade/modkit/M in owner.GetAllContents())
+		if(M.minebot_exclusive || istype(M.loc, /obj/item/gun/energy/kinetic_accelerator))
+			continue //on an accelerator already, or the minebot's
+		if(KA.get_remaining_mod_capacity() >= M.cost)
+			return M
+	return null
+
+/datum/bot_goal/fit_modkit
+	lawful = TRUE
+	doing = "fitting a mod to my accelerator"
+	var/obj/item/borg/upgrade/modkit/kit
+
+/datum/bot_goal/fit_modkit/New(obj/item/borg/upgrade/modkit/M)
+	. = ..()
+	kit = M
+	target = M
+
+/datum/bot_goal/fit_modkit/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/fit_modkit/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+	if(QDELETED(kit) || !KA || !(kit in H.GetAllContents()))
+		return GOAL_STEP_FAIL
+	// The accelerator in one hand and the mod clicked on it (kinetic_accelerator attackby(): the mod's install())
+	if(!(KA in H.held_items) && !bot.ready_in_hand(KA, TRUE))
+		return GOAL_STEP_FAIL
+	if(H.get_active_held_item() == KA)
+		H.swap_hand()
+	if(!bot.use_item_on(kit, KA))
+		return GOAL_STEP_FAIL
+	if(kit.loc != KA)
+		bot_log(bot, "couldn't get [kit] onto [KA]")
+		return GOAL_STEP_FAIL
+	bot_log(bot, "fitted [kit] to [KA]")
+	bot_tally("accelerator mods fitted")
+	return GOAL_STEP_SUCCESS
+
+#undef BOT_MEGAFAUNA_REST
+#undef BOT_MEGAFAUNA_MEMORY
+#undef BOT_MEGAFAUNA_RETREAT_AT
+#undef BOT_MEGAFAUNA_PEN_AT
+#undef BOT_MEGAFAUNA_FIGHT_LIMIT
+
+// ---------------------------------------------------------------------------------------------
+// Bot Shift: bot-megafauna=1 (gym/bot_shift.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// bot-megafauna=1: the miners start with a few shifts' savings on their cards (3,500 points, the kit's price: two damage mods, a medipen, a
+/// jaunter), and the first of them is a bold miner who knows what it's doing, as a player who means to hunt is. The hunt itself is all theirs:
+/// buying the kit, fitting it, the GPS, the walk, the fight. Judged at the end: PASS for a boss's loot on the station with its hunter alive,
+/// FAIL for a hunter dead on a hunt, SKIP when nobody went.
+/datum/bot_shift_check/megafauna
+	name = "mining: a megafauna hunted and its chest brought home (bot-megafauna)"
+	deadline = 0
+	var/list/hunters = list()
+
+/datum/bot_shift_check/megafauna/worker()
+	if(!("bot-megafauna" in world.params))
+		return null
+	for(var/datum/bot_shift_member/member as anything in shift.members)
+		if(member.brain && member.job == "Shaft Miner")
+			return member.brain
+	return null
+
+/datum/bot_shift_check/megafauna/begin()
+	var/first = TRUE
+	for(var/datum/bot_shift_member/member as anything in shift.members)
+		if(!member.brain || member.job != "Shaft Miner")
+			continue
+		var/obj/item/card/id/card = member.body?.get_idcard(FALSE)
+		if(card)
+			card.mining_points += 3500
+		if(first)
+			first = FALSE
+			member.brain.skill_override = max(member.brain.get_skill(), 0.7)
+			member.brain.nerve = max(member.brain.nerve, 0.6)
+		shift.note("[member.name] (Shaft Miner) starts with [card?.mining_points] mining points[member.brain.megafauna_hunter() ? ", out for a boss" : ""]")
+	var/list/bosses = list()
+	for(var/mob/living/simple_animal/hostile/megafauna/M in GLOB.mob_living_list)
+		if(is_mining_level(M.z) && M.stat != DEAD)
+			bosses += "[M.name] at [M.x],[M.y]"
+	shift.note("megafauna on Lavaland: [english_list(bosses, "none")]")
+
+/datum/bot_shift_check/megafauna/poll()
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(B.megafauna_hunts && B.owner)
+			hunters[B.owner.real_name] = B
+	for(var/datum/component/bot_boss_loot/L as anything in GLOB.bot_boss_loot)
+		if(L.came_home)
+			continue
+		var/atom/movable/holder = bot_outermost_holder(L.parent)
+		var/turf/T = get_turf(L.parent)
+		if(T && is_station_level(T.z) && isliving(holder))
+			var/mob/living/carrier = holder
+			if(carrier.stat != DEAD)
+				L.came_home = TRUE
+				shift.note("[name]: [L.parent] from the [L.boss_name] is on the station with [carrier.real_name]")
+
+/datum/bot_shift_check/megafauna/proc/tally(what)
+	return GLOB.bot_chaos.tallies[what] || 0
+
+/datum/bot_shift_check/megafauna/proc/dead_hunters()
+	. = list()
+	for(var/name in hunters)
+		var/datum/bot_brain/B = hunters[name]
+		if(QDELETED(B) || !B.owner || B.owner.stat == DEAD)
+			. += name
+
+/datum/bot_shift_check/megafauna/proc/loot_home()
+	. = 0
+	for(var/datum/component/bot_boss_loot/L as anything in GLOB.bot_boss_loot)
+		if(L.came_home)
+			.++
+
+/datum/bot_shift_check/megafauna/outcome()
+	if(!tally("megafauna hunts"))
+		return "SKIP"
+	if(length(dead_hunters()))
+		return "FAIL"
+	return loot_home() ? "PASS" : "SKIP"
+
+/datum/bot_shift_check/megafauna/report()
+	return "[tally("megafauna sighted")] sighted, [tally("megafauna found on the GPS")] on the GPS, [tally("accelerator mods fitted")] mods fitted, [tally("megafauna hunts")] hunts, [tally("megafauna killed")] killed, [tally("megafauna chests opened")] chests, [tally("megafauna hunts jaunted out of")] jaunted out, [tally("megafauna hunts broken off")] broken off, [loot_home()] loot home, hunters dead: [english_list(dead_hunters(), "none")]"

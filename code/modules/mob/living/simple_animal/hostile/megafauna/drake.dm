@@ -173,9 +173,12 @@ Difficulty: Medium
 		SetRecoveryTime(50)
 		playsound(get_turf(src),'sound/magic/fireball.ogg', 200, 1)
 		var/increment = 360 / spiral_count
+		var/list/all_lines = list() // hippie -- every line of the wave, for the bots that see it coming (bot_drake_breathes())
 		for(var/j = 1 to spiral_count)
 			var/list/turfs = line_target(j * increment + i * increment / 2, range, src)
+			all_lines |= turfs // hippie
 			INVOKE_ASYNC(src, PROC_REF(fire_line), turfs)
+		bot_drake_breathes(src, null, all_lines) // hippie
 		SLEEP_CHECK_DEATH(25)
 	SetRecoveryTime(30)
 
@@ -205,7 +208,7 @@ Difficulty: Medium
 		var/any_attack = 0
 		for(var/turf/T in turfs)
 			for(var/mob/living/L in T.contents)
-				if(L.client)
+				if(L.client || bot_plays(L)) // hippie -- a bot crewman is played too (bots_ai/goals/megafauna.dm): it got no safe tile and the drake healed 250
 					empty += pick(((RANGE_TURFS(2, L) - RANGE_TURFS(1, L)) & turfs) - empty) // picks a turf within 2 of the creature not outside or in the shield
 					any_attack = 1
 			for(var/obj/mecha/M in T.contents)
@@ -240,6 +243,7 @@ Difficulty: Medium
 
 /mob/living/simple_animal/hostile/megafauna/dragon/proc/fire_cone(var/atom/at = target, var/meteors = TRUE)
 	playsound(get_turf(src),'sound/magic/fireball.ogg', 200, 1)
+	bot_drake_breathes(src, at) // hippie -- the roar a player hears, and the way it's facing: bots hunting it read it (bots_ai/goals/megafauna.dm)
 	SLEEP_CHECK_DEATH(0)
 	if(prob(50) && meteors)
 		INVOKE_ASYNC(src, PROC_REF(fire_rain))
