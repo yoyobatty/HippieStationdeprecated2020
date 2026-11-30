@@ -28,7 +28,7 @@
 	var/volume = 35 //the volume that music plays at
 
 /obj/machinery/radio_station/Initialize()
-	..()
+	. = ..()
 	music_list = GLOB.global_music_list
 	update_icon()
 
@@ -337,7 +337,7 @@
 	var/stored_music = "blank" //The music file it will play
 
 /obj/item/record_disk/Initialize()
-	..()
+	. = ..()
 	name = "\improper[stored_music] record disk"
 	pixel_x = rand(-3, 3)
 	pixel_y = rand(-3, 3)
@@ -436,7 +436,7 @@
 	var/custom_name = null
 
 /obj/machinery/recordburner/Initialize()
-	..()
+	. = ..()
 	music_to_burn = GLOB.global_music_list
 	update_icon()
 
