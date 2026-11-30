@@ -30,6 +30,14 @@
 #define BOT_HAZARD_RADS 5
 /// Within a goliath's reach: for anybody with nothing to shoot it with and not in a mech (bot_steps_into_hazard()).
 #define BOT_HAZARD_GOLIATH 6
+/// In a running tesla ball's reach: it zaps the nearest living thing it can see within seven tiles when no coil or grounding rod is
+/// nearer. Like a beam, it keeps bots out on their way about their day but not from work that needs them there (a field generator
+/// to switch back on), and one standing in it with nothing to do there walks out (try_escape_zap()). The ball's own ring
+/// (BOT_HAZARD_BALL_RANGE) was all there was: a Chief Engineer who had started the tesla floated five tiles from it with nothing to
+/// do for most of a minute and was zapped to death, burn 77 (install_check3, 2026-11-30).
+#define BOT_HAZARD_ZAP 7
+/// How far a tesla ball's zaps reach (tesla_zap(src, 7, ...) in energy_ball.dm process())
+#define BOT_HAZARD_ZAP_RANGE 7
 /// The crystal's power from which its radiation counts, and how far out it does then: two tiles at 150, five at about 900, six at the most.
 /// Not from any power at all: a crystal sits at 1 to 10 from roundstart (Bot Shift's crystal line), and with the whole room round it
 /// out of bounds the engineers couldn't get in to start it, 0 of 4 shifts.
@@ -118,6 +126,11 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 			GLOB.bot_beam_seen -= T
 		else
 			hazards[T] = BOT_HAZARD_BEAM
+	for(var/obj/singularity/energy_ball/E in GLOB.singularities) // what it can see, as its zaps go by sight: not through a wall
+		if(isturf(E.loc))
+			for(var/turf/T in view(BOT_HAZARD_ZAP_RANGE, E))
+				if(!hazards[T])
+					hazards[T] = BOT_HAZARD_ZAP
 	for(var/obj/singularity/S as anything in GLOB.singularities)
 		for(var/turf/T as anything in RANGE_TURFS(BOT_HAZARD_BALL_RANGE, S))
 			hazards[T] = BOT_HAZARD_BALL
@@ -179,7 +192,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 /// the engine up has to cross them (the top of this file). And not somebody the beams have shut in, who crosses to get out as the
 /// routes let them: two engineers turned back from every way out of Meta's engine room stood in it for the rest of the shift.
 /datum/bot_brain/proc/beam_ahead(turf/next)
-	if(pursuing_kind != "wander" || GLOB.bot_hazard_turfs[next] != BOT_HAZARD_BEAM)
+	if(pursuing_kind != "wander" || (GLOB.bot_hazard_turfs[next] != BOT_HAZARD_BEAM && GLOB.bot_hazard_turfs[next] != BOT_HAZARD_ZAP))
 		return FALSE
 	var/turf/here = get_turf(owner)
 	return here && !GLOB.bot_hazard_turfs[here] && !is_shut_in()
@@ -187,6 +200,64 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 /// Whether an emitter's beam crosses this tile: nowhere to stroll to, or stand.
 /proc/bot_turf_in_beam(turf/T)
 	return GLOB.bot_hazard_turfs[T] == BOT_HAZARD_BEAM
+
+/// Whether a running tesla ball could zap whoever stands here, or it's the ball's own ring: nowhere to stroll to, or stand about in
+/proc/bot_turf_in_zap(turf/T)
+	var/hazard = GLOB.bot_hazard_turfs[T]
+	return hazard == BOT_HAZARD_ZAP || hazard == BOT_HAZARD_BALL
+
+/// Standing in a tesla ball's reach with nothing to do there: out of it, to the nearest floor beyond it, across space if that's where
+/// it is (it pushes off and drifts as it would anywhere out there). A bot on its way somewhere, or at work that needs it there, is left
+/// to it. In the ball's own ring it always goes: nobody goes near a ball, whatever they're doing.
+/datum/bot_brain/proc/try_escape_zap()
+	var/turf/here = get_turf(owner)
+	var/hazard = here && GLOB.bot_hazard_turfs[here]
+	if((hazard != BOT_HAZARD_ZAP && hazard != BOT_HAZARD_BALL) || owner.buckled || owner.incapacitated())
+		return FALSE
+	if(pursuing_kind == "flames" && pursue_target && !bot_turf_in_zap(get_turf(pursue_target)))
+		return TRUE //on its way out
+	if(hazard == BOT_HAZARD_ZAP && (state != BOT_STATE_WANDER || current_goal || (pursuing_kind && length(current_path))))
+		return FALSE
+	var/turf/out = bot_way_out_of_zap(here)
+	if(!out)
+		return FALSE
+	if(state == BOT_STATE_GOAL)
+		drop_goals("too close to the tesla")
+	bot_log(src, "in the tesla's reach at [bot_coord(here)] with nothing to do here - getting out to [bot_coord(out)]")
+	bot_tally("got away from the tesla")
+	pursue(out, "flames", force = TRUE)
+	return TRUE
+
+/// The nearest floor out of every ball's reach (and the crystal's), by the way air goes: through space too, which the floor round a
+/// tesla's cage usually is, though it isn't somewhere to stop.
+/proc/bot_way_out_of_zap(turf/from)
+	if(!isturf(from))
+		return null
+	var/list/seen = list()
+	seen[from] = TRUE
+	var/list/frontier = list(from)
+	for(var/depth in 1 to 16)
+		var/list/next = list()
+		for(var/turf/T as anything in frontier)
+			var/list/around = isopenturf(T) ? T:atmos_adjacent_turfs : null
+			if(!length(around) && isspaceturf(T)) // space keeps no adjacency to space
+				around = list()
+				for(var/dir in GLOB.cardinals)
+					var/turf/N = get_step(T, dir)
+					if(N && !N.density)
+						around += N
+			for(var/turf/N as anything in around)
+				if(seen[N])
+					continue
+				seen[N] = TRUE
+				if(is_blocked_turf(N, TRUE) || bot_turf_is_deadly(N))
+					continue
+				var/kind = GLOB.bot_hazard_turfs[N]
+				if(!isspaceturf(N) && kind != BOT_HAZARD_ZAP && kind != BOT_HAZARD_BALL && kind != BOT_HAZARD_RADS)
+					return N
+				next += N
+		frontier = next
+	return null
 
 /// Whether a cyborg's route would step into a line of fire or up to a ball from outside one (goals/silicon.dm). The cyborgs
 /// had no such rule: a medical cyborg stood in the supermatter's beam on Meta seeing to somebody who'd been shot there, and
@@ -301,6 +372,8 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 #undef BOT_HAZARD_BALL
 #undef BOT_HAZARD_RADS
 #undef BOT_HAZARD_GOLIATH
+#undef BOT_HAZARD_ZAP
+#undef BOT_HAZARD_ZAP_RANGE
 #undef BOT_HAZARD_RADS_RANGE
 #undef BOT_HAZARD_RADS_FROM
 
