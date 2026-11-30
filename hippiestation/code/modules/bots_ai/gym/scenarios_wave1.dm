@@ -2180,3 +2180,35 @@
 
 /datum/bot_scenario/hijack_kit_from_fire_closet/release_run()
 	qdel(first_placed("q"))
+
+/// Check batch w2a run6: seven of the crew nose to tail in a one-wide maintenance corridor for some 160 seconds, one of them trying the
+/// same step 403 times. Somebody in the way who won't or can't move: three tries, and it's off another way (or onto something else).
+/datum/bot_scenario/corridor_blocked_by_somebody
+	name = "corridor: somebody stood in a one-wide corridor who won't move, and it stops walking into them"
+	desc = "A one-wide corridor, somebody standing in it who doesn't step aside, and a walk to the far end. It tries a few times, then gives that way up instead of walking into them for the rest of the shift."
+	time_limit = 30 SECONDS
+	layout = list(
+		"#########",
+		"#B..s..e#",
+		"#########")
+	var/mob/living/carbon/human/blocker
+
+/datum/bot_scenario/corridor_blocked_by_somebody/post_spawn()
+	blocker = stand_in(first_marker("s"), "Mo Pell")
+	blocker.a_intent = INTENT_HARM //in a fight of their own, as the jam's were: no swapping places (living/MobBump())
+	blocker.move_resist = MOVE_FORCE_OVERPOWERING //and not pushed along either
+	..()
+
+/datum/bot_scenario/corridor_blocked_by_somebody/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("e"))
+
+/datum/bot_scenario/corridor_blocked_by_somebody/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "giving up - can't get past Mo Pell"))
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/corridor_blocked_by_somebody/release_run()
+	qdel(blocker)
