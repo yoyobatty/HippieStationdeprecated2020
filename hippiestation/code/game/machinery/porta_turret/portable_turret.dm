@@ -128,3 +128,45 @@
 	tesla_zap(src, scan_range, shock_power, TESLA_MOB_DAMAGE | TESLA_OBJ_DAMAGE | TESLA_MOB_STUN | TESLA_ALLOW_DUPLICATES, targets)
 	playsound(src, 'sound/magic/lightningbolt.ogg', 100, 1, -1)
 	return TRUE
+
+// Turrets with nobody about (2026-11-30). Every turret that's on ran view(scan_range) every machine tick to look for
+// targets: 16 AI satellite turrets cost about 1.2 ms a game second on an empty satellite, the dearest machine there was.
+// Every mob is on the spatial grid's hearing channel (HEAR_1, mob_defines.dm), nested ones included, so when the grid has no
+// mob in the squares around the turret there's nothing view() could find, and the scan is skipped. What the scan would have
+// done with no targets still happens: the turret folds down. Mechs are found through their pilot; blobs, which aren't on the
+// grid, keep the scan whenever there are any. The exceptions are mobs that take HEAR_1 off: a dullahan's body without its
+// head, and the jungle mega arachnid. -params "machines-quiet=off|shadow" as for air alarms (idle_machines.dm).
+
+/// TRUE if a mob the scan could pick may be in this turret's sight. The spatial grid gives every mob in the 17-tile squares
+/// around it; the ones the scan would pass over whatever happened are left out here too: out of range (view() is a square,
+/// get_dist() measures one), invisible to it, a silicon it leaves alone (a pAI, one that's down, one of its faction, like
+/// the AI among the AI satellite's turrets), or an animal it leaves alone (one that's down or of its faction, like the
+/// satellite's bots, or any when it doesn't shoot animals). A mob inside something (a locker, a mech) counts, to be safe.
+/obj/machinery/porta_turret/proc/mob_in_reach()
+	if(!SSspatial_grid.initialized)
+		return TRUE
+	var/atom/eye = base || src
+	for(var/mob/hearer in SSspatial_grid.orthogonal_range_search(eye, SPATIAL_GRID_CONTENTS_TYPE_HEARING, scan_range))
+		if(!isturf(hearer.loc))
+			return TRUE
+		if(hearer.invisibility > SEE_INVISIBLE_LIVING || get_dist(hearer, eye) > scan_range)
+			continue
+		if(issilicon(hearer) && (ispAI(hearer) || hearer.stat || in_faction(hearer)))
+			continue
+		if(isanimal(hearer) && (!check_anomalies || hearer.stat || in_faction(hearer))) // the AI satellite's beepskies and the upload's hedgehog
+			continue
+		return TRUE
+	return FALSE
+
+/obj/machinery/porta_turret/process()
+	if(GLOB.machines_quiet == "off" || !on || manual_control || (stat & (NOPOWER|BROKEN)) || (!cover && anchored && has_cover) || (check_anomalies && GLOB.blobs.len && mode == TURRET_LETHAL) || mob_in_reach())
+		return ..()
+	if(GLOB.machines_quiet == "shadow") // -params machines-quiet (idle_machines.dm): scan anyway, and count it if it found a target
+		var/was_raised = raised
+		var/was_fired = last_fired
+		. = ..()
+		if(last_fired != was_fired || (raising || raised) && !was_raised)
+			machines_quiet_missed("turret", "[src] at [AREACOORD(src)] found a target with no mob in reach")
+		return
+	if(!always_up)
+		popDown()

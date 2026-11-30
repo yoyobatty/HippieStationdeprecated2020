@@ -1203,11 +1203,17 @@
 	if(cell && !shorted)
 		// draw power from cell as before to power the area
 		var/cellused = min(cell.charge, GLOB.CELLRATE * lastused_total)	// clamp deduction to a max, amount left in cell
-		cell.use(cellused)
+		// hippie start -- with the grid covering the room, the cell gave straight back what it had just given: on every powered APC,
+		// every run, two calls that left the charge where it was. Only a rigged cell does more (it blows on either), so it still goes through them.
+		var/net_zero = excess > lastused_total && !cell.rigged
+		if(!net_zero)
+			cell.use(cellused)
+		// hippie end
 
 		if(excess > lastused_total)		// if power excess recharge the cell
 										// by the same amount just used
-			cell.give(cellused)
+			if(!net_zero) // hippie
+				cell.give(cellused)
 			add_load(cellused/GLOB.CELLRATE)		// add the load used to recharge the cell
 
 

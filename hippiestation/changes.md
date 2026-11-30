@@ -31,7 +31,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/controllers/configuration/entries/dbconfig.dm
 ## code/controllers/configuration/entries/general.dm (default client view is 19x15, with 15x15 for the square preference)
 ## code/controllers/failsafe.dm
-## code/controllers/master.dm (starts the lobby build once startup is done, and lets it set its own tick limit while it runs: build_ticklimit, lobby_build.dm; RunQueue() hands ignite() the run's fire_generation, and counts the fire()s it gives up on (stale_fires))
+## code/controllers/master.dm (starts the lobby build once startup is done, and lets it set its own tick limit while it runs: build_ticklimit, lobby_build.dm; RunQueue() hands ignite() the run's fire_generation, and counts the fire()s it gives up on (stale_fires); holds a subsystem to its tick_share of each tick, hippiestation/code/controllers/tick_share.dm)
 ## code/controllers/subsystem.dm (ignite() takes the run's generation; pause() from a fire() the MC gave up on leaves the new run's state alone, current_run())
 ## code/controllers/subsystem/adjacent_air.dm (out of the .dme: its queue is SSair's first stage now, as on tg later)
 ## code/controllers/subsystem/air.dm (adjacent_rebuild: turfs' neighbours worked out at the start of each fire, was SSadjacent_air once a second; setup_template_machinery() runs atmosinit() before the pipelines; fire() starts with tile_engine_fire_start(): a world that grew restarts the engine, and a paused follow-up carries on)
@@ -46,7 +46,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/controllers/subsystem/input.dm
 ## code/controllers/subsystem/job.dm
 ## code/controllers/subsystem/mapping.dm (Lavaland and the space ruin levels held for the lobby build; ruins moved to seed_startup_ruins())
-## code/controllers/subsystem/machines.dm (fire() walks its run by index and cuts it once)
+## code/controllers/subsystem/machines.dm (fire() walks its run by index and cuts it once; idle machines go to sleep and their power is charged through their area, hippiestation/code/game/machinery/machine_sleep.dm)
 ## code/controllers/subsystem/mobs.dm
 ## code/controllers/subsystem/stickyban.dm
 ## code/controllers/subsystem/throwing.dm (finalize() calls end_flight(): glide, look and landing, hippiestation/code/modules/throwing/throw_flight.dm)
@@ -308,7 +308,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/photography/camera/camera.dm (the tiles in sight as a keyed set)
 ## code/modules/photography/camera/camera_image_capturing.dm (top of a pile only; flat icons kept by appearance)
 ## code/modules/plumbing/ducts.dm (user, not usr: null when a bot does it)
-## code/modules/power/apc.dm (an outage tells the area once; a healthy APC skips its no-op autoset(), percent() and poweralert() calls)
+## code/modules/power/apc.dm (an outage tells the area once; a healthy APC skips its no-op autoset(), percent() and poweralert() calls, and the cell use-and-give-back that leaves its charge where it was)
 ## code/modules/power/lighting.dm (user, not usr: null when a bot does it; lighting v2: a tube's glow keeps its strength when v2 dims the fixture's light, update_icon(); fire alarms keep full strength and night shift dims with day, update())
 ## code/modules/power/singularity/singularity.dm (eat() eats what is in reach and queues the rest for the fast pull loop: hippiestation/code/modules/power/singularity_pull.dm)
 ## code/modules/power/smes.dm (user, not usr: null when a bot does it)
@@ -355,3 +355,4 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/unit_tests/reagent_recipe_collisions.dm
 ## code/modules/vending/_vending.dm ("the the": BYOND adds the article itself, testkit sweep)
 ## code/modules/zombie/organs.dm (the infection coming out of a zombie being deleted doesn't turn it back)
+## code/modules/power/cell.dm (a cell joins SSobj only if it charges itself)
