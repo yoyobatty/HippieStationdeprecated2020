@@ -30,6 +30,13 @@
 #define LAVA_CRUST_MASK_RENDER_TARGET "*LAVA_CRUST_MASK_PLANE"
 #define LAVA_NEAR_MASK_PLANE -51
 #define LAVA_NEAR_MASK_RENDER_TARGET "*LAVA_NEAR_MASK_PLANE"
+/// How much each bit of hot lava lights itself, from the heat map, layered into the emissive plane: crust not at all, cooler lava
+/// faintly, molten lava partly, white-hot fully. Out of the way of the drawn planes, like the pool's and the fires' hidden ones
+#define LAVA_GLOW_PLANE -380
+#define LAVA_GLOW_RENDER_TARGET "*LAVA_GLOW_PLANE"
+/// The white-hot lava alone, layered into the emissive bloom plane, so it glows out over the darker lava round it
+#define LAVA_BLOOM_PLANE -379
+#define LAVA_BLOOM_RENDER_TARGET "*LAVA_BLOOM_PLANE"
 
 // Drawn planes, under the floor plane, in this order. Two runs of free plane numbers: nothing between them draws where lava is
 /// Hot lava itself with its molten layer, then cooler lava, two caustic layers and white-hot

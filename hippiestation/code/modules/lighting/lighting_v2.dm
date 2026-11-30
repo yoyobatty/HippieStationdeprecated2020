@@ -164,7 +164,7 @@ GLOBAL_LIST_INIT(light_v2_relays, light_v2_make_relays())
 
 /obj/screen/plane_master/emissive_bloom/proc/light_v2_filters(want)
 	light_v2_on = want
-	filters = list()
+	filters = lava_bloom_layers() // hot lava's white-hot, near lava (lava_looks.dm)
 	filters += filter(type = "alpha", render_source = EMISSIVE_BLOCKER_RENDER_TARGET, flags = MASK_INVERSE)
 	filters += filter(type = "bloom", threshold = COLOR_BLACK, size = EMISSIVE_BLOOM_SIZE, offset = EMISSIVE_BLOOM_OFFSET, alpha = EMISSIVE_BLOOM_ALPHA)
 	filters += filter(type = "alpha", render_source = EMISSIVE_RENDER_TARGET, flags = MASK_INVERSE)

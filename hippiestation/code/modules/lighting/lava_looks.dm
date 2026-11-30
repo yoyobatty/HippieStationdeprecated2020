@@ -8,8 +8,10 @@
 // hidden planes and moved by two flow maps. Every plane is a full screen pass each frame, so they're only on the screen of
 // players near lava, as the pool water's are (pool_water_planes.dm).
 //
-// Kept from Hippie: the glow and bloom (emissive_glow.dm's planes: all of hot lava is lit, the rock rim isn't, and the halo
-// round it is the one every glow has) and the heat haze (heat_haze.dm, Medium graphics and up). Paradise's preference to turn
+// The glow follows the heat (2026-11-29): white-hot lava lights itself fully and blooms out over the lava round it, molten lava
+// partly, cooler lava faintly, crust not at all, so the dark parts of a pool take the room's light like rock and the hot parts
+// shine through the dark (hidden planes from the heat map, layered into the emissive and bloom planes, below). Kept from Hippie:
+// the heat haze (heat_haze.dm, Medium graphics and up). Paradise's preference to turn
 // distortion off is Hippie's Low graphics: no flow and no haze, as nothing moves by itself there.
 
 /// Number of heat haze variants, so tiles next to each other don't ripple in step
@@ -74,7 +76,8 @@
 /// Hot lava's overlays for its current sprite: the surface's pieces, then the glow, the edges for its smoothing and the haze, one
 /// list so the edges' multiplies always come after the layers they darken. Replaces emissive_glow_hazards.dm's glow
 /turf/open/lava/smooth/update_lava_glow()
-	var/list/glow = get_lava_surface(x, y) + list(get_lava_glow(icon, icon_state, EMISSIVE_PLANE), get_lava_glow(icon, icon_state, EMISSIVE_BLOOM_PLANE))
+	// No glow of its own sprite: how much it glows comes from the heat map (lava_glow and lava_bloom planes, below)
+	var/list/glow = get_lava_surface(x, y)
 	if(!isnull(smoothing_junction) && smoothing_junction != 255)
 		glow += get_lava_edge(smoothing_junction)
 	if(hazy)
@@ -423,32 +426,53 @@
 	lava_flow_period = LAVA_HEAT_B_FLOW_PERIOD
 	lava_flow_swapped = TRUE
 
-/// Hidden plane with only filters: the white-hot layer's mask, where the heat map is over 0.702
+/// Hidden plane with only filters: the white-hot layer's mask, fading in from heat 0.657 to 0.782 (half at 0.719), so it
+/// blends into the molten lava round it
 /obj/screen/plane_master/lava_hot_mask
 	lava_effect = TRUE
 	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
 	name = "white-hot lava mask plane master"
 	plane = LAVA_HOT_MASK_PLANE
 	render_target = LAVA_HOT_MASK_RENDER_TARGET
-	lava_threshold = list(0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -21.06, 0, 0, 0, 0)
+	lava_threshold = list(0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -5.252, 0, 0, 0, 0)
 
-/// Hidden plane with only filters: the cooler lava's mask, where the heat map is under 0.518
+/// Hidden plane with only filters: how much hot lava lights itself, in incandescent orange, from nothing at heat 0.43 (crust) up
+/// to full at 0.85 (white-hot): about a sixth for cooler lava, half for molten. Layered into the emissive plane (lava_emissive())
+/obj/screen/plane_master/lava_glow
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava glow plane master"
+	plane = LAVA_GLOW_PLANE
+	render_target = LAVA_GLOW_RENDER_TARGET
+	lava_threshold = list(0, 0, 0, 2.4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0.62, 0.28, -1.032)
+
+/// Hidden plane with only filters: the white-hot lava, from heat 0.68 to full at 0.85, pale yellow. Layered into the emissive bloom
+/// plane, which blooms it and cuts away what's already lit, so the halo falls on the darker lava and rock round it
+/obj/screen/plane_master/lava_bloom
+	lava_effect = TRUE
+	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
+	name = "lava bloom plane master"
+	plane = LAVA_BLOOM_PLANE
+	render_target = LAVA_BLOOM_RENDER_TARGET
+	lava_threshold = list(0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0.82, 0.45, -4.08)
+
+/// Hidden plane with only filters: the cooler lava's mask, fading in from heat 0.564 down to 0.439 (half at 0.501)
 /obj/screen/plane_master/lava_red_mask
 	lava_effect = TRUE
 	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
 	name = "cooling lava mask plane master"
 	plane = LAVA_RED_MASK_PLANE
 	render_target = LAVA_RED_MASK_RENDER_TARGET
-	lava_threshold = list(0, 0, 0, -30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15.54, 0, 0, 0, 0)
+	lava_threshold = list(0, 0, 0, -8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4.51, 0, 0, 0, 0)
 
-/// Hidden plane with only filters: the rock's mask, where the heat map is under 0.399, with a sharp edge
+/// Hidden plane with only filters: the rock's mask, fading in from heat 0.423 down to 0.351 (half at 0.387)
 /obj/screen/plane_master/lava_crust_mask
 	lava_effect = TRUE
 	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
 	name = "lava crust mask plane master"
 	plane = LAVA_CRUST_MASK_PLANE
 	render_target = LAVA_CRUST_MASK_RENDER_TARGET
-	lava_threshold = list(0, 0, 0, -40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15.96, 0, 0, 0, 0)
+	lava_threshold = list(0, 0, 0, -14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5.918, 0, 0, 0, 0)
 
 /// Hidden plane with only filters: how near the lava's edge the rock is, 1 at the edge to 0 at 0.12 cooler (heat 0.279)
 /obj/screen/plane_master/lava_near_mask
@@ -535,6 +559,7 @@
 	var/client/viewer = mymob?.client
 	if(!lava_embers)
 		lava_embers = new
+	lava_emissive(on)
 	if(!on)
 		viewer?.screen -= lava_embers
 		remove_lava_planes()
@@ -547,6 +572,41 @@
 	viewer?.screen |= lava_embers
 	// A displace filter put on as its map's plane comes on screen can come up blank (heat_haze.dm), so the flows go on again
 	addtimer(CALLBACK(src, PROC_REF(refresh_lava_flow)), 2 SECONDS)
+
+/// Layers hot lava's glow into the emissive plane and its white-hot into the bloom plane, or takes them out
+/datum/hud/proc/lava_emissive(on)
+	var/obj/screen/plane_master/emissive = plane_masters["[EMISSIVE_PLANE]"]
+	if(emissive)
+		// Under the blockers' mask, as every other glow is: a mob on the lava isn't lit by it
+		emissive.filters = list()
+		if(on)
+			emissive.filters += filter(type = "layer", render_source = LAVA_GLOW_RENDER_TARGET)
+		emissive.filters += filter(type = "alpha", render_source = EMISSIVE_BLOCKER_RENDER_TARGET, flags = MASK_INVERSE)
+	var/obj/screen/plane_master/emissive_bloom/bloom = plane_masters["[EMISSIVE_BLOOM_PLANE]"]
+	if(bloom && bloom.lava_bloom_on != on)
+		bloom.lava_bloom_on = on
+		bloom.rebuild_filters()
+
+/obj/screen/plane_master/emissive_bloom
+	/// Is hot lava's white-hot layered in, for a player near lava?
+	var/lava_bloom_on = FALSE
+
+/// The layers that go in before the bloom: hot lava's white-hot, near lava
+/obj/screen/plane_master/emissive_bloom/proc/lava_bloom_layers()
+	. = list()
+	if(lava_bloom_on)
+		. += filter(type = "layer", render_source = LAVA_BLOOM_RENDER_TARGET)
+
+/// Puts its filters on again, with lighting v2's or without
+/obj/screen/plane_master/emissive_bloom/proc/rebuild_filters()
+	if(light_v2_on)
+		light_v2_filters(TRUE)
+		return
+	filters = lava_bloom_layers()
+	filters += filter(type = "alpha", render_source = EMISSIVE_BLOCKER_RENDER_TARGET, flags = MASK_INVERSE)
+	filters += filter(type = "bloom", threshold = COLOR_BLACK, size = EMISSIVE_BLOOM_SIZE, offset = EMISSIVE_BLOOM_OFFSET, alpha = EMISSIVE_BLOOM_ALPHA)
+	filters += filter(type = "alpha", render_source = EMISSIVE_RENDER_TARGET, flags = MASK_INVERSE)
+	filters += filter(type = "alpha", render_source = EMISSIVE_UNBLOCKABLE_RENDER_TARGET, flags = MASK_INVERSE)
 
 /datum/hud/proc/refresh_lava_flow()
 	if(!lava_effects_on)
