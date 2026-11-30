@@ -388,7 +388,8 @@
 
 /// The drill on an exosuit, if it has one.
 /proc/bot_mech_drill(obj/mecha/M)
-	return locate(/obj/item/mecha_parts/mecha_equipment/drill) in M?.equipment
+	//the diamond one first, when it has both (goals/mech_upgrade.dm)
+	return (locate(/obj/item/mecha_parts/mecha_equipment/drill/diamonddrill) in M?.equipment) || (locate(/obj/item/mecha_parts/mecha_equipment/drill) in M?.equipment)
 
 /// The drill at something beside it: faced, selected, and the pilot's click (click_action()). The drilling takes its own time.
 /datum/bot_brain/proc/mech_drill_at(atom/A)

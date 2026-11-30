@@ -3505,6 +3505,8 @@
 #include "hippiestation\code\modules\bots_ai\goals\xeno_nest.dm"
 #include "hippiestation\code\modules\bots_ai\goals\capstone_virus.dm"
 #include "hippiestation\code\modules\bots_ai\goals\hijack_plasma.dm"
+#include "hippiestation\code\modules\bots_ai\goals\goliath_plates.dm"
+#include "hippiestation\code\modules\bots_ai\goals\mech_upgrade.dm"
 #include "hippiestation\code\modules\bots_ai\goals\megafauna.dm"
 #include "hippiestation\code\modules\bots_ai\goals\necropolis.dm"
 #include "hippiestation\code\modules\bots_ai\goals\tank_dispenser.dm"

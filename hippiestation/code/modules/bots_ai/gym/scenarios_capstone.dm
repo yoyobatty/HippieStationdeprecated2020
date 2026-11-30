@@ -265,3 +265,136 @@
 	if(istype(big) && !(big in bot.held_items) && big.air_contents.return_pressure() > 500) //a dispenser tank is about 600 kPa
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// Goliath hide plates (goals/goliath_plates.dm): a goliath down, its hide cut off with the survival knife and strapped on
+/datum/bot_scenario/goliath_plates
+	name = "miner: a goliath it killed lies there, it cuts the hide off with its knife and straps it onto its explorer suit"
+	desc = "A dead goliath a few tiles off, the miner in its explorer suit with a survival knife. It walks over, butchers it, picks up the hide and puts it on the suit: one of three plates. Miners left every goliath they killed lying with the hide on."
+	job = "Shaft Miner"
+	time_limit = 40 SECONDS
+	layout = list(
+		"##########",
+		"#B.....g.#",
+		"##########")
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast/goliath //the kind Lavaland has: the base goliath has no hide to give
+	var/asked = FALSE
+	var/in_ripley = FALSE
+	var/obj/mecha/working/ripley/ripley
+
+/datum/bot_scenario/goliath_plates/setup()
+	arena_area.outdoors = TRUE
+	goliath = new(first_marker("g"))
+	goliath.death()
+	place("g", goliath)
+
+/datum/bot_scenario/goliath_plates/post_spawn()
+	ADD_TRAIT(bot, TRAIT_NOBREATH, "bot gym")
+	var/obj/item/old = bot.wear_suit
+	if(old)
+		qdel(old)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/hooded/explorer(bot), ITEM_SLOT_OCLOTHING)
+	bot.put_in_hands(new /obj/item/kitchen/knife/combat/survival(bot))
+
+/datum/bot_scenario/goliath_plates/make_goal()
+	return null
+
+/datum/bot_scenario/goliath_plates/issue_goal()
+	if(asked || brain.current_goal || world.time < start_time + 2 SECONDS)
+		return
+	asked = TRUE
+	if(!hascall(brain, "try_goliath_plates"))
+		log_line("no try_goliath_plates in this build")
+		return
+	call(brain, "try_goliath_plates")()
+
+/datum/bot_scenario/goliath_plates/proc/plated()
+	var/atom/A = in_ripley ? ripley : bot.wear_suit
+	var/datum/component/armor_plate/C = A?.GetComponent(/datum/component/armor_plate)
+	return C?.amount
+
+/datum/bot_scenario/goliath_plates/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(plated() >= 1)
+		if(in_ripley && bot.loc != ripley)
+			return BOT_GYM_PENDING //and back in it
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/goliath_plates/release_run()
+	if(!QDELETED(goliath))
+		qdel(goliath)
+	if(!QDELETED(ripley))
+		qdel(ripley)
+
+/datum/bot_scenario/goliath_plates/mech
+	name = "miner: in its Ripley beside a goliath it killed, it gets out, cuts the hide off, straps it onto the Ripley and gets back in"
+	desc = "The miner in a Ripley, a dead goliath a few tiles off, a survival knife in its bag. Out of the mech, the hide cut off and put on the Ripley (one of three plates: melee, bullet and laser armour), and back in."
+	in_ripley = TRUE
+
+/datum/bot_scenario/goliath_plates/mech/post_spawn()
+	..()
+	ripley = new(get_turf(bot))
+	var/obj/item/knife = locate(/obj/item/kitchen/knife/combat/survival) in bot.held_items
+	if(knife)
+		bot.temporarilyRemoveItemFromInventory(knife)
+		bot.equip_to_slot_or_del(knife, ITEM_SLOT_BACKPACK)
+	ripley.MouseDrop_T(bot, bot)
+
+/// The Ripley's diamond drill (goals/mech_upgrade.dm): researched, a Roboticist prints it and puts it on the Ripley left by the fabricator
+/datum/bot_scenario/ripley_diamond_drill
+	name = "robotics: the exosuit diamond drill researched, the roboticist prints one and fits it to the Ripley by the fabricator"
+	desc = "An exosuit fabricator with metal and diamond beside it, the Exosuit Diamond Drill researched, and an empty Ripley with the plain drill on it. The roboticist prints the diamond drill and clicks it onto the Ripley, the drill a miner's Ripley then digs with. Nobody upgraded a Ripley before."
+	job = "Roboticist"
+	time_limit = 90 SECONDS
+	layout = list(
+		"###########",
+		"#B..k.c...#",
+		"#.aad.....#",
+		"#......r..#",
+		"#.........#",
+		"###########")
+	var/obj/mecha/working/ripley/ripley
+	var/was_researched = FALSE
+
+/datum/bot_scenario/ripley_diamond_drill/setup()
+	var/obj/machinery/mecha_part_fabricator/F = new(first_marker("k"))
+	F.setDir(SOUTH)
+	place("k", F)
+	for(var/turf/T in markers["a"])
+		place("a", new /obj/item/stack/sheet/metal(T, 50))
+	place("d", new /obj/item/stack/sheet/mineral/diamond(first_marker("d"), 10))
+	place("c", new /obj/machinery/computer/rdconsole/core(first_marker("c"))) //what the fabricator syncs from
+	ripley = new(first_marker("r"))
+	place("r", ripley)
+	var/obj/item/mecha_parts/mecha_equipment/drill/plain = new(first_marker("r"))
+	plain.attach(ripley)
+	was_researched = !!SSresearch.science_tech.researched_nodes["mech_diamond_drill"]
+	SSresearch.science_tech.research_node_id("adv_mining", TRUE)
+	SSresearch.science_tech.research_node_id("mech_diamond_drill", TRUE)
+
+/datum/bot_scenario/ripley_diamond_drill/post_spawn()
+	give_job_id(list(ACCESS_ROBOTICS, ACCESS_RESEARCH))
+
+/datum/bot_scenario/ripley_diamond_drill/make_goal()
+	var/datum/bot_duty/D = bot_duty_of(text2path("/datum/bot_duty/ripley_diamond_drill"))
+	if(!D)
+		log_line("there's no such duty")
+	else if(!D.try_start(brain))
+		log_line("the duty didn't start")
+	return null
+
+/datum/bot_scenario/ripley_diamond_drill/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(locate(/obj/item/mecha_parts/mecha_equipment/drill/diamonddrill) in ripley?.equipment)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/ripley_diamond_drill/release_run()
+	if(!QDELETED(ripley))
+		qdel(ripley)
+	// Back as the station had it: the techweb is everybody's, and the science scenarios read it
+	if(!was_researched)
+		SSresearch.science_tech.researched_nodes -= "mech_diamond_drill"
+		SSresearch.science_tech.researched_designs -= "mech_diamond_drill"
