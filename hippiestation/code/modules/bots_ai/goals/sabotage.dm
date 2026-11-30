@@ -245,6 +245,8 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 	name = "a plasma flood"
 
 /datum/bot_sabotage/plasma/weight(datum/bot_brain/bot)
+	if(bot.hijack_objective()) //its plasma's for the shuttle (goals/hijack_plasma.dm): hijackers of batch hj8 burned it all in the halls first
+		return 0
 	if(!bot_plasma_canister_for(bot))
 		return 0
 	. = 2
@@ -271,7 +273,7 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 		if(moles[/datum/gas/plasma] < 500)
 			continue
 		var/dist = get_dist(bot.owner, C)
-		if(dist > 100 || (best && dist >= best_dist))
+		if(dist > (bot.hijack_objective() ? 255 : 100) || (best && dist >= best_dist)) //a hijacker goes as far as it takes
 			continue
 		best = C
 		best_dist = dist
