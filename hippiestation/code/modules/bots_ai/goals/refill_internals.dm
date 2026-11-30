@@ -164,11 +164,15 @@
 /// A tank to breathe from, lying about or in a rack or a locker: a full one, of oxygen or air.
 /datum/bot_goal/acquire_item_type/breathing_tank
 	item_type = /obj/item/tank/internals
+	/// Whether a big tank will do: only with a suit whose storage takes one (can_wear_big_tank(), goals/tank_dispenser.dm), or it's carried
+	var/big_ok = FALSE
 
 /datum/bot_goal/acquire_item_type/breathing_tank/will_do(obj/item/I)
 	if(!..())
 		return FALSE
 	var/obj/item/tank/T = I
+	if(T.w_class > WEIGHT_CLASS_SMALL && !big_ok)
+		return FALSE //nowhere on it for that one but a hand
 	return bot_tank_breathable(T) && T.air_contents.return_pressure() > 3 * ONE_ATMOSPHERE //not one that has little left in it
 
 /datum/bot_goal/acquire_item_type/breathing_tank/on_success(datum/bot_brain/bot)
@@ -209,7 +213,18 @@
 		for(var/slot in list(ITEM_SLOT_BELT, ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET, ITEM_SLOT_SUITSTORE, ITEM_SLOT_DEX_STORAGE))
 			if(owner.equip_to_slot_if_possible(best, slot, FALSE, TRUE, TRUE))
 				break
-	bot_log(src, "put [best] on in place of [low || "nothing"]")
+	// A big tank only goes in a suit's storage: what's there already (the accelerator, a flashlight) into the bag to make room, as a miner does
+	if(owner.is_holding(best) && owner.wear_suit && owner.s_store && !istype(owner.s_store, /obj/item/tank))
+		var/obj/item/stored = owner.s_store
+		if(owner.temporarilyRemoveItemFromInventory(stored))
+			owner.put_in_hands(stored)
+			stow_item(stored)
+			if(!owner.equip_to_slot_if_possible(best, ITEM_SLOT_SUITSTORE, FALSE, TRUE, TRUE) && !QDELETED(stored) && !owner.s_store)
+				owner.equip_to_slot_if_possible(stored, ITEM_SLOT_SUITSTORE, FALSE, TRUE, TRUE) //it wouldn't go: back as it was
+	if(owner.is_holding(best)) //a big tank with no suit storage to take it: carried, valve open, which is what a player does too
+		bot_log(src, "nowhere to put [best] on - carrying it in place of [low || "nothing"]")
+	else
+		bot_log(src, "put [best] on in place of [low || "nothing"]")
 	manage_internals()
 	return TRUE
 
@@ -271,7 +286,7 @@
 	bot_log(src, "no canister to be had and the air here's no good: off to air")
 	if(state == BOT_STATE_GOAL)
 		drop_goals("getting to air")
-	if(!assign_goal(new /datum/bot_goal/seek_air()))
+	if(!try_tank_dispenser() && !assign_goal(new /datum/bot_goal/seek_air()))
 		dig_out_for_air()
 
 /datum/bot_strategy/refill_internals/New()
@@ -567,6 +582,10 @@
 	next_air_trip_time = world.time + 10 SECONDS
 	var/obj/item/tank/tank = owner.internal
 	var/left = round(tank.air_contents.return_pressure())
+	// A dispenser's full tank, a few rooms off at most, before a canister (goals/tank_dispenser.dm): a swap at the rack, not a wait at the valve
+	if(try_tank_dispenser(TRUE))
+		bot_log(src, "[tank] is down to [left] kPa out here - a fresh one from the dispenser")
+		return
 	if(suspend_goal_for(new /datum/bot_goal/refill_internals()))
 		bot_log(src, "[tank] is down to [left] kPa out here - going to refill it")
 		return
@@ -576,6 +595,7 @@
 		next_spare_tank_try = world.time + 3 MINUTES
 		var/datum/bot_goal/acquire_item_type/breathing_tank/spare = new
 		spare.lawful = TRUE
+		spare.big_ok = can_wear_big_tank()
 		if(suspend_goal_for(spare))
 			bot_log(src, "[tank] is down to [left] kPa and no canister to refill it at - going for a fresh tank")
 			return

@@ -203,6 +203,10 @@
 				continue
 		if(istype(I, /obj/item/clothing/head/mob_holder)) //a pet in its arms isn't put in the bag
 			continue
+		// The big tank it's breathing from, carried because only a suit's storage takes one: in the bag the valve shuts. A miner put one
+		// away, set it down and took it up again five times in a minute (tank_disp2, Devon Whitfield).
+		if(I == owner.internal || (istype(I, /obj/item/tank/internals) && I.w_class > WEIGHT_CLASS_SMALL && on_lavaland()))
+			continue //and on Lavaland it stays in hand between breaths: tidied away at every door, it was taken out again 828 times in 12 shifts
 		var/datum/weakref/ref = WEAKREF(I)
 		if(LAZYACCESS(kept_in_hand, ref) > world.time)
 			continue

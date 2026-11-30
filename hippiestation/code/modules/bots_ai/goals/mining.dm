@@ -109,8 +109,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(!istype(mask) || !(mask.clothing_flags & MASKINTERNALS))
 		return FALSE
 	for(var/obj/item/tank/internals/tank in owner)
-		if(bot_tank_breathable(tank) && !owner.is_holding(tank))
-			return TRUE
+		if(bot_tank_breathable(tank) && (!owner.is_holding(tank) || tank.w_class > WEIGHT_CLASS_SMALL))
+			return TRUE //worn, or a big one carried with its valve open (it has nowhere else to go: goals/tank_dispenser.dm)
 	return FALSE
 
 /// How far this miner's scanner reads, or 0 without one: the best of what it's carrying. The locker's automatic one reads four
@@ -332,8 +332,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(fetched_tank)
 			return GOAL_STEP_FAIL
 		fetched_tank = TRUE
+		if(bot.try_tank_dispenser(TRUE)) //the outpost's dispenser, by the EVA room (goals/tank_dispenser.dm)
+			return GOAL_STEP_PENDING
 		var/datum/bot_goal/acquire_item_type/breathing_tank/get = new
 		get.lawful = TRUE
+		get.big_ok = bot.can_wear_big_tank()
 		get.doing = "getting something to breathe from"
 		return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 	if(!bot.ready_in_hand(tank))
@@ -369,6 +372,12 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(to_leave && H.dropItemToGround(to_leave) && H.equip_to_slot_if_possible(tank, leave_slot, FALSE, TRUE, TRUE))
 			bot_log(bot, "no room for [tank] but a pocket - left [to_leave] on the floor and got it where I can reach the valve")
 			return GOAL_STEP_SUCCESS
+	// A big tank and no suit storage for it: carried, valve open, the way a player does with a tank off the dispenser
+	if(H.is_holding(tank) && tank.w_class > WEIGHT_CLASS_SMALL && bot.ready_in_hand(tank))
+		if(H.internal != tank)
+			tank.toggle_internals(H)
+		bot_log(bot, "carrying [tank] in a hand, breathing from it")
+		return GOAL_STEP_SUCCESS
 	bot_log(bot, "nowhere on me to put [tank] where I can reach the valve")
 	return GOAL_STEP_FAIL
 
