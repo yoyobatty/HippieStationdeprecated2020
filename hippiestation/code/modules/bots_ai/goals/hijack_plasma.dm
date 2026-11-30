@@ -160,15 +160,28 @@
 	return (missing && missing != /obj/item/lighter) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
 /// A spot in the departures lounge, clear of the chairs: where the canister waits for the shuttle.
+/// The open floor nearest the shuttle's dock, with room round it: a canister set down at random among the lounge's chairs and the queue
+/// couldn't be got at again (batch hj7: "the plasma canister ... isn't working", three of eight).
 /proc/bot_departures_spot()
+	var/obj/docking_port/stationary/dock = SSshuttle.getDock("emergency_home")
+	var/turf/near = dock ? get_turf(dock) : null
+	var/turf/best
+	var/best_dist
 	for(var/area/hallway/secondary/exit/A in GLOB.sortedAreas)
-		var/list/spots = list()
 		for(var/turf/open/floor/T in A)
-			if(!is_blocked_turf(T, TRUE) && !(locate(/obj/structure/chair) in T))
-				spots += T
-		if(length(spots))
-			return pick(spots)
-	return null
+			if(is_blocked_turf(T, TRUE) || (locate(/obj/structure/chair) in T) || (locate(/obj/machinery/door) in T))
+				continue
+			var/room = 0
+			for(var/turf/open/floor/N in orange(1, T))
+				if(!is_blocked_turf(N, TRUE) && !(locate(/obj/structure/chair) in N))
+					room++
+			if(room < 4)
+				continue
+			var/dist = near ? get_dist(T, near) : 0
+			if(!best || dist < best_dist)
+				best = T
+				best_dist = dist
+	return best
 
 /// The canister on its way: to the departures lounge while the shuttle's coming, aboard once it's docked. TRUE if it's on it (the
 /// evacuation duty asks, before it boards).

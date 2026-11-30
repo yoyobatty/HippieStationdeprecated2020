@@ -262,6 +262,10 @@
 
 /datum/bot_goal/traitor_kill/robust/hijack
 	doing = "taking the shuttle"
+	// Into its own fire after them, suited and on its tank (goals/hijack_plasma.dm): batch hj7 had the hijacker turn down every one of the
+	// last two for "somewhere I can't breathe and I'm not suited up", the cabin alight
+	braves_bad_air = TRUE
+	on_internals = TRUE
 
 /datum/bot_goal/traitor_kill/robust/hijack/on_give_up(datum/bot_brain/bot)
 	if(mark_ref)
