@@ -189,6 +189,13 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		return bot.assign_goal(new /datum/bot_goal/dress_for_lavaland())
 	if(bot.mech_take_down()) //goals/mining_mech.dm: the Ripley aboard first, while the shuttle's in
 		return TRUE
+	// Not down on a tank that's running out: Lavaland sends it straight home for that (time_to_head_back(), mech_time_to_head_back()),
+	// and up here it went straight back down. The mech miner, its Ripley left aboard, rode the shuttle there and back every nine seconds
+	// on a near-empty tank (the filmed miner, 2026-11-30): mech_take_down() tops the tank up, but not with the Ripley already aboard.
+	if(bot.tank_running_out())
+		if(bot.mech_top_up_tank() || bot.try_refill_internals_round())
+			return TRUE
+		return FALSE //nowhere to fill it just now: not down there on what's left
 	return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_away"))
 
 /// Whether the emergency shuttle is on its way or here.
@@ -548,6 +555,14 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(pressed)
 		return FALSE //it was sent and it hasn't gone anywhere
 	var/obj/machinery/computer/shuttle/mining/C = G.target
+	// Still in the Ripley at the console: out of it first, as a player gets out to work one. From inside, Adjacent() is never true, the step
+	// ended as if the shuttle were on its way, and the goal began again: a miner in the Ripley "rode" the shuttle forty times in a minute
+	// without it moving (Bot Shift batch w3b, 2026-11-30)
+	var/obj/mecha/mech = bot.in_mech()
+	if(mech && istype(C) && !QDELETED(C) && mech.Adjacent(C))
+		bot.human_pause(C)
+		bot.climb_out_of_mech()
+		return TRUE
 	if(!istype(C) || QDELETED(C) || !bot.owner.Adjacent(C))
 		return FALSE
 	// Calling it over from the other end: not while somebody there is on it or getting on, for a minute at most

@@ -108,7 +108,9 @@ GLOBAL_VAR_INIT(bot_glance_most, 0)
 	var/mob/living/carbon/human/H = user
 	if(istype(H) && H.bot_brain)
 		H.bot_brain.look_inside(src)
-	return ..()
+	. = ..()
+	if(. && opened && istype(H) && H.bot_brain)
+		H.bot_brain.note_opened_locker(src) //bot_items.dm: shut again after, whichever way it was opened
 
 /// The gym: what the arena has in it when the bot arrives is the arena's "map". At the spawn, not the first goal: a duty scenario's
 /// issue_goal() doesn't call its parent, and nothing else overrides spawn_bot().

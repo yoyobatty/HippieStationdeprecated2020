@@ -1168,7 +1168,7 @@
 
 /datum/bot_scenario/fixes1112/cell_stroll/next_cell
 	name = "brig: an officer in one running cell doesn't pick a tile in the next one to stroll to"
-	desc = "The same rule from inside a cell. Meta's cells are four tiles apart, so a stroll's pick from inside one reaches the next: an officer in one running cell (seeing to a prisoner) could stroll into the occupied one beside it and open it with its ID, and a prisoner in one kept picking the next cell's tiles. Only its own cell's tiles are allowed it."
+	desc = "The same rule from inside a cell. Meta's cells are four tiles apart, so a stroll's pick from inside one reaches the next: an officer in one running cell (seeing to a prisoner) could stroll into the occupied one beside it and open it with its ID, and a prisoner in one kept picking the next cell's tiles. Only a prisoner paces its own cell: an officer in one with time running picks no tile in it either, and walks out (2026-11-30: a HoS and an officer stood in Cell 1 with its prisoner for good)."
 	layout = list(
 		"#############",
 		"#....i....j.#",
@@ -1195,8 +1195,8 @@
 		return BOT_GYM_FAIL
 	if(sci_strolls_into(timer_b, "the next cell"))
 		return BOT_GYM_FAIL
-	if(!brain.is_wanderable_turf(first_marker("a")))
-		fail_reason = "won't even pace its own cell"
+	if(brain.is_wanderable_turf(first_marker("a")))
+		fail_reason = "the officer would stroll about the cell it's in, as if serving the time there"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 

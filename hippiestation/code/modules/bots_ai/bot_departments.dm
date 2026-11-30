@@ -695,6 +695,12 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	interval_max = 2400
 
 /datum/bot_duty/raid/applies_to(datum/bot_brain/bot)
+	// Never Security or the heads, whatever their playstyle: they have the access they need, and an officer or a Captain breaking into
+	// Engineering for gloves is the same mistake as the miner on a greytide raid (the user, 2026-11-30). A powergamer pursuit picked
+	// mid-shift (bot_pursuits.dm) makes anybody a powergamer for a while, so this is asked of the job, not only the roll.
+	var/role = bot.work_role()
+	if((role in GLOB.security_positions) || (role in GLOB.command_positions))
+		return FALSE
 	return bot.greytider || bot.playstyle == BOT_STYLE_POWERGAMER || bot.playstyle == BOT_STYLE_HOPPER
 
 /datum/bot_duty/raid/try_start(datum/bot_brain/bot)
@@ -720,11 +726,22 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	GLOB.bot_open_departments_at = world.time + BOT_OPEN_DEPT_REFRESH
 	GLOB.bot_open_departments = list()
 	for(var/obj/machinery/door/airlock/A as anything in bot_instances_of(/obj/machinery/door/airlock))
-		if(QDELETED(A) || A.density || !A.locked)
+		if(QDELETED(A) || A.density || !A.locked || bot_cycled_airlock(A))
 			continue
 		var/department = bot_department_of(get_area(A))
 		if(department && department != "security" && department != "command")
 			GLOB.bot_open_departments[department] = A
+
+/// One of the two doors a cycling airlock's console works (/obj/machinery/doorButtons/airlock_controller: Xenobiology, Virology). The
+/// console bolts the door it opens, so it looked like a department bolted open, and a strict Research Director "put it right": bolts
+/// up and shut, the console's cycle never finished, and it stood between the two doors 760 s (Bot Shift batch w3a, 2026-11-30).
+/proc/bot_cycled_airlock(obj/machinery/door/airlock/A)
+	if(!A.id_tag)
+		return FALSE
+	for(var/obj/machinery/doorButtons/airlock_controller/C in range(4, A))
+		if(C.interiorAirlock == A || C.exteriorAirlock == A)
+			return TRUE
+	return FALSE
 
 /// A way in from outside: an airlock of this department with somewhere that isn't the department on the other side of it.
 /datum/bot_brain/proc/find_front_door(department)
@@ -732,7 +749,7 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	for(var/obj/machinery/door/airlock/A as anything in bot_instances_of(/obj/machinery/door/airlock))
 		if(QDELETED(A) || A.z != owner.z || !A.density || A.locked || A.welded || !A.hasPower() || A.security_level || !A.requiresID())
 			continue
-		if(istype(A, /obj/machinery/door/airlock/external) || bot_department_of(get_area(A)) != department)
+		if(istype(A, /obj/machinery/door/airlock/external) || bot_department_of(get_area(A)) != department || bot_cycled_airlock(A))
 			continue
 		var/outside = FALSE
 		for(var/direction in GLOB.cardinals)

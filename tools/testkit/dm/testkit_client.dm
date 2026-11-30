@@ -33,10 +33,17 @@
 		viewer_eye = new(null) // observer/New() takes its argument as a body, not a place
 		viewer_eye.name = "Testkit Camera"
 		viewer_eye.ckey = C.ckey
-	viewer_eye.forceMove(T)
+	// follow=<thing>: the camera orbits it as a ghost does (observer ManualFollow()), so the view stays on it between pictures instead of
+	// jumping there for each one (film_bot.py; the user, watching the first film, 2026-11-30: "the filming needs to use ghost orbit")
+	var/atom/movable/followed = a["follow"] ? need(thing(a["follow"]), "thing [json_encode(a["follow"])]") : null
+	if(istype(followed))
+		if(viewer_eye.orbiting?.parent != followed)
+			viewer_eye.ManualFollow(followed)
+	else
+		viewer_eye.forceMove(T)
 	if(a["zoom"])
 		C.change_view(a["zoom"])
-	return list("at" = out(T), "ckey" = C.ckey, "view" = C.view)
+	return list("at" = out(get_turf(viewer_eye)), "ckey" = C.ckey, "view" = C.view, "following" = followed ? out(followed) : null)
 
 /// winset() on the client: "command=.quit" closes it, "mapwindow.map.zoom=2" and so on
 /datum/testkit/proc/cmd_client_winset(list/a)

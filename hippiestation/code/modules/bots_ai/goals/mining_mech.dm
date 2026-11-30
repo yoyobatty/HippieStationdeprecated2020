@@ -196,6 +196,8 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 		return FALSE
 	if(mech_top_up_tank())
 		return TRUE
+	if(tank_running_out())
+		return FALSE //no canister to top it up from just now: not down on what's left, where the trip would turn straight back for it
 	return assign_goal(new /datum/bot_goal/take_mech_down(R))
 
 /// The cockpit's open, so a trip lasts as long as the pilot's tank: topped up before one, from an oxygen canister it can get to by its own
