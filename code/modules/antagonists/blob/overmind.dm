@@ -175,6 +175,9 @@ GLOBAL_LIST_EMPTY(blob_nodes)
 			BM.overmind = null
 			BM.update_icons()
 	GLOB.overminds -= src
+	if(blobstrain) // hippie -- it and its strain pointed at each other, so neither could be collected: a hard delete every blob
+		blobstrain.overmind = null
+		blobstrain = null
 
 	SSshuttle.clearHostileEnvironment(src)
 	STOP_PROCESSING(SSobj, src)

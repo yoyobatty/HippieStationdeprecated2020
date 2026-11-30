@@ -171,6 +171,19 @@ def main():
 	else:
 		print("SKIP  no conveyor switch on this map")
 
+	# Intercoms: out of SSobj; the room's power going off turns them off, coming back turns them on
+	ic = tk("find", "type=/obj/item/radio/intercom", "area=Bar", "limit=1").get("found", [])
+	if ic:
+		ref = ic[0]["ref"]
+		state = get(ref, "on", "datum_flags", "icon_state")
+		check("an intercom is on and not processing", state.get("on") and not (state.get("datum_flags", 0) & 4), str(state))
+		area = {"ref": ref}
+		tk("call", "ref=global", "proc=machine_cost_test_area_power", "args=" + json.dumps([area, 0]))
+		off = get(ref, "on", "icon_state")
+		tk("call", "ref=global", "proc=machine_cost_test_area_power", "args=" + json.dumps([area, 1]))
+		back = get(ref, "on", "icon_state")
+		check("intercom goes off with the room's power and back on", not off.get("on") and off.get("icon_state") == "intercom-p" and back.get("on") and back.get("icon_state") == "intercom", "%s -> %s" % (off, back))
+
 	# The backstop: everything has run at least once in 30 s, and the books still balance
 	tk("wait", "seconds=32")
 	report = tk("call", "ref=global", "proc=machine_cost_sleep_report", "depth=2")

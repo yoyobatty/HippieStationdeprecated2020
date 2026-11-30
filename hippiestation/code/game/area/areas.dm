@@ -28,4 +28,6 @@ Hint: This is usually Space_Station_13_areas.dm.
 	for(var/obj/machinery/M in src)
 		if(M.flags_1 & INITIALIZED_1)
 			M.power_change()
+	for(var/obj/item/radio/intercom/I as anything in area_intercoms) // they don't poll it any more (machine_sleep.dm)
+		I.intercom_power_check()
 	update_icon()

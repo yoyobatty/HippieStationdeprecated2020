@@ -424,5 +424,54 @@
 	if(operated && !QDELETED(src))
 		START_PROCESSING(SSfastprocess, src)
 
+// ---- Intercoms (SSobj): ~125 on the station each looked at its area's power every 3 s to set itself on or off. Now they're told:
+// their area's power_change() (hippiestation/code/game/area/areas.dm), an EMP and its end, and a move. The hierophant intercom
+// keeps processing: its process() follows the game mode.
+
+/area
+	/// The intercoms in this area, told when its power changes
+	var/list/obj/item/radio/intercom/area_intercoms
+
+/obj/item/radio/intercom
+	/// The area whose area_intercoms we're in
+	var/tmp/area/power_area
+
+/obj/item/radio/intercom/Initialize(mapload, ndir, building)
+	. = ..()
+	if(!istype(src, /obj/item/radio/intercom/ratvar))
+		STOP_PROCESSING(SSobj, src)
+	intercom_power_check()
+
+/obj/item/radio/intercom/Destroy()
+	LAZYREMOVE(power_area?.area_intercoms, src)
+	power_area = null
+	return ..()
+
+/obj/item/radio/intercom/Moved(atom/OldLoc, Dir, Forced = FALSE)
+	. = ..()
+	intercom_power_check()
+
+/obj/item/radio/intercom/emp_act(severity)
+	. = ..()
+	intercom_power_check()
+
+/obj/item/radio/intercom/end_emp_effect(curremp)
+	. = ..()
+	intercom_power_check()
+
+/// On if its area's equipment has power and it isn't EMPed, as intercom process() worked out every 3 s
+/obj/item/radio/intercom/proc/intercom_power_check()
+	var/area/A = get_area(src)
+	if(A != power_area)
+		LAZYREMOVE(power_area?.area_intercoms, src)
+		power_area = A
+		if(A)
+			LAZYADD(A.area_intercoms, src)
+	on = A && !emped && A.powered(AREA_USAGE_EQUIP)
+	var/was = icon_state
+	icon_state = on ? initial(icon_state) : "intercom-p"
+	if(icon_state != was)
+		update_state_glow()
+
 #undef MACHINE_WAKE
 #undef SLEEP_BACKSTOP_FIRES
