@@ -110,6 +110,7 @@ GLOBAL_LIST_INIT(admin_verbs_fun, list(
 	/client/proc/toggle_nuke,
 	/client/proc/spawn_human, /* hippie -- spawn yourself as dummy */
 	/client/proc/run_weather,
+	/client/proc/stop_weather, /* hippie -- wind down a storm (hippiestation/code/modules/admin/verbs/stop_weather.dm) */
 	/client/proc/mass_zombie_infection,
 	/client/proc/mass_zombie_cure,
 	/client/proc/polymorph_all,
