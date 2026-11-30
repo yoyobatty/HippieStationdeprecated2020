@@ -148,6 +148,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			if(world.time >= bot.mining_gear_blocked_until && bot.assign_goal(new /datum/bot_goal/dress_for_lavaland()))
 				return TRUE
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
+		if(bot.try_goliath_plates()) //goals/goliath_plates.dm: a goliath it killed, its hide onto the Ripley or the suit
+			return TRUE
 		if(bot.mech_mining_on_lavaland()) //goals/mining_mech.dm: the mech miner, in the Ripley
 			return TRUE
 		if(bot.time_to_head_back())
@@ -164,6 +166,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		return TRUE
 	if(bot.try_mining_points()) //goals/mining_points.dm: the voucher, the points in the machine, the vendor
 		return TRUE
+	bot.ask_for_diamond_drill() //goals/mech_upgrade.dm: Science asked for the Ripley's diamond drill, once a shift
 	if(bot_going_home_soon())
 		return FALSE //nobody sets off for the mine with the shuttle on its way
 	// Too hurt for the mine is too hurt to go back down to it: Medbay first. Lavaland sent it home for it (time_to_head_back()) and the
