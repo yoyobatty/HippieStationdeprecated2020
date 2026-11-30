@@ -167,9 +167,21 @@
 /datum/bot_brain/proc/fight_fauna(mob/living/simple_animal/hostile/asteroid/beast)
 	// Back to the shuttle at half health, a miner; sooner, anybody who isn't one (an explorer out from the station), who's
 	// less to fight with and less idea how. Legions, watchers and goliaths had one or two of them a batch, early on.
-	if(owner.health <= owner.maxHealth * max(is_miner() ? 0.5 : 0.7, health_to_run_at()) && world.time >= next_run_for_it)
+	// Two goliaths on it is a fight nobody wins with an accelerator: one holds, the other beats (fauna_after2: 5 of 12 fauna deaths were
+	// miners stood fighting two at once, from full health to dead in seconds). Out of it while it's still on its feet.
+	var/goliaths = 0
+	for(var/mob/living/simple_animal/hostile/asteroid/goliath/G in view(6, owner))
+		if(G.stat == CONSCIOUS)
+			goliaths++
+	var/outnumbered = goliaths >= 2
+	if((outnumbered || owner.health <= owner.maxHealth * max(is_miner() ? 0.5 : 0.7, health_to_run_at())) && world.time >= next_run_for_it)
 		next_run_for_it = world.time + 30 SECONDS
-		bot_say(owner, pick("Nope, nope, nope.", "Too much, I'm out.", "Back to the shuttle!", ";Getting chewed up out here, heading back."))
+		bot_say(owner, outnumbered ? pick("Two of them, nope.", ";Goliaths, a pair of them, I'm off.", "Not both of you.") : pick("Nope, nope, nope.", "Too much, I'm out.", "Back to the shuttle!", ";Getting chewed up out here, heading back."))
+		// Into the rock, a miner's way out: a goliath's tentacles come up wherever it can see, and a tunnel a few tiles in is out of its
+		// sight, where running across the open ground was in it the whole way (the user's ruling, 2026-11-30: miners drill out of a
+		// fight they can't win)
+		if(drill_away_from(beast))
+			return TRUE
 		run_from(beast, "hurt, and [beast] is still at me")
 		return TRUE
 	var/obj/item/gun/energy/kinetic_accelerator/KA = find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
@@ -217,6 +229,41 @@
 	var/next_fauna_step = 0
 	/// Bumped for each kite so that an old one's follow-ups stop
 	var/fauna_kite_chain = 0
+
+/// A tunnel dug away from the beast, a few tiles into the rock beside it, with the pick or the accelerator (head_for_ruin digs: goals/
+/// megafauna.dm trek_to). Only where there's rock to go into on the far side of it from the beast. TRUE if it's on its way.
+/datum/bot_brain/proc/drill_away_from(mob/living/beast)
+	if(!on_lavaland() && !gym_run)
+		return FALSE
+	if(!find_carried_tool(/obj/item/pickaxe) && !find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
+		return FALSE
+	var/turf/here = get_turf(owner)
+	var/away_dir = get_dir(beast, owner)
+	var/turf/best
+	for(var/d in list(away_dir, turn(away_dir, 45), turn(away_dir, -45), turn(away_dir, 90), turn(away_dir, -90)))
+		var/turf/next = get_step(here, d)
+		if(!ismineralturf(next) || istype(next, /turf/closed/mineral/gibtonite))
+			continue
+		var/turf/end = next
+		for(var/i in 1 to 3)
+			var/turf/further = get_step(end, d)
+			if(!further || bot_turf_is_deadly(further))
+				break
+			end = further
+		if(get_dist(end, beast) > get_dist(here, beast))
+			best = end
+			break
+	if(!best)
+		return FALSE
+	var/datum/bot_goal/trek_to/dig = new(best)
+	dig.never_rests = TRUE
+	state_before_combat = null
+	drop_goals("drilling away from [beast]")
+	if(!assign_goal(dig))
+		return FALSE
+	bot_log(src, "into the rock away from [beast], to [bot_coord(best)]")
+	bot_tally("drilled away from fauna")
+	return TRUE
 
 /// One step away from the beast while the accelerator recharges, and the next a few deciseconds on for as long as it does: the brain ticks once a
 /// second, which is one step of the second and a half the recharge takes.
@@ -342,11 +389,19 @@
 	// spot it thought of being open ground it couldn't breathe on unsuited, and a goliath beat an explorer to death where it stood.
 	braves_bad_air = bot.in_bad_air(get_turf(bot.owner))
 	// On Lavaland, back towards the outpost, not some spot on the station it's a shuttle ride from.
-	if(bot.on_lavaland())
-		var/obj/machinery/suit_storage_unit/mining/outpost = bot.lavaland_outpost()
-		if(outpost && get_dist(outpost, bot.owner) > 3)
-			target = outpost
-			return
+	var/obj/machinery/suit_storage_unit/mining/outpost = bot.on_lavaland() ? bot.lavaland_outpost() : null
+	if(outpost && get_dist(outpost, bot.owner) > 3)
+		// But not past the beast: a goliath between it and the outpost reaches seven tiles with its tentacles, and a miner who ran for home
+		// that way was held and beaten to death (tank_disp6: 13 of 32 fauna deaths were on a run home, most of them to goliaths). Away from
+		// it first, and home once out of its reach.
+		var/atom/beast = foe_ref?.resolve()
+		if(isliving(beast) && get_dist(beast, bot.owner) <= 8 && get_dist(beast, outpost) <= get_dist(bot.owner, outpost) + 2)
+			var/turf/away = bot.furthest_open_floor_from(beast, 10, get_dist(beast, bot.owner))
+			if(away && get_dist(away, beast) > get_dist(bot.owner, beast))
+				target = away
+				return
+		target = outpost
+		return
 	var/best_score
 	// From a live bomb, out of what it'll blow: a tank bomb takes a room and the corridors round it, and running five tiles from a
 	// grenade, then wandering back past it, was no running at all.

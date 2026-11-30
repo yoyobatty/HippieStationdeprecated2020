@@ -487,6 +487,15 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(spot && spot != here && bot.pursue(spot, "follow", force = TRUE))
 		bot_log(bot, "MECH: [beast] coming at me - driving off toward [bot_coord(spot)] ([bot.mech_retreats] this trip)")
 		return TRUE
+	// No open ground away from it: through the rock, the way a drill-armed Ripley gets out (the user's ruling, 2026-11-30: miners and mechs
+	// drill out of a fight they can't win, or one not worth having). The rock away from it, a tile at a time, before it closes.
+	if(get_dist(here, beast) > 1)
+		for(var/d in list(away, turn(away, 45), turn(away, -45), turn(away, 90), turn(away, -90)))
+			var/turf/closed/mineral/rock = get_step(here, d)
+			if(istype(rock) && !istype(rock, /turf/closed/mineral/gibtonite) && !gibtonite_in_the_way(here, d) && bot.mech_drill_at(rock))
+				bot_log(bot, "MECH: [beast] coming at me and no way off but the rock - drilling through at [bot_coord(rock)]")
+				bot_tally("mech drilled away from fauna")
+				return TRUE
 	if(get_dist(here, beast) <= 1)
 		bot_log(bot, "MECH: cornered by [beast] - the drill")
 		bot.fight_in_reach(beast)
