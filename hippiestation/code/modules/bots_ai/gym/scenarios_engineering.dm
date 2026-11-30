@@ -889,3 +889,53 @@
 		fail_reason = "moved heat with no power"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/datum/bot_scenario/tesla_escape
+	name = "tesla escape: idle engineer leaves zap range"
+	desc = "An idle engineer five tiles from a stationary Tesla ball must walk beyond its seven-tile zap range."
+	job = "Station Engineer"
+	time_limit = 20 SECONDS
+	layout = list(
+		"############",
+		"#o....B....#",
+		"############")
+	var/obj/singularity/energy_ball/ball
+
+/datum/bot_scenario/tesla_escape/setup()
+	ball = new(first_marker("o"))
+	STOP_PROCESSING(SSobj, ball) // Keep the source fixed and measure the escape independently of zap damage.
+	bot_refresh_hazards()
+
+/datum/bot_scenario/tesla_escape/issue_goal()
+	return
+
+/datum/bot_scenario/tesla_escape/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/distance = get_dist(ball, bot)
+	if(distance <= 7)
+		return BOT_GYM_PENDING
+	log_line("engineer reached [distance] tiles from the ball")
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/tesla_escape/release_run()
+	QDEL_NULL(ball)
+	return ..()
+
+/datum/bot_scenario/tesla_escape/space
+	name = "tesla escape: suited engineer crosses space to safe flooring"
+	desc = "Five tiles from a Tesla ball, a suited engineer can push off the cage wall to cross three space tiles and reach safe flooring."
+	layout = list(
+		"############",
+		"#o...BSSS..#",
+		"############")
+
+/datum/bot_scenario/tesla_escape/space/post_spawn()
+	arena_area.has_gravity = FALSE
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space/eva(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space/eva(bot), ITEM_SLOT_HEAD)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	var/obj/item/tank/internals/emergency_oxygen/tank = new(bot)
+	bot.equip_to_slot_or_del(tank, ITEM_SLOT_SUITSTORE)
+	bot.internal = tank
+	bot.forceMove(first_marker("S"))

@@ -121,3 +121,31 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	return bot.internal ? BOT_GYM_PENDING : BOT_GYM_PASS
+
+/datum/bot_scenario/cold_tank
+	name = "cold tank: only gas loss triggers a refill"
+	desc = "The same tank cools below half its starting pressure, then loses three quarters of its oxygen."
+	job = "Station Engineer"
+	layout = list("#####", "#B..#", "#####")
+
+/datum/bot_scenario/cold_tank/issue_goal()
+	return
+
+/datum/bot_scenario/cold_tank/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/tank/internals/tank = new /obj/item/tank/internals/emergency_oxygen(bot)
+	bot.equip_to_slot_or_del(tank, ITEM_SLOT_BELT)
+	if(brain.eva_tank() != tank)
+		fail_reason = "engineer did not equip the test tank"
+		return BOT_GYM_FAIL
+	brain.tank_needs_refill() // Remember this tank full.
+	tank.air_contents.temperature *= 0.4
+	if(brain.tank_needs_refill())
+		fail_reason = "cooling alone triggered a refill"
+		return BOT_GYM_FAIL
+	tank.air_contents.moles[/datum/gas/oxygen] *= 0.25
+	if(!brain.tank_needs_refill())
+		fail_reason = "losing three quarters of the oxygen did not trigger a refill"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
