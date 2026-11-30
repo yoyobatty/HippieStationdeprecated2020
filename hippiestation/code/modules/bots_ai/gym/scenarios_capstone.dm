@@ -215,3 +215,53 @@
 	if(T && T.x > first_marker("B").x + 3 && brain.turf_air_is_breathable(T))
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// A tank running down where the air's no good, and a tank dispenser in the room (goals/tank_dispenser.dm)
+/datum/bot_scenario/tank_from_dispenser
+	name = "miner: its tank nearly empty in air it can't breathe, it takes a full oxygen tank from the dispenser and puts it on"
+	desc = "Airless room, the miner's mask on and its emergency tank at 50 kPa, an oxygen tank dispenser across the room and no canister. It walks over, presses Oxygen, puts the big tank on in place of the small one and breathes from it. Bots walked past the outpost's dispenser and suffocated on empty tanks (storm_after2: 8 of 9 air deaths on the shuttle or in the outpost)."
+	job = "Shaft Miner"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#Bvvvvvq#",
+		"#vvvvvvv#",
+		"#########")
+	var/obj/structure/tank_dispenser/dispenser
+	var/asked = FALSE
+
+/datum/bot_scenario/tank_from_dispenser/setup()
+	dispenser = place("q", new /obj/structure/tank_dispenser/oxygen(first_marker("q")))
+
+/datum/bot_scenario/tank_from_dispenser/post_spawn()
+	var/obj/item/old = bot.wear_suit
+	if(old)
+		qdel(old)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/hooded/explorer(bot), ITEM_SLOT_OCLOTHING) //a miner's: its storage takes a big tank
+	bot.equip_to_slot_or_del(new /obj/item/gun/energy/kinetic_accelerator(bot), ITEM_SLOT_SUITSTORE) //and has the accelerator in it, to make room for the tank
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	var/obj/item/tank/internals/emergency_oxygen/tank = new(bot)
+	tank.air_contents.moles[/datum/gas/oxygen] *= 0.05
+	bot.equip_to_slot_or_del(tank, ITEM_SLOT_BELT)
+	tank.toggle_internals(bot)
+
+/datum/bot_scenario/tank_from_dispenser/make_goal()
+	return null
+
+/// What the tank gauge asks it for, by name: a build without it has no such proc
+/datum/bot_scenario/tank_from_dispenser/issue_goal()
+	if(asked || brain.current_goal)
+		return
+	asked = TRUE
+	if(!hascall(brain, "try_tank_dispenser"))
+		log_line("no try_tank_dispenser in this build")
+		return
+	call(brain, "try_tank_dispenser")()
+
+/datum/bot_scenario/tank_from_dispenser/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/tank/internals/oxygen/big = bot.internal
+	if(istype(big) && !(big in bot.held_items) && big.air_contents.return_pressure() > 500) //a dispenser tank is about 600 kPa
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
