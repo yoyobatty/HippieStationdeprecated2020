@@ -784,6 +784,10 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	if(!QDELETED(body))
 		final_health = round(body.health)
 	bag_note = bag_text() //before the body's let go of, just below
+	for(var/tally in brain.vars) // the brain's counters, for the counted checks once it's gone (a miner's ore, dead or not)
+		var/value = brain.vars[tally]
+		if(isnum(value) && value)
+			LAZYSET(last_tallies, tally, value)
 	var/datum/bot_goal/open = brain.current_goal
 	if(open?.shift_started_at && isnull(died_at))
 		note_goal_time(open, world.time - open.shift_started_at)
@@ -1514,11 +1518,17 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	var/counter
 	var/needed = 1
 
+/// What each member's brain had counted when last read, so a member who died (the brain goes with the body) still counts
+/datum/bot_shift_member/var/list/last_tallies
+
 /datum/bot_shift_check/counted/proc/count(tally = counter)
 	. = 0
 	for(var/datum/bot_shift_member/member as anything in shift.members)
-		if(member.brain && (member.job in jobs))
-			. += member.brain.vars[tally]
+		if(!(member.job in jobs))
+			continue
+		if(member.brain)
+			LAZYSET(member.last_tallies, tally, member.brain.vars[tally])
+		. += LAZYACCESS(member.last_tallies, tally)
 
 /datum/bot_shift_check/counted/done()
 	return count() >= needed

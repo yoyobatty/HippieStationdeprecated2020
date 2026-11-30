@@ -160,6 +160,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/game/turfs/closed/minerals.dm (user, not usr: null when a bot does it; an ore seam spreads from one list in its first turf instead of recursing through ChangeTurf(), which could pass BYOND's recursion limit and end the lobby build's atom init)
 ## code/game/turfs/closed/wall/reinf_walls.dm (singularity_pull stops if the wall pull already dismantled it)
 ## code/game/turfs/open.dm
+## code/game/turfs/open/floor/plating/asteroid.dm (cave mob spawns look for mobs on each tile instead of urange(); a tendril checks the other tendrils, which the mob-only loop never saw)
 ## code/game/turfs/open/lava.dm (is_safe() by locate(), no copy of the tile's contents)
 ## code/game/turfs/open/space/space.dm (set_starlight() retints the camera pictures' starlight copies, map_view.dm; space put back at runtime tells the tile engine, tile_engine.dm)
 ## code/game/turfs/turf.dm (Enter() skips non-dense items; Exit() skips BYOND's built-in and asks only structures, doors and proximity fields)

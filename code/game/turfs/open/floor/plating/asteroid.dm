@@ -280,6 +280,12 @@
 					return //if the random is a standard mob, avoid spawning if there's another one within 12 tiles
 				if((ispath(randumb, /obj/structure/spawner/lavaland) || istype(H, /obj/structure/spawner/lavaland)) && get_dist(src, H) <= 2)
 					return //prevents tendrils spawning in each other's collapse range
+			// hippie start -- H above is only ever a mob, so a tendril never saw another tendril: check the tendrils themselves
+			if(ispath(randumb, /obj/structure/spawner/lavaland))
+				for(var/obj/structure/spawner/lavaland/S in nearby)
+					if(get_dist(src, S) <= 2)
+						return
+			// hippie end
 
 		new randumb(T)
 	return

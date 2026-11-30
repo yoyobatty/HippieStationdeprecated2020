@@ -107,7 +107,10 @@ GLOBAL_REAL_VAR(lobby_build_loading) = FALSE
 	if (lava_ruins.len)
 		seedRuins(lava_ruins, CONFIG_GET(number/lavaland_budget), /area/lavaland/surface/outdoors/unexplored, lava_ruins_templates)
 		for (var/lava_z in lava_ruins)
+			var/datum/lavaland_gen/new_gen = lavaland_generate(lava_z) // caves, biomes, ore and fauna (lavaland_gen.dm)
 			spawn_rivers(lava_z)
+			if(new_gen)
+				lavaland_generate_finish(new_gen)
 
 	// Generate deep space ruins
 	var/list/space_ruins = levels_by_trait(ZTRAIT_SPACE_RUINS)
