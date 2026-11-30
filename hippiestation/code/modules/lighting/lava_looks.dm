@@ -16,12 +16,16 @@
 #define LAVA_HAZE_KINDS 4
 /// How many of them have versions for a pool's west and east edges, that don't spill onto the ground there
 #define LAVA_HAZE_EDGE_KINDS 2
-/// Number of ember variants in lava_embers.dmi; as many tiles again get none
-#define LAVA_EMBER_KINDS 6
-/// Hot lava's connected surface repeats every this many tiles each way
+/// Number of ember variants in lava_embers.dmi, each its own prime loop; as many tiles again get none
+#define LAVA_EMBER_KINDS 12
+/// Hot lava's connected surface layers repeat every this many tiles each way
 #define LAVA_SURFACE_SIZE 8
-/// Number of bubble variants; one hot lava tile in LAVA_BUBBLE_EVERY gets one
-#define LAVA_BUBBLE_KINDS 8
+/// Its two heat layers repeat every this many: 11 and 13, unlike each other and the rest, so the white-hot, cooler and
+/// crusted patches they make between them only come round every 143 tiles (tools/lava_gen/lava_variety.py)
+#define LAVA_HEAT_A_SIZE 11
+#define LAVA_HEAT_B_SIZE 13
+/// Number of bubble variants, each its own prime loop, start, size and pace; one hot lava tile in LAVA_BUBBLE_EVERY gets one
+#define LAVA_BUBBLE_KINDS 24
 #define LAVA_BUBBLE_EVERY 4
 /// Light range and power of lava at the edge of a pool, which lights the ground around it
 #define LAVA_SHORE_LIGHT_RANGE 4
@@ -51,9 +55,9 @@
 		light_power = LAVA_SHORE_LIGHT_POWER
 	. = ..()
 	lava_effect_count(src, 1)
-	var/ember_kind = (x * 5 + y * 11) % (LAVA_EMBER_KINDS * 2)
-	if(ember_kind < LAVA_EMBER_KINDS)
-		add_overlay(get_lava_embers(ember_kind))
+	var/ember_roll = lava_hash(x, y, 1) // half the tiles get sparks: the low part says which, the rest which kind
+	if(!(ember_roll % 2))
+		add_overlay(get_lava_embers(round(ember_roll / 2) % LAVA_EMBER_KINDS))
 	if(!mapload)
 		update_lava_lights_around(src)
 
@@ -78,7 +82,7 @@
 		var/side = ""
 		if(!isnull(smoothing_junction))
 			side = "[(smoothing_junction & WEST) ? "" : "w"][(smoothing_junction & EAST) ? "" : "e"]"
-		glow += lava_heat_haze((x * 7 + y * 13) % (side ? LAVA_HAZE_EDGE_KINDS : LAVA_HAZE_KINDS), side)
+		glow += lava_heat_haze(lava_hash(x, y, 3) % (side ? LAVA_HAZE_EDGE_KINDS : LAVA_HAZE_KINDS), side)
 	if(glow ~= lava_glow)
 		return
 	if(lava_glow)
@@ -131,13 +135,40 @@
 	made[key] = glow
 	return glow
 
+/// A scrambled number for map position `x`, `y` (0 to 8166), different for each `salt`: picks a tile's bubble, sparks and haze
+/// so the picks make no lattice (neighbours match only as often as chance says). Four rounds of multiply and remainder by
+/// primes, every step under 2^24 so BYOND's numbers keep it exact.
+/proc/lava_hash(x, y, salt = 0)
+	var/h = (x * 7919 + y * 4271 + salt * 6007) % 8191
+	h = (h * 1543 + y * 97 + (x * y) % 251 * 29 + salt * 131) % 8179
+	h = (h * 2027 + x * 61 + salt * 389) % 8171
+	return (h * 1301 + y * 53) % 8167
+
 /// Returns hot lava's pieces at map position `x`, `y`: its layers, heat map and flow maps, and maybe a bubble
 /proc/get_lava_surface(x, y)
-	var/static/list/made = list()
 	var/piece = "[x % LAVA_SURFACE_SIZE]-[y % LAVA_SURFACE_SIZE]"
-	var/bubble = ((x * 7 + y * 3) % LAVA_BUBBLE_EVERY) ? -1 : (x * 3 + y * 5) % LAVA_BUBBLE_KINDS
-	var/key = "[piece]|[bubble]"
+	// Whether it has one and which kind from the same roll, its low part and the rest, so the kinds come up evenly
+	var/roll = lava_hash(x, y, 2)
+	var/bubble = (roll % LAVA_BUBBLE_EVERY) ? -1 : round(roll / LAVA_BUBBLE_EVERY) % LAVA_BUBBLE_KINDS
+	. = get_lava_layers(piece) + list(
+		get_lava_piece("heata", "[x % LAVA_HEAT_A_SIZE]-[y % LAVA_HEAT_A_SIZE]", LAVA_HEAT_PLANE),
+		get_lava_piece("heatb", "[x % LAVA_HEAT_B_SIZE]-[y % LAVA_HEAT_B_SIZE]", LAVA_HEAT_B_PLANE),
+	)
+	if(bubble >= 0)
+		. += get_lava_piece("bubble", "[bubble]", FLOAT_PLANE)
+
+/// One state of the surface sheet, "<name>-<piece>", on `plane`, made once
+/proc/get_lava_piece(name, piece, plane)
+	var/static/list/made = list()
+	var/key = "[name]-[piece]"
 	. = made[key]
+	if(!.)
+		. = made[key] = mutable_appearance(LAVA_SURFACE_ICON, key, FLOAT_LAYER, plane)
+
+/// The layers that repeat every LAVA_SURFACE_SIZE tiles, for piece "x-y", made once
+/proc/get_lava_layers(piece)
+	var/static/list/made = list()
+	. = made[piece]
 	if(.)
 		return
 	. = list(
@@ -150,14 +181,10 @@
 		mutable_appearance(LAVA_SURFACE_ICON, "rockglow-[piece]", FLOAT_LAYER, LAVA_ROCK_GLOW_PLANE),
 		mutable_appearance(LAVA_SURFACE_ICON, "trail-[piece]", FLOAT_LAYER, LAVA_TRAIL_PLANE),
 		mutable_appearance(LAVA_SURFACE_ICON, "trailorder-[piece]", FLOAT_LAYER, LAVA_TRAIL_ORDER_PLANE),
-		mutable_appearance(LAVA_SURFACE_ICON, "heata-[piece]", FLOAT_LAYER, LAVA_HEAT_PLANE),
-		mutable_appearance(LAVA_SURFACE_ICON, "heatb-[piece]", FLOAT_LAYER, LAVA_HEAT_B_PLANE),
 		mutable_appearance(LAVA_SURFACE_ICON, "flowa-[piece]", FLOAT_LAYER, LAVA_FLOW_A_PLANE),
 		mutable_appearance(LAVA_SURFACE_ICON, "flowb-[piece]", FLOAT_LAYER, LAVA_FLOW_B_PLANE),
 	)
-	if(bubble >= 0)
-		. += mutable_appearance(LAVA_SURFACE_ICON, "bubble-[bubble]")
-	made[key] = .
+	made[piece] = .
 
 /// Returns hot lava's edge for smoothing `junction`: the rock over the floor, the heat map cooled towards it, still flow
 /proc/get_lava_edge(junction)
@@ -396,41 +423,41 @@
 	lava_flow_period = LAVA_HEAT_B_FLOW_PERIOD
 	lava_flow_swapped = TRUE
 
-/// Hidden plane with only filters: the white-hot layer's mask, where the heat map is over 0.671
+/// Hidden plane with only filters: the white-hot layer's mask, where the heat map is over 0.702
 /obj/screen/plane_master/lava_hot_mask
 	lava_effect = TRUE
 	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
 	name = "white-hot lava mask plane master"
 	plane = LAVA_HOT_MASK_PLANE
 	render_target = LAVA_HOT_MASK_RENDER_TARGET
-	lava_threshold = list(0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -20.134, 0, 0, 0, 0)
+	lava_threshold = list(0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -21.06, 0, 0, 0, 0)
 
-/// Hidden plane with only filters: the cooler lava's mask, where the heat map is under 0.516
+/// Hidden plane with only filters: the cooler lava's mask, where the heat map is under 0.518
 /obj/screen/plane_master/lava_red_mask
 	lava_effect = TRUE
 	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
 	name = "cooling lava mask plane master"
 	plane = LAVA_RED_MASK_PLANE
 	render_target = LAVA_RED_MASK_RENDER_TARGET
-	lava_threshold = list(0, 0, 0, -30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15.484, 0, 0, 0, 0)
+	lava_threshold = list(0, 0, 0, -30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15.54, 0, 0, 0, 0)
 
-/// Hidden plane with only filters: the rock's mask, where the heat map is under 0.418, with a sharp edge
+/// Hidden plane with only filters: the rock's mask, where the heat map is under 0.399, with a sharp edge
 /obj/screen/plane_master/lava_crust_mask
 	lava_effect = TRUE
 	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
 	name = "lava crust mask plane master"
 	plane = LAVA_CRUST_MASK_PLANE
 	render_target = LAVA_CRUST_MASK_RENDER_TARGET
-	lava_threshold = list(0, 0, 0, -40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16.719, 0, 0, 0, 0)
+	lava_threshold = list(0, 0, 0, -40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15.96, 0, 0, 0, 0)
 
-/// Hidden plane with only filters: how near the lava's edge the rock is, 1 at the edge to 0 at 0.12 cooler (heat 0.298)
+/// Hidden plane with only filters: how near the lava's edge the rock is, 1 at the edge to 0 at 0.12 cooler (heat 0.279)
 /obj/screen/plane_master/lava_near_mask
 	lava_effect = TRUE
 	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
 	name = "lava edge mask plane master"
 	plane = LAVA_NEAR_MASK_PLANE
 	render_target = LAVA_NEAR_MASK_RENDER_TARGET
-	lava_threshold = list(0, 0, 0, 8.333, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -2.483, 0, 0, 0, 0)
+	lava_threshold = list(0, 0, 0, 8.333, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -2.325, 0, 0, 0, 0)
 
 /// Hidden plane with each trail pixel's cooling order, times how near the lava it is, cut to whole pixels over 0.2
 /obj/screen/plane_master/lava_trail_order
@@ -624,6 +651,8 @@ GLOBAL_DATUM(lava_effects_watcher, /datum/lava_effects_watcher)
 #undef LAVA_HAZE_EDGE_KINDS
 #undef LAVA_EMBER_KINDS
 #undef LAVA_SURFACE_SIZE
+#undef LAVA_HEAT_A_SIZE
+#undef LAVA_HEAT_B_SIZE
 #undef LAVA_BUBBLE_KINDS
 #undef LAVA_BUBBLE_EVERY
 #undef LAVA_SHORE_LIGHT_RANGE
