@@ -25,7 +25,7 @@
 		return
 	// Smoothed lava picks its haze by its edges, with the rest of its looks (lava_looks.dm)
 	if(!hot_looks)
-		add_overlay(lava_heat_haze((x * 7 + y * 13) % LAVA_HAZE_KINDS))
+		add_overlay(lava_heat_haze(lava_hash(x, y, 3) % LAVA_HAZE_KINDS))
 	heat_haze_count(src, 1)
 
 /turf/open/lava/Destroy(force)
