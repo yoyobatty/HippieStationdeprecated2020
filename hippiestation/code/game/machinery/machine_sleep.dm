@@ -113,6 +113,9 @@
 	if(!asleep)
 		return
 	asleep = FALSE
+	if(sleep_bucket && SSmachines.sleep_buckets) // out of its backstop list (~70 long): a deleted machine left in it would be held there
+		var/list/bucket = SSmachines.sleep_buckets[sleep_bucket]
+		bucket -= src
 	sleep_bucket = 0
 	SSmachines.sleeping_count--
 	if(standing_area)
