@@ -37,3 +37,24 @@ GLOBAL_LIST_EMPTY(runtime_ledger)
 	SSdbcore.MassInsert(format_table_name("runtime"), rows, ignore_errors = TRUE, async = FALSE)
 
 #undef RUNTIME_LEDGER_SITES
+
+// The blackbox looked up a key by going through every feedback datum it had (find_feedback_datum()), for every
+// record_feedback() call: about 0.5 ms a game second on a quiet station, most of it a cell being used outside an APC
+// ("cell_used", every emergency light and borg cell). feedback_by_key finds it at once; feedback keeps its order (the
+// database rows and Round Stats read it).
+/datum/controller/subsystem/blackbox
+	/// key = its /datum/feedback_variable, the same ones as feedback
+	var/list/feedback_by_key = list()
+
+/datum/controller/subsystem/blackbox/find_feedback_datum(key, key_type)
+	var/datum/feedback_variable/FV = feedback_by_key[key]
+	if(FV)
+		return FV
+	for(var/datum/feedback_variable/other as anything in feedback) // one that came another way (Recover() takes the old list over)
+		if(other.key == key)
+			feedback_by_key[key] = other
+			return other
+	FV = new(key, key_type)
+	feedback += FV
+	feedback_by_key[key] = FV
+	return FV
