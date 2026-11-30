@@ -151,7 +151,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(bot.mech_mining_on_lavaland()) //goals/mining_mech.dm: the mech miner, in the Ripley
 			return TRUE
 		if(bot.time_to_head_back())
-			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
+			// No path back to the shuttle (out of the Ripley on the far side of rock, or the way shut): dug back, not stood about
+			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home")) || bot.dig_out_for_air()
 		if(bot.megafauna_hunter() && (bot.try_mining_points() || bot.megafauna_errand())) //goals/megafauna.dm: the outpost's vendor, then the GPS and the hunt
 			return TRUE
 		return bot.assign_goal(new /datum/bot_goal/mine_ore())
@@ -193,6 +194,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	return E && (E.mode == SHUTTLE_CALL || E.mode == SHUTTLE_DOCKED || E.mode == SHUTTLE_IGNITING)
 
 /datum/bot_brain/proc/time_to_head_back()
+	if(owner.internal && tank_needs_refill()) //the gauge: back for air with enough left to get there on (goals/refill_internals.dm)
+		return TRUE
 	if(bot_going_home_soon() || ore_in_satchel() >= BOT_MINER_LOAD || megafauna_loot_home) //a boss's chest, to show off (goals/megafauna.dm)
 		return TRUE
 	if(mining_since && world.time > mining_since + BOT_MINER_TRIP_LIMIT)
@@ -441,6 +444,13 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 
 /datum/bot_goal/ride_mining_shuttle/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
+
+/// No way back to the shuttle by any path it knows, out on Lavaland: the long way home over the rock (dig_out_for_air(), refill_internals.dm),
+/// not a wander. Miners far out exploring got "no path" home, wandered there with nothing to do, and the next ash storm or the end of the
+/// tank killed them (Skyler Voss, mf2 run4: sheltered from one storm, out exploring after it, no way back, burned and suffocated in the next).
+/datum/bot_goal/ride_mining_shuttle/on_give_up(datum/bot_brain/bot)
+	if(destination == "mining_home" && bot.on_lavaland() && target && get_dist(bot.owner, target) > 6)
+		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, dig_out_for_air)), 1)
 
 /// Stood at a console: sends the shuttle where it's needed, and waits for it. Aboard, that's the ride. At the dock, it's
 /// the wait for the shuttle to come in, and the goal ends there, for the duty to start it again for the walk aboard.
@@ -833,6 +843,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// second after, while the tank ran down to nothing (audit batch bm_final3 run8).
 	if(istype(bot.current_goal, /datum/bot_goal/refill_internals) || istype(bot.current_goal, /datum/bot_goal/seek_air))
 		return FALSE
+	if(istype(bot.current_goal, /datum/bot_goal/trek_to))
+		return FALSE //already on the long way back to the outpost, under whose roof the storm's kept off
 	// Still running for it when the storm hits: the capsule, if it hasn't been tried.
 	return !istype(bot.current_goal, /datum/bot_goal/shelter_from_storm) || (storm.stage == MAIN_STAGE && storm != bot.capsule_tried_on && bot.find_carried_tool(/obj/item/survivalcapsule))
 
@@ -880,11 +892,35 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 
 /datum/bot_goal/shelter_from_storm/resolve_target(datum/bot_brain/bot)
 	target = bot.nearest_on_foot(TYPE_PROC_REF(/datum/bot_brain, is_under_cover))
+	// The flood looks at 1,500 tiles, and with Lavaland's open caves that's a field's worth around it: a miner forty tiles from the outpost
+	// found "no target" for shelter eleven times in a second and burned to death walking about (storm_after run1, Harper Nwosu). The
+	// outpost, by route, as anybody out there knows where it is.
+	if(!target)
+		target = bot.outpost_cover()
+		bot.region_floods = null //an old "no way into" there is no reason not to try for the roof (ride_mining_shuttle does the same)
+
+/// A floor under the outpost's roof by the dock, for the walk in out of a storm when nothing nearer is
+/datum/bot_brain/proc/outpost_cover()
+	var/obj/docking_port/stationary/dock = bot_mining_dock(owner.z)
+	if(!dock)
+		return null
+	var/turf/best
+	for(var/turf/open/floor/T in range(10, dock))
+		if(is_under_cover(T) && !is_blocked_turf(T, TRUE) && (!best || get_dist(T, owner) < get_dist(best, owner)))
+			best = T
+	return best
 
 /datum/bot_goal/shelter_from_storm/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/mining/S = new
 	S.steps = list(new /datum/bot_step/move_to())
 	return list(S)
+
+/// No way under a roof by the ordinary routes: the long way to the outpost over the rock (refill_internals.dm dig_out_for_air()). A miner
+/// cut off from the outpost wandered "no way into where the mining shuttle console is" through the whole storm and burned (storm_after3
+/// run10, Avery Solano).
+/datum/bot_goal/shelter_from_storm/on_give_up(datum/bot_brain/bot)
+	if(bot.on_lavaland() && bot.out_in_the_open())
+		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, dig_out_for_air)), 1)
 
 /datum/bot_goal/shelter_from_storm/on_success(datum/bot_brain/bot)
 	// The walk ends beside the tile under the roof, not on it: a miner stood one step out of the outpost's EVA door for most of a

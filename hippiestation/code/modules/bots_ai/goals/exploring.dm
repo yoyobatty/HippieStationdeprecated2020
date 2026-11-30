@@ -467,10 +467,13 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/looked = FALSE
 	/// Turf -> times it has stepped on to it on the way.
 	var/list/trodden
+	/// Walks tried from close by
+	var/near_tries = 0
 
 /datum/bot_step/paced/head_for_ruin/start(datum/bot_brain/bot)
 	stuck = 0
 	looked = FALSE
+	near_tries = 0
 	trodden = list()
 	var/turf/spot = get_turf(bot.current_goal?.target)
 	return spot && bot.owner.z == spot.z
@@ -486,7 +489,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	if(bot.pursuing_kind)
 		wait_for = 10 //walking it, by route
 		return TRUE
-	if(get_dist(here, spot) <= 6 && bot.pursue(spot, "follow", force = TRUE))
+	// Close, by route: twice, and then the pick. With rock between and no way round, the walk failed every second and it stood at the rock
+	// face until the step ran out, the pick in its bag (the dig_out_for_air gym, 2026-11-29)
+	if(get_dist(here, spot) <= 6 && near_tries++ < 2 && bot.pursue(spot, "follow", force = TRUE))
 		wait_for = 10
 		return TRUE
 	// Out of the shuttle and the outpost, round a wall, along a path: as far as the ground goes towards it, before the pick comes out.
@@ -507,8 +512,29 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		if(!next || bot_turf_is_deadly(next) || istype(next, /turf/closed/mineral/gibtonite))
 			continue
 		if(ismineralturf(next))
-			if(!pick || !bot.ready_in_hand(pick) || !bot.use_tool_on(pick, next))
+			// No pick: the accelerator, as a miner tunnels with it, a bolt into the rock (it breaks it the way it breaks a goliath's hide)
+			if(!pick)
+				var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+				if(!KA || !bot.ready_in_hand(KA))
+					continue
+				if(KA.can_shoot())
+					H.face_atom(next)
+					H.changeNext_move(CLICK_CD_RANGE)
+					bot.telemetry_clicked(next)
+					INVOKE_ASYNC(KA, TYPE_PROC_REF(/obj/item/gun, afterattack), next, H, FALSE, null)
+				wait_for = 5
+				stuck = 0
+				looked = FALSE
+				return TRUE
+			if(!bot.ready_in_hand(pick) || !bot.use_tool_on(pick, next))
+				bot_log_verbose(bot, "head_for_ruin: [pick] wouldn't dig [next] at [bot_coord(next)] (in hand: [H.get_active_held_item()])")
 				continue
+			// Into the gap it dug, as dig_out_ore does: the ordinary step after it wouldn't take it onto fresh-dug ground with Lavaland's
+			// thin air on it (bot_reachable_strict()), and it stood at the face it had just opened
+			var/turf/dug = locate(next.x, next.y, next.z)
+			bot_log_verbose(bot, "head_for_ruin: dug at [bot_coord(dug)] ([dug])")
+			if(!ismineralturf(dug) && H.Adjacent(dug))
+				bot.bot_step_towards(dug)
 			wait_for = rand(3, 6)
 			stuck = 0
 			looked = FALSE
