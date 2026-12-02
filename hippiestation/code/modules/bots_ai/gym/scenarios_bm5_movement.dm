@@ -444,3 +444,70 @@
 		fail_reason = "spoke again at the next change of pursuit, inside the cooldown"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Magboots: a route query only looks (goals/gear_up_eva.dm can_path_through_space())
+// ---------------------------------------------------------------------------------------------
+
+/// can_path_through_space() flipped the pulse of the magboots on its feet whenever they didn't match the surroundings: an instant click from
+/// inside a route search, asked by a dozen callers a tick. Now it only looks, and the walk flips them a beat before the step off the floor.
+/datum/bot_scenario/magboots_route_query_only_looks
+	name = "eva: a route query leaves its magboots alone; the walk switches them on before it steps out into space"
+	desc = "A Chief Engineer, suited, with a jetpack on and magboots with the pulse off, stood next to open space, with the way on across it. Asking where it can route doesn't switch its boots on (that was a click inside the query); it walks, switches them on a beat before the first step out, and gets across."
+	job = "Chief Engineer"
+	layout = list(
+		"#############",
+		"#Bxxxx....G##",
+		"#############")
+	time_limit = 40 SECONDS
+	var/obj/item/clothing/shoes/magboots/boots
+	var/queried_pulse
+	var/been_out = FALSE
+
+/datum/bot_scenario/magboots_route_query_only_looks/setup()
+	for(var/turf/T in markers["x"])
+		T.ChangeTurf(/turf/open/space/basic)
+
+/datum/bot_scenario/magboots_route_query_only_looks/post_spawn()
+	qdel(bot.back)
+	qdel(bot.head)
+	qdel(bot.shoes)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space(bot), ITEM_SLOT_HEAD)
+	qdel(bot.wear_mask)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/oxygen(bot), ITEM_SLOT_SUITSTORE)
+	boots = new(bot)
+	bot.equip_to_slot_or_del(boots, ITEM_SLOT_FEET)
+	var/obj/item/tank/jetpack/J = new /obj/item/tank/jetpack/carbondioxide(bot)
+	bot.equip_to_slot_or_del(J, ITEM_SLOT_BACK)
+	J.turn_on(bot)
+	boots.magpulse = FALSE
+	// The query the walk's route search makes, asked once by hand: with the boots dressed on and mismatched, that's the moment the old one clicked them
+	var/can_cross = brain.can_path_through_space()
+	queried_pulse = boots.magpulse
+	if(!can_cross)
+		fail_reason = "the test isn't testing: not fit to cross space as dressed"
+
+/datum/bot_scenario/magboots_route_query_only_looks/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("G"))
+
+/datum/bot_scenario/magboots_route_query_only_looks/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(fail_reason)
+		return BOT_GYM_FAIL
+	if(queried_pulse)
+		fail_reason = "a route query switched its magboots on"
+		return BOT_GYM_FAIL
+	if(isspaceturf(get_turf(bot)))
+		been_out = TRUE
+		if(!boots.magpulse)
+			fail_reason = "out on open space with the pulse still off"
+			return BOT_GYM_FAIL
+	if(get_turf(bot) == first_marker("G"))
+		if(!been_out)
+			fail_reason = "reached the far side without going through the space"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING

@@ -680,6 +680,10 @@
 	if(SSpathfinder.space_type_cache[next_node.type] && !SSpathfinder.space_type_cache[here.type] && !bot_turf_crossable_without_boots(next_node, owner) && !can_path_through_space())
 		back_off_from_space(here, next_node)
 		return FALSE
+	// About to leave the floor for open space: the boots' pulse goes on first, as a click of its own (sync_magpulse(), gear_up_eva.dm;
+	// it sleeps for the beat). Route queries used to flip it, instantly, on every look.
+	if(SSpathfinder.space_type_cache[next_node.type] && !SSpathfinder.space_type_cache[here.type] && sync_magpulse() && (QDELETED(owner) || get_turf(owner) != here))
+		return FALSE //it was moved while it clicked: the walk is planned again from where it is
 	// Walking into an airlock opens it (Bumped()): not one with vacuum behind it, without a suit (bot_door_opens_on_vacuum(), bot_items.dm).
 	var/obj/machinery/door/airlock/door = locate() in next_node
 	if(door && door.density && !is_space_protected_without_boots() && bot_door_opens_on_vacuum(door, here))
