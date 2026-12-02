@@ -186,3 +186,33 @@
 		fail_reason = "went for what it couldn't reach [walks_started] times in [looks] looks"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Breaking out: a weapon it can see and can't get to (bm5_ev1 run8, Riley Osei, 73 tries in 130 s)
+// ---------------------------------------------------------------------------------------------
+
+/// Shut in with a window between it and a fire axe it can see. Setting off for the axe is setting off through the window, which wants the axe.
+/datum/bot_scenario/breach_weapon_beyond_the_window
+	name = "breach: a weapon lying beyond the only window isn't fetched, the way to it is the window"
+	desc = "In an emergency with nothing to break the window with, and an axe in view on the far side of it. It doesn't set off for the axe."
+	job = "Assistant"
+	layout = list(
+		"###########",
+		"#B..w.i..G#",
+		"###########")
+	time_limit = 8 SECONDS
+	urgency_override = BOT_URGENCY_EMERGENCY
+
+/datum/bot_scenario/breach_weapon_beyond_the_window/post_spawn()
+	new /obj/item/twohanded/fireaxe(first_marker("i"))
+
+/datum/bot_scenario/breach_weapon_beyond_the_window/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("tiles away to break through") || bot_transcript_said("fetching the fire axe"))
+		fail_reason = "set off for a weapon on the far side of the window"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/breach_weapon_beyond_the_window/on_timeout()
+	return BOT_GYM_PASS //nothing fetched in the whole time: check() would have failed it
