@@ -139,9 +139,10 @@ up the wait (run that one alone: Robotics' tiles are one list for the whole leve
 
 - **Silicons have no shift evidence.** The Bot Shift batches run none, so the AI and the cyborgs are covered by the gym and by
   reading only. A live round with `BOT_CREW_SILICONS` is the way to see them.
-- **The supermatter's third emitter** (Meta) can still end up behind the first two beams if the engineers light them in parallel
-  and the third one is out of reach too; an engineer now waits longer after each try instead of retrying every couple of minutes,
-  and the crystal runs on two. A fix that picks the order (the one behind the others first) needs the real map to prove.
+- **The supermatter's third emitter** (Meta, `bm5_ev1` run 10): the engineers light the first two in parallel, and their beams shut the
+  way to the far side of the third. An engineer standing at its muzzle now switches it on from there and steps off the line if
+  there's a free tile beside the muzzle (`muzzle_has_a_way_off()`); with none (a one-tile alcove) it leaves the emitter, and waits
+  longer after each try. The crystal runs on two. Picking the order (the hard-to-reach one first) would need the real map to prove.
 - **Per-bot memory.** Failures are remembered per engineer (`failed_engine_parts`, `machine_blocked`, ...), so three engineers each try
   a thing that can't be done. The wait grows for the supermatter's parts only.
 - **Wreck lists are global and only grow.** `GLOB.bot_wreck_alarms` and the cable and hull lists key by REF or turf, which is cheap,
