@@ -144,12 +144,19 @@ GLOBAL_VAR_INIT(bot_open_departments_at, 0)
 			return TRUE
 	return FALSE
 
-/// A working button of this set that this bot's ID works.
+/// A working button of this set that this bot's ID works. One in the room the doors close off is the last choice, unless it's in that
+/// room already: Hippie's armory has one inside and one in the Warden's office, and the Warden shut the shutters from the inner one
+/// 5-6 times in the first ten minutes (bm5_ev1 runs 3, 5, 7, 9, 11), standing in the armory behind them, and pressed it again to get out.
 /datum/bot_panel/proc/button_for(datum/bot_brain/bot)
+	var/area/closed_off = length(doors) ? get_area(doors[1]) : null
+	var/obj/machinery/button/door/inside
 	for(var/obj/machinery/button/door/B as anything in buttons)
 		if(!QDELETED(B) && B.z == bot.owner.z && !B.panel_open && !(B.stat & (NOPOWER|BROKEN)) && B.allowed(bot.owner) && !bot.taken_by_another(B))
+			if(closed_off && get_area(B) == closed_off && get_area(bot.owner) != closed_off)
+				inside ||= B
+				continue
 			return B
-	return null
+	return inside
 
 /proc/bot_panel_kind(name, faces_space)
 	var/lower = lowertext(name)
