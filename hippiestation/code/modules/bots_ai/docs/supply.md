@@ -61,7 +61,7 @@ A miner rode the shuttle back and forth up to 18 times in 4 minutes (Bot Shift b
 2 minutes). What stops it now:
 
 1. The tank gauge is the same at both ends (a tank under half is filled before going down; Lavaland doesn't turn round for it in the first two minutes).
-2. After a landing the round waits for the miner to be on its feet with its things (`still_getting_up()`): a landing knocks down whoever isn't buckled, and the
+2. After a landing the round waits for the miner to be on its feet with its things (`still_getting_up()`, in `continue_mining_round()` and at the top of the Lavaland branch of `try_start()`, so the duty's own periodic look can't fall in the knock-down either): a landing knocks down whoever isn't buckled, and the
    next look came 16 ms later, found no tank in a hand, and sent it home ("can't get the oxygen tank into a hand to put it on").
 3. A trip home inside two minutes for no reason it had up there makes it rest at the station (`note_trip_home()`): 2 minutes, doubling for each in a row up to 8. A
    full satchel, the shift ending and a boss's chest are reasons; being hurt is not one when the trip was short.
@@ -77,6 +77,13 @@ for 2, 4, 8, 16 minutes); a space explorer set out across space with its jetpack
 through the suit-up, whose last step switches the jetpack on); a cargo technician retried a crate it couldn't reach every minute (now 1, 2, 4, 8 minutes); a miner
 stood at a rock face for four game minutes watching a beast it couldn't shoot (`BOT_MINER_BEAST_LOOKS`), and another shot a goliath over a hundred times with its
 health never moving (`watch_fauna_fight()`: a dozen shots without a scratch and it leaves the beast be for three minutes).
+
+A miner stranded out on Lavaland (round 2 of the review, bm5_after_1 run7: a swarmer's teleport set it down in the tile of a window in the Port
+Wing, and its walk back to the outpost gave up 24 times in 34 minutes): the route search reads a full window as shut from both sides, so from inside
+a window's tile there is no route to anywhere. `step_out_of_window()` (exploring.dm, first thing in `head_for_ruin`) steps it off the pane, which
+`CheckExit()` allows. A walk (`trek_to`) given up three times in a row from one spot makes the bot say once on the radio where it is and that it is
+stuck (`on_give_up`, megafauna.dm), and then wait four minutes between tries (`next_overland_try`). "heading back up: <reason>" is logged once per
+trip home (`mining_home_said`), not at every look of the mining round while the miner waits for the ride.
 
 Legit loops that look like ping-pong in the scanners: the Ripley's pilot comes up with 150 ore, unloads, parks and goes down again
 (one trip is about 3 game minutes).
@@ -117,6 +124,9 @@ Defines at the top of each file (named `BOT_MINER_*`, `BOT_MECH_*`, `BOT_TENDRIL
 
 - Station-wide ones need the real map and run one at a time: `MAP=hippiestation NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "supply: miner trips: a tank at 40" 1`
   (the `miner trips` family: the ordinary kit, a tank at 40%, a big tank carried in a hand, up from a trip of twenty seconds, a ride that hurts).
+- `supply: a miner set down in a window steps out of it and walks on` (small map; fails before the round-2 fix in exploring.dm),
+  `supply: a miner with no way out of a room calls for help once` (small map, megafauna.dm) and `supply: miner trips: a full satchel and no way to the
+  shuttle says it is heading up once` (station-wide, mining.dm).
 - `supply: a miner digs a seam with a goliath looking on from behind a window` runs on the small map (`tools/bot_gym/run_bot_gym.sh "goliath looking on" 3`).
 - Before and after: `tools/bot_gym/ab_gym.sh "<filter>" N goals/mining.dm ...`. Wrap every run in `bm5_slot.sh supply` during the review.
 - `capstone 1: a miner shoots down a tendril` fails about one run in four, before and after the review's changes (random fights).
