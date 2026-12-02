@@ -137,11 +137,11 @@ tools/bot_gym/ab_gym.sh "<filter>" 2 hippiestation/code/modules/bots_ai/goals/sy
   Noel Abernathy 8). They are real: at a timewarp of 12.5 a batch with no heating takes about half a second of wall time, the dispenser and ChemMaster
   stand side by side so it hardly moves, and each ends in "produced Nx ... pill" with a different medicine (an empty fridge at shift start). A
   success with no "produced" line is an order's beaker (delivered to Botany by `drop_off`), a grenade or a syringe, not an early exit.
-- The last pill of a multi-pill batch came out with nothing in it in about a quarter of the batches (bm5_after_1: 167 of 413; bm5_before_1: 125 of
-  462; "transferred reagents (no reagents)" in attack.log, always on recipes of three ingredients), a batch of three with two doses in it. The
-  gym never makes one, with the real planner, the real Chemistry or the machine's own buttons, so the cause isn't known. `produce_medicine` counts
-  what the buffer holds instead of trusting its total, logs the batch ("made 3 of 15u from 45u in the buffer: 2 with something in them, 1 empty") and
-  throws an empty pill away rather than carry it to the fridge for a doctor to take. The log line is for the next batch to say why.
+- The "empty last pill" was a log line, not a pill: `reagents/log_list()` printed "no reagents" whenever the transfer left its source
+  empty, so the pill that emptied the ChemMaster's buffer was logged "transferred reagents (no reagents)" with its whole dose in it
+  (read as 167 empty pills in 413 batches in bm5_after_1). Fixed in `code/modules/reagents/chemistry/holder.dm` (2026-12-02); the bots'
+  own check found no empty pill in 324 batches of bm6_after_1. `produce_medicine` still counts the buffer, logs "made N of Xu" and throws
+  away a pill with nothing in it, should a machine ever make one.
 - A batch's idle time at the heater (a stood-still minute) is a player's wait for the temperature, but the batch scanner flags it.
 - `hollow_goals.py` flags a batch every 13 game seconds at a timewarp of 12.5: that's a chemist at shift start filling the fridge, not a loop.
 - The planner (`reaction_planner.dm`) is covered by the sweeps in `scenarios_bm2_chem.dm` (`tools/bot_gym/chem_sweep.sh`), not by this review.
