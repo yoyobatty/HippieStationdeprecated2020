@@ -411,3 +411,29 @@
 	var/obj/machinery/chem_dispenser/D = first_placed("D")
 	if("dispenser_screen_seen" in brain.vars)
 		brain.vars["dispenser_screen_seen"] = list(WEAKREF(D) = list(200, 1000, world.time))
+
+/// The brew's beaker on the floor at its feet, with something in it (it came out of a machine from too far off for a hand to take it, bm5_ev1 run12:
+/// ten batches given up for "no beaker with the brew in it on me"): it picks it up again.
+/datum/bot_scenario/chem_brew/beaker_on_the_floor
+	name = "chem: the beaker with the brew in it lying on the floor at its feet, it picks it up and goes on"
+	desc = "Part way through a batch the beaker came out of the heater on to the floor, because the chemist had been knocked two tiles off when it pressed eject. It used to give the batch up with 'no beaker with the brew in it on me'."
+	time_limit = 30 SECONDS
+	max_goal_attempts = 1
+
+/datum/bot_scenario/chem_brew/beaker_on_the_floor/make_goal()
+	return null
+
+/datum/bot_scenario/chem_brew/beaker_on_the_floor/check()
+	if(world.time < start_time + 2 SECONDS)
+		return BOT_GYM_PENDING
+	var/datum/bot_goal/synthesize_medicine/goal = new
+	var/obj/item/reagent_containers/glass/beaker/B = new(get_turf(bot))
+	B.reagents.add_reagent(/datum/reagent/water, 20)
+	goal.loaded_beaker = B
+	brain.current_goal = goal
+	var/obj/item/got = hascall(brain, "recover_brew_beaker") ? call(brain, "recover_brew_beaker")() : null
+	brain.current_goal = null
+	if(got != B || !(B in bot.GetAllContents()))
+		fail_reason = "left the brew's beaker on the floor at its feet"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

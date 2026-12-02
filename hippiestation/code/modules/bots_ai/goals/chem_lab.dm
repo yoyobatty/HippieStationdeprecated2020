@@ -266,6 +266,18 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		spare = spare || B
 	return spare
 
+/// The beaker this batch has been working in, if it's lying on the floor by the bot's feet (it came out of a machine when there was no hand free
+/// for it, or from further off than a hand reaches): picked up again, as anybody would. Null if it isn't there to be had.
+/datum/bot_brain/proc/recover_brew_beaker()
+	var/datum/bot_goal/synthesize_medicine/brewing = current_goal
+	if(!istype(brewing))
+		return null
+	var/obj/item/reagent_containers/glass/beaker/B = brew_beaker_override || brewing.loaded_beaker
+	if(!istype(B) || QDELETED(B) || !isturf(B.loc) || get_dist(owner, B) > 1 || !B.reagents?.total_volume)
+		return null
+	bot_log(src, "[B] is on the floor: picking it back up")
+	return take_in_hand(B) ? B : null
+
 /// What doesn't come out of a chemist's bag to make room for a brew's parts: what a doctor keeps for an operation (keeps_for_surgery(),
 /// goals/surgery.dm), its tools, the lab's things, and a mask to breathe through. A tool taken out onto the floor was picked straight back
 /// up on its next step (grab_passing_tools(), 1,071 "grabbed in passing" in a batch), and with both hands full the next one it passed
@@ -460,7 +472,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 
 /// Its beaker into the machine and the machine on.
 /datum/bot_step/paced/run_chem_machine/proc/load_machine(datum/bot_brain/bot)
-	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker()
+	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker() || bot.recover_brew_beaker()
 	if(!B || !bot.use_item_on(B, machine) || machine_beaker() != B)
 		bot_log(bot, "couldn't put [B || "a beaker"] in [machine]")
 		return FALSE
@@ -546,6 +558,13 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	var/in_one_breath = job == "press" || exact == 1
 	if(!in_one_breath)
 		bot.human_pause(machine)
+	// Knocked off its spot in that beat: stepped back before the buttons are pressed, which the machine hands the beaker to whoever's beside it
+	// and drops it on the floor for anybody who isn't (bm5_ev1 run12 Riley Osei: the eject from two tiles off, and "no beaker with the brew in it
+	// on me" at the next machine, ten batches in twelve shifts)
+	if(!bot.owner.Adjacent(machine) && !back_up_to_machine(bot))
+		switch_machine(FALSE, bot)
+		bot_log(bot, "couldn't get back up to [machine] to take the beaker out - giving this batch up")
+		return GOAL_STEP_FAIL
 	switch_machine(FALSE, bot)
 	var/obj/item/reagent_containers/out = machine_beaker()
 	var/list/parts = list()
@@ -559,8 +578,20 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		bot_log(bot, "[job] [value] stopped at [round(out.reagents.chem_temp)] K - giving this batch up")
 	if(!in_one_breath)
 		bot.human_pause(machine)
+	if(!bot.owner.Adjacent(machine))
+		back_up_to_machine(bot)
 	bot.press(machine, "eject") //the window's eject button: the beaker comes out into this hand
 	return (timed_out || short) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
+
+/// Walks back up to the machine if it's been knocked off its spot, and waits for it (three seconds at most). Whether it's beside it now.
+/datum/bot_step/paced/run_chem_machine/proc/back_up_to_machine(datum/bot_brain/bot)
+	var/waited = 0
+	while(!QDELETED(machine) && !bot.owner.Adjacent(machine) && waited < 30 && get_dist(bot.owner, machine) <= 3)
+		if(!(bot.pursuing_kind == "follow" && bot.pursue_target == machine && bot.current_path))
+			bot.pursue(machine, "follow")
+		sleep(3)
+		waited += 3
+	return !QDELETED(machine) && bot.owner.Adjacent(machine)
 
 /// A box of syringes, if it hasn't got any empty ones.
 /datum/bot_step/ensure_syringes
