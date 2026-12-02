@@ -100,6 +100,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		return FALSE
 	return TRUE
 
+/// Indexes the game's reactions by what they make (GLOB.bot_reactions_making), once: the ones a bot may set off (bot_reaction_usable()).
 /proc/bot_index_reactions()
 	if(GLOB.bot_reactions_indexed)
 		return
@@ -144,16 +145,22 @@ GLOBAL_LIST_EMPTY(bot_planners)
 /datum/bot_chem_sim
 	/// Reagent type -> units, in the order they went in (the order handle_reactions() looks at them).
 	var/list/amounts = list()
+	/// Temperature, in kelvin.
 	var/temp = 300
+	/// Pressure in the chamber, in kPa.
 	var/pressure = 0
 	var/centrifuged = FALSE
 	/// The beaker's size: more than that poured in is lost, and the plan with it.
 	var/capacity = 50
+	/// The most it has held at once.
 	var/peak = 0
+	/// Whether more went in than the beaker holds.
 	var/overflowed = FALSE
 	/// The reactions the plan means to set off: those that did and weren't are strays.
 	var/list/meant
+	/// Reaction -> times it went off.
 	var/list/fired = list()
+	/// Reaction -> times a reaction that wasn't meant went off.
 	var/list/stray = list()
 	/// The other beakers of a plan with more than one: "2", "3"... -> sim.
 	var/list/others
@@ -176,6 +183,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	peak = max(peak, before + units)
 	react()
 
+/// Whether reaction C goes off now: its reagents and catalysts there in the amounts it needs, at the temperature, pressure and spin it wants.
 /datum/bot_chem_sim/proc/matches(datum/chemical_reaction/C)
 	if(C.required_container || C.required_other || C.radioactivity_required || C.bluespace_recipe)
 		return FALSE
@@ -195,6 +203,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		return FALSE
 	return pressure >= C.pressure_required
 
+/// Runs reaction C as many times as the reagents allow: what it takes comes out of the amounts, what it makes goes in (what won't fit is lost), and the strays are counted.
 /datum/bot_chem_sim/proc/fire(datum/chemical_reaction/C)
 	var/multiplier
 	for(var/b in C.required_reagents)
@@ -253,10 +262,12 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	temp = target
 	react()
 
+/// The pressure chamber set to this: reactions that wait for it run.
 /datum/bot_chem_sim/proc/set_pressure(value)
 	pressure = value
 	react()
 
+/// A turn in the centrifuge: the reactions that need one run.
 /datum/bot_chem_sim/proc/spin()
 	centrifuged = TRUE
 	react()
@@ -334,13 +345,17 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/list/kids = list()
 	/// Reagent units of dispenser it takes to make one unit of `makes` (a measure for choosing between recipes).
 	var/cost = 0
+	/// The machines it takes ("heat", "cool", "press", "spin").
 	var/list/machines = list()
 
 /// How long one go at working out a plan has been running, so that no plan holds a tick for long.
 /datum/bot_plan_clock
 	var/datum/bot_planner/planner
+	/// How the go may run: a budget (given up, finished later in the background), in slices over ticks, or unlimited.
 	var/mode = BOT_PLAN_BUDGET
+	/// When the current slice began (TICK_USAGE_REAL).
 	var/slice_started
+	/// Whether the go was cut short for time.
 	var/gave_up = FALSE
 
 /datum/bot_plan_clock/New(datum/bot_planner/planner, mode)
@@ -378,7 +393,9 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/list/groups
 	/// The drinks this planner's bar makes (bot_planned_drinks()).
 	var/list/menu
+	/// Reagent -> the node that makes it (or FALSE for none), so each is worked out once.
 	var/list/memo = list()
+	/// Reagents being worked out now, which a recipe that needs what it makes mustn't loop on.
 	var/list/busy = list()
 	/// Plans made so far: "type|capacity" -> brew list (or FALSE for none).
 	var/list/plans = list()
@@ -389,6 +406,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	/// The longest any go at a plan has run without letting go of the tick, in ms.
 	var/worst_slice_ms = 0
 
+/// The reagents the dispensers pour (type -> TRUE, or the machine they come from for a bar) and the machines the lab has.
 /datum/bot_planner/New(list/source_types, list/machine_names)
 	. = ..()
 	sources = list()
@@ -453,6 +471,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	memo[reagent] = best || FALSE
 	return best
 
+/// The plan node for making `reagent` by reaction C: what each of C's reagents needs (a dispenser pour or a node of its own), the machines it takes and what it costs. Null if something it needs can't be had.
 /datum/bot_planner/proc/build_node(datum/chemical_reaction/C, reagent)
 	var/list/needs = machines_for(C)
 	if(isnull(needs))
@@ -554,6 +573,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		out += list(list("spin"))
 	return me
 
+/// One intermediate made in a beaker of its own, for the pour at the end: its stages go out under a new beaker number.
 /datum/bot_planner/proc/split_branch(datum/bot_plan_node/kid, cycles, list/out, variant, full, list/state)
 	if(full)
 		return emit_split(kid, cycles, out, variant, TRUE, state)
@@ -674,6 +694,8 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	plan(reagent, capacity, BOT_PLAN_SLICED)
 	pending -= key
 
+/// The best plan for a reagent from this tree: which sizes (cycles) and orders of pouring come out without a stray reaction or a spill, tried against the sim
+/// in turn. Null if the clock runs out first or nothing does.
 /datum/bot_planner/proc/plan_node(datum/bot_plan_node/root, reagent, capacity, datum/bot_plan_clock/clock)
 	var/list/best
 	var/best_score = 0
@@ -784,6 +806,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 			"machines" = machines_in(stages), "planned" = TRUE, "steps" = length(stages), "order" = variant, "split" = variant >= BOT_PLAN_SPLIT, "beakers" = beakers_in(stages))
 	return best
 
+/// The stage list for this many cycles in this order (or the split kind, an intermediate to a beaker).
 /datum/bot_planner/proc/compile_for(datum/bot_plan_node/root, cycles, variant)
 	var/list/out = list()
 	if(variant >= BOT_PLAN_SPLIT)
@@ -999,26 +1022,38 @@ GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
 // A dispenser too flat for the batch
 // ---------------------------------------------------------------------------------------------
 // The dispenser's pour takes units / powerefficiency from its cell (chem_dispenser.dm "dispense": cell.use(actual / powerefficiency)), and
-// at the stock efficiency (0.1) that's 10 charge a unit, while the cell gets back recharge_amount (10) every fourth machine tick: about a
-// unit's worth every 8 seconds. Since the reaction planner, chemists and doctors make far more, and in two of six shifts (batch bm2_after,
+// at the stock efficiency (0.1) that's 10 charge a unit, while the cell gets back recharge_amount (10) every fifth machine tick (2 s each, so
+// every 10 s): a unit's worth every 10 seconds, six an in-game minute, a hundred-unit batch's worth in a quarter of an hour. Since the reaction
+// planner, chemists and doctors make far more, and in two of six shifts (batch bm2_after,
 // 2026-11-28) Medbay's dispenser ran down: every batch after that was walked to it, refused at the first pour ("wouldn't give me sugar: it's
 // off or broken", 41 refusals, 0 before the push) and given up, then tried again two minutes later, the same bot four to nine times
 // (giveup_loops.py: synthesize_medicine 5 loops, 68 game minutes). A chemist reads the energy bar on the dispenser's screen before a batch
-// and leaves a flat one to charge.
+// and leaves a flat one to charge. The screen is read for the whole brew, every pour of it (brew_pours_after()), not stage by stage, and each time it's
+// found flat again the wait doubles (2, 4, 8, 15 minutes: bm5_ev1, run8, nine reads in twenty minutes by one doctor).
 
 /// The cell charge `units` of pouring takes out of D (its own dispense code's sum).
 /proc/bot_dispenser_charge_for(obj/machinery/chem_dispenser/D, units)
 	return units / max(D.powerefficiency, 0.01)
 
+/// The first wait it leaves a flat dispenser for, at least, and the longest.
+#define BOT_FLAT_WAIT_FIRST (2 MINUTES)
+#define BOT_FLAT_WAIT_LAST (15 MINUTES)
+/// A machine tick is 2 s and the dispenser recharges on every fifth one (chem_dispenser.dm process()): this many deciseconds between its
+/// recharges.
+#define BOT_DISPENSER_RECHARGE_DS 100
+
 /datum/bot_brain
 	/// Chem dispensers it found too flat for a batch: weakref -> when it's worth looking at the screen again.
 	var/list/dispensers_flat
+	/// How many times running it has found each one flat: weakref -> count. Each find doubles the least it waits (note_if_dispenser_flat()).
+	var/list/dispenser_flat_finds
 
 /// Chem dispensers somebody's said on the medical channel are flat: weakref -> until when it should have charged (note_if_dispenser_flat()).
 /// Each medic found it out for itself, at the machine: in batch bm3_pairD (2026-11-28) 62 batches were walked to a flat dispenser and given up
 /// there, three medics coming back to it 11 to 17 times each.
 GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 
+/// Whether it knows this dispenser to be too flat for a batch: it found it so itself, or it's heard it said on the medical channel.
 /datum/bot_brain/proc/dispenser_flat(obj/machinery/chem_dispenser/D)
 	var/datum/weakref/W = WEAKREF(D)
 	if(LAZYACCESS(dispensers_flat, W) > world.time)
@@ -1035,11 +1070,18 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 	if(!D || !D.cell || units <= 0)
 		return FALSE
 	var/needed = bot_dispenser_charge_for(D, units)
-	if(D.cell.charge >= needed)
-		return FALSE
-	var/per_ds = max(D.recharge_amount, 1) / 80 //recharge_amount every fourth machine tick, 2 s a tick
-	var/wait = clamp((needed - D.cell.charge) / per_ds, 2 MINUTES, 15 MINUTES)
 	var/datum/weakref/W = WEAKREF(D)
+	LAZYSET(dispenser_screen_seen, W, list(D.cell.charge * D.powerefficiency, D.cell.maxcharge * D.powerefficiency, world.time)) //the screen read: what it goes by at its next batch (chemistry_reserve_only())
+	if(D.cell.charge >= needed)
+		LAZYREMOVE(dispenser_flat_finds, W) //a batch it can make: the next time it's flat is a first
+		return FALSE
+	// What the recharge takes, and no less than a first look's wait doubled for each time it's found it flat since it last made a batch. The
+	// others at the machine draw it down as it fills (Devon Whitfield, bm5_ev1 run8: nine looks in twenty minutes at 81, 80, 95, 10, 16 and 42
+	// units of what the batch wanted, a screen read every two minutes that was never going to be enough).
+	var/per_ds = max(D.recharge_amount, 1) / BOT_DISPENSER_RECHARGE_DS
+	var/finds = LAZYACCESS(dispenser_flat_finds, W) || 0
+	LAZYSET(dispenser_flat_finds, W, finds + 1)
+	var/wait = clamp(max((needed - D.cell.charge) / per_ds, BOT_FLAT_WAIT_FIRST * (2 ** finds)), BOT_FLAT_WAIT_FIRST, BOT_FLAT_WAIT_LAST)
 	LAZYSET(dispensers_flat, W, world.time + wait)
 	bot_log(src, "[D] is nearly flat ([round(D.cell.charge * D.powerefficiency)]u of energy on its screen, this batch wants [units]u) - leaving it to charge")
 	bot_tally("dispenser too flat for a batch")
@@ -1049,6 +1091,31 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 		if(!gym_scripted && istype(owner.ears, /obj/item/radio/headset))
 			say_after_typing(":m " + bot_fresh_pick(src, list("Chem dispenser's about flat - leaving it to charge a few minutes.", "Dispenser's out of juice, give it a few minutes.", "Heads up, the chem dispenser needs a few minutes to charge.")))
 	return TRUE
+
+/// The units the pours after `step` in the brew in hand come to, at this dispenser: a brew's stages are each a visit to the machine, and the
+/// screen's read for all of them before the first pour, as a player works out what a recipe takes. Read stage by stage, a batch poured
+/// the first and found the dispenser flat for the third, with the energy gone, a beaker half full and the stages in between spent.
+/// `scale` is what a hand-written stage's amounts (for a 100u beaker) are multiplied by for the beaker in the machine.
+/datum/bot_brain/proc/brew_pours_after(datum/bot_step/step, scale = 1)
+	. = 0
+	var/list/steps = current_strategy?.steps
+	var/at = steps ? steps.Find(step) : 0
+	if(!at)
+		return
+	for(var/i in at + 1 to length(steps))
+		var/datum/bot_step/later = steps[i]
+		if(istype(later, /datum/bot_step/paced/pour_units))
+			var/datum/bot_step/paced/pour_units/pour = later
+			for(var/reagent in pour.amounts)
+				. += pour.amounts[reagent]
+		else if(istype(later, /datum/bot_step/dispense_ingredients))
+			var/datum/bot_step/dispense_ingredients/dispense = later
+			var/list/amounts = dispense.stage_amounts
+			if(!amounts)
+				var/datum/bot_goal/synthesize_medicine/goal = current_goal
+				amounts = istype(goal) ? goal.recipe["ingredients"] : null
+			for(var/reagent in amounts)
+				. += amounts[reagent] * (dispense.stage_amounts ? scale : 1)
 
 /// Why D wouldn't pour, as the machine would have it: the beaker full, too little energy for the pour (its own sum, not the readout), or off.
 /proc/bot_dispenser_refusal(obj/machinery/chem_dispenser/D)
@@ -1065,15 +1132,19 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 /datum/bot_step/paced/pour_units
 	max_clicks = 160
 	var/obj/machinery/chem_dispenser/dispenser
+	/// Reagent type -> units to pour.
 	var/list/amounts
+	/// The button presses still to make: list("amount", units) or list("dispense", reagent).
 	var/list/queue
 	var/failed = FALSE
 
+/// The dispenser and what to pour: reagent type -> units.
 /datum/bot_step/paced/pour_units/New(obj/machinery/chem_dispenser/D, list/pour)
 	. = ..()
 	dispenser = D
 	amounts = pour
 
+/// Reads the screen (note_if_dispenser_flat(): for this stage and the stages after it), then works out the button presses (amount row, then reagent) the pours take.
 /datum/bot_step/paced/pour_units/start(datum/bot_brain/bot)
 	failed = FALSE
 	if(QDELETED(dispenser) || !dispenser.beaker || !bot.owner.Adjacent(dispenser))
@@ -1082,7 +1153,7 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 	var/total = 0
 	for(var/reagent in amounts)
 		total += amounts[reagent]
-	if(bot.note_if_dispenser_flat(dispenser, total))
+	if(bot.note_if_dispenser_flat(dispenser, total + bot.brew_pours_after(src, dispenser.beaker.reagents.maximum_volume / 100)))
 		return FALSE
 	queue = list()
 	var/button = dispenser.amount
@@ -1095,6 +1166,7 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 				queue += list(list("dispense", reagent))
 	return TRUE
 
+/// The next button press, a person's pause before it. A refusal gives the batch up (a flat dispenser is noted).
 /datum/bot_step/paced/pour_units/do_click(datum/bot_brain/bot)
 	if(!length(queue) || failed)
 		return FALSE
@@ -1325,6 +1397,7 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 	needs_place = FALSE
 	precedence = 2 //names the medicine: before "chemist, could I get some tricord?" (heal_chems, goals/powergame.dm), which any "chemist ... please" is
 
+/// A line that asks for a medicine by name from the chemist ("chemist, can I get some charcoal?").
 /datum/bot_request_kind/chem_order/matches(lower_msg, named, turf/near)
 	if(!bot_text_has_any(lower_msg, GLOB.bot_order_words) || !bot_text_has_any(lower_msg, role_words + list("pills", "pill", "patch", "patches", "medicine")))
 		return FALSE
@@ -1333,6 +1406,7 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 /datum/bot_request_kind/chem_order/read_details(datum/bot_request/R, lower_msg)
 	R.detail = bot_medicine_named(lower_msg)
 
+/// The chemist notes the order (GLOB.bot_chem_wants) and starts a batch if it's free, else looks again every ten seconds (retry_chem_request()).
 /datum/bot_request_kind/chem_order/attend(datum/bot_brain/bot, datum/bot_request/R)
 	if(!R.detail)
 		return
@@ -1351,7 +1425,7 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 		return
 	if(istype(current_goal, /datum/bot_goal/synthesize_medicine) || istype(suspended_goal, /datum/bot_goal/synthesize_medicine))
 		return //on it
-	if(state == BOT_STATE_WANDER && !current_goal && world.time >= chemistry_blocked_until)
+	if(state == BOT_STATE_WANDER && !current_goal && chemistry_open_to_work())
 		assign_goal(new /datum/bot_goal/synthesize_medicine())
 		if(istype(current_goal, /datum/bot_goal/synthesize_medicine))
 			return
@@ -1418,6 +1492,7 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 		sleep(1) //one already being built a drink at a time
 	return GLOB.bot_planned_drinks
 
+/// Builds the bar's drinks from the game's recipes (one at a time over ticks, or all at once for the gym).
 /proc/bot_build_planned_drinks(spread_over_ticks)
 	if(!GLOB.chemical_reagents_list)
 		build_chemical_reagent_list()
@@ -1618,6 +1693,7 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 /datum/bot_goal/take_from_fridge
 	lawful = TRUE
 	doing = "getting medicine out of the fridge"
+	/// The reagents it's after, best first.
 	var/list/wanted
 
 /datum/bot_goal/take_from_fridge/New(atom/fridge, list/wanted)
@@ -1644,6 +1720,7 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 /datum/bot_step/take_medicine
 	var/taken = 0
 
+/// Up to two pills out of the fridge with its release button, a click and a beat each, into the bag.
 /datum/bot_step/take_medicine/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/take_from_fridge/G = bot.current_goal
 	var/obj/machinery/smartfridge/F = G?.target
@@ -1825,3 +1902,7 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 	/// What somebody asked for is being worked out by the planner (brew_for_requests()): the chemist looks again in a moment, rather than
 	/// brewing something else or leaving the lab for minutes.
 	var/chem_plan_waiting = FALSE
+
+#undef BOT_FLAT_WAIT_FIRST
+#undef BOT_FLAT_WAIT_LAST
+#undef BOT_DISPENSER_RECHARGE_DS

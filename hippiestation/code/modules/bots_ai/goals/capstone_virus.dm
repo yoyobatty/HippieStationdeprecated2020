@@ -12,6 +12,8 @@
 //  4. The bottles to Medbay's fridge (or left in Virology's), and the station told what it does.
 //
 // The flu's cough stays on every one of them: harmless. Once a shift, for a Virologist past ten minutes in, not a saboteur.
+//
+// Entry point: the duty healing_strain (Virologists), which starts the goal healing_strain; its one staged step walks through the stages above.
 
 /// Good symptoms in one strain for it to count.
 #define BOT_STRAIN_GOAL 4
@@ -21,6 +23,7 @@
 GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 
 /datum/bot_brain
+	/// Whether this Virologist has had its go at a healing strain this shift.
 	var/strain_tried = FALSE
 
 /// The good symptoms in a virus, by type.
@@ -37,6 +40,7 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 	interval_min = 600
 	interval_max = 1200
 
+/// Once a shift for a Virologist ten minutes in (not a saboteur or a traitor): breeding a healing virus, if there's a virus fridge and a free PanDEMIC.
 /datum/bot_duty/healing_strain/try_start(datum/bot_brain/bot)
 	if(bot.strain_tried || GLOB.bot_strain_made || bot.saboteur || bot.is_bot_traitor() || bot.state != BOT_STATE_WANDER)
 		return FALSE
@@ -53,14 +57,19 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 	lawful = TRUE
 	doing = "working on a virus"
 	holds_for_calls = TRUE
+	/// The virus fridge: the flu and the plasma come from it, the strain goes to it.
 	var/obj/machinery/smartfridge/fridge
+	/// The PanDEMIC the cultures are read and copied on.
 	var/obj/machinery/computer/pandemic/pandemic
 	var/obj/item/reagent_containers/glass/beaker/test
 	/// Symptom type -> its culture bottle
 	var/list/kept = list()
+	/// Tests done (BOT_STRAIN_TESTS at most).
 	var/tests = 0
 	var/datum/disease/advance/strain
+	/// The last bottle of flu it had (for the log if it loses it).
 	var/obj/item/reagent_containers/last_flu
+	/// Trips for more plasma lying about.
 	var/plasma_fetches = 0
 	var/strain_name
 
@@ -70,15 +79,18 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 	pandemic = P
 	target = F
 
+/// One staged step that does the whole job (staged_work(), below).
 /datum/bot_goal/healing_strain/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Its test beaker out of the PanDEMIC, if it's still in.
 /datum/bot_goal/healing_strain/on_give_up(datum/bot_brain/bot)
 	if(!QDELETED(pandemic) && pandemic.beaker == test && bot.owner.Adjacent(pandemic))
 		bot.press(pandemic, "eject_beaker")
 
+/// A bottle it's carrying with a flu culture in it that has no good symptom yet.
 /datum/bot_brain/proc/strain_flu()
 	for(var/obj/item/reagent_containers/glass/bottle/B in owner.GetAllContents())
 		var/datum/disease/advance/D = bot_virus_in(B)
@@ -86,6 +98,7 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 			return B
 	return null
 
+/// A container it's carrying with plasma in it and no blood.
 /datum/bot_brain/proc/strain_plasma()
 	for(var/obj/item/reagent_containers/C in owner.GetAllContents(/obj/item/reagent_containers))
 		if(C.reagents?.get_reagent_amount(/datum/reagent/toxin/plasma) >= 1 && !C.reagents.has_reagent(/datum/reagent/blood))

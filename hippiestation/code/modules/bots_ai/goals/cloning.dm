@@ -7,6 +7,10 @@
 //
 // Nobody's left in the scanner: it's opened again, and the body's left by the pod for its owner, and then for the Chaplain. Pod and
 // scanner can be a door apart, and a clone has no ID: one woke up behind the shower door with its card on the other side of it.
+//
+// Entry points: the goal clone_body, from try_medical_round() (goals/treat_patient.dm: doctors, once everybody alive is seen to) and from a request to
+// clone somebody (bot_asks.dm); and for whoever comes out of the pod, the duties reclaim_belongings and clone_recovery (move_to_body() moves the
+// brain into the new body when the mind goes).
 
 /// How long a body with somebody to bring back is left alone by the Chaplain, for the doctors to get to it.
 #define BOT_CLONE_MORGUE_WAIT (10 MINUTES)
@@ -135,8 +139,11 @@
 	var/obj/machinery/dna_scannernew/scanner
 	var/turf/scanner_spot
 	var/turf/console_spot
+	/// Somewhere to stand by the pod (none in a corner: the body's left by the scanner).
 	var/turf/pod_spot
 
+/// A working cloner (a console with its scanner and a free pod), somewhere to stand by the scanner, the console and the pod, and a body to take: the one asked for, or
+/// the nearest it has come across, can walk to and that can be cloned (bot_clonable()).
 /datum/bot_goal/clone_body/resolve_target(datum/bot_brain/bot)
 	console = bot.find_cloner()
 	if(!console)
@@ -152,6 +159,7 @@
 		return
 	target = bot.find_body_to_clone(console)
 
+/// The walk to the body, taking hold, to the scanner, the body in, to the console, scan and clone, back to the scanner, the scanner open, and the body to the pod.
 /datum/bot_goal/clone_body/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/clone_body/S = new
 	var/datum/bot_step/move_to/to_scanner = new
@@ -167,6 +175,7 @@
 		S.steps += list(new /datum/bot_step/take_hold_of_body(), to_pod, new /datum/bot_step/let_go_of_body())
 	return list(S)
 
+/// Lets go of the body, which isn't tried again for five minutes, and opens the scanner it shut it in.
 /datum/bot_goal/clone_body/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	if(target)
@@ -209,6 +218,7 @@
 	started = FALSE
 	return istype(G) && !QDELETED(G.console) && bot.owner.Adjacent(G.console) && G.scanner?.occupant == G.target
 
+/// The console's two buttons: scan the occupant, then (a record made) clone from it.
 /datum/bot_step/paced/work_cloner/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/clone_body/G = bot.current_goal
 	var/mob/living/carbon/human/body = G.target
@@ -242,6 +252,7 @@
 		C.records -= R
 	return FALSE
 
+/// Done if the clone's started.
 /datum/bot_step/paced/work_cloner/finish(datum/bot_brain/bot)
 	return started ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -276,6 +287,7 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 /datum/bot_duty/clone_recovery/applies_to(datum/bot_brain/bot)
 	return TRUE
 
+/// Into a cryo cell with cryoxadone in it, for the cloning damage, if it's hurt enough for its nerve and hasn't just been in one.
 /datum/bot_duty/clone_recovery/try_start(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	if(H.getCloneLoss() < 10 || bot.old_body || istype(H.loc, /obj/machinery/atmospherics/components/unary/cryo_cell) || bot.state == BOT_STATE_COMBAT)
@@ -316,9 +328,11 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 	if(cell && !QDELETED(cell) && !cell.occupant)
 		target = cell
 
+/// The walk to the cell and the climb in (self_admit, goals/self_heal.dm).
 /datum/bot_goal/clone_recovery/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/self_admit(cell)) //goals/self_heal.dm
 
+/// In the cell: not another go for ten minutes.
 /datum/bot_goal/clone_recovery/on_success(datum/bot_brain/bot)
 	bot_log(bot, "in [cell] for the cloning damage")
 	bot.next_clone_recovery = world.time + 10 MINUTES
@@ -337,6 +351,7 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 /datum/bot_duty/reclaim_belongings/applies_to(datum/bot_brain/bot)
 	return TRUE
 
+/// Goes back for its things if the old body still has them on it and is somewhere it can get at it. Stripped, it asks who has them instead.
 /datum/bot_duty/reclaim_belongings/try_start(datum/bot_brain/bot)
 	if(!bot.old_body || world.time < bot.next_reclaim_time)
 		return FALSE
@@ -361,6 +376,7 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 /datum/bot_goal/reclaim_belongings/resolve_target(datum/bot_brain/bot)
 	target = bot.old_body
 
+/// The walk to the body, getting it out of a tray if it's in one, and taking its things back.
 /datum/bot_goal/reclaim_belongings/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/reclaim_belongings/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/body_out(), new /datum/bot_step/paced/take_things_back())
@@ -387,6 +403,7 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 	/// Item -> the slot it goes back in, taken down before anything comes off.
 	var/list/wanted
 
+/// What's on the body in the order a clone dresses (GLOB.bot_clone_dress_order), each item and where it goes.
 /datum/bot_step/paced/take_things_back/start(datum/bot_brain/bot)
 	var/mob/living/carbon/human/body = bot.current_goal?.target
 	if(!istype(body) || !bot.owner.Adjacent(body))
@@ -398,6 +415,7 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 			wanted[I] = slot
 	return length(wanted) > 0
 
+/// One thing off the body (or off the floor beside it) and on.
 /datum/bot_step/paced/take_things_back/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/body = bot.current_goal?.target
 	while(length(wanted))

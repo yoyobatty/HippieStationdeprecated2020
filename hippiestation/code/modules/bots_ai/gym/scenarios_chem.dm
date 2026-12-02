@@ -140,7 +140,7 @@
 
 /datum/bot_scenario/chem_brew/prints_beaker/build_tile(turf/T, char)
 	if(char == "y")
-		var/obj/machinery/rnd/production/techfab/department/medical/fab = place(char, new /obj/machinery/rnd/production/techfab/department/medical(T))
+		var/obj/machinery/rnd/production/techfab/department/medical/fab = place(char, new /obj/machinery/rnd/production/techfab/department/medical/steady(T))
 		fab.materials?.mat_container?.insert_amount(10000, MAT_GLASS)
 		return
 	return ..()

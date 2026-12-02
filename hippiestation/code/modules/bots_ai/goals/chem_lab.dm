@@ -21,6 +21,8 @@
 #define BOT_CHEM_MACHINE_LIMIT (2 MINUTES)
 /// Between one needle and the next.
 #define BOT_NEEDLE_REST (6 SECONDS)
+/// Times a bot jostled away from the machine it's working steps back up to it before it gives the batch up.
+#define BOT_CHEM_STEP_BACKS 4
 
 /// Amounts are for a 100u beaker and scale to whatever beaker there is. A stage is list("add", amounts), list("heat" or "cool", kelvin),
 /// list("press", pressure), or list("spin"). `serious` is for the chemist who's really into it (pick_brew()).
@@ -164,6 +166,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 			return M
 	return null
 
+/// The Medbay machine a brew's stage needs: the heater (heat, cool), the pressure chamber, the centrifuge or the grinder. Null if there's none.
 /datum/bot_brain/proc/chem_machine_for(stage)
 	switch(stage)
 		if("heat", "cool")
@@ -184,6 +187,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 			return FALSE
 	return TRUE
 
+/// A finished knockout smoke grenade it's carrying (not the saboteur's, not one tied to a lance).
 /datum/bot_brain/proc/bot_ready_grenade()
 	for(var/obj/item/grenade/chem_grenade/G in owner.GetAllContents(/obj/item/grenade/chem_grenade))
 		if(G.stage == GRENADE_READY && !G.active && !bot_grenade_explosive(G) && !istype(G.loc, /obj/item/twohanded/spear/explosive)) //a saboteur's (goals/sabotage_grenades.dm) isn't for a fight, nor one tied to a lance
@@ -262,6 +266,18 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		spare = spare || B
 	return spare
 
+/// The beaker this batch has been working in, if it's lying on the floor by the bot's feet (it came out of a machine when there was no hand free
+/// for it, or from further off than a hand reaches): picked up again, as anybody would. Null if it isn't there to be had.
+/datum/bot_brain/proc/recover_brew_beaker()
+	var/datum/bot_goal/synthesize_medicine/brewing = current_goal
+	if(!istype(brewing))
+		return null
+	var/obj/item/reagent_containers/glass/beaker/B = brew_beaker_override || brewing.loaded_beaker
+	if(!istype(B) || QDELETED(B) || !isturf(B.loc) || get_dist(owner, B) > 1 || !B.reagents?.total_volume)
+		return null
+	bot_log(src, "[B] is on the floor: picking it back up")
+	return take_in_hand(B) ? B : null
+
 /// What doesn't come out of a chemist's bag to make room for a brew's parts: what a doctor keeps for an operation (keeps_for_surgery(),
 /// goals/surgery.dm), its tools, the lab's things, and a mask to breathe through. A tool taken out onto the floor was picked straight back
 /// up on its next step (grab_passing_tools(), 1,071 "grabbed in passing" in a batch), and with both hands full the next one it passed
@@ -318,6 +334,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 /datum/bot_strategy/brew
 	var/datum/bot_goal/synthesize_medicine/goal
 
+/// The steps of one brew, from its stages: a bag and a beaker, the parts a syringe or grenade needs, then each stage's walk and machine, and the ChemMaster and the fridge at the end for a pill.
 /datum/bot_strategy/brew/New(datum/bot_goal/synthesize_medicine/G, datum/bot_brain/bot)
 	. = ..()
 	goal = G
@@ -390,16 +407,63 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 /datum/bot_strategy/brew/is_feasible(datum/bot_brain/bot)
 	return goal.dispenser && !QDELETED(goal.dispenser) && goal.master && !QDELETED(goal.master)
 
+/// Chem machine (weakref) -> list(the chemist's brain (weakref), until when): who has put a beaker in it or is about to. A second chemist that saw the
+/// heater free in the beat a first one was putting its own in (use_item_on() waits a person's beat before the click) put its beaker in on top: the
+/// machine hands the first one back to whoever clicked last, and the first had no beaker left ("no beaker with the brew in it on me", the three
+/// chemists of the gym's crowd scenario). A chemist holds the claim from when it sees the machine free until it's done with it.
+GLOBAL_LIST_EMPTY(bot_chem_machine_claims)
+
+/// Whether nobody else holds, or is about to hold, a beaker in this machine: a claim that's run out, or whose chemist has moved on, is nobody's.
+/datum/bot_brain/proc/chem_machine_free_for_me(obj/machinery/M)
+	var/list/claim = GLOB.bot_chem_machine_claims[WEAKREF(M)]
+	if(!claim)
+		return TRUE
+	var/datum/weakref/who_ref = claim[1]
+	var/datum/bot_brain/who = who_ref.resolve()
+	return !who || who == src || world.time > claim[2] || QDELETED(who.owner) || who.owner.stat != CONSCIOUS || who.state != BOT_STATE_GOAL
+
+/// Takes the machine for the time a batch can have it (BOT_CHEM_MACHINE_LIMIT, and a little over).
+/datum/bot_brain/proc/claim_chem_machine(obj/machinery/M)
+	GLOB.bot_chem_machine_claims[WEAKREF(M)] = list(WEAKREF(src), world.time + BOT_CHEM_MACHINE_LIMIT + 10 SECONDS)
+
+/// Done with every machine it holds a claim on (a batch that's over, made or given up: a syringe brew never goes through produce_medicine).
+/datum/bot_brain/proc/release_chem_machines()
+	for(var/datum/weakref/machine_ref in GLOB.bot_chem_machine_claims.Copy())
+		var/list/claim = GLOB.bot_chem_machine_claims[machine_ref]
+		var/datum/weakref/who_ref = claim[1]
+		if(!machine_ref.resolve() || !who_ref.resolve() || who_ref.resolve() == src)
+			GLOB.bot_chem_machine_claims -= machine_ref
+
+/// Done with the machine: the claim goes.
+/datum/bot_brain/proc/release_chem_machine(obj/machinery/M)
+	var/datum/weakref/machine_ref = WEAKREF(M)
+	var/list/claim = GLOB.bot_chem_machine_claims[machine_ref]
+	if(!claim)
+		return
+	var/datum/weakref/who_ref = claim[1]
+	if(who_ref.resolve() == src)
+		GLOB.bot_chem_machine_claims -= machine_ref
+
 /// One machine, one job. What it says on the panel, done with the panel's own vars (ui_act(), lcasschem.dm and chem_heater.dm).
 /datum/bot_step/paced/run_chem_machine
 	var/obj/machinery/machine
+	/// What it's asked of the machine: "heat", "cool", "press" or "spin".
 	var/job
+	/// The temperature (K) or pressure (kPa) it's to reach.
 	var/value = 0
+	/// When it gives the machine up as too slow (BOT_CHEM_MACHINE_LIMIT after its beaker went in).
 	var/ends_at = 0
 	/// The heater set to just what it's after, not past it: for what goes off a few degrees on (superboom at 315 K). A number is how far
 	/// past (or short of) the value it's set, in kelvin: a planned recipe (goals/reaction_planner.dm) says what it can stand.
 	var/exact
+	/// When it stops waiting its turn at a machine somebody else has a beaker in (0 when it isn't waiting).
+	var/queue_until = 0
+	/// Whether its own beaker is in the machine: finish() leaves the machine alone otherwise, as what's in it is somebody else's.
+	var/loaded = FALSE
+	/// Times it has stepped back up to the machine after being jostled off its spot (the lab's small and its chemists many).
+	var/step_backs = 0
 
+/// The machine, the stage ("heat", "cool", "press" or "spin"), the value it's to reach, and how far past it the machine's set.
 /datum/bot_step/paced/run_chem_machine/New(obj/machinery/M, stage, amount, set_exact = null)
 	. = ..()
 	machine = M
@@ -428,12 +492,30 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	else
 		H.on = on
 
+/// Starts the machine: its beaker in if the machine's free, else a wait for its turn. A second chemist at the heater found it occupied and gave the
+/// whole batch up, 61 batches in twelve shifts with the ingredients already poured (bm5_ev1: Toni Achebe, Ray Dubois and Dana Petrov at one heater
+/// inside a minute, run3): a player waits at the machine for it.
 /datum/bot_step/paced/run_chem_machine/start(datum/bot_brain/bot)
-	if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)) || machine_beaker())
+	loaded = FALSE
+	queue_until = 0
+	if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)))
+		bot_log(bot, "can't use [machine]: [QDELETED(machine) ? "it's gone" : (!bot.owner.Adjacent(machine) ? "not beside it" : "it's off or broken")]")
 		return FALSE
-	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker()
+	if(machine_beaker() || !bot.chem_machine_free_for_me(machine))
+		queue_until = world.time + BOT_CHEM_QUEUE_WAIT
+		bot_log(bot, "[machine] is in use ([machine_beaker() || "somebody's about to put a beaker in"]) - waiting my turn")
+		return TRUE
+	bot.claim_chem_machine(machine)
+	return load_machine(bot)
+
+/// Its beaker into the machine and the machine on.
+/datum/bot_step/paced/run_chem_machine/proc/load_machine(datum/bot_brain/bot)
+	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker() || bot.recover_brew_beaker()
 	if(!B || !bot.use_item_on(B, machine) || machine_beaker() != B)
+		bot_log(bot, "couldn't put [B || "a beaker"] in [machine]")
+		bot.release_chem_machine(machine)
 		return FALSE
+	loaded = TRUE
 	bot.telemetry_ui_action(machine, "[job] [value]")
 	bot.human_pause(machine)
 	var/obj/machinery/chem_heater/H = machine
@@ -445,10 +527,39 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	ends_at = world.time + BOT_CHEM_MACHINE_LIMIT
 	return TRUE
 
+/// One look at the machine: waiting its turn, or back up to it if it's been knocked away, or whether the beaker's got where it's going (the screen's own reading).
 /datum/bot_step/paced/run_chem_machine/do_click(datum/bot_brain/bot)
+	if(queue_until)
+		if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)))
+			return FALSE
+		if(machine_beaker() || !bot.chem_machine_free_for_me(machine))
+			if(world.time > queue_until)
+				bot_log(bot, "[machine] still in use - giving the batch up")
+				return FALSE
+			wait_for = 10 //a look every second
+			return TRUE
+		queue_until = 0
+		bot.claim_chem_machine(machine)
+		if(!load_machine(bot))
+			return FALSE
+		wait_for = 1
+		return TRUE
 	var/obj/item/reagent_containers/B = machine_beaker()
-	if(!B || world.time > ends_at || !bot.owner.Adjacent(machine))
+	if(!B || world.time > ends_at)
 		return FALSE
+	// Jostled off its spot by a colleague (the lab's small, and chemists swap places in it): the heat was called done from there at whatever
+	// the beaker had got to, 445 K of 470, and the batch was "the mix didn't yield any" (bm5_ev1, run7 Blake Ferreira: its last click on the
+	// heater was from two tiles off). A person steps back up to the machine, and then it's done when the screen says so.
+	if(!bot.owner.Adjacent(machine))
+		if(step_backs >= BOT_CHEM_STEP_BACKS || get_dist(bot.owner, machine) > 3)
+			bot_log(bot, "can't get back up to [machine] - giving this stage up")
+			return FALSE
+		if(!(bot.pursuing_kind == "follow" && bot.pursue_target == machine && bot.current_path))
+			step_backs++
+			bot_log(bot, "knocked away from [machine] - stepping back up to it")
+			bot.pursue(machine, "follow")
+		wait_for = 5
+		return TRUE
 	var/datum/reagents/R = B.reagents
 	switch(job)
 		if("heat")
@@ -475,15 +586,27 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	wait_for = 1
 	return TRUE
 
+/// The machine off and the beaker out, a beat apart. A stage that stopped short, or ran out of time, is a failure.
 /datum/bot_step/paced/run_chem_machine/finish(datum/bot_brain/bot)
+	if(!loaded)
+		return GOAL_STEP_FAIL //never got its turn: what's in the machine is somebody else's, and not to be switched off or ejected
 	if(QDELETED(machine) || !machine_beaker())
 		switch_machine(FALSE)
+		bot.release_chem_machine(machine)
 		return GOAL_STEP_FAIL
 	// The pressure gauge falls the moment it's off, and a recipe set to the degree goes off a few degrees on: those are switched off and
 	// the beaker taken out in the same breath. The rest gets a person's beat before the click.
 	var/in_one_breath = job == "press" || exact == 1
 	if(!in_one_breath)
 		bot.human_pause(machine)
+	// Knocked off its spot in that beat: stepped back before the buttons are pressed, which the machine hands the beaker to whoever's beside it
+	// and drops it on the floor for anybody who isn't (bm5_ev1 run12 Riley Osei: the eject from two tiles off, and "no beaker with the brew in it
+	// on me" at the next machine, ten batches in twelve shifts)
+	if(!bot.owner.Adjacent(machine) && !back_up_to_machine(bot))
+		switch_machine(FALSE, bot)
+		bot_log(bot, "couldn't get back up to [machine] to take the beaker out - giving this batch up")
+		bot.release_chem_machine(machine)
+		return GOAL_STEP_FAIL
 	switch_machine(FALSE, bot)
 	var/obj/item/reagent_containers/out = machine_beaker()
 	var/list/parts = list()
@@ -491,10 +614,36 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		parts += "[R.name] [round(R.volume, 0.1)]"
 	bot_log_verbose(bot, "[job] [value] done: [round(out.reagents.chem_temp)] K, [out.reagents.chem_pressure] kPa: [jointext(parts, ", ")]")
 	var/timed_out = world.time > ends_at
+	// Called done short of what it was set to (it couldn't get back up to the machine, say): the batch can't come out right, so it isn't passed on
+	var/short = (job == "heat" && out.reagents.chem_temp < value - 2) || (job == "cool" && out.reagents.chem_temp > value + 2)
+	if(short && !timed_out)
+		bot_log(bot, "[job] [value] stopped at [round(out.reagents.chem_temp)] K - giving this batch up")
 	if(!in_one_breath)
 		bot.human_pause(machine)
+	if(!bot.owner.Adjacent(machine))
+		back_up_to_machine(bot)
 	bot.press(machine, "eject") //the window's eject button: the beaker comes out into this hand
-	return timed_out ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
+	bot.release_chem_machine(machine)
+	return (timed_out || short) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
+
+/// Back up to the machine if it's been knocked off its spot: whether it's beside it now (step_back_up_to()).
+/datum/bot_step/paced/run_chem_machine/proc/back_up_to_machine(datum/bot_brain/bot)
+	return bot.step_back_up_to(machine)
+
+/// Back up beside A if it's been knocked off its spot (the lab's small and its chemists swap places in it): a pursuit, waited for, three seconds
+/// at most. Whether it's beside A now. A machine's button pressed from a tile off drops what it ejects on the floor and refuses the rest.
+/datum/bot_brain/proc/step_back_up_to(atom/A)
+	var/waited = 0
+	while(!QDELETED(A) && !owner.Adjacent(A) && waited < 30 && get_dist(owner, A) <= 3)
+		if(!(pursuing_kind == "follow" && pursue_target == A && current_path))
+			pursue(A, "follow")
+		sleep(3)
+		waited += 3
+	return !QDELETED(A) && owner.Adjacent(A)
+
+/// Beside A: already, or stepped back up to it.
+/datum/bot_brain/proc/settle_at(atom/A)
+	return !QDELETED(A) && (owner.Adjacent(A) || step_back_up_to(A))
 
 /// A box of syringes, if it hasn't got any empty ones.
 /datum/bot_step/ensure_syringes
@@ -528,6 +677,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	filled = 0
 	return TRUE
 
+/// One syringe filled from the beaker (a hand freed for it first), and put away again.
 /datum/bot_step/paced/fill_syringes/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
 	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker()
@@ -577,6 +727,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	. = ..()
 	master = M
 
+/// The leftovers down the ChemMaster's drain, then the beaker out, a beat between the two clicks.
 /datum/bot_step/rinse_beaker/execute(datum/bot_brain/bot)
 	if(QDELETED(master) || !master.beaker)
 		return GOAL_STEP_SUCCESS
@@ -601,11 +752,13 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 
 /// A case, a length of cable and a screwdriver, from wherever they can be had by the door.
 /datum/bot_step/ensure_grenade_parts
+	/// Whether it has gone for a case, a length of cable, a screwdriver or an electrical toolbox (each once).
 	var/tried_case = FALSE
 	var/tried_coil = FALSE
 	var/tried_driver = FALSE
 	var/tried_toolbox = FALSE
 
+/// A case (the lab's), a length of cable and a screwdriver, each put away as it comes; an electrical toolbox has both if nothing loose is to be had.
 /datum/bot_step/ensure_grenade_parts/execute(datum/bot_brain/bot)
 	// Each part put away as it comes (bag_brew_part()): left in the hand, the case went down for the cable and the beaker for the case.
 	for(var/obj/item/part in bot.owner.held_items)
@@ -653,10 +806,12 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	max_clicks = 8
 	var/obj/item/grenade/chem_grenade/case
 
+/// The case it's carrying.
 /datum/bot_step/paced/assemble_grenade/start(datum/bot_brain/bot)
 	case = bot.grenade_case()
 	return !!case
 
+/// One click: the cable on the case, then each beaker, then the screwdriver.
 /datum/bot_step/paced/assemble_grenade/do_click(datum/bot_brain/bot)
 	if(QDELETED(case) || case.stage == GRENADE_READY)
 		return FALSE
@@ -670,6 +825,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	bot.use_item_on(bot.find_carried_tool(/obj/item/screwdriver), case)
 	return TRUE
 
+/// Done if the grenade's ready; it's put away.
 /datum/bot_step/paced/assemble_grenade/finish(datum/bot_brain/bot)
 	if(QDELETED(case) || case.stage != GRENADE_READY)
 		return GOAL_STEP_FAIL
@@ -749,6 +905,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 #undef BOT_CHEM_SUIT
 #undef BOT_CHEM_MACHINE_LIMIT
 #undef BOT_NEEDLE_REST
+#undef BOT_CHEM_STEP_BACKS
 
 // ---------------------------------------------------------------------------------------------
 // More than one beaker on the go
@@ -762,15 +919,18 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	/// "1", "2"... -> the beaker that number is, for a brew that wants more than one
 	var/list/numbered_beakers
 
-/// Work on beaker N from here on: the one already numbered that, or an empty one it's got, or one fetched.
+/// Work on beaker N from here on: the one already numbered that, or an empty one it's got, or one rinsed, fetched or printed (ensure_beaker,
+/// goals/synthesize_medicine.dm, does the getting).
 /datum/bot_step/use_beaker
+	parent_type = /datum/bot_step/ensure_beaker
+	/// Which of the brew's beakers this is ("1", "2"...).
 	var/number
-	var/tried_fetch = FALSE
 
 /datum/bot_step/use_beaker/New(N)
 	. = ..()
 	number = "[N]"
 
+/// Beaker N from here on: the one already numbered that, or an empty one (taken, rinsed, fetched or printed: ensure_beaker's fetch_one()).
 /datum/bot_step/use_beaker/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
 	if(!istype(G))
@@ -779,27 +939,29 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	if(B && !QDELETED(B) && bot.is_carried(B))
 		bot.brew_beaker_override = B
 		return GOAL_STEP_SUCCESS
-	var/list/taken = list()
-	for(var/key in G.numbered_beakers)
-		taken += G.numbered_beakers[key]
-	for(var/obj/item/reagent_containers/glass/beaker/E in bot.owner.GetAllContents(/obj/item/reagent_containers/glass/beaker))
-		if(!E.reagents.total_volume && !(E in taken) && bot_counts_as(E.type, /obj/item/reagent_containers/glass/beaker))
-			B = E
-			break
+	var/taking = take_what_printed(bot)
+	if(taking)
+		return taking
+	B = spare_beaker(bot)
 	if(B)
 		LAZYSET(G.numbered_beakers, number, B)
 		bot.brew_beaker_override = B
 		return GOAL_STEP_SUCCESS
-	if(!tried_fetch)
-		tried_fetch = TRUE
-		var/datum/bot_goal/acquire_item_type/sub = new()
-		sub.item_type = /obj/item/reagent_containers/glass/beaker
-		sub.empty_only = TRUE
-		sub.lawful = TRUE
-		if(bot.suspend_goal_for(sub))
-			return GOAL_STEP_PENDING
-	bot_log(bot, "no beaker [number] to be had")
-	return GOAL_STEP_FAIL
+	var/result = fetch_one(bot)
+	if(result == GOAL_STEP_FAIL)
+		bot_log(bot, "no beaker [number] to be had")
+	return result
+
+/// An empty one on it that isn't another number's.
+/datum/bot_step/use_beaker/spare_beaker(datum/bot_brain/bot)
+	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
+	var/list/taken = list()
+	for(var/key in G?.numbered_beakers)
+		taken += G.numbered_beakers[key]
+	for(var/obj/item/reagent_containers/glass/beaker/E in bot.owner.GetAllContents(/obj/item/reagent_containers/glass/beaker))
+		if(!E.reagents.total_volume && !(E in taken) && bot_counts_as(E.type, /obj/item/reagent_containers/glass/beaker))
+			return E
+	return null
 
 /// One beaker into another, all of it, and the second one's worked on from there.
 /datum/bot_step/pour_beaker
@@ -808,12 +970,14 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	/// How much, or all of it if nothing's said (goals/reaction_planner.dm pours a measure).
 	var/units
 
+/// Which numbered beaker is poured into which, and how much (all of it if nothing's said).
 /datum/bot_step/pour_beaker/New(from_N, to_N, measure)
 	. = ..()
 	from_number = "[from_N]"
 	to_number = "[to_N]"
 	units = measure
 
+/// One beaker poured into the other, and the second is the one worked on from there.
 /datum/bot_step/pour_beaker/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
 	var/obj/item/reagent_containers/glass/beaker/from = LAZYACCESS(G?.numbered_beakers, from_number)

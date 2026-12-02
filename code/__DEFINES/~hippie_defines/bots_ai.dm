@@ -128,3 +128,7 @@
 #define BOT_PENALTY_AIRLOCK_SHIELDED 25
 #define BOT_PENALTY_AIRLOCK 8
 #define BOT_PENALTY_WELDED 15
+// bm5 medical
+/// The longest a chemist waits its turn at a chem machine (the heater, the pressure chamber, the ChemMaster) somebody else is working, before it
+/// takes their beaker out and sets it down on the side (goals/chem_lab.dm, goals/synthesize_medicine.dm).
+#define BOT_CHEM_QUEUE_WAIT (90 SECONDS)
