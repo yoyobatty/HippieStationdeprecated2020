@@ -125,7 +125,8 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
 `NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker|seated: a bot sat out|give-ups:|barefoot:|stocking up:" 1`
 
 Strolls (`stroll:` x4: no maintenance without an ID, no other department's rooms, yes for an engineer and with a maintenance ID), the idle
-record counts a sat stretch as sat, the Virologist tells somebody ill once, a meal isn't raw pastry or butter, the Warden shuts the
+record counts a sat stretch as sat and names the goal, state and pursuit the bot was in through it (`idle record:` x3; a stretch is written
+when it closes, and the goal that closed it is not what the bot was doing), the Virologist tells somebody ill once, a meal isn't raw pastry or butter, the Warden shuts the
 armory shutters once as routine, a mutation sends a bot to Medbay once in five minutes, no stroll into an empty cell, a keen bot doesn't
 shut a blast door in a doorway as good practice (`dept: a keen bot`), `take_in_hand()` turns down a locker (`take in hand: a locker`), a seated bot
 yawns now and then (`seated:`), rests grow (`give-ups:`), no shoes for legs that can't wear them (`barefoot:`), no kit for a taken slot or from a
