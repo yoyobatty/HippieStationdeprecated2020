@@ -7,11 +7,31 @@
 //  - the chest opened and what's in it taken, and back to the base as ever
 //
 // Shaft miners on Lavaland, healthy, with a charged accelerator, the bolder of them (nerve), one tendril at a time.
+//
+// How a bot comes to do this: the tendril_raid duty (below) looks for a tendril within BOT_TENDRIL_REACH of a miner that's at its ease on
+// Lavaland, and starts the goal, which runs its stages (shoot, chest, open) a look at a time. The mining duty's chain (goals/mining.dm) picks
+// the miner up again once the goal ends.
 
-/// Tendril (REF) -> when this miner may try it again
+/// How far from a miner a tendril is worth the walk (tiles).
+#define BOT_TENDRIL_REACH 35
+/// How long a miner leaves a tendril alone once it has tried it, brought down or not.
+#define BOT_TENDRIL_REST (15 MINUTES)
+/// The share of its health a miner needs to start on one, and the share it gives up at.
+#define BOT_TENDRIL_START_HEALTH 0.85
+#define BOT_TENDRIL_QUIT_HEALTH 0.6
+/// The nerve it takes to go after one (a powergamer or an apex player doesn't need it).
+#define BOT_TENDRIL_NERVE 0.45
+/// Shots at a tendril before it's called unbreakable, and looks of walking up to it before the walk is given up.
+#define BOT_TENDRIL_MAX_SHOTS 120
+#define BOT_TENDRIL_MAX_WALKS 100
+/// How long after the tendril breaks the ground goes (necropolis_tendril.dm).
+#define BOT_TENDRIL_COLLAPSE (5 SECONDS)
+
 /datum/bot_brain
+	/// Tendril (REF) -> when this miner may try it again
 	var/list/tendril_rests
 
+/// The nearest necropolis tendril within 35 tiles that this miner hasn't tried in the last 15 minutes (needs an accelerator), or null.
 /datum/bot_brain/proc/tendril_to_raid()
 	if(!find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
 		return null
@@ -23,7 +43,7 @@
 		if(gym_run && get_area(T) != get_area(owner))
 			continue
 		var/dist = get_dist(owner, T)
-		if(dist > 35 || (best && dist >= best_dist))
+		if(dist > BOT_TENDRIL_REACH || (best && dist >= best_dist))
 			continue
 		best = T
 		best_dist = dist
@@ -37,17 +57,18 @@
 	interval_min = 300
 	interval_max = 900
 
+/// A healthy, bold miner on Lavaland with nothing better to do goes after a tendril (rested for 15 minutes whether it brings it down or not).
 /datum/bot_duty/tendril_raid/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || (!bot.on_lavaland() && !bot.gym_run))
 		return FALSE
-	if(bot.owner.health < bot.owner.maxHealth * 0.85 || bot.has_pressing_need())
+	if(bot.owner.health < bot.owner.maxHealth * BOT_TENDRIL_START_HEALTH || bot.has_pressing_need())
 		return FALSE
-	if(bot.nerve < 0.45 && bot.playstyle != BOT_STYLE_POWERGAMER && !bot.is_apex())
+	if(bot.nerve < BOT_TENDRIL_NERVE && bot.playstyle != BOT_STYLE_POWERGAMER && !bot.is_apex())
 		return FALSE
 	var/obj/structure/spawner/lavaland/T = bot.tendril_to_raid()
 	if(!T)
 		return FALSE
-	LAZYSET(bot.tendril_rests, REF(T), world.time + 15 MINUTES)
+	LAZYSET(bot.tendril_rests, REF(T), world.time + BOT_TENDRIL_REST)
 	return bot.assign_goal(new /datum/bot_goal/tendril_raid(T))
 
 /datum/bot_goal/tendril_raid
@@ -57,36 +78,42 @@
 	var/turf/tendril_turf
 	var/obj/structure/closet/crate/necropolis/chest
 	var/shots = 0
-	/// When the ground goes: five seconds after it broke
+	/// When the ground goes: BOT_TENDRIL_COLLAPSE after it broke
 	var/collapse_at = 0
 
+/// T: the tendril; the goal keeps its turf for the walk once it's gone.
 /datum/bot_goal/tendril_raid/New(obj/structure/spawner/lavaland/T)
 	. = ..()
 	tendril = T
 	tendril_turf = get_turf(T)
 	target = T
 
+/// The tendril, then the chest it dropped, then the turf it stood on.
 /datum/bot_goal/tendril_raid/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = chest || tendril_turf
 
+/// One staged step runs the stages: start (shoot), chest (drag it clear), open.
 /datum/bot_goal/tendril_raid/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Lets go of the chest it was pulling.
 /datum/bot_goal/tendril_raid/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 
+/// One look: too hurt ends it; "start" gets within three tiles and shoots as the accelerator recharges; "chest" pulls the chest out of the two tiles that
+/// collapse; "open" opens it and takes up to four things.
 /datum/bot_goal/tendril_raid/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
-	if(H.health < H.maxHealth * 0.6 && !QDELETED(tendril))
+	if(H.health < H.maxHealth * BOT_TENDRIL_QUIT_HEALTH && !QDELETED(tendril))
 		bot_log(bot, "TENDRIL: too hurt to go on, [shots] shots in")
 		return GOAL_STEP_FAIL //the base: the miners' own running back (fight_fauna()) takes it from here
 	switch(step.stage)
 		if("start")
 			if(QDELETED(tendril))
-				collapse_at = world.time + 5 SECONDS
+				collapse_at = world.time + BOT_TENDRIL_COLLAPSE
 				step.stage = "chest"
 				return step.again(bot, 1)
 			var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
@@ -94,7 +121,7 @@
 				return GOAL_STEP_FAIL
 			var/dist = get_dist(H, tendril)
 			if(dist > 3)
-				if(++step.actions > 100)
+				if(++step.actions > BOT_TENDRIL_MAX_WALKS)
 					return GOAL_STEP_FAIL
 				bot.pursue(tendril, "follow", force = TRUE)
 				return step.again(bot, 1 SECONDS)
@@ -113,7 +140,7 @@
 			H.changeNext_move(CLICK_CD_RANGE)
 			INVOKE_ASYNC(KA, TYPE_PROC_REF(/obj/item/gun, afterattack), tendril, H, FALSE, null)
 			shots++
-			if(shots > 120)
+			if(shots > BOT_TENDRIL_MAX_SHOTS)
 				bot_log(bot, "TENDRIL: [shots] shots and it's still standing")
 				return GOAL_STEP_FAIL
 			return step.again(bot, 5)
@@ -187,3 +214,12 @@
 				bot_say(H, pick(";Tendril's down. Got the chest.", ";Necropolis chest! [got[1]]."))
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
+
+#undef BOT_TENDRIL_REACH
+#undef BOT_TENDRIL_REST
+#undef BOT_TENDRIL_START_HEALTH
+#undef BOT_TENDRIL_QUIT_HEALTH
+#undef BOT_TENDRIL_NERVE
+#undef BOT_TENDRIL_MAX_SHOTS
+#undef BOT_TENDRIL_MAX_WALKS
+#undef BOT_TENDRIL_COLLAPSE

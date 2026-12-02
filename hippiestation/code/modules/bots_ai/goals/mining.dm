@@ -14,6 +14,14 @@
 //    tile gets stepped on before the next one is started.
 //  - the machine takes ore off the floor on its input side (ore_redemption/process()), and clicking the machine with a
 //    satchel does nothing, so a miner stands there and empties the satchel at its feet (storage quick_empty()).
+//
+// How a miner comes to do this: the mining duty (/datum/bot_duty/mining, try_start() below) is the Shaft Miner's job, at the station and on
+// Lavaland alike, and every goal of the round ends with continue_mining_round(), which asks it again a tick later. It is also the one place
+// that decides which way the shuttle goes, so the two ends have to agree: whatever sends a miner home from Lavaland (head_back_reason())
+// must be something the station side will not send it straight down again with (tank, health), and a trip that comes to nothing makes it
+// rest up for a while (note_trip_home(), miner_resting()). The shelter_from_storm duty is Lavaland's urgent one. mind_fauna() runs from the
+// brain's process() and shoots the wildlife whatever the miner is doing. The other files of the area hang off try_start(): mining_points.dm
+// (voucher, points, vendor), mining_mech.dm (the Ripley), goliath_plates.dm, megafauna.dm and necropolis.dm (the bold ones).
 
 /// Ore in the satchel at which a miner calls that a load (it holds 50, and a wall can give five at once).
 #define BOT_MINER_LOAD 44
@@ -41,6 +49,12 @@
 /// How far the automatic scanner from the locker reads, and a manual one (the whole screen).
 #define BOT_MINER_SCANNER_RANGE 4
 #define BOT_MINER_MANUAL_SCANNER_RANGE 7
+/// How long the round leaves a miner's gear alone after it found none to be had.
+#define BOT_MINER_GEAR_REST (2 MINUTES)
+/// How many looks (a look is two seconds at the console) a miner gives the shuttle in use at the other end before it calls it over anyway, and
+/// how many it holds the shuttle for somebody on their way aboard.
+#define BOT_MINER_WAIT_LOOKS_FAR 30
+#define BOT_MINER_WAIT_LOOKS_BOARDING 15
 /// A miner that's landed on Lavaland stays this long before it goes home for a tank that's under half but not running out. The tank is
 /// seen to before it goes down (the end of the mining duty's try_start()), so this is only for a tank that lost its air on the way.
 #define BOT_MINER_MIN_STAY (2 MINUTES)
@@ -71,8 +85,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 ))
 
 /datum/bot_brain
+	/// Ore it has dug this shift, for the shift report.
 	var/ores_mined = 0
+	/// Ore it has emptied at the redemption machine, for the shift report.
 	var/ores_delivered = 0
+	/// Rides down to the mine this shift (counted as the shuttle lands).
 	var/ore_trips = 0
 	/// When this miner stepped off the shuttle.
 	var/mining_since = 0
@@ -87,19 +104,24 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/list/mining_dead_seams
 	/// The storm it last tried its capsule against.
 	var/datum/weather/capsule_tried_on
+	/// Until when the round leaves the miner's gear alone: nothing to be had for it just now (dress_for_lavaland on_give_up, a locker with none).
 	var/mining_gear_blocked_until = 0
 
+/// Whether this bot's work role is Shaft Miner.
 /datum/bot_brain/proc/is_miner()
 	return work_role() == "Shaft Miner"
 
+/// Whether it's on the Lavaland level, from the Ripley's cabin too.
 /datum/bot_brain/proc/on_lavaland()
 	return is_mining_level(my_z()) //from inside an exosuit its own z is 0 (goals/mech_pilot.dm), and the Ripley's pilot is out there too
 
+/// The ore satchel it carries (worn or in a hand), or null.
 /datum/bot_brain/proc/ore_satchel()
 	for(var/obj/item/storage/bag/ore/bag in owner)
 		return bag
 	return find_carried_tool(/obj/item/storage/bag/ore)
 
+/// How many ore (not stacks) are in the satchel, 0 without one.
 /datum/bot_brain/proc/ore_in_satchel()
 	. = 0
 	var/obj/item/storage/bag/ore/bag = ore_satchel()
@@ -151,9 +173,14 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	interval_min = 20
 	interval_max = 60
 
+/// When the duty is looked at again: soon, a miner's round chains from one thing to the next anyway (continue_mining_round()).
 /datum/bot_duty/mining/next_look(datum/bot_brain/bot)
 	return rand(interval_min, interval_max) //once it has started, the next thing follows straight on, slacker or not
 
+/// The mining round, on either level, the one place that decides what a miner does next and which way the shuttle goes.
+/// On Lavaland: dress, plates, the Ripley, a reason to go home (head_back_reason()), the boss, else dig. At the station: ore to deliver, the Ripley's chores,
+/// points, then the gear, the tank, the rest after a short trip (miner_resting()) and the ride down. Both ends must agree on what is fit to go down
+/// (tank, health): see head_back_reason().
 /datum/bot_duty/mining/try_start(datum/bot_brain/bot)
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
 		return FALSE
@@ -209,7 +236,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		fetch.item_type = needed
 		fetch.lawful = TRUE
 		if(!bot.assign_goal(fetch))
-			bot.mining_gear_blocked_until = world.time + 2 MINUTES
+			bot.mining_gear_blocked_until = world.time + BOT_MINER_GEAR_REST
 			return FALSE
 		return TRUE
 	if(!bot.ready_for_lavaland())
@@ -260,6 +287,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/obj/docking_port/mobile/emergency/E = SSshuttle.emergency
 	return E && (E.mode == SHUTTLE_CALL || E.mode == SHUTTLE_DOCKED || E.mode == SHUTTLE_IGNITING)
 
+/// Whether there's a reason to go home from Lavaland now (head_back_reason()).
 /datum/bot_brain/proc/time_to_head_back()
 	return !!head_back_reason()
 
@@ -367,6 +395,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return TRUE
 	return FALSE
 
+/// The next look of the mining duty, a tick after a goal of the round succeeds.
 /datum/bot_brain/proc/continue_mining_round()
 	var/datum/bot_duty/mining/duty = bot_duty_of(/datum/bot_duty/mining)
 	continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), src))
@@ -383,20 +412,25 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /datum/bot_goal/dress_for_lavaland
 	braves_bad_air = TRUE //the outpost's EVA room, where the suit is put on, is open to the air outside
 
+/// The target is the miner itself: nothing to walk to.
 /datum/bot_goal/dress_for_lavaland/resolve_target(datum/bot_brain/bot)
 	target = bot.owner
 
+/// One strategy, one step: dress_for_lavaland.
 /datum/bot_goal/dress_for_lavaland/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/mining/S = new
 	S.steps = list(new /datum/bot_step/dress_for_lavaland())
 	return list(S)
 
+/// No mask or tank to be had: the round leaves the gear alone for two minutes (mining_gear_blocked_until).
 /datum/bot_goal/dress_for_lavaland/on_give_up(datum/bot_brain/bot)
-	bot.mining_gear_blocked_until = world.time + 2 MINUTES
+	bot.mining_gear_blocked_until = world.time + BOT_MINER_GEAR_REST
 
+/// Dressed: on with the round.
 /datum/bot_goal/dress_for_lavaland/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
+/// Feasible while the goal has a target to go to.
 /datum/bot_strategy/mining/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -404,6 +438,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	/// It's been for a tank on this try
 	var/fetched_tank = FALSE
 
+/// Suit on if it carries one, mask on, then a tank to a place on the body (belt, pocket, suit storage), or carried in a hand valve open if it's big.
+/// SUCCESS when ready_for_lavaland(), FAIL when no mask or tank can be had.
 /datum/bot_step/dress_for_lavaland/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	var/obj/item/clothing/suit/hooded/explorer/suit = bot.find_carried_tool(/obj/item/clothing/suit/hooded/explorer)
@@ -491,6 +527,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/obj/docking_port/mobile/M = bot_mining_shuttle()
 	return M && M.mode == SHUTTLE_IDLE && M.getDockedId() == dock_id
 
+/// Whether something is inside the mining shuttle's own areas.
 /proc/bot_aboard_mining_shuttle(atom/A)
 	var/obj/docking_port/mobile/M = bot_mining_shuttle()
 	return M?.shuttle_areas && M.shuttle_areas[get_area(A)]
@@ -532,11 +569,13 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	/// The dock it wants to end up at.
 	var/destination
 
+/// destination: "mining_away" (down to Lavaland) or "mining_home" (up to the station).
 /datum/bot_goal/ride_mining_shuttle/New(destination)
 	. = ..()
 	src.destination = destination
 	doing = destination == "mining_away" ? "heading down to the mine" : "heading back to the station"
 
+/// The console to press: the one aboard when the shuttle is in at this end (or the bot is on it), else the one at this level's dock that calls it.
 /datum/bot_goal/ride_mining_shuttle/resolve_target(datum/bot_brain/bot)
 	// The shuttle comes and goes, and a failed search from before it docked says there's no way aboard for twenty seconds after
 	// (region_floods, bot_pathing_permissive.dm): forgotten, as somebody who sees it's in does.
@@ -544,11 +583,13 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/here = destination == "mining_away" ? "mining_home" : "mining_away"
 	target = (bot_mining_shuttle_at(here) || bot_aboard_mining_shuttle(bot.owner)) ? bot_mining_shuttle_console() : bot_mining_dock_console(bot.my_z())
 
+/// Walk to the console, then press it and ride (paced/ride_mining_shuttle).
 /datum/bot_goal/ride_mining_shuttle/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/mining/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/ride_mining_shuttle())
 	return list(S)
 
+/// Arrived: the next look of the mining round.
 /datum/bot_goal/ride_mining_shuttle/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
@@ -562,13 +603,14 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// Stood at a console: sends the shuttle where it's needed, and waits for it. Aboard, that's the ride. At the dock, it's
 /// the wait for the shuttle to come in, and the goal ends there, for the duty to start it again for the walk aboard.
 /datum/bot_step/paced/ride_mining_shuttle
-	max_clicks = 240
+	max_clicks = 240 //a look every two seconds: eight minutes of waiting for the shuttle to come and go at most
 	var/pressed = FALSE
 	/// How many looks it's had at somebody right outside the doors, waiting for them to get on.
 	var/held = 0
 	/// How many looks it's had at the shuttle in use at the other end before calling it over.
 	var/waited = 0
 
+/// Clears the step's own counters (sent, looks at the doors, looks at the other end).
 /datum/bot_step/paced/ride_mining_shuttle/start(datum/bot_brain/bot)
 	pressed = FALSE
 	held = 0
@@ -578,15 +620,15 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// Somebody just outside the shuttle's doors, not aboard: on their way on, most likely. Nobody sends a shuttle off in their face (an
 /// assistant behind two others in the dock's doorway walked on to where the floor had been).
 /proc/bot_somebody_boarding(obj/machinery/computer/shuttle/mining/C)
-	for(var/obj/machinery/door/airlock/A in range(7, C))
+	for(var/obj/machinery/door/airlock/A in range(7, C)) //the shuttle's own doors, near its console
 		if(!bot_aboard_mining_shuttle(A))
 			continue
-		for(var/mob/living/carbon/human/P in orange(2, A))
+		for(var/mob/living/carbon/human/P in orange(2, A)) //two tiles of the door: on their way in
 			if(P.stat == CONSCIOUS && !P.handcuffed && !bot_aboard_mining_shuttle(P))
 				return P
 		// Somebody driving an exosuit aboard (goals/mech_pilot.dm) is further off and slower in the doorway: the shuttle went without one,
 		// the Ripley's driver left standing where the floor had been.
-		for(var/obj/mecha/M in orange(5, A))
+		for(var/obj/mecha/M in orange(5, A)) //a Ripley is slower in the doorway: more room
 			if(M.occupant && !bot_aboard_mining_shuttle(M))
 				return M.occupant
 	return null
@@ -610,6 +652,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return TRUE
 	return FALSE
 
+/// One look at the console: out of the Ripley first, a wait while somebody's using the shuttle at the other end or boarding, a word to somebody at the doors,
+/// then the press (moveShuttle, what the console's own Topic does). TRUE while the shuttle is on its way or it waits, FALSE when it's here or can't go.
 /datum/bot_step/paced/ride_mining_shuttle/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/ride_mining_shuttle/G = bot.current_goal
 	var/obj/docking_port/mobile/M = bot_mining_shuttle()
@@ -636,7 +680,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(!istype(C) || QDELETED(C) || !bot.owner.Adjacent(C))
 		return FALSE
 	// Calling it over from the other end: not while somebody there is on it or getting on, for a minute at most
-	if(!aboard && waited < 30 && bot_mining_shuttle_in_use_there(bot))
+	if(!aboard && waited < BOT_MINER_WAIT_LOOKS_FAR && bot_mining_shuttle_in_use_there(bot))
 		if(!waited)
 			bot_log(bot, "the mining shuttle's in use at the other end - waiting for it")
 		waited++
@@ -644,7 +688,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	bot.human_pause(C)
 	if(QDELETED(C) || !bot.owner.Adjacent(C) || M.mode != SHUTTLE_IDLE)
 		return TRUE
-	if(aboard && held < 15)
+	if(aboard && held < BOT_MINER_WAIT_LOOKS_BOARDING)
 		var/mob/living/carbon/human/boarding = bot_somebody_boarding(C)
 		if(boarding)
 			if(!held)
@@ -662,6 +706,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	bot_log(bot, "sent the mining shuttle to [wanted]")
 	return TRUE
 
+/// SUCCESS once the shuttle sits at the wanted dock with the bot aboard (or is at the other end, for a bot that only called it).
+/// On arrival at Lavaland the trip clock starts (mining_since); on arrival home the trip is judged (note_trip_home()).
 /datum/bot_step/paced/ride_mining_shuttle/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/ride_mining_shuttle/G = bot.current_goal
 	if(!istype(G))
@@ -766,6 +812,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return !bot_beside_lava(T)
 	return FALSE
 
+/// The nearest untried rock face to scan from, by the ground it can walk on (nearest_on_foot()).
 /datum/bot_brain/proc/find_rock_face()
 	return nearest_on_foot(PROC_REF(is_untried_rock_face))
 
@@ -787,14 +834,17 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /datum/bot_goal/mine_ore/resolve_target(datum/bot_brain/bot)
 	target = bot.find_rock_face()
 
+/// Walk to a rock face, then scan and dig (paced/dig_out_ore).
 /datum/bot_goal/mine_ore/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/mining/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/dig_out_ore())
 	return list(S)
 
+/// A face done: the next look of the mining round (which may pick another face, or go home).
 /datum/bot_goal/mine_ore/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
+/// A face it couldn't get to counts as tried, so the next find_rock_face() skips it.
 /datum/bot_goal/mine_ore/on_give_up(datum/bot_brain/bot)
 	if(target) //a spot it couldn't get to, as good as tried
 		LAZYSET(bot.mining_scanned, get_turf(target), TRUE)
@@ -812,6 +862,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	/// A beast it has stopped waiting on (it can't be got a shot at and isn't coming): the digging goes on beside it.
 	var/datum/weakref/beast_let_be
 
+/// Scans from where it stands (the pulse) and lists the seams the scanner shows, nearest and most wanted first.
 /datum/bot_step/paced/dig_out_ore/start(datum/bot_brain/bot)
 	bot.note_scanned_from(get_turf(bot.owner))
 	seams = bot.scan_for_ore()
@@ -820,6 +871,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		bot_log(bot, "the scanner shows [length(seams)] seam\s here")
 	return TRUE
 
+/// The next listed seam still worth digging, or null.
 /datum/bot_step/paced/dig_out_ore/proc/next_seam()
 	seam = null
 	while(length(seams) && !seam)
@@ -828,6 +880,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(bot_turf_is_ore(M))
 			seam = M
 
+/// Crosses the current seam off for BOT_MINER_SEAM_REST and takes the next.
 /datum/bot_step/paced/dig_out_ore/proc/give_up_on_seam(datum/bot_brain/bot)
 	LAZYSET(bot.mining_dead_seams, seam, world.time + BOT_MINER_SEAM_REST)
 	bot_log(bot, "can't get at the seam at [bot_coord(seam)]")
@@ -857,6 +910,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	wait_for = rand(3, 6)
 	return TRUE
 
+/// One look: a reason to go home ends the step; a beast near the face is seen to first (fight_fauna()), a tentacle on the way waited out, then sand if wanted,
+/// then one tile of rock or one step along the tunnel towards the seam. Square on, never on the diagonal (a tunnel has to be walkable back).
 /datum/bot_step/paced/dig_out_ore/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	if(bot.time_to_head_back())
@@ -934,6 +989,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	wait_for = rand(3, 6)
 	return TRUE
 
+/// Always a success: whatever it found (or that there was nothing) the round decides what's next.
 /datum/bot_step/paced/dig_out_ore/finish(datum/bot_brain/bot)
 	return GOAL_STEP_SUCCESS
 
@@ -955,10 +1011,12 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return W
 	return null
 
+/// Whether it stands outdoors (no roof over it).
 /datum/bot_brain/proc/out_in_the_open()
 	var/area/A = get_area(owner)
 	return A?.outdoors
 
+/// Whether this turf is under a roof.
 /datum/bot_brain/proc/is_under_cover(turf/T)
 	var/area/A = T.loc
 	return !A.outdoors
@@ -971,6 +1029,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	interval_max = 20
 	interrupts = TRUE
 
+/// An ash storm over a miner in the open interrupts what it's doing, except a trip for air or the long way home.
 /datum/bot_duty/shelter_from_storm/should_interrupt(datum/bot_brain/bot)
 	if(!bot.on_lavaland() || !bot.out_in_the_open() || bot.in_mech()) //a pilot's out of it (ash_storm/is_ash_immune())
 		return FALSE
@@ -987,6 +1046,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// Still running for it when the storm hits: the capsule, if it hasn't been tried.
 	return !istype(bot.current_goal, /datum/bot_goal/shelter_from_storm) || (storm.stage == MAIN_STAGE && storm != bot.capsule_tried_on && bot.find_carried_tool(/obj/item/survivalcapsule))
 
+/// The capsule if there's no roof near, else a walk to the nearest roof (shelter_from_storm).
 /datum/bot_duty/shelter_from_storm/try_start(datum/bot_brain/bot)
 	if(!bot.on_lavaland() || !bot_storm_over(bot.owner.z) || bot.in_mech())
 		return FALSE
@@ -1020,6 +1080,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	hold_still_for(7 SECONDS)
 	return TRUE
 
+/// It stays put under cover while the storm lasts.
 /datum/bot_duty/shelter_from_storm/keep_holding(datum/bot_brain/bot)
 	return bot.on_lavaland() && !bot.out_in_the_open() && bot_storm_over(bot.owner.z)
 
@@ -1029,6 +1090,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	braves_bad_air = TRUE
 	doing = "getting out of the storm"
 
+/// The nearest roof it can walk to, else a floor of the outpost by the dock.
 /datum/bot_goal/shelter_from_storm/resolve_target(datum/bot_brain/bot)
 	target = bot.nearest_on_foot(TYPE_PROC_REF(/datum/bot_brain, is_under_cover))
 	// The flood looks at 1,500 tiles, and with Lavaland's open caves that's a field's worth around it: a miner forty tiles from the outpost
@@ -1049,6 +1111,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			best = T
 	return best
 
+/// A walk to the roof.
 /datum/bot_goal/shelter_from_storm/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/mining/S = new
 	S.steps = list(new /datum/bot_step/move_to())
@@ -1061,6 +1124,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(bot.on_lavaland() && bot.out_in_the_open())
 		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, dig_out_for_air)), 1)
 
+/// The last step in under the roof, then the duty holds it there.
 /datum/bot_goal/shelter_from_storm/on_success(datum/bot_brain/bot)
 	// The walk ends beside the tile under the roof, not on it: a miner stood one step out of the outpost's EVA door for most of a
 	// minute, the walk "done" and started again every second, and the storm burned her to death there (mf1, 2026-11-29). The last step in.
@@ -1098,11 +1162,13 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	target = O && get_step(O, O.input_dir)
 	lawful = !bot_aboard_mining_shuttle(bot.owner)
 
+/// Walk to the machine's input tile, then empty the satchel there.
 /datum/bot_goal/deliver_ore/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/mining/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/empty_satchel())
 	return list(S)
 
+/// Delivered: the next look of the mining round (points, gear, the next trip).
 /datum/bot_goal/deliver_ore/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
@@ -1142,3 +1208,12 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 #undef BOT_MINER_SEAM_REST
 #undef BOT_MINER_SCANNER_RANGE
 #undef BOT_MINER_MANUAL_SCANNER_RANGE
+#undef BOT_MINER_GEAR_REST
+#undef BOT_MINER_WAIT_LOOKS_FAR
+#undef BOT_MINER_WAIT_LOOKS_BOARDING
+#undef BOT_MINER_MIN_STAY
+#undef BOT_MINER_SHORT_TRIP
+#undef BOT_MINER_TANK_LOW
+#undef BOT_MINER_REST_BASE
+#undef BOT_MINER_REST_LONGEST
+#undef BOT_MINER_BEAST_LOOKS

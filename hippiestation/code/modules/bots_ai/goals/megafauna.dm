@@ -17,6 +17,12 @@
 //
 // Every move goes through the dodge read below a tick at a time, with a reaction time from the skill dial (a player sees the tell
 // and then moves), and the steps at the bot's own walking pace.
+//
+// How a bot comes to do this: note_megafauna() runs from mind_fauna() (goals/mining.dm) on Lavaland and remembers where a boss was seen.
+// A miner who'd go after one (megafauna_hunter()) is asked megafauna_errand() by the mining duty between its own jobs, and by the
+// megafauna_hunt duty below: the GPS first, then the hunt itself (a goal with stages, one look a tick). The drake's own code calls
+// bot_drake_breathes() so the hunters hear the breath (a hook in drake.dm), and the brain's damage reflex asks flee_megafauna() (bot_brain.dm)
+// for a miner a boss is on with no hunt of its own. The end of the file is the Bot Shift check for bot-megafauna=1.
 
 /// How long after a hunt (won, lost or broken off) before it goes for that one again
 #define BOT_MEGAFAUNA_REST (8 MINUTES)
@@ -104,6 +110,7 @@
 		if(istype(M, path))
 			.++
 
+/// What medipens it carries and where, for the log ("5u@belt").
 /proc/bot_pen_list(mob/living/carbon/human/H)
 	var/list/out = list()
 	for(var/obj/item/reagent_containers/hypospray/medipen/P in H.GetAllContents())
@@ -159,7 +166,9 @@
 	interval_min = 200
 	interval_max = 600
 
+/// The miner's own look for a boss: clears the loot flag when it's home with it, and only a miner at its ease (wandering) goes for the GPS or the hunt (megafauna_errand()).
 /datum/bot_duty/megafauna_hunt/try_start(datum/bot_brain/bot)
+	bot_prune_hunts()
 	if(bot.megafauna_loot_home && !bot.on_lavaland() && !bot.gym_run)
 		bot.megafauna_loot_home = FALSE //home with it
 	if(bot.state != BOT_STATE_WANDER)
@@ -202,6 +211,7 @@
 /// A staged step with no cap on how often it runs: a fight is hundreds of looks (the goal keeps its own clock)
 /datum/bot_step/staged/hunt
 
+/// Runs the goal's own staged_work() and logs the stage a hunt ended at.
 /datum/bot_step/staged/hunt/execute(datum/bot_brain/bot)
 	if(!bot.current_goal)
 		return GOAL_STEP_FAIL
@@ -271,6 +281,7 @@
 	var/list/kit_worn
 	var/boss_health_at_start = 0
 
+/// M: the drake; the goal keeps its name and where it was seen for when the mob is gone.
 /datum/bot_goal/megafauna_hunt/New(mob/living/simple_animal/hostile/megafauna/dragon/M)
 	. = ..()
 	boss = M
@@ -278,10 +289,12 @@
 	last_seen = get_turf(M)
 	target = M
 
+/// The drake, then its chest, then where it fell, then where it was last seen.
 /datum/bot_goal/megafauna_hunt/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = chest || fell_at || last_seen
 
+/// One staged step with no cap on looks (the fight is hundreds of them): start, find, fight, cool off, retreat, jaunt, loot, gather.
 /datum/bot_goal/megafauna_hunt/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged/hunt())
@@ -293,14 +306,17 @@
 	braves_bad_air = TRUE
 	doing = "heading out across Lavaland"
 
+/// T: where to; it's the goal's target.
 /datum/bot_goal/trek_to/New(turf/T)
 	. = ..()
 	target = T
 
+/// Arrived: a miner goes back to its round (the shuttle, the canister, what it came back for).
 /datum/bot_goal/trek_to/on_success(datum/bot_brain/bot)
 	if(bot.is_miner())
 		bot.continue_mining_round() //at the outpost: the shuttle, the canister, whatever it came back for
 
+/// The walk across Lavaland (exploring.dm's head_for_ruin, with no trip clock).
 /datum/bot_goal/trek_to/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	var/datum/bot_step/paced/head_for_ruin/walk = new
@@ -311,6 +327,7 @@
 /// The drake roars and breathes at somebody (drake.dm fire_cone()): every bot hunting it hears it, and sees which way it faces
 GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 
+/// Called by the drake's breath: every hunt within sight of it is told where the lines of flame run.
 /proc/bot_drake_breathes(mob/living/simple_animal/hostile/megafauna/dragon/D, atom/at, list/lines)
 	for(var/datum/bot_goal/megafauna_hunt/G as anything in GLOB.bot_megafauna_hunts.Copy())
 		if(QDELETED(G.hunter) || G.hunter.current_goal != G)
@@ -319,6 +336,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		if(G.boss == D && (at || lines) && get_dist(G.hunter.owner, D) <= BOT_SIGHT_RANGE + 2)
 			G.heard_breath(at, lines)
 
+/// Takes in the breath: the lines it will burn (three lines, forty degrees apart, or the spiral) and when it was heard.
 /datum/bot_goal/megafauna_hunt/proc/heard_breath(atom/at, list/lines)
 	breath_heard_at = world.time
 	breath_line = list()
@@ -336,9 +354,22 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		return TRUE
 	return FALSE
 
+/// Off the list of hunts, and a stop to any walk or pull.
 /datum/bot_goal/megafauna_hunt/on_give_up(datum/bot_brain/bot)
+	GLOB.bot_megafauna_hunts -= src
 	bot.stop_pursuit()
 	bot.owner.stop_pulling()
+
+/// The hunt's over: off the list of hunts that hear the drake's breath. It held the hunter, the boss and the chest for as long as it sat there, and
+/// only another drake's breath cleared it (bot_drake_breathes()), so a dead drake and its chest could not be collected.
+/datum/bot_goal/megafauna_hunt/on_success(datum/bot_brain/bot)
+	GLOB.bot_megafauna_hunts -= src
+
+/// Hunts that ended some other way (dropped for a fight, the hunter killed) are still on the list: off it.
+/proc/bot_prune_hunts()
+	for(var/datum/bot_goal/megafauna_hunt/G as anything in GLOB.bot_megafauna_hunts.Copy())
+		if(QDELETED(G.hunter) || G.hunter.current_goal != G)
+			GLOB.bot_megafauna_hunts -= G
 
 /// Reaction time, a tell to a move: an ordinary player a quarter of a second or so, an apex one a tenth
 /datum/bot_goal/megafauna_hunt/proc/reaction(datum/bot_brain/bot)
@@ -459,6 +490,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	next_move = world.time + max(H.movement_delay(), 1)
 	return get_turf(H) != here
 
+/// One look at a stage: start (hood up, note the kit), find (walk to where it was seen, then the GPS), fight, cool off (alight), retreat, jaunt, loot, gather.
 /datum/bot_goal/megafauna_hunt/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	if(H.stat)
@@ -554,6 +586,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 			return gather(bot, step)
 	return GOAL_STEP_FAIL
 
+/// One look of the fight: the medipen when it's going badly, out at a third of health (the jaunter if it has one), the accelerator back in hand, the dodge, then the shot when it's in reach.
 /datum/bot_goal/megafauna_hunt/proc/fight(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	if(QDELETED(boss) || boss.stat == DEAD)
@@ -725,6 +758,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 			bot.pursue(out, "follow", force = TRUE)
 	return step.again(bot, 1)
 
+/// One look of the retreat: away a tile at a time while something's coming down or it's near, the long way off by route otherwise; ends the hunt when it's out of sight or the time is up.
 /datum/bot_goal/megafauna_hunt/proc/retreat(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	if(QDELETED(boss) || boss.stat == DEAD)
@@ -753,6 +787,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 			bot.pursue(run_to, "follow", force = TRUE)
 	return step.again(bot, 2)
 
+/// One look of the looting: the accelerator back if the roll dropped it, out of the last of the fire, the chest opened and what was in it taken (up to four things).
 /datum/bot_goal/megafauna_hunt/proc/loot(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	if(!chest)
@@ -858,12 +893,14 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	var/boss_name
 	var/came_home = FALSE
 
+/// Marks a thing as a boss's loot (boss: its name), for the shift check to see it come home.
 /datum/component/bot_boss_loot/Initialize(boss)
 	if(!isitem(parent))
 		return COMPONENT_INCOMPATIBLE
 	boss_name = boss
 	GLOB.bot_boss_loot += src
 
+/// Off the list of loot the shift check watches.
 /datum/component/bot_boss_loot/Destroy()
 	GLOB.bot_boss_loot -= src
 	return ..()
@@ -891,16 +928,19 @@ GLOBAL_LIST_EMPTY(bot_boss_loot)
 	doing = "fitting a mod to my accelerator"
 	var/obj/item/borg/upgrade/modkit/kit
 
+/// M: the mod in its bag to fit; it's the goal's target.
 /datum/bot_goal/fit_modkit/New(obj/item/borg/upgrade/modkit/M)
 	. = ..()
 	kit = M
 	target = M
 
+/// One staged step: the accelerator in one hand and the mod clicked on it.
 /datum/bot_goal/fit_modkit/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// The mod onto the accelerator (the mod's install()). SUCCESS if it's on, FAIL if either is gone or it wouldn't go.
 /datum/bot_goal/fit_modkit/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
@@ -981,9 +1021,11 @@ GLOBAL_LIST_EMPTY(bot_boss_loot)
 				L.came_home = TRUE
 				shift.note("[name]: [L.parent] from the [L.boss_name] is on the station with [carrier.real_name]")
 
+/// A count from the shift's chaos tallies.
 /datum/bot_shift_check/megafauna/proc/tally(what)
 	return GLOB.bot_chaos.tallies[what] || 0
 
+/// The names of the hunters who are dead (or gone).
 /datum/bot_shift_check/megafauna/proc/dead_hunters()
 	. = list()
 	for(var/name in hunters)
@@ -991,6 +1033,7 @@ GLOBAL_LIST_EMPTY(bot_boss_loot)
 		if(QDELETED(B) || !B.owner || B.owner.stat == DEAD)
 			. += name
 
+/// How many pieces of boss loot reached the station on a living carrier.
 /datum/bot_shift_check/megafauna/proc/loot_home()
 	. = 0
 	for(var/datum/component/bot_boss_loot/L as anything in GLOB.bot_boss_loot)

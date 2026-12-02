@@ -13,6 +13,11 @@
 //  - Back: with a box worth bringing, or the cell or the armour run down, aboard again, out, and the ride up. At the station the box is
 //    set down on the redemption machine's input, where the machine empties it (ore_redemption/process()); the clamp takes it back up
 //    and the Ripley goes back on its charger.
+//
+// How a bot comes to do this: is_mech_miner() picks the one miner who works the Ripley; the mining duty (goals/mining.dm try_start()) calls
+// mech_mining_on_lavaland() down there, and mech_station_chores() and mech_take_down() at the station, before it sends anybody down. The
+// mech_errand goals are one step each that runs its stages a look at a time with addtimer (again(), carry_on()). The shuttle rides themselves
+// are ride_mining_shuttle's (mining.dm), so the same rest after a trip that came to nothing applies to the pilot.
 
 /// Ore in the box that's a load worth taking up.
 #define BOT_MECH_LOAD 150
@@ -21,7 +26,7 @@
 /// The cell's share at which it heads back, and the share it wants before it goes down again.
 #define BOT_MECH_LOW_CELL 0.35
 #define BOT_MECH_READY_CELL 0.6
-/// A tank this full is full enough for a trip (they come at 1,013 kPa).
+/// A tank this full (kPa) is full enough for a trip (they come at 1,013 kPa).
 #define BOT_MECH_TANK_FULL 900
 /// Ore in the box worth a drive to the redemption machine.
 #define BOT_MECH_WORTH_UNLOADING 10
@@ -47,6 +52,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	/// It's called this trip done: home it goes, whatever a refill at the outpost does for its tank in the meantime. Topped up there with 134
 	/// ore in the box, the pilot set off again, lost the Ripley on the shuttle, and the ore never came up (Bot Shift, 2026-11-12).
 	var/mech_trip_over = FALSE
+	/// Until when the pilot doesn't go for a top-up of its tank again (mech_top_up_tank()).
 	var/mech_refill_tried_until = 0
 
 /// Whether this is the miner who works the Ripley: whoever it already is, or this one if that one's gone. In the gym, one per arena.
@@ -69,17 +75,21 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(M && (locate(/obj/item/mecha_parts/mecha_equipment/mining_scanner) in M.equipment))
 		. = max(., BOT_MECH_SCANNER_RANGE)
 
+/// The hydraulic clamp fitted to an exosuit, or null.
 /proc/bot_mech_clamp(obj/mecha/M)
 	return locate(/obj/item/mecha_parts/mecha_equipment/hydraulic_clamp) in M?.equipment
 
+/// The ore box in a Ripley's hold, or null.
 /proc/bot_mech_ore_box(obj/mecha/working/ripley/R)
 	return istype(R) ? (locate(/obj/structure/ore_box) in R.cargo) : null
 
+/// How many ore (not stacks) lie inside something (a box, a satchel).
 /proc/bot_ore_count(atom/A)
 	. = 0
 	for(var/obj/item/stack/ore/O in A)
 		. += O.amount
 
+/// How full the exosuit's cell is, 0 to 1 (0 without a cell).
 /proc/bot_mech_cell_share(obj/mecha/M)
 	return M?.cell ? M.cell.charge / M.cell.maxcharge : 0
 
@@ -230,6 +240,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 				return box
 	return null
 
+/// Whether the exosuit stands on a mech bay's recharge floor.
 /proc/bot_mech_on_charger(obj/mecha/M)
 	return istype(get_turf(M), /turf/open/floor/mech_bay_recharge_floor)
 
@@ -262,20 +273,24 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	braves_bad_air = TRUE //the cabin's own air
 	var/obj/mecha/working/ripley/mech
 
+/// The Ripley the errand is for; it's also the goal's target.
 /datum/bot_goal/mech_errand/New(obj/mecha/working/ripley/R)
 	. = ..()
 	mech = R
 	target = R
 
+/// No target (the goal gives up) once the Ripley is gone or somebody else is driving it.
 /datum/bot_goal/mech_errand/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(mech) || (mech.occupant && mech.occupant != bot.owner))
 		target = null
 
+/// One step that runs the stages itself (mech_errand), a look at a time.
 /datum/bot_goal/mech_errand/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/mech_errand())
 	return list(S)
 
+/// Done: the next look of the mining round.
 /datum/bot_goal/mech_errand/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
@@ -285,10 +300,12 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	var/actions = 0
 	var/tries = 0
 
+/// Another look at the errand after delay deciseconds (the step stays pending meanwhile).
 /datum/bot_step/mech_errand/proc/again(datum/bot_brain/bot, delay = 5)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay)
 	return GOAL_STEP_PENDING
 
+/// The timer's look: runs execute() if the bot is still on this step of this goal, and ends the step when it says so.
 /datum/bot_step/mech_errand/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || !bot.on_this_step(src))
 		return
@@ -301,6 +318,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(result != GOAL_STEP_PENDING)
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
+/// Board the Ripley first (a flat cell is left alone), then hand the rest to the errand's own work().
 /datum/bot_step/mech_errand/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/mech_errand/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.mech) || ++actions > 900)
@@ -446,6 +464,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	step.tries = 0
 	return step.again(bot, 3)
 
+/// The next seam on the scanner's list that is still ore and not crossed off, or null.
 /datum/bot_goal/mech_mine/proc/next_seam(datum/bot_brain/bot)
 	while(length(seams))
 		var/turf/closed/mineral/M = seams[1]
@@ -454,6 +473,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 			return M
 	return null
 
+/// Crosses the seam off for five minutes.
 /datum/bot_goal/mech_mine/proc/give_up_on_seam(datum/bot_brain/bot)
 	if(seam)
 		LAZYSET(bot.mining_dead_seams, seam, world.time + 5 MINUTES)
@@ -517,6 +537,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	var/dock_id
 	var/turf/parking
 
+/// dock_id: the dock the shuttle must be at ("mining_away" down there, "mining_home" up here).
 /datum/bot_goal/mech_aboard/New(obj/mecha/working/ripley/R, dock_id)
 	. = ..()
 	src.dock_id = dock_id
@@ -549,6 +570,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	var/delivered = 0
 	var/waited = 0
 
+/// The box in the hold and the nearest working redemption machine; no target without both.
 /datum/bot_goal/mech_unload/resolve_target(datum/bot_brain/bot)
 	..()
 	box = bot_mech_ore_box(mech)
@@ -556,6 +578,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(!box || !machine)
 		target = null
 
+/// The nearest working ore redemption machine on the same level, or null.
 /proc/bot_nearest_ore_machine(atom/A)
 	var/obj/machinery/mineral/ore_redemption/best
 	for(var/obj/machinery/mineral/ore_redemption/O as anything in bot_instances_of(/obj/machinery/mineral/ore_redemption))
@@ -627,6 +650,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	doing = "fetching an ore box for the Ripley"
 	var/obj/structure/ore_box/box
 
+/// B: the loose ore box to clamp into the hold.
 /datum/bot_goal/mech_get_box/New(obj/mecha/working/ripley/R, obj/structure/ore_box/B)
 	. = ..()
 	box = B

@@ -9,6 +9,12 @@
 //  - sends the shuttle back once it's empty and nobody's aboard, ready for the next order
 //
 // What's in the crates stays in them: the bay is where departments come to collect.
+//
+// How a bot comes to do this: the cargo duty (/datum/bot_duty/cargo, try_start() below) is the Cargo Technician's and the Quartermaster's
+// job, and every goal of the round ends with continue_cargo_round(). Orders for what departments ask for come from goals/orders.dm and
+// bot_requests (pick_supply_pack() looks at bot_next_cargo_request()); crates for somebody's door are bot_collabs.dm's and job_extras.dm's, which use
+// cargo_blocked and the lists here. The air a crate is in (crate_in_bad_air()) decides whether it's fetched on a mask and tank, in a suit,
+// or left and Engineering asked.
 
 /// What's kept back from a staple nobody asked for, for what people ask for: the station's money isn't cargo's to empty. With twice a
 /// staple's cost as the only bar, a toolbox crate and a bot's medical supplies took the budget from 5000 to 2000 before anybody asked
@@ -16,6 +22,8 @@
 #define BOT_CARGO_KEEP_FOR_ASKS 3000
 /// Between one order going in and the next being thought about.
 #define BOT_CARGO_ORDER_GAP (8 MINUTES)
+/// How long a crate it gave up on is left alone the first time (doubled each time after, up to eight times as long).
+#define BOT_CARGO_CRATE_REST (1 MINUTES)
 
 /// What cargo orders when nobody has asked for anything: things most shifts end up wanting.
 GLOBAL_LIST_INIT(bot_cargo_staples, list(
@@ -42,12 +50,16 @@ GLOBAL_LIST_EMPTY(bot_cargo_brought_in)
 /// Empty ones put aboard to go back: not to be unloaded again
 GLOBAL_LIST_EMPTY(bot_cargo_going_back)
 
-/// Off every list of crates when it goes (sold with the shuttle, mostly): a list still holding it would keep it from being deleted
+/// Off every list of crates when it goes (sold with the shuttle, mostly): a list still holding it would keep it from being deleted. That's
+/// each bot's cargo_blocked too, keyed by the crate: a crate left alone for a few minutes and then sold with the shuttle stayed a hard delete.
 /obj/structure/closet/crate/Destroy()
 	GLOB.bot_cargo_strays -= src
 	GLOB.bot_cargo_brought_in -= src
 	GLOB.bot_cargo_going_back -= src
 	GLOB.bot_delivered_crates -= src
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(B.cargo_blocked)
+			B.cargo_blocked -= src
 	return ..()
 
 /// Whether a crate is sat somewhere it can stay: in the bay, clear of the doors.
@@ -60,12 +72,16 @@ GLOBAL_LIST_EMPTY(bot_cargo_going_back)
 	var/orders_placed = 0
 	/// Orders put in because somebody asked for the crate (goals/orders.dm).
 	var/requests_ordered = 0
+	/// Crates, consoles and MULEs it leaves alone for now: atom -> until when (bot_collabs.dm and job_extras.dm use it too).
 	var/list/cargo_blocked
+	/// How many times it has given up on a crate (REF), so each time it's left alone for longer (unload_crate on_give_up()).
+	var/list/crate_give_ups
 	/// Manifests stamped and left aboard the shuttle to go back
 	var/manifests_filed = 0
 	/// Crates whose manifest it couldn't get to: unloaded with it still on
 	var/list/manifests_passed
 
+/// Whether this is a Cargo Technician or the Quartermaster.
 /datum/bot_brain/proc/is_cargo_job()
 	var/role = work_role()
 	return role == "Cargo Technician" || role == "Quartermaster"
@@ -90,6 +106,7 @@ GLOBAL_LIST_EMPTY(bot_cargo_going_back)
 	var/obj/docking_port/mobile/supply/S = SSshuttle.supply
 	return S && S.mode == SHUTTLE_IDLE && S.getDockedId() == "supply_home"
 
+/// Whether the supply shuttle sits idle at CentCom.
 /proc/bot_supply_shuttle_away()
 	var/obj/docking_port/mobile/supply/S = SSshuttle.supply
 	return S && S.mode == SHUTTLE_IDLE && S.getDockedId() == "supply_away"
@@ -207,11 +224,13 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 /datum/bot_goal/space_suit_up/for_crates
 	doing = "suiting up to unload the supply shuttle"
 
+/// To the unit, the suit on (no jetpack: the crate is walked to).
 /datum/bot_goal/space_suit_up/for_crates/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/robotics/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/space_suit_on())
 	return list(S)
 
+/// Suited: the next look of the cargo round.
 /datum/bot_goal/space_suit_up/for_crates/on_success(datum/bot_brain/bot)
 	bot.continue_cargo_round()
 
@@ -224,15 +243,18 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 /datum/bot_goal/job_transfer/access/for_crates
 	doing = "asking the HoP for EVA access, for the supply shuttle"
 
+/// To the HoP's door and the card left there (for_crates).
 /datum/bot_goal/job_transfer/access/for_crates/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/await_transfer/access/for_crates(add_access, access_names))
 	return list(S)
 
+/// Got the EVA access: the suit is looked for again at once, and the cargo round goes on.
 /datum/bot_goal/job_transfer/access/for_crates/on_success(datum/bot_brain/bot)
 	bot.no_space_suit_until = 0
 	bot.continue_cargo_round()
 
+/// Card down at the HoP's door and the ask on the radio; three minutes for somebody to come.
 /datum/bot_step/paced/await_transfer/access/for_crates/start(datum/bot_brain/bot)
 	var/obj/item/card/id/card = bot.card_in_hand()
 	if(!card || !bot.owner.dropItemToGround(card))
@@ -300,6 +322,8 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	interval_min = 100
 	interval_max = 250
 
+/// The cargo round, one look: a suit if the crates need one, the manifests and the crates off the shuttle, strays, a parcel to somebody's door, empty crates back aboard,
+/// then the console: send the empty shuttle back, call it for an order, or order (what's asked for first, a staple if nothing is).
 /datum/bot_duty/cargo/try_start(datum/bot_brain/bot)
 	bot.mind_air_kit() //the mask off again after a crate fetched out of air it couldn't breathe (goals/refill_internals.dm)
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
@@ -375,6 +399,7 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 		return bot.assign_goal(new /datum/bot_goal/work_cargo_console("order"))
 	return FALSE
 
+/// The next look of the cargo round, a tick after a goal of it succeeds.
 /datum/bot_brain/proc/continue_cargo_round()
 	var/datum/bot_duty/cargo/duty = bot_duty_of(/datum/bot_duty/cargo)
 	continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), src))
@@ -389,26 +414,32 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	/// "order", "call" (bring the shuttle in) or "send" (send it back).
 	var/task
 
+/// task: "order", "call" (bring the shuttle in) or "send" (send it back).
 /datum/bot_goal/work_cargo_console/New(task)
 	. = ..()
 	src.task = task
 	doing = task == "order" ? "putting an order in" : "seeing to the supply shuttle"
 
+/// The nearest working supply console (not a request-only one).
 /datum/bot_goal/work_cargo_console/resolve_target(datum/bot_brain/bot)
 	target = bot.find_cargo_console()
 
+/// Walk to the console, then press its button.
 /datum/bot_goal/work_cargo_console/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cargo/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/press_cargo_console())
 	return list(S)
 
+/// That console is left alone for two minutes.
 /datum/bot_goal/work_cargo_console/on_give_up(datum/bot_brain/bot)
 	if(target)
 		LAZYSET(bot.cargo_blocked, target, world.time + 2 MINUTES)
 
+/// Feasible while the goal has a target to go to.
 /datum/bot_strategy/cargo/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
+/// The console's own effect: "order" puts the pack on the shopping list (asked-for first, not the same pack twice in fifteen minutes), "call" and "send" move the supply shuttle.
 /datum/bot_step/press_cargo_console/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/work_cargo_console/G = bot.current_goal
 	var/obj/machinery/computer/cargo/C = G?.target
@@ -497,15 +528,18 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	doing = "unloading the supply shuttle"
 	var/turf/drop_spot
 
+/// C: the crate to bring into the bay; it's the goal's target.
 /datum/bot_goal/unload_crate/New(obj/structure/closet/crate/C)
 	. = ..()
 	target = C
 
+/// Picks a clear spot in the bay to leave it on; no target without one or without the crate.
 /datum/bot_goal/unload_crate/resolve_target(datum/bot_brain/bot)
 	drop_spot = bot.find_bay_spot()
 	if(QDELETED(target) || !drop_spot)
 		target = null
 
+/// Three tries, each from where the crate is by then: air kit, walk up, grab, pull to the spot, let go.
 /datum/bot_goal/unload_crate/get_strategies(datum/bot_brain/bot)
 	. = list()
 	// A crate being pulled gets left behind when somebody squeezes past in the dock airlock (they end up stood where
@@ -517,18 +551,25 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 		S.steps = list(new /datum/bot_step/kit_up_for_air(), new /datum/bot_step/move_to(), new /datum/bot_step/grab_crate(), to_bay, new /datum/bot_step/let_go_of_crate())
 		. += S
 
+/// In the bay: off the strays list, on the list of what came in (to go back when empty), and the next look of the round.
 /datum/bot_goal/unload_crate/on_success(datum/bot_brain/bot)
 	GLOB.bot_cargo_strays -= target
 	GLOB.bot_cargo_brought_in |= target
 	bot.continue_cargo_round()
 
+/// Lets go, leaves that crate alone for longer each time, and notes it as a stray if it's left outside the bay.
 /datum/bot_goal/unload_crate/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	if(target)
-		LAZYSET(bot.cargo_blocked, target, world.time + 1 MINUTES)
+		// A crate it can't get at (no way to it by its own doors) was tried again every minute: left alone for twice as long each time,
+		// up to eight minutes (Bot Shift batch bm5_ev1 run7, Avery Solano: five give-ups in 9.6 minutes on one crate of silver)
+		var/fails = LAZYACCESS(bot.crate_give_ups, REF(target)) + 1
+		LAZYSET(bot.crate_give_ups, REF(target), fails)
+		LAZYSET(bot.cargo_blocked, target, world.time + (BOT_CARGO_CRATE_REST << min(fails - 1, 3)))
 		if(!QDELETED(target) && !bot_aboard_supply_shuttle(target) && !bot_crate_in_bay(target))
 			GLOB.bot_cargo_strays |= target
 
+/// Takes hold of the crate (pull), from beside it.
 /datum/bot_step/grab_crate/execute(datum/bot_brain/bot)
 	var/obj/structure/closet/crate/C = bot.current_goal?.target
 	if(!istype(C) || QDELETED(C) || !bot.owner.Adjacent(C))
@@ -541,6 +582,7 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	bot.owner.start_pulling(C)
 	return bot.owner.pulling == C ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
+/// Lets go of it in the bay; FAIL if it wasn't in hand or is still aboard the shuttle.
 /datum/bot_step/let_go_of_crate/execute(datum/bot_brain/bot)
 	var/obj/structure/closet/crate/C = bot.current_goal?.target
 	var/had_it = bot.owner.pulling == C
@@ -551,6 +593,7 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	bot_log(bot, "unloaded [C] into the bay")
 	return GOAL_STEP_SUCCESS
 
+/// Whether something is inside the supply shuttle's own areas.
 /proc/bot_aboard_supply_shuttle(atom/A)
 	var/obj/docking_port/mobile/supply/S = SSshuttle.supply
 	return S?.shuttle_areas && S.shuttle_areas[get_area(A)]
@@ -600,22 +643,27 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	on_internals = TRUE //aboard on a mask and tank, as for the unload
 	doing = "signing for a crate"
 
+/// C: the crate whose manifest is to be stamped; it's the goal's target.
 /datum/bot_goal/file_manifest/New(obj/structure/closet/crate/C)
 	. = ..()
 	target = C
 
+/// No target once the manifest is gone or wrong, or without a stamp that approves.
 /datum/bot_goal/file_manifest/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target) || !bot_manifest_to_file(target) || !bot.carried_approval_stamp())
 		target = null
 
+/// Air kit, walk to the crate, tear off the manifest, stamp it and leave it.
 /datum/bot_goal/file_manifest/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cargo/S = new
 	S.steps = list(new /datum/bot_step/kit_up_for_air(), new /datum/bot_step/move_to(), new /datum/bot_step/stamp_manifest())
 	return list(S)
 
+/// Stamped: the next look of the cargo round.
 /datum/bot_goal/file_manifest/on_success(datum/bot_brain/bot)
 	bot.continue_cargo_round()
 
+/// That crate is unloaded with its manifest still on (manifests_passed).
 /datum/bot_goal/file_manifest/on_give_up(datum/bot_brain/bot)
 	if(target)
 		LAZYSET(bot.manifests_passed, REF(target), TRUE)
@@ -676,11 +724,13 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 /datum/bot_goal/unload_crate/return_crate
 	doing = "sending an empty crate back"
 
+/// Picks a spot aboard the docked shuttle, as far from its doors as there is.
 /datum/bot_goal/unload_crate/return_crate/resolve_target(datum/bot_brain/bot)
 	drop_spot = bot.find_shuttle_spot()
 	if(QDELETED(target) || !drop_spot)
 		target = null
 
+/// Air kit for the shuttle's air, walk up, grab, pull aboard, leave it.
 /datum/bot_goal/unload_crate/return_crate/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cargo/S = new
 	var/datum/bot_step/move_to/aboard = new
@@ -690,16 +740,19 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	S.steps = list(kit, new /datum/bot_step/move_to(), new /datum/bot_step/grab_crate(), aboard, new /datum/bot_step/leave_crate_aboard())
 	return list(S)
 
+/// Aboard to be sold: off the list of what came in, on the list of what's going back.
 /datum/bot_goal/unload_crate/return_crate/on_success(datum/bot_brain/bot)
 	GLOB.bot_cargo_brought_in -= target
 	GLOB.bot_cargo_going_back |= target
 	bot.continue_cargo_round()
 
+/// Lets go; that crate isn't tried for two minutes.
 /datum/bot_goal/unload_crate/return_crate/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	if(target)
 		LAZYSET(bot.returns_blocked, REF(target), world.time + 2 MINUTES)
 
+/// Lets go of the crate aboard the shuttle; FAIL if it wasn't in hand or isn't aboard.
 /datum/bot_step/leave_crate_aboard/execute(datum/bot_brain/bot)
 	var/obj/structure/closet/crate/C = bot.current_goal?.target
 	var/had_it = bot.owner.pulling == C
@@ -737,3 +790,5 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 
 #undef BOT_CARGO_KEEP_FOR_ASKS
 #undef BOT_CARGO_ORDER_GAP
+#undef BOT_CARGO_CRATE_REST
+#undef BOT_CARGO_SAME_PACK_GAP
