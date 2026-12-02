@@ -144,3 +144,29 @@
 /datum/bot_scenario/duty/bench/round/busy_hand/release_run()
 	stop_watching()
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Anomalies (goals/anomalies.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// A flux anomaly behind a wall with no door: no kit fetched, no walk started, no give-up. Before the fix the scientist went for the
+/// analyser and signaller, found "no path", gave the goal up and tried again two minutes later (bm5_ev1 run6, Jean Kovac and Skyler Voss,
+/// a flux anomaly in the engine room). Letters: Z the anomaly.
+/datum/bot_scenario/duty/anomaly_flux/walled_off
+	name = "science: a flux anomaly it has no way to isn't gone after, and the goal isn't started to be given up"
+	desc = "A flux anomaly in a room with no door, an analyser and a signaller in the bag. The scientist leaves it alone: no goal is started and given up."
+	time_limit = 12 SECONDS
+	layout = list(
+		"#########",
+		"#B..#...#",
+		"#...#.Z.#",
+		"#...#...#",
+		"#########")
+
+/datum/bot_scenario/duty/anomaly_flux/walled_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.anomaly_rest_until)
+		fail_reason = "went for an anomaly it couldn't reach and gave the goal up"
+		return BOT_GYM_FAIL
+	return world.time - start_time > 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING

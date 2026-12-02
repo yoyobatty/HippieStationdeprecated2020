@@ -23,12 +23,17 @@ GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/fl
 	/// The anomaly duty rests until this world.time after a give-up.
 	var/anomaly_rest_until = 0
 
-/// An anomaly on this level that a scientist would go to, with nobody else already on it.
+/// An anomaly on this level that a scientist would go to, with nobody else already on it, and that it can walk to by doors its own ID opens.
+/// (bm5_ev1 run6, Jean Kovac and Skyler Voss: a flux anomaly in the engine room's shielding, "no path to the reinforced floor
+/// (Engineering)": each went to Technical Storage first and vended a signaller (setting off its motion alarm), then gave up on the walk,
+/// and again two minutes later. A player doesn't fetch the kit for an anomaly they can see they can't reach.)
 /datum/bot_brain/proc/anomaly_to_stop()
 	for(var/obj/effect/anomaly/A in GLOB.poi_list)
 		if(QDELETED(A) || A.z != my_z() || !is_type_in_typecache(A, GLOB.bot_anomalies_worth_it) || !A.aSignal || taken_by_another(A))
 			continue
 		if(gym_run && get_area(A) != get_area(owner))
+			continue
+		if(!can_walk_lawfully_to(A))
 			continue
 		return A
 	return null
