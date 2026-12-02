@@ -53,6 +53,10 @@
 #define BOT_STROLL_SNACK_PERCENT 30
 /// Between one trip to a vending machine and the next, whether or not it sold anything: 1-3 minutes.
 #define BOT_SNACK_GAP rand(600, 1800)
+/// Out of a hundred, each tick (2 s) once its gap is up: a seated bot yawns, sighs or looks about (sit_fidget()). With the gap, one every 25-70 s.
+#define BOT_SIT_EMOTE_PERCENT 30
+/// The least between two of them: 20-60 s.
+#define BOT_SIT_EMOTE_GAP rand(200, 600)
 
 /mob/living/carbon/human
 	var/datum/bot_brain/bot_brain
@@ -74,6 +78,8 @@
 	var/next_emote_time = 0
 	/// While it's seated (a desk, a break, a service, a stroll that ended on a chair) it stays till this, unless work comes up.
 	var/hangout_until = 0
+	/// A Bot Gym scenario about sit_fidget() sets this: a gym bot sat in a chair is otherwise quiet.
+	var/gym_sits_fidget = FALSE
 	/// When the bot will next think about buying something from a vending machine it's standing near.
 	var/next_snack_time = 0
 	/// The machine a stroll in progress is heading for, see try_vend_snack().
@@ -1009,6 +1015,7 @@
 
 	if(owner.buckled)
 		if(world.time < hangout_until)
+			sit_fidget()
 			return
 		owner.buckled.unbuckle_mob(owner, force = TRUE)
 
@@ -1067,6 +1074,15 @@
 			return
 
 	begin_wander_pick()
+
+/// A yawn, a sigh or a look round every half minute or so while sat out a seat's time (hangout_until): the seated stand-stills were the longest
+/// in the batch (a Captain 233 s at its desk, a Cargo Technician 273 s), and a seated bot didn't turn, move or make a sound for all of it. The
+/// same emotes, and the same next_emote_time, as the strolls' in handle_wander().
+/datum/bot_brain/proc/sit_fidget()
+	if(world.time < next_emote_time || !prob(BOT_SIT_EMOTE_PERCENT) || owner.incapacitated() || (gym_run && !gym_sits_fidget))
+		return
+	next_emote_time = world.time + BOT_SIT_EMOTE_GAP
+	owner.emote(pick(GLOB.bot_idle_emotes))
 
 /// A pursuit (bot_pursuits.dm) ended: what each kind does next. A stroll that got there stops a while (wander_dwell_time()) and maybe
 /// sits; one that couldn't has its area written off for a bit (failed_areas) and the next candidate tried. An item or a locker is taken
@@ -1586,3 +1602,5 @@ GLOBAL_LIST_INIT(bot_snack_vendors, typecacheof(list(
 #undef BOT_STROLL_ITEM_PERCENT
 #undef BOT_STROLL_SNACK_PERCENT
 #undef BOT_SNACK_GAP
+#undef BOT_SIT_EMOTE_PERCENT
+#undef BOT_SIT_EMOTE_GAP
