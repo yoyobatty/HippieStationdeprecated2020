@@ -298,7 +298,7 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 			return TRUE
 		return keen ? TRUE : null
 	// The armory's a matter of routine, and that's the Warden's.
-	if(P.department == "security" && work_role() == "Warden" && bot_is_armory_area(get_area(P.doors[1])))
+	if(P.department == "security" && work_role() == "Warden" && length(P.doors) && bot_is_armory_area(get_area(P.doors[1]))) //length(): doors blown out
 		return TRUE
 	return P.shut_for_threat ? FALSE : null
 
@@ -412,7 +412,7 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 		return FALSE
 	var/area/there = get_area(H)
 	for(var/datum/bot_panel/P as anything in my_panels())
-		if(P.is_shut() || P.moving() || !P.open_normally || (P.kind != BOT_PANEL_LOCKDOWN && P.kind != BOT_PANEL_SHUTTERS))
+		if(!length(P.doors) || P.is_shut() || P.moving() || !P.open_normally || (P.kind != BOT_PANEL_LOCKDOWN && P.kind != BOT_PANEL_SHUTTERS))
 			continue
 		var/obj/machinery/door/poddoor/D = P.doors[1]
 		if(get_area(D) != there && get_dist(D, H) > 6)
