@@ -180,6 +180,40 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+/datum/bot_scenario/bm5core/sat_stretch/in_goal
+	name = "idle record: a bot stood still on a goal is on record as being on that goal"
+	desc = "The control for the sat-out stretch: given a walk and told to stay put for eight seconds, then let go. The idle record has to name the goal, or idle_scan.py could no longer find a bot frozen in one."
+	layout = list(
+		"###########",
+		"#B.......G#",
+		"###########")
+
+/// No chair: this one is on its feet.
+/datum/bot_scenario/bm5core/sat_stretch/in_goal/setup()
+	return
+
+/datum/bot_scenario/bm5core/sat_stretch/in_goal/post_spawn()
+	return
+
+/datum/bot_scenario/bm5core/sat_stretch/in_goal/issue_goal()
+	brain.gym_scripted = FALSE
+	brain.stand_still_until = world.time + 8 SECONDS
+	brain.assign_goal(new /datum/bot_goal/walk_up_to(first_marker("G")))
+
+/datum/bot_scenario/bm5core/sat_stretch/in_goal/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/record = ("telemetry_last_idle" in brain.vars) ? brain.vars["telemetry_last_idle"] : null
+	if(!record || record["dur"] < 50)
+		if(world.time < start_time + 18 SECONDS)
+			return BOT_GYM_PENDING
+		fail_reason = "told to stay put for eight seconds on a walk and no idle event of that length was written"
+		return BOT_GYM_FAIL
+	if(record["g"] != "walk_up_to" || record["st"] != BOT_STATE_GOAL)
+		fail_reason = "stood still for [record["dur"] / 10] s on a goal, and the idle record says goal=[record["g"]] state=[record["st"]] pursuit=[record["pk"]]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // The Virologist's word with somebody ill (goals/quiet_jobs.dm)
 // ---------------------------------------------------------------------------------------------

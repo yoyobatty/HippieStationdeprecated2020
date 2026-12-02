@@ -23,6 +23,7 @@
 
 #define BOT_TELEMETRY_SAMPLE_INTERVAL 5 //deciseconds
 #define BOT_TELEMETRY_IDLE_THRESHOLD 30 //deciseconds without movement, action or event
+#define BOT_TELEMETRY_IDLE_LABEL_HOLD 15 //deciseconds a goal, state or pursuit has to last in a stretch to be what the stretch is written down as
 
 GLOBAL_LIST_EMPTY(bot_brains)
 GLOBAL_VAR_INIT(bot_telemetry_running, FALSE)
@@ -45,6 +46,17 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	/// (idle_scan.py's "visit_department stood 273 s" was a Cargo Technician sat in the Cargo Office).
 	var/telemetry_idle_sat = FALSE
 	var/telemetry_idle_why
+	/// What the bot's goal, state and pursuit were for the stretch (telemetry_sample() works them out), not what they were when it closed:
+	/// a desk sitting that a round ended was written as "job_round, follow pursuit, 256 s idle" (idle_scan.py's "stood at a hangout").
+	var/telemetry_idle_goal
+	var/telemetry_idle_state
+	var/telemetry_idle_pursuit
+	/// What the latest idle sample saw, and since when; it becomes the label above once it has lasted BOT_TELEMETRY_IDLE_LABEL_HOLD.
+	var/telemetry_idle_seen_goal
+	var/telemetry_idle_seen_state
+	var/telemetry_idle_seen_pursuit
+	var/telemetry_idle_seen_at = 0
+	var/telemetry_idle_labelled_at = 0
 	/// The last idle event written (the list its log line was made from), for the Bot Gym to read back: a gym's log is a file nobody reads.
 	var/list/telemetry_last_idle
 	/// The last sample it was down, asleep or dead on: a stretch of lying in crit isn't one of standing frozen (idle_scan.py counted 300 s ones).
@@ -217,9 +229,24 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 			telemetry_idle_since = max(telemetry_last_activity, telemetry_down_at)
 			telemetry_idle_sat = FALSE
 			telemetry_idle_why = null
+			telemetry_idle_seen_at = 0
+			telemetry_idle_labelled_at = 0
 		// Noted on every sample of the stretch, since what ends it (a new goal, getting up) is not what it was doing all that while
 		if(owner.buckled)
 			telemetry_idle_sat = TRUE
+		var/goal_type = current_goal?.type
+		if(!telemetry_idle_seen_at || goal_type != telemetry_idle_seen_goal || state != telemetry_idle_seen_state || pursuing_kind != telemetry_idle_seen_pursuit)
+			telemetry_idle_seen_goal = goal_type
+			telemetry_idle_seen_state = state
+			telemetry_idle_seen_pursuit = pursuing_kind
+			telemetry_idle_seen_at = world.time
+		// The first thing seen is what the stretch was; a goal, state or pursuit seen later takes over once it has lasted a second and a half. A
+		// goal that was handed out in the instant before the stretch closed (the round that got a desk sitter up) is the stretch's end, not its cause.
+		if(!telemetry_idle_labelled_at || (telemetry_idle_seen_at > telemetry_idle_labelled_at && world.time - telemetry_idle_seen_at >= BOT_TELEMETRY_IDLE_LABEL_HOLD))
+			telemetry_idle_goal = bot_telemetry_short(telemetry_idle_seen_goal)
+			telemetry_idle_state = telemetry_idle_seen_state
+			telemetry_idle_pursuit = telemetry_idle_seen_pursuit
+			telemetry_idle_labelled_at = telemetry_idle_seen_at
 		telemetry_idle_why ||= holding_duty ? bot_telemetry_short(holding_duty.type) : (world.time < stand_still_until ? "asked" : (world.time < hangout_until ? "hangout" : null))
 	else if(telemetry_idle_since)
 		var/duration = world.time - telemetry_idle_since
@@ -229,7 +256,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 		// doesn't take for a freeze, against standing with nothing at all (tools/bot_gym/idle_scan.py). Of the stretch, not of the
 		// instant it ended: see telemetry_idle_sat.
 		telemetry_last_idle = list("k" = "e", "ev" = "idle", "dur" = duration, "x" = T?.x, "y" = T?.y, "z" = T?.z,
-			"g" = bot_telemetry_short(current_goal?.type), "st" = state, "pk" = pursuing_kind, "sit" = (telemetry_idle_sat || owner.buckled) ? 1 : 0,
+			"g" = telemetry_idle_goal, "st" = telemetry_idle_state, "pk" = telemetry_idle_pursuit, "sit" = (telemetry_idle_sat || owner.buckled) ? 1 : 0,
 			"why" = telemetry_idle_why || (holding_duty ? bot_telemetry_short(holding_duty.type) : (world.time < stand_still_until ? "asked" : (world.time < hangout_until ? "hangout" : null))))
 		telemetry_write(telemetry_last_idle)
 		telemetry_idle_sat = FALSE
@@ -435,3 +462,5 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 		rows += "[biggest] [totals[biggest]] ([longest[biggest]])"
 		totals -= biggest
 	return length(rows) ? jointext(rows, ", ") : "nothing over [floor]"
+
+#undef BOT_TELEMETRY_IDLE_LABEL_HOLD
