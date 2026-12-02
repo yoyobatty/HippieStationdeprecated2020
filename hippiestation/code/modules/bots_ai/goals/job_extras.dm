@@ -50,11 +50,10 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	var/datum/bounty/item/bounty
 	/// The types it's looking for (the top of what the bounty accepts)
 	var/list/roots
-	/// Pieces of what's wanted that Cargo has got together so far.
+	/// When the plan was made (world.time): it's let go after BOT_BOUNTY_LIFE.
 	var/made = 0
 	/// Weakrefs of what's been set down in the bay, and what's been put aboard the shuttle
 	var/list/staged
-	/// Weakrefs of what's been put aboard the supply shuttle.
 	var/list/aboard
 	/// Errands for this bounty given up on: enough and it's dropped (BOT_BOUNTY_FAILS).
 	var/fails = 0
@@ -1067,8 +1066,9 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 	max_clicks = 20
 	/// Who it has put a question to.
 	var/list/asked
+	/// Who a witness named as the killer.
 	var/mob/living/carbon/human/suspect
-	/// Who's told it who.
+	/// The witness who named them.
 	var/mob/living/carbon/human/told_by
 
 /datum/bot_step/paced/question_witnesses/start(datum/bot_brain/bot)
