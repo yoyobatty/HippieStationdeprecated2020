@@ -241,3 +241,30 @@
 	if(bot_transcript_said("nearly flat"))
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// Pushed three tiles from the heater a few seconds into a heat (the lab's crowded, and chemists swap places): it steps back up to the machine
+/// and the heat is done when the screen says it is, not called done from where it's been shoved to.
+/datum/bot_scenario/chem_brew/pushed_off_the_heater
+	name = "chem: knocked away from the heater part way through a heat, it steps back and finishes the sleep toxin"
+	desc = "Run7 of bm5_ev1 (Blake Ferreira): the heat was ended at 445 K of 470 because the chemist had been jostled two tiles off, its last click on the heater was from there, and the batch was 'the mix didn't yield any'. 26 batches in twelve shifts."
+	label = "sleep toxin"
+	time_limit = 150 SECONDS
+	var/pushed = FALSE
+	/// When its beaker went into the heater.
+	var/heating_since = 0
+
+/datum/bot_scenario/chem_brew/pushed_off_the_heater/check()
+	var/list/steps = brain.current_strategy?.steps
+	var/datum/bot_step/paced/run_chem_machine/step = (length(steps) >= brain.current_step_index && brain.current_step_index > 0) ? steps[brain.current_step_index] : null
+	if(!pushed && istype(step) && step.machine_beaker())
+		heating_since = heating_since || world.time
+		if(world.time >= heating_since + 8 SECONDS)
+			var/obj/machinery/chem_heater/H = first_placed("H")
+			var/turf/far = H && locate(H.x + 3, H.y - 1, H.z)
+			if(far && !far.density)
+				pushed = TRUE
+				bot.forceMove(far)
+	if(bot_transcript_said("didn't yield"))
+		fail_reason = "ended the heat short, from where it had been pushed to"
+		return BOT_GYM_FAIL
+	return ..()
