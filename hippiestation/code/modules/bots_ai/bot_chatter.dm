@@ -528,7 +528,7 @@ GLOBAL_LIST_INIT(bot_greeting_words, list("hi", "hello", "hey", "heya", "sup", "
 		return mood_pick(list("Sorry! Going.", "Okay, okay."), list("Fine.", "Alright, alright.", "Jeez, okay."), list("What's your problem?", "Make me.", "Rude."))
 	if(!over_radio && bot_text_has_any(lower_msg, list("excuse me", "scuse me", "'scuse me", "coming through", "make way", "out of my way", "get out of the way", "move over", "move it")))
 		step_aside_for(talker)
-		return pick("Oh, sorry.", "Sorry!", "My bad.", "Go ahead.")
+		return fresh_pick(GLOB.bot_made_way_lines)
 	if(!over_radio && bot_text_has_any(lower_msg, list("i need a doctor", "i need a medic", "get me a doctor", "get me a medic", "call a doctor", "call a medic", "i'm hurt", "im hurt", "i'm dying", "im dying", "heal me", "patch me up", "fix me up",
 		"i need heals", "need heals", "i need a heal", "i'm poisoned", "im poisoned", "i'm bleeding", "im bleeding", "i feel sick", "i'm sick", "im sick")))
 		return help_find_a_doctor(talker)
@@ -791,9 +791,18 @@ GLOBAL_LIST_INIT(bot_tool_words, list(
 	if(!QDELETED(D) && D.density && owner.Adjacent(D) && D.allowed(owner))
 		use_atom(D)
 
+/// Between one "sorry" and the next from one bot, for being walked into. Somebody says it to the odd person who bumps them, not to every bump in
+/// a busy corridor: in twelve 40-minute shifts (batch bm5_ev1) these four stock lines were 2,311 of the crew's 14,270 lines, 16% of everything
+/// said, and half of every line a bot said again within ten minutes ("Sorry." twelve times from one bot).
+#define BOT_BUMP_SAY_GAP (2 MINUTES)
+/// What the odd bump gets, out loud, after it's stepped aside. Said in turn (fresh_pick()), not four lines over and over.
+GLOBAL_LIST_INIT(bot_made_way_lines, list("Oh, sorry.", "Sorry.", "My bad.", "Go ahead.", "Oops, sorry.", "Didn't see you there.", "After you.", "Pardon me."))
+
 /datum/bot_brain
 	/// When it last stepped aside for somebody who walked into it (walked_into_by())
 	var/last_made_way = 0
+	/// When it may next say something about it (BOT_BUMP_SAY_GAP)
+	var/next_bump_say = 0
 
 /// A player walked into it and couldn't get past (living/MobBump()): out of their way, as anybody would. In round-13.09.35 the Captain,
 /// pulling a cuffed chemist out of the CE's office, pushed at an officer stood in the doorway for three seconds, and the officer never moved.
@@ -806,8 +815,9 @@ GLOBAL_LIST_INIT(bot_tool_words, list(
 	if(gone_loud() && !on_my_side(who)) //a traitor in the open isn't polite to the crew
 		return
 	last_made_way = world.time
-	if(step_aside_for(who) && prob(25))
-		bot_say(owner, pick("Sorry.", "Oh, sorry.", "Go ahead.", "My bad."))
+	if(step_aside_for(who) && world.time >= next_bump_say && prob(25))
+		next_bump_say = world.time + BOT_BUMP_SAY_GAP
+		bot_say(owner, fresh_pick(GLOB.bot_made_way_lines))
 
 /// "Excuse me": a step to one side, out of their way.
 /datum/bot_brain/proc/step_aside_for(mob/living/talker)
@@ -1495,3 +1505,4 @@ GLOBAL_LIST_EMPTY(bot_news)
 #undef BOT_CHAT_PROPER
 #undef BOT_CHAT_LOWERCASE
 #undef BOT_CHAT_TERSE
+#undef BOT_BUMP_SAY_GAP
