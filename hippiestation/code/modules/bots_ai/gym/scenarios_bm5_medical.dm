@@ -89,3 +89,61 @@
 		fail_reason = "went to the techfab [trips] times for a grenade's beakers"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Chemistry: not trying again and again what can't work yet
+// ---------------------------------------------------------------------------------------------
+
+/// A batch given up with nothing made since the last one given up: the wait doubles, so a chemist who can't get a beaker isn't back at the
+/// dispenser every two minutes. (The count's preset by name: "before" has no such var, and its wait stays the two minutes.)
+/datum/bot_scenario/chem_brew/second_give_up
+	name = "chem: the second batch given up in a row is left alone for longer than the first"
+	desc = "Run12 of bm5_ev1: one chemist gave a batch up 14 times in 30 minutes, every two, for want of a beaker that wasn't coming. Each give-up with no batch made in between doubles the wait, to ten minutes."
+	time_limit = 60 SECONDS
+	kit_backpack = list(/obj/item/reagent_containers/syringe)
+
+/datum/bot_scenario/chem_brew/second_give_up/brew()
+	return GLOB.bot_medicine_recipes[1] //bicaridine, a pill
+
+/datum/bot_scenario/chem_brew/second_give_up/post_spawn()
+	..()
+	if("chemistry_giveups" in brain.vars)
+		brain.vars["chemistry_giveups"] = 1
+
+/datum/bot_scenario/chem_brew/second_give_up/check()
+	if(!bot_transcript_said("giving up on"))
+		return BOT_GYM_PENDING
+	var/waits = brain.chemistry_blocked_until - world.time
+	if(waits < 3.5 MINUTES)
+		fail_reason = "gave a second batch up in a row and would be back in [round(waits / 600, 0.1)] minutes"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A dispenser it has found flat before, and finds flat again: the wait is longer each time.
+/datum/bot_scenario/chem_brew/flat_again
+	name = "chem: a dispenser found flat for the third time is left for longer than the first time"
+	desc = "Run8 of bm5_ev1: Devon Whitfield read the same flat dispenser's screen nine times in twenty minutes, one every two. The wait doubles each time it's found flat since the bot last made a batch there."
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/chem_brew/flat_again/brew()
+	return GLOB.bot_medicine_recipes[1] //bicaridine, a pill
+
+/datum/bot_scenario/chem_brew/flat_again/setup()
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	D.cell.charge = 60
+
+/datum/bot_scenario/chem_brew/flat_again/post_spawn()
+	..()
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	if("dispenser_flat_finds" in brain.vars)
+		brain.vars["dispenser_flat_finds"] = list(WEAKREF(D) = 2)
+
+/datum/bot_scenario/chem_brew/flat_again/check()
+	if(!bot_transcript_said("nearly flat"))
+		return BOT_GYM_PENDING
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	var/waits = brain.dispensers_flat[WEAKREF(D)] - world.time
+	if(waits < 6 MINUTES)
+		fail_reason = "found the dispenser flat a third time and would be back to it in [round(waits / 600, 0.1)] minutes"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

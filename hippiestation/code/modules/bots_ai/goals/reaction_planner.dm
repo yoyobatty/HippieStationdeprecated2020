@@ -1010,9 +1010,18 @@ GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
 /proc/bot_dispenser_charge_for(obj/machinery/chem_dispenser/D, units)
 	return units / max(D.powerefficiency, 0.01)
 
+/// The first wait it leaves a flat dispenser for, at least, and the longest.
+#define BOT_FLAT_WAIT_FIRST (2 MINUTES)
+#define BOT_FLAT_WAIT_LAST (15 MINUTES)
+/// A machine tick is 2 s and the dispenser recharges on every fifth one (chem_dispenser.dm process()): this many deciseconds between its
+/// recharges.
+#define BOT_DISPENSER_RECHARGE_DS 100
+
 /datum/bot_brain
 	/// Chem dispensers it found too flat for a batch: weakref -> when it's worth looking at the screen again.
 	var/list/dispensers_flat
+	/// How many times running it has found each one flat: weakref -> count. Each find doubles the least it waits (note_if_dispenser_flat()).
+	var/list/dispenser_flat_finds
 
 /// Chem dispensers somebody's said on the medical channel are flat: weakref -> until when it should have charged (note_if_dispenser_flat()).
 /// Each medic found it out for itself, at the machine: in batch bm3_pairD (2026-11-28) 62 batches were walked to a flat dispenser and given up
@@ -1035,11 +1044,17 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 	if(!D || !D.cell || units <= 0)
 		return FALSE
 	var/needed = bot_dispenser_charge_for(D, units)
-	if(D.cell.charge >= needed)
-		return FALSE
-	var/per_ds = max(D.recharge_amount, 1) / 80 //recharge_amount every fourth machine tick, 2 s a tick
-	var/wait = clamp((needed - D.cell.charge) / per_ds, 2 MINUTES, 15 MINUTES)
 	var/datum/weakref/W = WEAKREF(D)
+	if(D.cell.charge >= needed)
+		LAZYREMOVE(dispenser_flat_finds, W) //a batch it can make: the next time it's flat is a first
+		return FALSE
+	// What the recharge takes, and no less than a first look's wait doubled for each time it's found it flat since it last made a batch. The
+	// others at the machine draw it down as it fills (Devon Whitfield, bm5_ev1 run8: nine looks in twenty minutes at 81, 80, 95, 10, 16 and 42
+	// units of what the batch wanted, a screen read every two minutes that was never going to be enough).
+	var/per_ds = max(D.recharge_amount, 1) / BOT_DISPENSER_RECHARGE_DS
+	var/finds = LAZYACCESS(dispenser_flat_finds, W) || 0
+	LAZYSET(dispenser_flat_finds, W, finds + 1)
+	var/wait = clamp(max((needed - D.cell.charge) / per_ds, BOT_FLAT_WAIT_FIRST * (2 ** finds)), BOT_FLAT_WAIT_FIRST, BOT_FLAT_WAIT_LAST)
 	LAZYSET(dispensers_flat, W, world.time + wait)
 	bot_log(src, "[D] is nearly flat ([round(D.cell.charge * D.powerefficiency)]u of energy on its screen, this batch wants [units]u) - leaving it to charge")
 	bot_tally("dispenser too flat for a batch")
@@ -1825,3 +1840,7 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 	/// What somebody asked for is being worked out by the planner (brew_for_requests()): the chemist looks again in a moment, rather than
 	/// brewing something else or leaving the lab for minutes.
 	var/chem_plan_waiting = FALSE
+
+#undef BOT_FLAT_WAIT_FIRST
+#undef BOT_FLAT_WAIT_LAST
+#undef BOT_DISPENSER_RECHARGE_DS
