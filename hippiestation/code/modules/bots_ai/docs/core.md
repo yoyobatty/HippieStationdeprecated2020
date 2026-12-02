@@ -77,9 +77,9 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
   (`wander_area_ok()`), nor to a cell, a shuttle, the AI's turret zone, bare plating on space, a beam or a tesla's reach
   (`is_wanderable_turf()`). It stops on arrival for 1-25 s depending on who's about (`wander_dwell_time()`, `bot_human.dm`), and sits if
   it ended on a chair (40%).
-- **A desk** (`sit_at_desk`, `civilians.dm`): jobs with an office or a post sit there 2-5 minutes, 60% of the time its duty looks (every
-  1.5-4 min). It gets up for work.
-- **A break** (`take_a_break`): 2-6 minutes at the bar, kitchen or dorms, with a friend if one's about, a drink ordered out loud.
+- **A desk** (`sit_at_desk`, `civilians.dm`): jobs with an office or a post sit there 2-5 minutes (`BOT_DESK_SIT_TIME`), 60% of the
+  time its duty looks (every 1.5-4 min, `BOT_DESK_PERCENT`). It gets up for work.
+- **A break** (`take_a_break`): 2-6 minutes (`BOT_BREAK_*`) at the bar, kitchen or dorms, with a friend if one's about, a drink ordered out loud.
 - **Pastimes** by habit (`bot_personality.dm`): smoke, pets, arcade, work-out, a drink; paused while the station is in trouble
   (`bot_station_in_trouble()`). Hunger is not paused.
 - **Meals and drinks** (`eat_and_drink.dm`): peckish below 240-320 nutrition, hungry below 200, which stops work chaining. Raw
@@ -96,7 +96,7 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
 | `take_a_break` | walk to a seat's own tile, sit, order at the bar |
 | `job_round` | one paced step: to each stop, face it, a moment, on; 20% say "rounds done" |
 | `visit_department` | walk to an open department's door, look around |
-| `work_panel` | walk to the button, press it (shut or open), say so for a lockdown |
+| `work_panel` | walk to the button, press it (shut or open), say so for a lockdown. Shutters over a window onto space are kept shut by a keen bot as routine; anything with a doorway among its doors (the Bridge's) only for a threat, like a lockdown |
 | `rummage` | walk to a maintenance locker, open it, keep the best thing or two |
 | `call_shuttle` / `evacuate` | to the console and the box; to departures and a seat |
 | `job_transfer` / `process_transfer` | leave a card at the HoP's door; the HoP reassigns it and brings it back |
@@ -113,11 +113,12 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
 
 ## Gym scenarios
 
-`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll" 1`
+`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker" 1`
 
 Strolls (`stroll:` x4: no maintenance without an ID, no other department's rooms, yes for an engineer and with a maintenance ID), the idle
 record counts a sat stretch as sat, the Virologist tells somebody ill once, a meal isn't raw pastry or butter, the Warden shuts the
-armory shutters once as routine, a mutation sends a bot to Medbay once in five minutes, no stroll into an empty cell. Older groups
+armory shutters once as routine, a mutation sends a bot to Medbay once in five minutes, no stroll into an empty cell, a keen bot doesn't
+shut a blast door in a doorway as good practice (`dept: a keen bot`), `take_in_hand()` turns down a locker (`take in hand: a locker`). Older groups
 that cover this area: `dept:`, `brig:`, `bar:`, `cold room`, `mutation`, `virus`, `warden:`, and the eat and drink ones.
 
 ## Known limits and open items
@@ -129,5 +130,7 @@ that cover this area: `dept:`, `brig:`, `bar:`, `cold room`, `mutation`, `virus`
 - About 40 "can somebody let me out" calls a shift (bm5_ev1: 472 in 12 shifts) remain; the stroll part is fixed here, the rest is lockdowns
   and raids (`bot_departments.dm`, `goals/greytide.dm`) and doors (`bot_doors.dm`).
 - A department's staff opening and shutting a lockdown against each other (the Council Chamber's blast doors, bm5_ev1 runs 2, 6, 8, 10 and 12)
-  is two heads reading the same threat memory differently: not touched.
+  most likely follows a wanted person seen, lost for two minutes (`BOT_THREAT_MEMORY`) and seen again (not checked in the trace). Not touched. The Bridge's shutters shut as "good practice" with the staff inside were the larger part of the "let me out"
+  calls, and are fixed (`bot_panel.walkway`).
+- `bounty: three soaps` (supply) fails on the base build too: "claimed, and the budget's 6980 from 5000".
 - `have_meal` still sends a bot for food in a room its ID doesn't open (the route check passes at the door and fails in front of it).
