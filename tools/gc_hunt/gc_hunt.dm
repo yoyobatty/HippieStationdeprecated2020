@@ -92,6 +92,7 @@ GLOBAL_LIST_INIT(gh_skip_vars, list("vars" = TRUE, "verbs" = TRUE, "overlays" = 
 	gh_log("[D.type] at [round(world.time / 10)]s: refcount [references], [length(hits)] found in [(world.timeofday - started) / 10]s[extra][stat_text]")
 	for(var/hit in hits)
 		gh_log("    [hit]")
+	gh_native(D)
 	// A component still pointing back (parent) isn't the holder that matters: what holds the component? One level up, once.
 	if(!GLOB.gh_component_depth)
 		GLOB.gh_component_depth = TRUE
@@ -108,6 +109,23 @@ GLOBAL_LIST_INIT(gh_skip_vars, list("vars" = TRUE, "verbs" = TRUE, "overlays" = 
 			for(var/hit in comp_hits)
 				gh_log("      held by [hit]")
 		GLOB.gh_component_depth = FALSE
+
+/// What BYOND's own tables say holds D (hippie_refs(), hippie_prof.dll, 2026-12-02): it also sees lists no var holds, which is
+/// where a sleeping proc's locals, walk() or BYOND itself keep a thing ("held by nothing a var shows")
+/proc/gh_native(datum/D)
+	var/list/answer = hippie_refs(D)
+	if(answer["error"])
+		gh_log("  native: [answer["error"]]")
+		return
+	gh_log("  native: [length(answer["hits"])] found in [answer["ms"]] ms")
+	for(var/list/hit in answer["hits"])
+		var/text = "[hit["how"]] of [hit["by"]][hit["type"] ? " [hit["type"]]" : ""][hit["var"] ? ".[hit["var"]]" : ""][hit["index"] ? "\[[hit["index"]]\]" : ""]"
+		if(islist(hit["held_by"]))
+			var/list/ups = list()
+			for(var/list/up in hit["held_by"])
+				ups += "[up["how"]] of [up["by"]][up["type"] ? " [up["type"]]" : ""][up["var"] ? ".[up["var"]]" : ""]"
+			text += ", held by [length(ups) ? jointext(ups, "; ") : "nothing a var shows (a proc's locals, walk(), BYOND)"]"
+		gh_log("    [text]")
 
 /// How a slime came to be deleted: they're the commonest failure, and the search can't see a sleeping proc.
 /mob/living/simple_animal/slime/Destroy()

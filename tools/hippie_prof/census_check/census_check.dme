@@ -1,0 +1,132 @@
+// World for census_check.py (tools/hippie_prof/census_check): known things and known holders, checked against what hippie_prof's
+// census and refs exports read out of BYOND's own tables. Writes its findings to out.txt as "name|expected|got" lines.
+
+/world
+	loop_checks = 0
+
+/datum/leaky
+/datum/leaky/sub
+/datum/holder
+	var/held
+	var/other = 5
+/datum/filler
+/obj/item_x
+	var/held
+/mob/m
+	var/held
+
+var/global/datum/leaky/global_target
+var/global/list/global_list
+
+/proc/note(text)
+	text2file("[text]", "out.txt")
+
+/proc/expect(name, expected, got)
+	note("[name]|[expected]|[got]")
+
+/proc/count_type(path)
+	. = 0
+	for(var/datum/D)
+		if(D.type == path)
+			.++
+	for(var/obj/O in world)
+		if(O.type == path)
+			.++
+	for(var/mob/M in world)
+		if(M.type == path)
+			.++
+
+/proc/name_global(list/hit, held)
+	if(hit["how"] != "global" || isnull(held))
+		return
+	for(var/name in global.vars)
+		if(global.vars[name] == held)
+			hit["by"] = name
+			return
+
+/// A proc that keeps a list in a local and sleeps: nothing but its frame holds that list
+/proc/sleeper(datum/target)
+	var/list/mine = list(target)
+	sleep(600)
+	return mine
+
+/world/New()
+	..()
+	var/prof = world.params["prof"]
+	var/list/keep = list()
+	for(var/i in 1 to 50)
+		keep += new /datum/leaky
+	for(var/i in 1 to 9)
+		keep += new /datum/leaky/sub
+	for(var/i in 1 to 7)
+		keep += new /obj/item_x
+	for(var/i in 1 to 3)
+		keep += new /mob/m
+	var/fillers = text2num(world.params["fillers"]) || 0
+	for(var/i in 1 to fillers)
+		keep += new /datum/filler
+
+	// the census against DM's own count
+	var/list/c = json_decode(call_ext(prof, "census")("50"))
+	note("census ms|0|[c["ms"]]")
+	var/list/by_type = list()
+	for(var/list/pair in c["types"])
+		by_type[pair[1]] = pair[2]
+	for(var/path in list(/datum/leaky, /datum/leaky/sub, /obj/item_x, /mob/m, /datum/filler))
+		if(path == /datum/filler && !fillers)
+			continue
+		expect("census [path]", count_type(path), by_type["[path]"])
+
+	// holders of one target, each kind once
+	var/datum/leaky/target = keep[1]
+	var/datum/holder/H = new
+	H.held = target
+	var/obj/item_x/O = keep[60]
+	O.held = target
+	var/mob/m/M = keep[67]
+	M.held = target
+	global_target = target
+	global_list = list(1, 2, target)
+	var/list/assoc_value = list("key" = target)
+	var/list/assoc_key = list()
+	assoc_key[target] = 3
+	H.other = list(assoc_value, assoc_key) // so both are held by something we can name
+	spawn(0)
+		sleeper(target)
+	sleep(1)
+
+	var/list/r = json_decode(call_ext(prof, "refs")(ref(target), "64"))
+	// globals come back by slot; their names from global.vars, as profiler.dm's hippie_refs() does
+	for(var/list/hit in r["hits"])
+		name_global(hit, target)
+		if(islist(hit["held_by"]))
+			for(var/list/up in hit["held_by"])
+				name_global(up, locate(hit["by"]))
+	note("refs ms|0|[r["ms"]]")
+	var/list/seen = list()
+	for(var/list/hit in r["hits"])
+		var/key = "[hit["how"]]"
+		if(hit["how"] == "var")
+			key += " [hit["type"]].[hit["var"]]"
+		if(hit["how"] == "global")
+			key += " [hit["by"]]"
+		if(hit["how"] == "element" || hit["how"] == "key" || hit["how"] == "value")
+			var/list/up = hit["held_by"]
+			var/list/ups = list()
+			for(var/list/u in up)
+				ups += u["how"] == "var" ? "[u["type"]].[u["var"]]" : (u["how"] == "global" ? "global [u["by"]]" : "[u["how"]] of [u["by"]]")
+			key += " held by [length(ups) ? jointext(ups, "+") : "nothing we can see"]"
+		seen[key] = (seen[key] || 0) + 1
+	for(var/k in seen)
+		note("hit|[k]|[seen[k]]")
+	expect("var on a datum", 1, seen["var /datum/holder.held"])
+	expect("var on an obj", 1, seen["var /obj/item_x.held"])
+	expect("var on a mob", 1, seen["var /mob/m.held"])
+	expect("a global var, by name", 1, seen["global global_target"])
+	expect("element of a global list, by name", 1, seen["element held by global global_list"])
+	expect("an association's value", 1, seen["value held by element of [ref(H.other)]"])
+	expect("an association's key", 1, seen["key held by element of [ref(H.other)]"])
+	// keep (world/New's local) and the sleeping proc's list: lists that only proc frames hold
+	expect("elements of lists only procs hold", 2, seen["element held by nothing we can see"])
+	note("done")
+	shutdown()

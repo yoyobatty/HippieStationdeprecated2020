@@ -43,6 +43,38 @@ GLOBAL_PROTECT(hippie_blackbox)
 		return list("armed" = 0, "stack" = "off: [E.name]")
 	return islist(answer) ? answer : list("armed" = 0, "stack" = "off: no answer")
 
+/// How many things there are of each type, read from BYOND's own tables by hippie_prof.dll (2026-12-02; BYOND 516.1689 only):
+/// list("ms", "datum", "obj", "mob", "list", "list_elements", "image", "area", "client", "types" = list(list("/path", count), ...)),
+/// the top `top` types; list("error" = ...) on another build. About 1 ms with 300,000 datums: a for(var/datum/D) loop takes seconds.
+/proc/hippie_census(top = 100)
+	var/list/answer = json_decode(hippie_prof("census", top))
+	return islist(answer) ? answer : list("error" = "no answer")
+
+/// Everything that holds `thing`, read from BYOND's own tables by hippie_prof.dll (2026-12-02; BYOND 516.1689 only): vars of datums,
+/// objs and mobs, list elements, keys and values, globals. A list holding it is followed one step ("held_by"); a list nothing
+/// holds is held by a proc's locals (a sleeping proc, the proc that made it), walk(), or BYOND itself. ~7 ms with 300,000 datums.
+/// list("ms", "hits" = list(list("how" = "var", "by" = "\[0x...\]", "type", "var"), list("how" = "element", "by", "index",
+/// "held_by" = list(...)), list("how" = "global", "by" = the global's name), ...)). Vars of areas, images and turfs aren't read.
+/proc/hippie_refs(thing)
+	var/list/answer = json_decode(hippie_prof("refs", REF(thing)))
+	if(!islist(answer) || !islist(answer["hits"]))
+		return islist(answer) ? answer : list("error" = "no answer")
+	for(var/list/hit in answer["hits"])
+		hippie_refs_name_global(hit, thing)
+		if(islist(hit["held_by"]))
+			for(var/list/up in hit["held_by"])
+				hippie_refs_name_global(up, locate(hit["by"]))
+	return answer
+
+/// A global hit comes back by its slot ("global #12"): its name is whichever global holds what was looked for
+/proc/hippie_refs_name_global(list/hit, held)
+	if(hit["how"] != "global" || isnull(held))
+		return
+	for(var/name in global.vars)
+		if(global.vars[name] == held)
+			hit["by"] = name
+			return
+
 /datum/controller/subsystem/profiler
 	/// "hippie" when hippie_prof.dll does the profiling, "byond" for world.Profile
 	var/engine = "byond"

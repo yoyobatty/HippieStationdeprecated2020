@@ -20,7 +20,7 @@
  * what called what, not just the proc it ended in: stacks <ms> [count].
  *
  * Exports (call_ext string procs): start, stop, dump [clear], recent <ms>, stacks <ms> [count], status, blackbox [dir] (the crash
- * black box, see its section). Results are JSON.
+ * black box), census [top] and refs <ref> [max] (BYOND's own object tables, 516.1689 only), each in its section. Results are JSON.
  * Build: tools/hippie_prof/build.bat (32-bit, like BYOND).
  */
 #define WIN32_LEAN_AND_MEAN
@@ -1039,6 +1039,320 @@ EXPORT const char *blackbox(int n, char **v) {
 	snprintf(msg, sizeof msg, "{\"armed\":%d,\"stack\":\"%s%s\",\"last\":\"%s\",\"summary\":\"%s\"}", box_writer_thread ? 1 : 0, hook_err ? "off: " : "on",
 		err_json, last_json, line_json);
 	return msg;
+}
+
+/* ---- the census and the reference finder: BYOND's own object tables, read from the game's thread ----
+   byondcore keeps each kind of thing in an array of record pointers (an empty slot is null), found on 516.1689 from its own
+   reference check (1017A070, behind Byond_TestRef) and checked in a test world on 2026-12-02:
+     datum record: +00 type id, +04 its override list (vars set away from the type's default) {entries, u16 count}
+     obj, mob record: +00/+04 loc, +30 override list, +40 type id
+     override entry, 16 bytes: +04 the var's name (a string id), +08 type byte, +0C value
+     list record: +00 elements (8 bytes each: type byte, value), +04 the association tree's root, +0C length
+       tree node: +00 key type, +04 key, +08 value type, +0C value, +10 left, +14 right
+     type table: 0x98-byte records, +00 the path's string id
+     globals: 8-byte values and their count (the names aren't beside them: DM names a global from global.vars)
+   Read on the game's thread (DM calls these), so nothing moves while they look. Other builds are refused: the layouts are this
+   build's. What they can't see: a sleeping proc's src, args and locals, walk(), the vars of areas, images and turfs, and
+   anything BYOND holds inside itself. */
+
+struct census_build { int build; unsigned datums, objs, mobs, lists, areas, images, clients, types, globals, global_count; };
+static const struct census_build census_builds[] = {
+	{1689, 0x431BB0, 0x431BA0, 0x431B98, 0x431CB4, 0x431BA8, 0x431B64, 0x4304C4, 0x431BC8, 0x431C9C, 0x431CA4},
+};
+#define TYPE_RECORD 0x98
+enum { KIND_DATUM, KIND_OBJ, KIND_MOB, KINDS_WITH_VARS };
+
+static const struct census_build *census_layout(void) {
+	init_once();
+	if(!byond_strings) {
+		/* the string table comes from find_byond(); without hooks (an unknown build) there's no layout either */
+		if(ensure_hooked())
+			return NULL;
+	}
+	for(unsigned i = 0; i < sizeof(census_builds) / sizeof(census_builds[0]); i++)
+		if(census_builds[i].build == byond_build)
+			return &census_builds[i];
+	return NULL;
+}
+
+/* one of BYOND's tables: the record pointers and how many slots */
+static void **census_table(unsigned rva, unsigned *count) {
+	char *core = (char *)GetModuleHandleA("byondcore.dll");
+	*count = *(unsigned *)(core + rva + 4);
+	return *(void ***)(core + rva);
+}
+
+static const char *string_of(unsigned id) {
+	if(id >= *byond_strings_len)
+		return "?";
+	struct string *s = (*byond_strings)[id];
+	return s && s->data ? s->data : "?";
+}
+
+static const char *type_path(const struct census_build *b, unsigned type_id) {
+	unsigned count;
+	char *types = (char *)census_table(b->types, &count);
+	if(type_id >= count || !types)
+		return "?";
+	return string_of(*(unsigned *)(types + (size_t)type_id * TYPE_RECORD));
+}
+
+static unsigned kind_table(const struct census_build *b, int kind) {
+	return kind == KIND_DATUM ? b->datums : (kind == KIND_OBJ ? b->objs : b->mobs);
+}
+static const unsigned char kind_ref_type[KINDS_WITH_VARS] = {0x21, 0x02, 0x03};
+static const char *const kind_names[KINDS_WITH_VARS] = {"datum", "obj", "mob"};
+static unsigned record_type(int kind, const char *rec) {
+	return *(const unsigned *)(rec + (kind == KIND_DATUM ? 0x00 : 0x40));
+}
+static const unsigned *record_overrides(int kind, const char *rec, unsigned *count) {
+	const char *at = rec + (kind == KIND_DATUM ? 0x04 : 0x30);
+	*count = *(const unsigned short *)(at + 4);
+	return *(const unsigned *const *)at;
+}
+
+static int cmp_counts(const void *a, const void *b) {
+	unsigned x = ((const unsigned *)a)[1], y = ((const unsigned *)b)[1];
+	return y > x ? 1 : (y < x ? -1 : 0);
+}
+
+/* census [top]: how many datums, objs and mobs there are of each type (the top ones, 100 by default), and how many lists, images,
+   areas and clients: {"ms":..,"datum":N,"obj":N,"mob":N,"list":N,"list_elements":N,"image":N,"area":N,"client":N,
+   "types":[["/path",count],...]} */
+EXPORT const char *census(int n, char **v) {
+	const struct census_build *b = census_layout();
+	if(!b)
+		return "{\"error\":\"census: unsupported BYOND build\"}";
+	int top = (n >= 1 && v && v[0]) ? atoi(v[0]) : 100;
+	if(top < 1)
+		top = 1;
+	long long started = now_us();
+	unsigned type_count;
+	census_table(b->types, &type_count);
+	unsigned *per_type = (unsigned *)calloc(type_count + 1, sizeof(unsigned));
+	unsigned long long totals[KINDS_WITH_VARS] = {0};
+	for(int kind = 0; kind < KINDS_WITH_VARS; kind++) {
+		unsigned count;
+		void **table = census_table(kind_table(b, kind), &count);
+		for(unsigned id = 0; table && id < count; id++) {
+			const char *rec = (const char *)table[id];
+			if(!rec)
+				continue;
+			totals[kind]++;
+			unsigned t = record_type(kind, rec);
+			per_type[t < type_count ? t : type_count]++;
+		}
+	}
+	unsigned long long lists = 0, list_elements = 0;
+	unsigned count;
+	void **table = census_table(b->lists, &count);
+	for(unsigned id = 0; table && id < count; id++)
+		if(table[id]) {
+			lists++;
+			list_elements += *(const unsigned *)((const char *)table[id] + 0x0C);
+		}
+	unsigned long long others[3] = {0};
+	unsigned other_rvas[3] = {b->images, b->areas, 0};
+	for(int k = 0; k < 2; k++) {
+		table = census_table(other_rvas[k], &count);
+		for(unsigned id = 0; table && id < count; id++)
+			others[k] += table[id] != NULL;
+	}
+	{
+		char *core = (char *)GetModuleHandleA("byondcore.dll");
+		unsigned short clients = *(unsigned short *)(core + b->clients + 4);
+		void **ctab = *(void ***)(core + b->clients);
+		for(unsigned id = 0; ctab && id < clients; id++)
+			others[2] += ctab[id] != NULL;
+	}
+	/* the top types */
+	unsigned used = 0;
+	for(unsigned t = 0; t < type_count; t++)
+		used += per_type[t] != 0;
+	unsigned *pairs = (unsigned *)malloc(sizeof(unsigned) * 2 * (used + 1));
+	unsigned k = 0;
+	for(unsigned t = 0; t < type_count; t++)
+		if(per_type[t]) {
+			pairs[k * 2] = t;
+			pairs[k * 2 + 1] = per_type[t];
+			k++;
+		}
+	qsort(pairs, k, sizeof(unsigned) * 2, cmp_counts);
+	struct buf out = {0};
+	char num[256];
+	snprintf(num, sizeof num, "{\"ms\":%.1f,\"datum\":%llu,\"obj\":%llu,\"mob\":%llu,\"list\":%llu,\"list_elements\":%llu,\"image\":%llu,\"area\":%llu,\"client\":%llu,\"types\":[",
+		(now_us() - started) / 1000.0, totals[KIND_DATUM], totals[KIND_OBJ], totals[KIND_MOB], lists, list_elements, others[0], others[1], others[2]);
+	put(&out, num);
+	for(unsigned i = 0; i < k && i < (unsigned)top; i++) {
+		put(&out, i ? ",[" : "[");
+		put_name(&out, type_path(b, pairs[i * 2]));
+		snprintf(num, sizeof num, ",%u]", pairs[i * 2 + 1]);
+		put(&out, num);
+	}
+	put(&out, "]}");
+	free(pairs);
+	free(per_type);
+	return finish(&out);
+}
+
+/* what refs() found */
+struct ref_hit { unsigned char kind; unsigned char holder_type; unsigned holder; unsigned what; }; /* kind: 0 var, 1 list element, 2 list key, 3 list value, 4 global */
+#define REF_HITS_MAX 64
+
+static int value_is(unsigned type_byte, unsigned value, unsigned char want_type, unsigned want) {
+	return (unsigned char)type_byte == want_type && value == want;
+}
+
+/* Everything that holds (want_type, want): vars of datums, objs and mobs, list elements, keys and values, globals */
+static unsigned find_holders(const struct census_build *b, unsigned char want_type, unsigned want, struct ref_hit *hits, unsigned max) {
+	unsigned n = 0;
+	for(int kind = 0; kind < KINDS_WITH_VARS; kind++) {
+		unsigned count;
+		void **table = census_table(kind_table(b, kind), &count);
+		for(unsigned id = 0; table && id < count && n < max; id++) {
+			const char *rec = (const char *)table[id];
+			if(!rec)
+				continue;
+			unsigned vars;
+			const unsigned *e = record_overrides(kind, rec, &vars);
+			for(unsigned i = 0; e && i < vars && n < max; i++)
+				if(value_is(e[i * 4 + 2], e[i * 4 + 3], want_type, want)) {
+					hits[n].kind = 0;
+					hits[n].holder_type = kind_ref_type[kind];
+					hits[n].holder = id;
+					hits[n].what = e[i * 4 + 1];
+					n++;
+				}
+		}
+	}
+	unsigned count;
+	void **lists = census_table(b->lists, &count);
+	for(unsigned id = 0; lists && id < count && n < max; id++) {
+		const char *rec = (const char *)lists[id];
+		if(!rec)
+			continue;
+		const unsigned *elems = *(const unsigned *const *)rec;
+		unsigned length = *(const unsigned *)(rec + 0x0C);
+		for(unsigned i = 0; elems && i < length && n < max; i++)
+			if(value_is(elems[i * 2], elems[i * 2 + 1], want_type, want)) {
+				hits[n].kind = 1;
+				hits[n].holder_type = 0x0F;
+				hits[n].holder = id;
+				hits[n].what = i + 1;
+				n++;
+			}
+		/* the associations: a tree walked with a small stack of our own (it's balanced: depth ~2 log2 n) */
+		const unsigned *stack[96];
+		int top = 0;
+		const unsigned *node = *(const unsigned *const *)(rec + 0x04);
+		if(node)
+			stack[top++] = node;
+		while(top > 0 && n < max) {
+			node = stack[--top];
+			if(value_is(node[2], node[3], want_type, want)) {
+				hits[n].kind = 3;
+				hits[n].holder_type = 0x0F;
+				hits[n].holder = id;
+				hits[n].what = 0;
+				n++;
+			} else if(value_is(node[0], node[1], want_type, want)) {
+				hits[n].kind = 2;
+				hits[n].holder_type = 0x0F;
+				hits[n].holder = id;
+				hits[n].what = 0;
+				n++;
+			}
+			for(int side = 4; side <= 5; side++)
+				if(node[side] && top < 96)
+					stack[top++] = (const unsigned *)node[side];
+		}
+	}
+	char *core = (char *)GetModuleHandleA("byondcore.dll");
+	const unsigned *globals = *(const unsigned *const *)(core + b->globals);
+	unsigned global_count = *(const unsigned *)(core + b->global_count);
+	for(unsigned i = 0; globals && i < global_count && n < max; i++)
+		if(value_is(globals[i * 2], globals[i * 2 + 1], want_type, want)) {
+			hits[n].kind = 4;
+			hits[n].holder_type = 0;
+			hits[n].holder = i;
+			hits[n].what = 0;
+			n++;
+		}
+	return n;
+}
+
+static void put_ref(struct buf *out, unsigned char type, unsigned id) {
+	char num[32];
+	snprintf(num, sizeof num, "\"[0x%x]\"", ((unsigned)type << 24) | id);
+	put(out, num);
+}
+
+static void put_hit(struct buf *out, const struct census_build *b, const struct ref_hit *h) {
+	static const char *const how[] = {"var", "element", "key", "value", "global"};
+	char num[64];
+	put(out, "{\"how\":\"");
+	put(out, how[h->kind]);
+	put(out, "\",\"by\":");
+	if(h->kind == 4) {
+		/* which global: DM names it (hippie_refs() looks through global.vars for what it holds), since the name table beside the
+		   values doesn't line up with them */
+		snprintf(num, sizeof num, "\"global #%u\"", h->holder);
+		put(out, num);
+	} else {
+		put_ref(out, h->holder_type, h->holder);
+	}
+	if(h->kind == 0) {
+		int kind = h->holder_type == 0x21 ? KIND_DATUM : (h->holder_type == 0x02 ? KIND_OBJ : KIND_MOB);
+		unsigned count;
+		void **table = census_table(kind_table(b, kind), &count);
+		put(out, ",\"type\":");
+		put_name(out, h->holder < count && table[h->holder] ? type_path(b, record_type(kind, (const char *)table[h->holder])) : "?");
+		put(out, ",\"var\":");
+		put_name(out, string_of(h->what));
+	} else if(h->kind == 1) {
+		snprintf(num, sizeof num, ",\"index\":%u", h->what);
+		put(out, num);
+	}
+}
+
+/* refs <ref> [max]: everything that holds the thing with that \ref ("[0x21000005]"): vars of datums, objs and mobs, list elements,
+   keys and values, globals. A list that holds it is followed one step: what holds that list ("held_by"; none found means a proc's
+   locals, walk(), or BYOND itself). {"ms":..,"hits":[{"how":"var","by":"[0x21000003]","type":"/datum/x","var":"thing"},
+   {"how":"element","by":"[0xf000012]","index":3,"held_by":[...]},...]} */
+EXPORT const char *refs(int n, char **v) {
+	const struct census_build *b = census_layout();
+	if(!b)
+		return "{\"error\":\"refs: unsupported BYOND build\"}";
+	if(n < 1 || !v || !v[0] || strncmp(v[0], "[0x", 3))
+		return "{\"error\":\"refs: give a \\\\ref, [0x...]\"}";
+	unsigned ref = (unsigned)strtoul(v[0] + 3, NULL, 16);
+	unsigned max = (n >= 2 && v[1]) ? (unsigned)atoi(v[1]) : 32;
+	if(max < 1 || max > REF_HITS_MAX)
+		max = REF_HITS_MAX;
+	long long started = now_us();
+	struct ref_hit hits[REF_HITS_MAX], up[16];
+	unsigned found = find_holders(b, (unsigned char)(ref >> 24), ref & 0xFFFFFF, hits, max);
+	struct buf out = {0};
+	char num[64];
+	put(&out, "{\"hits\":[");
+	for(unsigned i = 0; i < found; i++) {
+		put(&out, i ? "," : "");
+		put_hit(&out, b, &hits[i]);
+		if(hits[i].holder_type == 0x0F) {
+			unsigned ups = find_holders(b, 0x0F, hits[i].holder, up, 16);
+			put(&out, ",\"held_by\":[");
+			for(unsigned j = 0; j < ups; j++) {
+				put(&out, j ? "," : "");
+				put_hit(&out, b, &up[j]);
+				put(&out, "}");
+			}
+			put(&out, "]");
+		}
+		put(&out, "}");
+	}
+	snprintf(num, sizeof num, "],\"ms\":%.1f}", (now_us() - started) / 1000.0);
+	put(&out, num);
+	return finish(&out);
 }
 
 /* status: what it's done */
