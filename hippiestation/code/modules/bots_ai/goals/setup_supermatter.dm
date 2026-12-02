@@ -23,6 +23,11 @@
 #define BOT_SM_CANISTERS_WANTED 2
 /// How far off a spare canister is still worth dragging over.
 #define BOT_SM_HAUL_REACH 45
+/// The wait before an engineer tries a part of the crystal's setup it gave up on again, in deciseconds: this much, times the number of
+/// times it has given up on that part so far, up to BOT_SM_RETRY_STEPS times.
+#define BOT_SM_RETRY_MIN 600
+#define BOT_SM_RETRY_MAX 1200
+#define BOT_SM_RETRY_STEPS 4
 
 /// The pumps on the cooling loop, by the names the maps give them. "External Gas to Loop" is the pair right beside the
 /// nitrogen ports: with those shut the canisters are wrenched down and none of it gets anywhere. Nothing with "Atmos" in
@@ -34,6 +39,11 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 	"Hot to Cold Loop", "Filtered Loop to Chamber", "Filter to Freezer", "Freezer Return", "Freezer Bypass", "Cooling to Unfiltered",
 	"External Gas to Loop", "Thermo to Gas",
 ))
+
+/datum/bot_brain
+	/// REF(part) -> how many times this bot has given up on that part of the crystal's setup (setup_supermatter on_give_up()). Text keys,
+	/// so a deleted part isn't held by it.
+	var/list/sm_part_fails
 
 /// The crystal this bot could be setting up: the station's engine, on a map with no tesla to start instead.
 /datum/bot_brain/proc/station_crystal()
@@ -372,11 +382,17 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 /datum/bot_goal/setup_supermatter/on_success(datum/bot_brain/bot)
 	bot.continue_supermatter_round()
 
+/// Each give-up on the same part makes the wait before this engineer tries it again longer (1-2 minutes, then 2-4, up to 4-8), so a part
+/// nobody can get at (an emitter the others' beams have shut in) isn't retried every couple of minutes for the rest of the shift: three
+/// Meta engineers gave up on one emitter 28 times in 71 minutes (bm5_ev1 run10). A part that gets done stops being asked about, so the
+/// count needs no resetting.
 /datum/bot_goal/setup_supermatter/on_give_up(datum/bot_brain/bot)
 	if(bot.owner.pulling == target)
 		bot.owner.stop_pulling()
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		var/fails = LAZYACCESS(bot.sm_part_fails, REF(target)) + 1
+		LAZYSET(bot.sm_part_fails, REF(target), fails)
+		LAZYSET(bot.failed_engine_parts, target, world.time + rand(BOT_SM_RETRY_MIN, BOT_SM_RETRY_MAX) * min(fails, BOT_SM_RETRY_STEPS))
 
 /datum/bot_strategy/setup_supermatter/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -536,3 +552,6 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 #undef BOT_SM_EMITTERS_NEEDED
 #undef BOT_SM_CANISTERS_WANTED
 #undef BOT_SM_HAUL_REACH
+#undef BOT_SM_RETRY_MIN
+#undef BOT_SM_RETRY_MAX
+#undef BOT_SM_RETRY_STEPS

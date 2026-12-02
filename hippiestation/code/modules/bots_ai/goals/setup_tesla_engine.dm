@@ -837,6 +837,12 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 
 /// Off the tile in front of it before it's switched on: an emitter fires straight out of its muzzle into whoever is
 /// there. A Chief Engineer switched one on from that tile, took four beams walking away and died of them.
+/// Only to a side the bot can walk to: on Meta the third supermatter emitter stands in a one-tile alcove, and the tile behind
+/// it is only reachable across the other two emitters' beams. An engineer already at its muzzle set off for the far side,
+/// found no way, and gave the emitter up with its hand a tile from the switch; the beams then shut the muzzle off too and three
+/// engineers retried it every couple of minutes for the rest of the shift (bm5_ev1 run10, Sage Whitlock, Marlow Singh, Drew
+/// Halvorsen). With no side to go to it switches it on from the muzzle: the first shot is seconds away and watch_emitter_fire()
+/// and try_escape_beam() see to getting out of its line after.
 /datum/bot_step/stand_clear_of_emitter/execute(datum/bot_brain/bot)
 	var/obj/machinery/power/emitter/E = bot.current_goal?.target
 	if(!E || QDELETED(E))
@@ -844,11 +850,26 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	var/turf/muzzle = get_step(E, E.dir)
 	if(get_turf(bot.owner) != muzzle)
 		return GOAL_STEP_SUCCESS
+	var/turf/side = bot.emitter_side_to_stand(E, muzzle)
+	if(!side)
+		return GOAL_STEP_SUCCESS
+	bot.pursue(side, "goal", force = TRUE)
+	return GOAL_STEP_PENDING
+
+/// A tile beside the emitter, off its muzzle, that this bot has a route to from where it stands. Null if there is none.
+/datum/bot_brain/proc/emitter_side_to_stand(obj/machinery/power/emitter/E, turf/muzzle)
+	var/obj/item/card/id/id_card = owner.get_idcard(TRUE)
+	begin_reach_scope() //the routes to each side share one flood (bot_path_to(), bot_pathing_permissive.dm)
 	for(var/turf/open/beside in get_adjacent_open_turfs(E))
-		if(beside != muzzle && !is_blocked_turf(beside, TRUE))
-			bot.pursue(beside, "goal", force = TRUE)
-			return GOAL_STEP_PENDING
-	return GOAL_STEP_SUCCESS
+		if(beside == muzzle || is_blocked_turf(beside, TRUE))
+			continue
+		pathing_no_tailgating = current_goal?.lawful && !is_shut_in() //the rules the walk itself will follow (try_path_to_no_climb())
+		var/list/path = bot_path_to(beside, /turf/proc/Distance_cardinal, /turf/proc/bot_reachable_strict, id_card, !can_path_through_space())
+		pathing_no_tailgating = FALSE
+		if(length(path))
+			. = beside
+			break
+	end_reach_scope()
 
 /datum/bot_strategy/activate_emitter/is_feasible(datum/bot_brain/bot)
 	return TRUE
