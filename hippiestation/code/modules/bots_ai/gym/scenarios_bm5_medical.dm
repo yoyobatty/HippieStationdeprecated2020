@@ -654,3 +654,44 @@
 		if(!fab?.malfunctions)
 			fail_reason = "the techfab never malfunctioned"
 			return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// A last pill with nothing in it
+// ---------------------------------------------------------------------------------------------
+
+/// A ChemMaster that hands out one pill too many, with nothing in it: what 167 of the 413 batches of bm5_after_1 came out with (attack.log:
+/// "transferred reagents (no reagents)" for the last pill of a batch). The machine's own count is fine in every run the gym has made of it, so the
+/// cause isn't known; this is the symptom.
+/obj/machinery/chem_master/short_changes
+
+/obj/machinery/chem_master/short_changes/ui_act(action, params)
+	. = ..()
+	if(action == "create" && .)
+		var/obj/item/reagent_containers/pill/empty = new(drop_location())
+		empty.name = "bicaridine pill"
+
+/// A bicaridine batch at a ChemMaster that makes a pill too many: the empty one isn't carried to the fridge.
+/datum/bot_scenario/chem_brew/empty_last_pill
+	name = "chem: the ChemMaster leaves an empty pill with the batch, so the chemist throws it away and keeps the full ones"
+	desc = "bm5_after_1: a quarter of the multi-pill batches had a last pill with nothing in it, and doctors took them from the fridge by name."
+	time_limit = 90 SECONDS
+
+/datum/bot_scenario/chem_brew/empty_last_pill/brew()
+	return GLOB.bot_medicine_recipes[1] //bicaridine, a pill
+
+/datum/bot_scenario/chem_brew/empty_last_pill/build_tile(turf/T, char)
+	if(char == "M")
+		place(char, new /obj/machinery/chem_master/short_changes(T))
+		return
+	return ..()
+
+/datum/bot_scenario/chem_brew/empty_last_pill/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("produced")) //(the line the batch ends with)
+		return BOT_GYM_PENDING
+	for(var/obj/item/reagent_containers/pill/P in bot.GetAllContents(/obj/item/reagent_containers/pill))
+		if(P.reagents.total_volume < 0.5)
+			fail_reason = "carried an empty pill"
+			return BOT_GYM_FAIL
+	return ..()
