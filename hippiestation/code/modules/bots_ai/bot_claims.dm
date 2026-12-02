@@ -254,7 +254,6 @@ GLOBAL_LIST_INIT(bot_claim_words, list("on it", "i'm on it", "im on it", "i got 
 /datum/bot_request_kind/run_sleeper/heard_by(datum/bot_brain/bot, named)
 	return TRUE
 
-/// The sleeper the caller is lying in, or null.
 /datum/bot_request_kind/run_sleeper/proc/sleeper_of(datum/bot_request/R)
 	var/mob/living/who = R.caller_ref?.resolve()
 	return istype(who?.loc, /obj/machinery/sleeper) ? who.loc : null
@@ -295,7 +294,6 @@ GLOBAL_LIST_INIT(bot_claim_words, list("on it", "i'm on it", "im on it", "i got 
 	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_offer_request), R), rand(15, 30))
 	return TRUE
 
-/// Takes on running this sleeper for the patient in it, as a goal.
 /datum/bot_brain/proc/run_sleeper_for(obj/machinery/sleeper/S, mob/living/carbon/human/H)
 	return assign_goal(new /datum/bot_goal/run_sleeper(S, H))
 
@@ -423,7 +421,6 @@ GLOBAL_LIST_INIT(bot_claim_words, list("on it", "i'm on it", "im on it", "i got 
 			continue
 		finish_sleeper(R, H, S)
 
-/// The AI is done with a sleeper it was running: forgets it, and if the patient still needs a doctor sends one.
 /datum/bot_silicon/ai/proc/finish_sleeper(datum/bot_request/R, mob/living/carbon/human/H, obj/machinery/sleeper/S)
 	LAZYREMOVE(running_sleepers, R)
 	LAZYREMOVE(sleeper_idle_since, R)

@@ -192,7 +192,6 @@ GLOBAL_VAR_INIT(bot_ghosts_last_said, 0)
 		what = "brute"
 	return list(what, killer)
 
-/// How it'd say it died in deadchat: by name if it knows who did it, else by what.
 /mob/dead/observer/bot_ghost/proc/death_line()
 	var/killer = LAZYACCESS(how_died, 2)
 	if(killer)

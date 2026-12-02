@@ -62,7 +62,6 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		hunger_point = rand(240, 320)
 	return owner.nutrition < hunger_point
 
-/// Below BOT_NUTRITION_HUNGRY: food comes before work now.
 /datum/bot_brain/proc/is_hungry()
 	return owner.nutrition < BOT_NUTRITION_HUNGRY && !HAS_TRAIT(owner, TRAIT_NOHUNGER)
 
@@ -77,7 +76,6 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	// Not out of a box of ingredients or a bag of produce - that's somebody's work, their own included.
 	return !istype(F.loc, /obj/item/storage/box/ingredients) && !istype(F.loc, /obj/item/storage/bag)
 
-/// Something edible it has on it, anywhere in its things, or null.
 /datum/bot_brain/proc/carried_food()
 	for(var/obj/item/reagent_containers/food/snacks/F in owner.GetAllContents())
 		if(is_edible_now(F))

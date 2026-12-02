@@ -27,7 +27,6 @@ GLOBAL_VAR_INIT(bot_ai_log, bot_ai_files_wanted())
 /// (bot_chat.dm) writes it compressed to bot_trace.log.zst, never to admin chat or game.log.
 GLOBAL_VAR_INIT(bot_ai_verbose, bot_ai_files_wanted())
 
-/// Admin verb: a bot crew member in a job of the admin's choosing, through the ordinary late-join pipeline (spawn_bot_crew_member()).
 /client/proc/admin_spawn_bot_crew()
 	set name = "Spawn Bot Crew Member"
 	set category = "Fun"
@@ -58,7 +57,6 @@ GLOBAL_VAR_INIT(bot_ai_verbose, bot_ai_files_wanted())
 	else
 		to_chat(usr, "<span class='warning'>Failed to spawn bot crew member as [rank] - is the round in progress, or did the slot just fill?</span>")
 
-/// Admin verb: bot_log() lines to admin chat as well as game.log, on or off.
 /client/proc/admin_toggle_bot_ai_log()
 	set name = "Toggle Bot AI Log"
 	set category = "Fun"
@@ -69,7 +67,6 @@ GLOBAL_VAR_INIT(bot_ai_verbose, bot_ai_files_wanted())
 	GLOB.bot_ai_debug = !GLOB.bot_ai_debug
 	message_admins("[key_name(usr)] turned bot AI logging in admin chat [GLOB.bot_ai_debug ? "ON" : "OFF"].")
 
-/// Admin verb: the detailed trace (bot_log_verbose(): route passes, stuck diagnostics) to bot_trace.log.zst, on or off. Never to admin chat.
 /client/proc/admin_toggle_bot_ai_verbose()
 	set name = "Toggle Bot AI Verbose Log"
 	set category = "Fun"

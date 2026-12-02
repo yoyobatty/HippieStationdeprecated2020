@@ -318,7 +318,6 @@ GLOBAL_LIST_EMPTY(bot_seat_claims)
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/settle_for_shuttle())
 	return list(S)
 
-/// Lets go of the seat it had its eye on aboard the shuttle (GLOB.bot_seat_claims).
 /datum/bot_goal/evacuate/proc/release_seat(datum/bot_brain/bot)
 	if(seat && GLOB.bot_seat_claims[seat] == bot)
 		GLOB.bot_seat_claims -= seat

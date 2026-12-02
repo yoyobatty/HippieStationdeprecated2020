@@ -83,7 +83,6 @@ GLOBAL_DATUM_INIT(bot_population, /datum/bot_population, new)
 		if(L.stat != DEAD && L.mind?.assigned_role)
 			.++
 
-/// Whether the job has a free slot.
 /datum/bot_population/proc/job_open(title)
 	var/datum/job/J = SSjob.GetJob(title)
 	return J && (J.total_positions == -1 || J.current_positions < J.total_positions)
@@ -190,7 +189,6 @@ GLOBAL_DATUM_INIT(bot_population, /datum/bot_population, new)
 	. = ..()
 	OnRoundstart(CALLBACK(GLOB.bot_population, TYPE_PROC_REF(/datum/bot_population, round_started)))
 
-/// Admin verb: set the crew size the round is kept at.
 /client/proc/admin_set_bot_crew_target()
 	set name = "Set Bot Crew Target"
 	set category = "Fun"

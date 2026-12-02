@@ -41,7 +41,6 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 	log_file = hippie_log_compressed("[GLOB.log_directory]/player_telemetry.jsonl")
 	sample_loop()
 
-/// Writes a sample of the player's body every PLAYER_LOG_SAMPLE_INTERVAL for as long as the round runs.
 /datum/player_log/proc/sample_loop()
 	set waitfor = FALSE
 	while(TRUE)
@@ -75,13 +74,11 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 	body.player_log = null
 	body = null
 
-/// One JSON line, stamped with the game time and the body's name, to player_telemetry.jsonl.
 /datum/player_log/proc/write(list/record)
 	record["t"] = world.time
 	record["b"] = body ? body.real_name : "?"
 	WRITE_LOG(log_file, json_encode(record))
 
-/// An event line (click, key, step, drag, ui_action...) with where the body is and its health.
 /datum/player_log/proc/log_event(kind, list/fields)
 	var/list/record = list("k" = "e", "ev" = kind)
 	if(fields)
@@ -94,7 +91,6 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 	record["hp"] = body?.health
 	write(record)
 
-/// What's in the active and inactive hand, by name: the same two fields bot_telemetry.dm writes.
 /datum/player_log/proc/hands()
 	var/obj/item/A = body.get_active_held_item()
 	var/obj/item/B = body.get_inactive_held_item()
@@ -210,7 +206,6 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 	record += hands()
 	log_event("click", record)
 
-/// A drag from one thing onto another.
 /datum/player_log/proc/dragged(atom/from, atom/over)
 	if(istype(from) && istype(over))
 		log_event("drag", list("from" = "[from.name]", "from_type" = bot_telemetry_short(from.type), "over" = "[over.name]", "over_type" = bot_telemetry_short(over.type)))
@@ -251,7 +246,6 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 	P.stepping = FALSE
 	P.tried_step(src, direct, from)
 
-/// The keys held down as one string ("w+shift").
 /datum/player_log/proc/held_keys(client/C)
 	var/list/held = list()
 	for(var/i in 1 to HELD_KEY_BUFFER_LENGTH)
@@ -284,7 +278,6 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 		record["via"] = via
 	log_event("key", record)
 
-/// A key let go of: what it changed.
 /datum/player_log/proc/key_came_up(client/C, key, list/before, via)
 	if(!body)
 		return
@@ -346,7 +339,6 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 		user.player_log.used_ui(src_object, action, href_list)
 	return ..()
 
-/// A button pressed in a machine's window (ui_act()/Topic()): the machine, the action and its details.
 /datum/player_log/proc/used_ui(datum/machine, action, list/href_list)
 	var/list/details = href_list.Copy()
 	details -= "action"

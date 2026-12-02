@@ -142,7 +142,6 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		return FALSE
 	return TRUE
 
-/// Lets go of the claim (GLOB.bot_work_claims) on this goal's target, if it's this bot's. Only an `exclusive` goal makes one.
 /datum/bot_brain/proc/release_claim(datum/bot_goal/goal)
 	if(goal?.exclusive && goal.target && GLOB.bot_work_claims[REF(goal.target)] == src)
 		GLOB.bot_work_claims -= REF(goal.target)
@@ -425,7 +424,6 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	saw_any_tool = FALSE
 	return result ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
-/// The timer's callback for the next grab, unless the goal has moved on in the meantime.
 /datum/bot_step/pickup_tool_from_target/proc/continue_grab(datum/bot_brain/bot)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return //goal moved on (succeeded/failed/replaced) while we were waiting - don't act on stale state
@@ -506,7 +504,6 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	// cooldown clock with the engine room.
 	var/list/failed_atmos_parts
 
-/// Whether acquire_tool tried this target and failed lately (failed_tool_targets).
 /datum/bot_brain/proc/is_failed_tool_target(atom/A)
 	var/cooldown = LAZYACCESS(failed_tool_targets, A)
 	return cooldown && world.time < cooldown
@@ -670,7 +667,6 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	try_next_strategy()
 	return TRUE
 
-/// Starts the next strategy that's feasible; with none left the goal is given up.
 /datum/bot_brain/proc/try_next_strategy()
 	if(!current_goal || !current_goal.strategies || !current_goal.strategies.len)
 		give_up_goal()
@@ -685,7 +681,6 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	bot_log(src, "trying [S.type] for [current_goal.type] (target: [current_goal.target] @ [bot_coord(get_turf(current_goal.target))])")
 	run_current_step()
 
-/// Runs the step the goal is on, and goes on from there unless it's still pending.
 /datum/bot_brain/proc/run_current_step()
 	if(QDELETED(owner))
 		return //the body went while a click or a walk was asleep, and its goal's next step is what woke: nobody to run it with (a kill-mode gym, bot-gym-kill)
@@ -708,7 +703,6 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		return
 	advance_goal_step(result == GOAL_STEP_SUCCESS)
 
-/// A walk the current step was waiting on ended: on to the next step if it got there, else the strategy fails.
 /datum/bot_brain/proc/on_goal_pursuit_finished(atom/target, success)
 	bot_log_verbose(src, "on_goal_pursuit_finished: target=[target], success=[success]")
 	advance_goal_step(success)
@@ -738,7 +732,6 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		bot_say(owner, current_goal.flavor_success)
 	end_goal()
 
-/// No strategy worked: noted for the failure memory, on_give_up() lets the goal say why it won't be picked again, the goal ends.
 /datum/bot_brain/proc/give_up_goal()
 	note_gave_up(current_goal) //admin/bot_crew_panel.dm: before the line below, which would be the last line it has
 	bot_log(src, "giving up on [current_goal?.type] (target: [current_goal?.target] @ [bot_coord(get_turf(current_goal?.target))])")
@@ -827,7 +820,6 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		owner.toggle_move_intent()
 	walking_for_goal = should_walk
 
-/// Picks the parked goal up again, at the step it was on.
 /datum/bot_brain/proc/resume_goal()
 	if(!current_goal || !current_strategy)
 		state = BOT_STATE_WANDER

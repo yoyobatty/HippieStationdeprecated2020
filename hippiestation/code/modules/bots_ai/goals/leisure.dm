@@ -18,7 +18,6 @@
 // A smoke
 // ---------------------------------------------------------------------------------------------
 
-/// A pack on it with a cigarette left in it, or null.
 /datum/bot_brain/proc/carried_cigarette_pack()
 	for(var/obj/item/storage/fancy/cigarettes/P in owner.GetAllContents())
 		if(locate(/obj/item/clothing/mask/cigarette) in P)
