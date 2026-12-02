@@ -202,6 +202,46 @@
 	bot_refresh_hazards()
 	return ..()
 
+/// An emitter isn't the next to be lit with somebody stood in front of it (the supermatter's emitters are lit one at a time by whoever's free).
+/datum/bot_scenario/emitter_line_occupied
+	name = "emitter: somebody stood in front of it holds it back from being lit, and it's free again when they've gone"
+	desc = "An emitter firing east down a corridor, somebody three tiles along it. The supermatter's engineers light its emitters one by one, and an emitter isn't the next while somebody's in its line of fire (emitter_line_occupied()), which is where its first shots go."
+	layout = list(
+		"##########",
+		"#B.e.....#",
+		"#........#",
+		"##########")
+	time_limit = 8 SECONDS
+	var/obj/machinery/power/emitter/emitter
+	var/mob/living/carbon/human/stander
+	var/occupied_with
+	var/occupied_without
+
+/datum/bot_scenario/emitter_line_occupied/issue_goal()
+	return
+
+/datum/bot_scenario/emitter_line_occupied/setup()
+	emitter = place("e", new /obj/machinery/power/emitter/anchored(first_marker("e")))
+	emitter.setDir(EAST)
+
+/datum/bot_scenario/emitter_line_occupied/post_spawn()
+	var/turf/e_at = get_turf(emitter)
+	stander = stand_in(locate(e_at.x + 3, e_at.y, e_at.z), "Pat Stander")
+	occupied_with = call("/proc/emitter_line_occupied")(emitter) //by name: the build before has no such proc, and stops here
+	stander.forceMove(locate(e_at.x + 3, e_at.y + 1, e_at.z)) //a step to the side
+	occupied_without = call("/proc/emitter_line_occupied")(emitter)
+
+/datum/bot_scenario/emitter_line_occupied/check()
+	if(isnull(occupied_with))
+		return BOT_GYM_PENDING
+	if(!occupied_with)
+		fail_reason = "somebody three tiles along its line of fire and it reads as clear"
+		return BOT_GYM_FAIL
+	if(occupied_without)
+		fail_reason = "nobody in its line and it reads as occupied"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // Atmospherics pumps, a click each (setup_atmospherics.dm)
 // ---------------------------------------------------------------------------------------------

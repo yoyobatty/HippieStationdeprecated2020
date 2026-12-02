@@ -244,7 +244,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 			continue
 		if(E.active)
 			firing++
-		else if(!next && sm_part_free(E))
+		else if(!next && sm_part_free(E) && !emitter_line_occupied(E)) //not with somebody stood in front of it (setup_tesla_engine.dm)
 			next = E
 	return firing < BOT_SM_EMITTERS_NEEDED ? next : null
 
