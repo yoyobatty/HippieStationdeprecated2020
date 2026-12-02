@@ -23,6 +23,15 @@
 // distance and let the water travel in.
 
 #define FIRE_IMMUNE_SPRAY_RANGE 1 //full heat immunity - close enough to be efficient
+/// How far it sees a fire on a look round (view()), in tiles; with fewer hotspots than FIRE_MANY_HOTSPOTS on the station a cheap check that none
+/// is near comes first (can_see_active_fire()).
+#define FIRE_SIGHT_RANGE 7
+#define FIRE_MANY_HOTSPOTS 60
+/// A radio call about a fire: this bot says no more for BOT_FIRE_SAY_REST, and nobody calls the same room again for BOT_FIRE_ROOM_REST.
+#define BOT_FIRE_SAY_REST (30 SECONDS)
+#define BOT_FIRE_ROOM_REST (2 MINUTES)
+/// Below this share of its health a firefighter leaves the fire to others.
+#define BOT_FIRE_MIN_HEALTH 0.5
 #define FIRE_UNPROTECTED_SPRAY_RANGE 4 //no heat protection at all - stay outside the flame, near the edge of the extinguisher's own reach (power=5, extinguisher.dm) instead of standing in it
 
 /// Engineers and atmos techs, whose job a fire is.
@@ -51,14 +60,14 @@ GLOBAL_LIST_EMPTY(bot_fire_reports)
 /// Not a firefighter's fire: radioed in, once a place, and kept clear of (the flames are a hazard on its routes, bot_hazards.dm). The
 /// place is the fire's, not where the bot's stood looking at it: that's what the engineers hearing it go to (heard_of_fire()).
 /datum/bot_brain/proc/report_fire(area/A)
-	next_fire_report_time = world.time + 30 SECONDS
+	next_fire_report_time = world.time + BOT_FIRE_SAY_REST
 	if(!A || world.time < GLOB.bot_fire_reports[A])
 		return
 	if(!can_radio())
 		if(try_fire_alarm(A, TRUE))
-			GLOB.bot_fire_reports[A] = world.time + 2 MINUTES
+			GLOB.bot_fire_reports[A] = world.time + BOT_FIRE_ROOM_REST
 		return
-	GLOB.bot_fire_reports[A] = world.time + 2 MINUTES
+	GLOB.bot_fire_reports[A] = world.time + BOT_FIRE_ROOM_REST
 	var/where = get_area_name(A, TRUE)
 	bot_say(owner, ";[pick("Fire in [where]!", "There's a fire in [where], engineering!", "Fire! [where]!", "We've got a fire in [where].")]")
 	bot_tally("reported a fire")
@@ -322,16 +331,16 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	var/turf/here = get_turf(owner)
 	if(!here)
 		return null
-	if(length(fires) < 60)
+	if(length(fires) < FIRE_MANY_HOTSPOTS)
 		var/near = FALSE
 		for(var/obj/effect/hotspot/F as anything in fires)
-			if(F.z == here.z && get_dist(F, here) <= 7 && !bot_fire_meant_to_burn(F.loc))
+			if(F.z == here.z && get_dist(F, here) <= FIRE_SIGHT_RANGE && !bot_fire_meant_to_burn(F.loc))
 				near = TRUE
 				break
 		if(!near)
 			return null
 	var/obj/effect/hotspot/seen
-	for(var/obj/effect/hotspot/H in view(7, owner))
+	for(var/obj/effect/hotspot/H in view(FIRE_SIGHT_RANGE, owner))
 		if(QDELETED(H) || bot_fire_meant_to_burn(H.loc))
 			continue
 		learn_of_fire(get_area(H), "saw it")
@@ -387,6 +396,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 // approaching from - not full pathfinding-aware, but pursue() (bot_movement.dm) already
 // routes to the nearest REACHABLE point near any target it can't stand exactly on, so an
 // unreachable exact tile here still resolves to somewhere safely nearby in practice.
+/// A floor tile in view of the fire and out of the flames to spray it from, `range` tiles back, on its own side; falls back to a tile straight back along the way it came.
 /datum/bot_brain/proc/find_safe_spray_turf(turf/fire_turf, range)
 	var/turf/bot_turf = get_turf(owner)
 	if(!fire_turf || !bot_turf)
@@ -411,7 +421,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 		return FALSE
 	// Alight, or already burnt half to death: somebody else's fire to fight. An engineer at half health and still burning went back
 	// for an extinguisher, then to fix the cable in the same fire.
-	if(owner.on_fire || owner.health < owner.maxHealth * 0.5)
+	if(owner.on_fire || owner.health < owner.maxHealth * BOT_FIRE_MIN_HEALTH)
 		return FALSE
 	if(!length(SSair.hotspots) || !LAZYLEN(fires_known)) //none it knows of: no goal to find that out
 		return FALSE
@@ -420,6 +430,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 // Same immediate-rechain idea as continue_contamination_round() (respond_to_
 // contamination.dm) - finish one fire, go straight to the next instead of waiting out
 // the normal wander pace.
+/// After a fire is put out: looks at once for the next one, then the room's alarm to reset.
 /datum/bot_brain/proc/continue_fire_response_round(area/fought)
 	continue_goal_chain(CALLBACK(src, PROC_REF(after_fire_round), fought))
 
@@ -477,6 +488,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 // subtype. Suspended as a sub-goal rather than searched inline here, same as
 // gear_up_eva.dm's own tank-fetch - the outer goal (this fire) resumes automatically
 // once it's satisfied.
+/// An extinguisher in hand to start with: from a wall cabinet by a click, else any it can fetch (acquire_item_type: loose, or from a fire closet).
 /datum/bot_step/ensure_extinguisher/execute(datum/bot_brain/bot)
 	if(bot.find_carried_tool(/obj/item/extinguisher))
 		return GOAL_STEP_SUCCESS
@@ -495,6 +507,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	bot_log(bot, "no fire extinguisher reachable to fight this fire with")
 	return GOAL_STEP_FAIL
 
+/// At the spray spot: draws the extinguisher, takes its safety off and sprays the tile, each a beat after the one before. SUCCESS once the tile has stopped burning (looked at after the beats, since the flame it chose is remade every few ticks). PENDING after a spray.
 /datum/bot_step/spray_fire/execute(datum/bot_brain/bot)
 	var/obj/effect/hotspot/H = bot.current_goal?.target
 	if(!H || QDELETED(H))
@@ -509,10 +522,24 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	if(E.reagents.total_volume < 1)
 		bot_log(bot, "[E] is empty - can't keep fighting this fire")
 		return GOAL_STEP_FAIL
-	if(E.safety)
-		bot.toggle_in_hand(E)
-	if(bot.owner.get_active_held_item() != E && !bot.ready_in_hand(E)) //put_in_hands() on one in a pocket left it in the pocket too: a hard delete
+	// The draw, the safety and the spray are three inputs, each a beat after the one before (they were one instant: the extinguisher out of
+	// the bag, its safety off and sprayed in the same tick).
+	var/drawn = bot.owner.get_active_held_item() != E
+	if(drawn && !bot.ready_in_hand(E, TRUE)) //put_in_hands() on one in a pocket left it in the pocket too: a hard delete
 		bot_log(bot, "couldn't get [E] into my hand")
+		return GOAL_STEP_FAIL
+	if(drawn)
+		bot.hand_beat()
+	if(E.safety && !QDELETED(E) && bot.owner.get_active_held_item() == E)
+		bot.toggle_in_hand(E)
+		bot.hand_beat()
+	// Those slept: the fire may be out by now, or the extinguisher gone from the hand. Out is no flames on the tile: the hotspot object it
+	// chose is made again every few ticks while the tile burns, and is no more "the fire" than the one that took its place.
+	var/turf/open/burning = fire_turf
+	if(QDELETED(bot.owner) || !istype(burning) || !burning.active_hotspot)
+		return GOAL_STEP_SUCCESS
+	if(QDELETED(E) || bot.owner.get_active_held_item() != E || E.safety)
+		bot_log(bot, "lost my extinguisher mid-fight somehow")
 		return GOAL_STEP_FAIL
 	bot.owner.face_atom(fire_turf)
 	bot.telemetry_shortcut("afterattack", E, fire_turf) //telemetry
@@ -520,5 +547,10 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	return GOAL_STEP_PENDING
 
 #undef FIRE_IMMUNE_SPRAY_RANGE
+#undef FIRE_SIGHT_RANGE
+#undef FIRE_MANY_HOTSPOTS
+#undef BOT_FIRE_SAY_REST
+#undef BOT_FIRE_ROOM_REST
+#undef BOT_FIRE_MIN_HEALTH
 #undef FIRE_UNPROTECTED_SPRAY_RANGE
 #undef FIRE_KNOWN_FOR

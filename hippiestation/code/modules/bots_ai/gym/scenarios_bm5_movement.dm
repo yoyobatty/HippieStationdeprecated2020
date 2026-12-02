@@ -457,16 +457,12 @@
 	job = "Chief Engineer"
 	layout = list(
 		"#############",
-		"#Bxxxx....G##",
+		"#BSSSS....G##",
 		"#############")
 	time_limit = 40 SECONDS
 	var/obj/item/clothing/shoes/magboots/boots
 	var/queried_pulse
 	var/been_out = FALSE
-
-/datum/bot_scenario/magboots_route_query_only_looks/setup()
-	for(var/turf/T in markers["x"])
-		T.ChangeTurf(/turf/open/space/basic)
 
 /datum/bot_scenario/magboots_route_query_only_looks/post_spawn()
 	qdel(bot.back)
@@ -511,3 +507,309 @@
 			return BOT_GYM_FAIL
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Tools: what's in a shut locker (bot_items.dm find_tool_goal())
+// ---------------------------------------------------------------------------------------------
+
+/// find_tool_goal() looked inside every shut locker in sight for a tool, whether the bot had ever seen it there or not: a crowbar put in a
+/// locker since the map was made was "known" from across the room. What the map put there is common knowledge (bot_knowledge.dm), and what
+/// was put in later isn't known to anybody who hasn't seen it go in.
+/datum/bot_scenario/shut_locker_tool_unseen
+	name = "tools: a crowbar put in a shut locker since the map was made isn't known to be there"
+	desc = "A shut locker in view with a crowbar in it that the bot never saw go in. A look for a tool in sight doesn't point it at the locker."
+	job = "Assistant"
+	layout = list(
+		"#########",
+		"#B....L.#",
+		"#########")
+	time_limit = 10 SECONDS
+	var/obj/structure/closet/locker
+
+/datum/bot_scenario/shut_locker_tool_unseen/setup()
+	locker = first_placed("L")
+
+/datum/bot_scenario/shut_locker_tool_unseen/post_spawn()
+	new /obj/item/crowbar(locker) //after the arena was noted as the map: nobody has seen it go in
+
+/datum/bot_scenario/shut_locker_tool_unseen/make_goal()
+	return null
+
+/datum/bot_scenario/shut_locker_tool_unseen/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.find_tool_goal() == locker)
+		fail_reason = "went for a shut locker on the strength of a tool it never saw in it"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// The control: the same locker with the crowbar in it as the map had it.
+/datum/bot_scenario/shut_locker_tool_unseen/mapped
+	name = "tools: a crowbar in a shut locker as the map had it is known to be there, as before"
+	desc = "The same shut locker, the crowbar in it from the start (common knowledge: a player knows what Tool Storage holds). A look for a tool in sight points at the locker."
+
+/datum/bot_scenario/shut_locker_tool_unseen/mapped/setup()
+	locker = first_placed("L")
+	new /obj/item/crowbar(locker) //in there before the bot arrives: the arena counts it as the map's
+
+/datum/bot_scenario/shut_locker_tool_unseen/mapped/post_spawn()
+	return
+
+/datum/bot_scenario/shut_locker_tool_unseen/mapped/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/atom/found = brain.find_tool_goal()
+	if(found != locker)
+		fail_reason = "the locker with the crowbar the map put in it isn't what a look for a tool finds ([found || "nothing"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Internals: the canister's panel is clicked a beat at a time (goals/refill_internals.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// An oxygen canister that notes when its tank first went in and when its valve first opened (update_icon() runs after each).
+/obj/machinery/portable_atmospherics/canister/oxygen/gym_timed
+	var/tank_in_at
+	var/valve_open_at
+
+/obj/machinery/portable_atmospherics/canister/oxygen/gym_timed/update_icon()
+	if(holding && isnull(tank_in_at))
+		tank_in_at = world.time
+	if(valve_open && isnull(valve_open_at))
+		valve_open_at = world.time
+	return ..()
+
+/// The tank in, the pressure turned up and the valve opened were three things in one instant. They're clicks on a panel, a beat apart.
+/datum/bot_scenario/refill_internals/paced
+	name = "refill_internals: the tank in, the pressure up and the valve open are clicks a beat apart"
+	desc = "The ordinary refill, the canister timing its clicks. The tank goes in, and the valve is opened at least half a second after (a beat for the pressure, a beat for the valve), not in the instant it went in."
+
+/datum/bot_scenario/refill_internals/paced/setup()
+	canister = new /obj/machinery/portable_atmospherics/canister/oxygen/gym_timed(first_marker("O"))
+	canister.air_contents.moles[/datum/gas/oxygen] = canister_pressure * canister.air_contents.volume / (R_IDEAL_GAS_EQUATION * canister.air_contents.temperature)
+	placed["O"] = list(canister)
+
+/datum/bot_scenario/refill_internals/paced/check()
+	. = ..()
+	if(. != BOT_GYM_PASS)
+		return
+	var/obj/machinery/portable_atmospherics/canister/oxygen/gym_timed/timed = canister
+	if(isnull(timed.tank_in_at) || isnull(timed.valve_open_at))
+		fail_reason = "the test isn't testing: tank in at [timed.tank_in_at], valve open at [timed.valve_open_at]"
+		return BOT_GYM_FAIL
+	if(timed.valve_open_at - timed.tank_in_at < 6)
+		fail_reason = "opened the valve [(timed.valve_open_at - timed.tank_in_at) / 10] s after the tank went in"
+		return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Fire kit: taken off a piece at a time (goals/refill_internals.dm take_off_air_kit())
+// ---------------------------------------------------------------------------------------------
+
+/// Back in air it can breathe, the fire suit, the helmet and the mask it went in wearing came off in one instant. Each is a beat after the one before.
+/datum/bot_scenario/air_kit_off_a_piece_at_a_time
+	name = "air kit: the fire suit, helmet and mask come off a beat apart, not all in one instant"
+	desc = "A bot in a fire suit, a hardhat and a mask, back in air it can breathe with the work done. It takes them off one at a time."
+	job = "Assistant"
+	layout = list(
+		"#######",
+		"#B...##",
+		"#######")
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/air_kit_off_a_piece_at_a_time/post_spawn()
+	qdel(bot.head)
+	qdel(bot.wear_mask)
+	var/obj/item/clothing/suit/fire/suit = new(bot)
+	var/obj/item/clothing/head/hardhat/red/helmet = new(bot)
+	var/obj/item/clothing/mask/breath/mask = new(bot)
+	bot.equip_to_slot_or_del(suit, ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(helmet, ITEM_SLOT_HEAD)
+	bot.equip_to_slot_or_del(mask, ITEM_SLOT_MASK)
+	brain.air_kit_on = list(WEAKREF(suit), WEAKREF(helmet), WEAKREF(mask))
+	brain.on_internals_for_work = TRUE
+	brain.air_kit_used_at = world.time - 1 MINUTES
+
+/datum/bot_scenario/air_kit_off_a_piece_at_a_time/make_goal()
+	return null
+
+/datum/bot_scenario/air_kit_off_a_piece_at_a_time/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	brain.mind_air_kit() //what its own brain does once a second; a scripted gym bot between goals only minds its valve
+	if(bot.wear_suit || bot.head || bot.wear_mask)
+		return BOT_GYM_PENDING
+	var/list/stamps = list()
+	for(var/line in transcript)
+		if(findtext(line, "took off"))
+			stamps += text2num(copytext(line, 1, findtext(line, "s:")))
+	if(length(stamps) < 3)
+		fail_reason = "the test isn't testing: [length(stamps)] pieces taken off"
+		return BOT_GYM_FAIL
+	for(var/i in 2 to length(stamps))
+		if(stamps[i] - stamps[i - 1] < 0.2)
+			fail_reason = "took off two pieces in the same instant ([stamps[i - 1]] s and [stamps[i]] s)"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Fire: the safety and the spray are two inputs (goals/respond_to_fire.dm spray_fire)
+// ---------------------------------------------------------------------------------------------
+
+/// An extinguisher that notes when its safety was first switched and when it first sprayed.
+/obj/item/extinguisher/gym_timed
+	var/safety_off_at
+	var/first_spray_at
+
+/obj/item/extinguisher/gym_timed/attack_self(mob/user)
+	if(isnull(safety_off_at))
+		safety_off_at = world.time
+	return ..()
+
+/obj/item/extinguisher/gym_timed/afterattack(atom/target, mob/user, flag)
+	if(isnull(first_spray_at) && !safety)
+		first_spray_at = world.time
+	return ..()
+
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray
+	name = "fire: the safety comes off and the spray comes a beat after, not in the same instant"
+	desc = "An Atmospheric Technician with an extinguisher in its hand and the safety on goes to a fire. Switching the safety off and the first spray are two inputs, at least a third of a second apart."
+	kit_hands = list(/obj/item/extinguisher/gym_timed)
+
+/// More plasma every look than the usual few moles: the fire has to be there a second and a half after the bot reaches it, as a real fire is.
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/keep_it_burning()
+	start_fire(list(first_marker("O")), 15)
+
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	keep_it_burning()
+	var/obj/item/extinguisher/gym_timed/E = locate() in bot.held_items
+	if(!E)
+		E = locate() in bot.GetAllContents()
+	if(!E)
+		fail_reason = "the test isn't testing: no extinguisher on it"
+		return BOT_GYM_FAIL
+	if(isnull(E.first_spray_at))
+		return BOT_GYM_PENDING
+	if(isnull(E.safety_off_at))
+		fail_reason = "the test isn't testing: sprayed without switching the safety"
+		return BOT_GYM_FAIL
+	if(E.first_spray_at - E.safety_off_at < 3)
+		fail_reason = "sprayed [(E.first_spray_at - E.safety_off_at) / 10] s after switching the safety off"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Genetics: a monkey dragged out of the pen (bm5_ev1 run9, Emery Haldane: five give-ups at the pen in a minute)
+// ---------------------------------------------------------------------------------------------
+
+/// The station's own Genetics and its monkey pen, so it runs alone and by name on bot-map=hippiestation:
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "dragging a monkey out of the pen" 1
+/datum/bot_scenario/genetics_monkey_from_the_pen
+	name = "genetics: dragging a monkey out of the pen to the scanner, it doesn't lose hold of it again and again"
+	desc = "The geneticist on the station's own map goes into the monkey pen for a monkey and takes it to the scanner. Other monkeys mill about it. It loses hold of the one it's dragging at most once on the way, and gives the job up at most once, not five times in a minute."
+	job = "Geneticist"
+	time_limit = 150 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/obj/machinery/computer/scan_consolenew/console
+	var/setup_problem
+
+/datum/bot_scenario/genetics_monkey_from_the_pen/post_spawn()
+	give_job_id(list(ACCESS_GENETICS, ACCESS_RESEARCH, ACCESS_MEDICAL, ACCESS_MAINT_TUNNELS, ACCESS_CHEMISTRY, ACCESS_MORGUE))
+	for(var/obj/machinery/computer/scan_consolenew/C in world)
+		if(C.z == SSmapping.station_start && C.connected)
+			console = C
+			break
+	if(!console)
+		setup_problem = "setup: no DNA scanner console on the station"
+		return
+	var/turf/start
+	for(var/turf/open/floor/T in range(2, console))
+		if(!T.density && !is_blocked_turf(T, TRUE) && (!start || get_dist(T, console) < get_dist(start, console)))
+			start = T
+	if(start)
+		bot.forceMove(start)
+	log_line("bot moved to the genetics console at [bot_coord(get_turf(console))]")
+
+/datum/bot_scenario/genetics_monkey_from_the_pen/make_goal()
+	return console ? new /datum/bot_goal/research_genes(console) : null
+
+/// How many times the transcript has a line with `text` in it.
+/datum/bot_scenario/genetics_monkey_from_the_pen/proc/transcript_count(text)
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, text))
+			.++
+
+/datum/bot_scenario/genetics_monkey_from_the_pen/check()
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/lost = transcript_count("lost hold of")
+	var/gave_up = transcript_count("giving up on /datum/bot_goal/research_genes")
+	if(lost > 1 || gave_up > 1)
+		fail_reason = "lost hold of what it dragged [lost] times and gave the job up [gave_up] times before it was done"
+		return BOT_GYM_FAIL
+	var/obj/machinery/dna_scannernew/S = console?.connected
+	if(S?.occupant)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A walk with something in tow that comes loose (bot_movement.dm go_back_for_load(); bm5_ev1 run9, Emery Haldane and the monkeys)
+// ---------------------------------------------------------------------------------------------
+
+/// The pull holds only while what's dragged can follow on to the tile just left, and in a crowd it can't. A geneticist taking a monkey out of
+/// the pen lost hold of it five times in a minute and gave the job up each time; a player takes hold of it again and goes on.
+/datum/bot_scenario/dragged_thing_comes_loose
+	name = "hauling: what it drags comes loose on the way, it goes back, takes hold again and gets there with it"
+	desc = "An assistant dragging a monkey along a corridor. Two steps on, the monkey is left two tiles back, as a swap of places in a crowd leaves it. The bot goes back for it, takes hold and goes on to the end with it in tow, instead of ending the walk."
+	job = "Assistant"
+	layout = list(
+		"#################",
+		"#.....qB.....G..#",
+		"#################")
+	time_limit = 40 SECONDS
+	var/mob/living/carbon/monkey/monkey
+	var/knocked_loose = FALSE
+
+/datum/bot_scenario/dragged_thing_comes_loose/setup()
+	monkey = new /mob/living/carbon/monkey(first_marker("q"))
+
+/datum/bot_scenario/dragged_thing_comes_loose/post_spawn()
+	bot.start_pulling(monkey)
+	gym_on_step(3, CALLBACK(src, PROC_REF(come_loose)))
+
+/datum/bot_scenario/dragged_thing_comes_loose/proc/come_loose()
+	if(QDELETED(monkey) || QDELETED(bot))
+		return
+	var/turf/back = get_step(monkey, WEST)
+	if(back && !back.density)
+		monkey.forceMove(back) //left two tiles behind: the pull breaks at the bot's next step
+		knocked_loose = TRUE
+
+/datum/bot_scenario/dragged_thing_comes_loose/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("G"))
+
+/datum/bot_scenario/dragged_thing_comes_loose/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!knocked_loose)
+		return BOT_GYM_PENDING
+	if(get_dist(bot, first_marker("G")) <= 1)
+		if(bot.pulling != monkey)
+			fail_reason = "got to the end without the monkey it was dragging"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/dragged_thing_comes_loose/on_timeout()
+	fail_reason = "never got to the end with the monkey: it's [bot.pulling == monkey ? "in tow" : "[get_dist(bot, monkey)] tiles off"], the bot [get_dist(bot, first_marker("G"))] tiles from the end"
+	return BOT_GYM_FAIL
