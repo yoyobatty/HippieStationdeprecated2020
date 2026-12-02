@@ -17,6 +17,8 @@
 
 /// How long a call stays worth answering.
 #define BOT_REQUEST_LIFETIME (3 MINUTES)
+/// How long somebody holding a door open for another waits for them to get any nearer before it lets the door go.
+#define BOT_HOLD_PATIENCE (12 SECONDS)
 /// The same person asking again within this is the same call.
 #define BOT_REQUEST_REPEAT (30 SECONDS)
 
@@ -850,9 +852,15 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 /datum/bot_step/paced/hold_door
 	max_clicks = 30
 	var/until = 0
+	/// The nearest the one it holds it for has been to the door, and when they last got nearer: it waits while they're on their way. 167 of
+	/// 366 holds in batch bm5_ev1 stood the whole 45 seconds with nobody coming, for a thief it had let out of Engineering who wandered off.
+	var/nearest_they_came = INFINITY
+	var/last_nearer_at = 0
 
 /datum/bot_step/paced/hold_door/start(datum/bot_brain/bot)
 	until = world.time + 45 SECONDS
+	nearest_they_came = INFINITY
+	last_nearer_at = world.time
 	// The side it holds the door from (bot_door_side(), bot_doors.dm), and the side the one it holds it for comes out on. Whoever comes
 	// through changes places with it (living.dm MobBump()) and leaves it stood in the doorway, which bot_door_side() reads as EAST whichever
 	// way the door faces: it held on there for the full 45 seconds with them through and beside it, in 195 of 547 holds in a 12-shift batch
@@ -876,6 +884,14 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	var/turf/here = get_turf(bot.owner)
 	// Through: off the doorway, close by, and on the side it holds the door from.
 	if(theirs != doorway && get_dist(theirs, doorway) <= 2 && bot_door_side(doorway, theirs) == (held_from || bot_door_side(doorway, here)))
+		return FALSE
+	// Not coming: a person waits a few seconds on somebody who's on their way, not till the door's timer's out on somebody who isn't.
+	var/their_distance = get_dist(theirs, doorway)
+	if(their_distance < nearest_they_came)
+		nearest_they_came = their_distance
+		last_nearer_at = world.time
+	else if(world.time > last_nearer_at + BOT_HOLD_PATIENCE)
+		bot_log(bot, "[who] isn't coming through [D]: letting it go")
 		return FALSE
 	// Stood in the doorway itself, put there by somebody coming through: back off it to the side it holds the door from. Most doors have a
 	// firelock on the same tile, and that shuts on whoever's stood there when an alarm drops it: a Chief Engineer at 10 health, put in a
@@ -1091,3 +1107,4 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 
 #undef BOT_REQUEST_LIFETIME
 #undef BOT_REQUEST_REPEAT
+#undef BOT_HOLD_PATIENCE
