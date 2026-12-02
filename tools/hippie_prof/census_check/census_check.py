@@ -3,7 +3,7 @@ for each part, and how long they took.
 
 Builds hippie_prof.dll from tools/hippie_prof/hippie_prof.c into data/census_check/, compiles census_check.dme there and runs it:
   - the census's count of each test type against DM's own count (for(var/datum/D) and friends)
-  - refs on one target held every way there is: a datum's, an obj's and a mob's var, a global var, an element of a global list,
+  - refs on one target held every way there is: a datum's, an obj's, a mob's, an area's and an image's var, a global var, an element of a global list,
     an association's value and key (lists held by a datum's var), and lists that only proc frames hold (a sleeping proc's local):
     each found once, with what holds the list
   - then again with 300,000 more datums, for the time each takes at the size of a real round

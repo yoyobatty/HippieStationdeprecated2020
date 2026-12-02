@@ -126,6 +126,10 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	var/list/stretch_load = list("seconds" = 0, "sum" = 0, "peak" = 0, "over" = 0, "spikes" = 0)
 	/// subsystem_ms as the current five minutes began.
 	var/list/stretch_ms = list()
+	/// hippie_census() at the 5th minute (half way through a shorter shift) and at the end, and when the first was taken
+	var/list/census_start
+	var/list/census_end
+	var/census_start_at = 0
 
 /datum/bot_shift/New(minutes, crew_text)
 	length = clamp(text2num("[minutes]") || BOT_SHIFT_DEFAULT_MINUTES, 1, 600) MINUTES
@@ -183,12 +187,16 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 		if(world.time >= next_report)
 			next_report += 1 MINUTES
 			log_world("BOT SHIFT: [bot_shift_clock(elapsed())] of [bot_shift_clock(length)], [speed()]x")
+			if(!census_start && elapsed() >= min(5 MINUTES, length / 2))
+				census_start = hippie_census(100000) //profiler.dm: what's alive by type, from BYOND's own tables (~3 ms)
+				census_start_at = elapsed()
 			if(!damage_start)
 				damage_start = station_damage_text()
 			if(!(round(elapsed() / (1 MINUTES)) % 5))
 				power_curve += station_power_text()
 				note_load_stretch()
 	real_end_ms = timewarp_real_ms()
+	census_end = hippie_census(100000)
 	if(SSticker.mode?.station_was_nuked)
 		note("the nuke went off: the station is gone")
 	else if(SSticker.current_state == GAME_STATE_FINISHED && !whole_round)
@@ -260,6 +268,20 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	load_curve += "[bot_shift_clock(elapsed())]  load [round(stretch_load["sum"] / seconds)]%, peak [round(stretch_load["peak"])]%, [stretch_load["spikes"]] spike seconds, [round(total / seconds, 0.1)] ms a game second, [top_name] [round(top_ms / seconds, 0.1)]; [length(world.contents)] atoms, [length(SStimer.timer_id_dict)] timers, [length(SSobj.processing)] objects processing, [length(SSair.active_turfs)] active turfs"
 	stretch_load = list("seconds" = 0, "sum" = 0, "peak" = 0, "over" = 0, "spikes" = 0)
 	stretch_ms = subsystem_ms.Copy()
+
+/// What's alive from the first census to the end, and the types that grew most, one line
+/datum/bot_shift/proc/census_text()
+	if(!census_start || !census_end)
+		return "none taken"
+	if(census_end["error"] || census_start["error"])
+		return "[census_end["error"] || census_start["error"]]"
+	var/list/totals = list()
+	for(var/kind in list("datum", "obj", "mob", "list"))
+		totals += "[kind]s [census_start[kind]] -> [census_end[kind]]"
+	var/list/grew = list()
+	for(var/list/row in hippie_census_growth(census_start, census_end, 8))
+		grew += "[row[1]] +[row[3] - row[2]] ([row[2]] -> [row[3]])"
+	return "[bot_shift_clock(census_start_at)] to the end: [jointext(totals, ", ")]; grew most: [length(grew) ? jointext(grew, ", ") : "nothing"]"
 
 /// The costliest subsystems as ms of server time per second of game time, one line.
 /datum/bot_shift/proc/subsystem_text()
@@ -2040,6 +2062,7 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	header += "Chaos: [GLOB.bot_chaos.report()]\n"
 	header += "Playstyles: [bot_playstyle_report()]\n"
 	header += "Bot memory: [bot_list_census()]\n" //bot_telemetry.dm: the longest lists, to see what grew over the shift
+	header += "Census: [census_text()]\n" //what's alive by type, from the census at the 5th minute to the end: a leak only climbs
 	header += "Item glance: the most in sight at once [GLOB.bot_glance_most][GLOB.bot_glance_most > BOT_GLANCE_ITEMS_MAX ? " (capped at [BOT_GLANCE_ITEMS_MAX])" : ""]\n" //bot_knowledge.dm
 	if(GLOB.path_engine_on)
 		header += "Path engine: [jointext(path_engine_stats_lines(), " | ")]\n" //bot_path_engine.dm: how many tiles DM was asked about, and how many the station picture answered
@@ -2057,7 +2080,9 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	text2file(json_encode(list("minutes" = length / 600, "map" = SSmapping.config?.map_name, "crew" = crew_text, "failures" = failures, "warnings" = warnings,
 		"real_seconds" = real_seconds, "speed" = speed(), "load_avg" = round(load["sum"] / max(load["seconds"], 1)), "load_max" = round(load["peak"]), "overloaded_seconds" = load["over"],
 		"pathfinding" = pathfinding, "log_directory" = GLOB.log_directory, "checks" = json_checks, "members" = json_crew, "runtimes" = json_runtimes,
-		"bot_exceptions" = bot_exceptions)), "[dir]results.json")
+		"bot_exceptions" = bot_exceptions, "census_grew" = hippie_census_growth(census_start, census_end, 25))), "[dir]results.json")
+	if(census_start && census_end)
+		text2file(json_encode(list("start_at_seconds" = census_start_at / 10, "start" = census_start, "end" = census_end)), "[dir]census.json")
 	log_world(summary)
 
 #undef BOT_SHIFT_DEFAULT_MINUTES
