@@ -99,6 +99,7 @@ Files: `gym/scenarios_chem.dm`, `gym/scenarios_bm2_chem.dm` (the planner, reques
 - Machines: `somebody else's beaker is in the heater`, `somebody else's batch is in the ChemMaster` (and the stale one), `knocked away from the heater` and `from the ChemMaster while it makes the pills` (0 of 3 runs before, 3 of 3 after),
   `a dispenser with energy for a brew's first pour and not its second`, `the beaker with the brew in it lying on the floor`, and `two chemists make
   sodium fluoride at one heater and one ChemMaster` (a crowd: before the review one of the two lost its batch, 0 of 3 runs; after, 3 of 3).
+- Empty pills: `the ChemMaster leaves an empty pill with the batch` (a ChemMaster that makes one too many): 0 of 3 before, 3 of 3 after.
 - The buffer: `somebody's charcoal left in the ChemMaster's buffer` (and with the machine left on destroy): before, every pill had 3.3 units of
   charcoal in it, 0 of 4 runs clean; after, 4 of 4.
 - Doctors: `a doctor with nothing on leaves the medicine to the chemist` (and the one with no chemist), `only a beaker of water about for an empty cell`.
@@ -132,6 +133,15 @@ tools/bot_gym/ab_gym.sh "<filter>" 2 hippiestation/code/modules/bots_ai/goals/sy
   at the techfab stood in it, caught light and gave the batch up. It has about a second and a half, so a bot at the machine's far side still burns.
   The gym's other scenarios that print use `techfab/department/medical/steady` (`gym/scenarios_bm5_medical.dm`), which doesn't malfunction: two of
   them failed about one run in fifty on the fire before that. `chem: the techfab sizzles ...` forces it (a `.../sizzles` techfab malfunctions the once).
+- `hollow_goals.py` flags a chemist's run of quick synthesize_medicine successes at one dispenser (bm5_after_1: Perry Nakata 9 in a row,
+  Noel Abernathy 8). They are real: at a timewarp of 12.5 a batch with no heating takes about half a second of wall time, the dispenser and ChemMaster
+  stand side by side so it hardly moves, and each ends in "produced Nx ... pill" with a different medicine (an empty fridge at shift start). A
+  success with no "produced" line is an order's beaker (delivered to Botany by `drop_off`), a grenade or a syringe, not an early exit.
+- The last pill of a multi-pill batch came out with nothing in it in about a quarter of the batches (bm5_after_1: 167 of 413; bm5_before_1: 125 of
+  462; "transferred reagents (no reagents)" in attack.log, always on recipes of three ingredients), a batch of three with two doses in it. The
+  gym never makes one, with the real planner, the real Chemistry or the machine's own buttons, so the cause isn't known. `produce_medicine` counts
+  what the buffer holds instead of trusting its total, logs the batch ("made 3 of 15u from 45u in the buffer: 2 with something in them, 1 empty") and
+  throws an empty pill away rather than carry it to the fridge for a doctor to take. The log line is for the next batch to say why.
 - A batch's idle time at the heater (a stood-still minute) is a player's wait for the temperature, but the batch scanner flags it.
 - `hollow_goals.py` flags a batch every 13 game seconds at a timewarp of 12.5: that's a chemist at shift start filling the fridge, not a loop.
 - The planner (`reaction_planner.dm`) is covered by the sweeps in `scenarios_bm2_chem.dm` (`tools/bot_gym/chem_sweep.sh`), not by this review.
