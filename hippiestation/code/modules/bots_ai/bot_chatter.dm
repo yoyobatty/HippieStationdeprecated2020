@@ -822,7 +822,9 @@ GLOBAL_LIST_INIT(bot_tool_words, list(
 /// Between one "sorry" and the next from one bot, for being walked into. Somebody says it to the odd person who bumps them, not to every bump in
 /// a busy corridor: in twelve 40-minute shifts (batch bm5_ev1) these four stock lines were 2,311 of the crew's 14,270 lines, 16% of everything
 /// said, and half of every line a bot said again within ten minutes ("Sorry." twelve times from one bot).
-#define BOT_BUMP_SAY_GAP (2 MINUTES)
+#define BOT_BUMP_SAY_GAP (3 MINUTES)
+/// The chance, out of a hundred, that a bump it stepped aside for gets a word out loud. A bot said one every 6 minutes at 25 (the shifts' 2,311 lines); this and the gap make it about one in 13.
+#define BOT_BUMP_SAY_ODDS 15
 /// What the odd bump gets, out loud, after it's stepped aside. Said in turn (fresh_pick()), not four lines over and over.
 GLOBAL_LIST_INIT(bot_made_way_lines, list("Oh, sorry.", "Sorry.", "My bad.", "Go ahead.", "Oops, sorry.", "Didn't see you there.", "After you.", "Pardon me."))
 
@@ -843,7 +845,7 @@ GLOBAL_LIST_INIT(bot_made_way_lines, list("Oh, sorry.", "Sorry.", "My bad.", "Go
 	if(gone_loud() && !on_my_side(who)) //a traitor in the open isn't polite to the crew
 		return
 	last_made_way = world.time
-	if(step_aside_for(who) && world.time >= next_bump_say && prob(25))
+	if(step_aside_for(who) && world.time >= next_bump_say && prob(BOT_BUMP_SAY_ODDS))
 		next_bump_say = world.time + BOT_BUMP_SAY_GAP
 		bot_say(owner, fresh_pick(GLOB.bot_made_way_lines))
 
@@ -1552,6 +1554,7 @@ GLOBAL_LIST_EMPTY(bot_news)
 #undef BOT_CHAT_LOWERCASE
 #undef BOT_CHAT_TERSE
 #undef BOT_BUMP_SAY_GAP
+#undef BOT_BUMP_SAY_ODDS
 #undef BOT_HELLO_DELAY_MIN
 #undef BOT_HELLO_DELAY_MAX
 #undef BOT_IDLE_CHAT_MIN
