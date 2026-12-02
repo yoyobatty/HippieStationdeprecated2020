@@ -20,6 +20,9 @@
 
 // GOAL_STEP_* defines: code/__DEFINES/~hippie_defines/bots_ai.dm
 
+/// The longest a goal that keeps failing is left alone for (grown_rest(): 5, 10, 20 minutes, then this).
+#define BOT_GIVE_UP_REST_CAP (30 MINUTES)
+
 /datum/bot_goal
 	var/atom/target
 	var/list/datum/bot_strategy/strategies
@@ -725,8 +728,10 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 /// Done: its streak of failures is forgotten, on_success() chains whatever comes next, the goal ends.
 /datum/bot_brain/proc/goal_succeeded()
 	bot_log(src, "goal [current_goal?.type] succeeded (target: [current_goal?.target] @ [bot_coord(get_turf(current_goal?.target))])")
-	if(give_up_streaks && current_goal)
-		give_up_streaks -= current_goal.give_up_key()
+	if(current_goal)
+		LAZYREMOVE(give_up_streaks, current_goal.give_up_key())
+		LAZYREMOVE(give_up_levels, current_goal.give_up_key())
+		LAZYREMOVE(give_up_levels, "[current_goal.type]")
 	current_goal?.on_success(src)
 	if(current_goal?.flavor_success)
 		bot_say(owner, current_goal.flavor_success)
@@ -742,7 +747,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	// security officer's suspect breaking free would, a minute or two later, send that
 	// bot off to break into the captain's office.
 	if(istype(current_goal, /datum/bot_goal/acquire_captains_id))
-		goal_giveup_time = world.time + rand(600, 1200)
+		goal_giveup_time = world.time + grown_rest("[current_goal.type]", rand(600, 1200))
 	end_goal()
 
 /datum/bot_brain
@@ -750,6 +755,9 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	var/list/give_up_streaks
 	/// give_up_key() -> when it's worth trying again. See note_give_up().
 	var/list/give_up_rests
+	/// give_up_key() (or "[goal type]" for the captain's-ID retry) -> how many rests that has had without a success since: each is twice the last
+	/// (grown_rest()). Forgotten when the goal succeeds (goal_succeeded()).
+	var/list/give_up_levels
 
 /// What the bot remembers a failed goal by: what it was and what it was after. A string, so remembering a target
 /// doesn't keep it from being deleted.
@@ -770,8 +778,17 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		LAZYSET(give_up_streaks, key, streak)
 		return
 	give_up_streaks -= key
-	LAZYSET(give_up_rests, key, world.time + BOT_GIVE_UP_REST)
-	bot_log(src, "[goal.type] on [goal.target] isn't working - leaving it alone for a while")
+	var/rest = grown_rest(key, BOT_GIVE_UP_REST)
+	LAZYSET(give_up_rests, key, world.time + rest)
+	bot_log(src, "[goal.type] on [goal.target] isn't working - leaving it alone for [round(rest / (1 MINUTES))] minutes")
+
+/// How long to leave something alone that keeps failing: `base` the first time, twice that the second time running, and so on up to
+/// BOT_GIVE_UP_REST_CAP, until it works (goal_succeeded() forgets `key`). Rests were always the same length, so a goal that could never work (the
+/// captain's ID with the captain alive, in the batch's every shift) was tried again every five minutes, or every minute or two, all shift.
+/datum/bot_brain/proc/grown_rest(key, base)
+	var/level = LAZYACCESS(give_up_levels, key)
+	LAZYSET(give_up_levels, key, level + 1)
+	return min(base * (2 ** min(level, 6)), BOT_GIVE_UP_REST_CAP)
 
 /// Whether this goal on this target has been failing and is being left alone for now (note_give_up()). Not a never_rests goal.
 /datum/bot_brain/proc/goal_is_resting(datum/bot_goal/goal)
@@ -890,3 +907,5 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	if(istype(I, /obj/item/storage/toolbox))
 		return FALSE
 	return !bot.already_carries_matching_tool(I)
+
+#undef BOT_GIVE_UP_REST_CAP

@@ -1034,7 +1034,8 @@
 	// the meantime, same as a real person just keeping an eye out, and then the goal gets
 	// another shot once some time has passed instead of the bot just sitting idle
 	// forever. goal_giveup_time itself was already being set on every give-up
-	// (give_up_goal(), bot_goals.dm) but nothing ever read it before this.
+	// (give_up_goal(), bot_goals.dm) but nothing ever read it before this. The cooldown doubles each time it fails again (grown_rest()): the
+	// captain was alive all shift in most of the batch bm5_ev1's rounds and it was tried again every minute or two, all shift.
 	if(goal_giveup_time && world.time >= goal_giveup_time)
 		goal_giveup_time = 0
 		if(assign_goal(new /datum/bot_goal/acquire_captains_id()))

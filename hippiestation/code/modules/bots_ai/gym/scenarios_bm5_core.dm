@@ -446,3 +446,71 @@
 		fail_reason = "got up out of its seat"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A rest that grows (bot_goals.dm grown_rest(), note_give_up())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/growing_rest
+	name = "give-ups: a goal that keeps failing is left alone for longer each time, and a success starts it over"
+	desc = "The framework's rest was always five minutes (BOT_GIVE_UP_REST), and the captain's-ID retry a minute or two, however long it had been failing: acquire_captains_id was tried again all shift with the captain alive, and chemists, emitters and steal objectives each grew a rest of their own. Four failures in a row on one target put it to rest for five minutes; four more after that for ten, then twenty; a success forgets it. The brain's note_give_up() and goal_succeeded() are called directly."
+	time_limit = 6 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/bm5core/growing_rest/issue_goal()
+	return
+
+/// Four failures of one goal on one target, and how long the rest that follows is, in minutes.
+/datum/bot_scenario/bm5core/growing_rest/proc/rest_after_four()
+	var/datum/bot_goal/walk_up_to/G = new(first_marker("B"))
+	G.target = first_marker("B")
+	for(var/i in 1 to 4)
+		brain.note_give_up(G)
+	var/key = G.give_up_key()
+	var/rest = LAZYACCESS(brain.give_up_rests, key) - world.time
+	brain.give_up_rests = null //served
+	return round(rest / (1 MINUTES))
+
+/datum/bot_scenario/bm5core/growing_rest/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/first = rest_after_four()
+	var/second = rest_after_four()
+	var/third = rest_after_four()
+	if(first != 5 || second != 10 || third != 20)
+		fail_reason = "the rests after the first, second and third four failures were [first], [second] and [third] minutes, not 5, 10 and 20"
+		return BOT_GYM_FAIL
+	// a success starts it over
+	var/datum/bot_goal/walk_up_to/G = new(first_marker("B"))
+	G.target = first_marker("B")
+	brain.current_goal = G
+	brain.state = BOT_STATE_GOAL
+	brain.goal_succeeded()
+	var/after_success = rest_after_four()
+	if(after_success != 5)
+		fail_reason = "after a success the next rest was [after_success] minutes, not 5"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bm5core/growing_rest/captains_id
+	name = "give-ups: the captain's-ID retry waits longer after each give-up"
+	desc = "handle_wander() tries acquire_captains_id again when goal_giveup_time has passed, which was set a minute or two on from every give-up, all shift (batch bm5_ev1: the antags agent saw it tried again all shift with the captain alive). It's a minute or two after the first give-up, double that after the second, double again after the third."
+
+/datum/bot_scenario/bm5core/growing_rest/captains_id/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/waits = list()
+	for(var/i in 1 to 3)
+		var/datum/bot_goal/acquire_captains_id/G = new
+		G.target = first_marker("B")
+		brain.current_goal = G
+		brain.state = BOT_STATE_GOAL
+		brain.give_up_goal()
+		waits += brain.goal_giveup_time - world.time
+	if(waits[1] < 600 || waits[1] > 1200 || waits[2] < 1200 || waits[2] > 2400 || waits[3] < 2400 || waits[3] > 4800)
+		fail_reason = "the waits after three give-ups were [waits[1]], [waits[2]] and [waits[3]] ds, not 60-120 s, 2-4 min and 4-8 min"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
