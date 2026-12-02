@@ -19,6 +19,19 @@
 // then pumps gas through every tick while it's set), wait for the transfer, then pull the
 // tank back out (replace_tank(), which also closes the valve in the same call).
 
+/// A tank is "low" under this share of the most gas it has been seen holding (tank_needs_refill()), and a refill goes on to this share (and
+/// a canister must be able to give it, with this much to spare in kPa: find_oxygen_canister()).
+#define BOT_TANK_LOW 0.5
+#define BOT_TANK_REFILL_TO 0.6
+#define BOT_CANISTER_SPARE_KPA 20
+/// Oxygen in a tank's gas, as a share, from which it can be breathed (bot_tank_breathable()).
+#define BOT_TANK_BREATHABLE_O2 0.15
+/// A canister that failed it, or a search that found none, is let alone this long (find_oxygen_canister(), try_refill_internals_round()).
+#define BOT_CANISTER_RETRY_MIN (2 MINUTES)
+#define BOT_CANISTER_RETRY_MAX (3 MINUTES)
+#define BOT_NO_CANISTER_REST (1 MINUTES)
+
+/// The jobs that watch their tank: the EVA jobs, miners, operatives, explorers, and anybody on Lavaland.
 /datum/bot_brain/proc/is_tank_refill_job()
 	// Anybody down on Lavaland or out to explore it minds the valve as a miner does: an explorer who wasn't one went back and forth
 	// between the outpost and the wastes, "can't breathe here", mask and tank on and never opened.
@@ -33,6 +46,7 @@
 // all, it only maxes the CANISTER's release pressure to fill fast (below). Sticking to
 // pure oxygen sidesteps needing that math entirely: whatever distribute_pressure the tank
 // already had (calibrated for near-100% O2 to begin with) stays correct after a refill.
+/// Pure oxygen only: air would need the tank's own pressure setting reworked.
 /datum/bot_brain/proc/is_oxygen_canister(obj/machinery/portable_atmospherics/canister/C)
 	return istype(C, /obj/machinery/portable_atmospherics/canister/oxygen)
 
@@ -43,6 +57,7 @@
 // somewhere that actually needs it. Reuses the exact same hazard signals needs_mag_
 // pulse() (gear_up_eva.dm) already checks for a different reason - no gravity or a
 // hull-breach-grade low pressure both mean "don't take your tank off right now."
+/// Gravity, a floor and air above the breach line: the tank can come off here without a breath missed.
 /datum/bot_brain/proc/safe_to_refill_tank()
 	var/turf/T = get_turf(owner)
 	if(!T)
@@ -60,6 +75,7 @@
 // Resets the moment the tank object itself changes (a real refill, or swapping to a
 // freshly-fetched one) - the remembered "full" pressure only ever means anything for
 // the CURRENT physical tank, not whatever was worn before it.
+/// Its tank is under half what this tank has been seen at (by the gas in it, not its pressure). Also keeps that high-water mark.
 /datum/bot_brain/proc/tank_needs_refill()
 	var/obj/item/tank/internals/tank = eva_tank()
 	if(!istype(tank))
@@ -76,7 +92,7 @@
 		return FALSE //just saw a new high (freshly filled, or the first read) - not low by definition
 	if(!internals_tank_max_pressure_seen)
 		return FALSE //nothing to compare against yet
-	return pressure < (internals_tank_max_pressure_seen * 0.5)
+	return pressure < (internals_tank_max_pressure_seen * BOT_TANK_LOW)
 
 /// What a tank's gas would read at room temperature: how full it is, whatever it's been through
 /proc/bot_tank_room_pressure(obj/item/tank/T)
@@ -88,14 +104,14 @@
 /// The pressure a refill stops at: back above the halfway mark that sent the bot here, with a little headroom so it
 /// doesn't qualify as low again the moment it's put back on
 /datum/bot_brain/proc/tank_refill_target()
-	return internals_tank_max_pressure_seen * 0.6
+	return internals_tank_max_pressure_seen * BOT_TANK_REFILL_TO
 
 /// The nearest oxygen canister it knows of with air enough to fill its tank from, and a way to it; null if none.
 /datum/bot_brain/proc/find_oxygen_canister()
 	var/turf/bot_turf = get_turf(owner)
 	// A canister only fills a tank up to about its own pressure (release_gas_to() needs a 10 kPa gradient), so one below
 	// the target could never finish the job - the bot used to stand at it forever with its tank inside
-	var/min_pressure = max(ONE_ATMOSPHERE * 2, tank_refill_target() + 20)
+	var/min_pressure = max(ONE_ATMOSPHERE * 2, tank_refill_target() + BOT_CANISTER_SPARE_KPA)
 	var/obj/machinery/portable_atmospherics/canister/best
 	var/best_dist
 	for(var/obj/machinery/portable_atmospherics/canister/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister))
@@ -165,6 +181,9 @@
 	if(tank.loc != owner)
 		return FALSE
 	stranded_refill_tank = null
+	hand_beat() //taken out of the canister is one input and putting it on the body is the next
+	if(QDELETED(owner) || QDELETED(tank) || tank.loc != owner)
+		return FALSE
 	// Back on the body, where the valve's in reach, and not left in a hand: a hand is emptied for the next thing, or knocked empty when a shuttle
 	// sets off, and a miner's tank lying on the floor of one was left behind (bm_early run3: the miner came home with no tank, and never
 	// went down again: "dress_for_lavaland" failing every fifteen seconds for the other thirty minutes)
@@ -244,6 +263,7 @@
 
 // Same immediate-rechain idea as continue_fire_response_round() (respond_to_fire.dm) -
 // re-checks are cheap and this only ever actually does anything when genuinely low.
+/// After a refill: looks at once for the next one it needs, without waiting out the wander pace.
 /datum/bot_brain/proc/continue_refill_internals_round()
 	continue_goal_chain(CALLBACK(src, PROC_REF(try_refill_internals_round)))
 
@@ -278,15 +298,16 @@
 // No cooldown on giving up, same reasoning as fight_fire's goal - a canister that's genuinely out of reach just gets
 // re-evaluated fresh next cycle rather than needing a dedicated blacklist. But a tank still in the canister is remembered,
 // and try_refill_internals_round() sends the bot back for it before anything else.
+/// A tank left in the canister is remembered to be fetched back; a canister that failed is left alone a couple of minutes; with none at all it rests the search a minute; and nearly out in bad air it makes for air.
 /datum/bot_goal/refill_internals/on_give_up(datum/bot_brain/bot)
 	var/obj/machinery/portable_atmospherics/canister/C = tank?.loc
 	if(istype(C) && C.holding == tank)
 		bot.stranded_refill_tank = WEAKREF(tank)
 		bot_log(bot, "had to leave [tank] in [C] - will come back for it")
 	else if(target && !retrieve_only)
-		LAZYSET(bot.failed_refill_canisters, target, world.time + rand(2 MINUTES, 3 MINUTES)) //try a different one next - see find_oxygen_canister()
+		LAZYSET(bot.failed_refill_canisters, target, world.time + rand(BOT_CANISTER_RETRY_MIN, BOT_CANISTER_RETRY_MAX)) //try a different one next - see find_oxygen_canister()
 	else if(!target && !retrieve_only)
-		bot.no_refill_canister_until = world.time + 1 MINUTES // none it could get to: not again every few seconds
+		bot.no_refill_canister_until = world.time + BOT_NO_CANISTER_REST // none it could get to: not again every few seconds
 	// Nearly out, in air it can't breathe, and that canister no good: to air first, not the next canister and the next. A miner aboard the
 	// mining shuttle on 55 kPa tried four canisters across the station in a second, none of them reachable, while the shuttle (its air
 	// Lavaland's, let in at the outpost) took it back down; it suffocated aboard (storm_after2 run2, Casey Nakamura; 5 of 9 air deaths there)
@@ -317,6 +338,7 @@
 // PENDING while the transfer is still running, same idiom the tesla engine's tool-use
 // steps already use for a multi-tick real interaction rather than splitting an
 // inherently continuous action across several separate step types.
+/// The refill: the tank in the canister, its pressure turned up and its valve opened (a beat for each), a wait while it rises, then the tank out and back on. PENDING while it fills; a timer looks again.
 /datum/bot_step/fill_tank_from_canister/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/refill_internals/goal = bot.current_goal
 	var/obj/machinery/portable_atmospherics/canister/C = goal?.target
@@ -365,11 +387,23 @@
 	// at the canister's default (often just above standard atmospheric), the transfer was
 	// so slow it never actually finished filling anything. A real player refilling their
 	// own tank cranks the canister to max first for exactly this reason.
+	// Two clicks on the canister's panel (its ui_act(): "pressure" max, then "valve"), each a beat after the one before. The insert, the
+	// pressure and the valve were all one instant.
 	if(C.release_pressure < C.can_max_release_pressure)
+		bot.hand_beat()
+		if(QDELETED(C) || !bot.owner.Adjacent(C))
+			return GOAL_STEP_FAIL
+		bot.telemetry_ui_action(C, "pressure max")
 		C.release_pressure = C.can_max_release_pressure
 	if(!C.valve_open)
+		bot.hand_beat()
+		if(QDELETED(C) || !bot.owner.Adjacent(C))
+			return GOAL_STEP_FAIL
+		bot.telemetry_ui_action(C, "valve")
 		C.valve_open = TRUE
 		C.update_icon()
+		goal.last_pressure = tank.air_contents.return_pressure() //the wait for the tank to rise starts when the gas can
+		goal.last_progress_time = world.time
 
 	// Fill it up, as a player does: until it's back to full, or the canister stops pushing any more in (it only fills to
 	// about its own pressure). Waiting for a fixed target the canister couldn't reach kept the bot there forever.
@@ -452,7 +486,7 @@
 /proc/bot_tank_breathable(obj/item/tank/T)
 	var/datum/gas_mixture/A = T?.air_contents
 	var/total = A?.total_moles()
-	return total && A.moles[/datum/gas/oxygen] / total >= 0.15
+	return total && A.moles[/datum/gas/oxygen] / total >= BOT_TANK_BREATHABLE_O2
 
 /// Anybody at all, where they can't breathe: the mask and the emergency tank out of the survival box, valve open while they get out, and
 /// shut again once they can breathe. Only the jobs that go out into space used to: officers, an assistant and a doctor suffocated in a
@@ -795,6 +829,8 @@
 	var/on_internals_for_work = FALSE
 	/// When it was last at that work
 	var/air_kit_used_at = 0
+	/// take_off_air_kit() is at it: the pieces come off one at a time, a beat apart
+	var/air_kit_coming_off = FALSE
 	/// No fire suit or helmet to be had when it last looked: hot air is left alone till then (can_kit_up_for())
 	var/no_fire_kit_until = 0
 
@@ -908,25 +944,38 @@
 	return TRUE
 
 /// Back in air it can breathe with the work done: the valve shut, the mask back in the bag, and a fire suit and helmet off, the suit left
-/// where it stands (it won't go in a bag), as a player takes them off once they're back inside.
+/// where it stands (it won't go in a bag), as a player takes them off once they're back inside. Each is an input of its own, a beat
+/// (hand_beat()) after the one before: the mask, the helmet, the suit's tank and the suit used to come off in one instant. SLEEPS, so it's
+/// started with INVOKE_ASYNC by mind_air_kit(); air_kit_coming_off keeps a second one from starting while it's at it.
 /datum/bot_brain/proc/take_off_air_kit()
+	if(air_kit_coming_off)
+		return
+	air_kit_coming_off = TRUE
 	var/obj/item/tank/tank = owner.internal
 	if(tank && on_internals_for_work)
 		tank.toggle_internals(owner)
 		if(!owner.internal)
 			bot_log(src, "back in air I can breathe - closed the valve on [tank]")
 	on_internals_for_work = FALSE
-	for(var/datum/weakref/W as anything in air_kit_on)
-		var/obj/item/I = W.resolve()
-		if(!I || I.loc != owner || (I in owner.held_items))
-			continue
-		if(I == owner.wear_suit && owner.s_store) //the tank in its storage would go on the floor with it
-			swap_out_worn(owner.s_store, null)
-		swap_out_worn(I, null)
-		bot_log(src, "took off [I]")
+	var/list/to_take_off = air_kit_on?.Copy()
 	air_kit_on = null
 	air_kit_worn_before = null
 	air_kit_worn_for = null
+	for(var/datum/weakref/W as anything in to_take_off)
+		var/obj/item/I = W.resolve()
+		if(!I || I.loc != owner || (I in owner.held_items))
+			continue
+		hand_beat()
+		if(QDELETED(owner) || QDELETED(I) || I.loc != owner || owner.incapacitated())
+			break
+		if(I == owner.wear_suit && owner.s_store) //the tank in its storage would go on the floor with it
+			swap_out_worn(owner.s_store, null)
+			hand_beat()
+			if(QDELETED(owner) || QDELETED(I) || I.loc != owner)
+				break
+		swap_out_worn(I, null)
+		bot_log(src, "took off [I]")
+	air_kit_coming_off = FALSE
 
 /// Once a second (mind_air_supply()), and whenever the cargo round looks (goals/cargo.dm): the kit off again once the work in that air is
 /// done and it's in air it can breathe.
@@ -936,9 +985,9 @@
 	if(current_goal?.on_internals || suspended_goal?.on_internals)
 		air_kit_used_at = world.time
 		return
-	if(world.time < air_kit_used_at + BOT_AIR_KIT_LINGER || owner.incapacitated() || !air_is_breathable())
+	if(world.time < air_kit_used_at + BOT_AIR_KIT_LINGER || owner.incapacitated() || !air_is_breathable() || air_kit_coming_off)
 		return
-	take_off_air_kit()
+	INVOKE_ASYNC(src, PROC_REF(take_off_air_kit)) //it pauses between each piece, as a person does: process() can't wait on it
 
 /// Kitted out for the air the work is in before setting off into it (air_kit_for()), if it can't be breathed: for hot air a fire suit and a
 /// helmet first, from the nearest fire closet if it has none, then the mask out of the box and on and the tank's valve open. A cargo
@@ -953,6 +1002,7 @@
 	/// What it had on in the suit and head slots when this step first ran: anything else on there after was put on for the heat
 	var/list/worn_before
 
+/// Dresses for the air at the work (air_kit_for()): a space suit it has on, or a fire suit and helmet fetched for hot air, then the mask on and the tank's valve open.
 /datum/bot_step/kit_up_for_air/execute(datum/bot_brain/bot)
 	var/atom/A = work_at || bot.current_goal?.target
 	if(!A || QDELETED(A))
@@ -1034,6 +1084,13 @@
 	return GOAL_STEP_FAIL
 
 #undef BOT_AIR_KIT_LINGER
+#undef BOT_TANK_LOW
+#undef BOT_TANK_REFILL_TO
+#undef BOT_CANISTER_SPARE_KPA
+#undef BOT_TANK_BREATHABLE_O2
+#undef BOT_CANISTER_RETRY_MIN
+#undef BOT_CANISTER_RETRY_MAX
+#undef BOT_NO_CANISTER_REST
 #undef BOT_TANK_RUNNING_OUT
 #undef BOT_TANK_DRY
 #undef BOT_INTERNALS_MIN_OPEN
