@@ -399,6 +399,10 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	/// The heater set to just what it's after, not past it: for what goes off a few degrees on (superboom at 315 K). A number is how far
 	/// past (or short of) the value it's set, in kelvin: a planned recipe (goals/reaction_planner.dm) says what it can stand.
 	var/exact
+	/// When it stops waiting its turn at a machine somebody else has a beaker in (0 when it isn't waiting).
+	var/queue_until = 0
+	/// Whether its own beaker is in the machine: finish() leaves the machine alone otherwise, as what's in it is somebody else's.
+	var/loaded = FALSE
 
 /datum/bot_step/paced/run_chem_machine/New(obj/machinery/M, stage, amount, set_exact = null)
 	. = ..()
@@ -428,12 +432,28 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	else
 		H.on = on
 
+/// Starts the machine: its beaker in if the machine's free, else a wait for its turn. A second chemist at the heater found it occupied and gave the
+/// whole batch up, 61 batches in twelve shifts with the ingredients already poured (bm5_ev1: Toni Achebe, Ray Dubois and Dana Petrov at one heater
+/// inside a minute, run3): a player waits at the machine for it.
 /datum/bot_step/paced/run_chem_machine/start(datum/bot_brain/bot)
-	if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)) || machine_beaker())
+	loaded = FALSE
+	queue_until = 0
+	if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)))
+		bot_log(bot, "can't use [machine]: [QDELETED(machine) ? "it's gone" : (!bot.owner.Adjacent(machine) ? "not beside it" : "it's off or broken")]")
 		return FALSE
+	if(machine_beaker())
+		queue_until = world.time + BOT_CHEM_QUEUE_WAIT
+		bot_log(bot, "[machine] has [machine_beaker()] in it - waiting my turn")
+		return TRUE
+	return load_machine(bot)
+
+/// Its beaker into the machine and the machine on.
+/datum/bot_step/paced/run_chem_machine/proc/load_machine(datum/bot_brain/bot)
 	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker()
 	if(!B || !bot.use_item_on(B, machine) || machine_beaker() != B)
+		bot_log(bot, "couldn't put [B || "a beaker"] in [machine]")
 		return FALSE
+	loaded = TRUE
 	bot.telemetry_ui_action(machine, "[job] [value]")
 	bot.human_pause(machine)
 	var/obj/machinery/chem_heater/H = machine
@@ -446,6 +466,20 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	return TRUE
 
 /datum/bot_step/paced/run_chem_machine/do_click(datum/bot_brain/bot)
+	if(queue_until)
+		if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)))
+			return FALSE
+		if(machine_beaker())
+			if(world.time > queue_until)
+				bot_log(bot, "[machine] still has [machine_beaker()] in it - giving the batch up")
+				return FALSE
+			wait_for = 10 //a look every second
+			return TRUE
+		queue_until = 0
+		if(!load_machine(bot))
+			return FALSE
+		wait_for = 1
+		return TRUE
 	var/obj/item/reagent_containers/B = machine_beaker()
 	if(!B || world.time > ends_at || !bot.owner.Adjacent(machine))
 		return FALSE
@@ -476,6 +510,8 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	return TRUE
 
 /datum/bot_step/paced/run_chem_machine/finish(datum/bot_brain/bot)
+	if(!loaded)
+		return GOAL_STEP_FAIL //never got its turn: what's in the machine is somebody else's, and not to be switched off or ejected
 	if(QDELETED(machine) || !machine_beaker())
 		switch_machine(FALSE)
 		return GOAL_STEP_FAIL
