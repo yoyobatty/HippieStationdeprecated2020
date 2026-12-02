@@ -76,7 +76,9 @@
 /datum/bot_scenario/griefed/contraband/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
-	if(bot_transcript_said("called in"))
+	// "called in [name]" is the bot's own log line (call_it_in()). Not just "called in": a bot with no ID asks the HoP for one, "I'm
+	// Gym law: syndicate gear out in the open isn't called in, ...", its own name is the scenario's, and the bare words matched that.
+	if(bot_transcript_said("called in [griefer_name]"))
 		fail_reason = "called Security on them for having it"
 		return BOT_GYM_FAIL
 	if(world.time - start_time < 12 SECONDS)
@@ -110,7 +112,7 @@
 		return BOT_GYM_FAIL
 	if(!QDELETED(griefer) && get_dist(griefer, bot) > 1)
 		step_towards(griefer, bot) //a step a second, at it
-	if(bot_transcript_said("called in") && bot_transcript_said("getting away from"))
+	if(bot_transcript_said("called in [griefer_name]") && bot_transcript_said("getting away from")) //not the bare "called in": that's in this scenario's name too
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
