@@ -8,17 +8,24 @@
 // Entry points: the traitor duty (goals/traitor.dm try_start()) asks try_subvert_cyborg() once, with an emag and nobody about; the cyborg's side,
 // bot_cover_tampered(), is called from its cover-lock handling (goals/silicon.dm).
 
+/// How long before a traitor looks for a cyborg to subvert again (it tries once; this is the gap between looks).
+#define BOT_BORG_LOOK_GAP (3 MINUTES)
+/// How many tries at subverting one it makes before it's done with cyborgs.
+#define BOT_BORG_TRIES 2
+
 /datum/bot_brain
 	/// When it may next look for a cyborg to subvert.
 	var/next_borg_subvert = 0
 	/// Cyborgs it has subverted (one is all it tries).
 	var/borgs_subverted = 0
+	/// Goes at subverting one that came to nothing (the cyborg wouldn't follow, walked off, was needed elsewhere): after BOT_BORG_TRIES it's done with cyborgs.
+	var/borg_tries = 0
 
 /// A cyborg alone near a traitor with an emag and nobody else about: worth the try. TRUE if it's going for one.
 /datum/bot_brain/proc/try_subvert_cyborg()
-	if(world.time < next_borg_subvert || borgs_subverted >= 1 || owner.incapacitated() || gone_loud())
+	if(world.time < next_borg_subvert || borgs_subverted >= 1 || borg_tries >= BOT_BORG_TRIES || owner.incapacitated() || gone_loud())
 		return FALSE
-	next_borg_subvert = world.time + 3 MINUTES
+	next_borg_subvert = world.time + BOT_BORG_LOOK_GAP
 	if(!find_carried_tool(/obj/item/card/emag) || competence < 0.4)
 		return FALSE
 	var/mob/living/silicon/robot/best
@@ -56,6 +63,10 @@
 	var/datum/bot_strategy/subvert_cyborg/S = new
 	S.steps = list(new /datum/bot_step/borg_crowbar(), new /datum/bot_step/paced/subvert_cyborg())
 	return list(S)
+
+/// A go that came to nothing is counted: a cyborg that won't follow isn't asked every three minutes for the rest of the shift.
+/datum/bot_goal/subvert_cyborg/on_give_up(datum/bot_brain/bot)
+	bot.borg_tries++
 
 /// Counts it, and tells the cyborg a few seconds on: to go for the first of its marks that's up on this level, or to stay with it.
 /datum/bot_goal/subvert_cyborg/on_success(datum/bot_brain/bot)
@@ -149,3 +160,6 @@
 		return
 	B.note("cover lock tampered with by [user]")
 	B.say_it(";[user.name] is tampering with my cover in [get_area_name(src, TRUE)]!")
+
+#undef BOT_BORG_LOOK_GAP
+#undef BOT_BORG_TRIES

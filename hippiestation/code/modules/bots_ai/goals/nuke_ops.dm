@@ -444,7 +444,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 		return op_hunt_crew()
 	if(N.timing)
 		return op_hold()
-	var/obj/item/disk/nuclear/disk = bot_find_nuke_disk()
+	var/obj/item/disk/nuclear/disk = bot_find_nuke_disk(src) //its own arena's, in the Bot Gym
 	if(disk && (disk in owner.GetAllContents()))
 		return assign_goal(new /datum/bot_goal/op_arm(N))
 	if(disk && disk.loc == N)
@@ -919,7 +919,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /datum/bot_step/op_take_disk/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/carbon/human/body = G?.victim()
-	var/obj/item/disk/nuclear/disk = bot_find_nuke_disk()
+	var/obj/item/disk/nuclear/disk = bot_find_nuke_disk(bot) //its own arena's, in the Bot Gym
 	if(!istype(body) || !disk || !(disk in body.GetAllContents()))
 		return GOAL_STEP_SUCCESS //they didn't have it after all, or never did
 	if(!bot.owner.Adjacent(body) || body.stat != DEAD && !body.IsUnconscious())
