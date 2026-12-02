@@ -35,6 +35,24 @@
 #define BOT_BORG_RANGE 40
 /// Damage worth a medical cyborg's time.
 #define BOT_BORG_HURT 25
+/// How long a person it's answered keeps the next lines of theirs as said to it.
+#define BOT_SILICON_TALK_TIME (45 SECONDS)
+/// Hits on it within this are one beating: told to stop on the first, reported on the next.
+#define BOT_SILICON_HIT_WINDOW (30 SECONDS)
+/// Between reports of the same person to Security.
+#define BOT_SILICON_REPORT_GAP (1 MINUTES)
+/// Between recitals of its laws.
+#define BOT_SILICON_LAW_GAP (1 MINUTES)
+/// Between calling Medical about the same person.
+#define BOT_BORG_DOCTORS_GAP (3 MINUTES)
+/// How long a thing it couldn't get to, or that came to nothing, is left alone.
+#define BOT_BORG_SKIP_TIME (5 MINUTES)
+/// How long it keeps away from somebody who hit it.
+#define BOT_BORG_FLEE_TIME (10 SECONDS)
+/// How long it follows somebody who said "follow me".
+#define BOT_BORG_FOLLOW_TIME (3 MINUTES)
+/// How long somebody who asked to be healed stays the one it's for.
+#define BOT_BORG_PATIENT_TIME (2 MINUTES)
 
 GLOBAL_LIST_EMPTY(bot_silicons)
 /// The order a crew gets its cyborgs in.
@@ -164,7 +182,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 /// Starts a talk with this person: 45 seconds of lines taken as to it.
 /datum/bot_silicon/proc/talking_to(mob/living/talker)
 	talking_with = WEAKREF(talker)
-	talking_until = world.time + 45 SECONDS
+	talking_until = world.time + BOT_SILICON_TALK_TIME
 
 /// Who said it, through a radio or not. Null for another silicon (two of them would answer each other all shift) and for a line
 /// it's just heard another way.
@@ -242,14 +260,14 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		return FALSE
 	var/datum/weakref/ref = WEAKREF(user)
 	var/list/record = LAZYACCESS(hit_record, ref)
-	if(!record || world.time > record[2] + 30 SECONDS)
+	if(!record || world.time > record[2] + BOT_SILICON_HIT_WINDOW)
 		record = list(0, world.time)
 		LAZYSET(hit_record, ref, record)
 	record[1]++
 	if(record[1] == 1)
 		say_it(pick("Stop that.", "Cease, [user.name].", "Warning: you are damaging station equipment."))
 	else if(LAZYACCESS(reported_at, ref) < world.time)
-		LAZYSET(reported_at, ref, world.time + 1 MINUTES)
+		LAZYSET(reported_at, ref, world.time + BOT_SILICON_REPORT_GAP)
 		note("reporting [user] to Security for attacking it")
 		say_it(";Security, [user.name] is attacking me in [get_area_name(owner, TRUE)]!")
 	return TRUE
@@ -456,7 +474,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return
 	if(bot_text_has_any(lower_msg, list("law", "laws")))
 		if(world.time >= next_law_recital)
-			next_law_recital = world.time + 1 MINUTES
+			next_law_recital = world.time + BOT_SILICON_LAW_GAP
 			state_laws(";", TRUE)
 		return
 	if(bot_text_has_any(lower_msg, list("bolt")) && bot_text_has_any(lower_msg, list("armory")) && bolt_armory_for(talker))
@@ -821,7 +839,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	var/them = talker.name != "Unknown" ? talker.first_name() : null
 	if(bot_text_has_any(lower_msg, list("law", "laws")))
 		if(world.time >= next_law_recital)
-			next_law_recital = world.time + 1 MINUTES
+			next_law_recital = world.time + BOT_SILICON_LAW_GAP
 			state_laws(reply_prefix)
 		return null
 	if(follow_ref?.resolve() == talker && bot_text_has_any(lower_msg, list("stop following", "stay", "stay here", "wait here", "you can go", "that's all", "thats all", "dismissed", "thanks", "thank you")))
@@ -829,7 +847,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return pick("Returning to duties.", "Understood.", "Going back to work.")
 	if(!over_radio && bot_text_has_any(lower_msg, list("follow me", "come with me", "come here", "follow")))
 		follow_ref = WEAKREF(talker)
-		follow_until = world.time + 3 MINUTES
+		follow_until = world.time + BOT_BORG_FOLLOW_TIME
 		route = null
 		heading_for = null
 		wandering = FALSE
@@ -898,7 +916,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		if(H.getBruteLoss() + H.getFireLoss() < 5)
 			return pick("Scans show no significant injuries.", "You look fine to me.")
 		patient_ref = WEAKREF(H)
-		patient_until = world.time + 2 MINUTES
+		patient_until = world.time + BOT_BORG_PATIENT_TIME
 		route = null
 		heading_for = null
 		wandering = FALSE
@@ -965,7 +983,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	if(master_ref?.resolve() == user || !..())
 		return FALSE //its master can do what they like with it
 	flee_ref = WEAKREF(user)
-	flee_until = world.time + 10 SECONDS
+	flee_until = world.time + BOT_BORG_FLEE_TIME
 	if(follow_ref?.resolve() == user)
 		follow_ref = null
 	return TRUE
@@ -1191,7 +1209,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	for(var/ref in skip_until)
 		if(skip_until[ref] <= world.time)
 			skip_until -= ref
-	LAZYSET(skip_until, REF(A), world.time + 5 MINUTES)
+	LAZYSET(skip_until, REF(A), world.time + BOT_BORG_SKIP_TIME)
 	same_target_tries = 0
 
 /// One step along its route. FALSE when there's none, it's there, or it has run out of time.
@@ -1407,7 +1425,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	for(var/ref in doctors_called)
 		if(doctors_called[ref] <= world.time)
 			doctors_called -= ref
-	LAZYSET(doctors_called, REF(H), world.time + 3 MINUTES)
+	LAZYSET(doctors_called, REF(H), world.time + BOT_BORG_DOCTORS_GAP)
 	var/datum/bot_request_kind/medical/M = locate() in GLOB.bot_request_kinds
 	if(M && !bot_open_request_from(H, M))
 		bot_offer_request(bot_new_request(M, H, FREQ_MEDICAL, H))
@@ -1730,3 +1748,12 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 #undef BOT_BORG_SIGHT
 #undef BOT_BORG_RANGE
 #undef BOT_BORG_HURT
+#undef BOT_SILICON_TALK_TIME
+#undef BOT_SILICON_HIT_WINDOW
+#undef BOT_SILICON_REPORT_GAP
+#undef BOT_SILICON_LAW_GAP
+#undef BOT_BORG_DOCTORS_GAP
+#undef BOT_BORG_SKIP_TIME
+#undef BOT_BORG_FLEE_TIME
+#undef BOT_BORG_FOLLOW_TIME
+#undef BOT_BORG_PATIENT_TIME

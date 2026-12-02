@@ -28,6 +28,18 @@
 #define BOT_SM_CANISTERS_WANTED 2
 /// How far off a spare canister is still worth dragging over.
 #define BOT_SM_HAUL_REACH 45
+/// How far off a failing crystal an engineer is still called from, not one out exploring a ruin 180 tiles away.
+#define BOT_SM_EMERGENCY_REACH 60
+/// How long after the chamber is cycled it isn't cycled again.
+#define BOT_SM_PURGE_REST (90 SECONDS)
+/// The gas round a failing crystal that's worth purging: it takes damage over ~313 K, and a purge that cold would do nothing.
+#define BOT_SM_PURGE_FROM_K 500
+/// How much further than the crystal's own reach a tank dispenser is looked for.
+#define BOT_SM_DISPENSER_EXTRA 10
+/// The crystal's power from which it counts as lit, the emitters' work (it sits at 1 to 10 from roundstart).
+#define BOT_SM_LIT_POWER 100
+/// Loop pumps that have to be running for the cooling to count as up.
+#define BOT_SM_LOOP_PUMPS_NEEDED 2
 /// The wait before an engineer tries a part of the crystal's setup it gave up on again, in deciseconds: this much, times the number of
 /// times it has given up on that part so far, up to BOT_SM_RETRY_STEPS times.
 #define BOT_SM_RETRY_MIN 600
@@ -199,7 +211,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 /// A tank dispenser with a plasma tank in it, near enough the crystal to go to.
 /datum/bot_brain/proc/sm_tank_dispenser(obj/machinery/power/supermatter_crystal/S)
 	for(var/obj/structure/tank_dispenser/D as anything in bot_instances_of(/obj/structure/tank_dispenser))
-		if(!QDELETED(D) && D.z == S.z && D.plasmatanks > 0 && get_dist(S, D) <= BOT_SM_REACH + 10)
+		if(!QDELETED(D) && D.z == S.z && D.plasmatanks > 0 && get_dist(S, D) <= BOT_SM_REACH + BOT_SM_DISPENSER_EXTRA)
 			return D
 	return null
 
@@ -219,7 +231,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 	for(var/obj/machinery/power/rad_collector/C as anything in bot_instances_of(/obj/machinery/power/rad_collector))
 		if(C.z == S.z && C.active && get_dist(S, C) <= BOT_SM_REACH)
 			on++
-	return loop_pumps >= 2 && on >= BOT_SM_COLLECTORS_NEEDED
+	return loop_pumps >= BOT_SM_LOOP_PUMPS_NEEDED && on >= BOT_SM_COLLECTORS_NEEDED
 
 /// The next emitter to fire, if the loop's ready and the crystal's whole and fewer than BOT_SM_EMITTERS_NEEDED are firing.
 /datum/bot_brain/proc/sm_emitter_to_fire(obj/machinery/power/supermatter_crystal/S)
@@ -253,7 +265,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 /datum/bot_brain/proc/sm_crystal_in_trouble(obj/machinery/power/supermatter_crystal/S)
 	if(sm_crystal_failing())
 		return TRUE
-	if(!S || S.power < 100)
+	if(!S || S.power < BOT_SM_LIT_POWER)
 		return FALSE
 	for(var/obj/machinery/atmospherics/components/binary/pump/P as anything in bot_instances_of(/obj/machinery/atmospherics/components/binary/pump))
 		if(!P.on && P.z == S.z && get_dist(S, P) <= BOT_SM_REACH && sm_loop_pump(P))
@@ -274,7 +286,7 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 /// ~313 K and mends under it; in next to no gas it only wears by its power, which falls with the emitters off. Engineers put a sabotaged
 /// loop back within seconds and switched the emitters off, and the crystal still went: its chamber was at 4,800 K and stayed hot.
 /datum/bot_brain/proc/sm_chamber_to_purge(obj/machinery/power/supermatter_crystal/S)
-	if(!sm_crystal_failing() || world.time < GLOB.bot_sm_purged_at + 90 SECONDS || sm_chamber_temperature(S) < 500)
+	if(!sm_crystal_failing() || world.time < GLOB.bot_sm_purged_at + BOT_SM_PURGE_REST || sm_chamber_temperature(S) < BOT_SM_PURGE_FROM_K)
 		return null
 	var/area/chamber = get_area(S)
 	for(var/obj/machinery/airalarm/A as anything in bot_instances_of(/obj/machinery/airalarm))
@@ -311,7 +323,7 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 	var/obj/machinery/power/supermatter_crystal/S = bot.station_crystal()
 	// A saboteur (goals/sabotage.dm) helps start it, for cover, and doesn't look after it once it's lit: it would put back the loop it
 	// had just switched off, as the tesla's saboteurs switched their emitters back on (bot_emitter_trouble()).
-	if(S && bot.saboteur && S.power >= 100)
+	if(S && bot.saboteur && S.power >= BOT_SM_LIT_POWER)
 		return FALSE
 	return S && bot.next_sm_job(S) ? bot.assign_goal(new /datum/bot_goal/setup_supermatter()) : FALSE
 
@@ -341,7 +353,7 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 /// hasn't got. The engine room full of a saboteur's bad air had one dropping four errands in three seconds, each call refused for the air.
 /datum/bot_brain/proc/crystal_emergency_job()
 	var/obj/machinery/power/supermatter_crystal/S = station_crystal()
-	if(!S || get_dist(owner, S) > 60 || !sm_crystal_in_trouble(S))
+	if(!S || get_dist(owner, S) > BOT_SM_EMERGENCY_REACH || !sm_crystal_in_trouble(S))
 		return null
 	var/atom/job = next_sm_job(S)
 	if(!job || (in_bad_air(job) && !is_eva_ready()))
@@ -573,3 +585,9 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 #undef BOT_SM_RETRY_MIN
 #undef BOT_SM_RETRY_MAX
 #undef BOT_SM_RETRY_STEPS
+#undef BOT_SM_EMERGENCY_REACH
+#undef BOT_SM_PURGE_REST
+#undef BOT_SM_PURGE_FROM_K
+#undef BOT_SM_DISPENSER_EXTRA
+#undef BOT_SM_LIT_POWER
+#undef BOT_SM_LOOP_PUMPS_NEEDED
