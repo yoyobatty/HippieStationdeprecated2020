@@ -11,12 +11,28 @@
 //
 // Everything is done with the item in hand, clicked on the tray/machine the way a player clicks
 // (tray attackby(), vending ui_act("vend"), seed extractor attackby(), smartfridge attackby()).
+//
+// How a Botanist comes to run it: handle_wander() (bot_brain.dm) asks try_botany_round() every five to fifteen seconds while the bot has
+// no goal; it picks the neediest tray (pick_tray_to_tend()) and each goal that ends chains the next (continue_botany_round()). The mad
+// scientist's projects and the breeding lines (botany_projects.dm, plant_breeding.dm) are asked from the same round. While it has
+// another goal (a meal, a call for help, the bag to clear) the round isn't asked. After eight to fourteen visits there is a breather
+// (note_tray_visit()), and only a plant that's out of water brings the botanist back from it.
+//
+// Hands: the bucket in one hand and the bottle in the other for a tray (botany_free_a_hand()); what won't go in the bag or pack goes down
+// for good only if it's a crop or an empty glass. Crops lying about the bay are not picked up on a stroll (is_botany_stock()); the plant
+// bag is emptied into the smartfridge in one click when nothing in it is an experiment's (load_fridge).
 
 #define BOT_TRAY_WEED_LIMIT 3 //uproot at this many weeds - 5+ starts hurting the plant (hydroponics.dm process())
 #define BOT_TRAY_PEST_LIMIT 3 //spray at this many pests - 5+ starts hurting the plant
 #define BOT_TRAY_POUR_MARGIN 15 //while at a tray, keep pouring until the water is within this of full
 #define BOT_TRAY_TOXIC_LIMIT 30 //flush with water from here - 40+ hurts the plant, and pest spray adds toxin
 #define BOT_TRAY_TOXIC_OK 15 //while flushing, keep pouring down to this
+#define BOT_TRAY_WATER_LOW 0.5 //water the tray from below this share of its full (the plant starts losing health at 10 units, hydroponics.dm process())
+#define BOT_TRAY_NUTRI_LOW 0.3 //feed it from below this share of its full
+#define BOT_TRAY_DRY 10 //water at or under this and the plant is already taking damage
+#define BOT_TRAY_HURTING 5 //weeds or pests at this many start to hurt the plant (priority 4)
+#define BOT_TRAY_TOXIC_HURTING 40 //toxin at this much is already hurting it
+#define BOT_BUCKET_POUR 20 //water one pour of the bucket takes: with less in it than this it's refilled before the next tray, and a tank with less isn't worth a trip
 #define BOT_BOTANY_SUPPLY_REACH 30 //how far to look for a bucket, vendor, water tank or fridge
 #define BOT_BOTANY_BAG_FULL 20 //produce in the bag that sends the bot to the fridge even with trays to tend
 #define BOT_BOTANY_SEEDS_KEPT 3 //seed packets it keeps by it: taken back out of the fridge after the bag has been emptied into it
@@ -51,6 +67,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 ))
 
 /datum/bot_brain
+	/// When the botany round is next looked at (handle_wander(), bot_brain.dm): every five to fifteen seconds, or sooner when a
+	/// project asks (botany_projects.dm).
 	var/next_botany_check_time = 0
 	/// Tray -> world.time before it's worth another visit (a visit that couldn't fix everything).
 	var/list/resting_trays
@@ -60,12 +78,14 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	var/last_tray_score = 0
 	/// Tray visits since its last breather, and how many make a round of the bay (note_tray_visit()).
 	var/botany_pass_visits = 0
+	/// How many visits make the round it's on (note_tray_visit()), drawn again after each breather.
 	var/botany_pass_size = 0
 	/// A breather between rounds of the bay: until then only a tray in trouble (BOT_BOTANY_URGENT) takes it from what it's doing.
 	var/botany_rest_until = 0
 	/// A Bot Gym botanist works without a breather unless its scenario is about that.
 	var/gym_botany_rests = FALSE
 
+/// Whether this bot works the hydroponics bay: a Botanist, or one covering for one (work_role(), bot_hopping.dm).
 /datum/bot_brain/proc/is_botanist_job()
 	return work_role() == "Botanist"
 
@@ -104,6 +124,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		return TRUE
 	return FALSE
 
+/// Straight on to the next errand when a goal of the round ends, as a player carries on down the bay (continue_goal_chain()).
 /datum/bot_brain/proc/continue_botany_round()
 	continue_goal_chain(CALLBACK(src, PROC_REF(try_botany_round)))
 
@@ -133,9 +154,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		return A == get_area(owner)
 	return istype(A, /area/hydroponics) && !istype(A, /area/hydroponics/garden)
 
+/// Leaves tray H alone for `duration`: a visit that couldn't fix everything, or couldn't do anything at all.
 /datum/bot_brain/proc/rest_tray(obj/machinery/hydroponics/H, duration)
 	LAZYSET(resting_trays, H, world.time + duration)
 
+/// Whether tray H is being left alone for now (rest_tray()).
 /datum/bot_brain/proc/is_resting_tray(obj/machinery/hydroponics/H)
 	var/until = LAZYACCESS(resting_trays, H)
 	return until && world.time < until
@@ -161,9 +184,9 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(growing)
 		if(H.pestlevel >= BOT_TRAY_PEST_LIMIT)
 			. += "pests"
-		if(H.waterlevel < H.maxwater * 0.5)
+		if(H.waterlevel < H.maxwater * BOT_TRAY_WATER_LOW)
 			. += "water"
-		if(H.nutrilevel < H.maxnutri * 0.3 || wrong_fertilizer(H))
+		if(H.nutrilevel < H.maxnutri * BOT_TRAY_NUTRI_LOW || wrong_fertilizer(H))
 			. += "feed"
 		// Overwatering flushes toxin out (adjustWater() takes a quarter of what's poured off the
 		// toxicity, even into a full tray) - the guide's fix, and what pest spray needs after.
@@ -174,16 +197,19 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(length(.) && tray_reserved_by_other(H))
 		. -= list("harvest", "plant", "clear") //another botanist's line or project: tended by anybody, but not theirs to harvest, plant or clear
 
+/// How pressing a tray is, from its needs (tray_needs()): 6 a plant with no water (10 or less: already taking damage), 5 ripe or dead,
+/// 4 weeds or pests at 5 or more or toxin at 40 or more, 3 water below half, 2 the routine top-ups (feeding, a few weeds or pests, toxin),
+/// 1 an empty tray to plant. pick_tray_to_tend() takes the highest, the nearest among equals.
 /datum/bot_brain/proc/tray_priority(obj/machinery/hydroponics/H, list/needs)
 	. = 0
 	if(("harvest" in needs) || ("clear" in needs))
 		. = max(., 5)
 	if("water" in needs)
-		. = max(., H.waterlevel <= 10 ? 6 : 3) //10 or less and the plant is already taking damage
+		. = max(., H.waterlevel <= BOT_TRAY_DRY ? 6 : 3)
 	if(("weed" in needs) || ("pests" in needs))
-		. = max(., (H.weedlevel >= 5 || H.pestlevel >= 5) ? 4 : 2)
+		. = max(., (H.weedlevel >= BOT_TRAY_HURTING || H.pestlevel >= BOT_TRAY_HURTING) ? 4 : 2)
 	if("flush" in needs)
-		. = max(., H.toxic >= 40 ? 4 : 2) //40+ is already hurting it
+		. = max(., H.toxic >= BOT_TRAY_TOXIC_HURTING ? 4 : 2)
 	if(("feed" in needs) || ("boost" in needs))
 		. = max(., 2)
 	if("plant" in needs)
@@ -226,9 +252,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		return I
 	return null
 
+/// The plant bag it has on it (a hand, the belt, the backpack, a pocket), or null.
 /datum/bot_brain/proc/carried_plant_bag()
 	return carried_botany_item(/obj/item/storage/bag/plants)
 
+/// The crops it's carrying that are for the fridge: what's in the plant bag, and any log or bloom loose about it.
 /datum/bot_brain/proc/carried_produce()
 	. = list()
 	var/obj/item/storage/bag/plants/bag = carried_plant_bag()
@@ -248,6 +276,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		if(is_stockable(G))
 			.++
 
+/// The seed packets it's carrying, not the plant analyzer's samples.
 /datum/bot_brain/proc/carried_seeds()
 	. = list()
 	for(var/obj/item/seeds/S in owner.GetAllContents())
@@ -283,10 +312,14 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		return H.myseed.yield <= 0 ? 1 : 0
 	return null
 
+/// Whether the plant in H is on the wrong nutrient for what's wanted of it (wanted_mutmod()): a mutation tray on anything but Left 4
+/// Zed, a locked species on anything but Robust Harvest.
 /datum/bot_brain/proc/wrong_fertilizer(obj/machinery/hydroponics/H)
 	var/want = wanted_mutmod(H)
 	return !isnull(want) && H.mutmod != want
 
+/// The bottle it carries to feed H with, by what's wanted of the plant (wanted_mutmod()), or the ordinary one: Robust Harvest, else
+/// E-Z-Nutrient.
 /datum/bot_brain/proc/fertilizer_for(obj/machinery/hydroponics/H)
 	switch(wanted_mutmod(H))
 		if(2)
@@ -310,6 +343,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		return /obj/item/reagent_containers/glass/bottle/nutrient/rh
 	return /obj/item/reagent_containers/glass/bottle/nutrient/ez
 
+/// Whether a thing is of the trade: kept in a hand or the bag, never worn or left lying about (put_away_botany()).
 /datum/bot_brain/proc/is_botany_tool(obj/item/I)
 	return istype(I, /obj/item/reagent_containers/glass/bucket) || istype(I, /obj/item/storage/bag/plants) \
 		|| istype(I, /obj/item/cultivator) || istype(I, /obj/item/reagent_containers/glass/bottle/nutrient) \
@@ -457,12 +491,14 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		if(H.myseed && !H.dead && is_workplace_tray(H))
 			.[H.myseed.plantname] = (.[H.myseed.plantname] || 0) + 1
 
+/// How many of the bay's trays have nothing growing in them, or a dead plant.
 /datum/bot_brain/proc/empty_workplace_trays()
 	. = 0
 	for(var/obj/machinery/hydroponics/H as anything in bot_instances_of(/obj/machinery/hydroponics))
 		if(is_workplace_tray(H) && (!H.myseed || H.dead))
 			.++
 
+/// Whether there's something to plant: seeds it carries, or a place to get some (find_seed_source()).
 /datum/bot_brain/proc/can_get_seeds()
 	if(pick_seed_to_plant())
 		return TRUE
@@ -534,11 +570,12 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		best = V
 	return best
 
+/// The nearest water tank with water in it, or sink, in reach (BOT_BOTANY_SUPPLY_REACH).
 /datum/bot_brain/proc/find_water_source()
 	var/atom/best
 	var/best_dist
 	for(var/obj/structure/reagent_dispensers/watertank/T as anything in bot_instances_of(/obj/structure/reagent_dispensers/watertank))
-		if(!botany_in_reach(T) || T.reagents?.get_reagent_amount(/datum/reagent/water) < 20)
+		if(!botany_in_reach(T) || T.reagents?.get_reagent_amount(/datum/reagent/water) < BOT_BUCKET_POUR)
 			continue
 		var/dist = get_dist(owner, T)
 		if(!best || dist < best_dist)
@@ -566,6 +603,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 			best_dist = dist
 	return best
 
+/// The nearest seed extractor that works, in reach.
 /datum/bot_brain/proc/find_seed_extractor()
 	var/obj/machinery/seed_extractor/best
 	var/best_dist
@@ -578,6 +616,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 			best_dist = dist
 	return best
 
+/// Whether supply `key` ("bucket", "seeds", "water"...) failed to be got lately and isn't tried again yet (botany_supply_blocked).
 /datum/bot_brain/proc/is_botany_supply_blocked(key)
 	var/until = LAZYACCESS(botany_supply_blocked, key)
 	return until && world.time < until
@@ -720,7 +759,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		var/obj/item/reagent_containers/glass/bucket/B = carried_botany_item(/obj/item/reagent_containers/glass/bucket)
 		if(!B)
 			. += "bucket"
-		if(!B || B.reagents.total_volume < 20)
+		if(!B || B.reagents.total_volume < BOT_BUCKET_POUR)
 			. += "water"
 	if(("feed" in needs) && !fertilizer_for(H))
 		. += fertilizer_key_for(H)
@@ -734,6 +773,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		if(!is_botany_supply_blocked(key))
 			. += key
 
+/// The goal that fetches supply `key`, or null if there's no such supply or nothing to do for it (see visit_supplies()).
 /datum/bot_brain/proc/botany_supply_goal(key)
 	switch(key)
 		if("bag")
@@ -793,7 +833,9 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// packets of seeds): do_click() makes one click and returns TRUE, or FALSE once there's nothing
 /// left to do. Clicks come one per timer tick, paced by human_pause(), never all in one instant.
 /datum/bot_step/paced
+	/// Clicks made so far in this run of the step.
 	var/clicks = 0
+	/// Most clicks one run makes before it ends (a bay's worth of watering, say).
 	var/max_clicks = 12
 	/// Set by do_click() to wait this long for something (a shock wearing off) instead of clicking.
 	var/wait_for = 0
@@ -806,15 +848,20 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		return optional ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 	return next_click(bot)
 
+/// Before the first click: TRUE if it's in place and there's something to do; FALSE ends the step (a failure unless `optional`).
 /datum/bot_step/paced/proc/start(datum/bot_brain/bot)
 	return TRUE
 
+/// One click: TRUE if it made one (and there may be more), FALSE when there's nothing left to do. It may sleep (human_pause()).
 /datum/bot_step/paced/proc/do_click(datum/bot_brain/bot)
 	return FALSE
 
+/// After the last click: the step's result (GOAL_STEP_SUCCESS or GOAL_STEP_FAIL).
 /datum/bot_step/paced/proc/finish(datum/bot_brain/bot)
 	return GOAL_STEP_SUCCESS
 
+/// Makes the next click, then waits its turn on a timer (a beat of one to three ticks, or `wait_for`) before the one after; ends the
+/// step with finish() when there are no more.
 /datum/bot_step/paced/proc/next_click(datum/bot_brain/bot)
 	wait_for = 0
 	var/clicked = FALSE
@@ -841,6 +888,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	// boiled egg it had just eaten were each a hard delete, held by the step that finished them off.
 	bot_forget_deleted_in(src)
 
+/// The timer's call after a click: carries on if the step is still the one the bot is on.
 /datum/bot_step/paced/proc/continue_clicks(datum/bot_brain/bot)
 	if(QDELETED(bot) || QDELETED(bot.owner) || bot.state != BOT_STATE_GOAL || !bot.on_this_step(src))
 		return //goal moved on while we were waiting - don't act on stale state
@@ -851,8 +899,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// Everything the tray needs, most urgent first, with whatever the bot has on it.
 /datum/bot_step/paced/care_for_tray
 	max_clicks = 16
+	/// The tray being tended in this run of the step.
 	var/obj/machinery/hydroponics/tray
+	/// Whether it has harvested this visit (what fell on the floor is then gathered up).
 	var/harvested = FALSE
+	/// Whether it has poured its mutagen on this tray already this visit.
 	var/poured_mutagen = FALSE
 
 /datum/bot_step/paced/care_for_tray/start(datum/bot_brain/bot)
@@ -986,7 +1037,9 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// A plant bag, bucket, cultivator, nutrient bottle or pest spray - picked up if one is lying
 /// about the bay, bought from the NutriMax otherwise.
 /datum/bot_goal/botany_supply
+	/// What it's fetching: the type of the thing to pick up or buy.
 	var/item_type
+	/// The supply's name (visit_supplies()): what's blocked for a while (botany_supply_blocked) when it can't be got.
 	var/key
 
 /datum/bot_goal/botany_supply/New(item_type, key)
@@ -1016,9 +1069,13 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 
 /// Buys each of products in turn: press the button, pick the item up off the vendor's tray.
 /datum/bot_step/paced/vend_products
+	/// What to buy, a type for each press of the vendor's button.
 	var/list/products
+	/// What's still to buy.
 	var/list/pending
+	/// What the last press put out on the vendor's tray, to pick up on the next click.
 	var/obj/item/dispensed
+	/// How many it has picked up so far.
 	var/got = 0
 
 /datum/bot_step/paced/vend_products/New(list/products)
@@ -1084,7 +1141,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	return bot.botany_use(bucket, bot.current_goal?.target)
 
 /datum/bot_step/paced/fill_bucket/finish(datum/bot_brain/bot)
-	var/ok = !QDELETED(bucket) && bucket.reagents.total_volume >= 20
+	var/ok = !QDELETED(bucket) && bucket.reagents.total_volume >= BOT_BUCKET_POUR
 	bucket = null
 	return ok ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -1111,12 +1168,17 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// seeds it drops on its tile (seedify(), seed_extractor.dm). One piece per crop not already
 /// carried as seeds, up to `species` crops.
 /datum/bot_step/paced/extract_seeds
+	/// The seed extractor being used.
 	var/obj/machinery/seed_extractor/extractor
+	/// How many different crops to make seeds of in one go.
 	var/species = 1
 	/// Only this species (a project's), instead of any kitchen crop.
 	var/only_type
+	/// The pieces of produce still to put through.
 	var/list/queue
+	/// The seed packets the extractor has put out, to pick up.
 	var/list/fresh_seeds
+	/// How many seed packets it has picked up.
 	var/got = 0
 
 /datum/bot_step/paced/extract_seeds/New(obj/machinery/seed_extractor/E, species)
@@ -1186,6 +1248,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// Empties the plant bag into the smartfridge the kitchen shares - after keeping back seeds of
 /// what was harvested at the seed extractor, if the bot has none left to replant with.
 /datum/bot_goal/stock_produce
+	/// The seed extractor it passes first when it has few seeds to replant with (stock_produce).
 	var/obj/machinery/seed_extractor/extractor
 
 /datum/bot_goal/stock_produce/resolve_target(datum/bot_brain/bot)
@@ -1220,6 +1283,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// and into the fridge, one at a time (batch bm5_ev1: run3 Ash Kowalski, run4 Jude Marlowe, run8 Elliot Mbeki, 44 to 66 pickups each).
 /datum/bot_step/paced/load_fridge
 	max_clicks = 30
+	/// How much produce was in the bag when it began, so the step can tell it emptied some.
 	var/before = 0
 	/// The whole bag has gone in.
 	var/dumped = FALSE
@@ -1318,6 +1382,12 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 #undef BOT_TRAY_POUR_MARGIN
 #undef BOT_TRAY_TOXIC_LIMIT
 #undef BOT_TRAY_TOXIC_OK
+#undef BOT_TRAY_WATER_LOW
+#undef BOT_TRAY_NUTRI_LOW
+#undef BOT_TRAY_DRY
+#undef BOT_TRAY_HURTING
+#undef BOT_TRAY_TOXIC_HURTING
+#undef BOT_BUCKET_POUR
 #undef BOT_BOTANY_SUPPLY_REACH
 #undef BOT_BOTANY_BAG_FULL
 #undef BOT_BOTANY_SEEDS_KEPT

@@ -6,6 +6,12 @@
 // machine puts it in (chem_dispenser/attackby()), the machine's button pours, taking the glass out
 // again hands it back (replace_beaker()); the two mix in the glass; the glass on the bar counter sets
 // it down.
+//
+// How a Bartender comes to do this: /datum/bot_duty/bartender (BOT_DUTY_WORK, run by run_duties() from handle_wander(), bot_brain.dm) picks
+// what to mix: what somebody asked for first (next_bar_order(), goals/orders.dm), then a regular's usual, then whatever the bar has poured
+// least (pick_drink_to_mix()), and starts a mix_drink goal; each drink chains the next (continue_bar_round()). With the counter stocked
+// (BOT_BAR_COUNTER_TARGET drinks out) it goes and stands behind the bar by the machines (start_minding_bar()). Once a shift it puts the
+// bar sign on (name_the_bar). The extras (empties, drinks to go, the kitchen pass, keeping order in a fight) are in bartender_extras.dm.
 
 /// The bar is stocked enough with this many drinks out.
 #define BOT_BAR_COUNTER_TARGET 4
@@ -15,6 +21,7 @@
 #define BOT_DRINK_TO_GO_DIST 12
 
 /datum/bot_drink
+	/// What it's called in the log and on the radio ("gin and tonic").
 	var/name
 	/// Reagent type -> units, in the order poured. 30u in all fills most of a glass.
 	var/list/pours
@@ -45,6 +52,8 @@
 
 GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
+/// Every hand-written drink as a datum (GLOB.bot_bar_menu); the planner's own (reaction_planner.dm) are made up from the game's
+/// recipes instead.
 /proc/init_bot_bar_menu()
 	. = list()
 	for(var/path in subtypesof(/datum/bot_drink))
@@ -53,11 +62,15 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		. += new path
 
 /datum/bot_brain
+	/// Dispenser, glass table turf or bar sign turf -> world.time before it's worth another try: somewhere it couldn't get to or got
+	/// nothing from.
 	var/list/bar_blocked
+	/// Drinks it has put out on the bar this shift, for the Bot Shift report.
 	var/drinks_served = 0
 	/// Drinks mixed because somebody asked for them (goals/orders.dm).
 	var/orders_filled = 0
 
+/// Whether this bot tends the bar: a Bartender, or one covering for one (work_role(), bot_hopping.dm).
 /datum/bot_brain/proc/is_bartender_job()
 	return work_role() == "Bartender"
 
@@ -86,6 +99,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		best_dist = dist
 	return best
 
+/// A drinking glass it has on it with nothing in it, or null (not a shot glass).
 /datum/bot_brain/proc/carried_empty_glass()
 	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in owner.GetAllContents())
 		if(!istype(G, /obj/item/reagent_containers/food/drinks/drinkingglass/shotglass) && !G.reagents.total_volume)
@@ -155,6 +169,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 			return TRUE
 	return FALSE
 
+/// How many poured drinks are out on the bar's tables.
 /datum/bot_brain/proc/drinks_on_bar()
 	. = 0
 	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G as anything in bot_instances_of(/obj/item/reagent_containers/food/drinks/drinkingglass))
@@ -272,6 +287,8 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		LAZYSET(bot.bar_usual_until, D.name, world.time + 3 MINUTES) //they're not on their third
 	return started
 
+/// Straight on to the next drink when one's served, as a bartender in the middle of a round does: a slacker (low diligence) less
+/// reliably.
 /datum/bot_brain/proc/continue_bar_round()
 	if(prob((1 - diligence) * 40))
 		return
@@ -284,7 +301,9 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
 /datum/bot_goal/mix_drink
 	lawful = TRUE
+	/// The drink being mixed.
 	var/datum/bot_drink/drink
+	/// The bar top it goes out on.
 	var/obj/structure/table/counter
 	/// The glass it's being mixed in.
 	var/obj/item/reagent_containers/food/drinks/drinkingglass/glass
@@ -370,6 +389,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
 /// An empty glass in hand: one already carried, or fetched - an empty off the counter, or a new one from the Booze-O-Mat.
 /datum/bot_step/get_glass
+	/// Whether it has sent for a glass already (a second go at the same errand isn't made).
 	var/fetched = FALSE
 
 /datum/bot_step/get_glass/execute(datum/bot_brain/bot)
@@ -419,8 +439,11 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
 /// At a dispenser: glass in if it isn't already, the button for the reagent, glass back out.
 /datum/bot_step/pour_at_dispenser
+	/// The machine to pour at.
 	var/obj/machinery/chem_dispenser/dispenser
+	/// The first thing it pours there.
 	var/reagent_type
+	/// How many units of it.
 	var/amount
 	/// Everything to pour on this visit: reagent type -> units, in order.
 	var/list/pour
@@ -555,8 +578,11 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 /// At the sign: the list read down for a few seconds (fifty-odd names), then the name clicked.
 /datum/bot_step/paced/name_bar_sign
 	max_clicks = 2
+	/// The bar sign being put on.
 	var/obj/structure/sign/barsign/sign
+	/// Whether it has read down the sign's list of names.
 	var/read = FALSE
+	/// Whether the sign took a name.
 	var/named = FALSE
 
 /datum/bot_step/paced/name_bar_sign/start(datum/bot_brain/bot)

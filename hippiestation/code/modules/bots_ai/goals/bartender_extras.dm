@@ -6,6 +6,10 @@
 //  - Drinks to go. An order radioed in by somebody who isn't in the bar is carried over to them once it's mixed, set down beside them.
 //  - The kitchen pass. Dishes the cook's put out on the kitchen's counters are carried through to the bar's tables when the bar's
 //    short of something to eat.
+//  - Keeping order. A fight in the bar gets a warning, and then the bar's shotgun.
+//
+// Entry points: the duties bar_empties and kitchen_pass (BOT_DUTY_WORK, Bartender only); drink_to_go is started by mix_drink's
+// on_success() (bartender.dm) for an order radioed in from elsewhere; bar_keep_order() is called from on_saw_violence() (bot_witness.dm).
 
 /// Between one look round for empties or dishes and the next.
 #define BOT_BAR_EXTRAS_GAP (3 MINUTES)
@@ -13,7 +17,9 @@
 #define BOT_BAR_DISHES 2
 
 /datum/bot_brain
+	/// Not another look round the bar for empty glasses before this.
 	var/next_bar_empties = 0
+	/// Not another look at the kitchen's counter for dishes to carry through before this.
 	var/next_kitchen_pass = 0
 
 /// Raw stuff a cook works with, not a dish anybody would eat off the counter.
@@ -50,6 +56,7 @@ GLOBAL_LIST_INIT(bot_not_a_dish, typecacheof(list(/obj/item/reagent_containers/f
 /datum/bot_goal/collect_empties
 	lawful = TRUE
 	doing = "collecting the empties"
+	/// Empty glasses it has set back on the counter so far.
 	var/carried = 0
 
 /datum/bot_goal/collect_empties/New(obj/structure/table/counter)
@@ -113,7 +120,9 @@ GLOBAL_LIST_INIT(bot_not_a_dish, typecacheof(list(/obj/item/reagent_containers/f
 /datum/bot_goal/drink_to_go
 	lawful = TRUE
 	doing = "taking a drink over to somebody"
+	/// The drink to take over.
 	var/obj/item/reagent_containers/food/drinks/drinkingglass/glass
+	/// Weakref of who it's for.
 	var/datum/weakref/who_ref
 
 /datum/bot_goal/drink_to_go/New(obj/item/reagent_containers/food/drinks/drinkingglass/G, mob/living/carbon/human/who)
@@ -242,7 +251,9 @@ GLOBAL_LIST_EMPTY(bot_gym_kitchen_turfs)
 /datum/bot_goal/kitchen_pass
 	lawful = TRUE
 	doing = "bringing a dish through from the kitchen"
+	/// The dish to carry through.
 	var/obj/item/dish
+	/// The bar table to put it on.
 	var/obj/structure/table/table
 
 /datum/bot_goal/kitchen_pass/New(obj/item/D, obj/structure/table/T)
@@ -335,7 +346,9 @@ GLOBAL_LIST_EMPTY(bot_gym_kitchen_turfs)
 /// Over to the bar's shotgun, picked up, and on to whoever's fighting.
 /datum/bot_goal/bar_shotgun
 	doing = "getting the shotgun"
+	/// The bar's shotgun it's going for.
 	var/obj/item/gun/ballistic/shotgun/doublebarrel/gun
+	/// Weakref of whoever's still fighting.
 	var/datum/weakref/brawler_ref
 
 /datum/bot_goal/bar_shotgun/New(obj/item/gun/G, mob/living/carbon/human/brawler)
