@@ -149,9 +149,9 @@ up the wait (run that one alone: Robotics' tiles are one list for the whole leve
   but nothing prunes the REF keys of destroyed things.
 - **A cable break's claim** (`GLOB.bot_cable_breaks[T]["claim"]`) holds the claiming brain, not a weakref; `bot_requests.dm` reads
   it as a brain, so it can't be changed from here.
-- **Failing on the review base, not touched:** `hazards: somebody shut in by a crystal's radiation walks out through it` (the corridor
-  isn't read as in the crystal's radiation, so nothing is tried), and the two other station-wide crystal scenarios fail when run beside
-  it (they all swap `GLOB.main_supermatter_engine`): run them alone.
+- **Station-wide scenarios fight each other.** The three that swap `GLOB.main_supermatter_engine` for their own crystal (`hazards: somebody shut in
+  by a crystal's radiation...` and the two `supermatter: ... a radiation suit goes on first`) fail when run in the same server and pass
+  alone (`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "<name>" 1`).
 - **Fixed in the review, in other areas' files:** an engineer hauling a heavy thing no longer gives the errand up after a second of
   waiting for somebody in the way (`waiting_on_somebody_in_the_way()`, `bot_movement.dm`, guard in `try_clear_obstruction()`,
   `bot_items.dm`), and one taking plasma for a blob emitter's generator is no longer left with all thirty sheets because the crate
