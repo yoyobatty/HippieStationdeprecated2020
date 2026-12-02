@@ -99,3 +99,31 @@ sitting (the idle record used to name the goal that ended a stretch, not the one
 - Kitchen recipe give-up loops (7 in the last batch) and bar/kitchen room loops are the largest left.
 - Flaky scenarios that fail the same on the base: capstone 1 and 9, a nanosuit stunprod fight, the swordsman duel, the RPED round
   when several copies share a techfab.
+
+## Follow-up, 2026-12-02: the open items
+
+Branch `bm6/open`, measured with 12 more Bot Shifts (`bm6_after_1`) against the same before batch:
+
+| Measure | Before | After the review | After the follow-up |
+|---|---|---|---|
+| Give-up loops | 80 (5.0% of bot time) | 40 (2.2%) | 28 (1.8%) |
+| Room-to-room loops | 42 | 52 | 33 |
+| Idling in another department | 53 | 36 | 25 |
+| Cook give-up loops | (not in the top) | 7 | 2 |
+| Stood still 8 s or more (s) | 229,135 | 196,502 | 173,909 |
+| Humanness | 0.452 | 0.457 | 0.458 (no significant change) |
+| Bot Gym, full | 1219 / 22 | 1364 / 17 | 1371 / 15, every failure passing alone |
+
+- **Cooks:** what lies on the prep table is already counted, so it's no source for one more (a cook laid its soybeans down and fetched
+  them back, ten times a second, until forty errands gave the dish up).
+- **Strolls:** a room strolled to in the last four minutes isn't picked again while there are others (bar, kitchen, bar, kitchen).
+- **Hippie Station's Brig:** with every cell taken, a prisoner waits in the processing room (there's no holding cell) and is fetched when one
+  frees.
+- **Stroll stops** a little shorter: 6-18 s by somebody, 5-15 s by a chair.
+- **The "empty last pill"** was a log line: `log_list()` said "no reagents" whenever a transfer emptied its source (tg code, fixed); the
+  bots' own check found no empty pill in 324 batches.
+- **Gym:** the department RPED check keeps to its own arena (2 of 6 to 6 of 6); the statistical scenarios are listed in `docs/README.md`.
+- **Toxins stage 10** didn't recur. One new, bounded loop on Meta: a scientist that lost its hold of a canister on arrival at a port retried
+  eight times in about eight game seconds before the lab's rest stopped it.
+- **Still open:** Meta's third supermatter emitter goes unlit in some shifts (most of the 74 give-ups were in two shifts, the tile behind it
+  unreachable, likely bad air there); bots are still stiller than the player (about 35% of their time against 29%).
