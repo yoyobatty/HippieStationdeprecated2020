@@ -541,3 +541,47 @@
 		fail_reason = "still at the analyzer a hundred seconds after the part stuck in it"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Bot Shift batch bm6_after_1 run6 (MetaStation's inlet port): a canister pulled aside off a port in a cramped corner stopped beside it, on
+/// the port's last open side, and the next canister couldn't be put on. Here a room two tiles deep above a port: the bot can't get the old
+/// canister three tiles off, and drags it clear of the port instead (pull_aside, drag_clear_of_port()). The step is run straight, its clicks one
+/// after another.
+/datum/bot_scenario/bm5sci_pull_aside_clear
+	name = "toxins: a canister pulled aside off a port in a cramped corner isn't left beside the port"
+	desc = "A port at the bottom of a room two tiles deep, a canister on it, the bot above. Pulled aside as far as the room allows, the canister ends up a tile clear of the port, not beside it where it shuts the port's last open side."
+	job = "Scientist"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#...#",
+		"#.B.#",
+		"##z##",
+		"#####")
+
+/datum/bot_scenario/bm5sci_pull_aside_clear/make_goal()
+	return null
+
+/datum/bot_scenario/bm5sci_pull_aside_clear/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/port_turf = first_marker("z")
+	var/obj/machinery/atmospherics/components/unary/portables_connector/C = new(port_turf)
+	var/obj/machinery/portable_atmospherics/canister/can = new(port_turf)
+	bot.start_pulling(can)
+	var/datum/bot_step/paced/pull_aside/S = new(can)
+	if(!S.start(brain))
+		fail_reason = "couldn't start pulling the canister"
+		qdel(can)
+		qdel(C)
+		return BOT_GYM_FAIL
+	for(var/i in 1 to 8)
+		if(!S.do_click(brain))
+			break
+	var/dist = get_dist(can, port_turf)
+	S.finish(brain)
+	qdel(can)
+	qdel(C)
+	if(dist < 2)
+		fail_reason = "the canister was left [dist ? "beside" : "on"] the port"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
