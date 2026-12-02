@@ -836,3 +836,37 @@
 		fail_reason = "let out into a big room, and still counted as shut in"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/panel/lockdown/seen_again
+	name = "dept: doors shut for a threat stay shut when it's lost to sight for two minutes and then about again"
+	desc = "Batch bm5_ev1 runs 2, 6, 8, 10 and 12: the Council Chamber's blast doors were shut for a wanted person and, a hundred seconds on, opened by somebody who counted the sighting as two minutes old, then shut again by the next sighting, five seconds or a minute later, all shift (run12: shut 709.8, opened 714.9, shut 809.7, opened 964.4, shut 1143.2, opened 1255.7, shut 1260.8). Here the sighting is made two minutes old a moment after the doors go down and the threat is out of sight behind them: they stay shut for the minute and a half the doors are left alone and the half minute after, and open once it hasn't been heard of for five minutes."
+	time_limit = 200 SECONDS
+	var/phase = 0
+	var/shut_at = 0
+
+/datum/bot_scenario/duty/panel/lockdown/seen_again/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	var/datum/bot_wanted/W = GLOB.bot_security_wanted[WEAKREF(threat)]
+	if(!W)
+		fail_reason = "the threat went off the wanted list"
+		return BOT_GYM_FAIL
+	switch(phase)
+		if(0)
+			if(D.density && !D.operating)
+				phase = 1
+				shut_at = world.time
+				threat.forceMove(get_step(first_marker("p"), SOUTH)) //out of its sight, behind the doors it has just shut
+				W.last_seen_at = world.time - 2 MINUTES - 10 SECONDS //lost to sight, as far as the doors' memory goes
+			return BOT_GYM_PENDING
+		if(1)
+			if(!D.density && !D.operating)
+				fail_reason = "opened the doors [round((world.time - shut_at) / 10)] s after shutting them, for a threat last seen two minutes and ten seconds before and not heard of since"
+				return BOT_GYM_FAIL
+			if(world.time < shut_at + 110 SECONDS)
+				return BOT_GYM_PENDING
+			W.last_seen_at = world.time - 5 MINUTES //gone for good
+			phase = 2
+			return BOT_GYM_PENDING
+	return !D.density && !D.operating ? BOT_GYM_PASS : BOT_GYM_PENDING
