@@ -1,3 +1,12 @@
+// How a bot joins a round and how a round logs it.
+//
+//  - bot_ai_logging_wanted() / bot_ai_files_wanted(): whether this round writes the bots' decision log, trace and telemetry (a Bot Gym, a Bot Shift
+//    and tools/bot_gym/run_live_round.sh always do; bot-quiet turns them off to measure what a crew costs without them).
+//  - spawn_bot_crew_member(): the one way a bot is made. A /datum/bot_identity (bot_identity.dm) stands in for the player at the late-join
+//    pipeline (or the start post at round start), the human comes out of it, and a /datum/bot_brain (bot_brain.dm) is put on it. Everything that
+//    adds crew goes through it: bot_population.dm's muster and top-up, and the admin verb here.
+//  - Three admin verbs (Fun): spawn a bot in a job, and switch the bot log to admin chat and the verbose trace on and off.
+
 /// A test round: a Bot Gym, a Bot Shift or tools/bot_gym/run_live_round.sh (bot-mode), and not bot-quiet, which turns the bot
 /// logs off for measuring what a crew costs without them.
 /proc/bot_ai_logging_wanted()

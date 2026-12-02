@@ -1,0 +1,148 @@
+# Core: the brain, the goal framework and life between jobs
+
+Area "core" of the 2026-12-01 bot review. It is the part every other part of the bot AI hangs off: the per-bot brain
+(`bot_brain.dm`), the goal machinery (`bot_goals.dm`), the duties that hand out errands (`bot_duties.dm`), and everything a crew
+member does when it has no job in hand: strolls, seats, a bite, a smoke, a break, a look round the department. Gym scenarios for the
+fixes are in `gym/scenarios_bm5_core.dm`.
+
+## What it does in play
+
+A bot is in one of four states (`BOT_STATE_*`): wandering (between jobs), on a goal (an errand), in a fight, or (Security) arresting.
+Wandering is most of a shift: about half of a typical crew member's time and 88% of an Assistant's is "state wander, no goal", and that
+time is not blank. It is a stroll to somewhere in the department or a public room, a stop there, a seat at a desk for a few minutes, a
+snack from a machine, a smoke, a drink at the bar, a look round the department's machines every five to fifteen minutes, a break with a
+friend. Nothing in it is a freeze to a watcher in the sense the user means (the 5-10 s standing mid-action): the user's own player
+log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev1 for 16.6%.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `bot_brain.dm` | The brain: `process()`, the reflexes, `handle_wander()` (the ladder), combat, how a stroll is picked and ended |
+| `bot_goals.dm` | The goal / strategy / step framework, `assign_goal()`, give-up memory, `handle_goal()`, the shared steps |
+| `bot_duties.dm` | Duties by tier (URGENT, WORK, LEISURE), when the station is "in trouble", `check_duty_interrupts()` |
+| `bot_lifecycle.dm` | Whether a round logs bots; the admin verbs; `spawn_bot_crew_member()` |
+| `bot_registry.dm` | Live instance lists by type, so searches don't scan the world |
+| `bot_personality.dm` | Traits, habits and playstyle rolled at join |
+| `bot_playstyles.dm` | What the playstyles do in a round: eyes open, holding a suspect, stocking up, hunting |
+| `bot_population.dm` | The crew target, mustering at posts, latecomers, the round's traitors, Central Command's shuttle |
+| `bot_round_type.dm` | Antagonist roles of the round type taken by bots |
+| `bot_departments.dm` | Whose room is whose, blast doors and lockdowns, raids, open departments, `visit_department` |
+| `bot_claims.dm` | "Spoken for": one bot takes a call and says so; the AI runs a sleeper |
+| `bot_comings.dm` | Dead bots ghost and talk; some log off and come back; replacements |
+| `bot_hangouts.dm` | Breaks: where, with whom, `take_a_break` |
+| `bot_hopping.dm` | Role-hoppers: picking up a job nobody's doing, the HoP's transfer, `work_role()` |
+| `bot_cold.dm` | The kitchen's cold room is cold, not no air: a trip in for the meat |
+| `bot_shuttle.dm` | The arrivals shuttle and the emergency shuttle count bots as people |
+| `bot_telemetry.dm` | What a bot's body does, written for the scanners in `tools/bot_gym` |
+| `player_log.dm` | The same telemetry for one real player (`PLAYER_LOG_CKEY`), for the Turing judge |
+| `goals/leisure.dm` | A smoke, pets, the arcade, working out |
+| `goals/civilians.dm` | Clown and Mime shows, a desk to sit at, the Captain's disk and announcement, the morgue |
+| `goals/assistant.dm` | Going through maintenance lockers for gloves and tools |
+| `goals/assistant_lathe.dm` | Printing a tool at an autolathe, delivering a printed thing |
+| `goals/quiet_jobs.dm` | Lawyer sees clients, Curator reads, Virologist spots the sick |
+| `goals/low_pop.dm` | Quiet-shift weights (fewer than eleven aboard) |
+| `goals/job_rounds.dm` | A walk past two or three of the department's machines every 5-15 min |
+| `goals/own_upkeep.dm` | Shoes; a clone's things |
+| `goals/eat_and_drink.dm` | Hunger, a meal from a pocket, the counter or a machine, a drink |
+| `goals/chapel.dm` | The Chaplain's service and who goes |
+| `goals/evacuate.dm` | What the crew does when the emergency shuttle is called |
+| `goals/call_shuttle.dm` | How a shift ends: a head calls it |
+| `goals/ghost_roles.dm` | Midround events with no ghost to play them |
+| `goals/orders.dm` | Asking the bar or Cargo for something and getting it |
+| `goals/station_requests.dm` | Requests consoles answered like a radio call |
+
+## How a bot comes to do something
+
+1. `process()` runs every two seconds. It does the reflexes first (fire, a beam, a blob, a tesla, air, being held), whatever the state,
+   and then the state's handler. One bot's exception is caught and logged; the rest carry on.
+2. In `handle_wander()` the bot climbs a ladder, the first rung that takes it on wins:
+   what can't wait (URGENT duties: the shuttle, a fire, being hungry, a transfer for the HoP) -> the pastimes if out for a social ->
+   a blob in sight -> a waiting duty -> Security's round -> the department rounds (engineer gear, cable repair, medical, EVA, air
+   supply, self-heal, fire, contamination, the engine, atmos, botany; each on its own 5-15 s clock) -> the day job (WORK duties)
+   -> putting what's in its hands away -> a seat it's sat in -> a stroll under way -> friends, favours, leaving -> free time (LEISURE
+   duties) -> a snack -> a personal objective -> an item or locker in view -> a stroll.
+3. A **duty** (`/datum/bot_duty`) says whose it is (`jobs`, `applies_to()`), how often to look, and in `try_start()` hands the bot a goal.
+   A duty with `interrupts` is asked even while on an errand and can drop it.
+4. A **goal** (`/datum/bot_goal`) resolves its target, offers strategies, each a list of steps. `assign_goal()` turns it down for the
+   reasons a person would: no air, a place Security has closed, resting after failing, claimed by someone, a sleeper still needed.
+   A step answers success, fail or pending (a walk or wait that reports back). A failed goal is remembered (`note_give_up()`).
+5. **Requests** (`bot_requests.dm`, `bot_claims.dm`, `goals/orders.dm`, `goals/station_requests.dm`) are calls on the radio or a console;
+   the nearest fit bot takes one and says so.
+
+## Between jobs: what the bot does and why
+
+- **A stroll** (`begin_wander_pick()`): 65% to somewhere the job's keywords name (`GLOB.bot_department_keywords`, 75% of those; else
+  anywhere), 35% within six tiles. It never goes into maintenance without a maintenance ID or into another department's staff-only room
+  (`wander_area_ok()`), nor to a cell, a shuttle, the AI's turret zone, bare plating on space, a beam or a tesla's reach
+  (`is_wanderable_turf()`). It stops on arrival for 1-25 s depending on who's about (`wander_dwell_time()`, `bot_human.dm`), and sits if
+  it ended on a chair (40%). A spot it can't reach in another room writes that room off for 3-6 minutes (`failed_areas`); one in the room
+  it stands in only means another spot is tried (it used to write the room off too, 15,484 of 39,345 strolls in bm5_ev1).
+- **Signs of life while seated** (`sit_fidget()`, `bot_brain.dm`): a yawn, a sigh, a look, one every 25-70 s of a sit (it was nothing for 2-5 min).
+- **A desk** (`sit_at_desk`, `civilians.dm`): jobs with an office or a post sit there 2-5 minutes (`BOT_DESK_SIT_TIME`), 60% of the
+  time its duty looks (every 1.5-4 min, `BOT_DESK_PERCENT`). It gets up for work.
+- **A break** (`take_a_break`): 2-6 minutes (`BOT_BREAK_*`) at the bar, kitchen or dorms, with a friend if one's about, a drink ordered out loud.
+- **Pastimes** by habit (`bot_personality.dm`): smoke, pets, arcade, work-out, a drink; paused while the station is in trouble
+  (`bot_station_in_trouble()`). Hunger is not paused.
+- **Meals and drinks** (`eat_and_drink.dm`): peckish below 240-320 nutrition, hungry below 200, which stops work chaining. Raw
+  ingredients are never a meal (`GLOB.bot_inedible_food`).
+- **Kit** (`stock_up`, `bot_playstyles.dm`): the playstyles' gear (a flashlight, a gas mask, a utility belt, a crowbar...) fetched once in
+  five minutes; not a mask, a belt or gloves for a slot already filled (`kit_slot_taken()`), and a desk lamp or a flare isn't a flashlight
+  (`GLOB.bot_kinds_in_name_only`, `bot_knowledge.dm`). Shoes (`own_upkeep.dm`): only for a body that can wear them (`can_wear_shoes()`).
+- **Rounds** (`job_round`): every 5-15 min (diligence) a walk past two or three of what matters in the department.
+- **Hopping** (`bot_hopping.dm`): a role-hopper covers a job nobody's on, after asking the HoP by leaving its ID at the door.
+
+## Main goals, strategy and steps
+
+| Goal | Strategy: steps |
+|---|---|
+| `have_meal` / `have_drink` | refreshment: (walk, take or vend,) eat or drink a bite at a time, waits between |
+| `sit_at_desk` | walk to the chair, sit (`hangout_until`) |
+| `take_a_break` | walk to a seat's own tile, sit, order at the bar |
+| `job_round` | one paced step: to each stop, face it, a moment, on; 20% say "rounds done" |
+| `visit_department` | walk to an open department's door, look around |
+| `work_panel` | walk to the button, press it (shut or open), say so for a lockdown. Shutters over a window onto space are kept shut by a keen bot as routine; anything with a doorway among its doors (the Bridge's) only for a threat, like a lockdown |
+| `rummage` | walk to a maintenance locker, open it, keep the best thing or two |
+| `call_shuttle` / `evacuate` | to the console and the box; to departures and a seat |
+| `job_transfer` / `process_transfer` | leave a card at the HoP's door; the HoP reassigns it and brings it back |
+
+## Knobs
+
+- World params: `bot-gym`, `bot-shift`, `bot-mode` (test round, live logging), `bot-quiet` (no logs), `bot-telemetry-off`,
+  `bot-gym-samples=1` (samples in a gym), `bot-logoffs=1` (log-offs in a shift), `bot-round` (shift length in minutes).
+- Config: `BOT_CREW_TARGET`, `_LATE_MIN/_MAX`, `_TRAITORS`, `_CHANGELINGS`, `_REVOLUTIONARIES`, `_SILICONS`, `BOT_TELEMETRY`, `PLAYER_LOG_CKEY`.
+- Defines in `bot_brain.dm`: `BOT_ROUND_LOOK_GAP`, `BOT_STROLL_SPACING`, `_AREA_AVOID`, `_SIT_TIME`, `_POI_PERCENT`, `_ITEM_PERCENT`,
+  `_SNACK_PERCENT`, `BOT_SNACK_GAP`, `BOT_WANDER_AREA_TRIES`. Personality: `diligence`, `sociability`, `nerve`, `temper`.
+- Rests that grow: `grown_rest(key, base)` (`bot_goals.dm`): a goal that fails four times running on one target rests 5, 10, 20 and then 30
+  minutes (`BOT_GIVE_UP_REST_CAP`); the captain's-ID retry (`goal_giveup_time`) 1-2 min then doubles. A success forgets both. Other
+  rests that could ask it instead of keeping their own: `failed_tool_targets`, `failed_engine_parts`, `failed_atmos_parts`, `desk_blocked`,
+  `morgue_blocked`, `vendor_blocked`, `kit_rests`, `contraband_rests`, `raid_unreachable`, `next_door_work`, `next_mutadone_fetch`.
+- Elsewhere: `BOT_NUTRITION_HUNGRY/ENOUGH`, `BOT_PANEL_REST`, `BOT_ARMORY_ROUTINE_REST`, `BOT_HOP_*`, `BOT_LOGOFF_CHANCE`,
+  `BOT_CREW_*`, `BOT_SERVICE_*`, `BOT_CRAWL_*`.
+
+## Gym scenarios
+
+`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker|seated: a bot sat out|give-ups:|barefoot:|stocking up:" 1`
+
+Strolls (`stroll:` x4: no maintenance without an ID, no other department's rooms, yes for an engineer and with a maintenance ID), the idle
+record counts a sat stretch as sat and names the goal, state and pursuit the bot was in through it (`idle record:` x3; a stretch is written
+when it closes, and the goal that closed it is not what the bot was doing), the Virologist tells somebody ill once, a meal isn't raw pastry or butter, the Warden shuts the
+armory shutters once as routine, a mutation sends a bot to Medbay once in five minutes, no stroll into an empty cell, a keen bot doesn't
+shut a blast door in a doorway as good practice (`dept: a keen bot`), `take_in_hand()` turns down a locker (`take in hand: a locker`), a seated bot
+yawns now and then (`seated:`), rests grow (`give-ups:`), no shoes for legs that can't wear them (`barefoot:`), no kit for a taken slot or from a
+desk lamp (`stocking up:`), a failed stroll spot in the bot's own room doesn't write the room off (`stroll: a spot it can't get to`). Older groups
+that cover this area: `dept:`, `brig:`, `bar:`, `cold room`, `mutation`, `virus`, `warden:`, and the eat and drink ones.
+
+## Known limits and open items
+
+- Seats are still. A bot sat at a desk for three minutes does nothing a watcher would see (the player does the same, but turns and
+  speaks); idle chat is `bot_chatter.dm`'s.
+- Strolls to far areas make long unbroken walks (the Turing judge's top walking tell); a distance bias in `pick_poi_destination()` is
+  the obvious next try, not done.
+- About 40 "can somebody let me out" calls a shift (bm5_ev1: 472 in 12 shifts) remain; the stroll part is fixed here, the rest is lockdowns
+  and raids (`bot_departments.dm`, `goals/greytide.dm`) and doors (`bot_doors.dm`).
+- A department's staff opening and shutting a lockdown against each other (the Council Chamber's blast doors, bm5_ev1 runs 2, 6, 8, 10 and 12)
+  most likely follows a wanted person seen, lost for two minutes (`BOT_THREAT_MEMORY`) and seen again (not checked in the trace). Not touched. The Bridge's shutters shut as "good practice" with the staff inside were the larger part of the "let me out"
+  calls, and are fixed (`bot_panel.walkway`).
+- `bounty: three soaps` (supply) fails on the base build too: "claimed, and the budget's 6980 from 5000".
+- `have_meal` still sends a bot for food in a room its ID doesn't open (the route check passes at the door and fails in front of it).

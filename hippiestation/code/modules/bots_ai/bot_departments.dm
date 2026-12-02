@@ -18,11 +18,17 @@
 #define BOT_PANEL_CONTAINMENT "containment"
 /// How old a sighting of somebody dangerous can be and still be a reason to keep the doors shut.
 #define BOT_THREAT_MEMORY (2 MINUTES)
+/// How long doors that were shut for somebody dangerous stay shut after the last sighting of them, before anybody opens them again. Longer
+/// than the memory above, which is what decides whether to shut: a wanted person lost to sight for two minutes and seen again a few seconds
+/// after the doors went up had the Council Chamber's blast doors going up and down for the whole shift (panel_opinion()).
+#define BOT_PANEL_CALM (4 MINUTES)
 /// The longest anybody's kept shut in for Security.
 #define BOT_TRAP_LENGTH (3 MINUTES)
 /// The least time between one working of a set of doors and the next. A captain flapped their office shutters for a quarter of an hour
 /// as one suspect after another came and went on the records.
 #define BOT_PANEL_REST (90 SECONDS)
+/// The least time between one routine shut of the armory's shutters and the next, when nothing's the matter (panel_wanting_attention()).
+#define BOT_ARMORY_ROUTINE_REST (10 MINUTES)
 /// How long engineers stay stood over the engine.
 #define BOT_ENGINE_WATCH (45 SECONDS)
 /// How long into the round before anybody starts breaking in.
@@ -131,6 +137,21 @@ GLOBAL_VAR_INIT(bot_open_departments_at, 0)
 	var/holding_since = 0
 	/// When these doors last moved.
 	var/last_worked = -BOT_PANEL_REST
+	/// Whether any of them is in a doorway people walk through (bot_panels()), not over a window. Shutting one of those shuts whoever's inside in.
+	var/walkway = FALSE
+
+/// Whether any of its doors stands in a doorway, with no window or grille on the turf (a window spawner's have been made by round start).
+/// The Bridge's "Bridge Blast Door Control" works the shutters over its windows onto space and the shutters at the corridor ends too.
+/datum/bot_panel/proc/has_doorway()
+	for(var/obj/machinery/door/poddoor/D as anything in doors)
+		if(!QDELETED(D) && !(locate(/obj/structure/window) in D.loc) && !(locate(/obj/structure/grille) in D.loc))
+			return TRUE
+	return FALSE
+
+/// Whether it's worked the way a lockdown is: for a threat, and lifted after. A blast door control by its name, or a space panel with a doorway
+/// among its doors, which shuts people in whatever it was put down for.
+/datum/bot_panel/proc/lockdown_like()
+	return kind == BOT_PANEL_LOCKDOWN || (kind == BOT_PANEL_SPACE && walkway)
 
 /datum/bot_panel/proc/is_shut()
 	for(var/obj/machinery/door/poddoor/D as anything in doors)
@@ -236,6 +257,7 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 			for(var/direction in GLOB.cardinals)
 				faces_space = faces_space || isspaceturf(get_step(D, direction))
 		P.kind = bot_panel_kind(P.name, faces_space)
+		P.walkway = P.has_doorway()
 		// Engineering's plain shutters are part of the engine, there to take a beam or a blast. Nobody drops those for a visitor.
 		if(P.kind == BOT_PANEL_SHUTTERS && P.department == "engineering")
 			P.kind = null
@@ -254,11 +276,11 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 			. += P
 
 /// Somebody dangerous, seen lately in one of these departments, or anywhere at all for a null list. Null if there's nobody.
-/datum/bot_brain/proc/threat_in(list/departments)
+/datum/bot_brain/proc/threat_in(list/departments, memory = BOT_THREAT_MEMORY)
 	for(var/datum/weakref/ref as anything in GLOB.bot_security_wanted)
 		var/mob/living/carbon/human/H = ref.resolve()
 		var/datum/bot_wanted/W = GLOB.bot_security_wanted[ref]
-		if(!H || H.stat == DEAD || H.handcuffed || W.severity < BOT_CRIME_MAJOR || !W.last_seen || world.time > W.last_seen_at + BOT_THREAT_MEMORY)
+		if(!H || H.stat == DEAD || H.handcuffed || W.severity < BOT_CRIME_MAJOR || !W.last_seen || world.time > W.last_seen_at + memory)
 			continue
 		if(gym_run && get_area(W.last_seen) != get_area(owner))
 			continue //somebody else's arena
@@ -278,7 +300,12 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 	var/keen = strictness >= 0.5 || is_paranoid()
 	switch(P.kind)
 		if(BOT_PANEL_SPACE)
-			return keen ? TRUE : null //good practice
+			// Good practice for the shutters over windows onto space. Not for a panel with a doorway among its doors: the Bridge's "Bridge Blast
+			// Door Control" is one, a keen bot shut it with the rest of the Bridge's staff inside and its own button inside as well, and
+			// that was most of the 473 "can somebody let me out" calls in batch bm5_ev1 (81 closes of the Bridge's doors in 12 shifts, the first
+			// within two minutes of the start). Those go the way a lockdown does, for a threat, below.
+			if(!P.walkway)
+				return keen ? TRUE : null
 		if(BOT_PANEL_CONTAINMENT)
 			if(sees_loose_slime())
 				return TRUE
@@ -300,8 +327,14 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 	// The armory's a matter of routine, and that's the Warden's.
 	if(P.department == "security" && work_role() == "Warden" && length(P.doors) && bot_is_armory_area(get_area(P.doors[1]))) //length(): doors blown out
 		return TRUE
-	return P.shut_for_threat ? FALSE : null
+	// Shut for a threat, they stay shut until it's gone: arrested, dead, or not heard of for BOT_PANEL_CALM. The bots that work a panel each
+	// had their own mind about it: one shut the Council Chamber's blast doors for a wanted person, the next, seeing the sighting two minutes
+	// old, opened them, and the sighting after that shut them again, five seconds apart (bm5_ev1 runs 2, 6, 8, 10 and 12).
+	if(P.shut_for_threat && !threat_in(P.department == "command" ? null : my_departments(), BOT_PANEL_CALM))
+		return FALSE
+	return null
 
+/// Whether it can see an officer: one who'll take over from it, so a trespasser shut in for Security needn't be held any longer.
 /datum/bot_brain/proc/officer_in_sight()
 	for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, owner))
 		if(H != owner && H.stat == CONSCIOUS && bot_is_officer(H))
@@ -320,8 +353,13 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 	for(var/datum/bot_panel/P as anything in panels)
 		if(world.time < P.last_worked + BOT_PANEL_REST)
 			continue
+		// The armory's routine shut isn't a thing to do over again every few minutes: its only button is inside, so each one was a trip in,
+		// the shutters down behind the Warden, and a trip back out by the same button (armory_round, opened to leave): batch bm5_ev1 had 77
+		// shuts and 43 opens of "Door Shutters" in 12 shifts, run3's Ollie Strand every 100 s for ten minutes.
+		if(P.last_worked >= 0 && world.time < P.last_worked + BOT_ARMORY_ROUTINE_REST && P.department == "security" && length(P.doors) && istype(get_area(P.doors[1]), /area/ai_monitored/security/armory) && !(here || anywhere))
+			continue
 		var/mob/living/threat = here
-		if(P.kind == BOT_PANEL_LOCKDOWN && (P.department == "command" || (P.department == "security" && bot_in_nanosuit(anywhere))))
+		if(P.lockdown_like() && (P.department == "command" || (P.department == "security" && bot_in_nanosuit(anywhere))))
 			threat = anywhere
 		if(threat && bot_armory_authorised() && P.department == "security" && length(P.doors) && bot_is_armory_area(get_area(P.doors[1]))) //length(): a panel whose doors have all been blown out
 			threat = null //red alert: the armory opens for the officers to arm up (goals/security_tactics.dm)
@@ -390,17 +428,18 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 /datum/bot_step/paced/work_panel/finish(datum/bot_brain/bot)
 	if(panel.is_shut() != shutting)
 		return GOAL_STEP_FAIL
-	panel.shut_for_threat = shutting && panel.kind != BOT_PANEL_SPACE
+	panel.shut_for_threat = shutting && (panel.kind != BOT_PANEL_SPACE || panel.walkway)
 	panel.last_worked = world.time
 	// Shut in by its own hand, with the button beside it: it knows, and its routes go out through those doors by the button (bot_doors.dm).
 	// The quick look for being shut in stops at 60 tiles and the Bridge is bigger, so it waited on the once-a-minute wide one: in the user's
 	// Captain round (round-20.37.50) the HoS dropped the Bridge's blast doors from inside and every errand came back "no path" for a minute
 	// and a half, the fight in Chemistry with the Captain one of them.
-	if(shutting && panel.kind == BOT_PANEL_LOCKDOWN)
+	var/lockdown_like = panel.lockdown_like()
+	if(shutting && lockdown_like)
 		bot.is_shut_in(TRUE)
 	bot_log(bot, "[shutting ? "shut" : "opened"] [panel.name]")
 	bot_tally(shutting ? "doors shut" : "doors opened")
-	if(panel.kind == BOT_PANEL_LOCKDOWN)
+	if(lockdown_like)
 		// What a person says pressing it, not the machine's label read out ("Atmospherics Lockdown: going down.", seven times in a shift)
 		var/dept = replacetext(replacetext(panel.name, " Lockdown", ""), " Blast Door Control", "")
 		bot_say(bot.owner, ";[shutting ? bot_fresh_pick(bot, list("[dept] lockdown, going down.", "Locking down [dept].", "[dept]'s shutters are coming down.", "Lockdown on [dept], stay clear.")) : bot_fresh_pick(bot, list("[dept] lockdown's lifted.", "Opening [dept] back up.", "[dept]'s shutters are up."))]")
@@ -412,7 +451,7 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 		return FALSE
 	var/area/there = get_area(H)
 	for(var/datum/bot_panel/P as anything in my_panels())
-		if(!length(P.doors) || P.is_shut() || P.moving() || !P.open_normally || (P.kind != BOT_PANEL_LOCKDOWN && P.kind != BOT_PANEL_SHUTTERS))
+		if(!length(P.doors) || P.is_shut() || P.moving() || !P.open_normally || (!P.lockdown_like() && P.kind != BOT_PANEL_SHUTTERS))
 			continue
 		var/obj/machinery/door/poddoor/D = P.doors[1]
 		if(get_area(D) != there && get_dist(D, H) > 6)
@@ -965,11 +1004,13 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	clicks++
 	return TRUE
 
+#undef BOT_ARMORY_ROUTINE_REST
 #undef BOT_PANEL_SPACE
 #undef BOT_PANEL_LOCKDOWN
 #undef BOT_PANEL_SHUTTERS
 #undef BOT_PANEL_CONTAINMENT
 #undef BOT_THREAT_MEMORY
+#undef BOT_PANEL_CALM
 #undef BOT_PANEL_REST
 #undef BOT_TRAP_LENGTH
 #undef BOT_ENGINE_WATCH

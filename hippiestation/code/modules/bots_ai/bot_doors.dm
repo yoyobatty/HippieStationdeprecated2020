@@ -116,7 +116,11 @@ GLOBAL_VAR_INIT(bot_door_button_cache_size, -1)
 /// Then any door that happens to be open is the way out, whoever it belongs to.
 /datum/bot_brain/proc/is_shut_in(wide = FALSE)
 	if(!wide && (world.time < shut_in_checked_at + 30 || world.time < shut_in_wide_until))
-		return shut_in_result
+		// "Shut in" was measured where the bot stood. Once it's out of those tiles (let out, or got out) that says nothing of where it is now: a
+		// bot let out of Port Maintenance went for a snack within the minute that look is kept for, its routes still counted a door somebody
+		// had left open as a way through, and "Theatre Stage won't open for me" ended the errand at the door (bm5_ev1 run12).
+		if(!shut_in_result || !shut_in_region || shut_in_region[get_turf(owner)])
+			return shut_in_result
 	shut_in_checked_at = world.time
 	shut_in_result = FALSE
 	var/turf/start = get_turf(owner)
@@ -384,7 +388,15 @@ GLOBAL_LIST_EMPTY(bot_door_buttons_out_of_reach)
 /obj/machinery/door/window/CanAStarPass(obj/item/card/id/ID, to_dir, caller)
 	. = ..()
 	var/mob/living/carbon/human/H = caller
-	if(. || !istype(H) || !H.bot_brain || !H.bot_brain.pathing_emag || H.bot_brain.measuring_shut_in)
+	if(!istype(H) || !H.bot_brain)
+		return
+	// Stood open, with the glass on this side, and not one this bot's ID opens: no following the bartender through the bar's counter gate
+	// (pathing_no_tailgating, as for an airlock above). A windoor is open for a few seconds each time somebody goes through it, a route
+	// planned in one of them went through, and by the time the bot got there it was shut: "The Grey Tide Door won't open for me" (the bar's
+	// gate is named for the sign over it), ten refusals on drinks and meals in the 12 shifts of bm5_ev1.
+	if(. && !density && to_dir == dir && H.bot_brain.pathing_no_tailgating && !emergency && requiresID() && !check_access(ID))
+		return FALSE
+	if(. || !H.bot_brain.pathing_emag || H.bot_brain.measuring_shut_in)
 		return
 	return hasPower() && !(obj_flags & EMAGGED)
 

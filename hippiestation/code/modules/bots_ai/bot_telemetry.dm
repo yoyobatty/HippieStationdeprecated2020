@@ -23,6 +23,7 @@
 
 #define BOT_TELEMETRY_SAMPLE_INTERVAL 5 //deciseconds
 #define BOT_TELEMETRY_IDLE_THRESHOLD 30 //deciseconds without movement, action or event
+#define BOT_TELEMETRY_IDLE_LABEL_HOLD 15 //deciseconds a goal, state or pursuit has to last in a stretch to be what the stretch is written down as
 
 GLOBAL_LIST_EMPTY(bot_brains)
 GLOBAL_VAR_INIT(bot_telemetry_running, FALSE)
@@ -39,6 +40,25 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	/// Last time the bot moved, acted or produced an event.
 	var/telemetry_last_activity = 0
 	var/telemetry_idle_since = 0
+	/// What the bot was doing while it stood still: sat in a chair at any point of the stretch, and the first thing it was waiting for
+	/// ("asked", a duty's name, "hangout"). The idle event reports these from the stretch, not from the moment it ends: a bot that sat
+	/// at its desk for four minutes and was up on a new goal when the stretch closed was written down as stood about with a goal
+	/// (idle_scan.py's "visit_department stood 273 s" was a Cargo Technician sat in the Cargo Office).
+	var/telemetry_idle_sat = FALSE
+	var/telemetry_idle_why
+	/// What the bot's goal, state and pursuit were for the stretch (telemetry_sample() works them out), not what they were when it closed:
+	/// a desk sitting that a round ended was written as "job_round, follow pursuit, 256 s idle" (idle_scan.py's "stood at a hangout").
+	var/telemetry_idle_goal
+	var/telemetry_idle_state
+	var/telemetry_idle_pursuit
+	/// What the latest idle sample saw, and since when; it becomes the label above once it has lasted BOT_TELEMETRY_IDLE_LABEL_HOLD.
+	var/telemetry_idle_seen_goal
+	var/telemetry_idle_seen_state
+	var/telemetry_idle_seen_pursuit
+	var/telemetry_idle_seen_at = 0
+	var/telemetry_idle_labelled_at = 0
+	/// The last idle event written (the list its log line was made from), for the Bot Gym to read back: a gym's log is a file nobody reads.
+	var/list/telemetry_last_idle
 	/// The last sample it was down, asleep or dead on: a stretch of lying in crit isn't one of standing frozen (idle_scan.py counted 300 s ones).
 	var/telemetry_down_at = 0
 	/// Believability counters, summarised by the Bot Gym. Keys: see telemetry_flag().
@@ -118,6 +138,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	record["b"] = owner ? owner.real_name : "?"
 	WRITE_LOG(GLOB.bot_telemetry_log, json_encode(record))
 
+/// An event line (pickup, goal_start, sit...) with where and what it was on, and a touch: an event is activity, so it isn't a freeze.
 /datum/bot_brain/proc/telemetry_event(kind, list/fields)
 	var/list/record = list("k" = "e", "ev" = kind)
 	if(fields)
@@ -132,9 +153,11 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	telemetry_write(record)
 	telemetry_touch()
 
+/// Notes that it did something just now (moved, acted, produced an event): the idle clock starts again from here.
 /datum/bot_brain/proc/telemetry_touch()
 	telemetry_last_activity = world.time
 
+/// Counts a believability tell (tool_not_in_hand, idle_3s, pickup_burst...) and writes where it came from to the trace. The Bot Gym fails a run on the forbidden ones.
 /datum/bot_brain/proc/telemetry_flag(flag)
 	LAZYSET(telemetry_flags, flag, LAZYACCESS(telemetry_flags, flag) + 1)
 	// Where it came from, in the trace: tools/bot_gym/tell_sources.py counts them by goal and step
@@ -183,6 +206,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 // Sampling
 // ---------------------------------------------------------------------------------------------
 
+/// The half-second look at the bot: where it moved, whether it's down, the sample line, and the idle stretch (3 s or more with no step, action or event) closed or carried on.
 /datum/bot_brain/proc/telemetry_sample()
 	var/turf/T = get_turf(owner)
 	var/moved = 0
@@ -203,15 +227,40 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	if(idle_for >= BOT_TELEMETRY_IDLE_THRESHOLD && owner.stat == CONSCIOUS && !incapacitated)
 		if(!telemetry_idle_since)
 			telemetry_idle_since = max(telemetry_last_activity, telemetry_down_at)
+			telemetry_idle_sat = FALSE
+			telemetry_idle_why = null
+			telemetry_idle_seen_at = 0
+			telemetry_idle_labelled_at = 0
+		// Noted on every sample of the stretch, since what ends it (a new goal, getting up) is not what it was doing all that while
+		if(owner.buckled)
+			telemetry_idle_sat = TRUE
+		var/goal_type = current_goal?.type
+		if(!telemetry_idle_seen_at || goal_type != telemetry_idle_seen_goal || state != telemetry_idle_seen_state || pursuing_kind != telemetry_idle_seen_pursuit)
+			telemetry_idle_seen_goal = goal_type
+			telemetry_idle_seen_state = state
+			telemetry_idle_seen_pursuit = pursuing_kind
+			telemetry_idle_seen_at = world.time
+		// The first thing seen is what the stretch was; a goal, state or pursuit seen later takes over once it has lasted a second and a half. A
+		// goal that was handed out in the instant before the stretch closed (the round that got a desk sitter up) is the stretch's end, not its cause.
+		if(!telemetry_idle_labelled_at || (telemetry_idle_seen_at > telemetry_idle_labelled_at && world.time - telemetry_idle_seen_at >= BOT_TELEMETRY_IDLE_LABEL_HOLD))
+			telemetry_idle_goal = bot_telemetry_short(telemetry_idle_seen_goal)
+			telemetry_idle_state = telemetry_idle_seen_state
+			telemetry_idle_pursuit = telemetry_idle_seen_pursuit
+			telemetry_idle_labelled_at = telemetry_idle_seen_at
+		telemetry_idle_why ||= holding_duty ? bot_telemetry_short(holding_duty.type) : (world.time < stand_still_until ? "asked" : (world.time < hangout_until ? "hangout" : null))
 	else if(telemetry_idle_since)
 		var/duration = world.time - telemetry_idle_since
 		telemetry_idle_since = 0
 		telemetry_flag("idle_3s")
 		// "sit" and "why" say whether it was sat down (a break, a hangout) or waiting on something on purpose, which a watcher
-		// doesn't take for a freeze, against standing with nothing at all (tools/bot_gym/idle_scan.py).
-		telemetry_write(list("k" = "e", "ev" = "idle", "dur" = duration, "x" = T?.x, "y" = T?.y, "z" = T?.z,
-			"g" = bot_telemetry_short(current_goal?.type), "st" = state, "pk" = pursuing_kind, "sit" = owner.buckled ? 1 : 0,
-			"why" = holding_duty ? bot_telemetry_short(holding_duty.type) : (world.time < stand_still_until ? "asked" : (world.time < hangout_until ? "hangout" : null))))
+		// doesn't take for a freeze, against standing with nothing at all (tools/bot_gym/idle_scan.py). Of the stretch, not of the
+		// instant it ended: see telemetry_idle_sat.
+		telemetry_last_idle = list("k" = "e", "ev" = "idle", "dur" = duration, "x" = T?.x, "y" = T?.y, "z" = T?.z,
+			"g" = telemetry_idle_goal, "st" = telemetry_idle_state, "pk" = telemetry_idle_pursuit, "sit" = (telemetry_idle_sat || owner.buckled) ? 1 : 0,
+			"why" = telemetry_idle_why || (holding_duty ? bot_telemetry_short(holding_duty.type) : (world.time < stand_still_until ? "asked" : (world.time < hangout_until ? "hangout" : null))))
+		telemetry_write(telemetry_last_idle)
+		telemetry_idle_sat = FALSE
+		telemetry_idle_why = null
 
 /// The twice-a-second "where and what" line. "u" is the urgency the brain last worked out (get_urgency() would work out the air
 /// again whenever the brain hadn't this tick).
@@ -252,6 +301,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	if(.)
 		bot_brain.telemetry_on_pickup(I, from, from_where, dist)
 
+/// Something went into a hand: a pickup or a draw event, flagged if it was taken from further than a step or in the same instant as something let go (a tell).
 /datum/bot_brain/proc/telemetry_on_pickup(obj/item/I, atom/from, from_where, dist)
 	if(from_where == "active_hand" || from_where == "inactive_hand")
 		return //swapping hands, not a pickup
@@ -412,3 +462,5 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 		rows += "[biggest] [totals[biggest]] ([longest[biggest]])"
 		totals -= biggest
 	return length(rows) ? jointext(rows, ", ") : "nothing over [floor]"
+
+#undef BOT_TELEMETRY_IDLE_LABEL_HOLD

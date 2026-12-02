@@ -155,6 +155,7 @@ GLOBAL_VAR_INIT(bot_ghosts_last_said, 0)
 	if(world.time >= ghost_at)
 		make_ghost()
 
+/// The ghost of a dead bot: an observer beside the body, with its death line said in deadchat a few seconds on (60-90%, by how sociable it was).
 /datum/bot_brain/proc/make_ghost()
 	var/turf/T = get_turf(owner)
 	if(!T)

@@ -16,7 +16,9 @@
 #define BOT_NUTRITION_HUNGRY 200
 /// Stops eating about here, even with food left (NUTRITION_LEVEL_WELL_FED is 450).
 #define BOT_NUTRITION_ENOUGH 440
+/// How far off (tiles) a dish on a counter or a snack machine is worth walking to for a meal.
 #define BOT_MEAL_REACH 50
+/// The same for a drink poured at the bar or a machine's can (a barfly will cross 80: resolve_target()).
 #define BOT_DRINK_REACH 20
 
 /// Food nobody eats as it comes: raw ingredients, and things that only look like food.
@@ -31,6 +33,17 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	/obj/item/reagent_containers/food/snacks/monkeycube,
 	/obj/item/reagent_containers/food/snacks/deadmouse,
 	/obj/item/reagent_containers/food/snacks/badrecipe,
+	// What the kitchen cooks with, left on the counter: the same batch (bm5_ev1) had bots walk over to eat 18 raw pastry bases, a stick of
+	// butter, raw bacon, carp that hasn't been near a pan and spider eggs as their meal.
+	/obj/item/reagent_containers/food/snacks/rawpastrybase,
+	/obj/item/reagent_containers/food/snacks/pastrybase,
+	/obj/item/reagent_containers/food/snacks/piedough,
+	/obj/item/reagent_containers/food/snacks/cakebatter,
+	/obj/item/reagent_containers/food/snacks/butter,
+	/obj/item/reagent_containers/food/snacks/rawkhinkali,
+	/obj/item/reagent_containers/food/snacks/meat/rawbacon,
+	/obj/item/reagent_containers/food/snacks/carpmeat,
+	/obj/item/reagent_containers/food/snacks/spidereggs,
 )))
 
 /datum/bot_brain
@@ -43,6 +56,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	var/meals_eaten = 0
 	var/drinks_drunk = 0
 
+/// Below the nutrition at which this bot starts thinking about food (its own hunger_point, 240-320).
 /datum/bot_brain/proc/is_peckish()
 	if(HAS_TRAIT(owner, TRAIT_NOHUNGER))
 		return FALSE
@@ -57,6 +71,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 /datum/bot_brain/proc/has_pressing_need()
 	return !gym_scripted && is_hungry() && world.time >= meal_retry_time
 
+/// Whether this is something to eat as it comes: it has something in it, isn't a raw ingredient (GLOB.bot_inedible_food) and isn't in a box of ingredients or a bag of produce.
 /datum/bot_brain/proc/is_edible_now(obj/item/reagent_containers/food/snacks/F)
 	if(QDELETED(F) || !F.reagents?.total_volume || is_type_in_typecache(F, GLOB.bot_inedible_food))
 		return FALSE

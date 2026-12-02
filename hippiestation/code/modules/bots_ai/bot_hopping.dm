@@ -123,6 +123,7 @@ GLOBAL_VAR(bot_power_out_drill)
 	else if(!istype(P))
 		equip_displacing(card, ITEM_SLOT_ID)
 
+/// Starts covering the job: work_role() says it from here, and its duties are worked out again for it. The news is told.
 /datum/bot_brain/proc/take_up_job(job)
 	standing_in_for = job
 	applying_for = null

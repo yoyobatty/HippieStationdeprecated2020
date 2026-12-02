@@ -210,6 +210,7 @@
 // The arcade
 // ---------------------------------------------------------------------------------------------
 
+/// The nearest working, unrigged Space Villain machine it has a way to, within 25 tiles, or null.
 /datum/bot_brain/proc/find_arcade_machine()
 	var/list/near = list()
 	for(var/obj/machinery/computer/arcade/battle/A as anything in bot_instances_of(/obj/machinery/computer/arcade/battle))

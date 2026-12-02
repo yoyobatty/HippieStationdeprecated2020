@@ -54,6 +54,7 @@ GLOBAL_LIST_INIT(bot_duties, init_bot_duties())
 	/// while the station's in trouble (station_in_trouble()).
 	var/pastime = FALSE
 
+/// Whether this duty is this bot's: the jobs it names (null for everybody) against what the bot does for a living (work_role(), which a role-hopper's changes).
 /datum/bot_duty/proc/applies_to(datum/bot_brain/bot)
 	return !jobs || (bot.work_role() in jobs)
 
@@ -87,6 +88,7 @@ GLOBAL_LIST_INIT(bot_duties, init_bot_duties())
 	/// keep_holding() is asked every tick, and nothing further down handle_wander() happens until it says no.
 	var/datum/bot_duty/holding_duty
 
+/// This bot's duties of one tier, enabled and applicable, worked out the first time and kept (take_up_job() and set_playstyle() clear them to be done again).
 /datum/bot_brain/proc/my_duties(tier)
 	if(!duties)
 		duties = list(list(), list(), list())
