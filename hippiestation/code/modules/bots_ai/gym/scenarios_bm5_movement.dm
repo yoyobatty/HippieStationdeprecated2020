@@ -373,3 +373,74 @@
 		fail_reason = "set the mode without unlocking the panel with its ID"
 		return BOT_GYM_FAIL
 	return AA.locked ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Between jobs: what a tider took up for its spree, and what it says about what it's after (social agent's leads, 2026-12-01)
+// ---------------------------------------------------------------------------------------------
+
+/// A tider took up a toolbox for its spree, and tidy_hands() left it on a table before the spree's goal was assigned.
+/datum/bot_scenario/tider_keeps_the_toolbox_it_armed_with
+	name = "hands: a tider whose spree is due keeps the toolbox it took up, and doesn't leave it on a table"
+	desc = "A greytider with a toolbox in hand, no job for it (a non-engineer) and its next spree due, between goals with a table beside it. It doesn't set it down."
+	job = "Assistant"
+	layout = list(
+		"###########",
+		"#Bt.......#",
+		"###########")
+	kit_hands = list(/obj/item/storage/toolbox/mechanical)
+	time_limit = 12 SECONDS
+
+/datum/bot_scenario/tider_keeps_the_toolbox_it_armed_with/post_spawn()
+	brain.greytider = TRUE
+	brain.next_mischief_time = world.time
+	brain.gym_tidies_hands = TRUE
+
+/datum/bot_scenario/tider_keeps_the_toolbox_it_armed_with/make_goal()
+	return null
+
+/datum/bot_scenario/tider_keeps_the_toolbox_it_armed_with/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!(locate(/obj/item/storage/toolbox) in bot.held_items))
+		fail_reason = "the toolbox was put away or set down before the spree"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/tider_keeps_the_toolbox_it_armed_with/on_timeout()
+	return BOT_GYM_PASS
+
+/// A change of what it's after cleared the cooldown on speaking about it, so each change had its line: and in a bad shift everybody said the
+/// same careful line over and over. Once for each pursuit, and the cooldown stands.
+/datum/bot_scenario/pursuit_line_once_per_cooldown
+	name = "chat: it says what it's after once, and a change of pursuit inside the cooldown is a quiet one"
+	desc = "A very sociable bot changes pursuit twice in a few seconds. It speaks for the first, which starts the cooldown; the second doesn't clear it."
+	job = "Assistant"
+	layout = list(
+		"#######",
+		"#B...G#",
+		"#######")
+	time_limit = 8 SECONDS
+	var/said_at
+
+/datum/bot_scenario/pursuit_line_once_per_cooldown/post_spawn()
+	brain.sociability = 2 //certain to speak at a change
+	brain.next_pursuit_mention = 0
+
+/datum/bot_scenario/pursuit_line_once_per_cooldown/make_goal()
+	return null
+
+/datum/bot_scenario/pursuit_line_once_per_cooldown/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(isnull(said_at))
+		brain.set_pursuit(BOT_PURSUIT_UPKEEP, 15 MINUTES, "a gym test")
+		said_at = brain.next_pursuit_mention
+		if(said_at <= world.time)
+			fail_reason = "didn't speak at the first change at all"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	brain.set_pursuit(BOT_PURSUIT_SOCIAL, 15 MINUTES, "a gym test, again")
+	if(brain.next_pursuit_mention != said_at)
+		fail_reason = "spoke again at the next change of pursuit, inside the cooldown"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
