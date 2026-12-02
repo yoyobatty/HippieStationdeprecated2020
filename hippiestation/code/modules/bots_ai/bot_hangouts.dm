@@ -8,6 +8,11 @@
 //  - Sitting there it talks more (handle_idle_chat()), and gets up when the break's over, or the moment something's wrong.
 //  - Friends plan one together (bot_threads.dm: "Bar after this?" "Go on then."), and a friend nearby may come along.
 
+/// How long a break lasts once the bot has sat: 2-3 minutes, and up to three more for a bot that isn't keen (1 - diligence).
+#define BOT_BREAK_MIN (2 MINUTES)
+#define BOT_BREAK_MAX (3 MINUTES)
+#define BOT_BREAK_SLACK (3 MINUTES)
+
 /// The places people go to sit down: the words in their area names.
 GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lounge", "Diner", "Kitchen"))
 
@@ -27,6 +32,7 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 	var/area/break_planned_in
 	var/break_planned_until = 0
 
+/// Whether it's sat on a break and the break isn't over. Done, or got up for something, it says so (30% of the time) and the break's cleared.
 /datum/bot_brain/proc/on_break()
 	if(!break_until)
 		return FALSE
@@ -241,7 +247,7 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 		bot.owner.Move(get_turf(G.seat), get_dir(bot.owner, G.seat))
 	if(get_turf(bot.owner) != get_turf(G.seat) || !G.seat.user_buckle_mob(bot.owner, bot.owner))
 		return GOAL_STEP_FAIL
-	bot.break_until = world.time + rand(2 MINUTES, 3 MINUTES) + round((1 - bot.diligence) * 3 MINUTES)
+	bot.break_until = world.time + rand(BOT_BREAK_MIN, BOT_BREAK_MAX) + round((1 - bot.diligence) * BOT_BREAK_SLACK)
 	bot.hangout_until = bot.break_until
 	bot.next_chat_time = min(bot.next_chat_time, world.time + rand(10 SECONDS, 30 SECONDS))
 	bot.telemetry_event("sit", list("on" = "[G.seat]", "break" = TRUE))
@@ -273,3 +279,7 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 		addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_offer_request), R), rand(10, 25))
 	bot_tally("drinks ordered")
 	return TRUE
+
+#undef BOT_BREAK_MIN
+#undef BOT_BREAK_MAX
+#undef BOT_BREAK_SLACK

@@ -70,6 +70,7 @@ GLOBAL_DATUM_INIT(bot_population, /datum/bot_population, new)
 	if(!target)
 		mustering = FALSE
 
+/// Sets the crew size to keep (players included), and starts keeping to it if nothing is yet. 0 stops any more bots arriving.
 /datum/bot_population/proc/set_target(new_target)
 	target = max(0, round(new_target))
 	if(target && !running)
@@ -129,6 +130,11 @@ GLOBAL_DATUM_INIT(bot_population, /datum/bot_population, new)
 			break
 		CHECK_TICK
 
+/// The population's loop, for as long as the target is above 0 and the round runs. Waits for the round, musters the crew at their posts if it has
+/// only just begun (BOT_CREW_AT_POSTS_UNTIL) and spawns the AI and cyborgs, then every half minute: makes the traitors, changelings and
+/// revolutionaries after BOT_CREW_TRAITORS_AFTER if the round type gave none; has Central Command send the shuttle once a third of the crew
+/// have lain dead for BOT_CREW_CENTCOM_CALL_AFTER with none called; and, while no evacuation is under way, brings in a bot if an admin raised the
+/// target, or a latecomer when one is due.
 /datum/bot_population/proc/keep_crewed()
 	running = TRUE
 	UNTIL(!target || SSticker.IsRoundInProgress())

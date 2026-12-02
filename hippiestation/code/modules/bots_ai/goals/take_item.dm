@@ -6,7 +6,7 @@
 
 /// Picks a loose item up into a hand and leaves it there. Both hands full: one thing goes in the bag first.
 /datum/bot_brain/proc/take_in_hand(obj/item/I)
-	if(!I || QDELETED(I))
+	if(!istype(I) || QDELETED(I)) //not just `!I`: a goal whose target was the Research Director's locker came here and put_in_hands() threw (bm5_ev1 runs 4 and 8, twice)
 		return FALSE
 	// Each way this goes wrong says so: of 67 pickups failed in a batch, 59 said nothing about why.
 	if(!isturf(I.loc) || get_dist(owner, I) > 1)
