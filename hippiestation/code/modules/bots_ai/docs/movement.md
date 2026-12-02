@@ -84,6 +84,9 @@ whole area is the user's: a bot does what a player does with the same tools, at 
 | `BOT_GRUDGE_*`, `BOT_GRIP_PATIENCE`, `BOT_CUFFED_PATIENCE` | `bot_reflexes.dm` | Anger limits and patience |
 | `BOT_HAZARD_*` | `bot_hazards.dm` | Ranges and refresh of the hazard map |
 | `BOT_ALARM_RETRY` | `goals/respond_to_contamination.dm` | How long an unreachable air alarm is left |
+| `BOT_PENALTY_WINDOW`, `_GRILLE`, `_WINDOOR`, `_TABLE` | `__DEFINES/~hippie_defines/bots_ai.dm` | What the route searches pay, in tiles of walking, for what they'd break or climb |
+| `BOT_PURSUIT_RADIO_PERCENT` | `bot_pursuits.dm` | How often "what I'm after" goes out on the radio |
+| `BOT_MISCHIEF_DUE_FOR` | `bot_human.dm` | How long a due spree keeps a tider's weapon in its hands |
 | `path-engine=dm\|shadow`, `path-flood=dm\|shadow`, `path-picture=off\|check` | world params | The native search: off, or checked against DM's |
 | `bot-reflexes=off`, `bot-knowledge=off` | world params | Controls for the gym: no reflexes; every item known |
 | `bot-skill=0..1`, `bot-antags-apex` | world params; `BOT_SKILL_MEAN`, `BOT_APEX_SHARE` config | Skill of the crew |
@@ -94,7 +97,7 @@ Run any with `NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "<filter>" <runs>` after 
 `tools/bot_gym/ab_gym.sh "<filter>" N <fix files>`. Where they are:
 
 - `gym/scenarios_bm5_movement.dm`: the card in the other hand, a door it gave up on, what it set down or had knocked away and can't reach, an air
-  alarm it can't reach, a weapon it can see beyond the window it is breaking.
+  alarm it can't reach or can't unlock, a weapon it can see beyond the window it is breaking, a blocked MULE, two bots walking towards each other.
 - `scenarios_doors.dm`, `scenarios_breach.dm`, `scenarios_clear_way.dm`: doors, forcing things, shoving and climbing.
 - `scenarios_internals.dm`, `scenarios_jetpack.dm`, `scenarios_cold.dm`: tank, jetpack, heat and cold.
 - `scenarios_knowledge.dm`, `scenarios_human.dm`: what it knows, and the human pace (hands, walking, pauses).
@@ -105,16 +108,17 @@ Filters worth running together after a change here: `"door|doctor: a patient beh
 
 ## Known limits and open items
 
-- Two bots after the same tile or the same tray still bump and one steps aside (`walked_into_by()`, `bot_chatter.dm`); about 1,600 in a 40-minute
-  shift (bm5_ev1 run8), most of them two botanists at the same plot or a queue in a corridor. They swap places on help intent as people do; the apology lines belong to Social.
-- A Station Engineer's ID doesn't open Atmospherics' locked air alarms, and `set_air_alarm_mode` sets the mode without asking for the lock.
+- Two bots after the same tile or the same tray still bump (about 1,600 a 40-minute shift, bm5_ev1 run8, mostly two botanists at the same plot
+  or a queue in a corridor). Somebody standing still is asked to step aside (`walked_into_by()`, `bot_chatter.dm`: the apology lines are
+  Social's); somebody walking on (`is_walking_on()`) is walked into, and the two swap places on help intent.
+- A Station Engineer's ID doesn't open Atmospherics' locked air alarms: it leaves the alarm, calls Engineering once ("needs scrubbing, it's
+  locked") and the atmos techs and the CE, whose cards do, are the ones who set it. A Station Engineer's share of contamination responses falls.
 - A bot shut in a room whose one door won't open for it (Security's, with no card that fits, no tools) stops planning through that door for
   3-6 minutes after it fails at it (`failed_blockers`), so its goals now fail at once with "no path" instead of at the door each time.
   Nothing yet makes it wait quietly, ask for the door or work its way out as a player would.
-- A parked MULEbot in a one-wide corridor (bm5_ev1 run12: three bots stood 70-150 s at it). The 2026-11-12 ruling, "crew push past it", can't be
-  built as written: `mulebot.dm` has it on harm intent with `move_resist` strong, so a player can't swap with, push or pull it. A bot treats a
-  MULE that is off or idle as a wall (`bot_parked_mule()`); one that is on but blocked by the crowd (`BOT_BLOCKED`) is waited for. Open.
-- Two things are looked for and not done: a bot that gives up four or five goals in a second at one place has no general brake (the fixes
-  above are for the doors and the unreachable items that caused it), and `walked_into_by()` makes a standing bot step aside for a walking one
-  where two people walking would simply pass.
+- A MULEbot that is off, idle, blocked or with no route is a wall for route planning (`bot_parked_mule()`; its tile is volatile in the shared
+  station picture, and the native engine asks the same proc), so bots walk round a stuck cart. In a one-wide corridor with no way round the
+  walk now fails at once with "no path" instead of at the MULE. A player can't swap with, push or pull a MULE (harm intent, strong `move_resist`).
+- No general brake on a bot that gives up four or five goals in a second at one place: the fixes above are for the causes found (a door it can't
+  open, an item it can't walk to, a weapon behind the window, an alarm it can't reach).
 - "Engineer hauling an emitter waits for somebody stood in the doorway" and "wizard: a spell nearly ready" fail on the base build too.

@@ -132,7 +132,7 @@
 		busy_clearing = FALSE
 		repathing = FALSE
 		stop_pursuit()
-		next_wander_time = world.time + rand(30, 80)
+		next_wander_time = world.time + rand(3 SECONDS, 8 SECONDS)
 		return
 	bot_log(src, "hasn't moved in [round((world.time - freeze_watch_since) / 10)]s on its way to [pursue_target] for [current_goal.type] - giving that up")
 	bot_tally("unfroze")

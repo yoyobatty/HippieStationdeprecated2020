@@ -440,7 +440,7 @@
 // picks something else instead of the exact same target that just failed.
 /datum/bot_goal/acquire_tool/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_tool_targets, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_tool_targets, target, world.time + rand(1 MINUTES, 2 MINUTES))
 
 // Remembers a closet/toolbox that actually worked, for known_source_candidates() above
 // to prefer next time - a real person remembers where the tool storage room is instead

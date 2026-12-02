@@ -98,3 +98,11 @@
 #define BLOB_TACTIC_SPRAY (1<<2)
 /// Shrugs off explosions: no bomb on it
 #define BLOB_TACTIC_NO_BOMB (1<<3)
+
+// bm5 movement
+/// What a route search is made to pay, in extra tiles of walking, for each thing it would have to break or climb to go that way
+/// (bot_turf_penalty(), bot_pathing_permissive.dm, and the same table in the path engine, bot_path_engine.dm): so the cheapest way through is the one it takes.
+#define BOT_PENALTY_WINDOW 60
+#define BOT_PENALTY_GRILLE 10
+#define BOT_PENALTY_WINDOOR 20
+#define BOT_PENALTY_TABLE 8

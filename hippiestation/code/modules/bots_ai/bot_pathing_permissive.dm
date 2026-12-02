@@ -393,11 +393,11 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	. = 0
 	for(var/obj/O in T)
 		if(istype(O, /obj/structure/window))
-			. += 60
+			. += BOT_PENALTY_WINDOW
 		else if(istype(O, /obj/structure/grille))
-			. += 10
+			. += BOT_PENALTY_GRILLE
 		else if(istype(O, /obj/machinery/door/window))
-			. += 20
+			. += BOT_PENALTY_WINDOOR
 		else if(istype(O, /obj/machinery/door/airlock))
 			var/obj/machinery/door/airlock/A = O
 			if(A.density)
@@ -409,7 +409,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 			if(F.density && F.welded)
 				. += 15
 		else if(istype(O, /obj/structure/table))
-			. += 8
+			. += BOT_PENALTY_TABLE
 		else if(GLOB.bot_movable_penalty_types[O.type])
 			. += bot_movable_penalty(O) //foundation/movables.dm: only ever passable in the last route search
 

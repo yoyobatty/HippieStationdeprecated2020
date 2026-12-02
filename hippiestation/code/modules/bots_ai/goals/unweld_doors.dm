@@ -29,7 +29,12 @@ GLOBAL_LIST_EMPTY(bot_welds_seen)
 
 /// A door welded in the round that's the station's to put right (above), and it's been long enough.
 /proc/bot_weld_to_undo(obj/machinery/door/airlock/A)
-	if(QDELETED(A) || !A.welded || !A.density || GLOB.bot_roundstart_welded[A] || istype(A, /obj/machinery/door/airlock/external))
+	if(QDELETED(A))
+		return FALSE
+	if(!A.welded)
+		GLOB.bot_welds_seen -= A //cut open, or never welded: a weld on it later is a new one, and gets its two minutes again
+		return FALSE
+	if(!A.density || GLOB.bot_roundstart_welded[A] || istype(A, /obj/machinery/door/airlock/external))
 		return FALSE
 	var/area/AR = get_area(A)
 	if(istype(AR, /area/maintenance) || !(is_station_level(A.z) || istype(AR, /area/bot_gym)))
