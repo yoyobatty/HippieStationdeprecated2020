@@ -1600,6 +1600,16 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		GLOB.bot_holding_cell_interiors[REF(door)] = interior
 	return interior
 
+/// Where somebody with no cell to go to waits, cuffed, for one to come free (find_holding_spot(), waiting_in_holding(), park_in_holding):
+/// the holding cell, or in a Brig with none (Hippie Station) its processing room, behind Security's own doors. With nowhere at all, a
+/// prisoner was left cuffed where they were caught, and an officer walked up every minute and gave up again (the review's open item).
+/proc/bot_in_brig_waiting_room(turf/T)
+	if(!T)
+		return FALSE
+	if(bot_in_holding_cell(T))
+		return TRUE
+	return istype(get_area(T), /area/security/processing)
+
 /// Whether T is inside a brig cell with no sentence running in it, or the holding cell: somewhere nobody strolls into with no
 /// reason (is_wanderable_turf()). Cells with a sentence running are active_cell_of()'s. Jordan Blake and Toni Achebe, officers with
 /// no goal, stood 22-24 s in empty cells on the Hippie brig (bm5_ev1 runs 1 and 9).
@@ -1916,7 +1926,7 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 			return
 		// The Brig has a holding cell (Meta's): somebody with nowhere to go waits in it, cuffed, rather than on a hallway floor with an officer
 		// walking up to them every minute and giving up again (bm5_ev1 run6: 59 "no free brig cell" lines). Fetched when a cell comes free.
-		var/turf/spot = bot_in_holding_cell(get_turf(prisoner)) ? null : bot.find_holding_spot(prisoner)
+		var/turf/spot = bot_in_brig_waiting_room(get_turf(prisoner)) ? null : bot.find_holding_spot(prisoner)
 		if(spot)
 			bot_log(bot, "no free brig cell for [prisoner] - to the holding cell till there is one")
 			holding_cell = TRUE
@@ -2011,11 +2021,14 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 
 /datum/bot_step/park_in_holding/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.prisoner
-	if(QDELETED(P) || P.stat == DEAD || !bot.owner.Adjacent(P) || !bot_in_holding_cell(get_turf(P)))
+	if(QDELETED(P) || P.stat == DEAD || !bot.owner.Adjacent(P) || !bot_in_brig_waiting_room(get_turf(P)))
 		return GOAL_STEP_FAIL //lost them on the way, or they're still in the doorway
 	bot.owner.stop_pulling()
-	bot_say(bot.owner, pick("In here, [P.name]. Sit tight until there's a cell.", "Cells are full, [P.name]. You wait in here.", "Holding cell for now, [P.name]. Somebody'll be back for you."))
-	bot_log(bot, "left [P] in the holding cell: no free cell")
+	if(bot_in_holding_cell(get_turf(P)))
+		bot_say(bot.owner, pick("In here, [P.name]. Sit tight until there's a cell.", "Cells are full, [P.name]. You wait in here.", "Holding cell for now, [P.name]. Somebody'll be back for you."))
+	else
+		bot_say(bot.owner, pick("Sit there, [P.name]. Cells are full.", "You wait here, [P.name], till there's a cell.", "Cells are full, [P.name]. Somebody'll be back for you."))
+	bot_log(bot, "left [P] in [get_area(P)] to wait: no free cell")
 	bot_tally("prisoners held for a cell")
 	return GOAL_STEP_SUCCESS
 
