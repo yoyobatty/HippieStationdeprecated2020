@@ -148,6 +148,38 @@
 		return BOT_GYM_PENDING
 	return BOT_GYM_PASS
 
+/datum/bot_scenario/bm5core/sat_stretch/then_goal
+	name = "idle record: a stretch sat out and ended by a new goal is on record as the sit, not as the goal that ended it"
+	desc = "Sat in a chair for the best part of a minute, then a goal to walk somewhere. The idle event was written with the goal, state and pursuit the bot had when the stretch closed, so a desk sitting that ended in a round was 'job_round, follow pursuit, 256 s idle at a hangout' (batch bm5_ev1, idle_scan.py: the third lead of the review). It carries what the bot was doing through the stretch."
+	layout = list(
+		"###########",
+		"#B.h.....G#",
+		"###########")
+	/// The idle record that was last written when the goal was given: the one that shows up after it is the stretch's.
+	var/list/before_record
+
+/datum/bot_scenario/bm5core/sat_stretch/then_goal/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 7 SECONDS)
+		return BOT_GYM_PENDING
+	if(!stage)
+		before_record = ("telemetry_last_idle" in brain.vars) ? brain.vars["telemetry_last_idle"] : null
+		bot.buckled?.unbuckle_mob(bot, TRUE)
+		brain.assign_goal(new /datum/bot_goal/walk_up_to(first_marker("G")))
+		stage = 1
+		return BOT_GYM_PENDING
+	var/list/record = ("telemetry_last_idle" in brain.vars) ? brain.vars["telemetry_last_idle"] : null
+	if(!record || record == before_record)
+		if(world.time < start_time + 17 SECONDS)
+			return BOT_GYM_PENDING
+		fail_reason = "no idle event written for the stretch it sat out"
+		return BOT_GYM_FAIL
+	if(record["dur"] < 50 || record["g"] || record["st"] != BOT_STATE_WANDER || !record["sit"])
+		fail_reason = "sat for [record["dur"] / 10] s, then walked off on a goal, and the idle record says goal=[record["g"]] state=[record["st"]] pursuit=[record["pk"]] sit=[record["sit"]]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // The Virologist's word with somebody ill (goals/quiet_jobs.dm)
 // ---------------------------------------------------------------------------------------------
