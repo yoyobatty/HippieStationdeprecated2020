@@ -127,6 +127,53 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+/// A ripe tray that's another botanist's (its line's or project's: tended by anybody, harvested only by its own), with a crop at the
+/// botanist's feet. The plant bag's click that gathers what's at its feet is attack_hand() on the tray first (hydroponics.dm attackby()), which
+/// harvests a ripe plant: it picked the other botanist's plants for them.
+/datum/bot_scenario/botany/gather_leaves_a_reserved_tray_alone
+	name = "bm5 botany: gathering what lies at its feet doesn't harvest a ripe tray that's another botanist's"
+	desc = "A ripe wheat tray reserved by another botanist's line, a sheaf of wheat at the botanist's feet and its plant bag with room. It sees to the tray (nothing to do to it) and leaves the plants for their owner."
+	layout = list(
+		"#######",
+		"#BH..C#",
+		"#######")
+	time_limit = 20 SECONDS
+	var/mob/living/carbon/human/other
+
+/datum/bot_scenario/botany/gather_leaves_a_reserved_tray_alone/setup()
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	plant(H, /obj/item/seeds/wheat)
+	H.age = 10
+	H.harvest = TRUE
+	H.update_icon()
+
+/datum/bot_scenario/botany/gather_leaves_a_reserved_tray_alone/post_spawn()
+	..()
+	var/obj/item/old_belt = bot.belt
+	if(old_belt)
+		bot.dropItemToGround(old_belt)
+		qdel(old_belt)
+	bot.equip_to_slot_or_del(new /obj/item/storage/bag/plants(bot), ITEM_SLOT_BELT)
+	new /obj/item/reagent_containers/food/snacks/grown/wheat(first_marker("B"))
+	other = second_bot(first_marker("C"), "Pat Botanist")
+	var/datum/bot_brain/theirs = other.bot_brain
+	theirs.botany_line = new /datum/botany_line(/obj/item/seeds/wheat, "potency", 2, 3)
+	GLOB.bot_botany_reserved[REF(first_placed("H"))] = WEAKREF(theirs)
+
+/datum/bot_scenario/botany/gather_leaves_a_reserved_tray_alone/issue_goal()
+	if(!brain.current_goal && !goal_attempts)
+		goal_attempts++
+		brain.assign_goal(new /datum/bot_goal/tend_tray(first_placed("H")))
+
+/datum/bot_scenario/botany/gather_leaves_a_reserved_tray_alone/botany_check()
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	if(!H.harvest)
+		fail_reason = "harvested the other botanist's tray"
+		return BOT_GYM_FAIL
+	if(brain.current_goal || !goal_attempts)
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // The bar (goals/bartender.dm). Legend as in scenarios_bar.dm: O Booze-O-Mat, b booze dispenser, s soda dispenser, t bar top.
 // ---------------------------------------------------------------------------------------------

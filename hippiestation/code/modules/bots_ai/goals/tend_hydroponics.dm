@@ -1016,11 +1016,12 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 			return bot.pour_mutagen(M, tray)
 	// What's lying at its feet from a harvest the bag had no room for, or from somebody else's: one click of the plant bag on the tray gathers
 	// whatever crops are on the tile it stands on (hydroponics.dm attackby()), as a player cleans up before moving on. Crops lying about the
-	// bay are not picked up on a stroll (is_botany_stock()), so this is how they're collected.
+	// bay are not picked up on a stroll (is_botany_stock()), so this is how they're collected. The click is attack_hand() on the tray first,
+	// which harvests a ripe plant and clears a dead one: only at a tray with neither (another botanist's ripe tray is theirs to harvest).
 	if(!gathered)
 		gathered = TRUE
 		var/obj/item/storage/bag/plants/gather_bag = bot.carried_plant_bag()
-		if(gather_bag && bot.crops_at_feet_for(gather_bag))
+		if(gather_bag && !tray.harvest && !tray.dead && bot.crops_at_feet_for(gather_bag))
 			bot_log(bot, "gathering up what's lying at my feet")
 			return bot.botany_use(gather_bag, tray)
 	return FALSE
