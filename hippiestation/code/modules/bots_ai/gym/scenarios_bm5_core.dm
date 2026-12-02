@@ -270,3 +270,54 @@
 			fail_reason = "[path] doesn't count as a meal"
 			return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A bad mutation with no pill to be had (goals/self_heal.dm try_cure_mutation())
+// ---------------------------------------------------------------------------------------------
+
+/// Medbay of the arena's own
+/area/medical/bm5_core_medbay
+	name = "Bot Gym medbay"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/datum/bot_scenario/bm5core/mutation_trips
+	name = "mutation: a bad mutation and no pill to be had, it goes to Medbay once and then asks, not back again every few seconds"
+	desc = "Batch bm5_ev1 run5, Robin Castellanos (Assistant): 'a bad mutation, and no mutadone of my own to get - off to Medbay', 39 times in ten minutes. The duty looks every 2-4 s, and what took it out of Medbay again (an ordinary stroll) sent it straight back. Here the duty is asked twice, with the bot put back outside Medbay between the two: the second ask isn't another trip."
+	time_limit = 10 SECONDS
+	layout = list(
+		"#########",
+		"#B.....nn#",
+		"#########")
+	var/stage = 0
+
+/datum/bot_scenario/bm5core/mutation_trips/setup()
+	move_into(new /area/medical/bm5_core_medbay, list("n"))
+
+/datum/bot_scenario/bm5core/mutation_trips/post_spawn()
+	bot.dna.add_mutation(/datum/mutation/human/deaf, MUT_NORMAL)
+	brain.gym_medbay_spot = first_marker("n")
+
+/// Asked by hand in check(): nothing to set going.
+/datum/bot_scenario/bm5core/mutation_trips/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/mutation_trips/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!stage)
+		brain.try_cure_mutation()
+		if(!istype(brain.current_goal, /datum/bot_goal/walk_up_to))
+			fail_reason = "the first ask didn't send it to Medbay (goal [brain.current_goal ? brain.current_goal.type : "none"])"
+			return BOT_GYM_FAIL
+		stage = 1
+		brain.drop_goals("walked out again")
+		return BOT_GYM_PENDING
+	if(world.time < start_time + 3 SECONDS)
+		return BOT_GYM_PENDING
+	brain.try_cure_mutation()
+	if(istype(brain.current_goal, /datum/bot_goal/walk_up_to))
+		fail_reason = "set off for Medbay a second time inside five minutes"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

@@ -41,6 +41,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 	log_file = hippie_log_compressed("[GLOB.log_directory]/player_telemetry.jsonl")
 	sample_loop()
 
+/// Writes a sample of the player's body every PLAYER_LOG_SAMPLE_INTERVAL for as long as the round runs.
 /datum/player_log/proc/sample_loop()
 	set waitfor = FALSE
 	while(TRUE)
@@ -54,6 +55,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 			GLOB.player_log = new
 		GLOB.player_log.now_in(src)
 
+/// The player's client has taken a mob (Login()): if it's a living one, that's the body now logged, with a body event; the old one is let go of.
 /datum/player_log/proc/now_in(mob/M)
 	if(M == body)
 		return
@@ -66,17 +68,20 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 		RegisterSignal(body, COMSIG_MOVABLE_MOVED, PROC_REF(moved_by_something_else))
 	write(list("k" = "e", "ev" = "body", "type" = "[M.type]", "name" = "[M.real_name]"))
 
+/// The body is deleted or the player has left it: nothing more to log until they take another.
 /datum/player_log/proc/let_go_of_body()
 	SIGNAL_HANDLER
 	UnregisterSignal(body, list(COMSIG_PARENT_QDELETING, COMSIG_MOVABLE_MOVED))
 	body.player_log = null
 	body = null
 
+/// One JSON line, stamped with the game time and the body's name, to player_telemetry.jsonl.
 /datum/player_log/proc/write(list/record)
 	record["t"] = world.time
 	record["b"] = body ? body.real_name : "?"
 	WRITE_LOG(log_file, json_encode(record))
 
+/// An event line (click, key, step, drag, ui_action...) with where the body is and its health.
 /datum/player_log/proc/log_event(kind, list/fields)
 	var/list/record = list("k" = "e", "ev" = kind)
 	if(fields)
@@ -89,6 +94,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 	record["hp"] = body?.health
 	write(record)
 
+/// What's in the active and inactive hand, by name: the same two fields bot_telemetry.dm writes.
 /datum/player_log/proc/hands()
 	var/obj/item/A = body.get_active_held_item()
 	var/obj/item/B = body.get_inactive_held_item()
@@ -105,6 +111,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 	.["rest"] = body.resting ? 1 : 0
 	.["pull"] = body.pulling ? "[body.pulling]" : null
 
+/// The half-second sample, in the bots' own sample fields (where the body is, how far it moved, facing, health, stamina, down or not, intent, hands, and the six nearest people with their health) so the Turing judge (tools/bot_gym/turing.py) can compare the two. Nothing for a ghost or a logged-out client. An area event when they cross into another room.
 /datum/player_log/proc/sample()
 	if(QDELETED(body) || !body.client) //a ghost, or logged out
 		return
@@ -148,6 +155,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 		record["near"] = near
 	write(record)
 
+/// Their job, antagonist roles and objectives, written when they change (a job only changes once or twice a round).
 /datum/player_log/proc/note_role()
 	var/datum/mind/M = body.mind
 	if(!M)
@@ -178,6 +186,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 		mob.player_log.dragged(src_object, over_object)
 	return ..()
 
+/// A click on anything: what, where, how far, with which modifier, how soon after the last, in what intent and with what in hand.
 /datum/player_log/proc/clicked(atom/A, params)
 	if(!istype(A))
 		return
@@ -201,6 +210,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 	record += hands()
 	log_event("click", record)
 
+/// A drag from one thing onto another.
 /datum/player_log/proc/dragged(atom/from, atom/over)
 	if(istype(from) && istype(over))
 		log_event("drag", list("from" = "[from.name]", "from_type" = bot_telemetry_short(from.type), "over" = "[over.name]", "over_type" = bot_telemetry_short(over.type)))
@@ -241,6 +251,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 	P.stepping = FALSE
 	P.tried_step(src, direct, from)
 
+/// The keys held down as one string ("w+shift").
 /datum/player_log/proc/held_keys(client/C)
 	var/list/held = list()
 	for(var/i in 1 to HELD_KEY_BUFFER_LENGTH)
@@ -257,6 +268,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 		if(after[thing] != before[thing])
 			.[thing] = list(before[thing], after[thing])
 
+/// A key pressed: what it changed about the body (changes_since()) beside it.
 /datum/player_log/proc/key_went_down(client/C, key, list/before, via)
 	if(!body)
 		return
@@ -272,6 +284,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 		record["via"] = via
 	log_event("key", record)
 
+/// A key let go of: what it changed.
 /datum/player_log/proc/key_came_up(client/C, key, list/before, via)
 	if(!body)
 		return
@@ -285,6 +298,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 		record["focus"] = C.held_keys_lost_to //where the held-key watcher thought the keyboard had gone
 	log_event("key_up", record)
 
+/// A step the player asked for: whether the body moved, and when it didn't, why (why_stuck()), at most once a second.
 /datum/player_log/proc/tried_step(client/C, direct, atom/from)
 	if(QDELETED(body))
 		return
@@ -295,6 +309,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 		next_stuck_log = world.time + 1 SECONDS
 	log_event("step", list("dir" = direct, "ok" = moved ? 1 : 0, "why" = moved ? null : why_stuck(direct), "held" = held_keys(C), "next" = C.move_delay - world.time))
 
+/// What stopped a step: can't move, held by somebody, buckled, inside something, a wall, the dense thing in the way, or nothing at all.
 /datum/player_log/proc/why_stuck(direct)
 	if(!(body.mobility_flags & MOBILITY_MOVE))
 		return "can't move"
@@ -331,6 +346,7 @@ GLOBAL_DATUM(player_log, /datum/player_log)
 		user.player_log.used_ui(src_object, action, href_list)
 	return ..()
 
+/// A button pressed in a machine's window (ui_act()/Topic()): the machine, the action and its details.
 /datum/player_log/proc/used_ui(datum/machine, action, list/href_list)
 	var/list/details = href_list.Copy()
 	details -= "action"
