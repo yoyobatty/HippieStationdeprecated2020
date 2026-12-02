@@ -1575,16 +1575,24 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 /// Nobody strolls into it (is_wanderable_turf()): three Wardens and four officers stood about in it for 29-37 s with no goal on
 /// MetaStation (bm5_ev1 runs 2, 4, 6, 10, 12, at (113-116,163)).
 /proc/bot_in_holding_cell(turf/T)
+	return bot_holding_cell_of(T) ? TRUE : FALSE
+
+/// The holding cell's door if T is inside it, else null (bot_in_holding_cell()).
+/proc/bot_holding_cell_of(turf/T)
 	for(var/obj/machinery/door/window/brigdoor/door as anything in bot_instances_of(/obj/machinery/door/window/brigdoor/security/holding))
 		if(QDELETED(door) || door.z != T.z || !findtext(door.name, "holding"))
 			continue
-		var/list/interior = GLOB.bot_holding_cell_interiors[REF(door)]
-		if(!interior)
-			interior = bot_floor_behind_brigdoor(door)
-			GLOB.bot_holding_cell_interiors[REF(door)] = interior
-		if(T in interior)
-			return TRUE
-	return FALSE
+		if(T in bot_holding_interior(door))
+			return door
+	return null
+
+/// The tiles inside a holding cell's door, worked out once.
+/proc/bot_holding_interior(obj/machinery/door/window/brigdoor/door)
+	var/list/interior = GLOB.bot_holding_cell_interiors[REF(door)]
+	if(!interior)
+		interior = bot_floor_behind_brigdoor(door)
+		GLOB.bot_holding_cell_interiors[REF(door)] = interior
+	return interior
 
 /// Whether T is inside a brig cell with no sentence running in it, or the holding cell: somewhere nobody strolls into with no
 /// reason (is_wanderable_turf()). Cells with a sentence running are active_cell_of()'s. Jordan Blake and Toni Achebe, officers with
@@ -1772,6 +1780,9 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		LAZYSET(failed_brig_targets, H, world.time + 30 SECONDS)
 		arrest_refusal_note = "[H.pulledby] has them"
 		return FALSE
+	if(waiting_in_holding(H)) //left in the holding cell till a cell's free (goals/security_custody.dm)
+		arrest_refusal_note = "they're in the holding cell until there's a cell for them"
+		return FALSE
 	// With the shuttle on its way there's no sentence left to serve. Locking somebody up now only leaves them behind: an officer brigged a
 	// man as another stopped that cell's timer, the door was caught half shut, and he was still in there when the shuttle left.
 	var/datum/bot_wanted/W = bot_get_wanted_entry(H)
@@ -1856,6 +1867,9 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	var/let_off_for
 	/// Lost its card on the way in: the prisoner's left cuffed in the cell, and once it's out of it somebody with a card is asked to take over
 	var/handing_over = FALSE
+	/// Every cell's taken: the prisoner's left in their cuffs in the holding cell (deep_turf is the tile) until one comes free
+	/// (goals/security_custody.dm waiting_in_holding())
+	var/holding_cell = FALSE
 
 /// Picks where they go: the Prison Wing for a permabrig ruling, otherwise a free cell (or one to share) and the tile in it to
 /// take them to. No cell and the charge small enough: a warning and the cuffs off (let_off). No target set means the goal can't
@@ -1885,6 +1899,15 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		// Nowhere to put somebody who's no danger to anybody, and they've waited: a warning and the cuffs off
 		if(!ahead && W && bot.lets_off_for_room(prisoner, waited))
 			let_off_for = W.crime
+			target = prisoner
+			return
+		// The Brig has a holding cell (Meta's): somebody with nowhere to go waits in it, cuffed, rather than on a hallway floor with an officer
+		// walking up to them every minute and giving up again (bm5_ev1 run6: 59 "no free brig cell" lines). Fetched when a cell comes free.
+		var/turf/spot = bot_in_holding_cell(get_turf(prisoner)) ? null : bot.find_holding_spot(prisoner)
+		if(spot)
+			bot_log(bot, "no free brig cell for [prisoner] - to the holding cell till there is one")
+			holding_cell = TRUE
+			deep_turf = spot
 			target = prisoner
 			return
 		bot_log(bot, "no free brig cell for [prisoner]")
@@ -1938,6 +1961,9 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	goal = G
 	var/datum/bot_step/move_to/to_cell = new()
 	to_cell.step_target = G.deep_turf
+	if(G.holding_cell) //no cell: to the holding cell and left there
+		steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_patient(), to_cell, new /datum/bot_step/park_in_holding(G))
+		return
 	var/datum/bot_step/move_to/to_timer = new()
 	to_timer.step_target = G.cell_timer
 	steps = list(
@@ -1953,9 +1979,27 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	if(G.then_medbay) //no sentence yet: Medbay next, in their cuffs
 		steps -= list(to_timer, steps[length(steps)])
 
-/// Needs a cell and a prisoner still about.
+/// Needs a cell (or the holding cell's tile) and a prisoner still about.
 /datum/bot_strategy/brig_prisoner/is_feasible(datum/bot_brain/bot)
-	return goal.cell_timer && !QDELETED(goal.cell_timer) && !QDELETED(goal.prisoner)
+	return (goal.holding_cell ? goal.deep_turf : (goal.cell_timer && !QDELETED(goal.cell_timer))) && !QDELETED(goal.prisoner)
+
+/// In the holding cell with the prisoner: lets go of them there, in their cuffs, and tells them why.
+/datum/bot_step/park_in_holding
+	var/datum/bot_goal/brig_prisoner/goal
+
+/datum/bot_step/park_in_holding/New(datum/bot_goal/brig_prisoner/G)
+	. = ..()
+	goal = G
+
+/datum/bot_step/park_in_holding/execute(datum/bot_brain/bot)
+	var/mob/living/carbon/human/P = goal.prisoner
+	if(QDELETED(P) || P.stat == DEAD || !bot.owner.Adjacent(P) || !bot_in_holding_cell(get_turf(P)))
+		return GOAL_STEP_FAIL //lost them on the way, or they're still in the doorway
+	bot.owner.stop_pulling()
+	bot_say(bot.owner, pick("In here, [P.name]. Sit tight until there's a cell.", "Cells are full, [P.name]. You wait in here.", "Holding cell for now, [P.name]. Somebody'll be back for you."))
+	bot_log(bot, "left [P] in the holding cell: no free cell")
+	bot_tally("prisoners held for a cell")
+	return GOAL_STEP_SUCCESS
 
 // Inside the cell: swap to the back, confiscate, uncuff. Paced one action per timer
 // tick (like pickup_tool_from_target's grab_next()) rather than all in one instant.

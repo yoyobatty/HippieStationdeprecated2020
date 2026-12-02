@@ -9,9 +9,15 @@
 // after three it radios for somebody else to see to them: the first batch with this had officers dropping errands, air included, to go
 // back for the same prisoner 24 times.
 //
-// Entry points: the loose_prisoner, take_over_prisoner and new_id_from_hop duties, and hand_over_prisoner(), bot_cell_wait_start()
-//   and lets_off_for_room() (the brig_prisoner goal's resolve_target()).
+// Entry points: the loose_prisoner, take_over_prisoner and new_id_from_hop duties, and hand_over_prisoner(), bot_cell_wait_start(),
+//   lets_off_for_room() and find_holding_spot() (the brig_prisoner goal's resolve_target()).
+//
+// A full brig, in order: a free cell (or one to share); else, for a small charge that's waited long enough, a warning and the cuffs off
+// (let_off); else the holding cell where the map has one (Meta's), the prisoner left cuffed there with their place in the line kept
+// (waiting_in_holding()), and fetched by the loose_prisoner duty once a cell is free; else they wait where they are.
 
+/// How many prisoners the holding cell takes before an officer goes back to waiting with its own
+#define BOT_HOLDING_CAPACITY 4
 /// Between goes at the same prisoner, and how many goes before it asks somebody else
 #define BOT_PICKUP_REST (90 SECONDS)
 #define BOT_PICKUP_TRIES 3
@@ -37,6 +43,8 @@
 		return FALSE
 	if(!bot_get_wanted_entry(P))
 		return FALSE //not Security's
+	if(waiting_in_holding(P))
+		return FALSE //put there for a cell: nothing to go back for until there's one
 	if(bot_in_medbay(P) && bot_prisoner_needs_medbay(P))
 		return FALSE //with the doctors
 	if(gym_run && get_area(P) != get_area(owner))
@@ -134,6 +142,43 @@ GLOBAL_LIST_EMPTY(bot_cell_waiting)
 /// Takes P off the list waiting for a free cell: they've a cell, or were let off, or are gone.
 /proc/bot_cell_wait_end(mob/living/carbon/human/P)
 	GLOB.bot_cell_waiting -= REF(P)
+
+/// A tile in the Brig's holding cell on this level (Meta's: chairs, two flashers) to leave this prisoner on, or null: none on the map, one
+/// this card doesn't open, or BOT_HOLDING_CAPACITY in it already. Not the tile just inside the door: they'd be left in the doorway.
+/datum/bot_brain/proc/find_holding_spot(mob/living/prisoner)
+	for(var/obj/machinery/door/window/brigdoor/door as anything in bot_instances_of(/obj/machinery/door/window/brigdoor/security/holding))
+		if(QDELETED(door) || door.z != owner.z || !findtext(door.name, "holding") || (gym_run && get_area(door) != get_area(owner)) || !door.allowed(owner))
+			continue
+		var/list/interior = bot_holding_interior(door)
+		var/held = 0
+		for(var/turf/I in interior)
+			for(var/mob/living/carbon/C in I)
+				if(C != prisoner && C.stat != DEAD)
+					held++
+		if(held >= BOT_HOLDING_CAPACITY)
+			continue
+		var/turf/best
+		var/best_dist = 0
+		for(var/turf/I in interior)
+			if(get_dist(I, door) < 2 || I.density || is_blocked_turf(I, TRUE) || (locate(/mob/living) in I) || bot_turf_is_deadly(I))
+				continue
+			if(get_dist(I, door) > best_dist)
+				best = I
+				best_dist = get_dist(I, door)
+		if(best)
+			return best
+	return null
+
+/// Whether P is cuffed in the holding cell for a cell and there's still none for them: no cell free (or to share), and not waited long
+/// enough for a small charge to be let off (lets_off_for_room()). Asking keeps their place in the line (bot_cell_wait_start()). False
+/// once there's something to do about them, which is what makes an officer go back (left_lying()).
+/datum/bot_brain/proc/waiting_in_holding(mob/living/carbon/human/P)
+	if(!P.handcuffed || !bot_in_holding_cell(get_turf(P)))
+		return FALSE
+	var/waited = bot_cell_wait_start(P)
+	if(find_free_brig_cell(P)) //a cell of its own, or one to share
+		return FALSE
+	return !lets_off_for_room(P, waited)
 
 /// Who has first claim on a cell that's come free: the worst charge, then whoever's been waiting longest. Null if nobody's in line. A Bot
 /// Gym arena's line is its own (the arenas share globals with the station and with each other).
@@ -396,6 +441,7 @@ GLOBAL_LIST_EMPTY(bot_handovers)
 	return FALSE
 
 #undef BOT_HANDOVER_WAIT
+#undef BOT_HOLDING_CAPACITY
 
 #undef BOT_PICKUP_REST
 #undef BOT_PICKUP_TRIES
