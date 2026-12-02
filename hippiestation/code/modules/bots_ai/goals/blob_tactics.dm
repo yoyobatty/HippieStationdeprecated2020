@@ -139,7 +139,6 @@
 /// Science and Engineering going to a blob nobody's scanned take an analyzer: the strain's what tells the crew how to fight it. Never
 /// a reason not to go: no analyzer to be had, and on it goes without.
 /datum/bot_step/ready_analyzer
-	/// Whether it's been for an analyzer.
 	var/fetched = FALSE
 
 /// For Science and Engineering, an analyzer fetched once (PENDING); it goes without one if there's none.
@@ -247,10 +246,8 @@
 	braves_bad_air = TRUE
 	/// REF() of the core (the crew kill it).
 	var/core_ref
-	/// Where the bomb goes.
 	var/turf/spot
 
-/// `L`: the toxins lab's state; `C`: the blob's core.
 /datum/bot_goal/toxins/blob_bomb/New(datum/bot_toxins/L, obj/structure/blob/core/C)
 	. = ..(L)
 	core_ref = REF(C)
@@ -265,13 +262,11 @@
 		spot = bot.blob_bomb_spot(C)
 	target = spot
 
-/// Fetch the valve, tell the radio, walk, set it.
 /datum/bot_goal/toxins/blob_bomb/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/toxins/S = new
 	S.steps = list(new /datum/bot_step/fetch_valve(lab), new /datum/bot_step/announce_blob_bomb(), new /datum/bot_step/move_to(), new /datum/bot_step/set_blob_bomb())
 	return list(S)
 
-/// Runs from the blast.
 /datum/bot_goal/toxins/blob_bomb/on_success(datum/bot_brain/bot)
 	var/obj/item/transfer_valve/V = lab.valve
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, run_from), V || spot, "a bomb going off"))
@@ -287,7 +282,6 @@
 
 /// On the radio before it goes: the crew have been told, so the one carrying it isn't a bomber and the bomb isn't one to pull the timer on.
 /datum/bot_step/announce_blob_bomb
-	/// Whether it's told the radio.
 	var/said = FALSE
 
 /// Marks the valve as the crew's own and says on the radio it's coming, once.
@@ -342,11 +336,9 @@
 
 /// One set by a blob, watched till it's gone off: then the crew rush in, and Science starts another while the blob's still there.
 /datum/bot_blob_bomb
-	/// The bomb.
 	var/obj/item/transfer_valve/valve
 	/// REF() of the core it's for.
 	var/core_ref
-	/// The toxins lab it came from.
 	var/datum/bot_toxins/lab
 	/// How much blob there was when it was set.
 	var/tiles_before = 0
@@ -357,7 +349,6 @@
 	/// When its valve opened: the blast's a moment behind (SSexplosions), counted a few seconds on
 	var/opened_at = 0
 
-/// `V`: the bomb; `C`: the blob it's for; `L`: the lab it came from. Starts watching it.
 /datum/bot_blob_bomb/New(obj/item/transfer_valve/V, obj/structure/blob/core/C, datum/bot_toxins/L)
 	. = ..()
 	valve = V
@@ -368,7 +359,6 @@
 	give_up_at = world.time + (BOT_BLOB_BOMB_FUSE + 30) SECONDS
 	START_PROCESSING(SSprocessing, src)
 
-/// Stops watching.
 /datum/bot_blob_bomb/Destroy()
 	STOP_PROCESSING(SSprocessing, src)
 	valve = null

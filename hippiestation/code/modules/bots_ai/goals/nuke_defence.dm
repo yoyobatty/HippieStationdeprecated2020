@@ -105,24 +105,19 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 /datum/bot_duty/hole_up_with_disk/keep_holding(datum/bot_brain/bot)
 	return bot.find_carried_tool(/obj/item/disk/nuclear) && bot_operatives_loose(bot) && bot.state == BOT_STATE_WANDER
 
-/// The disk to the Brig.
 /datum/bot_goal/disk_to_safety
 	lawful = TRUE
 	holds_for_calls = TRUE
 	doing = "keeping the disk safe"
-	/// Where in the Brig to take the disk.
 	var/turf/safe
 
-/// `safe`: where in the Brig.
 /datum/bot_goal/disk_to_safety/New(turf/safe)
 	. = ..()
 	src.safe = safe
 
-/// That spot.
 /datum/bot_goal/disk_to_safety/resolve_target(datum/bot_brain/bot)
 	target = safe
 
-/// A walk.
 /datum/bot_goal/disk_to_safety/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new //bot_favours.dm: always worth a try
 	S.steps = list(new /datum/bot_step/move_to())
@@ -140,7 +135,6 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 	interval_min = 30
 	interval_max = 60
 
-/// Security jobs.
 /datum/bot_duty/guard_the_disk/applies_to(datum/bot_brain/bot)
 	return bot.is_security_job()
 
@@ -231,19 +225,15 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 	lawful = TRUE
 	holds_for_calls = TRUE
 	doing = "getting the disk"
-	/// What holds the disk: a body, the floor, the nuke.
 	var/atom/movable/holder
 
-/// `holder`: what holds it.
 /datum/bot_goal/recover_disk/New(atom/movable/holder)
 	. = ..()
 	src.holder = holder
 
-/// The holder, while it's there.
 /datum/bot_goal/recover_disk/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(holder) ? null : holder
 
-/// A walk and the taking.
 /datum/bot_goal/recover_disk/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_the_disk())

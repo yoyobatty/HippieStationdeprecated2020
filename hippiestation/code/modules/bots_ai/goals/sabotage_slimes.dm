@@ -70,23 +70,17 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 /datum/bot_goal/sabotage_slimes
 	doing = "working the slime pens"
 	breaks_in = TRUE
-	/// The management console it works the slimes from.
 	var/obj/machinery/computer/camera_advanced/xenobio/console
-	/// The lab's way out.
 	var/obj/machinery/door/airlock/exit
-	/// The act this counts as.
 	var/datum/bot_sabotage/act
-	/// Slimes moved out so far.
 	var/let_out = 0
 
-/// `X`: the console; `A`: the lab's door; `S`: the act.
 /datum/bot_goal/sabotage_slimes/New(obj/machinery/computer/camera_advanced/xenobio/X, obj/machinery/door/airlock/A, datum/bot_sabotage/S)
 	. = ..()
 	console = X
 	exit = A
 	act = S
 
-/// A tile beside the console.
 /datum/bot_goal/sabotage_slimes/resolve_target(datum/bot_brain/bot)
 	if(!QDELETED(console) && !QDELETED(exit))
 		target = bot.spot_beside(console) || console
@@ -99,7 +93,6 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/sabotage_release_slimes(src), to_door, new /datum/bot_step/sabotage_open_lab(src))
 	return list(S)
 
-/// Counts the act done and lays low.
 /datum/bot_goal/sabotage_slimes/on_success(datum/bot_brain/bot)
 	bot.sabotage_finished(act, get_area_name(console, TRUE))
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/lay_low()))
@@ -107,17 +100,13 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 /// In the chair: a slime a click out of its pen and down by the door, until they're all out or there are six of them.
 /datum/bot_step/paced/sabotage_release_slimes
 	max_clicks = 40
-	/// The goal, for its console and door.
 	var/datum/bot_goal/sabotage_slimes/goal
-	/// When it started waiting for the room to empty.
 	var/waiting_since = 0
 
-/// `G`: the goal, for its console and door.
 /datum/bot_step/paced/sabotage_release_slimes/New(datum/bot_goal/sabotage_slimes/G)
 	. = ..()
 	goal = G
 
-/// Beside the console.
 /datum/bot_step/paced/sabotage_release_slimes/start(datum/bot_brain/bot)
 	waiting_since = world.time
 	return !QDELETED(goal.console) && bot.owner.Adjacent(goal.console)
@@ -155,10 +144,8 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 
 /// The door swiped open, for good.
 /datum/bot_step/sabotage_open_lab
-	/// The goal, for its door.
 	var/datum/bot_goal/sabotage_slimes/goal
 
-/// `G`: the goal, for its door.
 /datum/bot_step/sabotage_open_lab/New(datum/bot_goal/sabotage_slimes/G)
 	. = ..()
 	goal = G
@@ -194,7 +181,6 @@ GLOBAL_LIST_EMPTY(bot_resident_animals)
 	for(var/mob/living/simple_animal/M in GLOB.alive_mob_list)
 		GLOB.bot_resident_animals[REF(M)] = TRUE
 
-/// Notes the resident animals once the round starts.
 /datum/controller/subsystem/ticker/Initialize(timeofday)
 	. = ..()
 	OnRoundstart(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_note_resident_animals)))
@@ -278,12 +264,10 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 	exclusive = TRUE
 	never_rests = TRUE
 
-/// `S`: the creature.
 /datum/bot_goal/put_down_slime/New(mob/living/simple_animal/S)
 	. = ..()
 	target = S
 
-/// The creature, while it's still loose.
 /datum/bot_goal/put_down_slime/resolve_target(datum/bot_brain/bot)
 	if(!bot_loose_creature(target))
 		target = null
@@ -296,7 +280,6 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 		S.steps.Insert(1, new /datum/bot_step/ensure_extinguisher()) //goals/respond_to_fire.dm: the cabinet in the hall
 	return list(S)
 
-/// Counted in the tally.
 /datum/bot_goal/put_down_slime/on_success(datum/bot_brain/bot)
 	bot_tally("loose slimes put down")
 

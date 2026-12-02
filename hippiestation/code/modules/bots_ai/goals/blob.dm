@@ -67,7 +67,6 @@ GLOBAL_LIST_EMPTY(bot_blobs)
 
 /// The brain of one blob overmind: one thought a second (think()), and the crew's answer to it (send_volunteers()).
 /datum/bot_blob
-	/// The overmind it plays.
 	var/mob/camera/blob/owner
 	/// When it was made: the crew are sent for three minutes on.
 	var/started_at = 0
@@ -78,7 +77,6 @@ GLOBAL_LIST_EMPTY(bot_blobs)
 	/// The group the latest wave of volunteers is gathering as, until they go in
 	var/datum/bot_blob_rally/rally
 
-/// `B`: the overmind it plays; registers it and starts thinking.
 /datum/bot_blob/New(mob/camera/blob/B)
 	. = ..()
 	owner = B
@@ -219,7 +217,6 @@ GLOBAL_LIST_EMPTY(bot_blobs)
 	/// REF() of the core, not the core: the crew kill it, and a goal still holding it was a hard delete
 	var/core_ref
 
-/// `C`: the core it's going at (kept as a REF: the crew kill it).
 /datum/bot_goal/approach_blob/New(obj/structure/blob/core/C)
 	. = ..()
 	core_ref = REF(C)
@@ -388,12 +385,9 @@ GLOBAL_LIST_EMPTY(bot_blobs)
 
 /// A welder with fuel in: from the nearest toolbox or locker if it hasn't got one, filled at a tank if it's dry.
 /datum/bot_step/ready_welder
-	/// Whether it's been for a welder.
 	var/fetched = FALSE
-	/// Whether it's been to fill it.
 	var/filled = FALSE
 
-/// Whether it's armed enough to go on (a welder with five units of fuel).
 /datum/bot_step/ready_welder/proc/ready(datum/bot_brain/bot)
 	var/obj/item/weldingtool/W = bot.find_carried_tool(/obj/item/weldingtool)
 	return W && W.get_fuel() >= 5
@@ -496,19 +490,15 @@ GLOBAL_LIST_EMPTY(bot_blobs)
 
 /datum/bot_goal/fight_blob
 	doing = "fighting the blob"
-	/// The bit of blob it's hitting.
 	var/obj/structure/blob/blob
 
-/// `B`: the bit of blob.
 /datum/bot_goal/fight_blob/New(obj/structure/blob/B)
 	. = ..()
 	blob = B
 
-/// That bit, while it's there.
 /datum/bot_goal/fight_blob/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(blob) ? null : blob
 
-/// The mask on where the air's bad, then the fight.
 /datum/bot_goal/fight_blob/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/fight_blob/S = new
 	// The mask on first, where the air's bad: on_internals (goals/blob_tactics.dm) let it start the fight there, and without this it
@@ -516,7 +506,6 @@ GLOBAL_LIST_EMPTY(bot_blobs)
 	S.steps = list(new /datum/bot_step/kit_up_for_air(), new /datum/bot_step/paced/hit_blob())
 	return list(S)
 
-/// While there's something to hit.
 /datum/bot_strategy/fight_blob/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -685,9 +674,7 @@ GLOBAL_LIST_EMPTY(bot_blobs)
 	doing = "setting an emitter on the blob"
 	/// REF() of the emitter to take if it still can: the one this engineer has out already
 	var/prefer_ref
-	/// Where the emitter goes.
 	var/turf/spot
-	/// The way it faces there.
 	var/aim
 	/// Why the engineer is moving it again, or null
 	var/again
@@ -696,7 +683,6 @@ GLOBAL_LIST_EMPTY(bot_blobs)
 	/// Where a generator goes, beside a spot with no live cable: both get a cable laid, and the generator's brought after the emitter
 	var/turf/gen_spot
 
-/// `E`: the emitter it already has out (null for a fresh one from storage).
 /datum/bot_goal/blob_emitter/New(obj/machinery/power/emitter/E)
 	. = ..()
 	if(E)
@@ -716,7 +702,6 @@ GLOBAL_LIST_EMPTY(bot_blobs)
 	gen_spot = where[3]
 	target = E
 
-/// The whole job, a step each (see the comment above).
 /datum/bot_goal/blob_emitter/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/fight_blob/S = new
 	S.steps = list(new /datum/bot_step/ensure_wrench(), new /datum/bot_step/ready_welder(), new /datum/bot_step/ready_for_wiring(), new /datum/bot_step/open_emitter_storage(), \
@@ -1096,19 +1081,16 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 	/// REF() of the door
 	var/gate_ref
 
-/// `B`: the button; `gate`: the door it works.
 /datum/bot_goal/open_blast_door/New(obj/machinery/button/door/B, obj/machinery/door/poddoor/gate)
 	. = ..()
 	target = B
 	gate_ref = REF(gate)
 
-/// The button, while the door's still shut.
 /datum/bot_goal/open_blast_door/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/door/poddoor/gate = locate(gate_ref)
 	if(QDELETED(target) || !istype(gate) || !gate.density)
 		target = null
 
-/// A walk and the press.
 /datum/bot_goal/open_blast_door/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/fight_blob/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/press_blast_door_button())
@@ -1122,10 +1104,8 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 /// The press, then a moment while the door slides up.
 /datum/bot_step/paced/press_blast_door_button
 	max_clicks = 8
-	/// Whether the button's pressed.
 	var/pressed = FALSE
 
-/// Not pressed yet.
 /datum/bot_step/paced/press_blast_door_button/start(datum/bot_brain/bot)
 	pressed = FALSE
 	return TRUE
@@ -1148,7 +1128,6 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 	bot.press_door_button(B)
 	return TRUE
 
-/// SUCCESS if the door's open.
 /datum/bot_step/paced/press_blast_door_button/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/open_blast_door/G = bot.current_goal
 	var/obj/machinery/door/poddoor/gate = istype(G) ? locate(G.gate_ref) : null
@@ -1156,7 +1135,6 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 
 /// Its emitter's storage opened first, if that's shut and this engineer can work the button: a short errand of its own.
 /datum/bot_step/open_emitter_storage
-	/// Whether it's been to the button.
 	var/tried = FALSE
 
 /// SUCCESS with no gate in the way; otherwise one errand to the button (PENDING), and no second.
@@ -1287,10 +1265,8 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 /// Turned to face the blob: an alt-click turns it a quarter clockwise.
 /datum/bot_step/paced/aim_emitter
 	max_clicks = 8
-	/// Whether it's stepped round to the emitter's side.
 	var/stepped_round = FALSE
 
-/// Not stepped round yet.
 /datum/bot_step/paced/aim_emitter/start(datum/bot_brain/bot)
 	stepped_round = FALSE
 	return TRUE
@@ -1329,7 +1305,6 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 			return TRUE
 	return FALSE
 
-/// SUCCESS if it faces the blob.
 /datum/bot_step/paced/aim_emitter/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/blob_emitter/G = bot.current_goal
 	var/obj/machinery/power/emitter/E = G?.target
@@ -1376,10 +1351,8 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 	max_clicks = 240
 	/// Looks in a row with nothing in front of the emitter.
 	var/empty_looks = 0
-	/// Looks in a row with no power.
 	var/dark_looks = 0
 
-/// Counters at nothing.
 /datum/bot_step/paced/mind_emitter/start(datum/bot_brain/bot)
 	empty_looks = 0
 	dark_looks = 0
@@ -1440,9 +1413,7 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 
 /// A crowbar for the floor tiles and a coil of cable, for a spot that has to be wired up: the engineer's belt has both.
 /datum/bot_step/ready_for_wiring
-	/// Whether it's been for a crowbar.
 	var/fetched_crowbar = FALSE
-	/// Whether it's been for cable.
 	var/fetched_cable = FALSE
 
 /// For a spot with no live cable: a crowbar and a coil of cable fetched (once each) before setting off.
@@ -1521,7 +1492,6 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 /// Plasma for the generator, if the one there is to bring has too little in it: out of engineering's crate, as a rule. Ten sheets taken
 /// and the rest put back for the next engineer.
 /datum/bot_step/fuel_for_generator
-	/// Whether it's been for plasma.
 	var/fetched = FALSE
 
 /// For a generator that needs it: plasma fetched once (PENDING), then ten sheets taken and the rest put back in the crate.
@@ -1576,7 +1546,6 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 /// No live cable at the spot: a generator brought and started beside it (an errand of its own, blob_emitter/generator). Without one,
 /// mind_emitter finds there's no power and takes the emitter somewhere there is.
 /datum/bot_step/power_emitter
-	/// Whether it's brought a generator.
 	var/tried = FALSE
 
 /// With no power at the spot, a generator brought as an errand of its own (once). SUCCESS either way: no power is the minder's to notice.
@@ -1645,7 +1614,6 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 	/// REF() of the emitter it's for
 	var/emitter_ref
 
-/// `P`: the generator; `E`: the emitter it's for; `G`: its tile.
 /datum/bot_goal/blob_emitter/generator/New(obj/machinery/power/port_gen/pacman/P, obj/machinery/power/emitter/E, turf/G)
 	. = ..(P) //prefer_ref: the one picked for it
 	emitter_ref = REF(E)
@@ -1657,14 +1625,12 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 	if(spot_holds())
 		target = bot.generator_for_blob(prefer_ref)
 
-/// Ready it, haul it to its tile, set it down, start it.
 /datum/bot_goal/blob_emitter/generator/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/fight_blob/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/ready_generator(), new /datum/bot_step/move_to/ahead_of_emitter(), new /datum/bot_step/sm_take_hold(), \
 		new /datum/bot_step/move_to/emitter_spot(), new /datum/bot_step/set_down_emitter(), new /datum/bot_step/start_generator())
 	return list(S)
 
-/// Whether the generator's tile still serves the emitter.
 /datum/bot_goal/blob_emitter/generator/spot_holds()
 	var/obj/machinery/power/emitter/E = locate(emitter_ref)
 	return istype(E) && !QDELETED(E) && bot_generator_tile_ok(spot, get_turf(E), E.dir, target)
@@ -1673,11 +1639,9 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 /datum/bot_goal/blob_emitter/generator/new_spot(datum/bot_brain/bot)
 	return FALSE
 
-/// Nothing more.
 /datum/bot_goal/blob_emitter/generator/on_success(datum/bot_brain/bot)
 	return
 
-/// Lets go; the generator's left alone a while.
 /datum/bot_goal/blob_emitter/generator/on_give_up(datum/bot_brain/bot)
 	if(bot.owner.pulling == target)
 		bot.owner.stop_pulling()
@@ -1786,15 +1750,12 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 /// A wave of volunteers on the way to a blob, and where they meet: a spot well back from its edge. They go in once most of them are
 /// there, or a while after the first got there, whoever's still on the way going straight in behind.
 /datum/bot_blob_rally
-	/// Where the group meets.
 	var/turf/spot
 	/// When it was made: it lasts six minutes.
 	var/made_at = 0
 	/// How many were sent, and how many have got to the spot
 	var/size = 0
-	/// How many have got there.
 	var/arrived = 0
-	/// When the first got there.
 	var/first_in = 0
 	/// Whether the group's gone in.
 	var/released = FALSE
@@ -1857,18 +1818,15 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 /// To the group's spot, armed, and then in with the rest.
 /datum/bot_goal/rally_for_blob
 	doing = "gathering to go at the blob"
-	/// The wave it's with.
 	var/datum/bot_blob_rally/rally
 	/// REF() of the core, as for approach_blob
 	var/core_ref
 
-/// `C`: the core; `R`: the wave's rally.
 /datum/bot_goal/rally_for_blob/New(obj/structure/blob/core/C, datum/bot_blob_rally/R)
 	. = ..()
 	core_ref = REF(C)
 	rally = R
 
-/// The wave's meeting spot, while the core's there.
 /datum/bot_goal/rally_for_blob/resolve_target(datum/bot_brain/bot)
 	target = null
 	var/obj/structure/blob/core/core = locate(core_ref)
@@ -1876,7 +1834,6 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 		return
 	target = rally.spot
 
-/// Arm, walk to the spot, wait for the rest.
 /datum/bot_goal/rally_for_blob/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/fight_blob/S = new
 	S.steps = bot.blob_arming_steps() + list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/wait_for_group())
@@ -1896,9 +1853,7 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 /// Stands at the spot until the rest are there, or the rally's time is up.
 /datum/bot_step/paced/wait_for_group
 	max_clicks = 10
-	/// Whether it's been counted at the spot.
 	var/counted = FALSE
-	/// When it stops waiting.
 	var/until = 0
 
 /// Counts it at the spot (once) and sets how long it'll wait.

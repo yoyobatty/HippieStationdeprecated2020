@@ -106,14 +106,10 @@
 /datum/bot_goal/sabotage_engine
 	doing = "checking on the engine"
 	breaks_in = TRUE
-	/// The parts to switch off or turn up.
 	var/list/parts
-	/// The act this counts as.
 	var/datum/bot_sabotage/act
-	/// Parts done so far.
 	var/done = 0
 
-/// `targets`: the parts; `A`: the act.
 /datum/bot_goal/sabotage_engine/New(list/targets, datum/bot_sabotage/A)
 	. = ..()
 	parts = targets
@@ -147,7 +143,6 @@
 	if(target)
 		LAZYSET(bot.failed_engine_parts, target, world.time + rand(BOT_ENGINE_PART_REST_MIN, BOT_ENGINE_PART_REST_MAX))
 
-/// Counts the act done, if it did at least one part, and lays low.
 /datum/bot_goal/sabotage_engine/on_success(datum/bot_brain/bot)
 	if(!done)
 		return
@@ -157,24 +152,18 @@
 /// At one of them: nobody looking, and it's off (or the accelerator's up).
 /datum/bot_step/paced/sabotage_switch_off
 	max_clicks = 40
-	/// The goal.
 	var/datum/bot_goal/sabotage_engine/goal
-	/// The part this step is at.
 	var/atom/part
-	/// When it started waiting for nobody to be watching.
 	var/waiting_since = 0
-	/// Whether it's done this one.
 	var/switched = FALSE
 	/// Whether an engineer caught it at it.
 	var/caught = FALSE
 
-/// `G`: the goal; `A`: the part this step switches off.
 /datum/bot_step/paced/sabotage_switch_off/New(datum/bot_goal/sabotage_engine/G, atom/A)
 	. = ..()
 	goal = G
 	part = A
 
-/// Starts the wait for nobody to be watching.
 /datum/bot_step/paced/sabotage_switch_off/start(datum/bot_brain/bot)
 	waiting_since = world.time
 	return TRUE
@@ -235,7 +224,6 @@
 
 /// Into a radiation suit before going in among a running crystal's radiation: fetched from a radiation closet if it hasn't one.
 /datum/bot_step/suit_up_for_rads
-	/// Whether it's been for a suit.
 	var/fetched = FALSE
 
 /// The radiation suit and hood on, from its bag or from one fetched (once). FAIL if it can't get into one.

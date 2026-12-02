@@ -14,9 +14,7 @@
 #define BOT_BORG_TRIES 2
 
 /datum/bot_brain
-	/// When it may next look for a cyborg to subvert.
 	var/next_borg_subvert = 0
-	/// Cyborgs it has subverted (one is all it tries).
 	var/borgs_subverted = 0
 	/// Goes at subverting one that came to nothing (the cyborg wouldn't follow, walked off, was needed elsewhere): after BOT_BORG_TRIES it's done with cyborgs.
 	var/borg_tries = 0
@@ -47,12 +45,10 @@
 	doing = "having a word with a cyborg"
 	exclusive = TRUE
 
-/// `R`: the cyborg it's going for.
 /datum/bot_goal/subvert_cyborg/New(mob/living/silicon/robot/R)
 	. = ..()
 	target = R
 
-/// The cyborg, while it's up and not subverted yet.
 /datum/bot_goal/subvert_cyborg/resolve_target(datum/bot_brain/bot)
 	var/mob/living/silicon/robot/R = target
 	if(!istype(R) || QDELETED(R) || R.stat != CONSCIOUS || R.emagged)
@@ -86,13 +82,11 @@
 	else
 		addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_say), bot.owner, "[R.name], you're with me now."), 3 SECONDS)
 
-/// Only with an emag on it.
 /datum/bot_strategy/subvert_cyborg/is_feasible(datum/bot_brain/bot)
 	return bot.find_carried_tool(/obj/item/card/emag)
 
 /// A crowbar for the cover, fetched if it hasn't one: once.
 /datum/bot_step/borg_crowbar
-	/// Whether it's been to fetch a crowbar.
 	var/tried = FALSE
 
 /// SUCCESS with a crowbar on it; otherwise one trip to fetch one (PENDING) and no second.
@@ -107,7 +101,6 @@
 /// "Follow me", then up close: the cover lock, the cover, the interface.
 /datum/bot_step/paced/subvert_cyborg
 	max_clicks = 30
-	/// Whether it's said "follow me".
 	var/asked = FALSE
 
 /// "Follow me" once, then up close, a click at a time: the cover lock (emag), the cover (crowbar), the interface (emag). FALSE if it wanders off (10 tiles), stops being up or is subverted.
@@ -145,7 +138,6 @@
 	wait_for = 2 SECONDS
 	return TRUE
 
-/// The emag away. SUCCESS if the cyborg's emagged.
 /datum/bot_step/paced/subvert_cyborg/finish(datum/bot_brain/bot)
 	var/mob/living/silicon/robot/R = bot.current_goal?.target
 	var/obj/item/card/emag/E = bot.find_carried_tool(/obj/item/card/emag)

@@ -227,7 +227,6 @@ GLOBAL_LIST_EMPTY(bot_alive_answers)
 	bot.group_up_rest_until = world.time + 2 MINUTES
 	return FALSE
 
-/// Getting to the others.
 /datum/bot_goal/group_up
 	doing = "getting to the others"
 	/// The killer it's keeping away from (weakref).
@@ -239,7 +238,6 @@ GLOBAL_LIST_EMPTY(bot_alive_answers)
 	if(target && !bot.can_walk_lawfully_to(target))
 		target = null
 
-/// A walk.
 /datum/bot_goal/group_up/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/group_up/S = new
 	S.steps = list(new /datum/bot_step/move_to())
@@ -253,6 +251,5 @@ GLOBAL_LIST_EMPTY(bot_alive_answers)
 	if(prob(40))
 		bot_say(bot.owner, pick("Stick together, everyone.", "Safer with you lot.", "Mind if I stay here?", "Nobody goes off alone."))
 
-/// Always worth a try.
 /datum/bot_strategy/group_up/is_feasible(datum/bot_brain/bot)
 	return TRUE

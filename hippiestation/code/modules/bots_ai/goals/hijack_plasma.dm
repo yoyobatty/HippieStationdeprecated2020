@@ -18,7 +18,6 @@
 /datum/bot_brain
 	/// The canister it means to take aboard (REF), once it's ready for it
 	var/hijack_canister_ref
-	/// Whether it has the kit on it (fire suit, hat, tank).
 	var/hijack_kitted = FALSE
 	/// Whether the cabin's alight.
 	var/hijack_lit = FALSE
@@ -128,12 +127,10 @@
 	doing = "on an errand"
 	breaks_in = TRUE
 
-/// `F`: the closet.
 /datum/bot_goal/hijack_kit/New(obj/structure/closet/firecloset/F)
 	. = ..()
 	target = F
 
-/// One staged step.
 /datum/bot_goal/hijack_kit/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
@@ -249,7 +246,6 @@
 	var/there = bot_aboard_shuttle(G.spot) ? bot_aboard_shuttle(G.canister) : get_area(G.canister) == get_area(G.spot)
 	return there ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
-/// Lets go; logs where the canister is.
 /datum/bot_goal/sabotage_plasma/hijack/on_success(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	if(!bot_aboard_shuttle(canister))
@@ -258,7 +254,6 @@
 	bot_log(bot, "HIJACK: [canister] is aboard, in [get_area_name(canister, TRUE)]")
 	log_game("BOT HIJACK: [key_name(bot.owner)] has a plasma canister aboard the shuttle")
 
-/// Lets go of the canister.
 /datum/bot_goal/sabotage_plasma/hijack/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 
@@ -299,7 +294,6 @@
 				best_dist = d
 	return best
 
-/// Marks the shuttle lit.
 /datum/bot_goal/sabotage_plasma/hijack_fire/on_success(datum/bot_brain/bot)
 	bot.hijack_lit = TRUE
 	bot_log(bot, "HIJACK: the shuttle's alight, [length(bot_shuttle_loyalists())] loyal aboard")

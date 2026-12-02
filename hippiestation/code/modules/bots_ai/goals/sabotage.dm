@@ -65,9 +65,7 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 	var/saboteur = FALSE
 	/// When an engineer last caught it at the engine (bot_witness_sabotage()).
 	var/caught_at_it = 0
-	/// Acts it still means to do.
 	var/sabotage_acts_left = 0
-	/// Not before this.
 	var/next_sabotage_time = 0
 	/// Acts it's done, by id.
 	var/list/sabotage_done
@@ -242,9 +240,7 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 
 /// One kind of sabotage: how well it suits a bot (weight()) and the goal it starts (start()).
 /datum/bot_sabotage
-	/// The act's name in the code and in the logs.
 	var/id
-	/// What it's called in the round report.
 	var/name
 
 /// How much this bot is the one for it, 0 for not at all.
@@ -309,21 +305,16 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 /datum/bot_goal/sabotage_plasma
 	doing = "moving a canister"
 	breaks_in = TRUE //the emag through any door (bot_doors.dm emag_for_doors())
-	/// The canister it's moving.
 	var/obj/machinery/portable_atmospherics/canister/canister
-	/// Where the crowd is: where it takes it.
 	var/turf/spot
-	/// The act this counts as.
 	var/datum/bot_sabotage/act
 
-/// `C`: the canister; `T`: where the crowd is; `A`: the act it counts as.
 /datum/bot_goal/sabotage_plasma/New(obj/machinery/portable_atmospherics/canister/C, turf/T, datum/bot_sabotage/A)
 	. = ..()
 	canister = C
 	spot = T
 	act = A
 
-/// The canister, while it's there.
 /datum/bot_goal/sabotage_plasma/resolve_target(datum/bot_brain/bot)
 	if(!QDELETED(canister) && spot)
 		target = canister
@@ -346,7 +337,6 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 		new /datum/bot_step/paced/sabotage_open_canister(src), new /datum/bot_step/move_to/sabotage_throw_spot(src), new /datum/bot_step/paced/sabotage_light_it(src))
 	return list(S)
 
-/// Counts the act done and lays low.
 /datum/bot_goal/sabotage_plasma/on_success(datum/bot_brain/bot)
 	bot.sabotage_finished(act, get_area_name(canister || spot, TRUE))
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/lay_low())) //goals/robust.dm
@@ -359,26 +349,20 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 	if(!QDELETED(canister) && canister.valve_open)
 		bot.sabotage_finished(act, get_area_name(canister, TRUE))
 
-/// While there's something to go to.
 /datum/bot_strategy/sabotage/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
 /// At the spot: lets go, waits for the room to thin out, and opens it all the way.
 /datum/bot_step/paced/sabotage_open_canister
 	max_clicks = 40
-	/// The goal, for its canister.
 	var/datum/bot_goal/sabotage_plasma/goal
-	/// When it started waiting for the room to empty.
 	var/waiting_since = 0
-	/// Whether the valve's open.
 	var/opened = FALSE
 
-/// `G`: the goal, for its canister.
 /datum/bot_step/paced/sabotage_open_canister/New(datum/bot_goal/sabotage_plasma/G)
 	. = ..()
 	goal = G
 
-/// Beside the canister.
 /datum/bot_step/paced/sabotage_open_canister/start(datum/bot_brain/bot)
 	waiting_since = world.time
 	return !QDELETED(goal.canister) && bot.owner.Adjacent(goal.canister)
@@ -404,16 +388,13 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 	bot_witness_sabotage(bot.owner, "is letting plasma out of a canister")
 	return FALSE
 
-/// SUCCESS if the valve's open.
 /datum/bot_step/paced/sabotage_open_canister/finish(datum/bot_brain/bot)
 	return opened ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// A few steps back from it, still with a clear line to it: where the lighter's thrown from, on the side of the way out.
 /datum/bot_step/move_to/sabotage_throw_spot
-	/// The goal, for its canister.
 	var/datum/bot_goal/sabotage_plasma/goal
 
-/// `G`: the goal, for its canister.
 /datum/bot_step/move_to/sabotage_throw_spot/New(datum/bot_goal/sabotage_plasma/G)
 	. = ..()
 	goal = G
@@ -446,19 +427,15 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 /// A few seconds for it to spread, then the lighter goes in, lit. No lighter, no fire: the plasma alone is enough to clear the room.
 /datum/bot_step/paced/sabotage_light_it
 	max_clicks = 20
-	/// The goal, for its canister.
 	var/datum/bot_goal/sabotage_plasma/goal
-	/// When the valve was opened.
 	var/opened_at = 0
 	/// Whether the lighter's gone in.
 	var/thrown = FALSE
 
-/// `G`: the goal, for its canister.
 /datum/bot_step/paced/sabotage_light_it/New(datum/bot_goal/sabotage_plasma/G)
 	. = ..()
 	goal = G
 
-/// Starts the six-second wait for the gas to spread.
 /datum/bot_step/paced/sabotage_light_it/start(datum/bot_brain/bot)
 	opened_at = world.time
 	return TRUE
@@ -511,12 +488,9 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 
 /// At the console: the emag through it if it hasn't been, and the burn room's hot trip point off. Whatever comes of it, the burn goes on.
 /datum/bot_step/sabotage_blind_alarms
-	/// The console to blind.
 	var/obj/machinery/computer/station_alert/console
-	/// The room that's about to burn.
 	var/area/room
 
-/// `C`: the alert console; `A`: the room it's about to burn.
 /datum/bot_step/sabotage_blind_alarms/New(obj/machinery/computer/station_alert/C, area/A)
 	. = ..()
 	console = C

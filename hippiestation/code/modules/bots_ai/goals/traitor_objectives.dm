@@ -59,10 +59,8 @@
 /datum/bot_goal/traitor_download
 	doing = "on an errand"
 	breaks_in = TRUE
-	/// The download objective this is for.
 	var/datum/objective/download/objective
 
-/// `O`: the download objective.
 /datum/bot_goal/traitor_download/New(datum/objective/download/O)
 	. = ..()
 	objective = O
@@ -111,17 +109,14 @@
 /datum/bot_goal/traitor_download/on_give_up(datum/bot_brain/bot)
 	LAZYSET(bot.objectives_parked, objective, world.time + BOT_DOWNLOAD_RETRY)
 
-/// While there's a lathe or console to go to.
 /datum/bot_strategy/traitor_download/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
 /// The protolathe's print link for a technology disk, and the disk off its tile once it's out.
 /datum/bot_step/paced/print_tech_disk
 	max_clicks = 3
-	/// Whether it's pressed Print and is waiting for the disk to come out.
 	var/printed = FALSE
 
-/// Beside the protolathe.
 /datum/bot_step/paced/print_tech_disk/start(datum/bot_brain/bot)
 	printed = FALSE
 	return bot.owner.Adjacent(bot.current_goal?.target)
@@ -148,17 +143,14 @@
 		bot.stash_stolen(disk)
 	return FALSE
 
-/// SUCCESS with a disk on it.
 /datum/bot_step/paced/print_tech_disk/finish(datum/bot_brain/bot)
 	return bot.carried_tech_disk() ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// The disk in, the research onto it, the disk out and away: three clicks on the console, the way its menu has them.
 /datum/bot_step/paced/copy_research
 	max_clicks = 4
-	/// Which click of the console's menu is next.
 	var/stage = 0
 
-/// Beside the console.
 /datum/bot_step/paced/copy_research/start(datum/bot_brain/bot)
 	stage = 0
 	return bot.owner.Adjacent(bot.current_goal?.target)
@@ -219,7 +211,6 @@
 /datum/bot_brain
 	/// Whether it's started on the people aboard.
 	var/hijack_started = FALSE
-	/// Whether the log's said the shuttle is its own.
 	var/hijack_noted = FALSE
 
 /// The hijack objective, if it has one (a traitor's).

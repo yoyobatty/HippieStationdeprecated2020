@@ -26,7 +26,6 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 /datum/bot_brain
 	/// A saboteur scientist: the toxins lab's next bomb is for Security.
 	var/wants_maxcap = FALSE
-	/// When it started waiting for the lab's bomb, for BOT_MAXCAP_PATIENCE.
 	var/maxcap_wanted_at = 0
 	/// Not before this: when it next looks for a ticking bomb.
 	var/next_bomb_look = 0
@@ -98,32 +97,25 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 /datum/bot_goal/sabotage_plant_bomb
 	doing = "dropping something off"
 	breaks_in = TRUE
-	/// The bomb it's taking.
 	var/obj/item/transfer_valve/bomb
-	/// Where it leaves it.
 	var/turf/spot
-	/// The act this counts as.
 	var/datum/bot_sabotage/act
 
-/// `V`: the bomb; `T`: where to leave it; `A`: the act.
 /datum/bot_goal/sabotage_plant_bomb/New(obj/item/transfer_valve/V, turf/T, datum/bot_sabotage/A)
 	. = ..()
 	bomb = V
 	spot = T
 	act = A
 
-/// The spot, while the bomb's still there.
 /datum/bot_goal/sabotage_plant_bomb/resolve_target(datum/bot_brain/bot)
 	if(!QDELETED(bomb) && spot)
 		target = spot
 
-/// Get the bomb into its hands, walk to the spot, set it.
 /datum/bot_goal/sabotage_plant_bomb/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = list(new /datum/bot_step/fetch_bomb(src), new /datum/bot_step/move_to(), new /datum/bot_step/paced/sabotage_set_bomb(src))
 	return list(S)
 
-/// Counts the act done and runs from the blast.
 /datum/bot_goal/sabotage_plant_bomb/on_success(datum/bot_brain/bot)
 	bot.armed_bomb = null //it's meant to be left there now (toxins.dm mind_armed_bomb())
 	bot.wants_maxcap = FALSE
@@ -132,10 +124,8 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 
 /// In its hands, if it's been put down.
 /datum/bot_step/fetch_bomb
-	/// The goal, for its bomb.
 	var/datum/bot_goal/sabotage_plant_bomb/goal
 
-/// `G`: the goal, for the bomb.
 /datum/bot_step/fetch_bomb/New(datum/bot_goal/sabotage_plant_bomb/G)
 	. = ..()
 	goal = G
@@ -154,19 +144,14 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 /// Nobody looking, it goes down and the timer starts.
 /datum/bot_step/paced/sabotage_set_bomb
 	max_clicks = 40
-	/// The goal, for its bomb.
 	var/datum/bot_goal/sabotage_plant_bomb/goal
-	/// When it started waiting for the room to empty.
 	var/waiting_since = 0
-	/// Whether it's set the timer and put it down.
 	var/set_it = FALSE
 
-/// `G`: the goal, for the bomb.
 /datum/bot_step/paced/sabotage_set_bomb/New(datum/bot_goal/sabotage_plant_bomb/G)
 	. = ..()
 	goal = G
 
-/// Starts the wait for the room to thin out.
 /datum/bot_step/paced/sabotage_set_bomb/start(datum/bot_brain/bot)
 	waiting_since = world.time
 	return TRUE
@@ -262,17 +247,14 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 	braves_bad_air = TRUE
 	breaks_in = TRUE
 
-/// `V`: the bomb.
 /datum/bot_goal/defuse_bomb/New(obj/item/transfer_valve/V)
 	. = ..()
 	target = V
 
-/// The bomb, while it's still ticking.
 /datum/bot_goal/defuse_bomb/resolve_target(datum/bot_brain/bot)
 	if(!bot_bomb_ticking(target))
 		target = null
 
-/// The walk and the timer.
 /datum/bot_goal/defuse_bomb/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/pull_bomb_timer())
