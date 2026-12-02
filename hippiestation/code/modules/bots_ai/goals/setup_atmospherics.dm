@@ -33,6 +33,10 @@
 // "Mix to Distro" specifically is the critical choke point - as long as IT stays off,
 // nothing upstream in the mix tank can ever reach the station's air, however it got
 // contaminated.
+//
+// Entry points: try_atmos_round() (bot_brain.dm's idle check, every 5-15 s, for an Atmospheric Technician) assigns
+// /datum/bot_goal/activate_atmos_pump for the nearest pump in Atmospherics that's in the wrong state (GLOB.bot_atmos_pump_actions), and
+// continue_atmos_round() chains the next one. Each pump is a walk, a look (human_pause()) and one switch.
 #define ATMOS_ACTION_ON_MAXED "on_maxed"
 #define ATMOS_ACTION_OFF "off"
 
@@ -52,10 +56,12 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 	"Plasma Outlet Pump" = ATMOS_ACTION_OFF,
 ))
 
+/// Whether this bot is an Atmospheric Technician.
 /datum/bot_brain/proc/is_atmos_job()
 	var/role = work_role()
 	return role == "Atmospheric Technician"
 
+/// Whether this pump is in the wrong state for the room's air loop: one the table says is to be on and maxed that isn't, or one that is to be off and is on. FALSE for a pump the table doesn't name.
 /datum/bot_brain/proc/atmos_pump_needs_action(obj/machinery/atmospherics/components/binary/pump/P)
 	var/action = GLOB.bot_atmos_pump_actions[P.name]
 	if(!action)
@@ -87,6 +93,7 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 			best_dist = dist
 	return best
 
+/// Assigns the pump goal if any pump in Atmospherics needs switching. TRUE if it did.
 /datum/bot_brain/proc/try_atmos_round()
 	if(!is_atmos_job())
 		return FALSE
@@ -97,6 +104,7 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 /datum/bot_brain/proc/continue_atmos_round()
 	continue_goal_chain(CALLBACK(src, PROC_REF(try_atmos_round)))
 
+/// Switching one Atmospherics pump the way GLOB.bot_atmos_pump_actions says.
 /datum/bot_goal/activate_atmos_pump
 
 /datum/bot_goal/activate_atmos_pump/resolve_target(datum/bot_brain/bot)

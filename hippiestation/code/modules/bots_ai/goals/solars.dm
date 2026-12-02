@@ -4,8 +4,12 @@
 // where they were built and only catch the sun for part of its round.
 //
 // And, for everybody: a PDA light switched on when it's dark, and off again when it isn't.
+//
+// Entry points: /datum/bot_duty/solars (a Station Engineer or the Chief Engineer, every minute or two) takes the nearest solar console that
+// isn't on auto tracking and has a tracker on its wiring; mind_the_dark() is called from the brain's reflexes for everybody.
 
 /datum/bot_brain
+	/// How many solar consoles this bot has set to track.
 	var/solar_consoles_set = 0
 	/// REF(console) -> when it can be tried again, after it couldn't be got to or came to nothing (text keys: nothing holds the console)
 	var/list/solar_blocked
@@ -46,6 +50,7 @@
 		LAZYSET(solar_blocked, REF(nearest), world.time + 10 MINUTES)
 	return null
 
+/// The duty: sets the nearest solar console that can be set (bot_solar_console_is_wired()) tracking the sun.
 /datum/bot_duty/solars
 	name = "the solars"
 	jobs = list("Station Engineer", "Chief Engineer")
@@ -56,6 +61,7 @@
 	var/obj/machinery/power/solar_control/C = bot.find_unset_solar_console()
 	return C ? bot.assign_goal(new /datum/bot_goal/set_up_solars(C)) : FALSE
 
+/// The goal: walk to a solar console and press Refresh, then Auto.
 /datum/bot_goal/set_up_solars
 	lawful = TRUE
 	exclusive = TRUE
@@ -84,6 +90,7 @@
 /// At the console: Refresh, then Auto - a button a turn.
 /datum/bot_step/paced/work_solar_console
 	max_clicks = 3
+	/// Whether Refresh has been pressed yet: Auto is the second click.
 	var/refreshed = FALSE
 
 /datum/bot_step/paced/work_solar_console/start(datum/bot_brain/bot)
@@ -127,6 +134,7 @@
 #define BOT_DARK_LUMCOUNT 0.2
 
 /datum/bot_brain
+	/// When it next looks at how dark it is round it (mind_the_dark()).
 	var/next_light_check = 0
 	/// Looks in a row that came back dark (or, with the light on, lit): it takes a couple before the light is touched.
 	var/light_votes = 0

@@ -22,6 +22,12 @@
 //   telecomms_upkeep   a telecomms machine switched off with a multitool                                        (Engineers, CE)
 //   wiring_walk        with nothing broken in sight, a look round three APCs and a telecomms machine            (Engineers, CE)
 // Gym: gym/scenarios_bm2_engineering.dm. Sweeps pick their kinds from the game's own lists and log "sweep: X of Y".
+//
+// How a bot comes to do these: each is a /datum/bot_duty (listed above) that fires every 30-90 s while an engineer is idle (wiring_walk every 10-20 minutes),
+// and a find_*() proc picks the nearest thing it has heard of (a 30 s to 3 minute alarm delay, or at once if it's in sight) and can get to; one that it
+// can't reach is let be for three minutes. Each goal is lawful and exclusive (one engineer per target), fetches what it lacks once each,
+// and its paced step reads the thing's state before every click, so it carries on from wherever somebody left off. The goal hooks (resolve_target(),
+// get_strategies(), on_success(), on_give_up(), is_feasible(), door_reason()) are documented where bot_goals.dm declares them.
 
 // ---------------------------------------------------------------------------------------------
 // The APC network
@@ -45,6 +51,7 @@
 // ui_act() bails out without an open tgui window (tgui/external.dm), so it can't just be called. A stand-in window that says it's open
 // lets the machine's own ui_act() do the button's work: what a click in the window does for a player, the same code, nothing copied.
 
+/// A stand-in for the tgui window a player has open on a machine: ui_act() refuses to run without one (press_button(), press_item_button()).
 /datum/tgui/bot_panel
 	// not a window: never opened, never registered with SStgui
 
@@ -129,6 +136,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 /datum/bot_brain
 	/// REF(APC) -> world.time before which it isn't tried again, after a give-up or a job done.
 	var/list/apc_fix_blocked
+	/// How many APCs this bot has put right.
 	var/apcs_fixed = 0
 
 /// Whether this bot has insulated gloves on.
@@ -170,6 +178,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 			break
 	return null
 
+/// The duty: the nearest APC that's wrong, that this engineer can do something about.
 /datum/bot_duty/apc_upkeep
 	name = "putting an APC right"
 	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
@@ -183,10 +192,12 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 	bot.repair_door_plan = null
 	return A ? bot.assign_goal(new /datum/bot_goal/repair_apc(A, plan)) : FALSE
 
+/// The goal: one APC, put right the player's way: the cover, the board, the cell and terminal, the breaker and the lock.
 /datum/bot_goal/repair_apc
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "putting an APC right"
+	/// What's wrong with it, from bot_apc_trouble(), when the goal was made.
 	var/trouble
 
 /datum/bot_goal/repair_apc/New(obj/machinery/power/apc/A, list/door_plan)
@@ -234,9 +245,11 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 /datum/bot_strategy/repair_apc/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
+/// Takes a screwdriver in hand, fetching one if there's none.
 /datum/bot_step/take_tool/screwdriver
 	tool_type = /obj/item/screwdriver
 
+/// Takes a pair of wirecutters in hand, fetching them if there's none.
 /datum/bot_step/take_tool/wirecutters
 	tool_type = /obj/item/wirecutters
 
@@ -258,6 +271,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 	if(!A.cell)
 		.[/obj/item/stock_parts/cell] = 1
 
+/// Whether it has what fixing needs of this type, or this many of it for a stack.
 /datum/bot_brain/proc/apc_has(path, amount)
 	if(ispath(path, /obj/item/stack))
 		return carried_stack(path, amount)
@@ -265,6 +279,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 
 /// Everything it takes that isn't in the APC's room, fetched once each before it sets off.
 /datum/bot_step/get_apc_supplies
+	/// What it has gone for already, and how many times: a part wanted three times is fetched three times.
 	var/list/tried
 
 /datum/bot_step/get_apc_supplies/execute(datum/bot_brain/bot)
@@ -360,9 +375,13 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 /// left off, and a thing that doesn't take is tried a few times and given up.
 /datum/bot_step/paced/fix_apc
 	max_clicks = 70
+	/// Whether the floor tile has been prised up (it goes back once the terminal's in).
 	var/pried = FALSE
+	/// The last click, to tell one that isn't taking.
 	var/last_action
+	/// How many times in a row that click has been made.
 	var/repeats = 0
+	/// The APC's integrity at the last swing: beating a cracked cover off takes as many as it takes, so it's judged by whether the frame gets weaker.
 	var/last_integrity = INFINITY
 
 /datum/bot_step/paced/fix_apc/start(datum/bot_brain/bot)
@@ -694,6 +713,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 /datum/bot_brain
 	/// REF -> world.time before which a wreck isn't tried again
 	var/list/machine_blocked
+	/// How many wrecks this bot has put back.
 	var/machines_rebuilt = 0
 
 /// The nearest wreck an engineer has heard of or can see that it can do something about and get to.
@@ -740,6 +760,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 			break
 	return null
 
+/// The duty: the nearest frame, cracked machine or broken console it can rebuild.
 /datum/bot_duty/rebuild_machines
 	name = "putting a wrecked machine back"
 	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
@@ -753,12 +774,16 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	bot.repair_door_plan = null
 	return A ? bot.assign_goal(new /datum/bot_goal/rebuild_machine(A, plan)) : FALSE
 
+/// The goal: a machine put together again from its frame, board and parts, a click at a time.
 /datum/bot_goal/rebuild_machine
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "putting a wrecked machine back"
+	/// Where it stands.
 	var/turf/site
+	/// The type it comes to when it's built.
 	var/result_type
+	/// Its name, for what it says.
 	var/result_name
 	/// It was a machine standing there cracked, which has to be taken apart first; the new one must come out sound
 	var/stood_broken = FALSE
@@ -810,11 +835,13 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 /datum/bot_strategy/rebuild_machine/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
+/// Takes a wrench in hand, fetching one if there's none.
 /datum/bot_step/take_tool/wrench
 	tool_type = /obj/item/wrench
 
 /// What it takes that isn't at the site: fetched once each. Nothing to be had is the end of it for a while.
 /datum/bot_step/get_machine_parts
+	/// What it has gone for already, and how many times (bot_fetch_tries()).
 	var/list/tried
 
 /datum/bot_step/get_machine_parts/execute(datum/bot_brain/bot)
@@ -838,8 +865,10 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 
 /// A fetch that doesn't take the parts of the wreck it's for (a bin from the frame's own pile is a bin short there)
 /datum/bot_goal/acquire_item_type/away_from
+	/// Where the wreck is: parts lying beside it are left for it.
 	var/turf/avoid
 
+/// Not a part lying beside the wreck it's for: that's one the wreck itself wants.
 /datum/bot_goal/acquire_item_type/away_from/will_do(obj/item/I)
 	if(avoid && isturf(I.loc) && get_dist(I, avoid) <= 1)
 		return FALSE
@@ -913,7 +942,9 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 /// From beside the wreck: whatever it needs next, a click at a time, until the machine's back.
 /datum/bot_step/paced/rebuild_machine
 	max_clicks = 80
+	/// The last click, to tell one that isn't taking.
 	var/last_action
+	/// How many times in a row it was made.
 	var/repeats = 0
 
 /datum/bot_step/paced/rebuild_machine/start(datum/bot_brain/bot)
@@ -1059,6 +1090,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	return TRUE
 
 /datum/bot_brain
+	/// How many pipe fittings this bot has put back.
 	var/pipes_put_back = 0
 
 /// The fitting this bot knows of lying where it'd join a line that's open, that it can get to.
@@ -1100,6 +1132,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 			break
 	return null
 
+/// The duty: the nearest loose fitting that would join a line that's open.
 /datum/bot_duty/fit_pipes
 	name = "putting the pipes back"
 	jobs = list("Atmospheric Technician", "Station Engineer", "Chief Engineer")
@@ -1113,11 +1146,14 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	bot.repair_door_plan = null
 	return P ? bot.assign_goal(new /datum/bot_goal/fit_pipe(P, plan)) : FALSE
 
+/// The goal: a wrench on the fitting, from beside it.
 /datum/bot_goal/fit_pipe
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "putting a pipe back"
+	/// Where the fitting lies.
 	var/turf/site
+	/// What it builds (the fitting's pipe type), to check it took.
 	var/pipe_type
 
 /datum/bot_goal/fit_pipe/New(obj/item/pipe/P, list/door_plan)
@@ -1216,6 +1252,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 		GLOB.bot_bad_floors.Cut(1, 2) //a whole deck blown out: the oldest are let go, they'll be seen when somebody walks by
 	GLOB.bot_bad_floors[T] = list("tile" = tile_type, "since" = world.time, "notice" = rand(BOT_WRECK_NOTICE_MIN, BOT_WRECK_NOTICE_MAX))
 
+/// A tile that breaks: written down as a floor to put back (bot_note_bad_floor()).
 /turf/open/floor/break_tile()
 	var/was_broken = broken
 	var/was_tile = floor_tile
@@ -1223,6 +1260,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	if(!was_broken && broken)
 		bot_note_bad_floor(src, was_tile)
 
+/// A tile that burns: written down likewise.
 /turf/open/floor/burn_tile()
 	var/was_damaged = broken || burnt
 	var/was_tile = floor_tile
@@ -1230,6 +1268,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	if(!was_damaged && burnt)
 		bot_note_bad_floor(src, was_tile)
 
+/// A tile taken to its plating: written down likewise, if it had a tile.
 /turf/open/floor/make_plating()
 	var/was_tile = floor_tile
 	var/turf/was_here = src //the turf's replaced under this proc: what's left of src is what was there
@@ -1248,7 +1287,9 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	return FALSE
 
 /datum/bot_brain
+	/// How many floor tiles this bot has put back.
 	var/floors_put_back = 0
+	/// No floor work before this: there was no metal, tile or welder to be had.
 	var/floor_work_blocked_until = 0
 
 /// Whether this floor still needs seeing to: a damaged tile, damaged plating, or bare plating where there was a tile.
@@ -1290,6 +1331,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			break
 	return null
 
+/// The duty: the nearest damaged or missing floor tile it can get to.
 /datum/bot_duty/lay_floors
 	name = "putting the floor back"
 	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
@@ -1305,6 +1347,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	bot.repair_door_plan = null
 	return T ? bot.assign_goal(new /datum/bot_goal/fix_floor(T, plan)) : FALSE
 
+/// The goal: a damaged tile prised up, damaged plating welded smooth, a tile laid.
 /datum/bot_goal/fix_floor
 	lawful = TRUE
 	exclusive = TRUE
@@ -1342,6 +1385,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /// A floor tile to lay: made from a sheet of metal if it has one, or fetched; and a welder if the plating's damaged under it.
 /datum/bot_step/get_floor_tiles
+	/// What it has gone for already (a welder, tiles or metal): once each.
 	var/list/tried
 
 /datum/bot_step/get_floor_tiles/execute(datum/bot_brain/bot)
@@ -1374,6 +1418,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /// A damaged tile prised up, damaged plating welded smooth, a tile laid: whatever the floor wants next.
 /datum/bot_step/paced/fix_floor
 	max_clicks = 8
+	/// Clicks made so far.
 	var/made = 0
 
 /datum/bot_step/paced/fix_floor/start(datum/bot_brain/bot)
@@ -1429,6 +1474,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 // the wirecutters mend the wires (which switches it back on and heals it; on a camera that's on they'd cut it), the screwdriver shuts it.
 
 /datum/bot_brain
+	/// How many cameras this bot has mended.
 	var/cameras_fixed = 0
 
 /// The nearest dead camera this engineer has heard of (the AI's camera alarm, a dark screen at Security) or can see, that it can get to by its
@@ -1465,6 +1511,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			break
 	return null
 
+/// The duty: the nearest dead camera it can get to by its own ID.
 /datum/bot_duty/fix_cameras
 	name = "mending the cameras"
 	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
@@ -1478,6 +1525,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	bot.repair_door_plan = null
 	return C ? bot.assign_goal(new /datum/bot_goal/fix_camera(C, plan)) : FALSE
 
+/// The goal: the panel open, the wires mended (which switches it back on), the panel shut.
 /datum/bot_goal/fix_camera
 	lawful = TRUE
 	exclusive = TRUE
@@ -1519,6 +1567,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /// The panel open, the wires mended, the panel shut.
 /datum/bot_step/paced/fix_camera
 	max_clicks = 6
+	/// Clicks made so far.
 	var/made = 0
 
 /datum/bot_step/paced/fix_camera/start(datum/bot_brain/bot)
@@ -1561,9 +1610,11 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /// How long a frame somebody took apart on purpose is left to them
 #define BOT_BY_HAND_REST (10 MINUTES)
 
+/// An airlock frame left by a destroyed door: it keeps what the door's access was, so the new one gets it.
 /obj/structure/door_assembly
 	/// The access the airlock this frame came from had (set when it was destroyed): put back on the new electronics
 	var/list/bot_req_access
+	/// Whether that access was one-of (a list any of which opens it) rather than all-of.
 	var/bot_one_access = FALSE
 	/// Taken apart by hand (deconstruct(TRUE)): somebody's moving or replacing it, so it isn't finished for them for a while
 	var/bot_by_hand_until = 0
@@ -1574,6 +1625,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	. = ..()
 	bot_mapped = mapload
 
+/// A destroyed airlock leaves its frame with its access (bot_req_access), and one taken apart by hand is left to whoever did it for ten minutes.
 /obj/machinery/door/airlock/deconstruct(disassembled = TRUE, mob/user)
 	var/turf/where = loc
 	gen_access() //req_access is made from its text the first time anything checks it: a door nobody's used yet has none
@@ -1593,6 +1645,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			frame.bot_by_hand_until = world.time + BOT_BY_HAND_REST
 
 /datum/bot_brain
+	/// How many doors and firelocks this bot has put in.
 	var/doors_built = 0
 
 /// A window's worth of ui_act() on something in hand (airlock electronics): like press_button(), but it's carried, so there's no reaching to it.
@@ -1660,6 +1713,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			break
 	return null
 
+/// The duty: the nearest door frame a bomb left, or a doorway that wants a door.
 /datum/bot_duty/finish_doors
 	name = "finishing a door frame"
 	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
@@ -1673,10 +1727,12 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	bot.repair_door_plan = null
 	return DA ? bot.assign_goal(new /datum/bot_goal/build_airlock(DA, plan)) : FALSE
 
+/// The goal: an airlock frame finished, or built from sheets: electronics set to the old door's access, put in, screwed shut.
 /datum/bot_goal/build_airlock
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "putting an airlock in"
+	/// Where the door goes.
 	var/turf/site
 
 /datum/bot_goal/build_airlock/New(atom/where, list/door_plan)
@@ -1711,6 +1767,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /// What the door takes: metal for an assembly if there's none, cable, electronics. Once each.
 /datum/bot_step/get_airlock_parts
+	/// What it has gone for already (once each): a second go at what couldn't be had is the end of it.
 	var/list/tried
 
 /datum/bot_step/get_airlock_parts/execute(datum/bot_brain/bot)
@@ -1739,7 +1796,9 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /// had and put in, a screwdriver.
 /datum/bot_step/paced/build_airlock
 	max_clicks = 40
+	/// The last click, to tell one that isn't taking.
 	var/last_action
+	/// How many times in a row it was made.
 	var/repeats = 0
 
 /datum/bot_step/paced/build_airlock/start(datum/bot_brain/bot)
@@ -1875,6 +1934,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	return FALSE
 
 /datum/bot_brain
+	/// How many telecomms machines this bot has switched back on.
 	var/telecomms_switched_on = 0
 
 /// The nearest telecomms machine switched off that this engineer knows of and can get to.
@@ -1912,6 +1972,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			break
 	return null
 
+/// The duty: the nearest telecomms machine that's switched off.
 /datum/bot_duty/telecomms_upkeep
 	name = "checking the telecomms"
 	jobs = list("Station Engineer", "Chief Engineer")
@@ -1925,6 +1986,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	bot.repair_door_plan = null
 	return M ? bot.assign_goal(new /datum/bot_goal/switch_on_telecomms(M, plan)) : FALSE
 
+/// The goal: a multitool, and the machine's own Power Status link.
 /datum/bot_goal/switch_on_telecomms
 	lawful = TRUE
 	exclusive = TRUE
@@ -1963,6 +2025,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_strategy/switch_on_telecomms/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
+/// Takes a multitool in hand, fetching one if there's none.
 /datum/bot_step/take_tool/multitool
 	tool_type = /obj/item/multitool
 
@@ -2009,12 +2072,14 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 #define BOT_FIRELOCK_GUTTED 3
 #define BOT_FIRELOCK_NOCIRCUIT 4
 
+/// A firelock frame left by a destroyed firelock: one taken apart by hand is left to whoever did it for ten minutes.
 /obj/structure/firelock_frame
 	/// Stood there when the map loaded: not a wreck
 	var/bot_mapped = FALSE
 	/// Taken apart by hand (deconstruct(TRUE)): somebody's moving it, so it's left to them for a while
 	var/bot_by_hand_until = 0
 
+/// A destroyed firelock leaves its frame, and one taken apart by hand is left to whoever did it for ten minutes.
 /obj/machinery/door/firedoor/deconstruct(disassembled = TRUE)
 	var/turf/where = loc
 	. = ..()
@@ -2071,6 +2136,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			break
 	return null
 
+/// The duty: the nearest firelock frame it can finish.
 /datum/bot_duty/finish_firelocks
 	name = "putting a firelock back"
 	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
@@ -2084,10 +2150,12 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	bot.repair_door_plan = null
 	return F ? bot.assign_goal(new /datum/bot_goal/build_firelock(F, plan)) : FALSE
 
+/// The goal: the frame finished, a step at a time as it shows (circuit, wires, cover plate, bolts).
 /datum/bot_goal/build_firelock
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "putting a firelock back"
+	/// Where the firelock goes.
 	var/turf/site
 
 /datum/bot_goal/build_firelock/New(obj/structure/firelock_frame/F, list/door_plan)
@@ -2124,7 +2192,9 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_strategy/build_firelock/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
+/// Fetches the cable and circuit the frame's step wants, once each.
 /datum/bot_step/get_firelock_parts
+	/// What it has gone for already (once each): a second go at what couldn't be had is the end of it.
 	var/list/tried
 
 /datum/bot_step/get_firelock_parts/execute(datum/bot_brain/bot)
@@ -2150,7 +2220,9 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /// From beside the frame, each step by what the frame shows: the circuit in, the wires, the cover plate pried in, the bolts.
 /datum/bot_step/paced/build_firelock
 	max_clicks = 12
+	/// The frame's construction step at the last click, to tell one that isn't taking.
 	var/last_step = 0
+	/// How many times in a row it was the same.
 	var/repeats = 0
 
 /datum/bot_step/paced/build_firelock/start(datum/bot_brain/bot)
@@ -2200,6 +2272,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 // departments' halls and rooms as well as Engineering's own, which is where the trouble is not seen from the engine. Whatever it finds
 // wrong in sight is heard of at once (no waiting out the alarm's delay) and the duties above go to work on it.
 
+/// The duty: with nothing broken in sight, a round of three APCs from different rooms and a telecomms machine (goals/job_rounds.dm).
 /datum/bot_duty/wiring_walk
 	name = "walking round the station's wiring"
 	jobs = list("Station Engineer", "Chief Engineer")
@@ -2281,6 +2354,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			return "circuit in"
 	return null
 
+/// What a fire alarm needs that isn't in the room: a circuit, five lengths of cable.
 /datum/bot_brain/proc/firealarm_needs(obj/machinery/firealarm/F)
 	. = list()
 	var/broken = F.stat & BROKEN //a cracked one goes down to its bare frame and back up
@@ -2320,6 +2394,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			break
 	return null
 
+/// The duty: the nearest cracked, unfinished or detector-off fire alarm.
 /datum/bot_duty/fix_firealarms
 	name = "mending a fire alarm"
 	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
@@ -2333,6 +2408,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	bot.repair_door_plan = null
 	return F ? bot.assign_goal(new /datum/bot_goal/fix_firealarm(F, plan)) : FALSE
 
+/// The goal: the panel, the wires, the circuit, the cable, the panel shut: whatever the alarm shows it wants next.
 /datum/bot_goal/fix_firealarm
 	lawful = TRUE
 	exclusive = TRUE
@@ -2375,7 +2451,9 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_strategy/fix_firealarm/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
+/// Fetches the circuit and cable the alarm needs, once each.
 /datum/bot_step/get_firealarm_parts
+	/// What it has gone for already (once each): a second go at what couldn't be had is the end of it.
 	var/list/tried
 
 /datum/bot_step/get_firealarm_parts/execute(datum/bot_brain/bot)
@@ -2401,7 +2479,9 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /// By what the alarm shows: the panel, the wires, the circuit, cable, the panel shut.
 /datum/bot_step/paced/fix_firealarm
 	max_clicks = 16
+	/// The last click, to tell one that isn't taking.
 	var/last_action
+	/// How many times in a row it was made.
 	var/repeats = 0
 
 /datum/bot_step/paced/fix_firealarm/start(datum/bot_brain/bot)

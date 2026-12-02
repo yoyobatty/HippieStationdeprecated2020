@@ -2,10 +2,16 @@
 // (they spend the shift around live power - cable repair, APCs, SMES), and the Chief Engineer also
 // takes their cloak out of their own locker and wears it. Found through the ordinary tool-fetching
 // goal (acquire_tool), so a CE goes to their locker, a station engineer to the electrical supplies.
+//
+// Entry points: try_engineer_gear_round() (bot_brain.dm's idle check, every 30-60 s) assigns /datum/bot_goal/engineer_gear while anything
+// engineer_gear_wanted() lists isn't worn yet. Each item is one /datum/bot_step/wear_item: worn already, carried (put on), or fetched
+// with acquire_tool (the goal waits) and put on when back. wear() is also what other goals call to put a thing on.
 
 /datum/bot_brain
+	/// When engineer_gear_wanted() was last checked: the round-start gear check is made once in a while, not every tick.
 	var/next_engineer_gear_check_time = 0
 
+/// Whether this bot's job is one that works live power: Station Engineer or Chief Engineer.
 /datum/bot_brain/proc/is_power_engineer_job()
 	var/role = work_role()
 	return role == "Station Engineer" || role == "Chief Engineer"
@@ -29,10 +35,12 @@
 	else
 		.[/obj/item/clothing/gloves/color/yellow] = ITEM_SLOT_GLOVES
 
+/// Whether `item_type` is what's worn in `slot`.
 /datum/bot_brain/proc/is_wearing(item_type, slot)
 	var/obj/item/worn = owner.get_item_by_slot(slot)
 	return istype(worn, item_type)
 
+/// Sets the gear goal going if anything wanted isn't on yet. TRUE if it did.
 /datum/bot_brain/proc/try_engineer_gear_round()
 	var/list/wanted = engineer_gear_wanted()
 	for(var/item_type in wanted)
@@ -40,6 +48,7 @@
 			return assign_goal(new /datum/bot_goal/engineer_gear())
 	return FALSE
 
+/// Putting on what the job wants (insulated gloves; the Chief Engineer's cloak; Security's belt): one wear_item step per item.
 /datum/bot_goal/engineer_gear
 
 /datum/bot_goal/engineer_gear/resolve_target(datum/bot_brain/bot)
@@ -62,8 +71,11 @@
 /// Wear an item of item_type in slot: already worn -> done; carried -> put it on; otherwise go and
 /// fetch it (pausing this goal) and put it on when back.
 /datum/bot_step/wear_item
+	/// The item type to wear.
 	var/item_type
+	/// The ITEM_SLOT_* it goes in.
 	var/slot
+	/// Whether the fetch has been tried: one trip for it, then the step gives up.
 	var/fetch_attempted = FALSE
 
 /datum/bot_step/wear_item/execute(datum/bot_brain/bot)

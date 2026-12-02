@@ -15,7 +15,12 @@
 // so they're NOT safely referenceable by name from a file compiled after them - their
 // literal values are hardcoded below instead, each labelled with the macro name they
 // correspond to (confirmed via source read, not assumed from general SS13 knowledge).
+//
+// Entry points: try_engineering_round() (bot_brain.dm's idle check, every 5-15 s, for a Station Engineer or the Chief Engineer) assigns the first goal in
+// its checklist that has anything to do, and every goal's on_success() chains the next with continue_engineering_round(). /datum/bot_duty/engine_alarm (urgent,
+// interrupts) answers emitters down on a running engine. The SMES set-up and containment_steady() (the accelerator waits for the field) are the end of the file.
 
+/// Station Engineer or Chief Engineer (the same test as is_power_engineer_job(), engineer_gear.dm).
 /datum/bot_brain/proc/is_engineer_job()
 	var/role = work_role()
 	return role == "Station Engineer" || role == "Chief Engineer"
@@ -37,24 +42,31 @@ GLOBAL_LIST_EMPTY(bot_removed_singularity_generators)
 /datum/bot_goal/assemble_pa_part
 	exclusive = TRUE
 
+/// Switching the accelerator on, once everything else is ready (find_ready_pa_console()).
 /datum/bot_goal/activate_particle_accelerator
 	exclusive = TRUE
 
+/// Anchoring, joining and switching on one of the tesla's emitters.
 /datum/bot_goal/activate_tesla_emitter
 	exclusive = TRUE
 
+/// Switching on one of the containment field generators.
 /datum/bot_goal/activate_field_generator
 	exclusive = TRUE
 
+/// Wrenching down a tesla coil.
 /datum/bot_goal/wrench_tesla_coil
 	exclusive = TRUE
 
+/// Wrenching down a grounding rod.
 /datum/bot_goal/wrench_grounding_rod
 	exclusive = TRUE
 
+/// Closing the engine's radiation shutters from outside, once the accelerator's live.
 /datum/bot_goal/close_engine_shutters
 	exclusive = TRUE
 
+/// The nearest particle accelerator console within BOT_ENGINE_REACH.
 /datum/bot_brain/proc/find_pa_console()
 	var/obj/machinery/particle_accelerator/control_box/best
 	var/best_dist
@@ -431,6 +443,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 		bot_log(src, "starting the accelerator with [loose] still loose: nobody could get to it")
 	return TRUE
 
+/// The nearest tesla coil that isn't wrenched down (strict: ignoring who else has it and what has failed).
 /datum/bot_brain/proc/find_unanchored_tesla_coil(strict = FALSE)
 	var/turf/anchor = tesla_component_anchor()
 	if(!anchor) //tesla generator gone - see tesla_component_anchor()'s comment
@@ -451,6 +464,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 			best_dist = dist
 	return best
 
+/// The nearest grounding rod that isn't wrenched down (strict as for the coil).
 /datum/bot_brain/proc/find_unanchored_grounding_rod(strict = FALSE)
 	var/turf/anchor = tesla_component_anchor()
 	if(!anchor) //tesla generator gone - see tesla_component_anchor()'s comment
@@ -616,6 +630,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 #undef BOT_ENGINE_REACH
 #undef BOT_ENGINE_LOCAL_REACH
 
+/// The tesla's checklist in order: the goal for the first part that has anything to do. TRUE if one was set going.
 /datum/bot_brain/proc/try_engineering_round()
 	if(!is_engineer_job())
 		return FALSE
@@ -1011,9 +1026,12 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 /datum/bot_strategy/drag_then_wrench/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
+/// Taking hold of a part that's slipped off the plating and walking off the tile so that it comes on to the floor.
 /datum/bot_step/paced/drag_onto_floor
 	max_clicks = 6
+	/// The part it's dragging.
 	var/obj/machinery/part
+	/// The floor tile it's to come to rest on.
 	var/turf/spot
 
 /datum/bot_step/paced/drag_onto_floor/New(obj/machinery/P, turf/S)
@@ -1134,8 +1152,10 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // escorting a patient to a sleeper - see treat_patient.dm), not just nudged aside.
 // ============================================================
 
+/// The goal: the stray singularity generator dragged out of the engine room, to Secure Storage if that can be opened.
 /datum/bot_goal/remove_singularity_generator
 	exclusive = TRUE
+	/// Where it's left, when there's no storage to put it in.
 	var/turf/destination
 	// Two DISTINCT poddoor-gated rooms exist near this engine, confirmed via the map's
 	// own key legend - "Secure Storage" (id-matched button/door pair) holds the LIVE
@@ -1147,12 +1167,14 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	// GENERATOR's own room, independent of name, while find_engine_secure_storage()
 	// finds the (different) drop-off room by name.
 	var/obj/machinery/door/poddoor/entry_door
+	/// The button that opens the generator's own room.
 	var/obj/machinery/button/door/entry_button
 	// The drop-off point and its matching button, if either exists near this engine room
 	// - see find_engine_secure_storage()/find_matching_door_button() above. Both null
 	// falls back to the old "just drag it clear of the engine room" behavior via plain
 	// `destination`.
 	var/obj/machinery/door/poddoor/storage_door
+	/// The button that opens the storage it's taken to.
 	var/obj/machinery/button/door/storage_button
 
 /datum/bot_goal/remove_singularity_generator/resolve_target(datum/bot_brain/bot)
@@ -1203,9 +1225,13 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	if(target)
 		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
 
+/// The route: the doors opened and the generator taken, in as many phases as the doors need.
 /datum/bot_strategy/remove_singgen
+	/// The door in the way of the generator.
 	var/obj/machinery/door/poddoor/entry_door
+	/// The storage's door.
 	var/obj/machinery/door/poddoor/storage_door
+	/// Where it's left, when there's no storage.
 	var/turf/destination
 
 // Builds up to 4 phases, each only included if actually needed:
@@ -1287,7 +1313,9 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // own density right up until then.
 // ============================================================
 
+/// Pressing a door's button to open it (and not when the door's open already: the button toggles).
 /datum/bot_step/press_door_button
+	/// The button.
 	var/atom/step_target
 	/// The door this press is meant to open, where that's known. The button toggles, and the plan was made when the
 	/// bot set off: if somebody (another engineer, on the other generator) has opened the door since, pressing
@@ -1307,7 +1335,9 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	bot_log(bot, "pressed [T]")
 	return GOAL_STEP_SUCCESS
 
+/// Once the storage door's open: walk to the far side of it and drop the generator in.
 /datum/bot_step/move_to_storage
+	/// The storage's door.
 	var/obj/machinery/door/poddoor/door
 
 /datum/bot_step/move_to_storage/New(obj/machinery/door/poddoor/P)
@@ -1453,6 +1483,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 /datum/bot_brain/proc/smes_feeds_itself(obj/machinery/power/smes/S)
 	return S.terminal && S.terminal.powernet == S.powernet
 
+/// The nearest SMES of the engine's that isn't yet charging and discharging at its top rate.
 /datum/bot_brain/proc/find_unset_engine_smes()
 	// On a map with no tesla there's nothing to stay near, so it's the SMES the collectors feed. This used to give up
 	// without an anchor: a supermatter map's SMES stayed on 50 kW out, and Endo lost a third of its APCs by the half hour
@@ -1480,6 +1511,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 			best_dist = dist
 	return best
 
+/// The goal: an engine SMES to full input and output, as the panel's buttons do it.
 /datum/bot_goal/configure_smes
 	exclusive = TRUE
 	doing = "setting up the SMES"

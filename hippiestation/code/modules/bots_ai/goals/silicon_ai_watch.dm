@@ -7,6 +7,10 @@
 //  - Its upload and core: anybody in there who shouldn't be, to Security.
 //  - The shuttle: a crew dying with nobody left in Command to call it, called from the core.
 // Subverted with a law naming somebody to go for, it bolts them in wherever it sees them, and doesn't open a door for them again.
+//
+// Entry points: /datum/bot_silicon/ai/think() (silicon.dm's AI loop, every 2 s) calls one of the watch_*() procs every BOT_AI_WATCH_GAP:
+// each looks at the world the way an AI at its core does (alarms, cameras, the crew monitor) and calls what it finds out on the right radio channel
+// (say_it()), dispatching Security or the nearest engineering cyborg (send_engi_borg()). fresh() keeps each thing from being called twice in three minutes.
 
 /// Between rounds of the alarms.
 #define BOT_AI_WATCH_GAP (6 SECONDS)
@@ -14,6 +18,7 @@
 #define BOT_AI_REPEAT (3 MINUTES)
 
 /datum/bot_silicon/ai
+	/// When it next goes through the watch_*() list.
 	var/next_watch = 0
 	/// Key ("fire|area", "breach|turf", "power", "fight|a>b", "intruder|mob") -> when it can be called out again.
 	var/list/called_about
@@ -24,6 +29,7 @@
 	/// Rooms it's called low pressure in, until their alarm clears.
 	var/list/pressure_called
 
+/// Its look at the station, one thing a look: a Syndicate suit on camera, fires, hull breaches, pressure, fights, criticals on the crew monitor, its own rooms, the power; then the shuttle.
 /datum/bot_silicon/ai/think()
 	. = ..()
 	if(world.time < next_watch || QDELETED(owner) || owner.stat != CONSCIOUS)
@@ -79,12 +85,14 @@
 		return TRUE
 	return FALSE
 
+/// Whether this call is new: TRUE and noted for BOT_AI_REPEAT if it hasn't been made about this key lately, FALSE if it has.
 /datum/bot_silicon/ai/proc/fresh(key)
 	if(LAZYACCESS(called_about, key) > world.time)
 		return FALSE
 	LAZYSET(called_about, key, world.time + BOT_AI_REPEAT)
 	return TRUE
 
+/// A fire in a room with an alarm or a camera on it: the room called out on the common channel, the nearest engineering cyborg sent.
 /datum/bot_silicon/ai/proc/watch_fires()
 	var/list/seen = list()
 	for(var/obj/effect/hotspot/H as anything in SSair.hotspots)
@@ -223,6 +231,7 @@
 			return TRUE
 	return FALSE
 
+/// The station's power reserves under 15%: Engineering told once in a while.
 /datum/bot_silicon/ai/proc/watch_power()
 	var/power = bot_smes_percent(owner.z) //bot_chatter.dm
 	if(isnull(power) || power >= 15 || !fresh("power"))

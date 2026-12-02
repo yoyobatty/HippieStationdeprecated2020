@@ -12,6 +12,11 @@
 //  5. and only then the emitters. Nothing starts the crystal but the emitters (and fools), so nothing here can get ahead
 //     of the cooling: engine_room_ready() won't let them fire until 1 to 4 are done.
 // Then everybody stays away from it (bot_hazards.dm). A crystal with its cooling running looks after itself.
+//
+// Entry points: /datum/bot_duty/supermatter (a Station Engineer or the Chief Engineer, every 10-25 s while idle, on a level with a crystal and no
+// particle accelerator) assigns /datum/bot_goal/setup_supermatter for whatever next_sm_job() says is first on the guide's list;
+// /datum/bot_duty/crystal_emergency (urgent, interrupts) does the same for a crystal in trouble (the emitters off, the chamber purged). on_success
+// chains the next job at once (continue_supermatter_round()). A part that can't be done rests that engineer 1-2 minutes, and longer each time it fails (on_give_up()).
 
 /// How far from the crystal its pipes and machinery go. Atmospherics next door stays out of it.
 #define BOT_SM_REACH 22
@@ -59,6 +64,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 			return null
 	return S
 
+/// Whether this engineer may take this part on now: not in air it can't breathe without a suit, not given up lately or somebody else's, and not in the crystal's radiation unless suited.
 /datum/bot_brain/proc/sm_part_free(atom/A)
 	// Not where there's no air it could breathe, without a hardsuit on: assign_goal() turns that down, so the next job on the list instead. The
 	// crystal's pipes burst in flames and the air round its loop went bad, and the first job on the list was a pump in it: the engineer, with
@@ -128,6 +134,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 /datum/bot_brain/proc/sm_loop_pump(obj/machinery/atmospherics/components/binary/pump/P)
 	return (P.name in GLOB.bot_sm_loop_pumps) || (P.name == initial(P.name) && sm_in_engine_room(P))
 
+/// The first loop pump that isn't on and maxed (with `strict`, none left to do whatever the air or the radiation).
 /datum/bot_brain/proc/sm_pump_to_set(obj/machinery/power/supermatter_crystal/S, strict = FALSE)
 	for(var/obj/machinery/atmospherics/components/binary/pump/P as anything in bot_instances_of(/obj/machinery/atmospherics/components/binary/pump))
 		if(P.z != S.z || get_dist(S, P) > BOT_SM_REACH || !sm_loop_pump(P) || !(strict || sm_part_free(P)))
@@ -143,6 +150,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 			return P
 	return null
 
+/// The first filter that isn't on and at its top rate.
 /datum/bot_brain/proc/sm_filter_to_set(obj/machinery/power/supermatter_crystal/S, strict = FALSE)
 	for(var/obj/machinery/atmospherics/components/trinary/filter/F as anything in bot_instances_of(/obj/machinery/atmospherics/components/trinary/filter))
 		if(F.z != S.z || get_dist(S, F) > BOT_SM_REACH || !sm_in_engine_room(F) || !(strict || sm_part_free(F)))
@@ -164,6 +172,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 			return FALSE
 	return TRUE
 
+/// The chamber's air alarm, if its vents and scrubbers aren't set the way step 3 wants them.
 /datum/bot_brain/proc/sm_alarm_to_set(obj/machinery/power/supermatter_crystal/S)
 	if(sm_chamber_air_set(S))
 		return null
@@ -173,18 +182,21 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 			return A
 	return null
 
+/// A collector with no plasma tank in it.
 /datum/bot_brain/proc/sm_collector_to_load(obj/machinery/power/supermatter_crystal/S)
 	for(var/obj/machinery/power/rad_collector/C as anything in bot_instances_of(/obj/machinery/power/rad_collector))
 		if(C.z == S.z && C.anchored && !C.loaded_tank && get_dist(S, C) <= BOT_SM_REACH && sm_part_free(C))
 			return C
 	return null
 
+/// A collector with a tank that isn't switched on.
 /datum/bot_brain/proc/sm_collector_to_start(obj/machinery/power/supermatter_crystal/S)
 	for(var/obj/machinery/power/rad_collector/C as anything in bot_instances_of(/obj/machinery/power/rad_collector))
 		if(C.z == S.z && C.anchored && C.loaded_tank && !C.active && !C.locked && get_dist(S, C) <= BOT_SM_REACH && sm_part_free(C))
 			return C
 	return null
 
+/// A tank dispenser with a plasma tank in it, near enough the crystal to go to.
 /datum/bot_brain/proc/sm_tank_dispenser(obj/machinery/power/supermatter_crystal/S)
 	for(var/obj/structure/tank_dispenser/D as anything in bot_instances_of(/obj/structure/tank_dispenser))
 		if(!QDELETED(D) && D.z == S.z && D.plasmatanks > 0 && get_dist(S, D) <= BOT_SM_REACH + 10)
@@ -209,6 +221,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 			on++
 	return loop_pumps >= 2 && on >= BOT_SM_COLLECTORS_NEEDED
 
+/// The next emitter to fire, if the loop's ready and the crystal's whole and fewer than BOT_SM_EMITTERS_NEEDED are firing.
 /datum/bot_brain/proc/sm_emitter_to_fire(obj/machinery/power/supermatter_crystal/S)
 	if(!engine_room_ready(S) || sm_crystal_failing()) //not into a crystal that's losing integrity: sm_emitter_to_stop()
 		return null
@@ -286,6 +299,7 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 		return find_carried_tool(/obj/item/tank/internals/plasma) ? sm_collector_to_load(S) : sm_tank_dispenser(S)
 	return sm_collector_to_start(S) || sm_emitter_to_fire(S)
 
+/// The duty: start the supermatter, a job at a time, in the guide's order.
 /datum/bot_duty/supermatter
 	name = "starting the supermatter"
 	jobs = list("Station Engineer", "Chief Engineer")
@@ -334,10 +348,12 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 		return null
 	return job
 
+/// The next job, at once, when one's done.
 /datum/bot_brain/proc/continue_supermatter_round()
 	var/datum/bot_duty/supermatter/duty = bot_duty_of(/datum/bot_duty/supermatter)
 	continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), src))
 
+/// The goal: one job on the crystal's loop, collectors or emitters (target is what next_sm_job() picked).
 /datum/bot_goal/setup_supermatter
 	lawful = TRUE
 	exclusive = TRUE
@@ -421,7 +437,9 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 			break
 	return step_target ? ..() : GOAL_STEP_FAIL
 
+/// Leaving the canister it's dragged on the port: lets go, and says it's there.
 /datum/bot_step/sm_let_go_on_port
+	/// The port's tile the canister is to be left on.
 	var/turf/port_tile
 
 /datum/bot_step/sm_let_go_on_port/execute(datum/bot_brain/bot)

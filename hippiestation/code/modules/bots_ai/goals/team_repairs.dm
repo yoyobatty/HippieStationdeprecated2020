@@ -6,12 +6,17 @@
 //    windows, fires (an extinguisher, from far enough off), and fetching metal or glass to where an engineer's at work.
 //  - A call for engineers ("hull breach in the bar", "power's out in Medbay") goes to every free engineer and the two nearest
 //    free helpers, not one.
+//
+// Entry points: bot_is_helper() is what makes an Assistant one of the engineers' hands: /datum/bot_duty/patch_hull and repair_windows (repair_hull.dm,
+// repair_damage.dm) and /datum/bot_duty/rebuild_walls apply to them too, and an engineers' call (bot_offer_team()) goes to every free engineer and
+// the two nearest helpers. /datum/bot_duty/fetch_for_engineers is the helpers' own: metal or glass left by an engineer's hole or window.
 
 /// Sociability and diligence both at least this: an assistant who pitches in.
 #define BOT_HELPER_TRAIT 0.5
 /// Helpers sent with the engineers on a call.
 #define BOT_TEAM_HELPERS 2
 
+/// Whether this brain is one of the Assistants that pitch in with the engineers: not a greytider, and sociable and diligent enough (BOT_HELPER_TRAIT).
 /proc/bot_is_helper(datum/bot_brain/B)
 	return !QDELETED(B) && B.work_role() == "Assistant" && !B.greytider && B.sociability >= BOT_HELPER_TRAIT && B.diligence >= BOT_HELPER_TRAIT
 
@@ -29,28 +34,35 @@
 // A call for engineers: everybody free
 // ---------------------------------------------------------------------------------------------
 
+/// Extra field on the request kinds: whether a call of this kind goes to everybody free rather than the nearest.
 /datum/bot_request_kind
 	/// Offered to everybody free whose call it is, not the nearest one (bot_offer_team()).
 	var/team_call = FALSE
 
+/// Extra field on requests: everybody who took a team call.
 /datum/bot_request
 	/// The names of everybody who took it (more than one on a team call), for the logs and the gym.
 	var/list/takers
 
+/// A call for engineers: a team call, which helpers hear and answer as well.
 /datum/bot_request_kind/engineer
 	team_call = TRUE
 
+/// Helpers hear a call for engineers.
 /datum/bot_request_kind/engineer/heard_by(datum/bot_brain/bot, named)
 	return ..() || bot_is_helper(bot)
 
+/// Helpers can answer it.
 /datum/bot_request_kind/engineer/answered_by(datum/bot_brain/bot, datum/bot_request/R)
 	return ..() || bot_is_helper(bot)
 
+/// What the answerer says as it sets off: a helper offers to give a hand.
 /datum/bot_request_kind/engineer/ack_for(datum/bot_brain/bot, datum/bot_request/R)
 	if(bot_is_helper(bot))
 		return pick("I'll come help.", "Coming to give a hand.", "On my way, I'll help out.", "I can help, coming.")
 	return ..()
 
+/// What happens when it's taken: a helper goes to pitch in (pitch_in()), an engineer does its own work.
 /datum/bot_request_kind/engineer/attend(datum/bot_brain/bot, datum/bot_request/R)
 	if(bot_is_helper(bot))
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, pitch_in)))
@@ -142,11 +154,14 @@ GLOBAL_LIST_EMPTY(bot_team_stocked)
 	GLOB.bot_team_stocked[REF(best)] = world.time
 	return bot.assign_goal(new /datum/bot_goal/bring_materials(best, best_type))
 
+/// The goal: metal or glass to the place an engineer is working, set down for them.
 /datum/bot_goal/bring_materials
 	lawful = TRUE
 	braves_bad_air = TRUE //suited up like the engineers: it's where they're working
 	doing = "bringing materials for a repair"
+	/// What it's bringing (sheet metal or glass).
 	var/stack_type
+	/// Where the engineer's work is: the stack is left on the floor there.
 	var/turf/site
 
 /datum/bot_goal/bring_materials/New(turf/T, type)
@@ -162,7 +177,9 @@ GLOBAL_LIST_EMPTY(bot_team_stocked)
 	S.steps = list(new /datum/bot_step/get_stack_to_bring(), new /datum/bot_step/ensure_suit_to_bring(), new /datum/bot_step/move_to(), new /datum/bot_step/leave_materials())
 	return list(S)
 
+/// Fetching the stack: one trip, then the goal gives up.
 /datum/bot_step/get_stack_to_bring
+	/// Whether the fetch has been tried.
 	var/tried = FALSE
 
 /datum/bot_step/get_stack_to_bring/execute(datum/bot_brain/bot)
@@ -182,6 +199,7 @@ GLOBAL_LIST_EMPTY(bot_team_stocked)
 
 /// A suit first if the air's gone where they're working, as for a hole (goals/repair_hull.dm). One try.
 /datum/bot_step/ensure_suit_to_bring
+	/// Whether the suit has been tried for: one try.
 	var/tried = FALSE
 
 /datum/bot_step/ensure_suit_to_bring/execute(datum/bot_brain/bot)

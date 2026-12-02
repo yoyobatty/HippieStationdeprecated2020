@@ -7,6 +7,11 @@
 //  - a mouse chewing through a cable (the usual cause) is recorded as a break; engineers "hear"
 //    about it after a short delay - the APC alarm / power monitor - or at once if it's in sight
 //  - they spot gaps themselves: a snipped bit of cable lying on plating between cable ends
+//
+// Entry points: try_cable_repair_round() (bot_brain.dm's idle check every 5-15 s, and /datum/bot_duty/engine_alarm's first answer) takes the
+// nearest break in GLOB.bot_cable_breaks that has come up on the alarms (or is in sight), claims it, and assigns /datum/bot_goal/repair_cable.
+// Breaks are written down by bot_note_cable_gone() (a cable deleted anywhere on the station) and by notice_cable_gaps() (a bit of cable seen
+// lying where a cable should be). A repair with no route rests 15 minutes, one given up 3.
 
 #define BOT_CABLE_NOTICE_DELAY_MIN 300 //30s-90s after a break before an engineer "hears" about it
 #define BOT_CABLE_NOTICE_DELAY_MAX 900
@@ -16,16 +21,20 @@
 GLOBAL_LIST_EMPTY(bot_cable_breaks)
 
 /datum/bot_brain
+	/// When the engineer last looked over the list of breaks (try_cable_repair_round()).
 	var/next_cable_check_time = 0
+	/// When it last looked for a gap in sight (notice_cable_gaps(), twice a second at the most).
 	var/next_cable_look_time = 0
 	/// turf -> world.time before which not to retry a failed repair there
 	var/list/failed_cable_repairs
 
+/// Writes down a cable gone from T: its type, when, and a 30-90 s wait before the engineers have heard of it.
 /proc/bot_record_cable_break(turf/T, cable_type)
 	if(!T || !cable_type)
 		return
 	GLOB.bot_cable_breaks[T] = list("type" = cable_type, "time" = world.time, "notice" = rand(BOT_CABLE_NOTICE_DELAY_MIN, BOT_CABLE_NOTICE_DELAY_MAX))
 
+/// Whether a cable of this type is on T again.
 /proc/bot_cable_break_fixed(turf/T, cable_type)
 	for(var/obj/structure/cable/C in T)
 		if(C.type == cable_type)
@@ -57,6 +66,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 		bot_log(src, "the emitters are down")
 		bot_tally("emitters down")
 
+/// Picks the nearest break there's a way to, claims it and sets the goal going. TRUE if it did.
 /datum/bot_brain/proc/try_cable_repair_round()
 	if(!is_power_engineer_job())
 		return FALSE
@@ -128,8 +138,11 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 
 // ---------------------------------------------------------------------------------------------
 
+/// Mending one break: pick up the bit left behind, set the coil's layer, click the plating.
 /datum/bot_goal/repair_cable
+	/// The tile the cable is gone from.
 	var/turf/break_turf
+	/// The cable type to lay there (its layer).
 	var/cable_type
 
 /datum/bot_goal/repair_cable/New(turf/T, type)
@@ -153,6 +166,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 	if(info)
 		info["claim"] = null
 
+/// The one strategy: walk to the gap, get a coil, lay the cable; tried up to three times (laying live cable can fumble).
 /datum/bot_strategy/repair_cable
 	max_attempts = 3 //laying live cable bare-handed can shock and fumble it - try again
 
@@ -166,6 +180,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 /// Pick up the bit of cable left at the gap (what a player grabs first), or use a carried coil,
 /// or go and fetch one.
 /datum/bot_step/get_cable_coil
+	/// Whether a coil has been fetched yet: one trip for it, then the step gives up.
 	var/fetch_attempted = FALSE
 
 /datum/bot_step/get_cable_coil/execute(datum/bot_brain/bot)
