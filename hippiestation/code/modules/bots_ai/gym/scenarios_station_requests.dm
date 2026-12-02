@@ -148,6 +148,20 @@
 		return "the request didn't go through"
 	var/obj/structure/closet/crate/C = sent_crate()
 	if(C)
+		// On a MULE: where it is and what it's doing (15 of 31 failures in the 2026-12-01..02 batches were "now in on the MULEbot")
+		if(istype(C.loc, /mob/living/simple_animal/bot/mulebot))
+			var/mob/living/simple_animal/bot/mulebot/M = C.loc
+			var/mode_text = (M.mode >= 1 && M.mode <= length(M.mode_name)) ? M.mode_name[M.mode] : "idle"
+			var/next_text = "no next step"
+			if(length(M.path))
+				var/turf/next = M.path[1]
+				if(isturf(next))
+					var/list/there = list()
+					for(var/atom/movable/AM in next)
+						if(AM.density || ismob(AM))
+							there += "[AM][ismob(AM) ? "" : " (dense)"]"
+					next_text = "next ([next.x], [next.y])[next.density ? " a wall" : ""][length(there) ? ": [jointext(there, ", ")]" : ", clear"]"
+			return "silver sent round, on [M] in [get_area_name(M, TRUE)] ([M.x], [M.y]): [M.on ? mode_text : "switched off"], for [M.destination || "nowhere"], blocked [M.blockcount] time\s, [length(M.path)] steps planned, [next_text], AI [M.AIStatus], target [M.target ? "([M.target.x], [M.target.y])" : "none"]"
 		var/where = isturf(C.loc) ? "[get_area_name(C, TRUE)] ([C.x], [C.y])" : "on [C.loc]"
 		return "silver sent round, now in [where]"
 	var/list/delivery = GLOB.bot_cargo_deliveries[/datum/supply_pack/materials/silver20]
@@ -614,12 +628,35 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// MetaStation's cargo exit: two windoors back to back on one edge, the MULE's own tile's facing out and the next tile's facing back.
+/// Both have to be open at once. A MULE acting every 2 s opened one, then the other while the first shut again, for good: MULE #1
+/// never left its dock (Bot Shift batches mule_diag_1202 and mule_diag2_1202, 3 of 3). The cargo technician sends it as before.
+/datum/bot_scenario/mule_delivery/windoor_pair
+	name = "cargo: a MULE goes out through two windoors back to back, as at MetaStation's cargo exit"
+	desc = "The same delivery, with the only way out two windoors on one edge (a MULE dock's door and the maintenance door beyond it, both for Cargo). The MULE opens each as it gets to it and goes through while the other is still open."
+	layout = list(
+		"#################",
+		"#B.K.Q..#.......#",
+		"#.......12.....Z#",
+		"#.......#.......#",
+		"#################")
+
+/datum/bot_scenario/mule_delivery/windoor_pair/setup()
+	..()
+	var/obj/machinery/door/window/out = new /obj/machinery/door/window/eastright(first_marker("1"))
+	out.setDir(EAST)
+	out.req_access = list(ACCESS_CARGO)
+	var/obj/machinery/door/window/back = new /obj/machinery/door/window/northleft(first_marker("2"))
+	back.setDir(WEST)
+	back.req_access = list(ACCESS_CARGO)
+
 /datum/bot_scenario/mule_delivery/release_run()
 	GLOB.bot_cargo_deliveries -= pack_type
 	if(beacon)
 		GLOB.deliverybeacons -= beacon
 		GLOB.deliverybeacontags -= beacon_tag
 	return ..()
+
 
 /// Somebody's emptied a delivered crate already: it comes off the list, not tried again and again
 /datum/bot_scenario/duty/collect_emptied
