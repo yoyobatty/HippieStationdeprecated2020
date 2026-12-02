@@ -321,3 +321,37 @@
 		fail_reason = "set off for Medbay a second time inside five minutes"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Taking something in hand that isn't an item (goals/take_item.dm take_in_hand())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/take_a_locker
+	name = "take in hand: a locker as the thing to take is turned down, not thrown on put_in_hands()"
+	desc = "Batch bm5_ev1 runs 4 and 8: a take_in_hand step whose target was the Research Director's locker (an obj, not an item) ran put_in_hands() on it and threw 'undefined proc or verb /obj/structure/closet/secure_closet/RD/dropped()', twice. The brain's own call is made with a locker beside it."
+	time_limit = 6 SECONDS
+	layout = list(
+		"#####",
+		"#BL.#",
+		"#####")
+
+/datum/bot_scenario/bm5core/take_a_locker/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/take_a_locker/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/structure/closet/locker = first_placed("L")
+	var/took = TRUE
+	var/threw = FALSE
+	try
+		took = brain.take_in_hand(locker)
+	catch
+		threw = TRUE
+	if(threw)
+		fail_reason = "take_in_hand() threw on a locker"
+		return BOT_GYM_FAIL
+	if(took || (locker in bot.held_items))
+		fail_reason = "took a locker in hand"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
