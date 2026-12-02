@@ -29,6 +29,10 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 #define BOT_MEDICINE_STOCK 24
 /// The wait after a batch is given up, the first time and the longest it grows to.
 #define BOT_CHEM_RETRY_FIRST (2 MINUTES)
+/// The share of a dispenser's energy that's kept for what's asked for and what Medbay went without: stock for the fridge isn't started below it
+/// (going by what the screen showed it last), and a look at the screen older than this many minutes isn't trusted.
+#define BOT_CHEM_RESERVE 0.3
+#define BOT_CHEM_SCREEN_MEMORY (10 MINUTES)
 #define BOT_CHEM_RETRY_LAST (10 MINUTES)
 /// Dirty beakers a brew rinses out (or goes to take up to rinse) looking for a clean one, before it goes further afield.
 #define BOT_BEAKER_RINSES 3
@@ -225,9 +229,13 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 			stock++
 	// Whatever's short of what Medbay wants (goals/reaction_planner.dm) comes before "the fridge has enough": the want-per-medicine table says
 	// what enough is, where a count of everything in it was a full fridge of bicaridine
-	recipe = recipe || bot.brew_for_shortage(fridge, M)
-	if(!recipe && stock >= BOT_MEDICINE_STOCK)
-		bot.chemistry_blocked_until = world.time + 5 MINUTES //a full fridge (BOT_MEDICINE_STOCK of them) is a job done: not another look for a while
+	// The last of the dispenser's energy (as the screen showed it when it was last at the machine) is for orders, what a doctor went without and
+	// its own kit, not more stock: bm5_ev1 had stock batches take it to nothing and then every chemist walk over to a flat dispenser, 100 times in twelve shifts
+	var/reserve_only = bot.chemistry_reserve_only(D)
+	if(!reserve_only)
+		recipe = recipe || bot.brew_for_shortage(fridge, M)
+	if(!recipe && (stock >= BOT_MEDICINE_STOCK || reserve_only))
+		bot.chemistry_blocked_until = world.time + 5 MINUTES //a full fridge (BOT_MEDICINE_STOCK of them) is a job done, and so is the stock the energy allows: not another look for a while
 		return
 	recipe = recipe || bot.pick_medicine_recipe() //what it always made
 	dispenser = D
@@ -263,6 +271,13 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	var/chemistry_giveups = 0
 	/// When it last gave one up.
 	var/chemistry_gave_up_at = 0
+	/// Dispenser (weakref) -> list(units of energy on its screen, the most it holds, when it looked) at its last batch there (note_if_dispenser_flat()).
+	var/list/dispenser_screen_seen
+
+/// Whether the dispenser's energy, as the screen showed it the last time this bot was at the machine, is down to the share kept for orders.
+/datum/bot_brain/proc/chemistry_reserve_only(obj/machinery/chem_dispenser/D)
+	var/list/seen = LAZYACCESS(dispenser_screen_seen, WEAKREF(D))
+	return seen && world.time < seen[3] + BOT_CHEM_SCREEN_MEMORY && seen[1] < seen[2] * BOT_CHEM_RESERVE
 
 /// Whether it'll start a batch now: not while a give-up's wait (or a full fridge's) is on. Somebody's asked for a medicine and a batch is wanted
 /// regardless of a full fridge, and after a give-up it's tried again once the first wait is over, whatever the doubled one says: the
@@ -870,6 +885,8 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 #undef BOT_MEDICINE_STOCK
 #undef BOT_CHEM_RETRY_FIRST
 #undef BOT_CHEM_RETRY_LAST
+#undef BOT_CHEM_RESERVE
+#undef BOT_CHEM_SCREEN_MEMORY
 #undef BOT_BEAKER_RINSES
 #undef BOT_BEAKER_PRINT_MAX
 #undef BOT_BEAKER_PRINT_WAITS

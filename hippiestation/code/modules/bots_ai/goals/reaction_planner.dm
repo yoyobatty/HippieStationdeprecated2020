@@ -1071,6 +1071,7 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 		return FALSE
 	var/needed = bot_dispenser_charge_for(D, units)
 	var/datum/weakref/W = WEAKREF(D)
+	LAZYSET(dispenser_screen_seen, W, list(D.cell.charge * D.powerefficiency, D.cell.maxcharge * D.powerefficiency, world.time)) //the screen read: what it goes by at its next batch (chemistry_reserve_only())
 	if(D.cell.charge >= needed)
 		LAZYREMOVE(dispenser_flat_finds, W) //a batch it can make: the next time it's flat is a first
 		return FALSE

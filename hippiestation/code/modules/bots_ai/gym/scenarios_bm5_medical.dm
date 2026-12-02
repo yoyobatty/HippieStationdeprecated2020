@@ -375,3 +375,39 @@
 	if(. == BOT_GYM_PASS && lab && !bot_transcript_said("picked up the box of beakers"))
 		fail_reason = "made its medicine without taking one of the boxes of beakers on the table"
 		return BOT_GYM_FAIL
+
+/// The dispenser's last fifth of energy is for orders, not for more stock: with what the screen showed at 20%, a chemist whose fridge is short of
+/// everything doesn't start a batch (it asked: it does).
+/datum/bot_scenario/chem_planned/picks/reserve
+	name = "chem picks: with the dispenser's screen last read at a fifth, the chemist doesn't start more stock for the fridge"
+	desc = "Medbay's fridge is short of charcoal and antitoxin, and the chemist last saw the dispenser at 20% energy. Batch bm5_ev1: stock batches took the energy to nothing and chemists then walked to a flat dispenser a hundred times. The last of it is for orders."
+	left_out = list(/datum/reagent/medicine/charcoal, /datum/reagent/medicine/antitoxin)
+	wanted_any = list(/datum/reagent/medicine/charcoal, /datum/reagent/medicine/antitoxin)
+	time_limit = 40 SECONDS
+
+/datum/bot_scenario/chem_planned/picks/reserve/post_spawn()
+	..()
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	if("dispenser_screen_seen" in brain.vars)
+		brain.vars["dispenser_screen_seen"] = list(WEAKREF(D) = list(200, 1000, world.time))
+
+/datum/bot_scenario/chem_planned/picks/reserve/check()
+	if(istype(brain.current_goal, /datum/bot_goal/synthesize_medicine) || ..() == BOT_GYM_PASS)
+		fail_reason = "started more stock with the dispenser at a fifth of its energy"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/chem_planned/picks/reserve/on_timeout()
+	return BOT_GYM_PASS
+
+/// Asked for something with the same fifth: it makes it.
+/datum/bot_scenario/chem_planned/picks/asked/reserve
+	name = "chem picks: asked for a medicine with the dispenser's screen last read at a fifth, the chemist makes it"
+	desc = "The last of the energy is what an order is for."
+	time_limit = 240 SECONDS
+
+/datum/bot_scenario/chem_planned/picks/asked/reserve/post_spawn()
+	..()
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	if("dispenser_screen_seen" in brain.vars)
+		brain.vars["dispenser_screen_seen"] = list(WEAKREF(D) = list(200, 1000, world.time))
