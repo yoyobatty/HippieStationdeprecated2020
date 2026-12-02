@@ -54,6 +54,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	var/meals_eaten = 0
 	var/drinks_drunk = 0
 
+/// Below the nutrition at which this bot starts thinking about food (its own hunger_point, 240-320).
 /datum/bot_brain/proc/is_peckish()
 	if(HAS_TRAIT(owner, TRAIT_NOHUNGER))
 		return FALSE
@@ -61,6 +62,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		hunger_point = rand(240, 320)
 	return owner.nutrition < hunger_point
 
+/// Below BOT_NUTRITION_HUNGRY: food comes before work now.
 /datum/bot_brain/proc/is_hungry()
 	return owner.nutrition < BOT_NUTRITION_HUNGRY && !HAS_TRAIT(owner, TRAIT_NOHUNGER)
 
@@ -68,12 +70,14 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 /datum/bot_brain/proc/has_pressing_need()
 	return !gym_scripted && is_hungry() && world.time >= meal_retry_time
 
+/// Whether this is something to eat as it comes: it has something in it, isn't a raw ingredient (GLOB.bot_inedible_food) and isn't in a box of ingredients or a bag of produce.
 /datum/bot_brain/proc/is_edible_now(obj/item/reagent_containers/food/snacks/F)
 	if(QDELETED(F) || !F.reagents?.total_volume || is_type_in_typecache(F, GLOB.bot_inedible_food))
 		return FALSE
 	// Not out of a box of ingredients or a bag of produce - that's somebody's work, their own included.
 	return !istype(F.loc, /obj/item/storage/box/ingredients) && !istype(F.loc, /obj/item/storage/bag)
 
+/// Something edible it has on it, anywhere in its things, or null.
 /datum/bot_brain/proc/carried_food()
 	for(var/obj/item/reagent_containers/food/snacks/F in owner.GetAllContents())
 		if(is_edible_now(F))

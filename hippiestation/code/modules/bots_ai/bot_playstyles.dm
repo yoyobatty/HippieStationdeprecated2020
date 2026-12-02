@@ -172,6 +172,7 @@ GLOBAL_LIST_INIT(bot_style_kits, list(
 /datum/bot_brain/proc/keeps_found_contraband()
 	return is_security_job() || greytider || (playstyle in list(BOT_STYLE_POWERGAMER, BOT_STYLE_HUNTER, BOT_STYLE_PARANOID, BOT_STYLE_ROBUST))
 
+/// Goes and picks up a traitor's kit it saw lying about, if it's the sort that would keep one (keeps_found_contraband()), has a hand free and hasn't failed at it lately.
 /datum/bot_brain/proc/pocket_loose_contraband()
 	var/obj/item/I = loose_contraband?.resolve()
 	loose_contraband = null
@@ -235,6 +236,7 @@ GLOBAL_LIST_INIT(bot_style_kits, list(
 	bot_say(bot.owner, bot.is_security_job() ? pick("Confiscated.", "I'll be holding on to this.", "Evidence.") : pick("Finders keepers.", "Ooh. Mine now.", "Don't mind if I do."))
 	return GOAL_STEP_SUCCESS
 
+/// Something wrong with this person (contraband in sight, the Captain's ID on somebody else): Security files it and sets off to arrest; anybody else calls it in.
 /datum/bot_brain/proc/saw_something_on(mob/living/carbon/human/H, crime, details, severity)
 	owner.face_atom(H)
 	if(is_security_job())

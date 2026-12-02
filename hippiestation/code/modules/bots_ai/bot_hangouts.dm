@@ -27,6 +27,7 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 	var/area/break_planned_in
 	var/break_planned_until = 0
 
+/// Whether it's sat on a break and the break isn't over. Done, or got up for something, it says so (30% of the time) and the break's cleared.
 /datum/bot_brain/proc/on_break()
 	if(!break_until)
 		return FALSE

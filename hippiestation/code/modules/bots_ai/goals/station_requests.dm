@@ -24,6 +24,7 @@ GLOBAL_DATUM(bot_station_request_listener, /datum/bot_station_request_listener)
 	. = ..()
 	bot_listen_for_station_requests()
 
+/// A request has been sent from a requests console: the nearest of that trade gets to it after a moment to read it (bot_take_up_station_request()).
 /datum/bot_station_request_listener/proc/on_request(datum/source, datum/station_request/R)
 	SIGNAL_HANDLER
 	// A moment for somebody to read it, or for it to come over the radio

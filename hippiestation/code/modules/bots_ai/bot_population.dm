@@ -70,6 +70,7 @@ GLOBAL_DATUM_INIT(bot_population, /datum/bot_population, new)
 	if(!target)
 		mustering = FALSE
 
+/// Sets the crew size to keep (players included), and starts keeping to it if nothing is yet. 0 stops any more bots arriving.
 /datum/bot_population/proc/set_target(new_target)
 	target = max(0, round(new_target))
 	if(target && !running)
@@ -82,6 +83,7 @@ GLOBAL_DATUM_INIT(bot_population, /datum/bot_population, new)
 		if(L.stat != DEAD && L.mind?.assigned_role)
 			.++
 
+/// Whether the job has a free slot.
 /datum/bot_population/proc/job_open(title)
 	var/datum/job/J = SSjob.GetJob(title)
 	return J && (J.total_positions == -1 || J.current_positions < J.total_positions)
@@ -129,6 +131,7 @@ GLOBAL_DATUM_INIT(bot_population, /datum/bot_population, new)
 			break
 		CHECK_TICK
 
+/// Waits for the round to be under way and then, if it's still early (BOT_CREW_AT_POSTS_UNTIL), musters the crew at their posts and spawns the AI and cyborgs. Runs once.
 /datum/bot_population/proc/keep_crewed()
 	running = TRUE
 	UNTIL(!target || SSticker.IsRoundInProgress())
@@ -183,6 +186,7 @@ GLOBAL_DATUM_INIT(bot_population, /datum/bot_population, new)
 	. = ..()
 	OnRoundstart(CALLBACK(GLOB.bot_population, TYPE_PROC_REF(/datum/bot_population, round_started)))
 
+/// Admin verb: set the crew size the round is kept at.
 /client/proc/admin_set_bot_crew_target()
 	set name = "Set Bot Crew Target"
 	set category = "Fun"

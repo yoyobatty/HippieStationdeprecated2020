@@ -37,6 +37,8 @@
 	. = ..()
 	roll_personality()
 
+/// Rolls the traits (diligence, sociability, nerve, temper) at join, leaning the way the job does (heads work, Security is brave, the Bartender is chatty),
+/// whether it greytides, its habits (one to three pastimes) and, through roll_playstyle(), how it plays.
 /datum/bot_brain/proc/roll_personality()
 	var/role = owner?.mind?.assigned_role
 	diligence = rand(40, 100) / 100
@@ -67,6 +69,7 @@
 	roll_skill(role) //foundation/skill.dm
 	bot_log_verbose(src, "personality: [playstyle], diligence [diligence], sociability [sociability], nerve [nerve], temper [temper], competence [competence], strictness [strictness], skill [skill], habits [english_list(habits)]")
 
+/// Rolls competence and strictness, and then a playstyle: BOT_NORMAL_SHARE of the crew play normally, the rest take one of the others (a greytider isn't a hunter).
 /datum/bot_brain/proc/roll_playstyle(role)
 	competence = rand(20, 100) / 100
 	strictness = rand(10, 90) / 100
