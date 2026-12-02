@@ -382,6 +382,21 @@
 		return BOT_GYM_FAIL
 	return ..()
 
+/// The only bowl in the kitchen is on the prep table (the dinnerware vendor has none left): the soup is planned with it, so it's taken up and
+/// filled at the sink, not given up for a bowl it isn't carrying (kt_fill wants the vessel in hand).
+/datum/bot_scenario/kitchen/stocked/vegetable_soup/bowl_on_the_table
+	name = "bm5 kitchen: the only bowl is on the prep table, and the soup is made with it"
+	desc = "The dinnerware vendor is out of bowls and there's a clean one on the prep table. The cook takes it up, fills it at the sink, and lays the four crops out for the soup."
+	time_limit = 240 SECONDS
+
+/datum/bot_scenario/kitchen/stocked/vegetable_soup/bowl_on_the_table/setup()
+	..()
+	for(var/obj/machinery/vending/V in placed["N"])
+		for(var/datum/data/vending_product/R in V.product_records)
+			if(ispath(R.product_path, /obj/item/reagent_containers/glass/bowl))
+				R.amount = 0
+	new /obj/item/reagent_containers/glass/bowl(first_marker("b"))
+
 // ---------------------------------------------------------------------------------------------
 // Things set down for a moment (bot_items.dm go_back_for_set_down(): a core file, the review's one hook in it)
 // ---------------------------------------------------------------------------------------------

@@ -66,7 +66,7 @@ timers, the day job (`run_duties(BOT_DUTY_WORK)`, not on a break), tidying its h
 | `stock_produce` | The extractor first when it has few seeds, then the fridge: the bag goes in whole unless something in it is an experiment's (`load_fridge`), then up to three packets come back out |
 | `botany_project_errand/*`, `plant_project_seed/line`, `breed_select` | One step of a project or line, chosen from what the bot and the bay have now (`botany_project_next_goal()`, `breeding_next_goal()`) |
 | `mix_drink` | `get_glass` (carried, else `fetch_glass`), a `move_to` and `pour_at_dispenser` for each machine, `move_to` the counter, `serve_drink` |
-| `cook_dish/cook_recipe` | `cook_drive` works out the next errand (`engine_next_action()`) and runs it as a `fetch_ingredient/kitchen_task` (fetch, vend, water, make at a machine or table, or lay the parts it's holding down on the prep table when its hands are full and there's more to fetch), until the dish is in hand; then the counter and `serve_dishes` |
+| `cook_dish/cook_recipe` | `cook_drive` works out the next errand (`engine_next_action()`) and runs it as a `fetch_ingredient/kitchen_task` (fetch, vend, water, make at a machine or table, or lay the parts it's holding down on the prep table when its hands are full and there's more to fetch; a bowl or glass to fill at the sink is the one it carries, so one left on the prep table is taken up first), until the dish is in hand; then the counter and `serve_dishes` |
 | `cook_dish` (batch) | `gather_ingredients`, the machine (`run_kitchen_machine`), the counter, `serve_dishes` |
 | `mop_mess`, `replace_light`, `janitor_patrol`, `janitor_wardrobe` | `prepare_to_mop` (mop, bucket, water, wet mop), `move_to`, `mop_floor` a tile a stroke; the round's stops with a look at each |
 | `craft` | `get_craft_parts`, the crafting menu's Make with the parts at its feet, a cell for a stunprod |
@@ -98,7 +98,7 @@ tools/bot_gym/ab_gym.sh "bm5 botany" 2 hippiestation/code/modules/bots_ai/goals/
 
 The review's scenarios: `bm5 botany: keeps the bucket and the nutrient in its hands`, `...empties a plant bag...into the fridge in one go`,
 `...takes a breather after a round of the bay`, `...gathers the crops lying at its feet at a tray into the plant bag`; `bm5 bar: a bartender with no ID doesn't keep starting drinks it has no way to pour`;
-`bm5 kitchen: the cook works the counter from the kitchen's side`, `...an order the cook has just given up waits a minute`; `bm5 hands: a thing it set down that it has no way to walk to isn't gone for again and again`.
+`bm5 kitchen: the cook works the counter from the kitchen's side`, `...an order the cook has just given up waits a minute`; `bm5 hands: a thing it set down that it has no way to walk to isn't gone for again and again`; `bm5 kitchen: the only bowl is on the prep table, and the soup is made with it`.
 
 ## Known limits and open items
 

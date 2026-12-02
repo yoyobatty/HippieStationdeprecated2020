@@ -822,8 +822,13 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	else if(ispath(reagent_path, /datum/reagent/water))
 		var/obj/structure/sink/K = engine_find_sink()
 		if(K)
-			// Something to fill first: a glass or a bowl it has, or the vendor's
-			var/obj/item/reagent_containers/vessel = engine_vessel(working)
+			// Something to fill first: a glass or a bowl it's carrying (kt_fill fills what's in hand, so one on the prep table is taken up
+			// first, below as a loose one), or the vendor's
+			var/list/carried = list()
+			for(var/obj/item/I as anything in working)
+				if(!isturf(I.loc))
+					carried += I
+			var/obj/item/reagent_containers/vessel = engine_vessel(carried)
 			if(vessel)
 				found = new /datum/bot_cook_action("water", "fill [vessel] at the sink")
 				found.fluid = reagent_path
