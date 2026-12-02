@@ -104,6 +104,9 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/mining_home_reason
 	/// Trips home in a row that were cut short (note_trip_home()), and until when it stays up after the last one.
 	var/mining_short_trips = 0
+	/// The last trip home was for a tank under half, and how many looks in a row it has found nothing up here to fill it with.
+	var/mining_came_for_air = FALSE
+	var/mining_air_unfilled = 0
 	var/mining_rest_until = 0
 	/// Rock faces it has already scanned from: turf -> TRUE.
 	var/list/mining_scanned
@@ -255,12 +258,23 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// over a quarter (tank_running_out()), so a tank at 40% rode the shuttle there and back every twenty seconds. The mech miner, its Ripley
 	// left aboard, did it every nine seconds on a near-empty one (the filmed miner, 2026-11-30): mech_take_down() tops the tank up, but not
 	// with the Ripley already aboard.
-	if(bot.tank_needs_refill())
+	if(!bot.tank_needs_refill())
+		bot.mining_came_for_air = FALSE
+		bot.mining_air_unfilled = 0
+	else
 		// A fuller tank in its bag or hands is put on in place of the worn one first, as anybody would (goals/refill_internals.dm)
 		if(bot.swap_to_fresh_tank() || bot.mech_top_up_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser())
+			bot.mining_air_unfilled = 0
 			return TRUE
 		if(bot.tank_running_out())
 			return FALSE //nowhere to fill it just now: not down there on what's left
+		// Up here for air and none to be had up here either: not straight back down on the same half tank that sent it home (it came and went
+		// every two and a half minutes, the outpost no better than the station). It rests, twice as long each time round, and looks again.
+		if(bot.mining_came_for_air)
+			bot.mining_air_unfilled++
+			bot.mining_rest_until = world.time + min(BOT_MINER_REST_BASE << (bot.mining_air_unfilled - 1), BOT_MINER_REST_LONGEST)
+			bot_log(bot, "came up for air and there's none to be had up here: resting before I try again")
+			return FALSE
 		// Over a quarter, and nowhere up here that it can get to (the dock on Hippie Station has no canister by its own doors): down it goes,
 		// and the outpost's canister is where it fills it, looked at first when Lavaland says the tank is low (try_start(), above)
 		bot.no_refill_canister_until = world.time + 1 MINUTES
@@ -280,6 +294,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	megafauna_loot_home = FALSE //home with it: only the hunt duty cleared this, up to a minute on, and it sent the miner down and straight back up in the meantime
 	var/why = mining_home_reason
 	mining_home_reason = null
+	mining_came_for_air = (why == BOT_MINER_TANK_LOW)
 	var/stayed = mining_since ? world.time - mining_since : BOT_MINER_SHORT_TRIP
 	var/static/list/real_reasons = list("a full satchel", "the shift is ending", "a boss's chest to show off", "been down there long enough")
 	if(stayed >= BOT_MINER_SHORT_TRIP || (why in real_reasons))
