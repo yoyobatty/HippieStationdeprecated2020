@@ -833,13 +833,21 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 
 	var/form = goal.recipe["form"] == "patch" ? "patch" : (goal.recipe["form"] == "bottle" ? "bottle" : "pill")
 	var/form_max = form == "patch" ? 40 : (form == "bottle" ? 30 : 50) //what one of each holds, in units (the ChemMaster's own limits: pill 50, patch 40, bottle 30)
-	var/vol_each = min(goal.recipe["dose"] || 20, master.reagents.total_volume, form_max)
+	// What the buffer holds, counted, not what its total says. A quarter of the multi-pill batches in bm5_after_1 (167 of 413 batches) came out
+	// with a last pill that had nothing in it ("transferred reagents (no reagents)" in attack.log), a batch of three with two doses in it.
+	var/in_buffer = 0
+	for(var/datum/reagent/in_it in master.reagents.reagent_list)
+		in_buffer += in_it.volume
+	if(abs(in_buffer - master.reagents.total_volume) > 0.5)
+		bot_log(bot, "[master]'s buffer holds [round(in_buffer, 0.1)]u but its total says [round(master.reagents.total_volume, 0.1)]u")
+		master.reagents.update_total()
+	var/vol_each = min(goal.recipe["dose"] || 20, in_buffer, form_max)
 	// More than five doses' worth in the buffer: bigger doses rather than leave the rest to be in the next pill (the buffer's mixed into
 	// whatever's made next), as long as that's well under what overdoses
 	var/datum/reagent/made = GLOB.chemical_reagents_list[reagent_type]
 	var/dose_cap = (made && made.overdose_threshold) ? max(vol_each, made.overdose_threshold * 0.8) : form_max
-	vol_each = max(vol_each, min(CEILING(master.reagents.total_volume / 5, 1), form_max, dose_cap))
-	var/produce_amount = clamp(round(master.reagents.total_volume / max(vol_each, 1)), 1, 5) //the "create" button makes one to five at a go
+	vol_each = max(vol_each, min(CEILING(in_buffer / 5, 1), form_max, dose_cap))
+	var/produce_amount = clamp(round(in_buffer / max(vol_each, 1)), 1, 5) //the "create" button makes one to five at a go
 	var/turf/here = master.drop_location()
 	var/list/there_before = list()
 	for(var/obj/item/reagent_containers/C in here)
@@ -850,9 +858,15 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		return GOAL_STEP_FAIL //the machine won't make anything for somebody not beside it
 	bot.press(master, "create", list("type" = form, "amount" = produce_amount, "volume" = vol_each, "name" = goal.recipe["label"]))
 	var/list/fresh = list()
+	var/empty = 0
 	for(var/obj/item/reagent_containers/P in here)
 		if(!(P in there_before))
+			if(P.reagents && P.reagents.total_volume < 0.5) //a pill with nothing in it is no medicine: not carried to the fridge for a doctor to take
+				empty++
+				qdel(P)
+				continue
 			fresh += P
+	bot_log(bot, "made [produce_amount] of [vol_each]u from [round(in_buffer, 0.1)]u in the buffer: [fresh.len] with something in them[empty ? ", [empty] empty (thrown away)" : ""]")
 	// Carried onward to the fridge (store_products): only what it got hold of. Everything made was on the list, and what it couldn't carry
 	// was looked for at the fridge from across the room ("isn't on me and is out of reach").
 	var/list/produced = bot.gather_products(fresh)
