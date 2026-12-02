@@ -130,7 +130,7 @@
 	..()
 	var/obj/machinery/power/supermatter_crystal/crystal = GLOB.main_supermatter_engine
 	var/list/emitters = list()
-	if(!QDELETED(crystal))
+	if(!QDELETED(crystal) && is_station_level(crystal.z)) //not a crystal in another scenario's arena
 		for(var/obj/machinery/power/emitter/anchored/E as anything in bot_instances_of(/obj/machinery/power/emitter/anchored))
 			if(E.z == crystal.z && get_dist(crystal, E) <= 22)
 				emitters += E

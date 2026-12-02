@@ -148,8 +148,9 @@ recompile before any `NOCOMPILE=1` run of the testbench scenarios afterwards).
   before it sets off (`emitter_approach_steps()`): the tile beside or behind the emitter, not the muzzle, off the lines of fire up now.
   At a muzzle with no side to go to it lights the emitter from there only with a free tile beside the muzzle to step to; with none (a
   one-tile alcove) it leaves the emitter, and waits longer after each try. Proved on the real Meta (`MAP=metastation`, scenario
-  "emitter: in MetaStation's laser room with two emitters firing..."). The goals pick their own order: nobody makes the engineers leave
-  the room before the first emitter goes on, so an engineer already inside when the others fire is still on its own.
+  "emitter: in MetaStation's laser room with two emitters firing..."). An emitter isn't the next to be lit while somebody stands on the
+  straight run out from its muzzle (`emitter_line_occupied()`). Nobody clears the room before the first emitter goes on, though: an
+  engineer already in the middle of a route through the beam zone when the first beam goes up is still caught.
 - **Per-bot memory.** Failures are remembered per engineer (`failed_engine_parts`, `machine_blocked`, ...), so three engineers each try
   a thing that can't be done. The wait grows for the supermatter's parts only.
 - **Wreck lists are global and only grow.** `GLOB.bot_wreck_alarms` and the cable and hull lists key by REF or turf, which is cheap,
