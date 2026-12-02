@@ -125,8 +125,10 @@ they fail now and then under load and pass alone.
 - A traitor shut in by a bolted door (the AI's containment) stays shut: its chases are `follow` pursuits, which count as lawful and never
   hack or break a door (`pursuit_is_lawful()`, `bot_movement.dm`). It now gives each mark up after a few goes, but `breaks_out()`
   (`foundation/escape.dm`) doesn't fire for it. 14 minutes in one shift (bm5_ev1 run9). Not reproduced in the gym.
-- An officer who can't get into a department for a prisoner it cuffed there (Hydroponics' doors) gives up 4-5 times in 5 minutes
-  (bm5_ev1 runs 3 and 11): door access, `bot_doors.dm`.
+- A walk with a prisoner that comes to nothing is written down (`note_escort_failed()`, `goals/security_custody.dm`): the next go waits 15 s,
+  30, 60, then 2 minutes; after two failures it starts by putting the prisoner down (`subdue_to_drag`); the fourth asks another officer
+  (`hand_over_prisoner()`). A cuffed prisoner behind doors the officer's ID doesn't open (Hydroponics, bm5_ev1 run11) isn't walked to at
+  all: `no_way_to_prisoner()` asks on the radio for the doors round them to be opened (the `let_out` request), and counts the same.
 - `GLOB.bot_monsters` holds the monsters themselves for up to 5 seconds between looks.
 - Prisoners' processing is 20-30 s in the cell. Cutting it needs a ruling on what a person takes off a prisoner.
 - No gym scenario covers the Hippie-only chute and trapdoors beyond `brigged/trapdoor_open`.

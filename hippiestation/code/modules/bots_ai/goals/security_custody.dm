@@ -10,7 +10,8 @@
 // back for the same prisoner 24 times.
 //
 // Entry points: the loose_prisoner, take_over_prisoner and new_id_from_hop duties, and hand_over_prisoner(), bot_cell_wait_start(),
-//   lets_off_for_room() and find_holding_spot() (the brig_prisoner goal's resolve_target()).
+//   lets_off_for_room() and find_holding_spot() (the brig_prisoner goal's resolve_target()), and note_escort_failed() and
+//   no_way_to_prisoner() (a walk with a prisoner that keeps coming to nothing: below).
 //
 // A full brig, in order: a free cell (or one to share); else, for a small charge that's waited long enough, a warning and the cuffs off
 // (let_off); else the holding cell where the map has one (Meta's), the prisoner left cuffed there with their place in the line kept
@@ -142,6 +143,69 @@ GLOBAL_LIST_EMPTY(bot_cell_waiting)
 /// Takes P off the list waiting for a free cell: they've a cell, or were let off, or are gone.
 /proc/bot_cell_wait_end(mob/living/carbon/human/P)
 	GLOB.bot_cell_waiting -= REF(P)
+
+// ---------------------------------------------------------------------------------------------
+// A walk with a prisoner that keeps failing
+// ---------------------------------------------------------------------------------------------
+// bm5_ev1: Shay Okonkwo took Ray Dubois up four times in 7.5 minutes (the prisoner pulled out of the grab on the way), and Vic Sorrento
+// went at a cuffed botanist in Hydroponics five times in 5.6 (its ID doesn't open Hydroponics' doors; each try hacked at the door and
+// gave up). The same walk, 15 seconds on, again. A person who can't get through a door asks somebody to open it, and one whose
+// prisoner keeps slipping puts them down first, and after that asks for a hand.
+
+/datum/bot_brain
+	/// REF(prisoner) -> list(walks with them that came to nothing, when the last did)
+	var/list/escort_failed
+
+/// A walk with this prisoner came to nothing: written down, and the next go put off longer each time (15 s, 30, 60, then 2 minutes).
+/// How many in a row, inside the last BOT_ESCORT_MEMORY.
+/datum/bot_brain/proc/note_escort_failed(mob/living/carbon/human/P)
+	var/list/failed = LAZYACCESS(escort_failed, REF(P))
+	var/count = (failed && world.time < failed[2] + BOT_ESCORT_MEMORY ? failed[1] : 0) + 1
+	LAZYSET(escort_failed, REF(P), list(count, world.time))
+	LAZYSET(failed_brig_targets, P, world.time + min(BOT_ESCORT_REST_MAX, 15 SECONDS * (2 ** (count - 1))))
+	return count
+
+/// The prisoner's cuffed where this officer's card doesn't open the way, in Hydroponics or a room locked behind them, and walking there
+/// only ended in a hack at the door that failed. It asks for the doors round them to be opened up on the radio (the let_out request: whoever
+/// has the access and is free comes), and waits; each go it still can't makes the wait longer, and the fourth asks another officer. Always
+/// FALSE: it hasn't got them.
+/datum/bot_brain/proc/no_way_to_prisoner(mob/living/carbon/human/P)
+	var/count = note_escort_failed(P)
+	arrest_refusal_note = "my ID doesn't open the way to them"
+	bot_log(src, "no way through to [P], in [get_area_name(P, TRUE)], by doors my ID opens (go [count])")
+	if(count >= BOT_ESCORT_HAND_OVER_AFTER)
+		LAZYREMOVE(escort_failed, REF(P))
+		return hand_over_prisoner(P, "my ID doesn't open the way to them")
+	var/list/doors = list()
+	for(var/obj/machinery/door/airlock/D in range(12, P))
+		if(D.density)
+			doors += D
+	call_for(/datum/bot_request_kind/let_out, "[get_area_name(P, TRUE)], open up please: I've got [P.name] cuffed in there and my ID won't get me in.", doors)
+	return FALSE
+
+/// A step before the grab for a prisoner who has pulled free of a walk: the baton until they're down (is_subdued()), the way an officer
+/// does with somebody who won't be led. Gives up after a few swings.
+/datum/bot_step/paced/subdue_to_drag
+	max_clicks = 6
+	var/datum/bot_goal/brig_prisoner/goal
+
+/datum/bot_step/paced/subdue_to_drag/New(datum/bot_goal/brig_prisoner/G)
+	. = ..()
+	goal = G
+
+/datum/bot_step/paced/subdue_to_drag/start(datum/bot_brain/bot)
+	return !QDELETED(goal.prisoner) && bot.owner.Adjacent(goal.prisoner) && !bot.is_subdued(goal.prisoner)
+
+/datum/bot_step/paced/subdue_to_drag/do_click(datum/bot_brain/bot)
+	var/mob/living/carbon/human/P = goal.prisoner
+	if(QDELETED(P) || !bot.owner.Adjacent(P) || bot.is_subdued(P))
+		return FALSE
+	bot.melee_subdue(P)
+	wait_for = CLICK_CD_MELEE
+	return TRUE
+
+/datum/bot_step/paced/subdue_to_drag/finish(datum/bot_brain/bot)
+	return GOAL_STEP_SUCCESS //down, or never was up: the grab's next, and it's that step that fails if they can't be pulled
 
 /// A tile in the Brig's holding cell on this level (Meta's: chairs, two flashers) to leave this prisoner on, or null: none on the map, one
 /// this card doesn't open, or BOT_HOLDING_CAPACITY in it already. Not the tile just inside the door: they'd be left in the doorway.

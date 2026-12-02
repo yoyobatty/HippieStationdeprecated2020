@@ -1783,6 +1783,8 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	if(waiting_in_holding(H)) //left in the holding cell till a cell's free (goals/security_custody.dm)
 		arrest_refusal_note = "they're in the holding cell until there's a cell for them"
 		return FALSE
+	if(get_dist(owner, H) > 1 && !can_walk_lawfully_to(H)) //cuffed behind a door this card doesn't open (goals/security_custody.dm)
+		return no_way_to_prisoner(H)
 	// With the shuttle on its way there's no sentence left to serve. Locking somebody up now only leaves them behind: an officer brigged a
 	// man as another stopped that cell's timer, the door was caught half shut, and he was still in there when the shuttle left.
 	var/datum/bot_wanted/W = bot_get_wanted_entry(H)
@@ -1870,6 +1872,9 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	/// Every cell's taken: the prisoner's left in their cuffs in the holding cell (deep_turf is the tile) until one comes free
 	/// (goals/security_custody.dm waiting_in_holding())
 	var/holding_cell = FALSE
+	/// A walk with them that has come to nothing twice already: they're put down with the baton before the next try, as a person does with
+	/// somebody who keeps pulling free (goals/security_custody.dm note_escort_failed())
+	var/stun_first = FALSE
 
 /// Picks where they go: the Prison Wing for a permabrig ruling, otherwise a free cell (or one to share) and the tile in it to
 /// take them to. No cell and the charge small enough: a warning and the cuffs off (let_off). No target set means the goal can't
@@ -1879,6 +1884,8 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		return
 	if(bot.prisoner_in_lawful_hands(prisoner)) //taken over by the Captain, a head or another officer: theirs now (bot_law.dm)
 		return
+	var/list/failed = LAZYACCESS(bot.escort_failed, REF(prisoner))
+	stun_first = failed && failed[1] >= BOT_ESCORT_STUN_AFTER && world.time < failed[2] + BOT_ESCORT_MEMORY
 	var/datum/bot_case/case = bot_case_of(prisoner)
 	if(case?.verdict == BOT_VERDICT_PERMABRIG)
 		deep_turf = bot_prison_spot()
@@ -1936,15 +1943,19 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		return list(new /datum/bot_strategy/let_off(src))
 	return list(for_life ? new /datum/bot_strategy/take_to_prison(src) : new /datum/bot_strategy/brig_prisoner(src))
 
-/// Lets go of the prisoner and won't try them again for 15 seconds.
+/// Lets go of the prisoner and writes the failure down: the next try is put off longer each time (note_escort_failed()), and a fourth
+/// failure asks another officer to take them in.
 /datum/bot_goal/brig_prisoner/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
-	LAZYSET(bot.failed_brig_targets, prisoner, world.time + 15 SECONDS)
+	if(!QDELETED(prisoner) && bot.note_escort_failed(prisoner) >= BOT_ESCORT_HAND_OVER_AFTER)
+		bot.hand_over_prisoner(prisoner, "keeps getting away from me")
 
 /// Lets go of the prisoner; a prisoner who still needs a doctor goes on to Medbay or the Brig's care in their cuffs
 /// (then_medbay).
 /datum/bot_goal/brig_prisoner/on_success(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
+	if(!QDELETED(prisoner))
+		LAZYREMOVE(bot.escort_failed, REF(prisoner))
 	if(then_medbay && !QDELETED(prisoner) && prisoner.stat != DEAD)
 		if((bot_prisoner_needs_medbay(prisoner) || bot_bleeding_out(prisoner)) && bot_prisoner_dangerous(prisoner))
 			bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_brig_care), prisoner, cell_timer))
@@ -1961,13 +1972,14 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	goal = G
 	var/datum/bot_step/move_to/to_cell = new()
 	to_cell.step_target = G.deep_turf
+	// Somebody who has pulled free before is put down before they're taken anywhere: the baton, and then the grab
+	var/list/to_prisoner = G.stun_first ? list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/subdue_to_drag(G)) : list(new /datum/bot_step/move_to())
 	if(G.holding_cell) //no cell: to the holding cell and left there
-		steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_patient(), to_cell, new /datum/bot_step/park_in_holding(G))
+		steps = to_prisoner + list(new /datum/bot_step/grab_patient(), to_cell, new /datum/bot_step/park_in_holding(G))
 		return
 	var/datum/bot_step/move_to/to_timer = new()
 	to_timer.step_target = G.cell_timer
-	steps = list(
-		new /datum/bot_step/move_to(), //to the prisoner
+	steps = to_prisoner + list(
 		new /datum/bot_step/grab_patient(), //shared with escort_to_sleeper (treat_patient.dm) - it's just "pull the goal's target"
 		new /datum/bot_step/move_to/brig_first_aid(G), //security_brig_first_aid.dm: the Brig's kit, for somebody bleeding
 		new /datum/bot_step/take_brig_first_aid(G),

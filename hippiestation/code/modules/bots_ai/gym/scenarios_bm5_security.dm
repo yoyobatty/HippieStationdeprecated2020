@@ -335,4 +335,122 @@
 	bot_cell_wait_end(prisoner)
 	return ..()
 
+// ---------------------------------------------------------------------------------------------
+// A walk with a prisoner that keeps failing (goals/security_custody.dm note_escort_failed(), no_way_to_prisoner())
+// ---------------------------------------------------------------------------------------------
+
+/// An officer with a cuffed prisoner to take in, asked once a second whether it will start (start_brig_escort(), what the duties and the
+/// arrest do), counting the walks it starts in goal_attempts.
+/datum/bot_scenario/bm5sec/escort
+	job = "Security Officer"
+	layout = list(
+		"#########",
+		"#BC..i..#",
+		"####d####",
+		"###...###",
+		"###..l###",
+		"#########")
+	time_limit = 70 SECONDS
+	var/mob/living/carbon/human/prisoner
+	var/next_ask = 0
+	/// A walk that began by putting the prisoner down (stun_first)
+	var/puts_down_first = FALSE
+
+/datum/bot_scenario/bm5sec/escort/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG, ACCESS_SEC_DOORS))
+	brain.register_security()
+	prisoner = stand_in(first_marker("C"), "Pat Prisoner")
+	prisoner.handcuffed = new /obj/item/restraints/handcuffs(prisoner)
+	prisoner.update_handcuffed()
+	var/datum/bot_wanted/W = new
+	W.crime = "Assault"
+	W.severity = BOT_CRIME_MINOR
+	GLOB.bot_security_wanted[WEAKREF(prisoner)] = W
+
+/datum/bot_scenario/bm5sec/escort/issue_goal()
+	if(brain.current_goal || world.time < next_ask || QDELETED(prisoner))
+		return
+	next_ask = world.time + 1 SECONDS
+	if(brain.start_brig_escort(prisoner))
+		goal_attempts++
+		log_line("a walk with [prisoner] starts (go [goal_attempts])")
+		var/datum/bot_goal/G = brain.current_goal
+		if(istype(G, /datum/bot_goal/brig_prisoner) && G.vars["stun_first"])
+			puts_down_first = TRUE
+
+/datum/bot_scenario/bm5sec/escort/on_timeout()
+	return check_at_the_end()
+
+/datum/bot_scenario/bm5sec/escort/proc/check_at_the_end()
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bm5sec/escort/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/escort/release_run()
+	GLOB.bot_security_wanted -= WEAKREF(prisoner)
+	bot_cell_wait_end(prisoner)
+	return ..()
+
+/datum/bot_scenario/bm5sec/escort/no_way
+	name = "brig: a prisoner cuffed behind a door the officer's ID doesn't open isn't gone at every minute, it waits for the way to be opened"
+	desc = "bm5_ev1 run11: Vic Sorrento went at a cuffed botanist in Hydroponics five times in 5.6 minutes, each go hacking at a door its ID doesn't open and giving up. It looks at the way first, and with no way through asks for the doors to be opened and waits: no walk starts."
+	layout = list(
+		"################",
+		"#B...i.....D..C#",
+		"####d###########",
+		"###...##########",
+		"###..l##########",
+		"################")
+
+/datum/bot_scenario/bm5sec/escort/no_way/setup()
+	..()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_ARMORY)
+	A.req_access_txt = "[ACCESS_ARMORY]"
+
+/datum/bot_scenario/bm5sec/escort/no_way/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(goal_attempts)
+		fail_reason = "set off for a prisoner behind a door its ID doesn't open (go [goal_attempts])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/escort/no_way/check_at_the_end()
+	if(!LAZYLEN(brain.vars["escort_failed"]))
+		fail_reason = "no note of the way being shut"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bm5sec/escort/slips
+	name = "brig: a prisoner who keeps getting away from the walk is put down before the next try"
+	desc = "bm5_ev1 run3: Shay Okonkwo took Ray Dubois up four times in 7.5 minutes, the prisoner pulling out of the grab each time, the same walk every 15 seconds. Each failed walk is written down and puts the next off longer (15 s, 30, 60, 2 min); once it has come to nothing twice the next starts with the baton (a prisoner who won't be led is put down first), and the fourth asks another officer. Here the prisoner can't be pulled at all."
+	time_limit = 90 SECONDS //the third walk starts at 45 s (15 s, then 30, between them)
+	layout = list(
+		"#########",
+		"#BC..i..#",
+		"####d####",
+		"###...###",
+		"###..l###",
+		"#########")
+
+/datum/bot_scenario/bm5sec/escort/slips/post_spawn()
+	..()
+	prisoner.move_resist = 100000 //can_be_pulled() turns it down: the grab fails each time
+
+/datum/bot_scenario/bm5sec/escort/slips/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(puts_down_first)
+		log_line("the walk starts with the baton, after [goal_attempts - 1] that came to nothing")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/escort/slips/check_at_the_end()
+	fail_reason = "[goal_attempts] walks started, and none of them began by putting the prisoner down"
+	return BOT_GYM_FAIL
+
 // END block1
