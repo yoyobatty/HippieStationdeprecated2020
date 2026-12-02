@@ -21,6 +21,8 @@ GLOBAL_LIST_EMPTY(tactical_maps)
 		M.build()
 	return M.built ? M : null
 
+/// Builds each station level's tactical map (rooms and the ways between them) once the round has begun, in the background (one
+/// INVOKE_ASYNC a level).
 /proc/tactical_maps_at_roundstart()
 	for(var/z in SSmapping.levels_by_trait(ZTRAIT_STATION))
 		INVOKE_ASYNC(GLOBAL_PROC, GLOBAL_PROC_REF(tactical_map), z)
@@ -47,6 +49,8 @@ GLOBAL_LIST_EMPTY(tactical_maps)
 /proc/tactical_area_counts(area/A)
 	return A && !istype(A, /area/space) && !istype(A, /area/bot_gym)
 
+/// Reads the level's tiles into rooms and the links between them (counted by the tiles they touch across), then the dead ends and
+/// chokepoints. Done once, in the background.
 /datum/tactical_map/proc/build()
 	if(built || building)
 		return
@@ -123,6 +127,7 @@ GLOBAL_LIST_EMPTY(tactical_maps)
 		if(root_children > 1)
 			chokepoints[root] = TRUE
 
+/// The rooms that open off this one.
 /datum/tactical_map/proc/neighbours(area/A)
 	return links[A] || list()
 
@@ -159,9 +164,11 @@ GLOBAL_LIST_EMPTY(tactical_maps)
 	centres[A] = best
 	return best
 
+/// Whether this room has only one way in or out.
 /datum/tactical_map/proc/is_dead_end(area/A)
 	return dead_ends[A]
 
+/// Whether the map splits if this room is closed off: a doorway worth holding.
 /datum/tactical_map/proc/is_chokepoint(area/A)
 	return chokepoints[A]
 

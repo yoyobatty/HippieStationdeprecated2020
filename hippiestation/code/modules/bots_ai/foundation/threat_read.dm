@@ -16,6 +16,7 @@
 /datum/bot_brain/proc/notices_threat()
 	return prob(is_apex() ? 100 : (skill_at_least(BOT_SKILL_MID) ? 70 : 30))
 
+/// Whether this person has a gun in a hand.
 /proc/bot_holds_gun(mob/living/L)
 	for(var/obj/item/gun/G in L?.held_items)
 		return TRUE
@@ -85,6 +86,8 @@
 /datum/bot_goal/run_from/gas
 	doing = "getting out of a gas leak"
 
+/// Works out what "getting out of a gas leak" is going to, each time it starts or is tried again; a goal left with no target is
+/// refused.
 /datum/bot_goal/run_from/gas/resolve_target(datum/bot_brain/bot)
 	var/atom/foe = foe_ref?.resolve()
 	target = foe ? bot.furthest_reachable_from(foe, 10) : null

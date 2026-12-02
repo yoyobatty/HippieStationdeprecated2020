@@ -94,6 +94,8 @@
 		return FALSE
 	return length(bot.my_prisoners_left()) > 0
 
+/// The duty "going back for a prisoner left lying" (bot_duties.dm): asked while the bot is idle, every 2 s to 4 s. Starts the
+/// goal when there is something to do and returns TRUE if it did.
 /datum/bot_duty/loose_prisoner/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.owner.incapacitated() || bot.owner.handcuffed)
 		return FALSE
@@ -128,6 +130,7 @@ GLOBAL_LIST_EMPTY(bot_cell_waiting)
 	entry[3] = world.time
 	return world.time - entry[2]
 
+/// Takes P off the list waiting for a free cell: they've a cell, or were let off, or are gone.
 /proc/bot_cell_wait_end(mob/living/carbon/human/P)
 	GLOB.bot_cell_waiting -= REF(P)
 
@@ -176,6 +179,7 @@ GLOBAL_LIST_INIT(bot_let_off_for_room, list("Vandalism", "Major Vandalism", "Tre
 	goal = G
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/let_off(G))
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/let_off/is_feasible(datum/bot_brain/bot)
 	return !QDELETED(goal.prisoner) && goal.prisoner.handcuffed
 
@@ -189,11 +193,13 @@ GLOBAL_LIST_INIT(bot_let_off_for_room, list("Vandalism", "Major Vandalism", "Tre
 	. = ..()
 	goal = G
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/let_off/start(datum/bot_brain/bot)
 	said = FALSE
 	freed = FALSE
 	return !QDELETED(goal.prisoner) && bot.owner.Adjacent(goal.prisoner)
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/let_off/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.prisoner
 	if(QDELETED(P) || !P.handcuffed || !bot.owner.Adjacent(P))
@@ -212,6 +218,7 @@ GLOBAL_LIST_INIT(bot_let_off_for_room, list("Vandalism", "Major Vandalism", "Tre
 	freed = TRUE
 	return FALSE
 
+/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/let_off/finish(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.prisoner
 	if(!freed || QDELETED(P))
@@ -299,6 +306,8 @@ GLOBAL_LIST_EMPTY(bot_handovers)
 	interval_min = 20
 	interval_max = 40
 
+/// The duty "taking over a prisoner another officer can't take in" (bot_duties.dm): asked while the bot is idle, every 2 s to 4
+/// s. Starts the goal when there is something to do and returns TRUE if it did.
 /datum/bot_duty/take_over_prisoner/try_start(datum/bot_brain/bot)
 	if(!length(GLOB.bot_handovers) || bot.state != BOT_STATE_WANDER || bot.owner.incapacitated() || bot.owner.handcuffed || !bot.has_brig_access())
 		return FALSE
@@ -365,9 +374,12 @@ GLOBAL_LIST_EMPTY(bot_handovers)
 	interval_min = 50
 	interval_max = 100
 
+/// Whether the duty "asking the HoP for a new ID" is this bot's to do at all.
 /datum/bot_duty/new_id_from_hop/applies_to(datum/bot_brain/bot)
 	return bot.work_role() != "Head of Personnel" //the one it would be asking
 
+/// The duty "asking the HoP for a new ID" (bot_duties.dm): asked while the bot is idle, every 5 s to 10 s. Starts the goal when
+/// there is something to do and returns TRUE if it did.
 /datum/bot_duty/new_id_from_hop/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.owner.incapacitated() || bot.owner.handcuffed || bot.owner.bot_life_sentence || bot.is_in_active_cell(bot.owner) || bot.gone_loud())
 		return FALSE

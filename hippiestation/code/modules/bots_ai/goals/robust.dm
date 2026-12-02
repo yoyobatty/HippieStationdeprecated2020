@@ -98,6 +98,7 @@
 /// urgent tier as well (a job that's never finished would otherwise starve the rest), so the tier alone doesn't tell them apart.
 GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor, /datum/bot_duty/nuke_op, /datum/bot_duty/wizard, /datum/bot_duty/evacuate, /datum/bot_duty/shelter_from_storm, /datum/bot_duty/rad_shelter)))
 
+/// Whether its playstyle is the robust one: a player who fights hard, goes loud and heals in time.
 /datum/bot_brain/proc/plays_robust()
 	return playstyle == BOT_STYLE_ROBUST
 
@@ -417,17 +418,22 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 /datum/bot_goal/lay_low
 	doing = "keeping out of sight"
 
+/// Works out what "keeping out of sight" is going to, each time it starts or is tried again; a goal left with no target is
+/// refused.
 /datum/bot_goal/lay_low/resolve_target(datum/bot_brain/bot)
 	target = bot.quiet_spot()
 
+/// The ways of going about "keeping out of sight", tried in order (bot_goals.dm); built from: move_to, paced/keep_watch.
 /datum/bot_goal/lay_low/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/lay_low/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/keep_watch())
 	return list(S)
 
+/// Runs when "keeping out of sight" is done.
 /datum/bot_goal/lay_low/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, keep_going)), TRUE)
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/lay_low/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
@@ -435,10 +441,12 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 /datum/bot_step/paced/keep_watch
 	var/waited = FALSE
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/keep_watch/start(datum/bot_brain/bot)
 	waited = FALSE
 	return TRUE
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/keep_watch/do_click(datum/bot_brain/bot)
 	if(waited)
 		return FALSE
@@ -455,6 +463,7 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 		return TRUE
 	return try_seek_medbay_healing()
 
+/// The nearest NanoMed (wall or standing) it can get to, for a patch or a heal between fights.
 /datum/bot_brain/proc/find_nanomed()
 	var/obj/machinery/vending/best
 	var/best_dist
@@ -473,23 +482,29 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 /datum/bot_goal/patch_up
 	doing = "getting patched up"
 
+/// Works out what "getting patched up" is going to, each time it starts or is tried again; a goal left with no target is refused.
 /datum/bot_goal/patch_up/resolve_target(datum/bot_brain/bot)
 	target = bot.find_nanomed()
 
+/// The ways of going about "getting patched up", tried in order (bot_goals.dm); built from: move_to, vend_patches.
 /datum/bot_goal/patch_up/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/patch_up/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/vend_patches())
 	return list(S)
 
+/// Runs when "getting patched up" is done.
 /datum/bot_goal/patch_up/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, keep_going)), TRUE)
 
+/// Runs when "getting patched up" is given up on, to clean up after it.
 /datum/bot_goal/patch_up/on_give_up(datum/bot_brain/bot)
 	bot.next_nanomed_try = world.time + BOT_ROBUST_REST
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/patch_up/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
+/// The step's one go: GOAL_STEP_SUCCESS, GOAL_STEP_FAIL, or GOAL_STEP_PENDING while it waits to be called back.
 /datum/bot_step/vend_patches/execute(datum/bot_brain/bot)
 	var/obj/machinery/vending/V = bot.current_goal?.target
 	if(!istype(V) || !bot.owner.Adjacent(V))
@@ -519,19 +534,23 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 	. = ..(O)
 	mark_ref = WEAKREF(H)
 
+/// The mark of this kill, or null if they're gone.
 /datum/bot_goal/traitor_kill/robust/victim()
 	return mark_ref?.resolve()
 
+/// The ways of going about "going after somebody", tried in order (bot_goals.dm); built from: paced/close_in, paced/strike/robust, loot_card.
 /datum/bot_goal/traitor_kill/robust/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_kill/S = new
 	S.steps = list(new /datum/bot_step/paced/close_in(), new /datum/bot_step/paced/strike/robust(), new /datum/bot_step/loot_card())
 	return list(S)
 
+/// Runs when "going after somebody" is given up on, to clean up after it.
 /datum/bot_goal/traitor_kill/robust/on_give_up(datum/bot_brain/bot)
 	if(mark_ref)
 		LAZYSET(bot.robust_rested, mark_ref, world.time + (no_way_in ? BOT_ROBUST_BLOCKED_REST : BOT_ROBUST_REST))
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, keep_going)), TRUE)
 
+/// Runs when "going after somebody" is done.
 /datum/bot_goal/traitor_kill/robust/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, keep_going)), TRUE)
 
@@ -544,6 +563,7 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 	var/turf/last_start
 	var/same_start_tries = 0
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/close_in/start(datum/bot_brain/bot)
 	give_up_at = world.time + BOT_ROBUST_CHASE
 	got_there = FALSE
@@ -551,6 +571,7 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 	same_start_tries = 0
 	return TRUE
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/close_in/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/V = G?.victim()
@@ -594,6 +615,7 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 	wait_for = get_dist(bot.owner, V) <= BOT_SIGHT_RANGE * 2 ? 2 : 10 //a look every couple of tiles, once it's close enough for a jump to matter
 	return TRUE
 
+/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/close_in/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	return got_there ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
@@ -601,6 +623,7 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 /// Until they're dead, unless it's the one going down first.
 /datum/bot_step/paced/strike/robust
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/strike/robust/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/V = G?.victim()
@@ -706,6 +729,7 @@ GLOBAL_LIST_EMPTY(bot_traitor_pacts)
 	for(var/word in words)
 		. += lowertext(word)
 
+/// A key for a pair of people, the same whichever way round they're asked (for the traitors' truces and teams).
 /proc/bot_pact_key(mob/A, mob/B)
 	var/a = REF(A)
 	var/b = REF(B)
@@ -775,6 +799,7 @@ GLOBAL_LIST_EMPTY(bot_traitor_pacts)
 	bot_say(owner, codeword_line(GLOB.syndicate_code_response), TRUE)
 	return TRUE
 
+/// Starts a team of two with another traitor who knew the code words.
 /datum/bot_brain/proc/make_team_with(mob/living/carbon/human/H)
 	if(GLOB.bot_traitor_pacts[bot_pact_key(owner, H)] != BOT_PACT_TEAM)
 		GLOB.bot_traitor_pacts[bot_pact_key(owner, H)] = BOT_PACT_TEAM
@@ -913,6 +938,7 @@ GLOBAL_LIST_INIT(bot_confession_words, list(
 	interval_min = 300
 	interval_max = 900
 
+/// Whether the duty "getting the shuttle called" is this bot's to do at all.
 /datum/bot_duty/stand_in_for_command/applies_to(datum/bot_brain/bot)
 	return !(bot.work_role() in GLOB.command_positions)
 
@@ -930,14 +956,19 @@ GLOBAL_LIST_INIT(bot_confession_words, list(
 /datum/bot_brain
 	var/stand_in_note_at = 0
 
+/// Whether the duty "getting the shuttle called" cuts in on the goal the bot is already working at (only for duties that
+/// interrupt).
 /datum/bot_duty/stand_in_for_command/should_interrupt(datum/bot_brain/bot)
 	if(bot.up_to_no_good() || bot.owner.mind?.has_antag_datum(/datum/antagonist/traitor))
 		return FALSE
 	return shuttle_cant_wait(bot) && !bot.head_still_standing()
 
+/// How long before it looks again: sooner (10-20 s) once the shift's gone bad (people dying), otherwise the usual.
 /datum/bot_duty/stand_in_for_command/next_look(datum/bot_brain/bot)
 	return bot_shift_gone_bad() ? rand(100, 200) : ..()
 
+/// The duty "getting the shuttle called" (bot_duties.dm): asked while the bot is idle, every 30 s to 90 s. Starts the goal when
+/// there is something to do and returns TRUE if it did.
 /datum/bot_duty/stand_in_for_command/try_start(datum/bot_brain/bot)
 	if(world.time < bot.shuttle_call_blocked_until || bot.up_to_no_good() || (bot.owner.mind?.has_antag_datum(/datum/antagonist/traitor) || null))
 		stand_in_declined(bot, world.time < bot.shuttle_call_blocked_until ? "tried a minute ago" : (bot.up_to_no_good() ? "up to no good myself" : "a traitor"))
@@ -970,6 +1001,8 @@ GLOBAL_LIST_INIT(bot_confession_words, list(
 	G.reason = reason
 	return bot.assign_goal(G)
 
+/// Sends the goal that calls the emergency shuttle from a comms console, with the reason to give. FALSE if there's no console to
+/// get to.
 /datum/bot_brain/proc/call_shuttle_for(reason)
 	var/datum/bot_goal/call_shuttle/G = new
 	G.reason = reason
@@ -983,24 +1016,31 @@ GLOBAL_LIST_INIT(bot_confession_words, list(
 	var/datum/weakref/where
 	var/reason
 
+/// Works out what "seeing about the shuttle" is going to, each time it starts or is tried again; a goal left with no target is
+/// refused.
 /datum/bot_goal/borrow_head_card/resolve_target(datum/bot_brain/bot)
 	target = where?.resolve()
 
+/// The ways of going about "seeing about the shuttle", tried in order (bot_goals.dm); built from: move_to, borrow_head_card.
 /datum/bot_goal/borrow_head_card/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/borrow_head_card/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/borrow_head_card())
 	return list(S)
 
+/// Runs when "seeing about the shuttle" is given up on, to clean up after it.
 /datum/bot_goal/borrow_head_card/on_give_up(datum/bot_brain/bot)
 	bot.shuttle_call_blocked_until = world.time + 1 MINUTES
 
+/// Runs when "seeing about the shuttle" is done.
 /datum/bot_goal/borrow_head_card/on_success(datum/bot_brain/bot)
 	bot_say(bot.owner, pick(";Command's gone. I've got an ID, I'm calling the shuttle.", ";Nobody left in charge, so I'm calling it. Get to Departures."))
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, call_shuttle_for), reason))
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/borrow_head_card/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
+/// The step's one go: GOAL_STEP_SUCCESS, GOAL_STEP_FAIL, or GOAL_STEP_PENDING while it waits to be called back.
 /datum/bot_step/borrow_head_card/execute(datum/bot_brain/bot)
 	var/atom/A = bot.current_goal?.target
 	var/mob/living/carbon/human/H = bot.owner

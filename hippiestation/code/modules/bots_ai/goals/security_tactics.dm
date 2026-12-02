@@ -74,6 +74,8 @@
 		return
 	bot_dispatch_security_now(T, what, caller_mob)
 
+/// Sends every officer who's free (awake, not in a fight, not walking a prisoner) to the spot with a respond_to_call goal and a
+/// minute off further calls: what bot_dispatch_security() does once the caller's radio call has got through.
 /proc/bot_dispatch_security_now(turf/T, what, mob/living/caller_mob)
 	for(var/datum/bot_brain/B as anything in GLOB.bot_security_brains)
 		if(QDELETED(B.owner) || B.owner.stat != CONSCIOUS || B.owner == caller_mob || B.owner.z != T.z || B.goal_chain_pending || !B.can_drop_for_call())
@@ -90,6 +92,9 @@
 	for(var/datum/bot_silicon/borg/S in GLOB.bot_silicons) //goals/silicon.dm
 		S.answer_call(T)
 
+/// Calls for backup against S on the radio, at most every BOT_BACKUP_GAP, and sends the officers (bot_dispatch_security()). A
+/// bomb carrier is warned of first. Against a nanosuit they're told to rally on this officer, once between all of them, not to go
+/// in alone.
 /datum/bot_brain/proc/call_for_backup(mob/living/carbon/human/S)
 	if(bot_held_bomb(S))
 		warn_of_bomber(S) //bot_fighting.dm
@@ -235,6 +240,7 @@ GLOBAL_VAR_INIT(bot_next_keep_clear, 0)
 			return lethal
 	return ready_nonlethal_gun()
 
+/// A stun or lethal shot at S from range with the best gun it has against them, if it has a clear shot. TRUE if it fired.
 /datum/bot_brain/proc/shoot_at_range(mob/living/carbon/human/S)
 	if(world.time < next_taser_time || !has_clear_shot(S))
 		return FALSE
@@ -472,6 +478,8 @@ GLOBAL_VAR_INIT(bot_armory_ordered_until, 0)
 	interval_min = 50
 	interval_max = 100
 
+/// The duty "ordering the armory open" (bot_duties.dm): asked while the bot is idle, every 5 s to 10 s. Starts the goal when
+/// there is something to do and returns TRUE if it did.
 /datum/bot_duty/order_armory/try_start(datum/bot_brain/bot)
 	if(bot_armory_authorised(bot) || bot.owner.handcuffed || bot.state == BOT_STATE_COMBAT)
 		return FALSE
@@ -521,6 +529,8 @@ GLOBAL_VAR_INIT(bot_armory_ordered_until, 0)
 	interval_min = 50
 	interval_max = 150
 
+/// The duty "opening the armory" (bot_duties.dm): asked while the bot is idle, every 5 s to 15 s. Starts the goal when there is
+/// something to do and returns TRUE if it did.
 /datum/bot_duty/open_armory/try_start(datum/bot_brain/bot)
 	if(!bot_armory_authorised(bot) || bot_armory_open_for_security() || (!bot.armory_threat() && !bot_blob_alert(bot))) //a blob is the armory's business as much as a suit is
 		return FALSE
@@ -539,6 +549,7 @@ GLOBAL_VAR_INIT(bot_armory_ordered_until, 0)
 	. = ..()
 	target = D
 
+/// The ways of going about "opening the armory", tried in order (bot_goals.dm); built from: move_to, paced/hold_armory.
 /datum/bot_goal/open_armory/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/robotics/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/hold_armory())
@@ -549,6 +560,7 @@ GLOBAL_VAR_INIT(bot_armory_ordered_until, 0)
 	max_clicks = 60
 	var/until = 0
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/hold_armory/start(datum/bot_brain/bot)
 	var/obj/machinery/door/airlock/D = bot.current_goal?.target
 	if(!istype(D) || !bot.owner.Adjacent(D))
@@ -562,6 +574,7 @@ GLOBAL_VAR_INIT(bot_armory_ordered_until, 0)
 		bot_say(bot.owner, ";AI, bolt the Armory open, we're arming up.")
 	return TRUE
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/hold_armory/do_click(datum/bot_brain/bot)
 	var/obj/machinery/door/airlock/D = bot.current_goal?.target
 	if(!istype(D) || QDELETED(D) || world.time > until || !bot.owner.Adjacent(D))
@@ -573,6 +586,7 @@ GLOBAL_VAR_INIT(bot_armory_ordered_until, 0)
 	wait_for = 20
 	return TRUE
 
+/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/hold_armory/finish(datum/bot_brain/bot)
 	return GOAL_STEP_SUCCESS
 
@@ -584,6 +598,8 @@ GLOBAL_VAR_INIT(bot_armory_ordered_until, 0)
 	interval_min = 100
 	interval_max = 200
 
+/// The duty "getting something heavier from the armory" (bot_duties.dm): asked while the bot is idle, every 10 s to 20 s. Starts
+/// the goal when there is something to do and returns TRUE if it did.
 /datum/bot_duty/arm_up/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_armory_try || (!length(GLOB.bot_security_wanted) && !length(GLOB.blob_cores)))
 		return FALSE

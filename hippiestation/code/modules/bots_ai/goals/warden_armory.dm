@@ -61,6 +61,8 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 	interval_min = 2400
 	interval_max = 4800
 
+/// The duty "checking the armory" (bot_duties.dm): asked while the bot is idle, every 4 min to 8 min. Starts the goal when there
+/// is something to do and returns TRUE if it did.
 /datum/bot_duty/armory_round/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.dangerous_suspect_in_sight())
 		return FALSE
@@ -91,15 +93,19 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 	inside = T
 	target = T
 
+/// The ways of going about "checking the armory", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/armory_round/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Runs when "checking the armory" is given up on, to clean up after it.
 /datum/bot_goal/armory_round/on_give_up(datum/bot_brain/bot)
 	if(!QDELETED(charging) && charging.loc == bot.owner)
 		bot.set_down(charging) //picked up again by go_back_for_set_down(), not carried off for good
 
+/// The work of "checking the armory", a stage (step.stage) a call - start, count, take, charge, back: returns step.again() to
+/// come back in a moment, GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/armory_round/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	switch(step.stage)
@@ -210,6 +216,7 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
 
+/// The armory's count of guns as a sentence ("3 laser guns and 2 riot shotguns"), for the log and the round's first count.
 /proc/bot_armory_summary(list/tally)
 	var/list/parts = list()
 	for(var/path in tally)

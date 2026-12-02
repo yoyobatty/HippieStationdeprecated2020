@@ -57,6 +57,8 @@ GLOBAL_LIST_EMPTY(bot_stranded_asked)
 	interval_min = 50
 	interval_max = 120
 
+/// The duty "bringing somebody out for the doctors" (bot_duties.dm): asked while the bot is idle, every 5 s to 12 s. Starts the
+/// goal when there is something to do and returns TRUE if it did.
 /datum/bot_duty/bring_casualty_out/try_start(datum/bot_brain/bot)
 	if(!length(GLOB.bot_stranded_casualties))
 		return FALSE
@@ -91,11 +93,14 @@ GLOBAL_LIST_EMPTY(bot_stranded_asked)
 	target = H
 	drop_spot = spot
 
+/// Works out what "getting somebody to Medbay" is going to, each time it starts or is tried again; a goal left with no target is
+/// refused.
 /datum/bot_goal/carry_casualty/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = target
 	if(QDELETED(H) || H.stat == DEAD || H.stat == CONSCIOUS || !isturf(H.loc) || !drop_spot)
 		target = null
 
+/// The ways of going about "getting somebody to Medbay", tried in order (bot_goals.dm); built from: move_to, grab_patient, set_casualty_down.
 /datum/bot_goal/carry_casualty/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/escort/S = new(drop_spot)
 	var/datum/bot_step/move_to/to_medbay = new
@@ -104,6 +109,7 @@ GLOBAL_LIST_EMPTY(bot_stranded_asked)
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_patient(), to_medbay, new /datum/bot_step/set_casualty_down())
 	return list(S)
 
+/// Runs when "getting somebody to Medbay" is given up on, to clean up after it.
 /datum/bot_goal/carry_casualty/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 

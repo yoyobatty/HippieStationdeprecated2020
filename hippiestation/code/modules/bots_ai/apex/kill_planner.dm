@@ -69,16 +69,20 @@ GLOBAL_LIST_INIT(bot_sabotage_lethality, list("maxcap" = 6, "superboom" = 5, "pl
 	var/evac_under_way = FALSE
 	var/list/departure_turfs
 
+/// How much a person getting off the station counts when a rampage picks its next victim: first in the queue for an apex killer
+/// with the shuttle on its way and the person at Departures or aboard, otherwise nothing.
 /datum/bot_brain/proc/escape_denial_rank(mob/living/carbon/human/H)
 	if(traitor_plan != BOT_TRAITOR_RAMPAGE || !is_apex() || !shuttle_on_its_way() || !getting_away(H))
 		return 0
 	return BOT_ESCAPE_DENIAL_RANK
 
+/// Whether the evacuation shuttle is called or boarding (the gym's arena has its own flag).
 /datum/bot_brain/proc/shuttle_on_its_way()
 	if(gym_run)
 		return gym_run.evac_under_way
 	return SSshuttle.emergency && (SSshuttle.emergency.mode == SHUTTLE_CALL || bot_shuttle_boarding()) //goals/evacuate.dm
 
+/// Whether this person is at Departures or on the shuttle (the gym: on its departure tiles).
 /datum/bot_brain/proc/getting_away(mob/living/H)
 	if(gym_run)
 		return (get_turf(H) in gym_run.departure_turfs) ? TRUE : FALSE

@@ -138,11 +138,14 @@ GLOBAL_LIST_INIT(bot_wall_cut_tools, list(/obj/item/weldingtool, /obj/item/wrenc
 	wall = the_wall
 	target = from
 
+/// The ways of going about "cutting through a wall", tried in order (bot_goals.dm); built from: move_to, staged.
 /datum/bot_goal/cut_through_wall/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/staged())
 	return list(S)
 
+/// The work of "cutting through a wall", a stage (step.stage) a call: returns step.again() to come back in a moment,
+/// GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/cut_through_wall/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/obj/structure/girder/G = locate() in wall
 	if(!iswallturf(wall) && !G)

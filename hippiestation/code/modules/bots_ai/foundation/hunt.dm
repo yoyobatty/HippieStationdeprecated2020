@@ -69,14 +69,18 @@
 	lawful = (reason == "arrest_minor" || reason == "hunt" || reason == "kill_quiet")
 	target = T
 
+/// Works out what "searching for somebody" is going to, each time it starts or is tried again; a goal left with no target is
+/// refused.
 /datum/bot_goal/search_for/resolve_target(datum/bot_brain/bot)
 	target = last_seen
 
+/// The ways of going about "searching for somebody", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/search_for/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Runs when "searching for somebody" is done.
 /datum/bot_goal/search_for/on_success(datum/bot_brain/bot)
 	var/mob/living/carbon/human/Q = quarry_ref?.resolve()
 	if(!istype(Q) || Q.stat == DEAD)
@@ -101,6 +105,8 @@
 	next_spread = world.time + 5 SECONDS
 	add_destination_priors(bot)
 
+/// The work of "searching for somebody", a stage (step.stage) a call: returns step.again() to come back in a moment,
+/// GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/search_for/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/Q = quarry_ref?.resolve()
 	var/mob/living/carbon/C = Q
@@ -205,6 +211,7 @@
 		var/turf/centre = M.centre_of(A)
 		if(centre && get_dist(centre, last_seen) <= 40)
 			belief[A] += 0.3
+/// Where a search spreads out from: the clue it has, or else where they were last seen.
 /datum/bot_goal/search_for/proc/search_centre()
 	return clue || last_seen
 
@@ -222,6 +229,7 @@
 			best_dist = dist
 	return best
 
+/// Whether this is a place somebody could be hiding that hasn't been looked in yet: a shut locker, crate or body container.
 /proc/bot_hiding_spot(obj/O)
 	var/obj/structure/closet/C = O
 	if(istype(C))
@@ -229,6 +237,7 @@
 	var/obj/structure/bodycontainer/B = O
 	return istype(B) && B.connected && B.connected.loc == B //a morgue tray that's in
 
+/// Opens a hiding spot to look in it; a locker that's locked or welded shut is logged and given up on.
 /datum/bot_goal/search_for/proc/open_spot(datum/bot_brain/bot, obj/spot)
 	var/obj/structure/closet/C = spot
 	if(istype(C))
@@ -270,6 +279,7 @@
 			best = A
 	return best ? M.centre_of(best) : null
 
+/// Runs when "hunt" is done.
 /datum/bot_goal/hunt/on_success(datum/bot_brain/bot)
 	. = ..()
 	var/mob/living/mark = mark_ref?.resolve()
