@@ -98,3 +98,12 @@
 #define BLOB_TACTIC_SPRAY (1<<2)
 /// Shrugs off explosions: no bomb on it
 #define BLOB_TACTIC_NO_BOMB (1<<3)
+
+// bm5 security
+/// How long a walk with a prisoner that came to nothing is remembered (goals/security_custody.dm note_escort_failed()), the longest wait
+/// before the next go (it doubles from 15 s), the failures before the baton goes in first, and the failures before another officer is asked
+/// to take them in. Used by goals/security_patrol.dm and security_custody.dm.
+#define BOT_ESCORT_MEMORY (10 MINUTES)
+#define BOT_ESCORT_REST_MAX (2 MINUTES)
+#define BOT_ESCORT_STUN_AFTER 2
+#define BOT_ESCORT_HAND_OVER_AFTER 4
