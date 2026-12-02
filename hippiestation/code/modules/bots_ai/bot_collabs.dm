@@ -479,9 +479,13 @@ GLOBAL_LIST_EMPTY(bot_medbay_limbs_claimed)
 			bot.limbs_sent++
 			bot.medbay_supplied = bot.limbs_sent >= length(GLOB.bot_medbay_limbs)
 			return bot.assign_goal(new /datum/bot_goal/drop_off(spare, /area/medical, "Medbay"))
-	// The first of the set that Medbay hasn't got and nobody's on the way with
+	// The first of the set that Medbay hasn't got and nobody's on the way with, and that the fabricator can be made to print: a design it
+	// has and metal for it, in its stores or on a table in the lab. Without metal the print was started and given up in a second.
 	for(var/limb_type in GLOB.bot_medbay_limbs)
 		if(bot.medbay_has_limb(limb_type))
+			continue
+		var/datum/design/D = bot.fabricator_design(F, limb_type)
+		if(!D || (!F.check_resources(D) && !bot.find_carried_tool(/obj/item/stack/sheet/metal) && !bot.find_lab_part(/obj/item/stack/sheet/metal)))
 			continue
 		var/datum/bot_goal/print_limb/G = new(F, limb_type)
 		G.for_medbay = TRUE

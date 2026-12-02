@@ -362,13 +362,14 @@
 		return BOT_GYM_FAIL
 	return world.time - start_time > 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
-/// Another roboticist has claimed the whole set: it isn't printed again. The claim is put in by name so the build before the fix compiles. (It
-/// isn't cleared at the end: runs share the list, and it runs out by itself.)
+/// Another roboticist is printing the right arm: this one prints the next of the set, not the same one again. The claim is put in by name so
+/// the build before the fix compiles. (It isn't cleared at the end: runs share the list, and it runs out by itself.)
 /datum/bot_scenario/duty/robotics/limbs_claimed
-	name = "robotics: another roboticist is already printing Medbay's limbs, so this one doesn't print its own"
-	desc = "A fabricator with metal to hand, and the three Medbay limbs claimed by another roboticist. The roboticist leaves the limbs duty alone: no print."
+	name = "robotics: another roboticist is already printing Medbay's right arm, so this one prints the next limb of the set"
+	desc = "A fabricator with metal to hand, and the right arm claimed by another roboticist. The roboticist prints the left leg, not a second right arm."
 	duty_type = /datum/bot_duty/limbs_for_medbay
-	time_limit = 15 SECONDS
+	station_wide = TRUE //the claims are shared, a run's own print claims the next limb: one run
+	time_limit = 60 SECONDS
 	layout = list(
 		"##########",
 		"#B.R.....#",
@@ -380,13 +381,36 @@
 	..()
 	var/list/claims = GLOB.vars["bot_medbay_limbs_claimed"]
 	if(islist(claims))
-		for(var/limb_type in GLOB.bot_medbay_limbs)
-			claims[limb_type] = world.time + 5 MINUTES
+		claims[/obj/item/bodypart/r_arm/robot] = world.time + 5 MINUTES
 
 /datum/bot_scenario/duty/robotics/limbs_claimed/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
-	if(istype(brain.current_goal, /datum/bot_goal/print_limb))
-		fail_reason = "printed limbs another roboticist was already printing"
+	var/datum/bot_goal/print_limb/G = brain.current_goal
+	if(!istype(G))
+		return BOT_GYM_PENDING
+	if(G.limb_type == /obj/item/bodypart/r_arm/robot)
+		fail_reason = "printed the right arm another roboticist was already printing"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// No metal in the fabricator and none on a table: the roboticist doesn't walk over to print what it can't, and give up. (Before, the
+/// stock step failed in a second, the five minute rest followed, and it was tried again, in every roboticist.)
+/datum/bot_scenario/duty/robotics/limbs_no_metal
+	name = "robotics: no metal for a limb, so the roboticist doesn't start a print it can't finish"
+	desc = "A fabricator with nothing in its stores, no metal on any table, and Medbay with no limbs. The roboticist leaves the limbs duty alone: no print goal started and given up."
+	duty_type = /datum/bot_duty/limbs_for_medbay
+	time_limit = 15 SECONDS
+	layout = list(
+		"##########",
+		"#B.R.....#",
+		"#........#",
+		"##########")
+
+/datum/bot_scenario/duty/robotics/limbs_no_metal/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.robotics_blocked_until) //set only when a print goal is given up
+		fail_reason = "started a print with no metal for it and gave it up"
 		return BOT_GYM_FAIL
 	return world.time - start_time > 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
