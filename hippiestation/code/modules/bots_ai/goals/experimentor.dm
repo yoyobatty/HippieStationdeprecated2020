@@ -40,9 +40,7 @@ GLOBAL_LIST_EMPTY(bot_experiment_notes)
 GLOBAL_LIST_EMPTY(bot_experiment_findings)
 
 /datum/bot_brain
-	/// Tests it has run in the machine over the shift (the shift report's count).
 	var/experiments_run = 0
-	/// Strange objects it has found the use of.
 	var/relics_revealed = 0
 	/// The experimentor duty leaves the machine alone until this world.time: after a sitting, or one that failed.
 	var/experiment_blocked_until = 0
@@ -196,7 +194,6 @@ GLOBAL_LIST_EMPTY(bot_experiment_findings)
 /// the next: one sitting however many it carries.
 /datum/bot_step/paced/run_experiment
 	max_clicks = 40
-	/// Tests on what's in the machine now.
 	var/tests = 0
 	/// Tests in the whole sitting: none means nothing got done, and the goal fails.
 	var/sat = 0

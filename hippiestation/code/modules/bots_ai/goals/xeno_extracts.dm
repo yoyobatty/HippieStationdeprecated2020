@@ -36,11 +36,8 @@ GLOBAL_LIST_INIT(bot_extract_reagents, list(
 GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /obj/item/slimepotion/slime/mutator, /obj/item/slimepotion/enhancer))
 
 /datum/bot_brain
-	/// Extracts it has set off (shift report).
 	var/extracts_used = 0
-	/// Potions it has used.
 	var/potions_given = 0
-	/// The extract duty rests until this world.time after a give-up.
 	var/xeno_extract_rest_until = 0
 
 /// The reagent this extract wants, if it's a colour worth using and it has a use left.
@@ -134,7 +131,6 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 	/// Tries at the stage's walk or fetch; more than six fails the step. The goal resets it between stages.
 	var/tries = 0
 
-/// Look again after `delay` ds (the staged step's own timer): PENDING.
 /datum/bot_step/staged/proc/again(datum/bot_brain/bot, delay = 5)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay)
 	return GOAL_STEP_PENDING
@@ -175,7 +171,6 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 
 /datum/bot_goal/xeno_extract/activate
 	doing = "using a slime extract"
-	/// The extract to set off.
 	var/obj/item/slime_extract/extract
 	/// What goes on it: plasma, or water for a metal extract when somebody's short of glass.
 	var/reagent
@@ -201,7 +196,6 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			return B
 	return null
 
-/// A beaker it carries with nothing in it, or null.
 /datum/bot_brain/proc/empty_beaker()
 	for(var/obj/item/reagent_containers/glass/beaker/B in owner.GetAllContents(/obj/item/reagent_containers/glass/beaker))
 		if(!B.reagents.total_volume)
@@ -227,7 +221,6 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			return B
 	return null
 
-/// The lab's machine of a kind that's up and running.
 /datum/bot_brain/proc/lab_machine(path)
 	for(var/obj/machinery/M as anything in bot_instances_of(path))
 		if(!QDELETED(M) && M.z == my_z() && in_xenobiology(M) && !(M.stat & (NOPOWER|BROKEN)))
@@ -421,11 +414,8 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 
 /datum/bot_goal/xeno_extract/use_potion
 	doing = "giving a slime a potion"
-	/// The potion in hand.
 	var/obj/item/slimepotion/potion
-	/// The slime it's for (steroid, mutator).
 	var/mob/living/simple_animal/slime/slime
-	/// The extract it's for (enhancer).
 	var/obj/item/slime_extract/extract
 
 /datum/bot_goal/xeno_extract/use_potion/New(obj/item/slimepotion/P)
@@ -559,7 +549,6 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			target = T
 			return
 
-/// Science's protolathe, if it works, is in Science and can be walked to.
 /datum/bot_brain/proc/find_science_protolathe()
 	for(var/obj/machinery/rnd/production/protolathe/P as anything in bot_instances_of(/obj/machinery/rnd/production/protolathe))
 		if(!QDELETED(P) && P.z == my_z() && !(P.stat & (NOPOWER|BROKEN)) && (gym_run ? get_area(P) == get_area(owner) : istype(get_area(P), /area/science)) && can_walk_lawfully_to(P))

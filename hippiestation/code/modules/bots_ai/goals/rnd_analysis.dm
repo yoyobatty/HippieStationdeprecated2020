@@ -43,11 +43,8 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 /obj/item/var/bot_handout_for
 
 /datum/bot_brain
-	/// Things it has put through the destructive analyzer for research (shift report).
 	var/items_analysed = 0
-	/// Hand-outs it has printed and delivered.
 	var/handouts_given = 0
-	/// The duty leaves analysis and hand-outs alone until this world.time.
 	var/rnd_analysis_rest_until = 0
 
 /// What analysing this would get the station, or null: a node id, or RESEARCH_MATERIAL_RECLAMATION_ID for its points.
@@ -152,7 +149,6 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 /datum/bot_goal/print_design/handout
 	doing = "printing something for another department"
 	chain_duty = null
-	/// The department's area it's for.
 	var/area_type
 
 /// What it printed, marked for where it's going: the duty's next look picks it up off the lathe.
@@ -175,9 +171,7 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 /datum/bot_goal/analyse_for_research
 	lawful = TRUE
 	doing = "analysing something for research"
-	/// The analyzer it goes to.
 	var/obj/machinery/rnd/destructive_analyzer/analyzer
-	/// What goes in it.
 	var/obj/item/thing
 
 /datum/bot_goal/analyse_for_research/New(obj/machinery/rnd/destructive_analyzer/D, obj/item/I)
@@ -256,9 +250,7 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 /datum/bot_goal/science_handout
 	lawful = TRUE
 	doing = "taking something Science made to the department it's for"
-	/// What's being taken over.
 	var/obj/item/handout
-	/// The table in the department's rooms it's left on.
 	var/obj/structure/table/table
 
 /datum/bot_goal/science_handout/New(obj/item/I)

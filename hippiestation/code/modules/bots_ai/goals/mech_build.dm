@@ -39,9 +39,7 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 	TOOL_WIRECUTTER = /obj/item/wirecutters, TOOL_WELDER = /obj/item/weldingtool, TOOL_CROWBAR = /obj/item/crowbar, TOOL_MULTITOOL = /obj/item/multitool))
 
 /datum/bot_brain
-	/// The Ripley duty rests until this world.time after a build that couldn't go on.
 	var/ripley_blocked_until = 0
-	/// Ripleys it has finished (shift report).
 	var/ripleys_built = 0
 
 /// A Ripley about the station already (built, or one a crew's been at), or one being put together.
@@ -134,10 +132,8 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 	var/best_progress = 0
 	/// Tries at getting a drill onto the mech; past three it goes without.
 	var/drill_goes = 0
-	/// The same for the hydraulic clamp.
 	var/clamp_goes = 0
 
-/// Looks again after `delay` ds: PENDING.
 /datum/bot_step/work_on_ripley/proc/again(datum/bot_brain/bot, delay = 5)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay)
 	return GOAL_STEP_PENDING

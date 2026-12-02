@@ -10,12 +10,10 @@
 // door for a crew member told to come and research it themselves.
 
 /datum/bot_brain
-	/// Nodes it has unlocked (shift report).
 	var/nodes_researched = 0
 	/// R&D console -> world.time before which it isn't used: one that failed it is left alone for a while.
 	var/list/science_blocked
 
-/// Whether this bot's work role is Scientist or Research Director.
 /datum/bot_brain/proc/is_science_job()
 	var/role = work_role()
 	return role == "Scientist" || role == "Research Director"
@@ -176,9 +174,7 @@ GLOBAL_LIST_EMPTY(bot_research_wanted)
 /// At the console: unlock what can be afforded, up to a few nodes a sitting.
 /datum/bot_step/paced/research_nodes
 	max_clicks = 4
-	/// Display names of what this sitting unlocked.
 	var/list/unlocked
-	/// Their node ids (told to whoever asked).
 	var/list/unlocked_ids
 	/// Clicks the console refused (somebody else got there, the points went elsewhere): six end the sitting.
 	var/misses = 0
@@ -230,7 +226,6 @@ GLOBAL_LIST_EMPTY(bot_research_wanted)
 /datum/bot_brain
 	/// Who asked for research, what of it isn't done yet, and the channel they asked on.
 	var/datum/weakref/research_asked_by
-	/// Node ids somebody asked it to research and it hasn't finished.
 	var/list/research_asked_for
 	/// The radio frequency the research request came in on: what's done is said there.
 	var/research_asked_freq

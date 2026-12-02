@@ -18,9 +18,7 @@
 GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/flux, /obj/effect/anomaly/grav, /obj/effect/anomaly/bluespace)))
 
 /datum/bot_brain
-	/// Anomalies it has collapsed (shift report).
 	var/anomalies_stopped = 0
-	/// The anomaly duty rests until this world.time after a give-up.
 	var/anomaly_rest_until = 0
 
 /// An anomaly on this level that a scientist would go to, with nobody else already on it, and that it can walk to by doors its own ID opens.
@@ -62,7 +60,6 @@ GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/fl
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "dealing with an anomaly"
-	/// The anomaly it's dealing with.
 	var/obj/effect/anomaly/anomaly
 
 /datum/bot_goal/stop_anomaly/New(obj/effect/anomaly/A)
@@ -153,7 +150,6 @@ GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/fl
 /datum/bot_goal/anomaly_armour
 	lawful = TRUE
 	doing = "seeing to an anomaly core"
-	/// The core it carries.
 	var/obj/item/assembly/signaler/anomaly/core
 
 /datum/bot_goal/anomaly_armour/New(obj/item/assembly/signaler/anomaly/C)
@@ -406,11 +402,9 @@ GLOBAL_LIST_EMPTY(bot_vine_reports)
 /// Swings at the vine in front of it, and on to the next within a few steps, until none's left near or it's had enough.
 /datum/bot_step/paced/cut_vines
 	max_clicks = 120
-	/// The vine it's cutting now.
 	var/obj/structure/spacevine/vine
 	/// Hit, and not cut yet.
 	var/struck = FALSE
-	/// Vines cut so far this errand.
 	var/cut = 0
 
 /datum/bot_step/paced/cut_vines/start(datum/bot_brain/bot)
@@ -552,7 +546,6 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 		return TRUE
 	return nerve >= 0.5
 
-/// How many other bots have the goal of putting the rogue machine down.
 /datum/bot_brain/proc/rampant_machine_cutters()
 	. = 0
 	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
@@ -621,7 +614,6 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 /// Hits it with the heaviest thing it has until it's wrecked (a vending machine's 250 integrity takes a toolbox twenty swings, an axe a dozen).
 /datum/bot_step/paced/smash_machine
 	max_clicks = 90
-	/// The machine being smashed.
 	var/obj/machinery/vending/machine
 
 /datum/bot_step/paced/smash_machine/start(datum/bot_brain/bot)
@@ -754,7 +746,6 @@ GLOBAL_VAR_INIT(bot_rampant_announced_at, -10000)
 			return nearest
 	return null
 
-/// How many other bots are standing at a suspect machine listening.
 /datum/bot_brain/proc/rampant_listeners()
 	. = 0
 	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
@@ -799,7 +790,6 @@ GLOBAL_VAR_INIT(bot_rampant_announced_at, -10000)
 /// Stands there for a while, and says nothing: if it's the one, the machine's own shout does the rest (bot_vending_spoke()).
 /datum/bot_step/paced/listen_at_machine
 	max_clicks = 40
-	/// When it stops listening (world.time).
 	var/until = 0
 
 /datum/bot_step/paced/listen_at_machine/start(datum/bot_brain/bot)
@@ -874,7 +864,6 @@ GLOBAL_VAR_INIT(bot_rampant_announced_at, -10000)
 /datum/bot_goal/traitor_fill_plasma
 	doing = "on an errand"
 	breaks_in = TRUE
-	/// The "steal 28 moles of plasma" objective it's doing.
 	var/datum/objective/steal/objective
 
 /datum/bot_goal/traitor_fill_plasma/New(datum/objective/steal/S)
@@ -905,7 +894,6 @@ GLOBAL_VAR_INIT(bot_rampant_announced_at, -10000)
 
 /// A plasma tank to fill: the one it's got, or the nearest lying about (Toxins' storage), fetched once.
 /datum/bot_step/get_plasma_tank
-	/// It has already gone for a plasma tank once.
 	var/fetched = FALSE
 
 /datum/bot_step/get_plasma_tank/execute(datum/bot_brain/bot)
@@ -923,13 +911,10 @@ GLOBAL_VAR_INIT(bot_rampant_announced_at, -10000)
 /// then the valve shut and the tank out again.
 /datum/bot_step/paced/fill_plasma_tank
 	max_clicks = 6
-	/// The canister it's filling from.
 	var/obj/machinery/portable_atmospherics/canister/can
-	/// The tank it's filling.
 	var/obj/item/tank/internals/plasma/tank
 	/// The tank's plasma at the last look, to see it's still rising.
 	var/last_moles = 0
-	/// When it was last seen to rise (world.time).
 	var/last_rise = 0
 	/// When it gives up waiting for the tank (ninety seconds from the start).
 	var/until = 0

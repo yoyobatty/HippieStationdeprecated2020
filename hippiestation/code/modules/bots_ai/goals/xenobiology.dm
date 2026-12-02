@@ -27,11 +27,8 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 /mob/living/simple_animal/slime/var/bot_fed_at = 0 //when a bot last dropped it a monkey. Not a global keyed by slime: that held every slime ever fed, so they all hard deleted
 
 /datum/bot_brain
-	/// Monkeys it has dropped in for the slimes (shift report).
 	var/monkeys_fed = 0
-	/// Slimes it has put through the processor.
 	var/slimes_processed = 0
-	/// Extracts it has put in the fridge.
 	var/extracts_stored = 0
 	/// The xenobiology duty leaves the lab alone until this world.time (after a give-up, or when the lab can't be walked into).
 	var/xeno_blocked_until = 0
@@ -105,7 +102,6 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 			return B
 	return null
 
-/// The lab's slime processor, if it works and nobody's using it.
 /datum/bot_brain/proc/find_slime_processor()
 	for(var/obj/machinery/processor/slime/P as anything in bot_instances_of(/obj/machinery/processor/slime))
 		if(!QDELETED(P) && P.z == owner.z && !(P.stat & (BROKEN|NOPOWER)) && in_xenobiology(P) && !taken_by_another(P))
@@ -226,7 +222,6 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 
 /datum/bot_goal/xeno_work/stock_console
 	doing = "stocking the slime console"
-	/// The box the cubes come out of.
 	var/obj/item/storage/box/monkeycubes/box
 
 /datum/bot_goal/xeno_work/stock_console/New(obj/machinery/computer/camera_advanced/xenobio/X, obj/item/storage/box/monkeycubes/B)
@@ -260,7 +255,6 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 /// One cube out of the box and into the console, a click for each, and the empty box left behind.
 /datum/bot_step/paced/feed_cubes
 	max_clicks = 8
-	/// Cubes it has put in the console so far.
 	var/loaded = 0
 
 /datum/bot_step/paced/feed_cubes/start(datum/bot_brain/bot)
@@ -313,7 +307,6 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 /// In the chair: the camera on a hungry slime, a monkey dropped beside it. The console only works where a camera can see.
 /datum/bot_step/paced/feed_slimes
 	max_clicks = 6
-	/// Monkeys it has dropped in so far this sitting.
 	var/fed = 0
 
 /datum/bot_step/paced/feed_slimes/start(datum/bot_brain/bot)
@@ -378,9 +371,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 /// The processor is what's claimed: there's the one, however many consoles the lab has, and often the one tile beside it.
 /datum/bot_goal/xeno_work/harvest_slime
 	doing = "processing a slime"
-	/// The console it sits at to move the slime.
 	var/obj/machinery/computer/camera_advanced/xenobio/console
-	/// The slime to be thinned out.
 	var/mob/living/simple_animal/slime/slime
 
 /datum/bot_goal/xeno_work/harvest_slime/New(obj/machinery/processor/slime/P, obj/machinery/computer/camera_advanced/xenobio/X, mob/living/simple_animal/slime/S)
