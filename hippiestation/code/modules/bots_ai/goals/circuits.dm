@@ -37,10 +37,26 @@ GLOBAL_LIST_INIT(bot_circuit_readout_sites, list(/area/medical/medbay/lobby, /ar
 GLOBAL_LIST_EMPTY(bot_circuit_sites)
 /// Area type -> when somebody set off to make something for it: spoken for a while, so two don't build for the same wall.
 GLOBAL_LIST_EMPTY(bot_circuit_reserved)
-/// Assemblies the bots made -> design id.
+/// Assemblies the bots made -> design id. Keyed by the assembly itself, so bot_note_circuit_made() has each one take itself off when it's
+/// deleted: a drone a bomb or a guard took out would be held here, a hard delete.
 GLOBAL_LIST_EMPTY(bot_circuit_made)
 /// Assemblies the bots made -> weakref to the bot that made it.
 GLOBAL_LIST_EMPTY(bot_circuit_makers)
+
+/// Writes down that this bot made this assembly (and which design, once that's known), and has the assembly take itself off both lists
+/// when it's deleted.
+/proc/bot_note_circuit_made(obj/item/electronic_assembly/A, design_id, datum/bot_brain/maker)
+	if(design_id)
+		GLOB.bot_circuit_made[A] = design_id
+	if(maker)
+		GLOB.bot_circuit_makers[A] = WEAKREF(maker)
+	A.RegisterSignal(A, COMSIG_PARENT_QDELETING, TYPE_PROC_REF(/obj/item/electronic_assembly, bot_forget_made), TRUE)
+
+/// An assembly the bots made is deleted: off the lists they keep it on (bot_note_circuit_made()).
+/obj/item/electronic_assembly/proc/bot_forget_made()
+	SIGNAL_HANDLER
+	GLOB.bot_circuit_made -= src
+	GLOB.bot_circuit_makers -= src
 /// Area -> the airlocks that lead into it (worked out once).
 GLOBAL_LIST_EMPTY(bot_area_airlocks)
 
@@ -525,8 +541,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 
 /datum/bot_goal/build_circuit/on_success(datum/bot_brain/bot)
 	bot.circuits_built++
-	GLOB.bot_circuit_made[made] = design.id
-	GLOB.bot_circuit_makers[made] = WEAKREF(bot)
+	bot_note_circuit_made(made, design.id, bot)
 	if(site)
 		GLOB.bot_circuit_sites[site.type] = WEAKREF(made)
 	bot_log(bot, "built a [design.name][site ? " for [site]" : ""]")
@@ -606,7 +621,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 		for(var/obj/item/electronic_assembly/E in get_turf(P))
 			if(!(E in G.already_there))
 				G.made = E
-				GLOB.bot_circuit_makers[E] = WEAKREF(bot)
+				bot_note_circuit_made(E, null, bot)
 				bot_log(bot, "the printer's done: [E]")
 				return again(bot)
 		if(!P.cloning || world.time > G.print_started + BOT_CIRCUIT_PRINT_WAIT)

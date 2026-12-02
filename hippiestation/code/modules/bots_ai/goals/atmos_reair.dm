@@ -53,7 +53,7 @@ GLOBAL_LIST_EMPTY(bot_shut_holes)
 /datum/bot_duty/reair_room/try_start(datum/bot_brain/bot)
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
 		return FALSE
-	for(var/turf/T as anything in GLOB.bot_shut_holes)
+	for(var/turf/T as anything in GLOB.bot_shut_holes.Copy()) //a copy: holes are taken off the list inside the loop
 		if(world.time > GLOB.bot_shut_holes[T] + BOT_REAIR_WINDOW || QDELETED(T))
 			GLOB.bot_shut_holes -= T
 			continue
