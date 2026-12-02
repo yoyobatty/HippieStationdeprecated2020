@@ -1391,7 +1391,7 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 		return
 	if(istype(current_goal, /datum/bot_goal/synthesize_medicine) || istype(suspended_goal, /datum/bot_goal/synthesize_medicine))
 		return //on it
-	if(state == BOT_STATE_WANDER && !current_goal && world.time >= chemistry_blocked_until)
+	if(state == BOT_STATE_WANDER && !current_goal && chemistry_open_to_work())
 		assign_goal(new /datum/bot_goal/synthesize_medicine())
 		if(istype(current_goal, /datum/bot_goal/synthesize_medicine))
 			return
