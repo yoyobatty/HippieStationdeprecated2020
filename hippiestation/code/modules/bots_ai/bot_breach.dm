@@ -247,7 +247,10 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 
 /// Best way to break O with what's around: list(source, estimated deciseconds, hits), or null.
 /// `carried_only` is for pathing, which shouldn't plan around items it hasn't picked up yet.
-/datum/bot_brain/proc/choose_breach_weapon(obj/O, carried_only = FALSE)
+/// `check_reach` (the action, never a route search: it would search inside one) passes over a weapon it has no way to walk to. A traitor shut in
+/// a cell "grabbed" a seclite lying beyond the window it was breaking, 73 times in 130 s: the way to it was through that window
+/// (bm5_ev1 run8, Riley Osei).
+/datum/bot_brain/proc/choose_breach_weapon(obj/O, carried_only = FALSE, check_reach = FALSE)
 	breach_choices++
 	var/budget = breach_hit_budget()
 	if(budget <= 0 || LAZYACCESS(breach_failures_by_type, O.type) >= 2)
@@ -272,6 +275,8 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 		if(!carried)
 			cost += (get_dist(owner, source) + get_dist(source, O)) * move_delay + 10
 		if(!best || cost < best_cost)
+			if(check_reach && !carried && !owner.Adjacent(source) && !can_walk_lawfully_to(source))
+				continue //only asked of the ones that would win: the walk there is a route search
 			best = source
 			best_cost = cost
 			best_hits = hits
@@ -326,7 +331,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 			use_item_on(cutters, O)
 			if(QDELETED(O) || !O.density)
 				return TRUE
-	var/list/choice = choose_breach_weapon(O)
+	var/list/choice = choose_breach_weapon(O, FALSE, TRUE)
 	if(!choice)
 		bot_log(src, "[O] is in the way and nothing I have or can see nearby would break it in time ([bot_urgency_name(urgency)])")
 		return FALSE
@@ -479,7 +484,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 			for(var/obj/O in T)
 				if(!O.density || !bot_is_breach_target(O))
 					continue
-				var/list/choice = choose_breach_weapon(O)
+				var/list/choice = choose_breach_weapon(O, FALSE, TRUE)
 				if(!choice)
 					continue
 				var/atom/source = choice[1]
