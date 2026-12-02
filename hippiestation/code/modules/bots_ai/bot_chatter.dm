@@ -1497,10 +1497,12 @@ GLOBAL_LIST_EMPTY(bot_news)
 /// Something for the crew to talk about, in the words they'd use, with no capital or full stop: it goes in the middle of a sentence.
 /// `about` is who it's about (those who can see them know), `place` where it happened and `hear_range` how far off it's heard (a blast, a shout; not in space), `told`
 /// those who've been passed word of it. With none of the three, it went round the station and everybody has it.
+/// The same words again are the same news again, for whoever's there this time: the earlier entry is dropped and the news re-dated, newest last. It used to
+/// return at once, so a second bomb on the test range, or a second "somebody's been messing about near the engine", was never known to those near it.
 /proc/bot_news(what, mob/living/about, atom/place, hear_range = 15, list/told)
 	for(var/list/old as anything in GLOB.bot_news)
 		if(old[1] == what)
-			return
+			GLOB.bot_news -= list(old)
 	GLOB.bot_news += list(list(what, world.time, about ? WEAKREF(about) : null))
 	if(length(GLOB.bot_news) > 30)
 		GLOB.bot_news.Cut(1, 2)
