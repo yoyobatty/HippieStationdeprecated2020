@@ -620,8 +620,15 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	bot.press(dispenser, "eject") //goals/reaction_planner.dm: replace_beaker(usr)
 	return GOAL_STEP_SUCCESS
 
+/// The brew's beaker into the ChemMaster. With somebody else's batch in it (two chemists, one ChemMaster) it waits its turn, as the heater's
+/// users do, and past that takes the stale beaker out and sets it down on the side. It used to count any beaker in the machine as its own,
+/// make its pills out of the other's batch, "the mix didn't yield any [medicine]" (25 times in bm5_ev1) and pour away what was there.
 /datum/bot_step/load_beaker_into_master
 	var/obj/machinery/chem_master/master
+	/// Its own beaker's in the machine (this step put it there).
+	var/loaded = FALSE
+	/// When it stops waiting for the beaker that's in the machine to be taken out (0 until it first finds one).
+	var/waits_until = 0
 
 /datum/bot_step/load_beaker_into_master/New(obj/machinery/chem_master/M)
 	. = ..()
@@ -630,15 +637,39 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 /datum/bot_step/load_beaker_into_master/execute(datum/bot_brain/bot)
 	if(!master || QDELETED(master))
 		return GOAL_STEP_FAIL
-	if(master.beaker)
-		return GOAL_STEP_SUCCESS
+	var/datum/bot_goal/synthesize_medicine/goal = bot.current_goal
+	if(master.beaker && (loaded || (istype(goal) && master.beaker == goal.loaded_beaker) || master.beaker == bot.brew_beaker_override))
+		return GOAL_STEP_SUCCESS //its own, already in
 	if(!bot.owner.Adjacent(master))
 		return GOAL_STEP_FAIL
+	if(master.beaker)
+		if(!waits_until)
+			waits_until = world.time + BOT_CHEM_QUEUE_WAIT
+			bot_log(bot, "[master] has somebody's [master.beaker] in it - waiting my turn")
+		if(world.time < waits_until)
+			addtimer(CALLBACK(src, PROC_REF(look_again), bot, bot.current_goal), 2 SECONDS)
+			return GOAL_STEP_PENDING
+		var/obj/item/reagent_containers/left = master.beaker
+		master.replace_beaker(bot.owner)
+		if(left.loc == bot.owner)
+			bot.owner.dropItemToGround(left)
+		bot_log(bot, "took [left] ([round(left.reagents?.total_volume)]u in it) somebody left in [master] out and set it down")
+		if(master.beaker)
+			return GOAL_STEP_FAIL
 	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker()
 	if(!B)
 		return GOAL_STEP_FAIL
 	bot.use_item_on(B, master)
-	return master.beaker ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	loaded = master.beaker == B
+	return loaded ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+/// The wait's over, or the machine's free: the same step again.
+/datum/bot_step/load_beaker_into_master/proc/look_again(datum/bot_brain/bot, datum/bot_goal/goal)
+	if(QDELETED(bot) || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
+		return
+	var/result = execute(bot)
+	if(result != GOAL_STEP_PENDING)
+		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
 // Moves the synthesized reagent from the loaded beaker into the ChemMaster's buffer
 // (replicating ui_act("transfer",...)'s beaker->buffer branch, chem_master.dm) and

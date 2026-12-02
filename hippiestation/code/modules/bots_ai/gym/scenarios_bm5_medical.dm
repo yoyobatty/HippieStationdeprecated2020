@@ -81,8 +81,10 @@
 		return BOT_GYM_FAIL
 	if(!brain.bot_ready_grenade())
 		return BOT_GYM_PENDING
-	var/trips = 0 //counted when the grenade's made: the next batch it starts after that is another brew's
+	var/trips = 0 //up to the line that says the grenade's made: the next batch it starts after that is another brew's, and the check can run late
 	for(var/line in transcript)
+		if(findtext(line, "made a knockout smoke grenade"))
+			break
 		if(findtext(line, "no empty beaker about - printing"))
 			trips++
 	if(trips > 1)
@@ -147,3 +149,72 @@
 		fail_reason = "found the dispenser flat a third time and would be back to it in [round(waits / 600, 0.1)] minutes"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Chemistry: a machine somebody else is using
+// ---------------------------------------------------------------------------------------------
+// Batch bm5_ev1 (2026-12-01): 61 batches given up at the heater (a second chemist found somebody's beaker in it, with its own ingredients already
+// poured), and 25 "the mix didn't yield any [medicine]" at the ChemMaster, two chemists making their pills out of the same beaker.
+
+/// The heater has somebody's beaker in it for the first fifteen seconds: a player stands there and waits.
+/datum/bot_scenario/chem_brew/heater_busy
+	name = "chem: somebody else's beaker is in the heater, so it waits its turn and makes its sleep toxin"
+	desc = "Run3 of bm5_ev1: Toni Achebe, Ray Dubois and Dana Petrov each found Alexis Byrne's beaker in the one heater inside a minute, and gave their batches up with the ingredients poured. The beaker comes out of the heater after fifteen seconds."
+	label = "sleep toxin"
+	time_limit = 150 SECONDS
+	/// The beaker in the machine for the first fifteen seconds, and whether it's out again.
+	var/obj/item/reagent_containers/glass/beaker/theirs
+	var/freed = FALSE
+
+/datum/bot_scenario/chem_brew/heater_busy/setup()
+	var/obj/machinery/chem_heater/H = first_placed("H")
+	theirs = new(H)
+	theirs.reagents.add_reagent(/datum/reagent/water, 30)
+	H.beaker = theirs
+	H.update_icon()
+
+/datum/bot_scenario/chem_brew/heater_busy/check()
+	var/obj/machinery/chem_heater/H = first_placed("H")
+	if(!freed && world.time >= start_time + 15 SECONDS)
+		freed = TRUE
+		H.replace_beaker()
+	if(bot_transcript_said("giving up on"))
+		fail_reason = "gave the batch up at a heater somebody else was using"
+		return BOT_GYM_FAIL
+	return ..()
+
+/// The ChemMaster has somebody's batch in it for fifteen seconds.
+/datum/bot_scenario/chem_brew/master_busy
+	name = "chem: somebody else's batch is in the ChemMaster, so it waits and makes its own bicaridine"
+	desc = "Run3 and run9 of bm5_ev1: a chemist found a beaker in the ChemMaster, took it for its own, and made its pills out of somebody else's batch (the mix didn't yield any). The beaker is taken out after fifteen seconds."
+	time_limit = 120 SECONDS
+	var/obj/item/reagent_containers/glass/beaker/theirs
+	var/freed = FALSE
+	/// How long before somebody's beaker comes out of the machine (never, for the stale one).
+	var/stays_for = 15 SECONDS
+
+/datum/bot_scenario/chem_brew/master_busy/brew()
+	return GLOB.bot_medicine_recipes[1] //bicaridine, a pill
+
+/datum/bot_scenario/chem_brew/master_busy/setup()
+	var/obj/machinery/chem_master/M = first_placed("M")
+	theirs = new(M)
+	theirs.reagents.add_reagent(/datum/reagent/water, 30)
+	M.beaker = theirs
+	M.update_icon()
+
+/datum/bot_scenario/chem_brew/master_busy/check()
+	var/obj/machinery/chem_master/M = first_placed("M")
+	if(stays_for && !freed && world.time >= start_time + stays_for)
+		freed = TRUE
+		M.replace_beaker()
+	if(bot_transcript_said("didn't yield"))
+		fail_reason = "made its pills out of the beaker somebody else had in the ChemMaster"
+		return BOT_GYM_FAIL
+	return ..()
+
+/// Nobody comes for it: after a minute and a half it takes it out and sets it down on the side.
+/datum/bot_scenario/chem_brew/master_busy/stale
+	name = "chem: a beaker nobody comes back for sits in the ChemMaster, so after a wait it's taken out and the bicaridine made"
+	time_limit = 180 SECONDS
+	stays_for = 0
