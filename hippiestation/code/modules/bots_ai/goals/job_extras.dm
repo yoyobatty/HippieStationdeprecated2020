@@ -47,7 +47,6 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 
 /// The bounty being worked, and where its things have got to.
 /datum/bot_bounty_plan
-	/// The board's bounty being worked.
 	var/datum/bounty/item/bounty
 	/// The types it's looking for (the top of what the bounty accepts)
 	var/list/roots
@@ -572,7 +571,6 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "getting something for a bounty"
-	/// The bounty it's getting for.
 	var/datum/bounty/item/bounty
 	/// What on it already counted for the bounty before it set out: not what it fetched
 	var/list/had
@@ -625,9 +623,7 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 /datum/bot_goal/bounty_carry
 	lawful = TRUE
 	doing = "seeing to a bounty"
-	/// Where to set it down.
 	var/atom/spot
-	/// What it's carrying.
 	var/datum/weakref/thing
 
 /datum/bot_goal/bounty_carry/New(obj/item/I, atom/where)
@@ -736,7 +732,6 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 /datum/bot_goal/claim_bounty
 	lawful = TRUE
 	doing = "claiming a bounty"
-	/// The bounty to claim at the console.
 	var/datum/bounty/bounty
 
 /datum/bot_goal/claim_bounty/New(obj/machinery/computer/bounty/C, datum/bounty/B)
@@ -942,9 +937,7 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 /// From room to room, and a look about at each and on the way: it ends the round the moment it sees somebody it can do something for.
 /datum/bot_step/paced/ward_stops
 	max_clicks = 80
-	/// Which stop it's on.
 	var/at = 1
-	/// Tries to get to this stop.
 	var/tries = 0
 	/// Not another look about for anybody hurt before this.
 	var/next_look = 0
@@ -1074,7 +1067,6 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 	max_clicks = 20
 	/// Who it has put a question to.
 	var/list/asked
-	/// Who it's asking about.
 	var/mob/living/carbon/human/suspect
 	/// Who's told it who.
 	var/mob/living/carbon/human/told_by
@@ -1278,9 +1270,7 @@ GLOBAL_LIST_INIT(bot_clown_rehearsals, list("practises a pratfall, carefully.", 
 /datum/bot_goal/forensic_report
 	lawful = TRUE
 	doing = "writing up a case"
-	/// The forensic scanner with the log to write up.
 	var/obj/item/detective_scanner/scanner
-	/// The paper report it printed.
 	var/datum/weakref/report
 
 /datum/bot_goal/forensic_report/New(obj/item/detective_scanner/S)
@@ -1446,7 +1436,6 @@ GLOBAL_LIST_EMPTY(bot_worked_cases)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "taking a statement"
-	/// The wanted list's entry for the assault.
 	var/datum/bot_wanted/entry
 
 /datum/bot_goal/work_assault/New(datum/bot_wanted/W, mob/living/carbon/human/victim)
@@ -1474,7 +1463,6 @@ GLOBAL_LIST_EMPTY(bot_worked_cases)
 /// A word with the victim, the scanner over them, and what they say.
 /datum/bot_step/paced/take_statement
 	max_clicks = 14
-	/// What the victim told it.
 	var/datum/bot_fact/account
 
 /datum/bot_step/paced/take_statement/start(datum/bot_brain/bot)
@@ -1684,9 +1672,7 @@ GLOBAL_LIST_EMPTY(bot_patrol_visited)
 /// Room to room: a stop at each, a look round and the odd word.
 /datum/bot_step/paced/patrol_stops_of_the_halls
 	max_clicks = 80
-	/// Which stop it's on.
 	var/at = 1
-	/// Tries to get to this one.
 	var/tries = 0
 
 /datum/bot_step/paced/patrol_stops_of_the_halls/start(datum/bot_brain/bot)

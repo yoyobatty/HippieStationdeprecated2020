@@ -296,7 +296,6 @@
 /// A stunprod comes out of the menu with no cell: one that'll hold a stun's worth (a high-capacity one, a basic cell won't take)
 /// goes in, from the bag or fetched. Anything else it made is done with.
 /datum/bot_step/cell_for_it
-	/// Whether it has sent for a cell already.
 	var/fetched = FALSE
 
 /datum/bot_step/cell_for_it/execute(datum/bot_brain/bot)
@@ -405,7 +404,6 @@
 /// Swings at the barricade with the heaviest thing on it until it comes apart, then picks up the planks.
 /datum/bot_step/paced/break_barricade
 	max_clicks = 30
-	/// The barricade to break.
 	var/obj/structure/barricade/wooden/barricade
 	/// Its tile (the planks fall there).
 	var/turf/where

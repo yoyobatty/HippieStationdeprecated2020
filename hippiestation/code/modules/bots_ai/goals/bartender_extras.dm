@@ -120,9 +120,7 @@ GLOBAL_LIST_INIT(bot_not_a_dish, typecacheof(list(/obj/item/reagent_containers/f
 /datum/bot_goal/drink_to_go
 	lawful = TRUE
 	doing = "taking a drink over to somebody"
-	/// The drink to take over.
 	var/obj/item/reagent_containers/food/drinks/drinkingglass/glass
-	/// Weakref of who it's for.
 	var/datum/weakref/who_ref
 
 /datum/bot_goal/drink_to_go/New(obj/item/reagent_containers/food/drinks/drinkingglass/G, mob/living/carbon/human/who)
@@ -251,9 +249,7 @@ GLOBAL_LIST_EMPTY(bot_gym_kitchen_turfs)
 /datum/bot_goal/kitchen_pass
 	lawful = TRUE
 	doing = "bringing a dish through from the kitchen"
-	/// The dish to carry through.
 	var/obj/item/dish
-	/// The bar table to put it on.
 	var/obj/structure/table/table
 
 /datum/bot_goal/kitchen_pass/New(obj/item/D, obj/structure/table/T)
@@ -346,9 +342,7 @@ GLOBAL_LIST_EMPTY(bot_gym_kitchen_turfs)
 /// Over to the bar's shotgun, picked up, and on to whoever's fighting.
 /datum/bot_goal/bar_shotgun
 	doing = "getting the shotgun"
-	/// The bar's shotgun it's going for.
 	var/obj/item/gun/ballistic/shotgun/doublebarrel/gun
-	/// Weakref of whoever's still fighting.
 	var/datum/weakref/brawler_ref
 
 /datum/bot_goal/bar_shotgun/New(obj/item/gun/G, mob/living/carbon/human/brawler)

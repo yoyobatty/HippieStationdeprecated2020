@@ -28,11 +28,9 @@
 #define BOT_KITCHEN_REACH 30
 
 /datum/bot_recipe
-	/// What it's called in the log ("steak").
 	var/name
 	/// What goes in, and how many of them make a batch worth starting the machine for.
 	var/ingredient
-	/// The machine it's made in (a microwave, a food processor, a deep fryer).
 	var/machine_type
 
 /datum/bot_recipe/boiled_eggs
@@ -347,9 +345,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_goal/cook_dish
 	lawful = TRUE
 	exclusive = TRUE //one cook to a machine
-	/// What's being made.
 	var/datum/bot_recipe/recipe
-	/// The table the dishes go out on.
 	var/obj/structure/table/counter
 	/// What came out of the machine, to be carried over and set down.
 	var/list/obj/item/dishes
@@ -446,7 +442,6 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_goal/fetch_ingredient
 	lawful = TRUE
 	doing = "getting ingredients"
-	/// What it's fetching.
 	var/ingredient_type
 
 /datum/bot_goal/fetch_ingredient/New(ingredient_type, atom/source)
@@ -517,9 +512,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /// At the machine: ingredients in one at a time, start it, wait for it, pick up what comes out.
 /datum/bot_step/paced/run_kitchen_machine
 	max_clicks = 40
-	/// The machine being run.
 	var/obj/machinery/machine
-	/// How many ingredients are in it.
 	var/loaded = 0
 	/// Whether it has been started (or, for a trip back for what was left, there's nothing to start).
 	var/started = FALSE
@@ -639,7 +632,6 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /// At the counter: each dish set down on the table.
 /datum/bot_step/paced/serve_dishes
 	max_clicks = 12
-	/// How many dishes it has put down.
 	var/served = 0
 
 /datum/bot_step/paced/serve_dishes/start(datum/bot_brain/bot)

@@ -36,7 +36,6 @@
 
 /// What a seed type is and does, read off one made for the purpose.
 /datum/bot_seed_info
-	/// The seed's type path.
 	var/species
 	/// Its name as the analyzer reads it ("Tomato Plants").
 	var/plantname
@@ -54,7 +53,6 @@
 	var/perennial = FALSE
 	/// The stats of a seed made fresh (what the vendor sells).
 	var/potency
-	/// Crop count.
 	var/yield
 	/// Growth cycles between harvests (lower is faster).
 	var/production
@@ -485,13 +483,10 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 
 /// What the line is after: one of the four stats or "bigger", which is all of them in a rough proportion.
 /datum/botany_line
-	/// The crop being bred.
 	var/species
-	/// Its name.
 	var/plantname
 	/// The one stat it goes for: "potency", "yield", "production", "endurance" or "bigger" (all four).
 	var/stat = "bigger"
-	/// How many trays it grows in at once.
 	var/trays_wanted = 2
 	/// The trays the line grows in.
 	var/list/trays = list()
@@ -499,15 +494,12 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/list/stock = list()
 	/// The score of the best stock so far (score_of()).
 	var/stock_score
-	/// The stats of that stock.
 	var/list/stock_stats
 	/// Where the line started, and the best the stats have been.
 	var/list/start_stats
 	/// The best score seen in any generation.
 	var/best_score
-	/// The stats of that best.
 	var/list/best_stats
-	/// Generations done so far.
 	var/generation = 0
 	/// Generations to go on for before it counts as done (or the target stat is reached).
 	var/max_generations = 3
@@ -531,7 +523,6 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/started
 	/// Errands given up on: a line with too many is abandoned.
 	var/failures = 0
-	/// The result has been shown off and put on the counter.
 	var/shown_off = FALSE
 	/// Asked Chemistry for what the stat wants.
 	var/asked_chems = FALSE
@@ -708,7 +699,6 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	return B != src
 
 /datum/bot_brain
-	/// The line it's breeding, if any.
 	var/datum/botany_line/botany_line
 	/// The line that last finished, so a gene project can build on its crop.
 	var/datum/botany_line/last_botany_line
@@ -1059,17 +1049,14 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 /// Puts pieces of the best lot through the extractor until there are seeds enough for every tray and the spares, and takes them.
 /datum/bot_step/paced/breed_select
 	max_clicks = 30
-	/// The seed extractor used.
 	var/obj/machinery/seed_extractor/extractor
 	/// The tray whose produce goes through it.
 	var/obj/machinery/hydroponics/winner
-	/// The pieces still to put through.
 	var/list/queue
 	/// The packets the extractor has put out and it hasn't picked up yet.
 	var/list/fresh
 	/// The packets it has picked up (the line's stock now).
 	var/list/got
-	/// How many packets the trays and spares want.
 	var/need = 0
 
 /datum/bot_step/paced/breed_select/start(datum/bot_brain/bot)
@@ -1177,7 +1164,6 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	return errand(list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/show_off_line()))
 
 /datum/bot_step/paced/show_off_line
-	/// Whether it has said its line.
 	var/announced = FALSE
 	/// How many it still has to set down on the counter.
 	var/left = 0
@@ -1300,7 +1286,6 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 
 /// Walks up to somebody and sets one down for them, the way anything is passed over in this game (lend_tool(), bot_chatter.dm).
 /datum/bot_goal/offer_produce
-	/// What it's carrying over to them.
 	var/obj/item/offered
 
 /datum/bot_goal/offer_produce/New(mob/living/who, obj/item/I)

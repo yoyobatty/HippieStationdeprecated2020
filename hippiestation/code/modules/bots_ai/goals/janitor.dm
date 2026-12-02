@@ -539,7 +539,6 @@
 /// it goes: one tile a stroke, a stroke every second and a half.
 /datum/bot_step/paced/mop_floor
 	max_clicks = 30
-	/// The tile being mopped.
 	var/turf/spot
 	/// Tiles mopped this stop (BOT_MOP_TILES_PER_STOP at most).
 	var/mopped = 0
@@ -784,9 +783,7 @@
 /// From stop to stop, and a look about at each and on the way: it ends the round the moment it sees something to clean.
 /datum/bot_step/paced/patrol_stops
 	max_clicks = 60
-	/// Which stop it's on.
 	var/at = 1
-	/// Tries to get to this one.
 	var/tries = 0
 	/// Not another look about for mess before this.
 	var/next_look = 0
