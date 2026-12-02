@@ -61,7 +61,9 @@ demanded, what is short in the fridge, what the chemist keeps for itself, then t
    presses eject, which otherwise drops the beaker on the floor: `recover_brew_beaker()` picks it up if that happens), and only counts the stage done
    if the beaker got where it was set.
 6. `load_beaker_into_master` (waits for somebody else's batch to come out, takes a stale one out after 90 s) and `produce_medicine` (transfer
-   to the buffer, the rest down the drain, create pills or patches or a bottle, gather them in the bag).
+   to the buffer, the rest down the drain, whatever else is in the buffer from an earlier batch back into the beaker and down the drain too
+   (`clear_leftovers()`), create pills or patches or a bottle, gather them in the bag). Each press is made from beside the machine: it steps
+   back up first if it was jostled off (`settle_at()`).
 7. `store_products`: the bag emptied into the fridge at one click, minus what the chemist keeps (`keeps_for_self()`).
 
 Give-ups: each batch given up with none made since doubles the wait before the next (2, 4, 8, 10 minutes; `chemistry_giveups`). A dispenser
@@ -94,9 +96,11 @@ Files: `gym/scenarios_chem.dm`, `gym/scenarios_bm2_chem.dm` (the planner, reques
 - Beakers: `only dirty beakers about`, `a box of beakers on the table`, `a grenade wants two beakers ... prints both`, and on the real
   Chemistry `with no loose beaker takes a box of them` (run it alone, with `MAP=hippiestation` or `MAP=metastation`).
 - Waits: `the second batch given up in a row`, `a dispenser found flat for the third time`, `asked for a medicine while its wait after two give-ups is on`.
-- Machines: `somebody else's beaker is in the heater`, `somebody else's batch is in the ChemMaster` (and the stale one), `knocked away from the heater`,
+- Machines: `somebody else's beaker is in the heater`, `somebody else's batch is in the ChemMaster` (and the stale one), `knocked away from the heater` and `from the ChemMaster while it makes the pills` (0 of 3 runs before, 3 of 3 after),
   `a dispenser with energy for a brew's first pour and not its second`, `the beaker with the brew in it lying on the floor`, and `two chemists make
   sodium fluoride at one heater and one ChemMaster` (a crowd: before the review one of the two lost its batch, 0 of 3 runs; after, 3 of 3).
+- The buffer: `somebody's charcoal left in the ChemMaster's buffer` (and with the machine left on destroy): before, every pill had 3.3 units of
+  charcoal in it, 0 of 4 runs clean; after, 4 of 4.
 - Doctors: `a doctor with nothing on leaves the medicine to the chemist` (and the one with no chemist), `only a beaker of water about for an empty cell`.
 
 ```
@@ -113,12 +117,19 @@ tools/bot_gym/ab_gym.sh "<filter>" 2 hippiestation/code/modules/bots_ai/goals/sy
   Nothing swaps the cell, upgrades the parts or asks Science for them yet.
 - A box of beakers is taken whole (it goes in the bag), not a few beakers out of it.
 - `move_to` counts a corner of a machine as arrived when the route ends there, and the game's `Adjacent()` sometimes says no across a table.
-  `run_chem_machine` now steps back up; the other steps (`load_beaker_into_dispenser`, `produce_medicine`) still log "can't reach" and fail. That is
-  in `bot_goals.dm`/`bot_movement.dm`.
-- Two `produced 0x ... pill` give-ups in bm5_ev1 are most likely a chemist jostled a tile off the ChemMaster between its first look and the create
-  button (the machine's own `canUseTopic()` refuses from there). `produce_medicine` checks it's adjacent once, at the start, and doesn't step back.
-- The ChemMaster's buffer is the machine's, not the beaker's: what doesn't make a whole pill stays in it and is mixed into the next batch (by
-  whoever makes it). Left as it is; a player empties the buffer, and a chemist could.
+  `run_chem_machine`, `produce_medicine` and the dispenser's eject step back up now (`step_back_up_to()`, `settle_at()` in `chem_lab.dm`); the
+  other steps (`load_beaker_into_dispenser`) still log "can't reach" and fail. The corner counting is in `bot_goals.dm`/`bot_movement.dm`.
+- Two `produced 0x ... pill` give-ups in bm5_ev1 were most likely a chemist jostled a tile off the ChemMaster between its first look and the
+  create button (the machine's own `canUseTopic()` refuses from there). Fixed by the step back, but never seen in a run as such: the gym moves
+  the chemist to prove it.
+- The ChemMaster's buffer is the machine's, not the beaker's: what doesn't make a whole pill stays in it. A chemist now empties other
+  reagents out of it before it makes its own pills (the same medicine left over stays and counts toward the batch). A saboteur's superboom
+  doesn't bother.
+- Medbay's techfab malfunctions on about one print in forty (`machinery/_machinery.dm`, Hippie's "scientist cremation": it sizzles, and a second
+  and a half later sets fire to most of the tiles within four). A chemist printing beakers runs that risk as a player does. One caught in it
+  drops what it holds to put itself out and gives the batch up (it tries again after the wait). Nothing makes it step out when the machine sizzles.
+  The gym's scenarios that print use `techfab/department/medical/steady` (`gym/scenarios_bm5_medical.dm`), which doesn't malfunction: two of them
+  failed about one run in fifty on the fire before that.
 - A batch's idle time at the heater (a stood-still minute) is a player's wait for the temperature, but the batch scanner flags it.
 - `hollow_goals.py` flags a batch every 13 game seconds at a timewarp of 12.5: that's a chemist at shift start filling the fridge, not a loop.
 - The planner (`reaction_planner.dm`) is covered by the sweeps in `scenarios_bm2_chem.dm` (`tools/bot_gym/chem_sweep.sh`), not by this review.

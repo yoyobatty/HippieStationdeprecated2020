@@ -38,6 +38,8 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 #define BOT_BEAKER_RINSES 3
 /// The most beakers it prints in one trip to the techfab.
 #define BOT_BEAKER_PRINT_MAX 3
+/// Times it empties somebody's leftovers out of the ChemMaster's buffer before it makes pills (the beaker takes so much at a time).
+#define BOT_BUFFER_LOTS 3
 /// Seconds it waits at the lathe for a print to turn up before it gives the beaker up.
 #define BOT_BEAKER_PRINT_WAITS 15
 /// A box of beakers this near or nearer is the one it takes, ahead of whatever single beaker is nearest.
@@ -781,6 +783,23 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	. = make_the_batch(bot)
 	bot.release_chem_machine(master) //the ChemMaster's free for the next chemist
 
+/// What else is in the buffer, back into the (emptied) beaker and down the drain, so it isn't made into the pills: the buffer is the machine's, not the
+/// beaker's, and what an earlier batch left in it goes into whatever is made next. Beaker-sized lots, up to three, if it won't take it all at once.
+/datum/bot_step/produce_medicine/proc/clear_leftovers(datum/bot_brain/bot, reagent_type)
+	for(var/lots in 1 to BOT_BUFFER_LOTS)
+		var/list/others = list()
+		for(var/datum/reagent/R in master.reagents.reagent_list)
+			if(R.type != reagent_type)
+				others[R.type] = R.volume
+		if(!others.len || QDELETED(master) || !master.beaker || !bot.settle_at(master))
+			return
+		if(!master.mode)
+			bot.press(master, "toggleMode") //its buttons move the buffer to the beaker when it's set to transfer
+		bot_log(bot, "[master]'s buffer has somebody's leftovers in it ([others.len] other reagent\s): into the beaker and down the drain")
+		for(var/other in others)
+			bot.press(master, "transfer", list("id" = "[other]", "amount" = others[other], "to" = "beaker"))
+		bot.empty_master_beaker(master)
+
 /// The buttons, as above.
 /datum/bot_step/produce_medicine/proc/make_the_batch(datum/bot_brain/bot)
 	if(!master || QDELETED(master) || !master.beaker)
@@ -806,6 +825,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	bot.press(master, "transfer", list("id" = "[reagent_type]", "amount" = amount, "to" = "buffer"))
 	bot.empty_master_beaker(master)
 	if(!hurry)
+		clear_leftovers(bot, reagent_type)
 		bot.human_pause(master)
 	if(!bot.settle_at(master))
 		return GOAL_STEP_FAIL
@@ -915,6 +935,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 #undef BOT_CHEM_SCREEN_MEMORY
 #undef BOT_BEAKER_RINSES
 #undef BOT_BEAKER_PRINT_MAX
+#undef BOT_BUFFER_LOTS
 #undef BOT_BEAKER_PRINT_WAITS
 #undef BOT_BEAKER_BOX_NEAR
 #undef BOT_BEAKER_LAB_REACH
