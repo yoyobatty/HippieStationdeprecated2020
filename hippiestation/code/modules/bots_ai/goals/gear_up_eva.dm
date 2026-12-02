@@ -242,8 +242,10 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 	eva_unready_logged = why
 	bot_log_verbose_line(src, "is_eva_ready: FALSE - [why]")
 
-/// Whether it's dressed to work in vacuum: a hardsuit or space suit with its helmet on, a mask and a tank breathing, boots that hold. A miner is ready_for_lavaland() instead (goals/mining.dm). Asked on every route search that might cross space.
-/datum/bot_brain/proc/is_eva_ready()
+/// Whether it's dressed to work in vacuum: a hardsuit or space suit with its helmet on, a mask and a tank breathing, boots that hold. A miner is ready_for_lavaland() instead (goals/mining.dm). Asked on every route search that might cross space, so it only looks.
+/// pulse_matters FALSE: boots that are on its feet but not switched the way the surroundings call for still count as ready, since the walk switches them
+/// (sync_magpulse(), called from bot_step_towards()) a beat before it leaves the floor. can_path_through_space() asks it so.
+/datum/bot_brain/proc/is_eva_ready(pulse_matters = TRUE)
 	if(QDELETED(owner))
 		return FALSE //its body's gone: asked by a route check that was already under way
 	if(is_miner())
@@ -283,7 +285,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 		if(!istype(boots, boots_type))
 			EVA_NOT_READY("shoes is [owner.shoes], need [boots_type]")
 			return FALSE
-		if(boots.magpulse != needs_mag_pulse())
+		if(pulse_matters && boots.magpulse != needs_mag_pulse())
 			EVA_NOT_READY("[boots] mag-pulse is [boots.magpulse ? "on" : "off"], needs to be [needs_mag_pulse() ? "on" : "off"]")
 			return FALSE
 	if(eva_unready_logged)
@@ -328,26 +330,17 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 // `simulated_only = !can_path_through_space(...)` at every get_path_to() call site in
 // bot_movement.dm and goals/acquire_tool.dm.
 //
-// If mag-pulse specifically is the only thing wrong (boots already worn, just not
-// toggled to match needs_mag_pulse() yet), fix it right here instead of just reporting
-// not-ready - confirmed in-game: a CE successfully grabbed the singularity generator
-// (remove_singularity_generator, setup_tesla_engine.dm), then failed to path it to
-// storage because mag-pulse read off at that exact tile, and the whole goal gave up
-// with a 1-2 minute cooldown (on_give_up(), failed_engine_parts) - the VERY NEXT tick's
-// ordinary eva-gearing check (handle_wander(), bot_brain.dm) turned mag-pulse on anyway,
-// one step too late to save the pursuit that had already given up by then. Unlike
-// fetching missing gear (a real trip, correctly left to the periodic eva-gearing goal),
-// toggling mag-pulse on already-worn boots is free and instant - a real player just
-// flips their own boots on, no reason a mid-pursuit repath should ever fail for it.
+// Boots that are worn but not switched to match needs_mag_pulse() yet don't make this FALSE
+// (is_eva_ready(FALSE)): confirmed in-game, a CE successfully grabbed the singularity generator
+// (remove_singularity_generator, setup_tesla_engine.dm), then failed to path it to storage because
+// mag-pulse read off at that exact tile, and the whole goal gave up with a 1-2 minute cooldown
+// (on_give_up(), failed_engine_parts) - the very next tick's ordinary eva-gearing check turned
+// mag-pulse on one step too late. This used to flip the boots HERE, in the route query: an instant
+// click on every look, from any caller, nowhere near a person's pace (bm5 review). A route query
+// only looks. The walk flips them: sync_magpulse(), a beat of its own, in bot_step_towards() just
+// before the step that leaves the floor, and equip_eva_gear() does it for gearing up.
 /datum/bot_brain/proc/can_path_through_space()
-	if(!is_eva_ready())
-		var/boots_type = get_job_boots_type()
-		if(boots_type)
-			var/obj/item/clothing/shoes/magboots/boots = owner.shoes
-			if(istype(boots, boots_type) && boots.magpulse != needs_mag_pulse())
-				telemetry_shortcut("attack_self", boots, null) //telemetry
-				boots.attack_self(owner)
-	if(!is_eva_ready() || (low_air_stay_in && !op_team)) //an operative has nowhere to refill, and the hardsuit's jetpack drinks from the same small tank
+	if(!is_eva_ready(FALSE) || (low_air_stay_in && !op_team)) //an operative has nowhere to refill, and the hardsuit's jetpack drinks from the same small tank
 		return FALSE
 	// Suited up is not the same as able to get about out there. Nothing moves in open space without something
 	// to push against - gravity, a wall or girder alongside, a lattice within a tile - or a jetpack
@@ -361,6 +354,26 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 	if(op_team)
 		return istype(jetpack) //goals/nuke_ops.dm: switched on a step before space and off again on a floor (op_mind_jetpack()), to make a small tank last
 	return istype(jetpack) && jetpack.on
+
+/// Switches the pulse of the magboots it's wearing to what the surroundings call for (needs_mag_pulse()): a click on the boots' own button,
+/// a beat after its last input (hand_beat()). SLEEPS, so for a walk's step or a goal's step, never for a route query. Does nothing without
+/// the boots its job's loadout names. Returns TRUE when it switched them (that was this step's input: the caller waits and tries the step again).
+/datum/bot_brain/proc/sync_magpulse()
+	var/boots_type = get_job_boots_type()
+	if(!boots_type || QDELETED(owner))
+		return FALSE
+	var/obj/item/clothing/shoes/magboots/boots = owner.shoes
+	if(!istype(boots, boots_type) || boots.magpulse == needs_mag_pulse())
+		return FALSE
+	hand_beat()
+	// The beat slept: still in those boots, still in need, still on its feet?
+	if(QDELETED(owner) || QDELETED(boots) || owner.shoes != boots || owner.incapacitated() || boots.magpulse == needs_mag_pulse())
+		return FALSE
+	var/pulse_on = needs_mag_pulse()
+	telemetry_shortcut("attack_self", boots, null) //telemetry
+	boots.attack_self(owner)
+	bot_log(src, "[pulse_on ? "activated" : "deactivated"] the mag-pulse traction system on [boots]")
+	return TRUE
 
 /datum/bot_brain
 	/// A failed gear-up isn't tried again before this. The next look used to be the very next wander tick.
@@ -561,11 +574,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 		// Only actually toggled when needs_mag_pulse() (above) says the surroundings
 		// call for it - not unconditionally the moment boots are worn. Bidirectional:
 		// turns back off again once the hazard's gone, same as it turns on for one.
-		var/desired_pulse = bot.needs_mag_pulse()
-		if(boots.magpulse != desired_pulse)
-			bot.telemetry_shortcut("attack_self", boots, null) //telemetry
-			boots.attack_self(H)
-			bot_log(bot, "[desired_pulse ? "activated" : "deactivated"] the mag-pulse traction system on [boots]")
+		bot.sync_magpulse() //paced: a beat of its own, not the same instant the boots went on
 
 	if(istype(H.wear_suit, /obj/item/clothing/suit/space/hardsuit))
 		var/obj/item/clothing/suit/space/hardsuit/suit = H.wear_suit
@@ -701,17 +710,44 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 	if(length(GLOB.bot_hull_breaches) && world.time >= bot.hull_work_blocked_until && bot_duty_of(/datum/bot_duty/patch_hull)?.applies_to(bot))
 		return FALSE
 	var/obj/item/clothing/shoes/magboots/boots = H.shoes
-	if(istype(boots) && boots.magpulse && H.has_gravity())
-		boots.attack_self(H)
-		bot_log(bot, "back inside - magboots off")
-	var/obj/item/clothing/suit/S = bot.slow_gear_suit()
-	if(!S)
+	var/pulse_to_switch_off = istype(boots) && boots.magpulse && H.has_gravity()
+	if(!pulse_to_switch_off && !bot.slow_gear_suit())
 		return FALSE
+	INVOKE_ASYNC(bot, TYPE_PROC_REF(/datum/bot_brain, take_eva_gear_off)) //one input at a time, as a person does it: process() can't wait on it
+	return TRUE
+
+/// The boots' pulse off, then the helmet, the tank in the suit's storage and the suit, each a beat (hand_beat()) after the one before; it
+/// was all four in one instant. Sleeps: started with INVOKE_ASYNC by the eva_gear_off duty, which looked at the air first and is looked at
+/// again after every beat, since the bot may have been pushed out into the middle of something in the meantime.
+/datum/bot_brain/proc/take_eva_gear_off()
+	var/mob/living/carbon/human/H = owner
+	var/obj/item/clothing/shoes/magboots/boots = H.shoes
+	if(istype(boots) && boots.magpulse && H.has_gravity())
+		hand_beat()
+		if(!eva_gear_off_still_fine() || H.shoes != boots || !boots.magpulse)
+			return
+		boots.attack_self(H)
+		bot_log(src, "back inside - magboots off")
+	var/obj/item/clothing/suit/S = slow_gear_suit()
+	if(!S)
+		return
 	var/obj/item/clothing/head/helmet = H.head
 	if(istype(helmet, /obj/item/clothing/head/helmet/space) || istype(helmet, /obj/item/clothing/head/radiation) || istype(helmet, /obj/item/clothing/head/bomb_hood))
-		bot.swap_out_worn(helmet, null)
+		hand_beat()
+		if(!eva_gear_off_still_fine())
+			return
+		swap_out_worn(helmet, null)
 	if(H.s_store) //the tank in its storage would go on the floor with it
-		bot.swap_out_worn(H.s_store, null)
-	bot.swap_out_worn(S, null)
-	bot_log(bot, "back inside with nothing out there - took off [S]")
-	return FALSE //nothing to walk to: it's done on the spot
+		hand_beat()
+		if(!eva_gear_off_still_fine())
+			return
+		swap_out_worn(H.s_store, null)
+	hand_beat()
+	if(!eva_gear_off_still_fine() || H.wear_suit != S)
+		return
+	swap_out_worn(S, null)
+	bot_log(src, "back inside with nothing out there - took off [S]")
+
+/// Still in air it can breathe, on its feet and not in a fight, after a beat of taking the EVA gear off (take_eva_gear_off()): the gear stays on if not.
+/datum/bot_brain/proc/eva_gear_off_still_fine()
+	return !QDELETED(owner) && owner.stat == CONSCIOUS && !owner.incapacitated() && state != BOT_STATE_COMBAT && air_is_breathable() && !air_under_threat()
