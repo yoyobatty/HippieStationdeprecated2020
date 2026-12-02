@@ -297,3 +297,79 @@
 
 /datum/bot_scenario/two_walkers_meet_in_a_corridor/release_run()
 	qdel(other)
+
+// ---------------------------------------------------------------------------------------------
+// A locked air alarm (the alarm's panel is locked until an ID it's set for unlocks it)
+// ---------------------------------------------------------------------------------------------
+
+/// A locked alarm and an ID that isn't its own: a player can't touch the panel. The bot said nothing and set the mode through the lock.
+/datum/bot_scenario/locked_alarm_wrong_id
+	name = "atmos: a locked air alarm its ID doesn't open is left alone, and Engineering is told once"
+	desc = "A Station Engineer, whose card isn't Atmospherics', sent to a severe alarm that's locked. It can't unlock it, so it doesn't change the mode; it radios Engineering that the alarm is locked."
+	job = "Station Engineer"
+	layout = list(
+		"###########",
+		"#B..a.....#",
+		"#.......e.#",
+		"###########")
+	time_limit = 15 SECONDS
+	var/mob/living/carbon/human/colleague
+
+/datum/bot_scenario/locked_alarm_wrong_id/setup()
+	for(var/turf/T in markers["a"])
+		place("a", new /obj/machinery/airalarm/gym_severe(T))
+
+/datum/bot_scenario/locked_alarm_wrong_id/post_spawn()
+	give_job_id(list(ACCESS_ENGINE))
+	brain.gym_scripted = FALSE //it speaks on the radio, as bots in the other asking scenarios do
+	colleague = second_bot(first_marker("e"), "Pat Engineer")
+	colleague.mind.assigned_role = "Station Engineer"
+
+/datum/bot_scenario/locked_alarm_wrong_id/make_goal()
+	return new /datum/bot_goal/clean_contamination()
+
+/datum/bot_scenario/locked_alarm_wrong_id/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/airalarm/AA = first_placed("a")
+	if(AA.mode == 8) //AALARM_MODE_CONTAMINATED
+		fail_reason = "set the mode on a locked alarm its ID doesn't open"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("is locked and my ID doesn't open it"))
+		return bot_transcript_said("called for a engineer") ? BOT_GYM_PASS : BOT_GYM_PENDING
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/locked_alarm_wrong_id/release_run()
+	qdel(colleague)
+
+/// The right ID: it unlocks the panel, sets the mode, and locks it again as it found it.
+/datum/bot_scenario/locked_alarm_right_id
+	name = "atmos: a locked air alarm its ID opens is unlocked, set, and locked again"
+	desc = "An Atmospheric Technician sent to a severe alarm that's locked. Its card opens it: the mode is changed and the panel locked behind it."
+	job = "Atmospheric Technician"
+	layout = list(
+		"###########",
+		"#B..a.....#",
+		"###########")
+	time_limit = 15 SECONDS
+
+/datum/bot_scenario/locked_alarm_right_id/setup()
+	for(var/turf/T in markers["a"])
+		place("a", new /obj/machinery/airalarm/gym_severe(T))
+
+/datum/bot_scenario/locked_alarm_right_id/post_spawn()
+	give_job_id(list(ACCESS_ATMOSPHERICS))
+
+/datum/bot_scenario/locked_alarm_right_id/make_goal()
+	return new /datum/bot_goal/clean_contamination()
+
+/datum/bot_scenario/locked_alarm_right_id/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/airalarm/AA = first_placed("a")
+	if(AA.mode != 8) //AALARM_MODE_CONTAMINATED
+		return BOT_GYM_PENDING
+	if(!bot_transcript_said("unlocked"))
+		fail_reason = "set the mode without unlocking the panel with its ID"
+		return BOT_GYM_FAIL
+	return AA.locked ? BOT_GYM_PASS : BOT_GYM_PENDING
