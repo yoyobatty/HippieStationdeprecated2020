@@ -13,7 +13,13 @@
 // One thing peculiar to this server: a mop carrying 4u or more leaves a puddle of its own water behind
 // (hippie chemistry turns it into a "chemicals" decal, reagents.dm handle_state_change()). That isn't a
 // mess - bot_is_mess() doesn't count a puddle of plain water or cleaner.
+//
+// How a Janitor comes to do this: /datum/bot_duty/janitor (BOT_DUTY_WORK, run by run_duties() from handle_wander(), bot_brain.dm) starts
+// with the gear (the JaniDrobe, once), then picks the worst mess it knows of that it can walk to (pick_mess(): blood and the like first),
+// a dead light, or goes on a round of the halls and departments (start_janitor_patrol()) to find some. Each job chains the next
+// (continue_janitor_round()). A call for the janitor over the radio (bot_requests.dm) puts a place on the list ahead of the rest.
 
+/// How far from itself (tiles) a janitor looks for mess, dead lights, water and kit.
 #define BOT_JANITOR_REACH 60
 /// Stains and fixtures a janitor keeps track of at most (the oldest go first)
 #define BOT_MESS_SEEN_MAX 200
@@ -44,8 +50,10 @@
 	var/list/janitor_recent_stops
 	/// Tiles this janitor has mopped clean, for the Bot Shift report.
 	var/tiles_mopped = 0
+	/// Dead light tubes it has swapped, for the Bot Shift report.
 	var/lights_replaced = 0
 
+/// Whether this bot cleans the station: a Janitor, or one covering for one (work_role(), bot_hopping.dm).
 /datum/bot_brain/proc/is_janitor_job()
 	return work_role() == "Janitor"
 
@@ -58,10 +66,12 @@
 
 /// Mess and dead lights it has seen (weakref -> TRUE): they stay known until they're mopped up or replaced
 /datum/bot_brain
+	/// Weakrefs of the mess and dead lights it has seen, known till they're mopped or replaced (knows_of_mess()).
 	var/list/mess_seen
 
 /// A Bot Gym arena's janitor knows what a scenario laid out, as ever, unless the scenario sets strict_mess
 /datum/bot_scenario
+	/// A scenario's janitor knows only what it has seen, as on the station, and not everything laid out in its arena.
 	var/strict_mess = FALSE
 
 /// Whether this janitor knows of that stain or dead fixture: in sight now (and then remembered), seen before and still there, or somewhere
@@ -83,11 +93,13 @@
 		return TRUE
 	return FALSE
 
+/// Whether A is on this level, within BOT_JANITOR_REACH of `from` (itself by default), and for a Bot Gym bot in its own arena.
 /datum/bot_brain/proc/janitor_in_reach(atom/A, atom/from)
 	if(!A || QDELETED(A) || A.z != owner.z || get_dist(from || owner, A) > BOT_JANITOR_REACH)
 		return FALSE
 	return !gym_run || get_area(A) == get_area(owner) //a Bot Gym bot only sees to its own arena
 
+/// Whether it's wearing shoes that don't slip (galoshes).
 /datum/bot_brain/proc/has_noslip_shoes()
 	var/obj/item/clothing/shoes/S = owner.shoes
 	return istype(S) && (S.clothing_flags & NOSLIP)
@@ -117,6 +129,7 @@
 		return 1
 	return 2
 
+/// Whether there's mess to mop on this tile (bot_is_mess()).
 /datum/bot_brain/proc/turf_has_mess(turf/T)
 	for(var/obj/effect/decal/cleanable/C in T)
 		if(bot_is_mess(C))
@@ -363,6 +376,7 @@
 
 /// A mop, a bucket, water in the bucket and the mop wet - each fetched or done in turn, one try apiece.
 /datum/bot_step/prepare_to_mop
+	/// Which kit it has already tried to get this time ("mop", "bucket", "water"): each once.
 	var/list/tried
 
 /datum/bot_step/prepare_to_mop/execute(datum/bot_brain/bot)
@@ -389,6 +403,8 @@
 	bot.stow_for_mopping(mop)
 	return GOAL_STEP_SUCCESS
 
+/// Sends it for a loose `item_type` (a mop, a bucket), the one there's a way to (janitor_kit_to_fetch()): GOAL_STEP_PENDING while it
+/// goes, GOAL_STEP_FAIL with none.
 /datum/bot_step/prepare_to_mop/proc/fetch(datum/bot_brain/bot, key, item_type)
 	if(key in tried)
 		bot_log(bot, "nowhere to get a [key]")
@@ -523,7 +539,9 @@
 /// it goes: one tile a stroke, a stroke every second and a half.
 /datum/bot_step/paced/mop_floor
 	max_clicks = 30
+	/// The tile being mopped.
 	var/turf/spot
+	/// Tiles mopped this stop (BOT_MOP_TILES_PER_STOP at most).
 	var/mopped = 0
 	/// The mop was just wetted from the bucket, which is still in a hand: back in the bag before the next stroke (stow_for_mopping()).
 	var/rewetted = FALSE
@@ -744,6 +762,7 @@
 /datum/bot_goal/janitor_patrol
 	lawful = TRUE
 	doing = "going round looking for something to clean"
+	/// The places of the round, nearest first.
 	var/list/stops
 
 /datum/bot_goal/janitor_patrol/New(list/L)
@@ -765,8 +784,11 @@
 /// From stop to stop, and a look about at each and on the way: it ends the round the moment it sees something to clean.
 /datum/bot_step/paced/patrol_stops
 	max_clicks = 60
+	/// Which stop it's on.
 	var/at = 1
+	/// Tries to get to this one.
 	var/tries = 0
+	/// Not another look about for mess before this.
 	var/next_look = 0
 
 /datum/bot_step/paced/patrol_stops/start(datum/bot_brain/bot)

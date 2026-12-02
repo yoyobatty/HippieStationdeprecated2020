@@ -13,17 +13,26 @@
 // in and an empty-handed click runs it (processor/interact()); a dish on a table sets it down. The fryer
 // takes one thing at a time: in with a click, out with an empty hand once it dings (deepfryer/attackby(),
 // attack_hand()), and left twice as long it's burnt.
+//
+// How a Cook comes to do this: /datum/bot_duty/cook (BOT_DUTY_WORK, run by run_duties() from handle_wander(), bot_brain.dm) takes an order
+// somebody called out first (next_food_order(), recipe_engine.dm), then asks the recipe engine for a dish (engine_dish_goal()); the
+// batches in this file are what it falls back on when the cookbook gives it nothing, and what it runs the machines with: the engine's
+// errands reuse run_kitchen_machine. Each dish chains the next (continue_cook_round()). A cook works the kitchen's side of the
+// counters (kitchen_side_spot()): the bar is on the other side of Meta's.
 
 /// Ingredients in one batch.
 #define BOT_COOK_BATCH 3
 /// The counter is stocked enough at this many plates.
 #define BOT_COOK_COUNTER_TARGET 6
+/// How far from itself a cook looks for a machine, an ingredient or a table.
 #define BOT_KITCHEN_REACH 30
 
 /datum/bot_recipe
+	/// What it's called in the log ("steak").
 	var/name
 	/// What goes in, and how many of them make a batch worth starting the machine for.
 	var/ingredient
+	/// The machine it's made in (a microwave, a food processor, a deep fryer).
 	var/machine_type
 
 /datum/bot_recipe/boiled_eggs
@@ -61,6 +70,7 @@
 
 GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 
+/// Every batch recipe as a datum (GLOB.bot_cook_menu): the old menu, used when the cookbook (recipe_engine.dm) has nothing.
 /proc/init_bot_cook_menu()
 	. = list()
 	for(var/path in subtypesof(/datum/bot_recipe))
@@ -69,9 +79,12 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_brain
 	/// Machine or ingredient source -> world.time before it's worth another try.
 	var/list/kitchen_blocked
+	/// Dishes it has put out on the counter this shift, for the Bot Shift report.
 	var/dishes_served = 0
+	/// Not another call over the radio that the kitchen's food is up before this.
 	var/next_food_call_time = 0
 
+/// Whether this bot cooks: a Cook, or one covering for one (work_role(), bot_hopping.dm).
 /datum/bot_brain/proc/is_cook_job()
 	return work_role() == "Cook"
 
@@ -83,6 +96,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	// A gym cook put down in the map's own kitchen has all of it, the cold room too (a subtype of the kitchen)
 	return gym_run ? (AR == get_area(owner) || (istype(AR, /area/crew_quarters/kitchen) && istype(get_area(owner), /area/crew_quarters/kitchen))) : istype(AR, /area/crew_quarters/kitchen)
 
+/// Whether A is in the kitchen and hasn't been written off lately (kitchen_blocked).
 /datum/bot_brain/proc/kitchen_usable(atom/A)
 	return in_kitchen(A) && !(LAZYACCESS(kitchen_blocked, A) > world.time)
 
@@ -119,6 +133,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_brain
 	/// What's set down in the kitchen, and the tick it was looked over (kitchen_census()).
 	var/list/kitchen_census
+	/// The world.time of that look: it's done once a tick.
 	var/kitchen_census_time = -1
 
 /// The areas in_kitchen() counts as this cook's kitchen: the station's kitchen and cold room; a Bot Gym cook's arena, and the map's kitchen
@@ -318,6 +333,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/cook_dish(R))
 
+/// Straight on to the next dish when one's put out, as a cook in the middle of a rush does: a slacker (low diligence) less reliably.
 /datum/bot_brain/proc/continue_cook_round()
 	if(prob((1 - diligence) * 40))
 		return
@@ -331,7 +347,9 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_goal/cook_dish
 	lawful = TRUE
 	exclusive = TRUE //one cook to a machine
+	/// What's being made.
 	var/datum/bot_recipe/recipe
+	/// The table the dishes go out on.
 	var/obj/structure/table/counter
 	/// What came out of the machine, to be carried over and set down.
 	var/list/obj/item/dishes
@@ -400,6 +418,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 
 /// A batch of the ingredient in the bag, fetched a source at a time. Makes do with fewer if that's all there is.
 /datum/bot_step/gather_ingredients
+	/// Trips for ingredients made so far for this batch (six at most).
 	var/fetches = 0
 
 /datum/bot_step/gather_ingredients/execute(datum/bot_brain/bot)
@@ -427,6 +446,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_goal/fetch_ingredient
 	lawful = TRUE
 	doing = "getting ingredients"
+	/// What it's fetching.
 	var/ingredient_type
 
 /datum/bot_goal/fetch_ingredient/New(ingredient_type, atom/source)
@@ -497,9 +517,13 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /// At the machine: ingredients in one at a time, start it, wait for it, pick up what comes out.
 /datum/bot_step/paced/run_kitchen_machine
 	max_clicks = 40
+	/// The machine being run.
 	var/obj/machinery/machine
+	/// How many ingredients are in it.
 	var/loaded = 0
+	/// Whether it has been started (or, for a trip back for what was left, there's nothing to start).
 	var/started = FALSE
+	/// Clicks spent waiting for it to finish.
 	var/waited = 0
 
 /datum/bot_step/paced/run_kitchen_machine/start(datum/bot_brain/bot)
@@ -510,6 +534,8 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	waited = 0
 	return istype(machine) && !QDELETED(machine) && bot.owner.Adjacent(machine)
 
+/// Whether the machine's still cooking: a microwave while it's operating, a food processor while it's processing (the fryer is waited on by
+/// fry_click(), a click at a time).
 /datum/bot_step/paced/run_kitchen_machine/proc/still_running()
 	var/obj/machinery/microwave/W = machine
 	if(istype(W))
@@ -613,6 +639,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /// At the counter: each dish set down on the table.
 /datum/bot_step/paced/serve_dishes
 	max_clicks = 12
+	/// How many dishes it has put down.
 	var/served = 0
 
 /datum/bot_step/paced/serve_dishes/start(datum/bot_brain/bot)
