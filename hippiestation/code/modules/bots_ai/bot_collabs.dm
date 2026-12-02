@@ -162,9 +162,24 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 		// Not while it's still riding the MULE: a scientist went for the silver on its way, lost it, and the crate was forgotten
 		if(!isturf(C.loc) || LAZYACCESS(bot.unpack_blocked, REF(C)) > world.time)
 			continue
+		// Nor while the MULE that set it down is still stood on it: the crate won't open under it, and three engineers and doctors tried the glass
+		// sheets crate at Medbay's beacon four times each in ten minutes (batch bm5_ev1, run2 and run8, 12 give-ups). Whoever sees the MULE there waits.
+		if(bot_crate_pinned_down(C))
+			continue
 		if(!(delivery[1] in mine) || bot.taken_by_another(C) || !bot.can_walk_lawfully_to(C))
 			continue
 		if(bot.assign_goal(new /datum/bot_goal/unpack_crate(C, delivery[2])))
+			return TRUE
+	return FALSE
+
+/// Whether something's stood on a crate that stops it opening (closets.dm can_open()): a MULE sets its load down on its own tile and sits there
+/// till it's driven off, and anybody stood on a crate is as much in the way. Nothing a bot can do about but come back.
+/proc/bot_crate_pinned_down(obj/structure/closet/crate/C)
+	var/turf/T = get_turf(C)
+	if(!T || C.opened)
+		return FALSE
+	for(var/mob/living/L in T)
+		if(L.anchored || (C.horizontal && L.density && L.mob_size > MOB_SIZE_TINY))
 			return TRUE
 	return FALSE
 
@@ -202,7 +217,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 		GLOB.bot_delivered_crates -= C
 		bot_log(bot, "[C]'s been emptied already - nothing to collect")
 		return
-	LAZYSET(bot.unpack_blocked, REF(C), world.time + 2 MINUTES)
+	LAZYSET(bot.unpack_blocked, REF(C), world.time + (istype(C) && bot_crate_pinned_down(C) ? 20 SECONDS : 2 MINUTES))
 
 /// Anything of `wanted` (any item, if null) still in the crate or on its tile
 /proc/bot_crate_has_left(obj/structure/closet/crate/C, wanted)
