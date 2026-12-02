@@ -924,7 +924,7 @@
 
 /datum/bot_scenario/botany/bm2/breed_perennial
 	name = "bm2 botany: breeds watermelons, which stay in the tray when harvested"
-	desc = "A perennial crop: a harvest doesn't empty the tray, so after each pick of the best the stock is planted by digging the old vines out with a spade. Two generations later the line's overall score is above where watermelons start."
+	desc = "A perennial crop: a harvest doesn't empty the tray, so after each pick of the best the stock is planted by digging the old vines out with a spade. Three generations later the line's overall score is above where watermelons start."
 	layout = list(
 		"###############",
 		"#B............#",
@@ -954,7 +954,7 @@
 		return BOT_GYM_PENDING
 	var/gens = L.vars["generation"]
 	var/best = L.vars["best_score"]
-	if(gens < 2 || isnull(best))
+	if(gens < 3 || isnull(best)) //what a generation's seeds are is a dice roll (E-Z-Nutrient mutates them): two generations failed some runs by chance
 		return BOT_GYM_PENDING
 	var/start = call(L, "score_of")(L.vars["start_stats"])
 	if(best <= start)
@@ -1401,7 +1401,7 @@
 
 /datum/bot_scenario/botany/bm2/breed_sunflowers
 	name = "bm2 botany: breeds sunflowers, whose crop is a bloom, not food"
-	desc = "A potency line on sunflowers: the blooms are picked up off the floor, read, the best one's seeds taken out through the extractor, and two generations later the line's potency is above where it started."
+	desc = "A potency line on sunflowers: the blooms are picked up off the floor, read, the best one's seeds taken out through the extractor, and three generations later the line's potency is above where it started."
 	layout = list(
 		"###############",
 		"#B............#",
@@ -1431,7 +1431,7 @@
 		return BOT_GYM_PENDING
 	var/gens = L.vars["generation"]
 	var/best = L.vars["best_score"]
-	if(gens < 2 || isnull(best))
+	if(gens < 3 || isnull(best)) //a dice roll as for the watermelons
 		return BOT_GYM_PENDING
 	var/list/start = L.vars["start_stats"]
 	if(best <= start["potency"])
