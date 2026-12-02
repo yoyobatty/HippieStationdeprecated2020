@@ -1231,10 +1231,35 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 	GLOB.bot_keyword_areas[keywords] = list(unwanted, length(GLOB.teleportlocs), matches)
 	return matches
 
+/// How many times a stroll's area is picked again when the one that came up isn't somewhere it has any business (wander_area_ok()).
+#define BOT_WANDER_AREA_TRIES 4
+
+/// Whether a stroll may be set for somewhere in this area, going by who the room belongs to rather than whether the doors would open for
+/// it (they usually do: the route search is only asked once the spot is picked). Not maintenance without a maintenance ID, and not the
+/// staff-only rooms of a department it doesn't work in (bot_staff_of(), bot_witness.dm): a stroll through Engineering by a bartender
+/// was a trespass call, and the batch bm5_ev1 had 316 of its 472 "can somebody let me out" calls (bot_requests.dm) from bots whose last
+/// stroll had taken them somewhere they couldn't get back out of (a bartender 306 s in Port Engineering, a doctor 294 s in
+/// Xenobiology). Where it is already always passes: somebody who has strayed can walk about, and gets out the same way. A department
+/// standing open is somewhere the crew look round for their own reasons, the visit_open_department duty (bot_departments.dm).
+/datum/bot_brain/proc/wander_area_ok(area/A)
+	if(!A || A == get_area(owner))
+		return TRUE
+	if(istype(A, /area/maintenance))
+		var/obj/item/card/id/card = route_card()
+		if(!(ACCESS_MAINT_TUNNELS in card?.access))
+			return FALSE
+	var/list/staff = bot_staff_of(A)
+	return !staff || (work_role() in staff)
+
 /datum/bot_brain/proc/pick_poi_destination()
 	if(!length(GLOB.teleportlocs))
 		return null
-	var/area/AR = pick_department_biased_area()
+	var/area/AR
+	for(var/tries in 1 to BOT_WANDER_AREA_TRIES) // a stroll somewhere it has no business is put back for another pick, not turned into a short one
+		AR = pick_department_biased_area()
+		if(AR && wander_area_ok(AR))
+			break
+		AR = null
 	if(!AR)
 		return null
 	var/cooldown = LAZYACCESS(failed_areas, AR)
@@ -1295,7 +1320,7 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 	for(var/turf/T in orange(6, get_turf(owner)))
 		turfs += T
 	for(var/turf/candidate as anything in shuffle(turfs))
-		if(!is_wanderable_turf(candidate))
+		if(!is_wanderable_turf(candidate) || !wander_area_ok(get_area(candidate)))
 			continue
 		return candidate
 	return null
@@ -1481,3 +1506,5 @@ GLOBAL_LIST_INIT(bot_snack_vendors, typecacheof(list(
 	/obj/machinery/vending/sovietsoda,
 	/obj/machinery/vending/sustenance,
 )))
+
+#undef BOT_WANDER_AREA_TRIES

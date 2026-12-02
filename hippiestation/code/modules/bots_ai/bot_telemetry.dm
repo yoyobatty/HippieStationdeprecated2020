@@ -39,6 +39,12 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	/// Last time the bot moved, acted or produced an event.
 	var/telemetry_last_activity = 0
 	var/telemetry_idle_since = 0
+	/// What the bot was doing while it stood still: sat in a chair at any point of the stretch, and the first thing it was waiting for
+	/// ("asked", a duty's name, "hangout"). The idle event reports these from the stretch, not from the moment it ends: a bot that sat
+	/// at its desk for four minutes and was up on a new goal when the stretch closed was written down as stood about with a goal
+	/// (idle_scan.py's "visit_department stood 273 s" was a Cargo Technician sat in the Cargo Office).
+	var/telemetry_idle_sat = FALSE
+	var/telemetry_idle_why
 	/// The last sample it was down, asleep or dead on: a stretch of lying in crit isn't one of standing frozen (idle_scan.py counted 300 s ones).
 	var/telemetry_down_at = 0
 	/// Believability counters, summarised by the Bot Gym. Keys: see telemetry_flag().
@@ -203,15 +209,24 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	if(idle_for >= BOT_TELEMETRY_IDLE_THRESHOLD && owner.stat == CONSCIOUS && !incapacitated)
 		if(!telemetry_idle_since)
 			telemetry_idle_since = max(telemetry_last_activity, telemetry_down_at)
+			telemetry_idle_sat = FALSE
+			telemetry_idle_why = null
+		// Noted on every sample of the stretch, since what ends it (a new goal, getting up) is not what it was doing all that while
+		if(owner.buckled)
+			telemetry_idle_sat = TRUE
+		telemetry_idle_why ||= holding_duty ? bot_telemetry_short(holding_duty.type) : (world.time < stand_still_until ? "asked" : (world.time < hangout_until ? "hangout" : null))
 	else if(telemetry_idle_since)
 		var/duration = world.time - telemetry_idle_since
 		telemetry_idle_since = 0
 		telemetry_flag("idle_3s")
 		// "sit" and "why" say whether it was sat down (a break, a hangout) or waiting on something on purpose, which a watcher
-		// doesn't take for a freeze, against standing with nothing at all (tools/bot_gym/idle_scan.py).
+		// doesn't take for a freeze, against standing with nothing at all (tools/bot_gym/idle_scan.py). Of the stretch, not of the
+		// instant it ended: see telemetry_idle_sat.
 		telemetry_write(list("k" = "e", "ev" = "idle", "dur" = duration, "x" = T?.x, "y" = T?.y, "z" = T?.z,
-			"g" = bot_telemetry_short(current_goal?.type), "st" = state, "pk" = pursuing_kind, "sit" = owner.buckled ? 1 : 0,
-			"why" = holding_duty ? bot_telemetry_short(holding_duty.type) : (world.time < stand_still_until ? "asked" : (world.time < hangout_until ? "hangout" : null))))
+			"g" = bot_telemetry_short(current_goal?.type), "st" = state, "pk" = pursuing_kind, "sit" = (telemetry_idle_sat || owner.buckled) ? 1 : 0,
+			"why" = telemetry_idle_why || (holding_duty ? bot_telemetry_short(holding_duty.type) : (world.time < stand_still_until ? "asked" : (world.time < hangout_until ? "hangout" : null)))))
+		telemetry_idle_sat = FALSE
+		telemetry_idle_why = null
 
 /// The twice-a-second "where and what" line. "u" is the urgency the brain last worked out (get_urgency() would work out the air
 /// again whenever the brain hadn't this tick).
