@@ -1,3 +1,10 @@
+/// A weapon with at least this much force can smash a door or a table (a fire axe is 24 wielded).
+#define BOT_STRONG_FORCE 20
+/// What it takes a fire axe to hit for when asking whether smashing a door beats hacking it, with the axe not yet in hand.
+#define BOT_FIREAXE_FORCE 24
+/// A welder with less fuel than this isn't trusted with the job a shielded airlock takes.
+#define BOT_STRIP_FUEL 12
+
 // What a bot does with its hands and with what's in its way: clicks, carrying, tools, and getting past doors and the like.
 //
 // The player pathway: a person reaches for a thing (a click, after a beat), takes it up in a free hand, puts it away on the belt or in the
@@ -854,9 +861,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		// held). Falls through to climbing if the swing does nothing.
 		if(istype(S, /obj/structure/table) && has_strong_weapon() && destruction_allowed()) //calm bots climb instead
 			var/obj/item/smasher = owner.get_active_held_item()
-			if(!smasher || smasher.force < 20)
+			if(!smasher || smasher.force < BOT_STRONG_FORCE)
 				smasher = ready_fireaxe() || smasher
-			if(smasher && smasher.force >= 20)
+			if(smasher && smasher.force >= BOT_STRONG_FORCE)
 				var/table_integrity = S.obj_integrity
 				bot_log(src, "smashing [S] out of the way with [smasher]")
 				use_item_on(smasher, S, TRUE)
@@ -1103,7 +1110,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 
 // A carried welder that's nearly out of fuel - stripping one shielded airlock burns
 // roughly 6-8 units, and an empty welder silently blocks every shielded door after it.
-/datum/bot_brain/proc/welder_needs_fuel(threshold = 12)
+/datum/bot_brain/proc/welder_needs_fuel(threshold = BOT_STRIP_FUEL)
 	var/obj/item/weldingtool/W = find_carried_tool(/obj/item/weldingtool)
 	return W && W.get_fuel() < threshold
 
@@ -1115,16 +1122,16 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /datum/bot_brain/proc/should_smash_instead(obj/machinery/door/D)
 	if(!has_strong_weapon())
 		return FALSE
-	var/weapon_force = 24
+	var/weapon_force = BOT_FIREAXE_FORCE //the axe it would take up
 	var/obj/item/held = owner.get_active_held_item()
-	if(held && held.force >= 20)
+	if(held && held.force >= BOT_STRONG_FORCE)
 		weapon_force = held.force
 	if(weapon_force < D.damage_deflection)
 		return FALSE
 	var/obj/machinery/door/airlock/A = D
 	if(!istype(A) || !A.wires)
 		return TRUE //nothing to hack it with anyway
-	if(A.security_level && welder_needs_fuel(12))
+	if(A.security_level && welder_needs_fuel(BOT_STRIP_FUEL))
 		return TRUE
 	return FALSE
 
@@ -1166,7 +1173,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /datum/bot_brain/proc/has_strong_weapon()
 	var/obj/item/A = owner.get_active_held_item()
 	var/obj/item/B = owner.get_inactive_held_item()
-	if((A && A.force >= 20) || (B && B.force >= 20))
+	if((A && A.force >= BOT_STRONG_FORCE) || (B && B.force >= BOT_STRONG_FORCE))
 		return TRUE
 	return !!find_carried_tool(/obj/item/twohanded/fireaxe)
 
@@ -1220,9 +1227,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 // broken, acquire_captains_id.dm) - a fireaxe and similar are well above that.
 /datum/bot_brain/proc/try_smash_door(obj/machinery/door/D)
 	var/obj/item/weapon = owner.get_active_held_item() || owner.get_inactive_held_item()
-	if(!weapon || weapon.force < 20)
+	if(!weapon || weapon.force < BOT_STRONG_FORCE)
 		weapon = ready_fireaxe() || weapon
-	if(!weapon || weapon.force < 20)
+	if(!weapon || weapon.force < BOT_STRONG_FORCE)
 		bot_log(src, "nothing strong enough in hand to smash [D] (holding [weapon ? weapon : "nothing"])")
 		return FALSE
 	var/integrity_before = D.obj_integrity
@@ -2265,3 +2272,7 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		if(!AM.CanPass(owner, here))
 			return AM
 	return null
+
+#undef BOT_STRONG_FORCE
+#undef BOT_FIREAXE_FORCE
+#undef BOT_STRIP_FUEL
