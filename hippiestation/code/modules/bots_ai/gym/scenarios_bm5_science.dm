@@ -170,3 +170,47 @@
 		fail_reason = "went for an anomaly it couldn't reach and gave the goal up"
 		return BOT_GYM_FAIL
 	return world.time - start_time > 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Nanites (goals/nanites.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// A nanite chamber console the operator has no way to (a wall, no door), with a volunteer on the chamber's side who could get in: no goal
+/// is started and given up. Before the fix the scientist set off for the console, found no path, gave up, and went again three minutes
+/// later (bm5_ev1 run6, Jean Kovac shut in Chemistry: five give-ups on the console). Run by name: whether anybody has nanites is station-wide.
+/// Letters: N the chamber, K its console, C the volunteer.
+/datum/bot_scenario/duty/nanites_unreachable
+	name = "science: a nanite console it has no way to isn't gone for, with a volunteer there who could get in"
+	desc = "The chamber and its console behind a wall with no door, a volunteer beside them. The scientist leaves it: no goal is started and given up."
+	duty_type = /datum/bot_duty/nanites
+	job = "Scientist"
+	time_limit = 15 SECONDS
+	layout = list(
+		"##########",
+		"#B...#NK.#",
+		"#....#..C#",
+		"##########")
+	var/mob/living/carbon/human/volunteer
+
+/datum/bot_scenario/duty/nanites_unreachable/setup()
+	var/obj/machinery/nanite_chamber/chamber = place("N", new /obj/machinery/nanite_chamber(first_marker("N")))
+	var/obj/machinery/computer/nanite_chamber_control/K = place("K", new /obj/machinery/computer/nanite_chamber_control(first_marker("K")))
+	K.find_chamber()
+	SSresearch.science_tech.research_node_id("nanite_base", TRUE)
+
+/datum/bot_scenario/duty/nanites_unreachable/post_spawn()
+	..()
+	volunteer = second_bot(first_marker("C"), "Vera Volunteer")
+	GLOB.bot_crew_members |= volunteer
+
+/datum/bot_scenario/duty/nanites_unreachable/release_run()
+	GLOB.bot_crew_members -= volunteer
+	return ..()
+
+/datum/bot_scenario/duty/nanites_unreachable/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.nanite_blocked_until) //set only when a nanite errand is given up
+		fail_reason = "went for a console it couldn't reach and gave the goal up"
+		return BOT_GYM_FAIL
+	return world.time - start_time > 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING

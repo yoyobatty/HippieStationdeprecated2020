@@ -51,6 +51,10 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 	for(var/obj/machinery/computer/nanite_chamber_control/C as anything in bot_instances_of(/obj/machinery/computer/nanite_chamber_control))
 		if(QDELETED(C) || C.z != owner.z || (C.stat & (BROKEN|NOPOWER)) || !in_science(C) || taken_by_another(C))
 			continue
+		// One it can't walk to by doors its own ID opens, a scientist shut in Chemistry say (bm5_ev1 run6: Jean Kovac, five give-ups on a
+		// console it had no path to, a volunteer found each time that could have got in), isn't one to go and run
+		if(!can_walk_lawfully_to(C))
+			continue
 		if(!C.chamber)
 			C.find_chamber()
 		var/obj/machinery/nanite_chamber/N = C.chamber
