@@ -34,6 +34,25 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 				return G
 	return null
 
+/// A gym arena that stands for the armory (the real one's an /area/ai_monitored/security/armory, which an arena can't be)
+/area/var/bot_armory_stand_in = FALSE
+
+/proc/bot_is_armory_area(area/A)
+	return istype(A, /area/ai_monitored/security/armory) || A?.bot_armory_stand_in
+
+/// Whether T is in the armory while it's locked down: the Warden's routine shuts its shutters (bot_departments.dm panel_opinion()),
+/// so a stroll into it is a trip to open them again, and a Warden and an officer did that every 90 s of their first ten minutes,
+/// shut, open, shut, open (bm5_ev1 runs 3, 5, 7, 9, 11: "work_panel on Door Shutters" 5-6 times in 9 minutes). Open for red alert or
+/// an order, or with its shutters up, it's an ordinary room again. The armory round (below) opens them for a reason of its own.
+/proc/bot_in_locked_armory(turf/T)
+	var/area/A = get_area(T)
+	if(!bot_is_armory_area(A) || bot_armory_authorised() || bot_armory_open_for_security())
+		return FALSE
+	for(var/obj/machinery/door/poddoor/D as anything in bot_instances_of(/obj/machinery/door/poddoor))
+		if(!QDELETED(D) && D.density && get_area(D) == A)
+			return TRUE
+	return FALSE
+
 /datum/bot_duty/armory_round
 	name = "checking the armory"
 	jobs = list("Warden")

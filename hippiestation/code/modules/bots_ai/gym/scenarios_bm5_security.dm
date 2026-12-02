@@ -142,4 +142,115 @@
 			return BOT_GYM_FAIL
 	return world.time > start_time + 4 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+// ---------------------------------------------------------------------------------------------
+// The Warden's armory routine (bot_departments.dm button_for(), goals/warden_armory.dm bot_in_locked_armory())
+// ---------------------------------------------------------------------------------------------
+
+/// The room the armory shutters close off: a department of Security's, standing for the armory (bot_is_armory_area()).
+/area/bot_gym/armory_stand_in
+	name = "Armory (gym)"
+	department = "security"
+	bot_armory_stand_in = TRUE
+
+/// Shutters that stand open, a button for them outside the room (o), another inside it (i, made first, so the old first-button rule
+/// picked it) and the room's tiles (q). The Warden is in the corridor.
+/datum/bot_scenario/duty/panel/armory_shutters
+	name = "warden: shuts the armory's shutters from the button outside it, not shut in with the one inside"
+	desc = "bm5_ev1 runs 3, 5, 7, 9, 11 (Hippie): the Warden's routine is to keep the armory shut, and it took the first button of the set, the one inside the armory: 5-6 times in the first ten minutes it shut the shutters on itself, wandered about in there and pressed it again to get out. With a button outside the room as well, it uses that and stays out."
+	job = "Warden"
+	layout = list(
+		"###############",
+		"#B...o...pqqqq#",
+		"###############")
+	time_limit = 40 SECONDS
+	var/area/bot_gym/armory_stand_in/room
+
+/datum/bot_scenario/duty/panel/armory_shutters/build_tile(turf/T, char)
+	switch(char)
+		if("p")
+			door_id = "bot_gym_panel_[REF(src)]"
+			var/obj/machinery/door/poddoor/shutters/preopen/D = new(T)
+			D.id = door_id
+			place(char, D)
+		else
+			return ..()
+
+/datum/bot_scenario/duty/panel/armory_shutters/setup()
+	room = new
+	for(var/mark in list("p", "q"))
+		for(var/turf/T as anything in markers[mark])
+			var/area/old_area = T.loc
+			old_area.contents -= T
+			room.contents += T
+			T.change_area(old_area, room)
+	// The inner button first
+	for(var/where in list("inner", "outer"))
+		var/obj/machinery/button/door/B = new(where == "inner" ? markers["q"][2] : first_marker("o"))
+		B.id = door_id
+		B.name = "Armory Shutters"
+		B.req_access = list()
+		B.req_one_access = list()
+		B.device = new /obj/item/assembly/control(B)
+		var/obj/item/assembly/control/C = B.device
+		C.id = door_id
+		place(where, B)
+
+/datum/bot_scenario/duty/panel/armory_shutters/post_spawn()
+	arena_area.department = "security"
+
+/datum/bot_scenario/duty/panel/armory_shutters/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	if(!D.density || D.operating)
+		return BOT_GYM_PENDING
+	if(get_area(bot) == room)
+		fail_reason = "shut the armory's shutters standing in the armory, with the button inside"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/panel/armory_shutters/stroll
+	name = "warden: no stroll into the armory while its shutters are down"
+	desc = "bm5_ev1: the shutters down, an idle Warden's stroll picked a tile inside, and its way in was to press the button and open them again. With them down (and no red alert or order) the armory isn't somewhere to stroll to; with them up, or open for Security, it is."
+	time_limit = 12 SECONDS
+	station_wide = TRUE //GLOB.bot_armory_open_until is the whole station's: run by name, one at a time
+	var/stage = 0
+
+/datum/bot_scenario/duty/panel/armory_shutters/stroll/issue_goal()
+	return //asked about strolls directly, not given the routine
+
+/datum/bot_scenario/duty/panel/armory_shutters/stroll/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	var/turf/inside = markers["q"][1]
+	switch(stage)
+		if(0)
+			if(!brain.is_wanderable_turf(inside))
+				fail_reason = "SETUP: the armory isn't somewhere to stroll to with its shutters up"
+				return BOT_GYM_FAIL
+			INVOKE_ASYNC(D, TYPE_PROC_REF(/obj/machinery/door, close))
+			stage = 1
+		if(1)
+			if(D.density && !D.operating)
+				if(brain.is_wanderable_turf(inside))
+					fail_reason = "a stroll could pick [bot_coord(inside)], in the armory with its shutters down"
+					return BOT_GYM_FAIL
+				for(var/i in 1 to 20)
+					if(brain.pick_local_destination() in markers["q"])
+						fail_reason = "picked a tile in the armory, shutters down, to stroll to"
+						return BOT_GYM_FAIL
+				GLOB.bot_armory_open_until = world.time + 1 MINUTES //open for Security, red alert or an order
+				stage = 2
+		if(2)
+			if(!brain.is_wanderable_turf(inside))
+				fail_reason = "the armory's still off limits once it's been opened for Security"
+				return BOT_GYM_FAIL
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/panel/armory_shutters/stroll/release_run()
+	GLOB.bot_armory_open_until = 0
+	return ..()
+
 // END block1

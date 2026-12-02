@@ -1523,6 +1523,11 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 			return TRUE
 	return bot_in_holding_cell(T)
 
+/// Security's own places that nobody strolls into with nothing to do (is_wanderable_turf()): an empty cell, the holding cell, and
+/// the armory while its shutters are down (bot_in_locked_armory(), goals/warden_armory.dm).
+/proc/bot_security_no_stroll(turf/T)
+	return bot_in_idle_cell(T)
+
 /proc/bot_find_cell_locker(obj/machinery/door_timer/T)
 	return locate(/obj/structure/closet/secure_closet/brig) in T.targets
 

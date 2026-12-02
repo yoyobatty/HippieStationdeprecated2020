@@ -291,7 +291,7 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 			return TRUE
 		return keen ? TRUE : null
 	// The armory's a matter of routine, and that's the Warden's.
-	if(P.department == "security" && work_role() == "Warden" && istype(get_area(P.doors[1]), /area/ai_monitored/security/armory))
+	if(P.department == "security" && work_role() == "Warden" && bot_is_armory_area(get_area(P.doors[1])))
 		return TRUE
 	return P.shut_for_threat ? FALSE : null
 
@@ -316,7 +316,7 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 		var/mob/living/threat = here
 		if(P.kind == BOT_PANEL_LOCKDOWN && (P.department == "command" || (P.department == "security" && bot_in_nanosuit(anywhere))))
 			threat = anywhere
-		if(threat && bot_armory_authorised() && P.department == "security" && length(P.doors) && istype(get_area(P.doors[1]), /area/ai_monitored/security/armory)) //length(): a panel whose doors have all been blown out
+		if(threat && bot_armory_authorised() && P.department == "security" && length(P.doors) && bot_is_armory_area(get_area(P.doors[1]))) //length(): a panel whose doors have all been blown out
 			threat = null //red alert: the armory opens for the officers to arm up (goals/security_tactics.dm)
 		var/shut = panel_opinion(P, threat)
 		if(isnull(shut) || shut == P.is_shut() || P.moving())
