@@ -186,3 +186,42 @@
 		fail_reason = "set off for the mine again [(world.time - start_time) / 10] s after a trip of twenty seconds"
 		return BOT_GYM_FAIL
 	return world.time > start_time + time_limit - 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Digging with a goliath looking on
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift batch bm5_ev1 run1: Lane Sorensen stood at a rock face for four game minutes with the step "gone quiet": a beast within five
+/// tiles that fight_fauna() counted as seen to without a shot taken or a step made (a window or lava between them), and dig_out_ore asked
+/// again every third of a second. The goliath here is behind glass with its brain off: no shot gets through the window, and it isn't coming.
+/datum/bot_scenario/mining/goliath_behind_glass
+	name = "supply: a miner digs a seam with a goliath looking on from behind a window"
+	desc = "Two seams to dig beside a window, and a goliath on the other side of it with its brain off. The accelerator can't get a shot through the glass: the miner goes on digging all the same, and has the ore in its satchel."
+	time_limit = 90 SECONDS
+	max_goal_attempts = 1
+	kit_hands = list(/obj/item/pickaxe)
+	kit_backpack = list(/obj/item/t_scanner/adv_mining_scanner/lesser, /obj/item/gun/energy/kinetic_accelerator)
+	layout = list(
+		"#############",
+		"#B..RRROwy..#",
+		"#...RRRRw...#",
+		"#...RRROw...#",
+		"#############")
+
+/datum/bot_scenario/mining/goliath_behind_glass/setup()
+	..()
+	for(var/turf/T in markers["y"])
+		var/mob/living/simple_animal/hostile/asteroid/goliath/G = new(T)
+		G.toggle_ai(AI_OFF)
+		place("y", G)
+
+/datum/bot_scenario/mining/goliath_behind_glass/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return brain.ore_in_satchel() ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/goliath_behind_glass/release_run()
+	var/mob/living/simple_animal/hostile/asteroid/goliath/G = first_placed("y")
+	if(G)
+		qdel(G)
+	. = ..()
