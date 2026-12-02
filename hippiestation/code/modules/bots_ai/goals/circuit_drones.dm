@@ -21,6 +21,9 @@
 #define BOT_DRONE_PLAN_TIME (15 MINUTES)
 /// How close it gets before letting the drone go: in sight, and not on top of them.
 #define BOT_DRONE_RELEASE_RANGE 6
+/// Between two looks for an armed drone in sight, and between two shouts about one.
+#define BOT_DRONE_LOOK_GAP (1 SECONDS)
+#define BOT_DRONE_SHOUT_GAP (20 SECONDS)
 
 /datum/bot_brain
 	/// The kind of drone it's going to send after its target ("delivery_drone" or "hunter_drone"), and since when.
@@ -288,7 +291,7 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 /datum/bot_brain/proc/mind_armed_drones()
 	if(world.time < next_drone_look || owner.incapacitated() || state == BOT_STATE_ARREST)
 		return FALSE
-	next_drone_look = world.time + 1 SECONDS
+	next_drone_look = world.time + BOT_DRONE_LOOK_GAP
 	var/turf/here = get_turf(owner)
 	for(var/obj/item/electronic_assembly/A in GLOB.hostile_machines)
 		if(QDELETED(A) || !A.combat_circuits || !A.battery || A.opened || !isturf(A.loc) || A.z != here.z || get_dist(here, A) > BOT_SIGHT_RANGE)
@@ -330,7 +333,7 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 	// Shoot it: Security, and anybody else with a gun and the nerve.
 	if((is_security_job() || nerve >= 0.7) && !istype(current_goal, /datum/bot_goal/run_from))
 		if(world.time >= next_drone_shout)
-			next_drone_shout = world.time + 20 SECONDS
+			next_drone_shout = world.time + BOT_DRONE_SHOUT_GAP
 			bot_say(owner, pick(";Armed drone in [get_area_name(A, TRUE)]! Shooting it down!", "Drone! Take it down!", "Get that thing!"), TRUE)
 		if(shoot_drone(A))
 			return TRUE
@@ -342,9 +345,11 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 	if(istype(current_goal, /datum/bot_goal/run_from) || (dist > 5 && !after_me))
 		return FALSE
 	if(world.time >= next_drone_shout)
-		next_drone_shout = world.time + 20 SECONDS
+		next_drone_shout = world.time + BOT_DRONE_SHOUT_GAP
 		bot_say(owner, after_me ? pick("It's after me! Somebody shoot it!", "Why is it saying my name?!", "Get it away from me!") : pick(";There's a drone with a bomb on it in [get_area_name(A, TRUE)]!", "Drone! Get back!", "What is that thing?! Run!"), TRUE)
 	return run_from(A, "an armed drone")
 
 #undef BOT_DRONE_PLAN_TIME
 #undef BOT_DRONE_RELEASE_RANGE
+#undef BOT_DRONE_LOOK_GAP
+#undef BOT_DRONE_SHOUT_GAP

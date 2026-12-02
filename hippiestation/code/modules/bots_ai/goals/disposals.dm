@@ -27,6 +27,26 @@
 #define BOT_DISPOSAL_ROUTE_KEEP (10 MINUTES)
 /// How long after a fight a greytider still thinks of putting who it beat in the bin.
 #define BOT_BIN_PRANK_TIME (30 SECONDS)
+/// The most pipe a trace follows from a bin before it calls the way out too long to be one.
+#define BOT_BIN_TRACE_STEPS 4000
+/// A bin whose landing is nearer than this to the bot isn't a way out.
+#define BOT_BIN_LANDING_MIN 4
+/// How long a worked-out way out of a landing is kept for a bot's card.
+#define BOT_BIN_WAY_OUT_KEEP (10 MINUTES)
+/// The most tiles the way-out flood looks at, and how many it needs to call the place open.
+#define BOT_BIN_FLOOD_TILES 150
+#define BOT_BIN_FLOOD_ENOUGH 80
+/// How far a bin can be for somebody shut in to go to it, and for somebody running to jump into it.
+#define BOT_BIN_SHUT_IN_REACH 20
+#define BOT_BIN_RUN_REACH 2
+/// How long it doesn't think of a bin again after a run that didn't come to one.
+#define BOT_BIN_RUN_REST (1 MINUTES)
+/// How long it gives the climb in, and the stuffing somebody in.
+#define BOT_BIN_CLIMB_TIME (5 SECONDS)
+#define BOT_BIN_STUFF_TIME (4 SECONDS)
+/// How far from somebody a bin is looked for to put them in, and how near a beaten foe must be to be put in one.
+#define BOT_BIN_BODY_REACH 10
+#define BOT_BIN_PRANK_REACH 6
 
 /obj/machinery/disposal/bin
 	/// Where somebody flushed from here comes out (bot_disposal_landing()): null for nowhere to stand.
@@ -59,7 +79,7 @@
 	var/turf/landing
 	var/steps = 0
 	while(length(ways))
-		if(++steps > 4000)
+		if(++steps > BOT_BIN_TRACE_STEPS)
 			return null
 		var/list/way = ways[length(ways)]
 		ways.len--
@@ -157,7 +177,7 @@
 		if(locate(/mob/living) in B)
 			continue
 		var/turf/landing = bot_disposal_landing(B)
-		if(!landing || get_dist(landing, owner) < 4 || (region && region[landing]))
+		if(!landing || get_dist(landing, owner) < BOT_BIN_LANDING_MIN || (region && region[landing]))
 			continue
 		if(!landing_has_way_out(B, landing))
 			continue
@@ -179,7 +199,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	var/obj/item/card/id/card = owner.get_idcard(FALSE)
 	var/key = "[REF(B)]|[card ? jointext(card.access, ",") : ""]"
 	var/list/known = GLOB.bot_bin_way_out[key]
-	if(known && world.time < known[1] + 10 MINUTES)
+	if(known && world.time < known[1] + BOT_BIN_WAY_OUT_KEEP)
 		return known[2]
 	var/way_out = bot_flood_finds_way_out(landing, card)
 	GLOB.bot_bin_way_out[key] = list(world.time, way_out)
@@ -191,9 +211,9 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	seen[T] = TRUE //list(T = TRUE) would key the text "T"
 	var/list/queue = list(T)
 	var/i = 1
-	while(i <= length(queue) && i <= 150)
+	while(i <= length(queue) && i <= BOT_BIN_FLOOD_TILES)
 		var/turf/here = queue[i++]
-		if(istype(get_area(here), /area/hallway) || i >= 80)
+		if(istype(get_area(here), /area/hallway) || i >= BOT_BIN_FLOOD_ENOUGH)
 			return TRUE
 		for(var/d in GLOB.cardinals)
 			var/turf/next = get_step(here, d)
@@ -245,7 +265,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 		shut_in_since = world.time
 	if(world.time < shut_in_since + BOT_SHUT_IN_BIN_AFTER || world.time < next_bin_escape)
 		return FALSE
-	var/obj/machinery/disposal/bin/B = bin_to_escape_by(20, shut_in_region)
+	var/obj/machinery/disposal/bin/B = bin_to_escape_by(BOT_BIN_SHUT_IN_REACH, shut_in_region)
 	if(!B)
 		next_bin_escape = world.time + BOT_BIN_ESCAPE_REST
 		return FALSE
@@ -258,11 +278,11 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	. = ..()
 	if(!. || QDELETED(from) || riding_bin || world.time < next_bin_escape || !isturf(owner.loc) || get_dist(owner, from) > 3)
 		return
-	var/obj/machinery/disposal/bin/B = bin_to_escape_by(2, null, from)
+	var/obj/machinery/disposal/bin/B = bin_to_escape_by(BOT_BIN_RUN_REACH, null, from)
 	if(!B)
 		return
 	if(!prob(30 + 50 * competence))
-		next_bin_escape = world.time + 1 MINUTES
+		next_bin_escape = world.time + BOT_BIN_RUN_REST
 		return
 	drop_goals("into [B], away from [from]")
 	assign_goal(new /datum/bot_goal/flush_self(B, "running from [from]"))
@@ -362,7 +382,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	if(in_since)
 		return FALSE //out of it: finish() says where
 	if(climbing_since)
-		if(world.time > climbing_since + 5 SECONDS)
+		if(world.time > climbing_since + BOT_BIN_CLIMB_TIME)
 			return FALSE //it never got in
 		wait_for = 5
 		return TRUE
@@ -422,7 +442,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 /datum/bot_brain/proc/someone_to_bin()
 	if(is_bot_traitor())
 		var/mob/living/carbon/human/body = body_to_hide?.resolve()
-		if(!istype(body) || body.stat != DEAD || !isturf(body.loc) || get_dist(body, owner) > 10 || body.z != owner.z)
+		if(!istype(body) || body.stat != DEAD || !isturf(body.loc) || get_dist(body, owner) > BOT_BIN_BODY_REACH || body.z != owner.z)
 			body_to_hide = null
 		else if(!watched_by_anyone()) //goals/traitor.dm
 			return body
@@ -431,7 +451,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 		return at_mercy
 	if(greytider && world.time < beaten_foe_at + BOT_BIN_PRANK_TIME)
 		var/mob/living/carbon/human/H = beaten_foe?.resolve()
-		if(istype(H) && H.stat != DEAD && isturf(H.loc) && get_dist(H, owner) <= 6 && H.z == owner.z && !H.buckled && H.incapacitated() && !bot_is_officer(H))
+		if(istype(H) && H.stat != DEAD && isturf(H.loc) && get_dist(H, owner) <= BOT_BIN_PRANK_REACH && H.z == owner.z && !H.buckled && H.incapacitated() && !bot_is_officer(H))
 			return H
 	return null
 
@@ -444,7 +464,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 		if(QDELETED(B) || B.z != victim.z || (B.stat & BROKEN) || B.panel_open || !B.trunk || (locate(/mob/living) in B))
 			continue
 		var/dist = get_dist(victim, B)
-		if(dist > 10 || (best && dist >= best_dist))
+		if(dist > BOT_BIN_BODY_REACH || (best && dist >= best_dist))
 			continue
 		if(gym_run && get_area(B) != get_area(owner))
 			continue
@@ -540,7 +560,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 				bot_say(bot.owner, pick("Special delivery!", "Bye!", "Off to the dump with you.", "Enjoy the ride!"))
 		return FALSE //done
 	if(stuffing_since)
-		if(world.time > stuffing_since + 4 SECONDS)
+		if(world.time > stuffing_since + BOT_BIN_STUFF_TIME)
 			return FALSE //it didn't take
 		wait_for = 5
 		return TRUE
@@ -570,3 +590,15 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 #undef BOT_BIN_ESCAPE_REST
 #undef BOT_DISPOSAL_ROUTE_KEEP
 #undef BOT_BIN_PRANK_TIME
+#undef BOT_BIN_TRACE_STEPS
+#undef BOT_BIN_LANDING_MIN
+#undef BOT_BIN_WAY_OUT_KEEP
+#undef BOT_BIN_FLOOD_TILES
+#undef BOT_BIN_FLOOD_ENOUGH
+#undef BOT_BIN_SHUT_IN_REACH
+#undef BOT_BIN_RUN_REACH
+#undef BOT_BIN_RUN_REST
+#undef BOT_BIN_CLIMB_TIME
+#undef BOT_BIN_STUFF_TIME
+#undef BOT_BIN_BODY_REACH
+#undef BOT_BIN_PRANK_REACH

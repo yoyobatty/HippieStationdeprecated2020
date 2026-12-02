@@ -11,6 +11,11 @@
 
 /// Dents in a cyborg worth a roboticist's welder.
 #define BOT_BORG_DENTED 20
+/// How near a dented cyborg must be to a roboticist to be seen to, outside Robotics.
+#define BOT_BORG_NEARBY 7
+/// How long a roboticist leaves repairs after one came to nothing, and between a cyborg's calls to Robotics on the radio.
+#define BOT_ROBOT_REPAIR_REST (2 MINUTES)
+#define BOT_BORG_CALL_GAP (3 MINUTES)
 
 /datum/bot_brain
 	var/robots_repaired = 0
@@ -22,7 +27,7 @@
 	for(var/mob/living/silicon/robot/R in GLOB.silicon_mobs)
 		if(R.stat == DEAD || R.z != my_z() || R.getBruteLoss() < BOT_BORG_DENTED || taken_by_another(R))
 			continue
-		if(gym_run ? get_area(R) != get_area(owner) : !(in_robotics(R) || get_dist(R, owner) <= 7))
+		if(gym_run ? get_area(R) != get_area(owner) : !(in_robotics(R) || get_dist(R, owner) <= BOT_BORG_NEARBY))
 			continue
 		if(can_walk_lawfully_to(R))
 			return R
@@ -66,7 +71,7 @@
 	return list(S)
 
 /datum/bot_goal/repair_robot/on_give_up(datum/bot_brain/bot)
-	bot.robot_repair_rest_until = world.time + 2 MINUTES
+	bot.robot_repair_rest_until = world.time + BOT_ROBOT_REPAIR_REST
 
 /// Whether there's still damage to weld: brute on a cyborg, lost integrity on an exosuit.
 /datum/bot_goal/repair_robot/proc/still_damaged()
@@ -155,7 +160,7 @@
 	if(!repair_spot)
 		return FALSE
 	if(world.time >= next_repair_call)
-		next_repair_call = world.time + 3 MINUTES
+		next_repair_call = world.time + BOT_BORG_CALL_GAP
 		note("going to Robotics for repairs ([round(R.getBruteLoss())] brute)")
 		say_it(";Robotics, [R.name] here. I've taken a beating, coming to you for repairs.")
 	if(istype(get_area(R), /area/science/robotics))
@@ -176,3 +181,6 @@
 
 #undef BOT_BORG_REPAIR_WAIT
 #undef BOT_BORG_REPAIR_REST
+#undef BOT_BORG_NEARBY
+#undef BOT_ROBOT_REPAIR_REST
+#undef BOT_BORG_CALL_GAP

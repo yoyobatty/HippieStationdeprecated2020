@@ -14,6 +14,16 @@
 #define BOT_REAIR_BELOW 80
 /// Filled to this.
 #define BOT_REAIR_UP_TO 95
+/// The least a canister holds, in kPa, to be worth carrying to a room.
+#define BOT_REAIR_CANISTER_MIN 1000
+/// How far off a canister is still looked at.
+#define BOT_REAIR_CANISTER_REACH 80
+/// How often it looks at the room's pressure while it fills.
+#define BOT_REAIR_POLL (3 SECONDS)
+/// A canister under this many kPa has nothing left to give.
+#define BOT_REAIR_CANISTER_EMPTY 100
+/// The most looks it makes at a filling room (two minutes), before it shuts the valve whatever the pressure.
+#define BOT_REAIR_POLLS_MAX 40
 
 /// Hole (turf) -> when it was shut, for the re-airing (goals/repair_hull.dm notes it)
 GLOBAL_LIST_EMPTY(bot_shut_holes)
@@ -39,12 +49,12 @@ GLOBAL_LIST_EMPTY(bot_shut_holes)
 	var/obj/machinery/portable_atmospherics/canister/best
 	var/best_dist
 	for(var/obj/machinery/portable_atmospherics/canister/air/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister/air))
-		if(QDELETED(C) || C.z != my_z() || C.valve_open || (C.stat & BROKEN) || C.holding || C.air_contents.return_pressure() < 1000)
+		if(QDELETED(C) || C.z != my_z() || C.valve_open || (C.stat & BROKEN) || C.holding || C.air_contents.return_pressure() < BOT_REAIR_CANISTER_MIN)
 			continue
 		if(gym_run && get_area(C) != get_area(owner))
 			continue
 		var/dist = get_dist(owner, C)
-		if(dist > 80 || (best && dist >= best_dist))
+		if(dist > BOT_REAIR_CANISTER_REACH || (best && dist >= best_dist))
 			continue
 		best = C
 		best_dist = dist
@@ -125,11 +135,11 @@ GLOBAL_LIST_EMPTY(bot_shut_holes)
 			bot.press(C, "valve")
 			bot_log(bot, "AIR: opened [C] in [get_area_name(spot, TRUE)] at [round(bot_turf_pressure(spot))] kPa")
 			step.stage = "filling"
-			return step.again(bot, 3 SECONDS)
+			return step.again(bot, BOT_REAIR_POLL)
 		if("filling")
 			var/kpa = bot_turf_pressure(spot)
-			if(kpa < BOT_REAIR_UP_TO && C.air_contents.return_pressure() > 100 && ++step.tries < 40)
-				return step.again(bot, 3 SECONDS)
+			if(kpa < BOT_REAIR_UP_TO && C.air_contents.return_pressure() > BOT_REAIR_CANISTER_EMPTY && ++step.tries < BOT_REAIR_POLLS_MAX)
+				return step.again(bot, BOT_REAIR_POLL)
 			if(C.valve_open)
 				bot.press(C, "valve")
 			bot_log(bot, "AIR: [get_area_name(spot, TRUE)] back up to [round(kpa)] kPa - [C] shut")
@@ -141,3 +151,8 @@ GLOBAL_LIST_EMPTY(bot_shut_holes)
 #undef BOT_REAIR_WINDOW
 #undef BOT_REAIR_BELOW
 #undef BOT_REAIR_UP_TO
+#undef BOT_REAIR_CANISTER_MIN
+#undef BOT_REAIR_CANISTER_REACH
+#undef BOT_REAIR_POLL
+#undef BOT_REAIR_CANISTER_EMPTY
+#undef BOT_REAIR_POLLS_MAX
