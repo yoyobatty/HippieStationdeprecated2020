@@ -83,7 +83,10 @@
 
 // Used in attack logs for reagents in pills and such
 /datum/reagents/proc/log_list(external_list)
-	if((external_list && !length(external_list)) || !length(reagent_list))
+	// hippie start -- a list given is what's logged, whatever's left in here: the last pill of a ChemMaster batch empties the buffer, and
+	// it was logged "transferred reagents (no reagents)" with its whole dose in it (read as an empty pill in every bot shift since)
+	if(external_list ? !length(external_list) : !length(reagent_list))
+	// hippie end
 		return "no reagents"
 
 	var/list/data = list()

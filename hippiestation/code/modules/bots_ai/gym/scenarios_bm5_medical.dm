@@ -695,3 +695,38 @@
 			fail_reason = "carried an empty pill"
 			return BOT_GYM_FAIL
 	return ..()
+
+
+/// The "empty last pill" of the review was a log line: reagents/log_list() said "no reagents" whenever the source was left empty, so the
+/// pill that emptied a ChemMaster's buffer was logged "transferred reagents (no reagents) ... to [the pill]" with its dose in it. 167 of 413
+/// batches read as an empty last pill (bm5_after_1); the bots' own check for empty pills found none in 324 (bm6_after_1).
+/datum/bot_scenario/bm5_pill_log
+	name = "chem: the last pill of a batch, the one that empties the buffer, is logged with what went into it"
+	desc = "A transfer that empties its source is logged with what was moved, not as no reagents: log_list() of the moved amounts, with the source empty."
+	job = "Chemist"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/bm5_pill_log/make_goal()
+	return null
+
+/datum/bot_scenario/bm5_pill_log/check()
+	var/obj/item/reagent_containers/glass/beaker/buffer = new(get_turf(bot))
+	var/obj/item/reagent_containers/pill/P = new(get_turf(bot))
+	buffer.reagents.add_reagent(/datum/reagent/medicine/bicaridine, 10)
+	var/list/moved = list(/datum/reagent/medicine/bicaridine = 10)
+	buffer.reagents.trans_to(P, 10)
+	var/line = buffer.reagents.log_list(moved)
+	var/in_pill = P.reagents.total_volume
+	qdel(buffer)
+	qdel(P)
+	if(in_pill < 9)
+		fail_reason = "the pill got [in_pill]u"
+		return BOT_GYM_FAIL
+	if(findtext(line, "no reagents"))
+		fail_reason = "the pill got [in_pill]u and the transfer reads \"[line]\""
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

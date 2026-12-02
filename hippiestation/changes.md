@@ -321,7 +321,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/projectiles/projectile/special/hallucination.dm (runtime or qdel loop on a bare or deleted thing: guards, testkit sweep)
 ## code/modules/projectiles/projectile/special/rocket.dm (the anti-armour hit on a mech comes from the rocket's side)
 ## code/modules/reagents/chem_splash.dm !Could probably be improved to avoid cutting out the whole tg proc
-## code/modules/reagents/chemistry/holder.dm !Same as above.
+## code/modules/reagents/chemistry/holder.dm !Same as above. Also log_list(): a transfer is logged with what moved, not "no reagents" when it emptied the source
 ## code/modules/reagents/chemistry/machinery/chem_dispenser.dm (EMP with no cell)
 ## code/modules/reagents/chemistry/machinery/chem_master.dm (pills go into a loaded pill bottle, up to its room; the rest on the tray)
 ## code/modules/reagents/chemistry/machinery/pandemic.dm (buttons pressed with nothing there: guards, testkit fuzz_ui)
