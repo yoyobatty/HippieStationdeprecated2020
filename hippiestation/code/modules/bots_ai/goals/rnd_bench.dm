@@ -288,7 +288,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		if(QDELETED(R) || isturf(R.loc) || R.loc == owner)
 			continue
 		var/mob/living/carbon/human/holder = bot_outermost_holder(R)
-		if(istype(holder) && holder != owner && holder.bot_brain && holder.bot_brain.department() == mine && (!gym_run || holder.bot_brain.gym_run == gym_run))
+		if(istype(holder) && holder != owner && holder.bot_brain && holder.bot_brain.department() == mine && (!gym_run || get_area(holder) == get_area(owner))) //gym_run is TRUE for every gym bot: the arena's own engineer, not one in the arena next door holding theirs
 			return TRUE
 	return FALSE
 
