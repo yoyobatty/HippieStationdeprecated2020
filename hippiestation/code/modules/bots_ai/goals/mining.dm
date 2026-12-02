@@ -49,6 +49,9 @@
 /// How far the automatic scanner from the locker reads, and a manual one (the whole screen).
 #define BOT_MINER_SCANNER_RANGE 4
 #define BOT_MINER_MANUAL_SCANNER_RANGE 7
+/// Shots at a beast with its health not moving before a miner leaves it alone, and for how long.
+#define BOT_MINER_FUTILE_SHOTS 12
+#define BOT_MINER_FUTILE_REST (3 MINUTES)
 /// How many looks (a second apart) a miner gives itself to get up and pick its things up after a landing before the round goes on, and how
 /// long a thing it dropped counts as still to be picked up.
 #define BOT_MINER_GET_UP_LOOKS 12
@@ -110,6 +113,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/datum/weather/capsule_tried_on
 	/// Until when the round leaves the miner's gear alone: nothing to be had for it just now (dress_for_lavaland on_give_up, a locker with none).
 	var/mining_gear_blocked_until = 0
+	/// Beasts (REF) it is shooting: list(their health at the last scratch, shots since, the shot clock at the last look) (watch_fauna_fight()), and
+	/// the ones it has stopped shooting, until when.
+	var/list/fauna_watch
+	var/list/fauna_futile_until
 
 /datum/bot_brain/proc/is_miner()
 	return work_role() == "Shaft Miner"
@@ -336,6 +343,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 				addtimer(CALLBACK(src, PROC_REF(dodge_tentacles)), 3)
 				addtimer(CALLBACK(src, PROC_REF(dodge_tentacles)), 6)
 				break
+		watch_fauna_fight()
 	if(!(is_miner() || pursuit == BOT_PURSUIT_EXPLORE) || !(on_lavaland() || gym_run) || world.time < next_taser_time || state == BOT_STATE_COMBAT || in_mech())
 		return //an explorer down there shoots what comes at it as well (goals/exploring.dm)
 	// Walking on with a beast a few tiles off: stopped and dealt with first (fight_fauna()), not walked up to. A miner's walk to the next rock
@@ -349,8 +357,32 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			fight_fauna(close)
 			return
 	for(var/mob/living/simple_animal/hostile/asteroid/beast in view(BOT_SIGHT_RANGE, owner))
-		if(beast.stat == CONSCIOUS && try_shoot_at(beast))
+		if(beast.stat == CONSCIOUS && !fauna_futile(beast) && try_shoot_at(beast))
 			return
+
+/// Whether it has stopped shooting this beast: a dozen shots and not a scratch on it (bolts into the rock beside it, something that can't be hurt).
+/datum/bot_brain/proc/fauna_futile(mob/living/simple_animal/hostile/asteroid/beast)
+	return LAZYACCESS(fauna_futile_until, REF(beast)) > world.time
+
+/// Once a second, whoever is near a beast: how many shots it has had of the accelerator since it last lost health. A miner stood at one rock
+/// face and shot a goliath over a hundred times, three tiles off, for over three game minutes with its health never moving (Bot Shift batch
+/// bm5_before_1 run2, Harper Nwosu: 20 pacing hits); a player who sees the bar not move stops and does something else.
+/datum/bot_brain/proc/watch_fauna_fight()
+	var/mob/living/simple_animal/hostile/asteroid/beast = fauna_close(5)
+	if(!beast)
+		return
+	var/key = REF(beast)
+	var/list/watch = LAZYACCESS(fauna_watch, key)
+	if(!watch || beast.health < watch[1])
+		LAZYSET(fauna_watch, key, list(beast.health, 0, next_taser_time))
+		return
+	if(next_taser_time != watch[3])
+		watch[3] = next_taser_time
+		watch[2]++
+	if(watch[2] >= BOT_MINER_FUTILE_SHOTS)
+		LAZYSET(fauna_futile_until, key, world.time + BOT_MINER_FUTILE_REST)
+		LAZYREMOVE(fauna_watch, key)
+		bot_log(src, "[beast] isn't taking my shots at all - leaving it be")
 
 /// A goliath that has dug its tentacles under somebody: the tentacle shows on four tiles (the one under them and three beside it) for about
 /// a second before it strikes, and what stands on one is stunned for ten seconds, hurt, and left to the goliath. Five of the miners and
@@ -391,7 +423,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /datum/bot_brain/proc/fauna_close(range)
 	var/mob/living/simple_animal/hostile/asteroid/best
 	for(var/mob/living/simple_animal/hostile/asteroid/beast in view(range, owner))
-		if(beast.stat == CONSCIOUS && (!best || get_dist(owner, beast) < get_dist(owner, best)))
+		if(beast.stat == CONSCIOUS && !fauna_futile(beast) && (!best || get_dist(owner, beast) < get_dist(owner, best)))
 			best = beast
 	return best
 
@@ -1203,6 +1235,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 #undef BOT_MINER_SEAM_REST
 #undef BOT_MINER_SCANNER_RANGE
 #undef BOT_MINER_MANUAL_SCANNER_RANGE
+#undef BOT_MINER_FUTILE_SHOTS
+#undef BOT_MINER_FUTILE_REST
 #undef BOT_MINER_GET_UP_LOOKS
 #undef BOT_MINER_GET_UP_MEMORY
 #undef BOT_MINER_GEAR_REST

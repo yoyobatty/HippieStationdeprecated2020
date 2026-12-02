@@ -385,3 +385,39 @@
 	if(started_goal == "none" && world.time > start_time + 5 SECONDS)
 		return BOT_GYM_PASS //no ruin to go to on this map: nothing to say about the jetpack
 	return BOT_GYM_PENDING
+
+/// Bot Shift batch bm5_before_1 run2, Harper Nwosu: over a hundred accelerator bolts at a goliath three tiles off, its health never moving, for
+/// three game minutes, the miner kiting back and forth at its rock face and the seam never dug. The goliath here can't be hurt (and its brain is
+/// off): the miner stops shooting after a dozen bolts and digs.
+/datum/bot_scenario/mining/goliath_unhurt
+	name = "supply: a miner whose shots don't scratch a goliath stops shooting it and digs"
+	desc = "A seam to dig, and a goliath three tiles off that takes no damage from the accelerator. After a dozen bolts with its health not moving the miner leaves it be and gets the ore."
+	time_limit = 120 SECONDS
+	max_goal_attempts = 40 //the mining round gives the goal again and again, as the duty does
+	kit_hands = list(/obj/item/pickaxe)
+	kit_backpack = list(/obj/item/t_scanner/adv_mining_scanner/lesser, /obj/item/gun/energy/kinetic_accelerator)
+	layout = list(
+		"##############",
+		"#B....RRROR..#",
+		"#.....RRRRR..#",
+		"#..y.........#",
+		"##############")
+
+/datum/bot_scenario/mining/goliath_unhurt/setup()
+	..()
+	for(var/turf/T in markers["y"])
+		var/mob/living/simple_animal/hostile/asteroid/goliath/G = new(T)
+		G.toggle_ai(AI_OFF)
+		G.status_flags |= GODMODE
+		place("y", G)
+
+/datum/bot_scenario/mining/goliath_unhurt/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return brain.ore_in_satchel() ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/goliath_unhurt/release_run()
+	var/mob/living/simple_animal/hostile/asteroid/goliath/G = first_placed("y")
+	if(G)
+		qdel(G)
+	. = ..()
