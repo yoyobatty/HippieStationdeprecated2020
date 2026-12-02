@@ -234,3 +234,41 @@
 /datum/bot_scenario/conversation_kept_back/on_timeout()
 	fail_reason = started ? "the conversation was still going with nothing said" : "never started a conversation"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Shut in behind a blast door with its button in the room (bot_requests.dm maybe_ask_to_be_let_out())
+// ---------------------------------------------------------------------------------------------
+
+/// Batch bm5_ev1 run6: the HoS shut the Bridge blast door on himself, called "Anyone near Bridge? I can't get the door open from in here" on the radio, and
+/// went for the button half a second later. 473 calls for a door to be opened in twelve shifts, 14% of Common.
+/datum/bot_scenario/shutter_way_out/presses_before_calling
+	name = "social: shut in behind a blast door with its button in the room, it presses the button instead of calling for somebody to come"
+	desc = "The shutter scenario's room, with no errand for the bot and a second door, an airlock its ID doesn't open, in its way as well (so there's a door to call about): it's shut in, and the first thing it does is press the blast door's button on the wall beside it and walk out, with no call on the radio about it."
+	layout = list(
+		"############",
+		"#.DB.k.H...G#",
+		"############")
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/shutter_way_out/presses_before_calling/setup()
+	..()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_CAPTAIN)
+
+/datum/bot_scenario/shutter_way_out/presses_before_calling/post_spawn()
+	..()
+	brain.gym_scripted = FALSE
+	brain.gym_asks_out = TRUE
+	brain.next_shut_in_look = 0
+
+/datum/bot_scenario/shutter_way_out/presses_before_calling/make_goal()
+	return null
+
+/datum/bot_scenario/shutter_way_out/presses_before_calling/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("called for a locked in"))
+		fail_reason = "called for somebody to let it out with the button in the room"
+		return BOT_GYM_FAIL
+	var/turf/door = first_marker("H")
+	return (isturf(bot.loc) && bot.x > door.x) ? BOT_GYM_PASS : BOT_GYM_PENDING

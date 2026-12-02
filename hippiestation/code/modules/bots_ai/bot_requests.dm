@@ -1100,6 +1100,13 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return FALSE
 	if(is_shut_in(TRUE) && shove_aside_what_shuts_me_in())
 		return TRUE
+	// A blast door shutting it in with its button in the room: a person presses the button before shouting for somebody to come. The walk finds it
+	// anyway once it wants out (shutter_button_in_reach(), bot_doors.dm), but only after the call: the HoS shut the Bridge doors on himself at the start
+	// of run6 (bm5_ev1), called "Anyone near Bridge? I can't get the door open from in here" and was off to the button half a second later.
+	var/list/shutter = shutter_to_press()
+	if(shutter && press_button_for_door(shutter[1], shutter[2]))
+		bot_tally("shut in: pressed the button")
+		return TRUE
 	var/list/doors = doors_shutting_me_in()
 	if(!length(doors))
 		doors = stray_doors()
@@ -1110,6 +1117,23 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return try_pry_my_way_out() //goals/acquire_tool.dm: a firelock down on it is nothing to ask for, it wants a crowbar
 	var/where = get_area_name(owner, TRUE)
 	return call_for(/datum/bot_request_kind/let_out, pick("Can somebody let me out of [where]? Door won't open for me.", "I'm shut in [where] - could someone get the door?", "Anyone near [where]? I can't get the door open from in here."), doors)
+
+/// A blast door or shutter round the pocket it's shut in, whose button it can reach from inside with its ID: list(button, door), or null.
+/datum/bot_brain/proc/shutter_to_press()
+	if(!shut_in_region)
+		return null
+	for(var/turf/T as anything in shut_in_region)
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(T, d)
+			if(!next || shut_in_region[next])
+				continue
+			for(var/obj/machinery/door/poddoor/P in next)
+				if(!P.density)
+					continue
+				var/obj/machinery/button/door/B = shutter_button_in_reach(P) //bot_doors.dm
+				if(B)
+					return list(B, P)
+	return null
 
 /// Shut in by something that isn't bolted down, a person leans on it: it's the same walk into it that pushes anything.
 /// A Chief Engineer's drag of the singularity generator failed in its own office doorway, and it stood behind the
