@@ -32,6 +32,7 @@
 /datum/bot_brain/proc/say_ack_after_typing(datum/bot_request/R, line)
 	addtimer(CALLBACK(src, PROC_REF(say_ack), R, line), bot_typing_time(line))
 
+/// Says the acknowledgement (speak_reply()) unless somebody else has taken the call in the time it took to type.
 /datum/bot_brain/proc/say_ack(datum/bot_request/R, line)
 	if(R.taken_by != src && !R.kind.team_call) //a team call has as many takers as went (goals/team_repairs.dm)
 		return
@@ -174,10 +175,12 @@ GLOBAL_LIST_INIT(bot_claim_words, list("on it", "i'm on it", "im on it", "i got 
 			return TRUE
 	return FALSE
 
+/// Whether the AI can do a job from its core: conscious, not cut off from its controls, not subverted.
 /datum/bot_silicon/ai/proc/can_work_from_core()
 	var/mob/living/silicon/ai/AI = owner
 	return !QDELETED(AI) && AI.stat == CONSCIOUS && !AI.control_disabled && !subverted()
 
+/// Takes a request it can do from the core: letting somebody out of where they're shut in, or running a sleeper for the patient in it. TRUE if it did.
 /datum/bot_silicon/ai/proc/take_request(datum/bot_request/R)
 	if(!can_work_from_core())
 		return FALSE
@@ -251,6 +254,7 @@ GLOBAL_LIST_INIT(bot_claim_words, list("on it", "i'm on it", "im on it", "i got 
 /datum/bot_request_kind/run_sleeper/heard_by(datum/bot_brain/bot, named)
 	return TRUE
 
+/// The sleeper the caller is lying in, or null.
 /datum/bot_request_kind/run_sleeper/proc/sleeper_of(datum/bot_request/R)
 	var/mob/living/who = R.caller_ref?.resolve()
 	return istype(who?.loc, /obj/machinery/sleeper) ? who.loc : null
@@ -291,6 +295,7 @@ GLOBAL_LIST_INIT(bot_claim_words, list("on it", "i'm on it", "im on it", "i got 
 	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_offer_request), R), rand(15, 30))
 	return TRUE
 
+/// Takes on running this sleeper for the patient in it, as a goal.
 /datum/bot_brain/proc/run_sleeper_for(obj/machinery/sleeper/S, mob/living/carbon/human/H)
 	return assign_goal(new /datum/bot_goal/run_sleeper(S, H))
 
@@ -418,6 +423,7 @@ GLOBAL_LIST_INIT(bot_claim_words, list("on it", "i'm on it", "im on it", "i got 
 			continue
 		finish_sleeper(R, H, S)
 
+/// The AI is done with a sleeper it was running: forgets it, and if the patient still needs a doctor sends one.
 /datum/bot_silicon/ai/proc/finish_sleeper(datum/bot_request/R, mob/living/carbon/human/H, obj/machinery/sleeper/S)
 	LAZYREMOVE(running_sleepers, R)
 	LAZYREMOVE(sleeper_idle_since, R)

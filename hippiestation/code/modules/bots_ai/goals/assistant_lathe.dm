@@ -302,6 +302,7 @@ GLOBAL_LIST_EMPTY(bot_lathe_asks)
 	if(istype(asker) && made_one)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_deliver_item), made_one, asker))
 
+/// Starts carrying what the lathe made over to the one who asked for it (a deliver_item goal). FALSE if either is gone by now.
 /datum/bot_brain/proc/start_deliver_item(obj/item/I, mob/living/carbon/human/who)
 	if(QDELETED(I) || QDELETED(who) || who.stat == DEAD)
 		return FALSE

@@ -117,6 +117,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 			break
 	known[path] = .
 
+/// One JSON line to bot_telemetry.jsonl, stamped with the game time and the bot's name.
 /datum/bot_brain/proc/telemetry_write(list/record)
 	if(!GLOB.bot_telemetry_log)
 		return
@@ -124,6 +125,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	record["b"] = owner ? owner.real_name : "?"
 	WRITE_LOG(GLOB.bot_telemetry_log, json_encode(record))
 
+/// An event line (pickup, goal_start, sit...) with where and what it was on, and a touch: an event is activity, so it isn't a freeze.
 /datum/bot_brain/proc/telemetry_event(kind, list/fields)
 	var/list/record = list("k" = "e", "ev" = kind)
 	if(fields)
@@ -138,9 +140,11 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	telemetry_write(record)
 	telemetry_touch()
 
+/// Notes that it did something just now (moved, acted, produced an event): the idle clock starts again from here.
 /datum/bot_brain/proc/telemetry_touch()
 	telemetry_last_activity = world.time
 
+/// Counts a believability tell (tool_not_in_hand, idle_3s, pickup_burst...) and writes where it came from to the trace. The Bot Gym fails a run on the forbidden ones.
 /datum/bot_brain/proc/telemetry_flag(flag)
 	LAZYSET(telemetry_flags, flag, LAZYACCESS(telemetry_flags, flag) + 1)
 	// Where it came from, in the trace: tools/bot_gym/tell_sources.py counts them by goal and step
@@ -180,6 +184,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 		telemetry_flag("not_facing_target")
 	return list("tx" = TT.x, "ty" = TT.y, "d" = owner.dir, "facing" = facing, "seated" = seated)
 
+/// What's in the active and inactive hand, by name.
 /datum/bot_brain/proc/telemetry_hands()
 	var/obj/item/A = owner.get_active_held_item()
 	var/obj/item/B = owner.get_inactive_held_item()
@@ -189,6 +194,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 // Sampling
 // ---------------------------------------------------------------------------------------------
 
+/// The half-second look at the bot: where it moved, whether it's down, the sample line, and the idle stretch (3 s or more with no step, action or event) closed or carried on.
 /datum/bot_brain/proc/telemetry_sample()
 	var/turf/T = get_turf(owner)
 	var/moved = 0
@@ -267,6 +273,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	if(.)
 		bot_brain.telemetry_on_pickup(I, from, from_where, dist)
 
+/// Something went into a hand: a pickup or a draw event, flagged if it was taken from further than a step or in the same instant as something let go (a tell).
 /datum/bot_brain/proc/telemetry_on_pickup(obj/item/I, atom/from, from_where, dist)
 	if(from_where == "active_hand" || from_where == "inactive_hand")
 		return //swapping hands, not a pickup

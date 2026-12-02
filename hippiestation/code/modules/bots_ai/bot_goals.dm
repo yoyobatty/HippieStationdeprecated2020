@@ -1,3 +1,23 @@
+// The goal framework: what a bot does when it has an errand (BOT_STATE_GOAL).
+//
+// A goal (/datum/bot_goal) is something to get done. It names a target (resolve_target(), when it's assigned) and a list of strategies, each
+// a list of steps. assign_goal() is the one door in: it turns a goal down for the reasons a person would (air it can't breathe, a place
+// Security's told everybody to keep out of, a goal that has just failed and is resting, a sleeper it's still recovering in), and
+// starts the first strategy. Steps run one at a time (run_current_step()): execute() answers GOAL_STEP_SUCCESS (the next step),
+// GOAL_STEP_FAIL (this strategy is over; try the next) or GOAL_STEP_PENDING (a walk or a wait is under way and will call
+// advance_goal_step() when it ends). Out of strategies, give_up_goal() notes the failure (note_give_up(): the same goal failing on the
+// same target again and again rests for a while), and end_goal() puts the bot back to wandering, or resumes the goal a tool fetch had
+// parked (suspend_goal_for(), bot_items.dm).
+//
+//  - handle_goal() is the state's tick: it unbuckles the bot and watches for a goal nothing is driving any more (a walk that ended
+//    while the goal was parked, a step that has gone quiet for three minutes) and fails that step.
+//  - What starts goals: the duties (bot_duties.dm), the rounds and reflexes in handle_wander() (bot_brain.dm), requests (bot_requests.dm), and
+//    other goals' on_success() chaining on (continue_goal_chain(), bot_brain.dm).
+//  - The flags on a goal say how it's treated: lawful (only where its ID goes), exclusive (one bot to a target), careful (walks),
+//    braves_bad_air, never_rests, holds_for_calls, off_duty. GOAL_STEP_* are in code/__DEFINES/~hippie_defines/bots_ai.dm.
+// The goals themselves are in goals/*.dm, one file per job or task. The steps every goal shares (move_to, interact, use_item, the pickups)
+// are here.
+
 // GOAL_STEP_* defines: code/__DEFINES/~hippie_defines/bots_ai.dm
 
 /datum/bot_goal
@@ -122,28 +142,31 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		return FALSE
 	return TRUE
 
+/// Lets go of the claim (GLOB.bot_work_claims) on this goal's target, if it's this bot's. Only an `exclusive` goal makes one.
 /datum/bot_brain/proc/release_claim(datum/bot_goal/goal)
 	if(goal?.exclusive && goal.target && GLOB.bot_work_claims[REF(goal.target)] == src)
 		GLOB.bot_work_claims -= REF(goal.target)
 
+/// Works out what the goal is for, as the bot it's given to: sets `target`. Left null there's nothing to do, and assign_goal() turns the goal down.
 /datum/bot_goal/proc/resolve_target(datum/bot_brain/bot)
 	return
 
+/// The ways to get it done, in the order they're tried: a list of /datum/bot_strategy, each with its steps.
 /datum/bot_goal/proc/get_strategies(datum/bot_brain/bot)
 	return list()
 
-// Called by give_up_goal() right before it ends this goal - a hook for a goal to
-// remember why it failed so a future resolve_target() call doesn't just pick the exact
-// same doomed target again. See acquire_tool's override: resolve_target() there picks
-// the nearest tool by raw distance with no reachability check, so a target on the far
-// side of a currently-unreachable door would otherwise get re-picked on every retry.
+/// Called by give_up_goal() right before it ends this goal - a hook for a goal to
+/// remember why it failed so a future resolve_target() call doesn't just pick the exact
+/// same doomed target again. See acquire_tool's override: resolve_target() there picks
+/// the nearest tool by raw distance with no reachability check, so a target on the far
+/// side of a currently-unreachable door would otherwise get re-picked on every retry.
 /datum/bot_goal/proc/on_give_up(datum/bot_brain/bot)
 	return
 
-// Called by goal_succeeded() right before it ends this goal - the positive-memory
-// counterpart to on_give_up() above. See acquire_tool's override: a closet/toolbox that
-// actually yielded a tool gets remembered so a future acquire_tool prefers it over
-// re-scanning the whole station from scratch.
+/// Called by goal_succeeded() right before it ends this goal - the positive-memory
+/// counterpart to on_give_up() above. See acquire_tool's override: a closet/toolbox that
+/// actually yielded a tool gets remembered so a future acquire_tool prefers it over
+/// re-scanning the whole station from scratch.
 /datum/bot_goal/proc/on_success(datum/bot_brain/bot)
 	return
 
@@ -152,6 +175,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	var/attempts = 0
 	var/max_attempts = 1
 
+/// Whether this strategy can be tried now (a quick look: the target's there, the tool's to hand). An infeasible one is skipped.
 /datum/bot_strategy/proc/is_feasible(datum/bot_brain/bot)
 	return FALSE
 
@@ -163,6 +187,8 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	/// and lost_hold() says what then.
 	var/hauling = FALSE
 
+/// Does the step. GOAL_STEP_SUCCESS goes on to the next, GOAL_STEP_FAIL fails the strategy, GOAL_STEP_PENDING means a walk or a wait is
+/// under way that will call advance_goal_step() itself when it ends.
 /datum/bot_step/proc/execute(datum/bot_brain/bot)
 	return GOAL_STEP_FAIL
 
@@ -362,6 +388,8 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		had_pending = pending_items.len > 0
 	return grab_next(bot)
 
+/// Takes the next tool on the list, one a click delay (a person takes things one at a time), and comes back for the rest; GOAL_STEP_PENDING while
+/// there are more. Whether the trip counts as done is the last comment in it.
 /datum/bot_step/pickup_tool_from_target/proc/grab_next(datum/bot_brain/bot)
 	while(pending_items.len)
 		var/obj/item/I = pending_items[1]
@@ -397,6 +425,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	saw_any_tool = FALSE
 	return result ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
+/// The timer's callback for the next grab, unless the goal has moved on in the meantime.
 /datum/bot_step/pickup_tool_from_target/proc/continue_grab(datum/bot_brain/bot)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return //goal moved on (succeeded/failed/replaced) while we were waiting - don't act on stale state
@@ -477,29 +506,30 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	// cooldown clock with the engine room.
 	var/list/failed_atmos_parts
 
+/// Whether acquire_tool tried this target and failed lately (failed_tool_targets).
 /datum/bot_brain/proc/is_failed_tool_target(atom/A)
 	var/cooldown = LAZYACCESS(failed_tool_targets, A)
 	return cooldown && world.time < cooldown
 
-// A COOLDOWN again, like failed_tool_targets above - NOT permanent. Briefly was made
-// permanent to fix a real problem (the "Secure Storage" spare-parts emitters kept
-// getting retried on a repeating cooldown, each cycle burning a ~17s frozen pathfind
-// for a target that could never succeed), but permanence itself turned out wrong for
-// the OTHER three callers (remove_singularity_generator, activate_field_generator,
-// wrench_tesla_coil, wrench_grounding_rod): confirmed in-game, the singularity
-// generator's very FIRST removal attempt fired before the bot had even geared up or
-// left its spawn point, failed on distance/readiness alone (not genuine
-// unreachability), and permanently blacklisting it off that one premature failure
-// meant it could never be removed for the rest of the round even once the bot was
-// fully ready and standing right next to it. The emitter spare-parts problem is now
-// solved differently anyway (find_incomplete_tesla_emitter() filters by the /anchored
-// subtype, so the unreachable spares are never even candidates - see that proc's
-// comment), so nothing here still needs permanence.
+/// A COOLDOWN again, like failed_tool_targets above - NOT permanent. Briefly was made
+/// permanent to fix a real problem (the "Secure Storage" spare-parts emitters kept
+/// getting retried on a repeating cooldown, each cycle burning a ~17s frozen pathfind
+/// for a target that could never succeed), but permanence itself turned out wrong for
+/// the OTHER three callers (remove_singularity_generator, activate_field_generator,
+/// wrench_tesla_coil, wrench_grounding_rod): confirmed in-game, the singularity
+/// generator's very FIRST removal attempt fired before the bot had even geared up or
+/// left its spawn point, failed on distance/readiness alone (not genuine
+/// unreachability), and permanently blacklisting it off that one premature failure
+/// meant it could never be removed for the rest of the round even once the bot was
+/// fully ready and standing right next to it. The emitter spare-parts problem is now
+/// solved differently anyway (find_incomplete_tesla_emitter() filters by the /anchored
+/// subtype, so the unreachable spares are never even candidates - see that proc's
+/// comment), so nothing here still needs permanence.
 /datum/bot_brain/proc/is_failed_engine_part(atom/A)
 	var/cooldown = LAZYACCESS(failed_engine_parts, A)
 	return cooldown && world.time < cooldown
 
-// See failed_atmos_parts' declaration above.
+/// See failed_atmos_parts' declaration above.
 /datum/bot_brain/proc/is_failed_atmos_part(atom/A)
 	var/cooldown = LAZYACCESS(failed_atmos_parts, A)
 	return cooldown && world.time < cooldown
@@ -545,6 +575,9 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		return FALSE
 	return world.time < LAZYACCESS(air_refusals, REF(where))
 
+/// The one door a goal comes in by. TRUE if the bot took it on, FALSE if it didn't (already on one, dead, convalescing in a sleeper, the target
+/// can't be found or is somewhere it shouldn't go: no air, a radiation storm, a place Security's closed off, resting after failing, claimed by
+/// somebody else). Resolves the target (which can take real time), claims it if `exclusive`, and starts the first strategy.
 /datum/bot_brain/proc/assign_goal(datum/bot_goal/goal)
 	if(!goal)
 		return FALSE
@@ -637,6 +670,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	try_next_strategy()
 	return TRUE
 
+/// Starts the next strategy that's feasible; with none left the goal is given up.
 /datum/bot_brain/proc/try_next_strategy()
 	if(!current_goal || !current_goal.strategies || !current_goal.strategies.len)
 		give_up_goal()
@@ -651,6 +685,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	bot_log(src, "trying [S.type] for [current_goal.type] (target: [current_goal.target] @ [bot_coord(get_turf(current_goal.target))])")
 	run_current_step()
 
+/// Runs the step the goal is on, and goes on from there unless it's still pending.
 /datum/bot_brain/proc/run_current_step()
 	if(QDELETED(owner))
 		return //the body went while a click or a walk was asleep, and its goal's next step is what woke: nobody to run it with (a kill-mode gym, bot-gym-kill)
@@ -673,10 +708,12 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		return
 	advance_goal_step(result == GOAL_STEP_SUCCESS)
 
+/// A walk the current step was waiting on ended: on to the next step if it got there, else the strategy fails.
 /datum/bot_brain/proc/on_goal_pursuit_finished(atom/target, success)
 	bot_log_verbose(src, "on_goal_pursuit_finished: target=[target], success=[success]")
 	advance_goal_step(success)
 
+/// The step's over: a success goes to the next step, a failure retries the strategy up to its max_attempts and then tries the next one.
 /datum/bot_brain/proc/advance_goal_step(success)
 	if(!current_strategy || QDELETED(owner))
 		return //no goal, or the body's gone (above)
@@ -691,6 +728,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	current_step_index++
 	run_current_step()
 
+/// Done: its streak of failures is forgotten, on_success() chains whatever comes next, the goal ends.
 /datum/bot_brain/proc/goal_succeeded()
 	bot_log(src, "goal [current_goal?.type] succeeded (target: [current_goal?.target] @ [bot_coord(get_turf(current_goal?.target))])")
 	if(give_up_streaks && current_goal)
@@ -700,6 +738,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		bot_say(owner, current_goal.flavor_success)
 	end_goal()
 
+/// No strategy worked: noted for the failure memory, on_give_up() lets the goal say why it won't be picked again, the goal ends.
 /datum/bot_brain/proc/give_up_goal()
 	note_gave_up(current_goal) //admin/bot_crew_panel.dm: before the line below, which would be the last line it has
 	bot_log(src, "giving up on [current_goal?.type] (target: [current_goal?.target] @ [bot_coord(get_turf(current_goal?.target))])")
@@ -741,9 +780,11 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	LAZYSET(give_up_rests, key, world.time + BOT_GIVE_UP_REST)
 	bot_log(src, "[goal.type] on [goal.target] isn't working - leaving it alone for a while")
 
+/// Whether this goal on this target has been failing and is being left alone for now (note_give_up()). Not a never_rests goal.
 /datum/bot_brain/proc/goal_is_resting(datum/bot_goal/goal)
 	return give_up_rests && !goal.never_rests && world.time < LAZYACCESS(give_up_rests, goal.give_up_key())
 
+/// Back to wandering (or to the fight it was in before the goal), the walk stopped and the claim let go. A goal parked for a tool fetch is resumed.
 /datum/bot_brain/proc/end_goal()
 	// The goal that just ended may still have an active pursuit in flight (a move_to
 	// step's self-rescheduling movement timer chain, bot_movement.dm) - without
@@ -786,6 +827,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		owner.toggle_move_intent()
 	walking_for_goal = should_walk
 
+/// Picks the parked goal up again, at the step it was on.
 /datum/bot_brain/proc/resume_goal()
 	if(!current_goal || !current_strategy)
 		state = BOT_STATE_WANDER
@@ -795,6 +837,9 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		return
 	run_current_step()
 
+/// One tick of BOT_STATE_GOAL. A bot on an errand isn't seated, and a goal nothing is driving is failed: a walk that hasn't changed tile for 20 s with no door,
+/// route search or click to account for it, or a step that isn't a walk and has been quiet for three minutes. Bot Shift called both a freeze (a chemist stood
+/// thirteen minutes, two runs running, 2026-10-04).
 /datum/bot_brain/proc/handle_goal()
 	if(owner.buckled)
 		owner.buckled.unbuckle_mob(owner, force = TRUE)

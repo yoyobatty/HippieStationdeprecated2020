@@ -134,12 +134,14 @@ GLOBAL_VAR_INIT(bot_open_departments_at, 0)
 	/// When these doors last moved.
 	var/last_worked = -BOT_PANEL_REST
 
+/// Whether the first of its doors still standing is shut.
 /datum/bot_panel/proc/is_shut()
 	for(var/obj/machinery/door/poddoor/D as anything in doors)
 		if(!QDELETED(D))
 			return D.density
 	return FALSE
 
+/// Whether any of its doors is mid-way through opening or closing.
 /datum/bot_panel/proc/moving()
 	for(var/obj/machinery/door/poddoor/D as anything in doors)
 		if(!QDELETED(D) && D.operating)
@@ -297,6 +299,7 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 		return TRUE
 	return P.shut_for_threat ? FALSE : null
 
+/// Whether it can see an officer: one who'll take over from it, so a trespasser shut in for Security needn't be held any longer.
 /datum/bot_brain/proc/officer_in_sight()
 	for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, owner))
 		if(H != owner && H.stat == CONSCIOUS && bot_is_officer(H))
