@@ -32,6 +32,7 @@
 			return TRUE
 	return FALSE
 
+/// Starts self_heal if it's hurt and nothing it took is still working: with no supplies on it, or a suit in the way, it goes to Medbay's sleeper (try_seek_medbay_healing()) instead.
 /datum/bot_brain/proc/try_self_heal_round()
 	if(!patient_needs_treatment(owner) || bot_healing_in_blood(owner))
 		return FALSE //a pill or a patch it took is still at work: another on top does nothing more
@@ -138,6 +139,7 @@
 	addtimer(CALLBACK(src, PROC_REF(continue_self_treat), bot), CLICK_CD_MELEE)
 	return GOAL_STEP_PENDING
 
+/// Another application after CLICK_CD_MELEE, if this step's still the one the goal is on.
 /datum/bot_step/self_treat/proc/continue_self_treat(datum/bot_brain/bot)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return //goal moved on (succeeded/failed/replaced) while we were waiting - don't act on stale state
@@ -235,6 +237,7 @@
 		bot_log(bot, "dosed myself with [initial(chem.name)] in [S] (health [round(H.health)])")
 	addtimer(CALLBACK(src, PROC_REF(treat_on), bot, bot.current_goal, S), 4 SECONDS)
 
+/// Four seconds into the sleeper: done once it's well (80 health) or has had its doses (22), out of the step if it's left the machine, otherwise another dose.
 /datum/bot_step/load_self/proc/treat_on(datum/bot_brain/bot, datum/bot_goal/goal, obj/machinery/sleeper/S)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return
@@ -309,6 +312,7 @@
 		if(M.quality == NEGATIVE)
 			. += M
 
+/// Whether L has mutadone working in them.
 /proc/bot_mutadone_in_blood(mob/living/L)
 	return L.reagents && L.reagents.get_reagent_amount(/datum/reagent/medicine/mutadone) >= 1
 
@@ -333,6 +337,7 @@
 	/// When it may next go looking for mutadone itself, rather than asking Medical
 	var/next_mutadone_fetch = 0
 
+/// A bad mutation: the mutadone it carries, or a trip for the bottle (at most every 3 minutes), or Medbay and the radio.
 /datum/bot_brain/proc/try_cure_mutation()
 	if(bot_carried_mutadone(owner))
 		return assign_goal(new /datum/bot_goal/take_mutadone())

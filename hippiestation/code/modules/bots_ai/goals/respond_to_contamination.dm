@@ -29,6 +29,21 @@
 // hammering the room's air (widenet + every trace gas filtered) long after there's
 // anything left to clean, which isn't what a real atmos tech does once a room reads clear.
 
+/// How long an air alarm it couldn't get to, or couldn't unlock, is left alone (clean_contamination's on_give_up()).
+#define BOT_ALARM_RETRY (5 MINUTES)
+
+/// REF(air alarm) -> until when somebody has said on the radio that it's locked: said once for an alarm, whoever finds it so.
+GLOBAL_LIST_EMPTY(bot_locked_alarm_calls)
+
+/// The alarm's locked and its ID doesn't open it: Engineering is told, once. A player without the access asks whoever has it.
+/datum/bot_brain/proc/report_locked_alarm(obj/machinery/airalarm/AA)
+	var/key = REF(AA)
+	if(GLOB.bot_locked_alarm_calls[key] > world.time)
+		return
+	GLOB.bot_locked_alarm_calls[key] = world.time + BOT_ALARM_RETRY
+	call_for(/datum/bot_request_kind/engineer, "The air alarm in [get_area_name(AA, TRUE)] needs scrubbing, it's locked.", "air alarm")
+
+/// Engineers and atmos techs, whose job a bad atmosphere is.
 /datum/bot_brain/proc/is_atmos_response_job()
 	var/role = work_role()
 	return role == "Station Engineer" || role == "Chief Engineer" || role == "Atmospheric Technician"
@@ -45,6 +60,7 @@
 // atmosalert() only fires on a STATE CHANGE).
 GLOBAL_LIST_EMPTY(atmos_alert_bots)
 
+/// The station's atmosphere alarm pushed to it, as to the AI and the consoles (areas.dm atmosalert()): an atmos responder on the alarm's level goes to see.
 /datum/bot_brain/proc/triggerAlarm(class, area/A, O, obj/alarmsource)
 	if(class != "Atmosphere" || !is_atmos_response_job())
 		return
@@ -106,7 +122,7 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 			continue
 		if(AA.mode == 8) //AALARM_MODE_CONTAMINATED - already handling this one
 			continue
-		if(AA.danger_level < 2 || bot_air_meant_to_be_bad(AA))
+		if(AA.danger_level < 2 || bot_air_meant_to_be_bad(AA) || is_failed_atmos_part(AA))
 			continue
 		var/dist = get_dist(bot_turf, AA)
 		if(!best || dist < best_dist)
@@ -125,11 +141,12 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 			continue
 		if(AA.mode != 8) //AALARM_MODE_CONTAMINATED
 			continue
-		if(AA.danger_level > 0)
+		if(AA.danger_level > 0 || is_failed_atmos_part(AA))
 			continue
 		return AA
 	return null
 
+/// Starts clean_contamination: the nearest alarm reading severe, or one of its own that's read clear since.
 /datum/bot_brain/proc/try_contamination_round()
 	if(!is_atmos_response_job())
 		return FALSE
@@ -165,6 +182,13 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 /datum/bot_goal/clean_contamination/on_success(datum/bot_brain/bot)
 	bot.continue_contamination_round()
 
+/// An alarm it couldn't get to (shut off behind a door it can't open, across a window, on a level it can't walk to) is put by for five minutes,
+/// as the engine's parts are (failed_atmos_parts): it gave up on the same two alarms eighteen times in a few minutes, from the evacuation
+/// shuttle, with the room's own air alarms in reach of nobody (bm5_ev1 run3, Ash Kowalski).
+/datum/bot_goal/clean_contamination/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.failed_atmos_parts, target, world.time + BOT_ALARM_RETRY)
+
 /datum/bot_strategy/clean_contamination
 	var/set_to_contaminated
 
@@ -189,7 +213,34 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 		return GOAL_STEP_FAIL
 	if(!bot.owner.Adjacent(AA))
 		return GOAL_STEP_FAIL
+	// What a player does: looks at it, and if the panel is locked, alt-clicks it with the ID (togglelock(): only an ID the alarm is set for). Without
+	// that ID it can't touch the mode (a Station Engineer's card doesn't open Atmospherics' alarms): it says so once, to Engineering, and leaves the
+	// alarm be, as the goal's give-up does for BOT_ALARM_RETRY. It set the mode through the lock before, with no pause and no card.
+	bot.human_pause(AA)
+	if(QDELETED(AA) || !bot.owner.Adjacent(AA))
+		return GOAL_STEP_FAIL
+	bot.owner.face_atom(AA)
+	bot.telemetry_clicked(AA)
+	var/was_locked = AA.locked
+	if(was_locked)
+		if(AA.stat & (NOPOWER|BROKEN))
+			return GOAL_STEP_FAIL //dead: nothing to unlock
+		AA.togglelock(bot.owner)
+		if(AA.locked)
+			bot_log(bot, "[AA] is locked and my ID doesn't open it")
+			bot.report_locked_alarm(AA)
+			return GOAL_STEP_FAIL
+		bot_log(bot, "unlocked [AA] with my ID")
+		bot.human_pause(AA)
+		if(QDELETED(AA) || !bot.owner.Adjacent(AA))
+			return GOAL_STEP_FAIL
 	AA.mode = set_to_contaminated ? 8 : 1 //AALARM_MODE_CONTAMINATED / AALARM_MODE_SCRUBBING (airalarm.dm)
 	AA.apply_mode(bot.owner)
 	bot_log(bot, "[set_to_contaminated ? "switched [AA] to wide-net contaminant filtering" : "restored normal filtering on [AA] - room reads clear"]")
+	if(was_locked) //locked again, as it was found: a panel left open is one anybody can set to Siphon
+		bot.human_pause(AA)
+		if(!QDELETED(AA) && bot.owner.Adjacent(AA) && !AA.locked)
+			AA.togglelock(bot.owner)
 	return GOAL_STEP_SUCCESS
+
+#undef BOT_ALARM_RETRY

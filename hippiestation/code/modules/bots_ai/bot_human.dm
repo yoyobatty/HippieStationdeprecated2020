@@ -111,6 +111,22 @@
 	/// After a tool it couldn't take in passing, when it next tries (grab_passing_tools(), bot_items.dm).
 	var/next_passing_grab = 0
 
+/// Its own card, held, goes back in the PDA it wears or carries that has none in it: where a player keeps it and where a door reads it
+/// (the PDA's GetID()). The ID slot holds the PDA, so a card taken out of it (card_in_hand()) was put away into the bag, where no door
+/// or route plan sees it: a Cargo Technician planned its routes "id=none, access=none" on 147 of 208 walks in a shift (bm5_ev1 run7, Avery
+/// Solano) and went and fetched its own card off the floor. TRUE if it's in a PDA now.
+/datum/bot_brain/proc/card_back_in_pda(obj/item/card/id/card)
+	if(!card.registered_name || card.registered_name != owner.real_name)
+		return FALSE //somebody else's (a transfer, a confiscation) isn't put in its own PDA
+	var/list/pdas = list(owner.wear_id, owner.belt)
+	for(var/obj/item/pda/other in owner)
+		pdas += other
+	for(var/obj/item/pda/P in pdas)
+		if(!P.id && P.id_check(owner, card) && card.loc == P)
+			bot_log(src, "put [card] back in [P]")
+			return TRUE
+	return FALSE
+
 /// Whether it has a hand that works with nothing in it.
 /datum/bot_brain/proc/hand_free_for_pickup()
 	for(var/i in 1 to length(owner.held_items))
@@ -140,6 +156,8 @@
 /datum/bot_brain/proc/put_away(obj/item/I, allow_equip = TRUE)
 	if(!I || QDELETED(owner) || !(I in owner.held_items))
 		return FALSE
+	if(istype(I, /obj/item/card/id) && card_back_in_pda(I))
+		return TRUE
 	if(allow_equip && bot_stows_by_wearing(I) && owner.equip_to_appropriate_slot(I)) //bot_items.dm
 		return TRUE
 	for(var/obj/item/storage/S in list(owner.get_item_by_slot(ITEM_SLOT_BELT), owner.get_item_by_slot(ITEM_SLOT_BACK), owner.get_item_by_slot(ITEM_SLOT_DEX_STORAGE)))
@@ -207,11 +225,22 @@
 		// away, set it down and took it up again five times in a minute (tank_disp2, Devon Whitfield).
 		if(I == owner.internal || (istype(I, /obj/item/tank/internals) && I.w_class > WEIGHT_CLASS_SMALL && on_lavaland()))
 			continue //and on Lavaland it stays in hand between breaths: tidied away at every door, it was taken out again 828 times in 12 shifts
+		if(armed_for_trouble() && worth_going_back_for(I))
+			continue //what a tider took up for its spree isn't put away before the spree
 		var/datum/weakref/ref = WEAKREF(I)
 		if(LAZYACCESS(kept_in_hand, ref) > world.time)
 			continue
 		return I
 	return null
+
+/// How long a spree stays "due" for tidy_hands() (armed_for_trouble()) once its rest is over: a few duty looks, not the rest of the shift when it isn't allowed out.
+#define BOT_MISCHIEF_DUE_FOR (1 MINUTES)
+
+/// A greytider whose next spree is due (it has rested, and it's looking for something to swing, or has just found it): arms in hand are the point of
+/// the next job, whatever its job's own kit is. The toolbox it took up for the spree was put in the bag or left on a table in the two or three
+/// seconds before the spree's goal was assigned (arm_up, goals/greytide.dm).
+/datum/bot_brain/proc/armed_for_trouble()
+	return greytider && world.time >= next_mischief_time && world.time < next_mischief_time + BOT_MISCHIEF_DUE_FOR
 
 /// What a person with no room for it leaves where they stand rather than carry about: clothing they aren't wearing, a desk lamp, other
 /// bulky odds and ends. Not a tool, a weapon, cuffs, a kit, a bag, anything with something in it, or what a job's about.
@@ -536,3 +565,5 @@ GLOBAL_LIST_INIT(bot_hurried_goals, typecacheof(list(
 			bot_log(src, "squashed [M]")
 		return TRUE
 	return FALSE
+
+#undef BOT_MISCHIEF_DUE_FOR

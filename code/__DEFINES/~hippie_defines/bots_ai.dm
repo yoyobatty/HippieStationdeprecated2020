@@ -117,3 +117,14 @@
 #define BOT_ESCORT_REST_MAX (2 MINUTES)
 #define BOT_ESCORT_STUN_AFTER 2
 #define BOT_ESCORT_HAND_OVER_AFTER 4
+// bm5 movement
+/// What a route search is made to pay, in extra tiles of walking, for each thing it would have to break or climb to go that way
+/// (bot_turf_penalty(), bot_pathing_permissive.dm, and the same table in the path engine, bot_path_engine.dm): so the cheapest way through is the one it takes.
+#define BOT_PENALTY_WINDOW 60
+#define BOT_PENALTY_GRILLE 10
+#define BOT_PENALTY_WINDOOR 20
+#define BOT_PENALTY_TABLE 8
+/// And for a shut airlock: one with security shielding to strip, or any other, and on top of either a welded seam to cut (about four seconds).
+#define BOT_PENALTY_AIRLOCK_SHIELDED 25
+#define BOT_PENALTY_AIRLOCK 8
+#define BOT_PENALTY_WELDED 15

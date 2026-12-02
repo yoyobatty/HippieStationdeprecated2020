@@ -18,6 +18,7 @@
 GLOBAL_LIST(bot_door_button_cache)
 GLOBAL_VAR_INIT(bot_door_button_cache_size, -1)
 
+/// The door buttons that work the doors with this id (door_buttons cached by id, rebuilt when the buttons change in number).
 /proc/bot_buttons_for_door_id(id)
 	var/list/buttons = bot_instances_of(/obj/machinery/button/door)
 	if(!GLOB.bot_door_button_cache || GLOB.bot_door_button_cache_size != length(buttons))
@@ -49,6 +50,21 @@ GLOBAL_VAR_INIT(bot_door_button_cache_size, -1)
 	if(D.locked || D.welded || !D.hasPower())
 		return FALSE
 	return !D.requiresID() || D.allowed(owner)
+
+/// A card in the hand that isn't active opens nothing: a door asks the active hand and the worn ID (allowed(), jobs/access.dm), while
+/// route_card() plans by either hand. A traitor with a laser gun in one hand and the Captain's PDA in the other planned its way through the
+/// Head of Security's door by that card, clicked the door, got nothing, and went through eight goals a second for fifteen game minutes
+/// (bm5_ev1 run9, Wren Gallagher). A person swaps hands. TRUE if it did, so the door gets tried again.
+/datum/bot_brain/proc/swap_card_into_hand_for(obj/machinery/door/D)
+	var/obj/item/in_other = owner.get_inactive_held_item()
+	if(!in_other || !other_hand_works() || !D.check_access(in_other) || D.check_access(owner.get_active_held_item()))
+		return FALSE
+	bot_log(src, "[in_other] in the other hand is what [D] wants - swapping hands")
+	hand_beat() //a key of its own, a beat before the click it's for
+	if(QDELETED(owner) || QDELETED(in_other) || owner.get_inactive_held_item() != in_other)
+		return FALSE
+	owner.swap_hand()
+	return TRUE
 
 /// Whether there's a way to A (or to stand beside it) that keeps to doors this bot's ID opens: no hacking, no
 /// breaking in, no climbing over the counter.
@@ -292,6 +308,11 @@ GLOBAL_LIST_EMPTY(bot_door_buttons_out_of_reach)
 	// errand up at the door, and the next errand's route was through the same door: after a bomb on MetaStation one bot walked up
 	// to the same two doors 160 times in what was left of the shift.
 	if(LAZYACCESS(H.bot_brain.vacuum_doors, src) > world.time && !H.bot_brain.is_space_protected_without_boots())
+		return FALSE
+	// One it has just given up on at the door (handle_blocker_failure(), bot_items.dm) is no way through for the few minutes it's put by
+	// (failed_blockers): only the break-in route search knew, so a bot shut in behind such a door planned its next goal through it too, walked
+	// up, failed, and went on to the next, eight goals a second (bm5_ev1 run9, Wren Gallagher, Head of Security's Office, 912 s on one tile).
+	if(density && LAZYACCESS(H.bot_brain.failed_blockers, src) > world.time)
 		return FALSE
 	// Welded shut, and nothing on the bot to unweld it with: no way through, whoever's ID opens it. tg's CanAStarPass() above goes by
 	// access, bolts and power and never asks about welding, so routes were planned through welded doors, the bot walked up to one and

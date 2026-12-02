@@ -1,3 +1,35 @@
+// How a bot walks: one walk at a time, a route planned for it, and a step taken on a timer.
+//
+// The player pathway: a person picks somewhere to go, looks for the way, walks it a tile at a time, opens or gets past what's in the way as
+// they come to it, goes another way when it can't be got past, and gives up when nothing works. A bot does the same, never faster than a
+// person walks and never through anything a person couldn't get through.
+//
+//  - pursue(target, kind) starts a walk. `kind` says what it's for: "goal" (a goal's move_to step), "wander" (a stroll), "follow" (to
+//    or after a person or thing; the walks inside paced steps), "item" (a pick-up on a stroll), "locker", "arrest", "combat", "hand_over",
+//    "flames" (out of a hazard, bot_hazards.dm). It's the only way a walk begins.
+//  - repath() plans the route (do_repath()), asking a little more of the bot at each pass: a plain route over doors its ID opens; then one
+//    through locked doors and windows it could force (not for a stroll or everyday work: pursuit_is_lawful()); then over furniture; then
+//    past things it could move (foundation/clear_way.dm). The search is bot_path_to() (bot_pathing_permissive.dm), run by the path engine
+//    (bot_path_engine.dm).
+//  - step_next_node() takes one step and schedules the next (schedule_step(), run by SSbot_steps): what's in the way first
+//    (try_clear_obstruction(), bot_items.dm: doors, windows, people, crates), the floor ahead (mind_the_footing(), bot_hazards.dm), then
+//    bot_step_towards(): the Move() a key press makes. A step that doesn't happen is tried again at once a few times (a door finishing
+//    opening), then on_stuck_timeout() works out why and plans again; the third time at the same tile the walk is given up.
+//  - finish_pursuit() ends a walk and tells the brain (on_pursuit_finished(), bot_brain.dm): the goal's step goes on, or fails.
+//  - watch_for_freeze() is the backstop: an errand with no step taken for 90 s is given up, a stroll for 45 s.
+// Called from the goals' move_to steps (bot_goals.dm), the wander and fight code (bot_brain.dm, bot_fighting.dm, goals/). The pace of a walk
+// (the stops to look round, the step past a corner) is bot_human.dm's walk_pause() and corner_overshoot().
+
+/// Deciseconds a walk waits before looking again when the next tile is somebody else's for the moment (the one it was swapped off, in the way
+/// of what it's hauling) or it can't move yet: a wait, not being stuck.
+#define BOT_STEP_WAIT 5
+/// The same while floating with nothing to push off (float_without_a_hold(), bot_hazards.dm).
+#define BOT_STEP_FLOAT_WAIT 8
+/// How soon a step that didn't happen is tried again, up to BOT_QUICK_STEP_RETRIES times (bot_human.dm): a door finishing its opening animation.
+#define BOT_STEP_RETRY 2
+/// After those, how long before on_stuck_timeout() looks into why it isn't moving.
+#define BOT_STUCK_CHECK 10
+
 /datum/bot_brain
 	var/list/current_path
 	var/pursuing_kind
@@ -100,7 +132,7 @@
 		busy_clearing = FALSE
 		repathing = FALSE
 		stop_pursuit()
-		next_wander_time = world.time + rand(30, 80)
+		next_wander_time = world.time + rand(3 SECONDS, 8 SECONDS)
 		return
 	bot_log(src, "hasn't moved in [round((world.time - freeze_watch_since) / 10)]s on its way to [pursue_target] for [current_goal.type] - giving that up")
 	bot_tally("unfroze")
@@ -109,6 +141,11 @@
 	repathing = FALSE
 	stop_pursuit()
 	give_up_goal()
+
+/// Whether it's on a walk and moving along it, not told to stand still: somebody who'll be out of the way in a moment, or swaps places with whoever
+/// walks into it.
+/datum/bot_brain/proc/is_walking_on()
+	return pursuing_kind && length(current_path) && world.time >= stand_still_until
 
 /// Whether the walk in progress keeps to where the bot is allowed to go: a stroll, keeping up with someone it's
 /// tagging along with (bot_chatter.dm), or everyday work (bot_goal.lawful).
@@ -146,6 +183,7 @@
 	if(key)
 		LAZYSET(no_way_into, key, world.time + 2 MINUTES)
 
+/// Whether an everyday errand at A is one it lately found no way into: the room, for two minutes (note_no_way_in()).
 /datum/bot_brain/proc/no_way_in_lately(atom/A)
 	if(!no_way_into)
 		return FALSE
@@ -181,6 +219,7 @@
 	pursuing_kind = kind
 	pursue_target = target
 	haul_load = state == BOT_STATE_GOAL ? owner.pulling : null
+	haul_regrabs = 0
 	haul_waiting_since = 0
 	last_stuck_turf = null
 	stuck_repeat_count = 0
@@ -214,6 +253,8 @@
 		return TRUE
 	return repath()
 
+/// Plans the route for the walk in progress (do_repath()) and takes its first step. TRUE if there's a route. Not twice at once: the search
+/// yields, so a second call while one runs is turned away (repathing), and a new walk that began during one is routed when it's done.
 /datum/bot_brain/proc/repath()
 	// get_path_to()/AStar() (code/__HELPERS/AStar.dm) calls stoplag() internally on
 	// every invocation - pathfinding YIELDS, it's never a single synchronous
@@ -255,12 +296,16 @@
 			return repath()
 	return .
 
+/// A new walk replaced the one being routed while the search yielded: the old route is thrown away and repath() runs again for the new
+/// walk. Always FALSE, so do_repath() can `return supersede_repath()`.
 /datum/bot_brain/proc/supersede_repath()
 	bot_log_verbose(src, "repath: pursuit was replaced while pathfinding - discarding the stale route")
 	current_path = null
 	repath_superseded = TRUE
 	return FALSE
 
+/// The route cascade (see the top of the file). With no route in any pass: a look at whether something it could fetch would open the way
+/// (try_unlock_route(), bot_breach.dm), then the walk ends with finish_pursuit(FALSE) and last_path_fail_reason says why.
 /datum/bot_brain/proc/do_repath()
 	var/turf/destination = get_turf(pursue_target)
 	if(!destination)
@@ -636,6 +681,10 @@
 	if(SSpathfinder.space_type_cache[next_node.type] && !SSpathfinder.space_type_cache[here.type] && !bot_turf_crossable_without_boots(next_node, owner) && !can_path_through_space())
 		back_off_from_space(here, next_node)
 		return FALSE
+	// About to leave the floor for open space: the boots' pulse goes on first, as a click of its own (sync_magpulse(), gear_up_eva.dm;
+	// it sleeps for the beat). Route queries used to flip it, instantly, on every look.
+	if(SSpathfinder.space_type_cache[next_node.type] && !SSpathfinder.space_type_cache[here.type] && sync_magpulse() && (QDELETED(owner) || get_turf(owner) != here))
+		return FALSE //it was moved while it clicked: the walk is planned again from where it is
 	// Walking into an airlock opens it (Bumped()): not one with vacuum behind it, without a suit (bot_door_opens_on_vacuum(), bot_items.dm).
 	var/obj/machinery/door/airlock/door = locate() in next_node
 	if(door && door.density && !is_space_protected_without_boots() && bot_door_opens_on_vacuum(door, here))
@@ -693,13 +742,6 @@
 /datum/bot_brain/var/haul_waiting_since = 0
 #define HAUL_WAIT (20 SECONDS)
 
-/// Whether it's in the middle of that wait: hauling something heavy, held up by somebody on the next tile, and not yet HAUL_WAIT in. The
-/// look at what's in the way before each step (try_clear_obstruction(), bot_items.dm) leaves a wait like this alone: it counted each
-/// half second of it as a failed try at the person and gave the errand up in a second ("engineer hauling an emitter waits for somebody
-/// stood in the doorway", failing on the review base).
-/datum/bot_brain/proc/waiting_on_somebody_in_the_way()
-	return owner.pulling?.density && haul_waiting_since && world.time - haul_waiting_since < HAUL_WAIT
-
 /// The tile this bot was last swapped off by somebody walking on to it (bot_step_towards()), and until when it leaves it to them while
 /// they're stood on it (yields_tile())
 /datum/bot_brain/var/turf/swapped_off_turf
@@ -715,12 +757,22 @@
 			return TRUE
 	return FALSE
 
+/// Dragging something dense with `person` on the next tile, `next_node`: the walk waits on them (bot_step_towards(), for HAUL_WAIT) and
+/// try_clear_obstruction() (bot_items.dm) leaves the wait to it. It counted the wait as three failures to get past them, half a second apart,
+/// and gave the walk up a second after "waiting for them to move" (the gym's "engineer hauling an emitter waits for somebody stood in the
+/// doorway"; "giving up - can't get past" is what other crew say of Emery Haldane stood waiting with a monkey in tow).
+/datum/bot_brain/proc/haul_waits_on(turf/next_node, mob/living/person)
+	if(!owner.pulling?.density || haul_blocker(next_node) != person)
+		return FALSE
+	return !haul_waiting_since || world.time - haul_waiting_since < HAUL_WAIT
+
 /// Somebody on the tile who'd be swapped with: on their feet (a body lying there is walked over, and what's dragged follows on)
 /datum/bot_brain/proc/haul_blocker(turf/next_node)
 	for(var/mob/living/L in next_node)
 		if(L != owner && L != owner.pulling && L.density)
 			return L
 
+/// "Coming through!", at most once in 30 s, to somebody stood in the way of what it's hauling.
 /datum/bot_brain/proc/coming_through(mob/living/in_way)
 	if(world.time < next_coming_through)
 		return
@@ -743,6 +795,7 @@
 	if(best && step_towards(owner, best))
 		bot_log(src, "space where the way on was - stepping back from the edge")
 
+/// Whether any of the four tiles beside T is space.
 /proc/bot_turf_borders_space(turf/T)
 	for(var/direction in GLOB.cardinals)
 		var/turf/next = get_step(T, direction)
@@ -846,9 +899,53 @@
 		bot_brain.pull_ended(pulling, caller)
 	return ..()
 
-/// What a goal's walk set off dragging (pursue()); the walk stops if it's lost on the way (do_step_next_node())
+/// What a goal's walk set off dragging (pursue()); the walk stops if it's lost on the way and can't be got back (do_step_next_node())
 /datum/bot_brain/var/atom/movable/haul_load
 
+/// How many times a walk goes back for what it was dragging and lost, and how far back it will turn for it
+#define BOT_HAUL_REGRABS 3
+#define BOT_HAUL_REGRAB_RANGE 3
+/// How many times this walk has gone back for its load (pursue() starts it again from nothing)
+/datum/bot_brain/var/haul_regrabs = 0
+
+/// What it was dragging came loose on the way (bumped in a crowd, a swap of places, a door in between: the pull holds only while what's
+/// dragged can follow on to the tile just left) and is lying close behind: it turns round, takes hold again and goes on, as a person does,
+/// where it used to count the walk as failed and the goal with it. A geneticist taking a monkey out of the pen lost hold five times in a
+/// minute and gave the job up each time (bm5_ev1 run9, Emery Haldane), and picked another monkey, and lost that one. A few tries a walk, a
+/// few tiles. Sleeps (it walks back at its own pace, and the grab is a click). TRUE if it has hold of it again.
+/datum/bot_brain/proc/go_back_for_load(atom/movable/lost)
+	if(haul_regrabs >= BOT_HAUL_REGRABS || QDELETED(lost) || QDELETED(owner) || !isturf(lost.loc) || lost.z != owner.z || lost.anchored)
+		return FALSE
+	if(get_dist(owner, lost) > BOT_HAUL_REGRAB_RANGE || owner.incapacitated() || !isturf(owner.loc) || state == BOT_STATE_COMBAT)
+		return FALSE
+	haul_regrabs++
+	bot_log(src, "let go of [lost], [get_dist(owner, lost)] tiles back - going back for it")
+	busy_clearing = TRUE
+	. = FALSE
+	for(var/tries in 1 to 6)
+		if(QDELETED(owner) || QDELETED(lost) || !isturf(lost.loc) || owner.incapacitated() || state == BOT_STATE_COMBAT)
+			break
+		if(owner.Adjacent(lost))
+			human_pause(lost)
+			if(QDELETED(lost) || !owner.Adjacent(lost))
+				continue
+			owner.face_atom(lost)
+			owner.start_pulling(lost)
+			if(owner.pulling == lost)
+				haul_load = lost
+				. = TRUE
+			break
+		var/turf/toward = get_step_towards(owner, lost)
+		if(!toward || !bot_step_towards(toward))
+			sleep(BOT_STEP_RETRY)
+			continue
+		sleep(max(1, owner.movement_delay()))
+	busy_clearing = FALSE
+	if(QDELETED(owner))
+		return FALSE
+
+/// Called when this bot's hold on AM ended by anything but its own hand (stop_pulling() above). Works out why from the call stack, and logs it
+/// a moment later (report_pull_lost()).
 /datum/bot_brain/proc/pull_ended(atom/movable/AM, callee/from)
 	var/callee/first = from
 	if(!first)
@@ -891,6 +988,8 @@
 	// has gone anywhere, so where it ends up is only known after.
 	addtimer(CALLBACK(src, PROC_REF(report_pull_lost), AM, cause, near), 1)
 
+/// The log line and telemetry event for a pull that came to nothing: what let go, and who was by it. Nothing for a thing that was put in a
+/// machine, buckled, or taken hold of again.
 /datum/bot_brain/proc/report_pull_lost(atom/movable/AM, cause, list/near)
 	if(QDELETED(AM) || QDELETED(owner))
 		return
@@ -919,6 +1018,7 @@
 	else
 		stuck_timer_id = addtimer(CALLBACK(src, PROC_REF(step_next_node)), delay, TIMER_STOPPABLE)
 
+/// Drops the next step waiting to be taken (SSbot_steps' or the timer's).
 /datum/bot_brain/proc/cancel_step()
 	step_due = 0
 	if(stuck_timer_id)
@@ -935,6 +1035,8 @@
 	else
 		step_next_node()
 
+/// One step of the walk, on schedule_step()'s timer. A runtime in it plans the walk again, or fails the goal's step, instead of leaving
+/// the walk dead: nothing else would ever take its next step.
 /datum/bot_brain/proc/step_next_node()
 	if(QDELETED(owner)) //gone while this timer was waiting
 		return
@@ -956,6 +1058,8 @@
 				bot_log_exception(src, "step_next_node/advance_goal_step", again)
 				give_up_goal()
 
+/// What step_next_node() does: the things that hold a walk (down or stunned, told to stand still, swimming, something it was hauling lost),
+/// then what's in the way, the floor ahead, the pool, the pace of a stroll, and the step itself with the next one scheduled.
 /datum/bot_brain/proc/do_step_next_node()
 	// Out cold, stunned or held in a neck grab. A player's keys do nothing then (client/Move() checks MOBILITY_MOVE), but
 	// this timer isn't a key press, step_towards() goes straight to Move(), and process() has stopped so nobody ends the
@@ -963,7 +1067,7 @@
 	// on if it comes round.
 	if(!(owner.mobility_flags & MOBILITY_MOVE))
 		cancel_step()
-		schedule_step(5)
+		schedule_step(BOT_STEP_WAIT)
 		return
 	// Asked to hold still (a doctor coming over to it, goals/treat_patient.dm): the walk waits where it is.
 	if(world.time < stand_still_until && state != BOT_STATE_COMBAT && state != BOT_STATE_ARREST)
@@ -995,6 +1099,11 @@
 	if(hauling_step && haul_load && owner.pulling != haul_load)
 		var/atom/movable/lost = haul_load
 		haul_load = null
+		if(go_back_for_load(lost))
+			schedule_step(BOT_STEP_WAIT) //hold of it again: on from where it is (the way is found again if it's off it)
+			return
+		if(QDELETED(owner))
+			return
 		bot_log(src, "let go of [lost] on the way - the walk stops here")
 		stop_pursuit()
 		hauling_step.lost_hold(src)
@@ -1166,23 +1275,25 @@
 		// its own internal continuation. Now and then on a walk at its ease, a moment stood still first (walk_pause(), bot_human.dm).
 		schedule_step(delay + walk_pause(length(current_path) >= 2 ? current_path[2] : null)) //[1] is the tile it's just stepped on to
 	else if(haul_waiting_since && world.time - haul_waiting_since < HAUL_WAIT)
-		schedule_step(5) //somebody in the way of what's in tow: wait on them
+		schedule_step(BOT_STEP_WAIT) //somebody in the way of what's in tow: wait on them
 	else if(yields_tile(next_node))
-		schedule_step(5) //letting somebody have the tile it was just swapped off (bot_step_towards()): a wait, not stuck
+		schedule_step(BOT_STEP_WAIT) //letting somebody have the tile it was just swapped off (bot_step_towards()): a wait, not stuck
 	else if(world.time < floating_until)
-		schedule_step(8) //floating with nothing to push off (float_without_a_hold(), bot_hazards.dm): a wait, not stuck
+		schedule_step(BOT_STEP_FLOAT_WAIT) //floating with nothing to push off (float_without_a_hold(), bot_hazards.dm): a wait, not stuck
 	else if(quick_step_retries < BOT_QUICK_STEP_RETRIES)
 		// Didn't move this attempt - usually a door still finishing its opening animation.
 		// Step through the moment it's passable, like a person walking into it, instead of
 		// standing still for a full second (telemetry: most mid-route stops were exactly this).
 		quick_step_retries++
-		schedule_step(2)
+		schedule_step(BOT_STEP_RETRY)
 	else
 		// Still not moving after ~1s of quick retries: on_stuck_timeout()'s repeat-counting/
 		// give-up logic takes over.
 		quick_step_retries = 0
-		schedule_step(10, next_node)
+		schedule_step(BOT_STUCK_CHECK, next_node)
 
+/// The step to expected_node hasn't happened a second after it was tried (BOT_STUCK_CHECK). Works out why (down, a door, somebody in the way),
+/// tries once more, and plans the route again; the third time at the same node the walk is given up.
 /datum/bot_brain/proc/on_stuck_timeout(turf/expected_node)
 	if(!current_path || !current_path.len || current_path[1] != expected_node)
 		return
@@ -1201,7 +1312,7 @@
 	// path looks like. Just check back shortly without touching stuck_repeat_count.
 	if(owner.IsStun() || owner.IsKnockdown() || owner.stat != CONSCIOUS || owner.swimming)
 		bot_log_verbose(src, "still incapacitated - deferring stuck-check instead of repathing")
-		schedule_step(10, expected_node)
+		schedule_step(BOT_STUCK_CHECK, expected_node)
 		return
 
 	// Just came out of being incapacitated (a climb_stun is the common case) - if that
@@ -1217,7 +1328,7 @@
 
 	// Letting somebody have the tile it was just swapped off (yields_tile()): a wait, not being stuck, and not a reason to reroute
 	if(yields_tile(expected_node))
-		schedule_step(5)
+		schedule_step(BOT_STEP_WAIT)
 		return
 
 	// Fully mobile per every check above, yet the last attempt still didn't move it -
@@ -1254,6 +1365,7 @@
 	busy_clearing = FALSE
 	repath() //self-heal: always fall through to a plain repath if the smarter path crashed
 
+/// Ends the walk and tells the brain how it went (on_pursuit_finished(), bot_brain.dm).
 /datum/bot_brain/proc/finish_pursuit(success)
 	cancel_step()
 	walk(owner, 0) //harmless safety net in case anything outside this system left a native walk() directive active
@@ -1264,6 +1376,7 @@
 	pursue_target = null
 	on_pursuit_finished(kind, target, success)
 
+/// Ends the walk without telling anybody: for one that's being replaced or dropped, not one that arrived or failed.
 /datum/bot_brain/proc/stop_pursuit()
 	cancel_step()
 	if(!pursuing_kind)
@@ -1274,3 +1387,9 @@
 	pursue_target = null
 
 #undef HAUL_WAIT
+#undef BOT_HAUL_REGRABS
+#undef BOT_HAUL_REGRAB_RANGE
+#undef BOT_STEP_WAIT
+#undef BOT_STEP_FLOAT_WAIT
+#undef BOT_STEP_RETRY
+#undef BOT_STUCK_CHECK

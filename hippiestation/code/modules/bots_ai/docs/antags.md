@@ -107,7 +107,7 @@ answers), `scenarios_robust.dm`, `scenarios_kill_plan.dm`, `scenarios_bm_antags.
   lines a second). Cause, found with a gym scenario: it held the Captain's card, taken off a body, in its *other* hand. The route planner
   counts a card in either hand (`route_card()`, bot_hopping.dm); a door reads only the active hand and the worn card (`allowed()`,
   access.dm). So the walk planned through the door and was refused at it, and the chase set off again at once, and again. Fixed in
-  `clear_one_blocker()` (`card_to_active_hand_for()`, bot_items.dm): a person puts the card in the hand that counts. The doctor-courtesy half
+  `clear_one_blocker()` (`swap_card_into_hand_for()`, bot_doors.dm; the movement review fixed the same thing and the merge kept its version): a person puts the card in the hand that counts. The doctor-courtesy half
   of it (91 tool fetches in 3 s, `medical_kept_out_of()`) is fixed too: a traitor out on its crime isn't kept out by manners.
 - **The chase's re-walk loop in general** (goals/robust.dm `close_in`, the Security area's file): when a walk ends at once at something it can't
   get past (Robin Castellanos, run12: a MULEbot in a corridor, "giving up - can't get past", 3 minutes) the step sets off for the same spot

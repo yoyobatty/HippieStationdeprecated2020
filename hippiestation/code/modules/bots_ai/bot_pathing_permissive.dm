@@ -1,3 +1,17 @@
+// What a bot's route may go through: the rules every path search asks of each tile (bot_path_engine.dm asks the same natively; these are the
+// DM versions, and the ones its answers are checked against).
+//
+// The player pathway: a person walks over floor and through doors they can open, goes round what they can't (a live containment field, a door
+// their ID doesn't open, a window), and only when there's no way round does somebody in a real fix force something. Two rules, one per pass of
+// repath() (bot_movement.dm):
+//  - bot_reachable_strict(): open floor, and doors the bot's ID opens (bot_doors.dm adds the exit buttons, the vacuum doors and the doors it has
+//    just failed at). Never through a live field, a hazard (bot_hazards.dm), deadly turf, somebody seated or a parked MULE.
+//  - bot_reachable_permissive(): the same, plus what the bot could force with what it carries or could fetch: a bolted unwelded airlock, a
+//    welded one with a welder, a window it may break (bot_breach.dm), furniture it may climb, a crate it may shove (foundation/clear_way.dm).
+//    bot_turf_penalty() puts a price on each (a window costs 60 tiles of walking), so the cheapest way through is the one chosen.
+//  - begin_reach_scope()/end_reach_scope() and reach_rules(): the floods kept for one decision. A search that failed from here under some
+//    rules answers every other destination under them without searching again. reach_rules() keys them: any new pathing flag goes in it.
+
 // An active containment field (containment_field.dm) or field generator with live
 // fields is density=FALSE BY DESIGN - a real player crosses one deliberately, eyes
 // open, knowing it'll shock them. The default engine obstruction check
@@ -8,6 +22,7 @@
 // paralyzed repeatedly instead of routing around. Checked by both bot_reachable_strict()
 // and bot_reachable_permissive() below - a bot has no more business walking through a
 // live field than through a locked door it can't hack.
+/// Whether a live containment field, or a field generator with fields up, is on T. Kept as counts (GLOB.bot_field_turfs) so this is a list read.
 /proc/bot_turf_has_active_field(turf/T)
 	// Asked on every step of every route the bots plan, 2.7 million times a round: what's where is kept as the fields come and go
 	// (below), instead of every turf's contents being gone through for one.
@@ -25,6 +40,7 @@ GLOBAL_LIST_EMPTY(bot_field_turfs)
 /// Turf -> how many field generators are on it. They can be unwrenched and dragged about, so they're kept track of as they move.
 GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 
+/// Adds `change` to how many field generators or fields cover T, and drops T from the count at zero (bot_turf_has_active_field()).
 /proc/bot_count_field_turf(list/counts, turf/T, change)
 	if(!isturf(T))
 		return
@@ -72,6 +88,7 @@ GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 // pressure damage out there regardless of push-off physics, so the exception only ever
 // applies to a bot that's genuinely survivable in vacuum and just missing the stability
 // magboots give.
+/// bot_turf_has_pushoff_backup_now(), kept on the tile for a second: every route search near the hull asks it of the same space tiles.
 /proc/bot_turf_has_pushoff_backup(turf/T)
 	// Kept a second on the tile: every route search near the hull asks it of the same space tiles over and over (69,000 times in five
 	// minutes of a 30-bot round, ~2.7 us each), and the walls, lattices and anchored things round a space tile hardly ever change.
@@ -86,6 +103,7 @@ GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 	var/bot_pushoff = FALSE
 	var/bot_pushoff_until = 0
 
+/// Whether there's something at T to push off from in zero-g: a wall, a lattice, anything dense and fixed beside it. The live look; the kept one is bot_turf_has_pushoff_backup().
 /proc/bot_turf_has_pushoff_backup_now(turf/T)
 	// The walls round it first: beside the hull that's the answer nearly every time, in eight reads. This is asked for every space tile a
 	// suited bot's route search looks at, and it used to step through everything on the tiles round it (pipes, cables, items) to find out.
@@ -100,6 +118,7 @@ GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 			return TRUE
 	return FALSE
 
+/// Whether `caller` may plan a route across the open space tile T: only a bot dressed for space (is_space_protected_without_boots()) and with something to push off.
 /proc/bot_turf_crossable_without_boots(turf/T, caller)
 	var/mob/living/carbon/human/H = caller
 	if(!istype(H) || !H.bot_brain || !H.bot_brain.is_space_protected_without_boots())
@@ -112,6 +131,7 @@ GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 // attempt, not just the permissive fallback.
 // Walking off dry floor into pool water knocks you down in it (pool_main.dm Entered()), and lying in water
 // drowns you - a person walks around the pool, not through it. Moving within it or climbing out is fine.
+/// Whether a step from `from` to `T` takes it from dry floor into pool water.
 /proc/bot_steps_into_pool(turf/from, turf/T)
 	return istype(T, /turf/open/pool) && !istype(from, /turf/open/pool)
 
@@ -165,10 +185,14 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 /// A MULE that isn't going anywhere fills its tile the same: nobody swaps places with one, or pushes it along. A route was planned
 /// straight through it all the same, walked into it three times and given up, and the next errand's route went through it again: a
 /// Captain between the two parked in MetaStation's Cargo Bay stood there for nine minutes with the way out open beside them, and
-/// bots walked into a MULE about 650 times a shift. One on its way somewhere is left to get out of the way.
+/// bots walked into a MULE about 650 times a shift. One on its way somewhere is left to get out of the way. One that's blocked or has no route
+/// (BOT_BLOCKED, BOT_NO_ROUTE) isn't going anywhere either: a stuck cart, walked round (Robin Castellanos, Drew Halvorsen and Riley Osei stood 70-150 s
+/// at one in a corridor, bm5_ev1 run12). The native engine asks this proc too (bot_path_engine.dm).
 /proc/bot_parked_mule(mob/living/simple_animal/bot/mulebot/M)
-	return istype(M) && M.density && (!M.on || M.mode == BOT_IDLE)
+	return istype(M) && M.density && (!M.on || M.mode == BOT_IDLE || M.mode == BOT_BLOCKED || M.mode == BOT_NO_ROUTE)
 
+/// The ordinary route rule, for get_path_to()'s `adjacent` argument: can `caller` with this ID step from this tile to T? No locked door it can't pass, no window,
+/// no live field, no deadly or hazardous tile, nobody seated. simulated_only keeps routes off open space.
 /turf/proc/bot_reachable_strict(caller, turf/T, ID, simulated_only)
 	if(!T || T.density)
 		return FALSE
@@ -219,6 +243,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 // and bot_can_break_through(). Used as a fallback second pathfinding pass when the
 // normal (obstruction-respecting) one finds no route, so a bot only ever plans through
 // an obstacle when there's no legitimate way around - see bot_movement.dm's repath().
+/// The permissive route rule for get_path_to()'s `adjacent`: bot_reachable_strict()'s, and what it could force with what it carries (bolted or welded airlocks, windows it may break, climbables) is no block.
 /turf/proc/bot_reachable_permissive(caller, turf/T, ID, simulated_only)
 	if(!T || T.density)
 		return FALSE
@@ -232,6 +257,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 		return FALSE
 	return !bot_turf_has_active_field(T) && !bot_link_blocked_permissive(T, caller, ID)
 
+/// The permissive pass's version of bot_link_blocked_strict(): the same, except that what the bot could force with what it carries or could fetch isn't a block (bot_can_astar_pass_permissive()).
 /turf/proc/bot_link_blocked_permissive(turf/T, caller, ID)
 	var/adir = get_dir(src, T)
 	var/rdir = ((adir & MASK_ODD)<<1)|((adir & MASK_EVEN)>>1)
@@ -252,6 +278,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 // this particular pathfind attempt - repath() runs the permissive pass twice, once with
 // this off and once with it on, so climbing is only ever the deciding factor when it's
 // truly the only way through (see bot_movement.dm's repath()).
+/// Whether `caller` could get past obstacle O going `to_dir` with what it carries or could fetch: doors by what's in the way of them, firelocks, climbables, breakables.
 /proc/bot_can_astar_pass_permissive(obj/O, ID, to_dir, caller)
 	// The climbing pass run for somebody hemmed in on an everyday errand (pathing_climb_only, bot_movement.dm):
 	// the ordinary rules, plus over the furniture - no forcing doors, no breaking anything.
@@ -345,6 +372,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 // whose ID we're pathing with) - mirrors clear_one_blocker()'s "no weapon, no breaking"
 // rule, so this never plans a route through a window the bot has nothing to smash it
 // with, right down to what's literally in its hands at pathing time.
+/// A window, grille or windoor `caller` may break now (can_breach_now(), bot_breach.dm): only in danger, and only with something that does it in time.
 /proc/bot_can_break_through(obj/O, mob/living/carbon/human/caller)
 	if(!istype(caller) || caller.bot_brain?.pathing_climb_only)
 		return FALSE
@@ -367,36 +395,39 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 // exactly as cheap as walking through an open door, so the shortest route often went
 // straight through a window that takes dozens of axe swings while a longer, already-
 // hacked (bolted-open) route sat right there.
+/// What entering T costs on top of the step, in tiles of walking: windows, grilles, doors by kind, tables, things to be moved. Only the permissive pass pays it.
 /proc/bot_turf_penalty(turf/T)
 	. = 0
 	for(var/obj/O in T)
 		if(istype(O, /obj/structure/window))
-			. += 60
+			. += BOT_PENALTY_WINDOW
 		else if(istype(O, /obj/structure/grille))
-			. += 10
+			. += BOT_PENALTY_GRILLE
 		else if(istype(O, /obj/machinery/door/window))
-			. += 20
+			. += BOT_PENALTY_WINDOOR
 		else if(istype(O, /obj/machinery/door/airlock))
 			var/obj/machinery/door/airlock/A = O
 			if(A.density)
-				. += A.security_level ? 25 : 8
+				. += A.security_level ? BOT_PENALTY_AIRLOCK_SHIELDED : BOT_PENALTY_AIRLOCK
 				if(A.welded)
-					. += 15 //~4s to unweld
+					. += BOT_PENALTY_WELDED
 		else if(istype(O, /obj/machinery/door/firedoor))
 			var/obj/machinery/door/firedoor/F = O
 			if(F.density && F.welded)
-				. += 15
+				. += BOT_PENALTY_WELDED
 		else if(istype(O, /obj/structure/table))
-			. += 8
+			. += BOT_PENALTY_TABLE
 		else if(GLOB.bot_movable_penalty_types[O.type])
 			. += bot_movable_penalty(O) //foundation/movables.dm: only ever passable in the last route search
 
 // Drop-in replacement for /turf/proc/Distance_cardinal as get_path_to()'s cost function (AStar.dm
 // uses it for both the edge cost and the heuristic).
+/// get_path_to()'s cost for the permissive pass: the walk, and bot_turf_penalty() of the tile entered.
 /turf/proc/bot_weighted_distance(turf/T)
 	return abs(x - T.x) + abs(y - T.y) + bot_turf_penalty(T)
 
 // Total weighted cost of a found path (nodes + obstacle penalties), for comparing routes.
+/// A found path's total cost by the same prices (bot_turf_penalty()), for comparing routes.
 /proc/bot_path_cost(list/path)
 	. = 0
 	if(!path)
@@ -421,6 +452,12 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 #define BOT_PATH_FLOOD_STEPS 301
 /// Safety net if a runtime leaves a scope open: never trust floods older than this
 #define BOT_REACH_FLOOD_TTL (5 SECONDS)
+/// How many destinations bot_sealed_pocket() has ruled out (kept to spare asking again), and for how long each stays ruled out: a bot re-routes
+/// to the same place over and over, and a door opened since is seen that much later.
+#define BOT_POCKET_RULED_OUT_MAX 200
+#define BOT_POCKET_RULED_OUT_FOR (15 SECONDS)
+/// How many failed searches' regions are kept at once (remember_region()).
+#define BOT_REGIONS_KEPT 9
 
 /datum/bot_brain
 	/// Reachability floods for the decision in progress, keyed by reach_key(). Null outside a scope.
@@ -438,6 +475,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	/// dest turf -> list(adjacency proc -> until when) bot_sealed_pocket() has already said dest isn't shut in anywhere small.
 	var/list/pockets_ruled_out
 
+/// Closes the scope begin_reach_scope() opened (they nest); the floods it kept are thrown away with the outermost one.
 /datum/bot_brain/proc/end_reach_scope()
 	if(reach_scope_depth > 0 && !--reach_scope_depth)
 		reach_floods = null
@@ -451,7 +489,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 
 /// reach_key() without where it starts from.
 /datum/bot_brain/proc/reach_rules(adjacent, obj/item/card/id/id_card, simulated_only)
-	return "[adjacent]|[REF(id_card)]|[simulated_only]|[pathing_allow_climb]|[pathing_climb_only]|[pathing_no_tailgating]|[pathing_allow_smash_tables]|[pathing_through_movables]|[(owner && can_unweld()) ? 1 : 0]|[pathing_assume_nearby_weapons]|[breach_urgency()]|[pathing_emag ? 1 : 0]|[bot_may_jump_in(owner) ? 1 : 0]|[shut_in_result ? 1 : 0]|[length(vacuum_doors)]|[let_in_door_now()]" //a door just opened for it (bot_doors.dm) is other rules: a region from before it opened says there's no way in
+	return "[adjacent]|[REF(id_card)]|[simulated_only]|[pathing_allow_climb]|[pathing_climb_only]|[pathing_no_tailgating]|[pathing_allow_smash_tables]|[pathing_through_movables]|[(owner && can_unweld()) ? 1 : 0]|[pathing_assume_nearby_weapons]|[breach_urgency()]|[pathing_emag ? 1 : 0]|[bot_may_jump_in(owner) ? 1 : 0]|[shut_in_result ? 1 : 0]|[length(vacuum_doors)]|[length(failed_blockers)]|[let_in_door_now()]" //a door just opened for it (bot_doors.dm) is other rules: a region from before it opened says there's no way in
 
 // A whole region, kept a little while. A failed search that wasn't cut short has visited everything reachable from where it began, and
 // from anywhere inside that, nothing outside it is reachable either: whatever such a tile reaches, the first one reached through it. So
@@ -465,6 +503,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	/// reach_rules() -> list(every turf a failed search reached, until when it's trusted)
 	var/list/region_floods
 
+/// Whether a failed search under these rules, a few seconds ago, has already shown that nothing outside the region it covered can be reached from `start`, and `dest` is outside it.
 /datum/bot_brain/proc/outside_known_region(turf/start, turf/dest, rules)
 	var/list/known = LAZYACCESS(region_floods, rules)
 	if(!known || world.time > known[2])
@@ -473,8 +512,9 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	var/region = known[1]
 	return path_region_has(region, start) == 1 && path_region_has(region, dest) == 0
 
+/// Keeps what a failed search reached under `rules` for BOT_REGION_FLOOD_TTL (outside_known_region()), at most nine regions.
 /datum/bot_brain/proc/remember_region(reached, rules)
-	if(LAZYLEN(region_floods) > 8)
+	if(LAZYLEN(region_floods) >= BOT_REGIONS_KEPT)
 		region_floods.Cut()
 	LAZYSET(region_floods, rules, list(reached, world.time + BOT_REGION_FLOOD_TTL))
 
@@ -508,13 +548,13 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	if(start && dest && !(key && reach_floods[key]) && !(ruled_out && ruled_out[adjacent] > world.time))
 		var/list/pocket = bot_sealed_pocket(owner, start, dest, adjacent, id_card, simulated_only)
 		if(!pocket) //not shut in anywhere small: no need to look again for a while (a bot re-routes to the same place over and over)
-			if(LAZYLEN(pockets_ruled_out) > 200)
+			if(LAZYLEN(pockets_ruled_out) > BOT_POCKET_RULED_OUT_MAX)
 				pockets_ruled_out.Cut()
 			ruled_out = LAZYACCESS(pockets_ruled_out, dest)
 			if(!ruled_out)
 				ruled_out = list()
 				LAZYSET(pockets_ruled_out, dest, ruled_out)
-			ruled_out[adjacent] = world.time + 15 SECONDS
+			ruled_out[adjacent] = world.time + BOT_POCKET_RULED_OUT_FOR
 		if(pocket)
 			if(key)
 				var/list/known = reach_floods["sealed|[key]"]
@@ -561,6 +601,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 			return dm
 	return bot_flood_reachable_dm(caller, start, adjacent, id, simulated_only)
 
+/// Every tile within BOT_PATH_FLOOD_STEPS of `start` that the rule `adjacent` lets `caller` reach, in DM; null if the flood would be too big to be worth it. The path engine does the same natively.
 /proc/bot_flood_reachable_dm(caller, turf/start, adjacent, id, simulated_only, yields = TRUE)
 	var/list/reached = list()
 	reached[start] = TRUE
@@ -611,6 +652,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 			return dm
 	return bot_sealed_pocket_dm(caller, start, dest, adjacent, id, simulated_only)
 
+/// If `dest` lies in a small sealed-off pocket (fewer than a few dozen tiles, no hallway in it) that `start` can't reach, the pocket's tiles; null if it isn't. Lets a decision skip every other tile in the pocket too.
 /proc/bot_sealed_pocket_dm(caller, turf/start, turf/dest, adjacent, id, simulated_only)
 	// A hallway reached from dest settles it: dest isn't shut in anywhere small. Most destinations are a room or two off one, and
 	// without this every one of them flooded the whole 300 turfs before saying so - 1.2 ms a route, 6% of a bot round's server time.
@@ -637,6 +679,9 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 #undef BOT_SEALED_POCKET_TURFS
 #undef BOT_PATH_FLOOD_STEPS
 #undef BOT_REACH_FLOOD_TTL
+#undef BOT_POCKET_RULED_OUT_MAX
+#undef BOT_POCKET_RULED_OUT_FOR
+#undef BOT_REGIONS_KEPT
 #undef BOT_REGION_FLOOD_TTL
 
 /// path-flood=shadow: the engine's flood against DM's, the same tick. Counts in GLOB.path_engine_check, written with the path checks.
