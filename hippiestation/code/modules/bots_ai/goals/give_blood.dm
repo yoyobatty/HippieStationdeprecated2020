@@ -3,6 +3,9 @@
 // doctor does it. Nobody ever was. Bandages and the sleeper stop the bleeding and mend the wounds, but blood only comes back by itself
 // slowly, and under BLOOD_VOLUME_OKAY losing it goes on costing breath: patients who'd been patched up still suffocated in Medbay,
 // one with 32 brute and 168 suffocation. About one death in twelve across five batches of six shifts looked like that.
+//
+// Entry points: give_blood/urgent and give_blood from try_medical_round() (goals/treat_patient.dm), and escort_to_sleeper, which takes somebody who's down
+// and short of blood to a drip instead of a sleeper.
 
 /// How long a patient's asked to stay put while the doctor fetches the blood and the drip
 #define BOT_BLOOD_WAIT (90 SECONDS)
@@ -77,6 +80,7 @@
 /datum/bot_goal/give_blood/urgent
 	only_down = TRUE
 
+/// The nearest patient in Medbay short of blood (down only, for the urgent kind) that isn't on a drip, with a pack they can take, a free drip and a way to all three.
 /datum/bot_goal/give_blood/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient
 	var/best_dist
@@ -106,6 +110,7 @@
 		return
 	target = patient
 
+/// Asks the patient to stay, then the pack (fetched from the freezer if it isn't carried), the drip loaded, wheeled over and attached.
 /datum/bot_goal/give_blood/get_strategies(datum/bot_brain/bot)
 	ask_to_stay_put(bot)
 	var/datum/bot_strategy/give_blood/S = new
@@ -135,6 +140,7 @@
 	else
 		bot_say(bot.owner, ";[name], stay where you are in [get_area_name(patient, TRUE)] - I'm bringing you blood.")
 
+/// The drip let go of, and the patient told never mind.
 /datum/bot_goal/give_blood/on_give_up(datum/bot_brain/bot)
 	if(bot.owner.pulling == drip)
 		bot.owner.stop_pulling()
@@ -154,6 +160,7 @@
 	. = ..()
 	goal = G
 
+/// The pack out of the freezer (opened if it's shut) into a hand.
 /datum/bot_step/take_blood_pack/execute(datum/bot_brain/bot)
 	var/obj/item/reagent_containers/blood/B = goal.pack
 	if(QDELETED(B))
@@ -182,6 +189,7 @@
 	. = ..()
 	goal = G
 
+/// The pack into the drip (what was on it taken off), set to take blood out of it, and the stand taken hold of to wheel.
 /datum/bot_step/load_iv_drip/execute(datum/bot_brain/bot)
 	var/obj/machinery/iv_drip/D = goal.drip
 	var/obj/item/reagent_containers/blood/B = goal.pack
@@ -205,12 +213,14 @@
 /// Beside the patient: the drip let go of and attached (iv_drip/MouseDrop(), the drag a person does), and the patient asked to stay put
 /datum/bot_step/attach_iv_drip
 	var/datum/bot_goal/give_blood/goal
+	/// When the drip comes off whatever's left in it (a minute after it goes on).
 	var/done_by = 0
 
 /datum/bot_step/attach_iv_drip/New(datum/bot_goal/give_blood/G)
 	. = ..()
 	goal = G
 
+/// The drip dragged to the patient: attached, and told to stay put, with a look every two seconds at whether it's done (check_drip()).
 /datum/bot_step/attach_iv_drip/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = goal.target
 	var/obj/machinery/iv_drip/D = goal.drip
