@@ -34,7 +34,6 @@ GLOBAL_LIST_EMPTY(bot_cable_breaks)
 		return
 	GLOB.bot_cable_breaks[T] = list("type" = cable_type, "time" = world.time, "notice" = rand(BOT_CABLE_NOTICE_DELAY_MIN, BOT_CABLE_NOTICE_DELAY_MAX))
 
-/// Whether a cable of this type is on T again.
 /proc/bot_cable_break_fixed(turf/T, cable_type)
 	for(var/obj/structure/cable/C in T)
 		if(C.type == cable_type)
@@ -140,7 +139,6 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 
 /// Mending one break: pick up the bit left behind, set the coil's layer, click the plating.
 /datum/bot_goal/repair_cable
-	/// The tile the cable is gone from.
 	var/turf/break_turf
 	/// The cable type to lay there (its layer).
 	var/cable_type

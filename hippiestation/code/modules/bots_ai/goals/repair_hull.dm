@@ -52,7 +52,6 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 	return null
 
 /datum/bot_brain
-	/// How many holes this bot has patched.
 	var/hull_patched = 0
 	/// Breach -> when it's worth another look.
 	var/list/breaches_blocked

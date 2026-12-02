@@ -13,7 +13,6 @@
 #define BOT_BORG_DENTED 20
 
 /datum/bot_brain
-	/// How many cyborgs and exosuits this roboticist has welded up.
 	var/robots_repaired = 0
 	/// No new repair before this, after a goal gave up.
 	var/robot_repair_rest_until = 0
@@ -132,7 +131,6 @@
 #define BOT_BORG_REPAIR_REST (10 MINUTES)
 
 /datum/bot_silicon/borg
-	/// When it last called Robotics on the radio.
 	var/next_repair_call = 0
 	/// The tile in Robotics it's gone to wait on.
 	var/turf/repair_spot

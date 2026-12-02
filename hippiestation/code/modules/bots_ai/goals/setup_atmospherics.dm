@@ -56,7 +56,6 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 	"Plasma Outlet Pump" = ATMOS_ACTION_OFF,
 ))
 
-/// Whether this bot is an Atmospheric Technician.
 /datum/bot_brain/proc/is_atmos_job()
 	var/role = work_role()
 	return role == "Atmospheric Technician"

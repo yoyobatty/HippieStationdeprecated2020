@@ -18,7 +18,6 @@
 #define BOT_AI_REPEAT (3 MINUTES)
 
 /datum/bot_silicon/ai
-	/// When it next goes through the watch_*() list.
 	var/next_watch = 0
 	/// Key ("fire|area", "breach|turf", "power", "fight|a>b", "intruder|mob") -> when it can be called out again.
 	var/list/called_about

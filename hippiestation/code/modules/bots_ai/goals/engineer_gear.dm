@@ -35,7 +35,6 @@
 	else
 		.[/obj/item/clothing/gloves/color/yellow] = ITEM_SLOT_GLOVES
 
-/// Whether `item_type` is what's worn in `slot`.
 /datum/bot_brain/proc/is_wearing(item_type, slot)
 	var/obj/item/worn = owner.get_item_by_slot(slot)
 	return istype(worn, item_type)
@@ -71,9 +70,7 @@
 /// Wear an item of item_type in slot: already worn -> done; carried -> put it on; otherwise go and
 /// fetch it (pausing this goal) and put it on when back.
 /datum/bot_step/wear_item
-	/// The item type to wear.
 	var/item_type
-	/// The ITEM_SLOT_* it goes in.
 	var/slot
 	/// Whether the fetch has been tried: one trip for it, then the step gives up.
 	var/fetch_attempted = FALSE

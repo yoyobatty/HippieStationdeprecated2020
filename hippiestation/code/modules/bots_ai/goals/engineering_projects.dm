@@ -136,7 +136,6 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 /datum/bot_brain
 	/// REF(APC) -> world.time before which it isn't tried again, after a give-up or a job done.
 	var/list/apc_fix_blocked
-	/// How many APCs this bot has put right.
 	var/apcs_fixed = 0
 
 /// Whether this bot has insulated gloves on.
@@ -245,11 +244,9 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 /datum/bot_strategy/repair_apc/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
-/// Takes a screwdriver in hand, fetching one if there's none.
 /datum/bot_step/take_tool/screwdriver
 	tool_type = /obj/item/screwdriver
 
-/// Takes a pair of wirecutters in hand, fetching them if there's none.
 /datum/bot_step/take_tool/wirecutters
 	tool_type = /obj/item/wirecutters
 
@@ -713,7 +710,6 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 /datum/bot_brain
 	/// REF -> world.time before which a wreck isn't tried again
 	var/list/machine_blocked
-	/// How many wrecks this bot has put back.
 	var/machines_rebuilt = 0
 
 /// The nearest wreck an engineer has heard of or can see that it can do something about and get to.
@@ -779,7 +775,6 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "putting a wrecked machine back"
-	/// Where it stands.
 	var/turf/site
 	/// The type it comes to when it's built.
 	var/result_type
@@ -835,7 +830,6 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 /datum/bot_strategy/rebuild_machine/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
-/// Takes a wrench in hand, fetching one if there's none.
 /datum/bot_step/take_tool/wrench
 	tool_type = /obj/item/wrench
 
@@ -1090,7 +1084,6 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	return TRUE
 
 /datum/bot_brain
-	/// How many pipe fittings this bot has put back.
 	var/pipes_put_back = 0
 
 /// The fitting this bot knows of lying where it'd join a line that's open, that it can get to.
@@ -1151,7 +1144,6 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "putting a pipe back"
-	/// Where the fitting lies.
 	var/turf/site
 	/// What it builds (the fitting's pipe type), to check it took.
 	var/pipe_type
@@ -1260,7 +1252,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	if(!was_broken && broken)
 		bot_note_bad_floor(src, was_tile)
 
-/// A tile that burns: written down likewise.
 /turf/open/floor/burn_tile()
 	var/was_damaged = broken || burnt
 	var/was_tile = floor_tile
@@ -1287,7 +1278,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	return FALSE
 
 /datum/bot_brain
-	/// How many floor tiles this bot has put back.
 	var/floors_put_back = 0
 	/// No floor work before this: there was no metal, tile or welder to be had.
 	var/floor_work_blocked_until = 0
@@ -1418,7 +1408,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /// A damaged tile prised up, damaged plating welded smooth, a tile laid: whatever the floor wants next.
 /datum/bot_step/paced/fix_floor
 	max_clicks = 8
-	/// Clicks made so far.
 	var/made = 0
 
 /datum/bot_step/paced/fix_floor/start(datum/bot_brain/bot)
@@ -1474,7 +1463,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 // the wirecutters mend the wires (which switches it back on and heals it; on a camera that's on they'd cut it), the screwdriver shuts it.
 
 /datum/bot_brain
-	/// How many cameras this bot has mended.
 	var/cameras_fixed = 0
 
 /// The nearest dead camera this engineer has heard of (the AI's camera alarm, a dark screen at Security) or can see, that it can get to by its
@@ -1567,7 +1555,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /// The panel open, the wires mended, the panel shut.
 /datum/bot_step/paced/fix_camera
 	max_clicks = 6
-	/// Clicks made so far.
 	var/made = 0
 
 /datum/bot_step/paced/fix_camera/start(datum/bot_brain/bot)
@@ -1645,7 +1632,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			frame.bot_by_hand_until = world.time + BOT_BY_HAND_REST
 
 /datum/bot_brain
-	/// How many doors and firelocks this bot has put in.
 	var/doors_built = 0
 
 /// A window's worth of ui_act() on something in hand (airlock electronics): like press_button(), but it's carried, so there's no reaching to it.
@@ -1732,7 +1718,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "putting an airlock in"
-	/// Where the door goes.
 	var/turf/site
 
 /datum/bot_goal/build_airlock/New(atom/where, list/door_plan)
@@ -1934,7 +1919,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	return FALSE
 
 /datum/bot_brain
-	/// How many telecomms machines this bot has switched back on.
 	var/telecomms_switched_on = 0
 
 /// The nearest telecomms machine switched off that this engineer knows of and can get to.
@@ -2025,7 +2009,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_strategy/switch_on_telecomms/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
-/// Takes a multitool in hand, fetching one if there's none.
 /datum/bot_step/take_tool/multitool
 	tool_type = /obj/item/multitool
 
@@ -2155,7 +2138,6 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "putting a firelock back"
-	/// Where the firelock goes.
 	var/turf/site
 
 /datum/bot_goal/build_firelock/New(obj/structure/firelock_frame/F, list/door_plan)

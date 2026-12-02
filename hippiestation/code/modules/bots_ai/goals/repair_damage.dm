@@ -16,9 +16,7 @@
 
 /// Something smashed that hasn't been put back.
 /datum/bot_wreck
-	/// Where the window was.
 	var/turf/where
-	/// When it was smashed.
 	var/smashed_at = 0
 
 GLOBAL_LIST_EMPTY(bot_wrecks)
@@ -40,7 +38,6 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	GLOB.bot_wrecks += wreck
 
 /datum/bot_brain
-	/// How many windows this bot has put back.
 	var/windows_rebuilt = 0
 	/// Wreck -> when it's worth another look.
 	var/list/wrecks_blocked
@@ -89,7 +86,6 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "fixing a window somebody put in"
-	/// The smashed window it's putting back.
 	var/datum/bot_wreck/wreck
 
 /datum/bot_goal/repair_window/New(datum/bot_wreck/W)
@@ -209,11 +205,9 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 
 /// A wall that's been destroyed and not put back.
 /datum/bot_lost_wall
-	/// Where the wall was.
 	var/turf/where
 	/// What it's put back as: /turf/closed/wall or /turf/closed/wall/r_wall
 	var/wall_type
-	/// When it was lost.
 	var/lost_at = 0
 
 GLOBAL_LIST_EMPTY(bot_lost_walls)
@@ -266,7 +260,6 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 	return FALSE
 
 /datum/bot_brain
-	/// How many walls this bot has put back.
 	var/walls_rebuilt = 0
 	/// Lost wall -> when it's worth another look.
 	var/list/lost_walls_blocked
@@ -330,7 +323,6 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 	exclusive = TRUE
 	braves_bad_air = TRUE //a wall out to space took the room's air: it suits up first (ensure_suit_for_wall)
 	doing = "putting a wall back"
-	/// The wall it's putting back.
 	var/datum/bot_lost_wall/lost
 	/// No plasteel to be had for a reinforced wall: a plain one for now, to seal it, reinforced later (the user's ruling, 2026-11-13)
 	var/make_do = FALSE
@@ -730,13 +722,11 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	max_clicks = 4
 	/// When it gives up waiting for the door.
 	var/until = 0
-	/// When the step began.
 	var/started = 0
 	/// When it last asked on the radio.
 	var/asked_at = -INFINITY
 	/// How many times it has asked on the radio (two at the most).
 	var/asks = 0
-	/// Whether it has pressed the door's request.
 	var/pressed = FALSE
 	/// Whether it has called for somebody with access instead.
 	var/called = FALSE

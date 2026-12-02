@@ -230,7 +230,6 @@ GLOBAL_LIST_EMPTY(bot_area_airlocks)
 
 GLOBAL_LIST_INIT(bot_circuit_designs, init_bot_circuit_designs())
 
-/// Every design with an id, by id.
 /proc/init_bot_circuit_designs()
 	. = list()
 	for(var/path in subtypesof(/datum/bot_circuit_design))
@@ -526,19 +525,16 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "building a circuit"
-	/// What it's building.
 	var/datum/bot_circuit_design/design
 	/// The words that go into the design (the room's name, a drone's victim).
 	var/list/context
 	/// The area it's for, or null for a pocket pal or a drone.
 	var/area/site
-	/// Whether the design has been pasted into the printer.
 	var/loaded = FALSE
 	/// When the print began, or 0.
 	var/print_started = 0
 	/// Assemblies already on the printer's tile when the print began: what comes out after is the new one.
 	var/list/already_there
-	/// The assembly it printed.
 	var/obj/item/electronic_assembly/made
 	/// How many of the design's pins it has scanned itself into so far.
 	var/scans_done = 0
@@ -856,9 +852,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 /datum/bot_goal/mount_circuit
 	lawful = TRUE
 	doing = "putting something up on a wall"
-	/// The assembly it's putting up.
 	var/obj/item/electronic_assembly/assembly
-	/// The wall it goes on.
 	var/turf/closed/wall/wall
 
 /datum/bot_goal/mount_circuit/New(obj/item/electronic_assembly/A, turf/floor, turf/closed/wall/W)
@@ -1000,7 +994,6 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 
 /// An officer answering a motion alarm: sees who is in the room when it gets there.
 /datum/bot_goal/respond_to_call/alarm
-	/// The room the alarm is in.
 	var/area/alarm_area
 
 /// There, a look at who's in the room: anybody who's got no business there is told to get out, and arrested if they're still there.

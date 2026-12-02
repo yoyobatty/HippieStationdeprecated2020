@@ -50,15 +50,12 @@ GLOBAL_LIST_EMPTY(bot_removed_singularity_generators)
 /datum/bot_goal/activate_tesla_emitter
 	exclusive = TRUE
 
-/// Switching on one of the containment field generators.
 /datum/bot_goal/activate_field_generator
 	exclusive = TRUE
 
-/// Wrenching down a tesla coil.
 /datum/bot_goal/wrench_tesla_coil
 	exclusive = TRUE
 
-/// Wrenching down a grounding rod.
 /datum/bot_goal/wrench_grounding_rod
 	exclusive = TRUE
 
@@ -1044,7 +1041,6 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 /// Taking hold of a part that's slipped off the plating and walking off the tile so that it comes on to the floor.
 /datum/bot_step/paced/drag_onto_floor
 	max_clicks = 6
-	/// The part it's dragging.
 	var/obj/machinery/part
 	/// The floor tile it's to come to rest on.
 	var/turf/spot
@@ -1242,9 +1238,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 
 /// The route: the doors opened and the generator taken, in as many phases as the doors need.
 /datum/bot_strategy/remove_singgen
-	/// The door in the way of the generator.
 	var/obj/machinery/door/poddoor/entry_door
-	/// The storage's door.
 	var/obj/machinery/door/poddoor/storage_door
 	/// Where it's left, when there's no storage.
 	var/turf/destination
@@ -1330,7 +1324,6 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 
 /// Pressing a door's button to open it (and not when the door's open already: the button toggles).
 /datum/bot_step/press_door_button
-	/// The button.
 	var/atom/step_target
 	/// The door this press is meant to open, where that's known. The button toggles, and the plan was made when the
 	/// bot set off: if somebody (another engineer, on the other generator) has opened the door since, pressing
@@ -1352,7 +1345,6 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 
 /// Once the storage door's open: walk to the far side of it and drop the generator in.
 /datum/bot_step/move_to_storage
-	/// The storage's door.
 	var/obj/machinery/door/poddoor/door
 
 /datum/bot_step/move_to_storage/New(obj/machinery/door/poddoor/P)
