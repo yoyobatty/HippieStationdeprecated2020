@@ -40,6 +40,9 @@
 #define BOT_MECH_RETREATS 5
 /// What the Ripley's scanner reads: the whole screen, like the manual one (mecha_equipment/mining_scanner).
 #define BOT_MECH_SCANNER_RANGE 7
+/// How long it leaves a Ripley alone after an errand for it came to nothing (no way to it, a flat cell): this, doubled for each time in a row up to
+/// eight times as long, and the mining goes on foot meanwhile.
+#define BOT_MECH_GIVE_UP_REST (2 MINUTES)
 
 /// The bot miner who works the Ripley.
 GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
@@ -54,6 +57,9 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	var/mech_trip_over = FALSE
 	/// Until when the pilot doesn't go for a top-up of its tank again (mech_top_up_tank()).
 	var/mech_refill_tried_until = 0
+	/// Ripleys (REF) it has given up an errand for: how many times in a row, and until when mining_ripley() passes it over.
+	var/list/mech_give_ups
+	var/list/mech_given_up_until
 
 /// Whether this is the miner who works the Ripley: whoever it already is, or this one if that one's gone. In the gym, one per arena.
 /datum/bot_brain/proc/is_mech_miner()
@@ -101,7 +107,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 			continue
 		if(gym_run && get_area(R) != get_area(owner))
 			continue
-		if(taken_by_another(R))
+		if(taken_by_another(R) || LAZYACCESS(mech_given_up_until, REF(R)) > world.time)
 			continue
 		var/dist = get_dist(here, R)
 		if(!best || dist < best_dist)
@@ -284,7 +290,20 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	return list(S)
 
 /datum/bot_goal/mech_errand/on_success(datum/bot_brain/bot)
+	if(mech)
+		LAZYREMOVE(bot.mech_give_ups, REF(mech))
 	bot.continue_mining_round()
+
+/// A Ripley it can't get to (left a hundred tiles out when its pilot was thrown out, behind rock): the next look found the same one and sent
+/// the miner for it again, for 19 minutes of Bot Shift batch bm5_before_1 run4 (Kit Brannigan, "no path to the volcanic floor") with no mining
+/// done. It's passed over for a while, longer each time, and the miner digs on foot.
+/datum/bot_goal/mech_errand/on_give_up(datum/bot_brain/bot)
+	if(!mech)
+		return
+	var/fails = LAZYACCESS(bot.mech_give_ups, REF(mech)) + 1
+	LAZYSET(bot.mech_give_ups, REF(mech), fails)
+	LAZYSET(bot.mech_given_up_until, REF(mech), world.time + (BOT_MECH_GIVE_UP_REST << min(fails - 1, 3)))
+	bot_log(bot, "MECH: giving up on [mech] for [round((BOT_MECH_GIVE_UP_REST << min(fails - 1, 3)) / 600)] min")
 
 /// The stages, one look each. Each errand fills in what happens once it's aboard (stage "work").
 /datum/bot_step/mech_errand
@@ -659,3 +678,4 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 #undef BOT_MECH_RETREAT
 #undef BOT_MECH_RETREATS
 #undef BOT_MECH_SCANNER_RANGE
+#undef BOT_MECH_GIVE_UP_REST

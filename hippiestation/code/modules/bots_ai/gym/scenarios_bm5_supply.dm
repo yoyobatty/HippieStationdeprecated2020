@@ -266,3 +266,45 @@
 	if(!SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, spare, bot, TRUE))
 		setup_problem = "setup: no room in the bag for the spare tank"
 	log_line("spare [spare] at [round(spare.air_contents.return_pressure())] kPa in the bag")
+
+// ---------------------------------------------------------------------------------------------
+// A Ripley it can't get to
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift batch bm5_before_1 run4, Kit Brannigan: the Ripley stood a hundred tiles out on Lavaland with no way to it, and the mining round
+/// sent the miner for it again and again ("no path to the volcanic floor") for 19 minutes, with no mining done. The Ripley here is behind a
+/// wall; the errand for it gives up, and the next look for a Ripley doesn't find that one.
+/datum/bot_scenario/mech_out_of_reach
+	name = "supply: mech miner: a Ripley it can't walk to is passed over after it gives up"
+	desc = "A Ripley behind a wall and an errand to put it on charge. The miner can't get to it and gives the errand up; the mining round's next look for a Ripley doesn't find that one."
+	job = "Shaft Miner"
+	time_limit = 40 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"#############",
+		"#B...#..Y...#",
+		"#############")
+	var/obj/mecha/working/ripley/R
+
+/datum/bot_scenario/mech_out_of_reach/setup()
+	for(var/turf/T in markers["Y"])
+		R = new /obj/mecha/working/ripley/mining_roundstart(T)
+		place("Y", R)
+
+/datum/bot_scenario/mech_out_of_reach/make_goal()
+	return new /datum/bot_goal/mech_to_charger(R)
+
+/datum/bot_scenario/mech_out_of_reach/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.current_goal || world.time < start_time + 4 SECONDS)
+		return BOT_GYM_PENDING
+	if(brain.mining_ripley())
+		fail_reason = "the next look for a Ripley found the one it couldn't get to"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/mech_out_of_reach/release_run()
+	if(R)
+		qdel(R)
+	. = ..()
