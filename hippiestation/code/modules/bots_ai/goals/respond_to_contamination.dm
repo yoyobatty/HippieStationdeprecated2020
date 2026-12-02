@@ -29,6 +29,9 @@
 // hammering the room's air (widenet + every trace gas filtered) long after there's
 // anything left to clean, which isn't what a real atmos tech does once a room reads clear.
 
+/// How long an air alarm it couldn't get to is left alone (clean_contamination's on_give_up()).
+#define BOT_ALARM_RETRY (5 MINUTES)
+
 /datum/bot_brain/proc/is_atmos_response_job()
 	var/role = work_role()
 	return role == "Station Engineer" || role == "Chief Engineer" || role == "Atmospheric Technician"
@@ -106,7 +109,7 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 			continue
 		if(AA.mode == 8) //AALARM_MODE_CONTAMINATED - already handling this one
 			continue
-		if(AA.danger_level < 2 || bot_air_meant_to_be_bad(AA))
+		if(AA.danger_level < 2 || bot_air_meant_to_be_bad(AA) || is_failed_atmos_part(AA))
 			continue
 		var/dist = get_dist(bot_turf, AA)
 		if(!best || dist < best_dist)
@@ -125,7 +128,7 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 			continue
 		if(AA.mode != 8) //AALARM_MODE_CONTAMINATED
 			continue
-		if(AA.danger_level > 0)
+		if(AA.danger_level > 0 || is_failed_atmos_part(AA))
 			continue
 		return AA
 	return null
@@ -165,6 +168,13 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 /datum/bot_goal/clean_contamination/on_success(datum/bot_brain/bot)
 	bot.continue_contamination_round()
 
+/// An alarm it couldn't get to (shut off behind a door it can't open, across a window, on a level it can't walk to) is put by for five minutes,
+/// as the engine's parts are (failed_atmos_parts): it gave up on the same two alarms eighteen times in a few minutes, from the evacuation
+/// shuttle, with the room's own air alarms in reach of nobody (bm5_ev1 run3, Ash Kowalski).
+/datum/bot_goal/clean_contamination/on_give_up(datum/bot_brain/bot)
+	if(target)
+		LAZYSET(bot.failed_atmos_parts, target, world.time + BOT_ALARM_RETRY)
+
 /datum/bot_strategy/clean_contamination
 	var/set_to_contaminated
 
@@ -189,7 +199,16 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 		return GOAL_STEP_FAIL
 	if(!bot.owner.Adjacent(AA))
 		return GOAL_STEP_FAIL
+	// Looks at it and clicks, at a person's pace: the mode was set the instant it got there. The panel's lock is left alone (a Station Engineer's
+	// ID doesn't open Atmospherics' alarms, and a real engineer would ask Atmos): an open item for the review's report.
+	bot.human_pause(AA)
+	if(QDELETED(AA) || !bot.owner.Adjacent(AA))
+		return GOAL_STEP_FAIL
+	bot.owner.face_atom(AA)
+	bot.telemetry_clicked(AA)
 	AA.mode = set_to_contaminated ? 8 : 1 //AALARM_MODE_CONTAMINATED / AALARM_MODE_SCRUBBING (airalarm.dm)
 	AA.apply_mode(bot.owner)
 	bot_log(bot, "[set_to_contaminated ? "switched [AA] to wide-net contaminant filtering" : "restored normal filtering on [AA] - room reads clear"]")
 	return GOAL_STEP_SUCCESS
+
+#undef BOT_ALARM_RETRY
