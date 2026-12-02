@@ -113,7 +113,9 @@ World params for Bot Shifts: `bot-traitor-plan=rampage|"hit list"|undercover|sab
 `NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "<filter>" <runs>`, wrapped for a shared machine. Filters that cover this area:
 `"^(security|brig|warden|law|arrest|robust|detective|hop|red alert|prison|custody|apex|fight)"`. This review's scenarios are in
 `gym/scenarios_bm5_security.dm`: a prisoner doesn't report the officer who subdued them; no stroll into an empty cell, the holding cell or
-a shut armory; the Warden shuts the armory from the button outside. Run the station-wide ones (`armory`, red alert, `warden: no stroll`)
+a shut armory; the Warden shuts the armory from the button outside; a full brig puts a prisoner in the holding cell; a walk that keeps
+failing is put down first and then handed over; a plasma drag already called in doesn't cut the look round short; the director's clue is
+never the hunted's own tile; a go at the paperwork that falls through waits before the next; a gun left in a recharger is fetched back. Run the station-wide ones (`armory`, red alert, `warden: no stroll`)
 by name and alone: they share `GLOB.bot_armory_open_until` and the alert level. The duels and "keeps a swordsman at arm's length" are stats:
 they fail now and then under load and pass alone.
 
@@ -122,9 +124,11 @@ they fail now and then under load and pass alone.
 - With every cell taken, a prisoner goes to the holding cell where the map has one (Meta's; up to `BOT_HOLDING_CAPACITY` 4), cuffed, and an
   officer comes back when a cell frees (`waiting_in_holding()`, `left_lying()`). Hippie has no holding cell: there they wait where they were
   cuffed, in a line (`bot_cell_waiting`), or are let off with a warning for a small charge.
-- A traitor shut in by a bolted door (the AI's containment) stays shut: its chases are `follow` pursuits, which count as lawful and never
-  hack or break a door (`pursuit_is_lawful()`, `bot_movement.dm`). It now gives each mark up after a few goes, but `breaks_out()`
-  (`foundation/escape.dm`) doesn't fire for it. 14 minutes in one shift (bm5_ev1 run9). Not reproduced in the gym.
+- A robust traitor's chase that got nowhere (bm5_ev1 run9, 14 minutes; run12, 3.3 minutes): the first was a Captain's ID in the other hand,
+  which `allowed()` doesn't read (fixed in `bot_movement.dm`/`bot_doors.dm` by the movement review: it swaps hands, and a door it gave up on
+  isn't planned through). `close_in` still has two backstops of its own: eight goes at a route from the same tile with no step taken
+  (`BOT_ROBUST_STUCK_TRIES`), and five walks in a row that end inside a second (`BOT_ROBUST_QUICK_ENDS`); each rests the mark four minutes.
+  Neither could be reproduced in the gym (a walk the planner refuses never starts there).
 - A walk with a prisoner that comes to nothing is written down (`note_escort_failed()`, `goals/security_custody.dm`): the next go waits 15 s,
   30, 60, then 2 minutes; after two failures it starts by putting the prisoner down (`subdue_to_drag`); the fourth asks another officer
   (`hand_over_prisoner()`). A cuffed prisoner behind doors the officer's ID doesn't open (Hydroponics, bm5_ev1 run11) isn't walked to at
@@ -132,3 +136,11 @@ they fail now and then under load and pass alone.
 - `GLOB.bot_monsters` holds the monsters themselves for up to 5 seconds between looks.
 - Prisoners' processing is 20-30 s in the cell. Cutting it needs a ruling on what a person takes off a prisoner.
 - No gym scenario covers the Hippie-only chute and trapdoors beyond `brigged/trapdoor_open`.
+- Read in full, with nothing wrong found, and given their numbers a name: `foundation/` (`tactics`, `hunt`, `gunfight`, `threat_read`,
+  `tactical_map`), `apex/`, `security_tactics`, `security_armed`, `security_id_check`, `contraband_sweep`, `red_alert`,
+  `check_alert_console`, `fight_the_suit`, `carry_casualty`, `xeno_nest`, `hop_extras`, `bot_law.dm` and `security_patrol.dm`. What was wrong:
+  a plasma drag it had called in still counted as something it did, and cut the rest of the bot's look round short
+  (`look_out_for_canister_drags()`); the director's clue could be the hunted's own tile (`bot_director_rough_turf()`); a go at the HoP's
+  paperwork that fell through was tried again every 30-60 s, each go taking a sheet and leaving a written one on the floor
+  (`hop_paperwork.dm`); and a gun left in a recharger when `drop_goals()` ended the charging (it doesn't run `on_give_up`) stayed there for
+  good, the officer unarmed (`gun_in_recharger`, `goals/security_armed.dm`: the duty fetches it back).

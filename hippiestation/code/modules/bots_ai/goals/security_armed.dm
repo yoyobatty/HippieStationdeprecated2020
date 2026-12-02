@@ -18,6 +18,9 @@
 
 /datum/bot_brain
 	var/next_going_in_note = 0
+	/// The gun it has in a recharger just now (recharge_gun), so one left there when the goal is dropped (an urgent duty, the shuttle, a
+	/// radiation storm: drop_goals() doesn't run the goal's on_give_up) is fetched back, not left to charge for good with the officer unarmed
+	var/datum/weakref/gun_in_recharger
 
 /// A flash it's carrying that still works.
 /datum/bot_brain/proc/carried_flash()
@@ -112,6 +115,15 @@ GLOBAL_LIST_EMPTY(bot_lethal_said)
 /datum/bot_duty/recharge_gun/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.dangerous_suspect_in_sight())
 		return FALSE
+	// A gun it left in a recharger: the same goal, which takes it out first thing (do_click() sees the recharger's taken, finish() takes it back)
+	var/obj/item/gun/energy/left = bot.gun_in_recharger?.resolve()
+	if(left)
+		var/obj/machinery/recharger/in_it = left.loc
+		if(!istype(in_it) || QDELETED(in_it))
+			bot.gun_in_recharger = null //it's out of it: taken by somebody, or back in hand
+		else if(bot.can_walk_lawfully_to(in_it))
+			return bot.assign_goal(new /datum/bot_goal/recharge_gun(in_it, left))
+		return FALSE
 	var/obj/item/gun/energy/G = bot.gun_wanting_charge()
 	if(!G)
 		return FALSE
@@ -164,6 +176,7 @@ GLOBAL_LIST_EMPTY(bot_lethal_said)
 		if(R.charging != G.gun)
 			return FALSE
 		inserted = TRUE
+		bot.gun_in_recharger = WEAKREF(G.gun)
 		bot_log(bot, "charging [G.gun] at [R]")
 		wait_for = 30
 		return TRUE
@@ -180,4 +193,6 @@ GLOBAL_LIST_EMPTY(bot_lethal_said)
 		bot.use_atom(G.target) //out into a hand: it's never left in there
 	if(G.gun.loc == bot.owner)
 		bot.stow_item(G.gun)
+	if(G.gun.loc != G.target)
+		bot.gun_in_recharger = null
 	return G.gun.cell.charge >= G.gun.cell.maxcharge * 0.9 ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL

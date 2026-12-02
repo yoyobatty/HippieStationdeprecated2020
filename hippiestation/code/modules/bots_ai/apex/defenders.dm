@@ -92,7 +92,9 @@ GLOBAL_LIST_EMPTY(bot_canister_drag_called)
 	return FALSE
 
 /// From keep_an_eye_out() (bot_witness.dm): somebody hauling plasma into the Bar is somebody about to set the Bar on fire. Called in once
-/// a minute between everybody, on the record for Security, and an officer who sees it goes to stop them. TRUE if it's acted.
+/// a minute between everybody, on the record for Security, and an officer who sees it goes to stop them. TRUE if it's acted: it called
+/// them in this time, or an officer went for them. Seeing one it already called in is not acting: that bot's look round the room
+/// (keep_an_eye_out(), bot_witness.dm) goes on, where it used to be cut short every look for as long as the dragger was in sight.
 /datum/bot_brain/proc/look_out_for_canister_drags()
 	if(!bot_any_canister_dragger())
 		return FALSE
@@ -101,7 +103,9 @@ GLOBAL_LIST_EMPTY(bot_canister_drag_called)
 			continue
 		if(!notices_threat()) //foundation/threat_read.dm: a low-skill bot may not think anything of it
 			return FALSE
+		var/called_in = FALSE
 		if(GLOB.bot_canister_drag_called[REF(H)] <= world.time)
+			called_in = TRUE
 			GLOB.bot_canister_drag_called[REF(H)] = world.time + 1 MINUTES
 			bot_log(src, "DEFENCE: [H] is dragging plasma into [get_area_name(H, TRUE)]")
 			bot_tally("plasma drags called in")
@@ -112,7 +116,7 @@ GLOBAL_LIST_EMPTY(bot_canister_drag_called)
 				call_it_in(H, "Attempted sabotage", "is dragging a plasma canister", BOT_CRIME_MINOR)
 		if(is_security_job() && state != BOT_STATE_ARREST && begin_arrest(H))
 			return TRUE
-		return TRUE
+		return called_in
 	return FALSE
 
 // ---------------------------------------------------------------------------------------------
