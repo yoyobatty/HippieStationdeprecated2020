@@ -632,3 +632,38 @@
 /datum/bot_scenario/bm5core/stock_up/slots_free
 	name = "stocking up: the same powergamer with no belt and no mask on goes for the toolbelt"
 	slots_taken = FALSE
+
+// ---------------------------------------------------------------------------------------------
+// A stroll that couldn't be got to (bot_brain.dm on_pursuit_finished())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/stroll_failed
+	name = "stroll: a spot it can't get to in the room it's standing in doesn't write the room off, one in another room does"
+	desc = "Batch bm5_ev1: 15,484 of 39,345 strolls couldn't be got to, and each wrote its whole area off for 3-6 minutes (failed_areas), including the room the bot was standing in when the spot was a tile behind a counter. Its stroll's end is reported to the brain, once for a spot in its own room, once for a spot in another."
+	time_limit = 6 SECONDS
+	layout = list(
+		"#########",
+		"#B...nnn#",
+		"#########")
+
+/datum/bot_scenario/bm5core/stroll_failed/setup()
+	move_into(new /area/maintenance/bm5_core_maint, list("n"))
+
+/datum/bot_scenario/bm5core/stroll_failed/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/stroll_failed/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/near = get_step(get_turf(bot), EAST)
+	brain.on_pursuit_finished("wander", near, FALSE)
+	if(LAZYACCESS(brain.failed_areas, get_area(near)))
+		fail_reason = "wrote off the room it's standing in for one spot in it it couldn't reach"
+		return BOT_GYM_FAIL
+	var/turf/far = first_marker("n")
+	brain.stop_pursuit()
+	brain.on_pursuit_finished("wander", far, FALSE)
+	if(!LAZYACCESS(brain.failed_areas, get_area(far)))
+		fail_reason = "didn't write off another room it couldn't get to"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
