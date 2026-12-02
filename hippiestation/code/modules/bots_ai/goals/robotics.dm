@@ -8,6 +8,10 @@
 //    (bot_assembly/medbot/attackby(); the assembly has to be in a hand for the last step, not in a bag)
 //
 // One or two a shift, and none once the station has plenty. The medibot is left to get on with it.
+//
+// Entry point: the "robotics" duty (Roboticist; every 40-90 s) builds a medibot, then a cleanbot, from what the lab has on its tables,
+// BOT_ROBOTICS_PER_SHIFT a shift each. Also here (shared with other files): the goals take_item/exact and walk_up_to, the two fetches
+// nearly every errand in Science suspends itself for.
 
 /// Medibots about the station before Robotics stops making more.
 #define BOT_ROBOTICS_ENOUGH_MEDIBOTS 4
@@ -17,7 +21,9 @@
 #define BOT_ROBOTICS_PER_SHIFT 3
 
 /datum/bot_brain
+	/// Medibots and cleanbots it has built (BOT_ROBOTICS_PER_SHIFT is the most).
 	var/bots_built = 0
+	/// The robotics duty rests until this world.time after a give-up.
 	var/robotics_blocked_until = 0
 
 /// Whether something is in the robotics lab (in the Bot Gym: in this bot's arena).
@@ -152,6 +158,7 @@
 
 /// Metal for the arm, if the stores are short: a stack from the lab, fetched and fed to the fabricator.
 /datum/bot_step/stock_fabricator
+	/// It has already gone to the metal once.
 	var/fetched = FALSE
 	/// What it's for, if it isn't the medibot's arm (bot_collabs.dm).
 	var/limb_type
@@ -188,6 +195,7 @@
 	return F.check_resources(D) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /datum/bot_step/stock_fabricator
+	/// It has already walked to the fabricator once.
 	var/walked = FALSE
 
 /// Nothing but the walk: up to something, for a step that needs to be stood at it.
@@ -211,7 +219,9 @@
 /// At the fabricator: the Cyborg Left Arm button, and a wait while it prints.
 /datum/bot_step/paced/print_robot_arm
 	max_clicks = 200
+	/// The print has been started.
 	var/started = FALSE
+	/// How long it has waited for the arm (ds).
 	var/waited = 0
 
 /datum/bot_step/paced/print_robot_arm/start(datum/bot_brain/bot)
@@ -251,22 +261,32 @@
 
 /// The assembly itself, a part at a time. Runs again after each fetch, and picks up from whatever is in hand.
 /datum/bot_step/assemble_medibot
+	/// Parts fetched so far; eight fail the step.
 	var/fetches = 0
 
+/// Goes and takes the part (a sub-goal), and runs the step again after it.
 /datum/bot_step/assemble_medibot/proc/fetch(datum/bot_brain/bot, obj/item/part)
 	if(!part || fetches >= 8)
 		return GOAL_STEP_FAIL
 	fetches++
 	return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(part)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
+/// Runs the step again in a moment: PENDING.
 /datum/bot_step/assemble_medibot/proc/again(datum/bot_brain/bot)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), rand(4, 8))
 	return GOAL_STEP_PENDING
 
+/// The timer's run of the step: a runtime in it fails the goal instead of freezing the bot.
 /datum/bot_step/assemble_medibot/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return
-	var/result = execute(bot)
+	// A runtime in whatever the step touched ends it as a failure: uncaught, it killed the timer's chain and the roboticist stood frozen mid-goal
+	var/result
+	try
+		result = execute(bot)
+	catch(var/exception/e)
+		bot_log_exception(bot, "[type]", e)
+		result = GOAL_STEP_FAIL
 	if(result != GOAL_STEP_PENDING)
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
@@ -348,23 +368,34 @@
 	bot.robotics_blocked_until = world.time + 5 MINUTES
 
 /datum/bot_step/assemble_cleanbot
+	/// Parts fetched so far; eight fail the step.
 	var/fetches = 0
+	/// It has already asked on the radio for a bucket.
 	var/asked_bucket = FALSE
 
+/// Goes and takes the part (a sub-goal), and runs the step again after it.
 /datum/bot_step/assemble_cleanbot/proc/fetch(datum/bot_brain/bot, obj/item/part)
 	if(!part || fetches >= 8)
 		return GOAL_STEP_FAIL
 	fetches++
 	return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(part)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
+/// Runs the step again in a moment: PENDING.
 /datum/bot_step/assemble_cleanbot/proc/again(datum/bot_brain/bot)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), rand(4, 8))
 	return GOAL_STEP_PENDING
 
+/// The timer's run of the step: a runtime in it fails the goal instead of freezing the bot.
 /datum/bot_step/assemble_cleanbot/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return
-	var/result = execute(bot)
+	// A runtime in whatever the step touched ends it as a failure: uncaught, it killed the timer's chain and the roboticist stood frozen mid-goal
+	var/result
+	try
+		result = execute(bot)
+	catch(var/exception/e)
+		bot_log_exception(bot, "[type]", e)
+		result = GOAL_STEP_FAIL
 	if(result != GOAL_STEP_PENDING)
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 

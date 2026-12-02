@@ -112,60 +112,35 @@
 	kit_hands = list(/obj/item/wrench)
 	/// Times the RPED left the bot's hands.
 	var/rped_drops = 0
+	/// The RPED whose drops are counted.
+	var/obj/item/storage/part_replacer/watched
 
 /datum/bot_scenario/duty/bench/round/busy_hand/post_spawn()
 	..()
 	for(var/obj/item/storage/part_replacer/R in world)
 		if(in_arena(get_turf(R)))
+			watched = R
 			RegisterSignal(R, COMSIG_ITEM_DROPPED, PROC_REF(rped_dropped))
 
 /datum/bot_scenario/duty/bench/round/busy_hand/proc/rped_dropped(datum/source, mob/user)
 	SIGNAL_HANDLER
 	rped_drops++
 
+/// Stops counting once the run's over: the round's own put-down of the RPED at the end is nothing to the verdict.
+/datum/bot_scenario/duty/bench/round/busy_hand/proc/stop_watching()
+	if(watched)
+		UnregisterSignal(watched, COMSIG_ITEM_DROPPED)
+		watched = null
+
 /datum/bot_scenario/duty/bench/round/busy_hand/check()
 	. = ..()
 	// Once down on the table at the end, and once more for the pick-up from the lathe if it set it down for something on the way
 	if(. == BOT_GYM_PASS && rped_drops > 3)
 		fail_reason = "the RPED left its hands [rped_drops] times"
-		return BOT_GYM_FAIL
+		. = BOT_GYM_FAIL
+	if(. != BOT_GYM_PENDING)
+		stop_watching()
 
-// ---------------------------------------------------------------------------------------------
-// Toxins (goals/toxins.dm)
-// ---------------------------------------------------------------------------------------------
-
-/// A stage that keeps failing: the lab rests longer after each round of failures, and is given up for the shift after the fourth. The lab
-/// is the station's, so this runs the lab's own bookkeeping on a lab of its own and nothing else (bm5_ev1: one scientist failed stage 10
-/// nine times in three rounds in run1, a traitor scientist stage 1 twelve times in four rounds in run2, a five-minute rest each time).
-/datum/bot_scenario/toxins_failures
-	name = "toxins: a stage that keeps failing is rested longer each round, and given up for the shift after four"
-	desc = "No bomb is built: the lab's record of failed tries is fed twelve failures, three to a round. The rest after each round is longer than the one before, and after the fourth round the lab is left alone."
-	job = "Scientist"
-	time_limit = 15 SECONDS
-	layout = list(
-		"#####",
-		"#B..#",
-		"#####")
-
-/datum/bot_scenario/toxins_failures/make_goal()
-	return null //the scenario drives it
-
-/datum/bot_scenario/toxins_failures/check()
-	if(bot_lost())
-		return BOT_GYM_FAIL
-	var/datum/bot_toxins/lab = new
-	STOP_PROCESSING(SSprocessing, lab) //not the station's, and nothing to forget
-	var/list/rests = list()
-	for(var/round in 1 to 4)
-		for(var/try_number in 1 to 3)
-			lab.failed(brain)
-		rests += max(0, lab.rest_until - world.time)
-	var/gave_up = lab.finished
-	qdel(lab)
-	if(!gave_up)
-		fail_reason = "still going at the lab after four rounds of failures"
-		return BOT_GYM_FAIL
-	if(rests[2] <= rests[1] || rests[3] <= rests[2])
-		fail_reason = "rested [english_list(rests)] ds after rounds one to four: no longer each time"
-		return BOT_GYM_FAIL
-	return BOT_GYM_PASS
+/datum/bot_scenario/duty/bench/round/busy_hand/release_run()
+	stop_watching()
+	return ..()

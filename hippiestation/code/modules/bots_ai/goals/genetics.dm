@@ -6,6 +6,9 @@
 // (X). One half showing gives the other away; both hidden is a guess, or the console's joker (one free reveal every 20 minutes), and
 // a filled-in gene that doesn't come on means one of the guesses was wrong. Changing a letter on the console asks for it in an
 // input(), which a bot has nobody to answer, so bot_edit_gene() makes the same change the menu would.
+//
+// Entry point: the "genetics research" duty (Geneticist; every 60-120 s) starts research_genes at the nearest DNA console with a scanner
+// and something to put in it: grab the monkey, load the scanner, work a gene letter by letter, store it, print the activator.
 
 /datum/bot_duty/geneticist
 	name = "genetics research"
@@ -63,7 +66,9 @@
 	lawful = TRUE
 	exclusive = TRUE //one at a console: two at once fought over the scanner
 	doing = "working on genes"
+	/// The scanner the console is wired to.
 	var/obj/machinery/dna_scannernew/scanner
+	/// Who's to be worked on: whoever's in the scanner with a gene left, or the nearest monkey.
 	var/mob/living/carbon/subject
 
 /datum/bot_goal/research_genes/New(obj/machinery/computer/scan_consolenew/console)
@@ -161,10 +166,13 @@
 /// a monkey is made one first, the way geneticists do it: its monkey gene broken, and the scanner opened and shut on what climbs out.
 /datum/bot_step/paced/work_gene
 	max_clicks = 50
+	/// The DNA console it works at.
 	var/obj/machinery/computer/scan_consolenew/console
+	/// The gene it's working out (a mutation path; RACEMUT while it makes a monkey a person).
 	var/mutation
 	/// Pairs with both letters hidden, by the position of their first letter as text -> which of the four it's trying (1 to 4)
 	var/list/guessed
+	/// The gene has come on and been stored.
 	var/stored = FALSE
 
 /datum/bot_step/paced/work_gene/start(datum/bot_brain/bot)
@@ -324,6 +332,7 @@ GLOBAL_LIST_INIT(bot_gene_pairs, list("AT", "TA", "GC", "CG"))
 	bot_set_gene_pair(bot, first, GLOB.bot_gene_pairs[1])
 	return TRUE
 
+/// Fills in both letters of a pair at the console, the two edits a player makes.
 /datum/bot_step/paced/work_gene/proc/bot_set_gene_pair(datum/bot_brain/bot, first, pair)
 	console.bot_edit_gene(bot.owner, mutation, first, copytext(pair, 1, 2))
 	console.bot_edit_gene(bot.owner, mutation, first + 1, copytext(pair, 2, 3))
@@ -331,6 +340,7 @@ GLOBAL_LIST_INIT(bot_gene_pairs, list("AT", "TA", "GC", "CG"))
 /datum/bot_step/paced/work_gene/finish(datum/bot_brain/bot)
 	return stored ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
+/// The other letter of a pair: A-T, G-C.
 /proc/bot_gene_complement(letter)
 	switch(letter)
 		if("A")

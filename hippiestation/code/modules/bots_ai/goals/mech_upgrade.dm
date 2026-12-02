@@ -6,11 +6,17 @@
 //    once a shift
 //  - once it's researched, a Roboticist prints it at the fabricator and clicks it onto the Ripley left in Robotics (the drill it picks is the
 //    diamond one: bot_mech_drill(), goals/mech_pilot.dm)
+//
+// Entry point: the "putting a diamond drill on the Ripley" duty (Roboticist), once the node is researched; the miner's side (asking Science for it) is
+// in goals/mining_mech.dm and the research request kind in goals/science.dm.
 
 /datum/bot_brain
+	/// The miner has asked Science for the diamond drill this shift.
 	var/diamond_drill_asked = FALSE
+	/// Not before this world.time.
 	var/next_diamond_ask = 0
 
+/// Whether the Exosuit Diamond Drill design is researched.
 /proc/bot_diamond_drill_researched()
 	return !!SSresearch.science_tech?.researched_designs["mech_diamond_drill"]
 
@@ -78,6 +84,7 @@
 /// The fabricator's goal, a subtype so the Ripley step's helpers (printing, fetching, a click on the mech) all serve
 /datum/bot_goal/build_ripley/diamond_drill
 	doing = "putting a diamond drill on the Ripley"
+	/// The Ripley the drill is for.
 	var/obj/mecha/working/ripley/ripley
 
 /datum/bot_goal/build_ripley/diamond_drill/get_strategies(datum/bot_brain/bot)
