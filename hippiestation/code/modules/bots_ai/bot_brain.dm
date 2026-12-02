@@ -1,3 +1,26 @@
+// The bot brain: one /datum/bot_brain for every crew member bot, ticked every two seconds by SSprocessing (process()).
+//
+// What a bot is doing is one of four states: BOT_STATE_WANDER (between jobs), BOT_STATE_GOAL (an errand, bot_goals.dm), BOT_STATE_COMBAT
+// (a fight, handle_combat() below) and BOT_STATE_ARREST (an officer making an arrest, goals/security_patrol.dm).
+//
+//  - process(): the reflexes that run whatever the state is (put itself out, step out of a beam or a blob's reach, mind its air, get
+//    up), then the state's own handler. A thrown exception is caught and logged per bot (bot_log_exception()): one bot's bad tick
+//    doesn't stop the others being ticked.
+//  - handle_wander(): the ladder a bot with nothing on climbs, most pressing first. What can't wait (BOT_DUTY_URGENT duties, bot_duties.dm);
+//    the department's rounds (medical, engineering, atmospherics, botany... each on its own clock, BOT_ROUND_LOOK_GAP); the day job
+//    (BOT_DUTY_WORK); putting what's in its hands away (tidy_hands(), bot_human.dm); a seat it's sat in (hangout_until); a stroll
+//    already under way (pursuing_kind); then free time (BOT_DUTY_LEISURE: a smoke, the arcade, a bite, a break, goals/leisure.dm), a
+//    snack from a machine, a lootable locker or item in view (find_item_goal(), bot_items.dm), and last of all a stroll.
+//  - A stroll is a pursuit of kind "wander" (bot_pursuits.dm): begin_wander_pick() -> try_next_wander_candidate() -> pursue() and
+//    on_pursuit_finished() when it ends. Where it goes: pick_poi_destination() (BOT_STROLL_POI_PERCENT of them: an area the job's
+//    keywords name, else anywhere) or pick_local_destination() (the rest: within six tiles), both through wander_area_ok() (no
+//    maintenance without a maintenance ID, no other department's staff-only rooms) and is_wanderable_turf() (no cell, no shuttle,
+//    nowhere dangerous). How long it stops there is wander_dwell_time() (bot_human.dm).
+//  - Combat is by sight: handle_combat() chases, fights and runs by the numbers in bot_fighting.dm; on_attacked() starts it.
+//  - Memory: forget_deleted() keeps the long-lived lists from holding what's been deleted (a hard delete otherwise).
+// Entry points from outside: START_PROCESSING in New() (a /datum/bot_brain is made by spawn_bot_crew_member(), bot_lifecycle.dm), and
+// assign_goal() (bot_goals.dm) for everything that hands the brain an errand.
+
 #define BOT_STATE_WANDER "wander"
 #define BOT_STATE_COMBAT "combat"
 #define BOT_STATE_GOAL "goal"
@@ -13,26 +36,55 @@
 /// How far a bot sees (the default client view radius) - see can_see_target()
 #define BOT_SIGHT_RANGE 7
 
+// Idle ladder timings, in deciseconds, kept here so the numbers can be read and tuned in one place (handle_wander()).
+/// How soon a department round (medical, atmospherics, botany...) is looked at again: 5-15 s, each on its own clock so two don't land together.
+#define BOT_ROUND_LOOK_GAP rand(50, 150)
+/// Between a stroll being picked and the next pick: spacing only, while it's still walking there. The stop at the end is wander_dwell_time().
+#define BOT_STROLL_SPACING rand(10, 30)
+/// How long a stroll's area is written off for after the bot couldn't get to it (failed_areas): 3-6 minutes.
+#define BOT_STROLL_AREA_AVOID rand(1800, 3600)
+/// How long it stays sat on a chair a stroll ended on (try_sit_down()): 15-45 s.
+#define BOT_STROLL_SIT_TIME rand(150, 450)
+/// Out of a hundred: a stroll goes to a place picked by the job's keywords (pick_poi_destination()), not to somewhere within six tiles.
+#define BOT_STROLL_POI_PERCENT 65
+/// Out of a hundred: with nothing else to do, it goes for an item or a locker it can see (find_item_goal()) before strolling.
+#define BOT_STROLL_ITEM_PERCENT 25
+/// Out of a hundred: with a vending machine a couple of steps off, it goes and buys something before strolling (try_vend_snack()).
+#define BOT_STROLL_SNACK_PERCENT 30
+/// Between one trip to a vending machine and the next, whether or not it sold anything: 1-3 minutes.
+#define BOT_SNACK_GAP rand(600, 1800)
+
 /mob/living/carbon/human
 	var/datum/bot_brain/bot_brain
 
 /datum/bot_brain
+	/// The body it drives.
 	var/mob/living/carbon/human/owner
+	/// What it's doing: one of the BOT_STATE_* above.
 	var/state = BOT_STATE_WANDER
+	/// Whoever it's fighting, in BOT_STATE_COMBAT.
 	var/mob/living/attacker
+	/// Not before this does a bot between jobs start another stroll (it idles, idle_fidget(), till then).
 	var/next_wander_time = 0
+	/// When it next says something unprompted (handle_idle_chat(), bot_chatter.dm).
 	var/next_chat_time = 0
+	/// When it next answers somebody doing it harm or noise at it, so one scuffle isn't answered with a shout a tick.
 	var/next_reaction_time = 0
+	/// When it next does an idle emote (yawn, sigh...).
 	var/next_emote_time = 0
+	/// While it's seated (a desk, a break, a service, a stroll that ended on a chair) it stays till this, unless work comes up.
 	var/hangout_until = 0
 	/// When the bot will next think about buying something from a vending machine it's standing near.
 	var/next_snack_time = 0
 	/// The machine a stroll in progress is heading for, see try_vend_snack().
 	var/datum/weakref/snack_vendor
+	/// Stroll destinations still to try this time round (begin_wander_pick()).
 	var/wander_retry_count = 0
 	/// Times running that no stroll anywhere has worked out.
 	var/wander_fail_streak = 0
-	var/list/area/failed_areas //area -> world.time it's worth retrying again
+	/// Area -> world.time it's worth trying as a stroll's destination again: where it couldn't get to, BOT_STROLL_AREA_AVOID ago.
+	var/list/area/failed_areas
+	/// When it next thinks of one of its own objectives (try_personal_objective(), bot_playstyles.dm).
 	var/next_personal_objective_time = 0
 	var/next_medical_check_time = 0 //Hippie. Paces try_medical_round() (goals/treat_patient.dm) the same way personal objectives are paced below.
 	var/next_engineering_check_time = 0 //Hippie. Paces try_engineering_round() (goals/setup_tesla_engine.dm).
@@ -390,6 +442,7 @@
 	/// Ran from a fight: not again before this.
 	var/next_run_for_it = 0
 
+/// Ends a fight: no attacker, no pursuit, back to the state it was in before (and its goal resumed). `reason` is for the log.
 /datum/bot_brain/proc/disengage_combat(reason)
 	bot_log(src, "disengaging from [attacker]: [reason]")
 	attacker = null
@@ -422,6 +475,9 @@
 		return FALSE
 	return last_seen_turf && world.time - last_seen_time <= 30 && get_dist(get_turf(outer), last_seen_turf) <= 1
 
+/// One tick of a fight (BOT_STATE_COMBAT), by sight. Ends it when they're down, cuffed, beaten, out of sight for BOT_COMBAT_LOST_TIMEOUT or
+/// the bot is hurt enough to run; otherwise picks the move, from the specialist ones (bombs, guns, cover, flashes, kits: the procs it
+/// calls, bot_fighting.dm and foundation/) down to a punch or a swing in reach and a chase out of it.
 /datum/bot_brain/proc/handle_combat()
 	if(QDELETED(attacker) || attacker.stat == DEAD)
 		disengage_combat("they're down")
@@ -560,8 +616,6 @@
 		owner.swap_hand()
 	return owner.get_active_held_item() == best ? best : null
 
-/// Badly hurt and still being hit, anybody but security makes for Medbay, shouting. Standing and trading blows to the
-/// death is what a script does: a doctor set on by a traitor stayed and punched it until it was dead.
 /// Alight: stop, drop and roll, by the Resist button a player would be pressing, which also deals with whatever's holding
 /// the bot in place first. Not in the flames themselves, where lying on the floor is how it ends, and not in gear fire can't
 /// get through. Bots used to burn to death on their feet, lighting everybody they brushed past: eight of a crew in one round.
@@ -578,6 +632,9 @@
 	INVOKE_ASYNC(owner, TYPE_VERB_REF(/mob/living, resist))
 	return TRUE
 
+/// Badly hurt and still being hit, anybody but security makes for Medbay, shouting. Standing and trading blows to the
+/// death is what a script does: a doctor set on by a traitor stayed and punched it until it was dead. Returns TRUE if it ran (the fight
+/// is over for it and the goal it was on is dropped), FALSE if it stays.
 /datum/bot_brain/proc/try_run_for_it()
 	if((is_security_job() && !bot_too_dangerous(attacker)) || world.time < next_run_for_it) //goals/security_tactics.dm
 		return FALSE
@@ -651,9 +708,8 @@
 	return chase_blocked_for() < BOT_CHASE_NO_ROUTE_PATIENCE
 #undef BOT_CHASE_NO_ROUTE_PATIENCE
 
-// Steps to a different tile still adjacent to the target after attacking, instead of
-// standing still and trading blows on the same tile - makes the bot a harder target to
-// reliably hit/line up attacks against, same as a real player circle-strafing in melee.
+/// Steps to a different tile still adjacent to the target after attacking, instead of standing still and trading blows on the same
+/// tile: a harder target to line up, as a player circle-strafing in melee is. 45% of the time it's asked.
 /datum/bot_brain/proc/try_combat_sidestep(mob/living/target)
 	if(!prob(45))
 		return
@@ -698,6 +754,9 @@
 // entirely for a while. Setting this flag right before scheduling the continuation, and
 // having handle_wander() bow out entirely while it's set, gives the scheduled
 // continuation first claim on the very next tick instead of racing it.
+/// Runs `cb` one tick from now: what a goal that's done hands the brain to carry on to the next one in its chain (an engineer's checklist,
+/// a botanist's next tray). It doesn't chain when the bot's properly hungry (has_pressing_need()) or has gone loud (a traitor), unless
+/// `loud_too`. handle_wander() does nothing while goal_chain_pending is set, so nothing else takes the goal slot in the tick between.
 /datum/bot_brain/proc/continue_goal_chain(datum/callback/cb, loud_too = FALSE)
 	// Something of its own has become pressing - it's properly hungry (goals/eat_and_drink.dm). The work doesn't
 	// chain straight on into more work: handle_wander() gets a look in, and comes back to the job after.
@@ -708,10 +767,13 @@
 	goal_chain_pending = TRUE
 	addtimer(CALLBACK(src, PROC_REF(run_goal_chain_link), cb), 1)
 
+/// The timer callback of continue_goal_chain(): clears the flag and runs the link.
 /datum/bot_brain/proc/run_goal_chain_link(datum/callback/cb)
 	goal_chain_pending = FALSE
 	cb.Invoke()
 
+/// One tick of BOT_STATE_WANDER, the bot with nothing on. Climbs the ladder in the header comment, and the first rung that takes the bot on
+/// something returns; falling off the bottom starts a stroll. A rung that assigns a goal unbuckles the bot from a chair first.
 /datum/bot_brain/proc/handle_wander()
 	if(goal_chain_pending)
 		return
@@ -795,14 +857,14 @@
 			return
 
 	if(world.time >= next_cable_check_time)
-		next_cable_check_time = world.time + rand(50, 150)
+		next_cable_check_time = world.time + BOT_ROUND_LOOK_GAP
 		if(try_cable_repair_round()) //goals/repair_cables.dm
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
 			return
 
 	if(world.time >= next_medical_check_time)
-		next_medical_check_time = world.time + rand(50, 150)
+		next_medical_check_time = world.time + BOT_ROUND_LOOK_GAP
 		if(try_medical_round())
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
@@ -811,7 +873,7 @@
 	// Engineers/Atmos Techs get dressed for space BEFORE any of the tesla-engine work
 	// below - checked first so gearing up always wins over resuming the tesla checklist.
 	if(world.time >= next_eva_check_time)
-		next_eva_check_time = world.time + rand(50, 150)
+		next_eva_check_time = world.time + BOT_ROUND_LOOK_GAP
 		if(try_eva_gearing_round())
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
@@ -824,7 +886,7 @@
 	// refill() (goals/refill_internals.dm) both gate this so it only actually fires when
 	// genuinely low AND somewhere safe to swap tanks.
 	if(world.time >= next_refill_check_time)
-		next_refill_check_time = world.time + rand(50, 150)
+		next_refill_check_time = world.time + BOT_ROUND_LOOK_GAP
 		if(try_refill_internals_round())
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
@@ -837,7 +899,7 @@
 	// reacting to hazards - a bot that's already hurt stabilizes itself before rushing
 	// into another fire.
 	if(world.time >= next_self_heal_check_time)
-		next_self_heal_check_time = world.time + rand(50, 150)
+		next_self_heal_check_time = world.time + BOT_ROUND_LOOK_GAP
 		if(try_self_heal_round())
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
@@ -890,7 +952,7 @@
 	// fallback for hazards the bot can't currently see (a radio push was missed, or
 	// something's happening elsewhere on the station) - see the untimed check just above.
 	if(world.time >= next_fire_check_time)
-		next_fire_check_time = world.time + rand(50, 150)
+		next_fire_check_time = world.time + BOT_ROUND_LOOK_GAP
 		if(try_fire_response_round())
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
@@ -902,7 +964,7 @@
 	// EVA gearing (a bot without its hardsuit/mask on has no business walking toward a
 	// plasma-contaminated room to begin with).
 	if(world.time >= next_contamination_check_time)
-		next_contamination_check_time = world.time + rand(50, 150)
+		next_contamination_check_time = world.time + BOT_ROUND_LOOK_GAP
 		if(try_contamination_round())
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
@@ -912,7 +974,7 @@
 	// no reason to wait out a chair-sitting or an unrelated wander stroll before getting
 	// back to assembling the particle accelerator.
 	if(world.time >= next_engineering_check_time)
-		next_engineering_check_time = world.time + rand(50, 150)
+		next_engineering_check_time = world.time + BOT_ROUND_LOOK_GAP
 		if(try_engineering_round())
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
@@ -921,7 +983,7 @@
 	// Same idea again for Atmospheric Technicians and the pump room (goals/
 	// setup_atmospherics.dm).
 	if(world.time >= next_atmos_check_time)
-		next_atmos_check_time = world.time + rand(50, 150)
+		next_atmos_check_time = world.time + BOT_ROUND_LOOK_GAP
 		if(try_atmos_round())
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
@@ -929,7 +991,7 @@
 
 	// Botanists keep the hydroponics bay going (goals/tend_hydroponics.dm).
 	if(world.time >= next_botany_check_time)
-		next_botany_check_time = world.time + rand(50, 150)
+		next_botany_check_time = world.time + BOT_ROUND_LOOK_GAP
 		if(try_botany_round())
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
@@ -986,7 +1048,7 @@
 	if(run_duties(BOT_DUTY_LEISURE))
 		return
 
-	if(prob(30) && try_vend_snack())
+	if(prob(BOT_STROLL_SNACK_PERCENT) && try_vend_snack())
 		return
 	if(world.time >= next_emote_time && prob(20))
 		next_emote_time = world.time + rand(150, 400)
@@ -997,16 +1059,19 @@
 		if(prob(15) && try_personal_objective())
 			return
 
-	if(prob(25))
+	if(prob(BOT_STROLL_ITEM_PERCENT))
 		var/atom/goal = find_item_goal()
 		if(goal)
-			next_wander_time = world.time + rand(10, 30)
+			next_wander_time = world.time + BOT_STROLL_SPACING
 			bot_log(src, "going for [goal] @ [bot_coord(get_turf(goal))] ([get_area_name(goal)])")
 			pursue(goal, istype(goal, /obj/structure/closet) ? "locker" : "item")
 			return
 
 	begin_wander_pick()
 
+/// A pursuit (bot_pursuits.dm) ended: what each kind does next. A stroll that got there stops a while (wander_dwell_time()) and maybe
+/// sits; one that couldn't has its area written off for a bit (failed_areas) and the next candidate tried. An item or a locker is taken
+/// or opened. A goal's walk goes to advance_goal_step(); an arrest's failing to handle_arrest().
 /datum/bot_brain/proc/on_pursuit_finished(kind, atom/target, success)
 	switch(kind)
 		if("wander")
@@ -1024,7 +1089,7 @@
 			else
 				var/area/AR = get_area(target)
 				if(AR)
-					LAZYSET(failed_areas, AR, world.time + rand(1800, 3600))
+					LAZYSET(failed_areas, AR, world.time + BOT_STROLL_AREA_AVOID)
 				bot_log(src, "couldn't reach [target] @ [bot_coord(get_turf(target))] in [AR], avoiding it for a while[last_path_fail_reason ? " ([last_path_fail_reason])" : ""]")
 				try_next_wander_candidate()
 		if("item")
@@ -1045,6 +1110,7 @@
 			if(!success)
 				on_arrest_pursuit_failed() //goals/security_patrol.dm - success needs nothing, handle_arrest() takes it from there next tick
 
+/// A stroll has ended on a chair (40% of the time): sits in it for BOT_STROLL_SIT_TIME. TRUE if it did.
 /datum/bot_brain/proc/try_sit_down()
 	if(!prob(40))
 		return FALSE
@@ -1053,16 +1119,19 @@
 		return FALSE
 	if(!C.buckle_mob(owner))
 		return FALSE
-	hangout_until = world.time + rand(150, 450)
+	hangout_until = world.time + BOT_STROLL_SIT_TIME
 	bot_log(src, "sitting down in [get_area_name(owner)]")
 	return TRUE
 
+/// Starts a stroll: up to 12 candidate destinations are tried in turn (3 when the last stroll found no way anywhere).
 /datum/bot_brain/proc/begin_wander_pick()
 	snack_vendor = null
-	next_wander_time = world.time + rand(10, 30) //spacing only - how long to linger is decided on arrival (wander_dwell_time())
+	next_wander_time = world.time + BOT_STROLL_SPACING //spacing only - how long to linger is decided on arrival (wander_dwell_time())
 	wander_retry_count = wander_fail_streak ? 3 : 12
 	try_next_wander_candidate()
 
+/// Picks the next stroll destination and sets off, or when the candidates have run out waits a while before the next try, longer the
+/// more times running that has happened (a prisoner in a cell with no way out was 1,073 route searches in one shift).
 /datum/bot_brain/proc/try_next_wander_candidate()
 	if(wander_retry_count <= 0)
 		// Every candidate failed - try again shortly rather than freezing, and less and less often if it goes on: somewhere
@@ -1071,7 +1140,7 @@
 		next_wander_time = world.time + min(rand(20, 40) * wander_fail_streak, 1 MINUTES)
 		return
 	wander_retry_count--
-	var/turf/T = prob(65) ? pick_poi_destination() : pick_local_destination()
+	var/turf/T = prob(BOT_STROLL_POI_PERCENT) ? pick_poi_destination() : pick_local_destination()
 	if(!T)
 		T = pick_local_destination()
 	if(!T)
@@ -1090,14 +1159,10 @@
 			return D
 	return null
 
-// T.density is the TURF's own density, which stays FALSE even when a dense structure
-// (table, rack, counter, ...) sits on top of it - so a plain T.density check let wander
-// destination-picking freely send a bot climbing onto a table or bumping into a rack
-// for no reason, something a real person wouldn't casually do unless actually headed
-// somewhere that requires it (over the bar counter, into a kitchen prep area, etc).
-// The one exception: if the bot is already standing on a table, stepping onto an
-// adjacent table tile is ordinary movement (table/CanPass()'s "already on a table"
-// exception, see bot_items.dm's clear_one_blocker()), so that's still fair game.
+/// Whether a stroll may end on this turf: open floor with nothing dense on it (T.density is the TURF's own, FALSE under a table or a
+/// rack, so a stroll was sent to climb onto one; the exception is a bot already on a table, for whom the next table tile is an ordinary
+/// step, bot_items.dm clear_one_blocker()), not on a shuttle, under the AI's turrets, in space, in a beam or a tesla's reach, in a cell
+/// (cell_timer_at()), behind plastic flaps or in the kitchen's cold room. The reasons are with each check.
 /datum/bot_brain/proc/is_wanderable_turf(turf/T)
 	if(!T || T.density || isspaceturf(T) || !istype(T, /turf/open) || istype(T, /turf/open/pool) || bot_turf_is_deadly(T)) //nobody strolls into the pool (bot_steps_into_pool())
 		return FALSE
@@ -1151,13 +1216,9 @@
 		return FALSE
 	return TRUE
 
-// Area-name substring keywords per job - matched case-insensitively against
-// GLOB.teleportlocs' keys (real area names, see Space_Station_13_areas.dm) rather than
-// needing every /area subtype tagged with a formal department field. A real crew member
-// spends most of their time near their own workplace, not roaming the whole station
-// with equal odds of ending up in the chapel or the bar - pick_poi_destination() below
-// uses this to bias wander destinations toward "home turf" most of the time while still
-// leaving room to wander off occasionally, same as a real person taking a break.
+/// Area-name keywords per job, matched against GLOB.teleportlocs' keys (the real area names) rather than tagging every /area subtype. A
+/// crewman spends most of its time near its own workplace, not with equal odds of ending up anywhere: pick_department_biased_area() uses
+/// this to keep strolls on home turf most of the time and leave room to wander off now and then, as a person on a break does.
 GLOBAL_LIST_INIT(bot_department_keywords, list(
 	"Chief Engineer" = list("Engineering", "Atmospherics", "Solar", "Supermatter", "Gravity Generator"),
 	"Station Engineer" = list("Engineering", "Atmospherics", "Solar", "Supermatter", "Gravity Generator"),
@@ -1190,24 +1251,19 @@ GLOBAL_LIST_INIT(bot_department_keywords, list(
 	"Janitor" = list("Custodial", "Hallway"),
 ))
 
-// Public hallway/common-area keywords - where a job in bot_maintenance_averse_jobs
-// below is allowed to wander once it steps outside its own department.
+/// Public hallway/common-area keywords: where a job in bot_maintenance_averse_jobs may wander once it steps outside its own department.
 GLOBAL_LIST_INIT(bot_common_area_keywords, list(
 	"Hallway", "Dormitories", "Cafeteria", "Lounge", "Atrium", "Locker Room",
 ))
 
-// Jobs that have no business being found in maintenance tunnels - a doctor wandering
-// off from medbay should end up in the cafeteria or a public hallway, not crawling
-// through electrical maintenance. Every area name in this codebase that's actually a
-// maintenance tunnel literally contains "Maintenance" (Space_Station_13_areas.dm), so
-// excluding that substring is enough without needing a separate area-type check.
+/// Jobs that have no business in maintenance tunnels: a doctor wandering off from Medbay ends up in the cafeteria or a public hallway.
+/// Every maintenance area's name contains "Maintenance" (Space_Station_13_areas.dm), so excluding that substring is enough. (wander_area_ok()
+/// is the general rule for the ID's access; this is the list of whom it's also kept to common areas.)
 GLOBAL_LIST_INIT(bot_maintenance_averse_jobs, list("Medical Doctor", "Chief Medical Officer"))
 
-// Picks an area biased toward the bot's job's own department most of the time (see
-// GLOB.bot_department_keywords above). The rest of the time (or for jobs with no
-// mapped department, like Assistant/Clown), maintenance-averse jobs are kept to public
-// hallways/common areas instead of anywhere on the station; everyone else still falls
-// back to a fully random area, same as before.
+/// An area for a stroll: one of the job's own (GLOB.bot_department_keywords) 75% of the time. The rest of the time, or for a job with no
+/// keywords (Assistant, Clown), maintenance-averse jobs get a public hallway or common area, and everyone else any area at all.
+/// wander_area_ok() is asked of this by pick_poi_destination().
 /datum/bot_brain/proc/pick_department_biased_area()
 	var/role = work_role()
 	var/list/keywords = GLOB.bot_department_keywords[role]
@@ -1263,6 +1319,8 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 	var/list/staff = bot_staff_of(A)
 	return !staff || (work_role() in staff)
 
+/// A turf for a stroll in an area the job goes to (pick_department_biased_area(), wander_area_ok()): half the time a seat, if the area has a
+/// free one, otherwise any wanderable turf. Null when the area is on its written-off list (failed_areas) or has nothing to walk to.
 /datum/bot_brain/proc/pick_poi_destination()
 	if(!length(GLOB.teleportlocs))
 		return null
@@ -1325,6 +1383,7 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 		A.bot_turfs_until = world.time + 30 MINUTES
 	return A.bot_turfs
 
+/// A turf for a short stroll: within six tiles, wanderable and in somewhere it has business (wander_area_ok()), at random. Null if none.
 /datum/bot_brain/proc/pick_local_destination()
 	// Only the turfs are shuffled: it was everything within six tiles, a thousand-odd things a swap at a time, for the 168 turfs among them.
 	// The same turfs, in an order as random as before.
@@ -1356,7 +1415,7 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 			break
 	if(!V || V.panel_open || (V.stat & (BROKEN|NOPOWER)))
 		return FALSE
-	next_snack_time = world.time + rand(600, 1800) //one trip to the machine every so often, whether or not it sells anything
+	next_snack_time = world.time + BOT_SNACK_GAP //one trip to the machine every so often, whether or not it sells anything
 	if(owner.Adjacent(V))
 		INVOKE_ASYNC(src, PROC_REF(buy_snack), V) //it pauses like a person does; handle_wander() can't wait on it
 		return TRUE
@@ -1368,7 +1427,7 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 		return FALSE
 	// Walked as a stroll, so the same rules apply as to any other: nothing gets hacked or broken to reach a snack
 	snack_vendor = WEAKREF(V)
-	next_wander_time = world.time + rand(10, 30)
+	next_wander_time = world.time + BOT_STROLL_SPACING
 	pursue(spot, "wander")
 	return TRUE
 
@@ -1520,3 +1579,11 @@ GLOBAL_LIST_INIT(bot_snack_vendors, typecacheof(list(
 )))
 
 #undef BOT_WANDER_AREA_TRIES
+#undef BOT_ROUND_LOOK_GAP
+#undef BOT_STROLL_SPACING
+#undef BOT_STROLL_AREA_AVOID
+#undef BOT_STROLL_SIT_TIME
+#undef BOT_STROLL_POI_PERCENT
+#undef BOT_STROLL_ITEM_PERCENT
+#undef BOT_STROLL_SNACK_PERCENT
+#undef BOT_SNACK_GAP
