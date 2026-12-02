@@ -75,8 +75,6 @@ GLOBAL_LIST_EMPTY(bot_swept_lockers)
 	interval_min = 3000
 	interval_max = 6000
 
-/// The duty "a contraband sweep" (bot_duties.dm): asked while the bot is idle, every 5 min to 10 min. Starts the goal when there
-/// is something to do and returns TRUE if it did.
 /datum/bot_duty/contraband_sweep/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.dangerous_suspect_in_sight() || bot.is_bot_traitor())
 		return FALSE
@@ -100,19 +98,15 @@ GLOBAL_LIST_EMPTY(bot_swept_lockers)
 	lockers = L.Copy()
 	target = length(lockers) ? lockers[1] : null
 
-/// Works out what "on a sweep" is going to, each time it starts or is tried again; a goal left with no target is refused.
 /datum/bot_goal/contraband_sweep/resolve_target(datum/bot_brain/bot)
 	if(!target)
 		target = bot.owner //only the evidence run left
 
-/// The ways of going about "on a sweep", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/contraband_sweep/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
-/// The work of "on a sweep", a stage (step.stage) a call - start, look, evidence: returns step.again() to come back in a moment,
-/// GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/contraband_sweep/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	switch(step.stage)

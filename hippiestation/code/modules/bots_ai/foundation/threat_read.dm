@@ -89,8 +89,6 @@
 /datum/bot_goal/run_from/gas
 	doing = "getting out of a gas leak"
 
-/// Works out what "getting out of a gas leak" is going to, each time it starts or is tried again; a goal left with no target is
-/// refused.
 /datum/bot_goal/run_from/gas/resolve_target(datum/bot_brain/bot)
 	var/atom/foe = foe_ref?.resolve()
 	target = foe ? bot.furthest_reachable_from(foe, 10) : null

@@ -39,8 +39,6 @@ GLOBAL_LIST_EMPTY(bot_closed_cases)
 	interval_min = 200
 	interval_max = 600
 
-/// The duty "detective work" (bot_duties.dm): asked while the bot is idle, every 20 s to 60 s. Starts the goal when there is
-/// something to do and returns TRUE if it did.
 /datum/bot_duty/detective/try_start(datum/bot_brain/bot)
 	var/mob/living/carbon/human/body = bot.find_uninvestigated_body()
 	if(body && bot.assign_goal(new /datum/bot_goal/investigate_body(body)))
@@ -58,13 +56,10 @@ GLOBAL_LIST_EMPTY(bot_closed_cases)
 	. = ..()
 	target = body
 
-/// Works out what "working a case" is going to, each time it starts or is tried again; a goal left with no target is refused.
 /datum/bot_goal/investigate_body/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
 
-/// The ways of going about "working a case", tried in order (bot_goals.dm); built from: move_to, paced/photograph_scene, paced/scan_body,
-/// paced/question_witnesses.
 /datum/bot_goal/investigate_body/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/investigate_body/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/photograph_scene(), new /datum/bot_step/paced/scan_body(), new /datum/bot_step/paced/question_witnesses()) //the photo: goals/hop_extras.dm. The questions and the call in: goals/job_extras.dm
@@ -74,12 +69,10 @@ GLOBAL_LIST_EMPTY(bot_closed_cases)
 /datum/bot_goal/investigate_body/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, file_forensic_report)))
 
-/// Runs when "working a case" is given up on, to clean up after it.
 /datum/bot_goal/investigate_body/on_give_up(datum/bot_brain/bot)
 	if(target)
 		GLOB.bot_closed_cases[REF(target)] = TRUE //somewhere it can't get to, as it turns out
 
-/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/investigate_body/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -88,12 +81,10 @@ GLOBAL_LIST_EMPTY(bot_closed_cases)
 	max_clicks = 3
 	var/scanned = FALSE
 
-/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/scan_body/start(datum/bot_brain/bot)
 	scanned = FALSE
 	return bot.owner.Adjacent(bot.current_goal?.target)
 
-/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/scan_body/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/body = bot.current_goal?.target
 	if(scanned || QDELETED(body) || !bot.owner.Adjacent(body))
@@ -107,7 +98,6 @@ GLOBAL_LIST_EMPTY(bot_closed_cases)
 	wait_for = rand(20, 40)
 	return TRUE
 
-/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/scan_body/finish(datum/bot_brain/bot)
 	var/mob/living/carbon/human/body = bot.current_goal?.target
 	if(QDELETED(body) || !scanned)

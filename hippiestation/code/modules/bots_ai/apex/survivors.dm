@@ -88,8 +88,6 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 	interval_min = 10
 	interval_max = 20
 
-/// The duty "hiding from a killer" (bot_duties.dm): asked while the bot is idle, every 1 s to 2 s. Starts the goal when there is
-/// something to do and returns TRUE if it did.
 /datum/bot_duty/hide_from_killer/try_start(datum/bot_brain/bot)
 	if(bot.hidden())
 		if(bot.keep_hiding())
@@ -123,17 +121,14 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 	var/obj/structure/closet/locker
 	var/datum/weakref/killer
 
-/// Works out what "hiding" is going to, each time it starts or is tried again; a goal left with no target is refused.
 /datum/bot_goal/hide_in_locker/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(locker) ? null : locker
 
-/// The ways of going about "hiding", tried in order (bot_goals.dm); built from: move_to, paced/get_in_locker.
 /datum/bot_goal/hide_in_locker/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/hide_in_locker/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/get_in_locker())
 	return list(S)
 
-/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/hide_in_locker/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
@@ -141,7 +136,6 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 /datum/bot_step/paced/get_in_locker
 	max_clicks = 8
 
-/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/get_in_locker/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/hide_in_locker/G = bot.current_goal
 	var/obj/structure/closet/C = istype(G) ? G.locker : null
@@ -161,7 +155,6 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 	step_towards(bot.owner, C)
 	return TRUE
 
-/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/get_in_locker/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/hide_in_locker/G = bot.current_goal
 	if(!istype(G) || bot.owner.loc != G.locker)
@@ -184,8 +177,6 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 	interval_min = 30
 	interval_max = 60
 
-/// The duty "arming up against a killer" (bot_duties.dm): asked while the bot is idle, every 3 s to 6 s. Starts the goal when
-/// there is something to do and returns TRUE if it did.
 /datum/bot_duty/vigilante_arm_up/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_vigilante_arm || bot.nerve < BOT_VIGILANTE_NERVE || !bot.skill_at_least(BOT_SKILL_MID) || bot.is_security_job())
 		return FALSE
