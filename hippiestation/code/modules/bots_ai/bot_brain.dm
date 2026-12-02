@@ -840,7 +840,7 @@
 	// until whatever it's waiting for says the wait is over.
 	if(holding_duty)
 		if(holding_duty.keep_holding(src))
-			idle_fidget()
+			holding_duty.while_holding(src)
 			return
 		holding_duty = null
 

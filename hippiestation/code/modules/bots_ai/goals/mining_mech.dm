@@ -115,6 +115,16 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 			best_dist = dist
 	return best
 
+/// The mech miner's Ripley, fitted and with its box, under the same roof as the pilot (aboard the shuttle with it, or in the outpost):
+/// in an ash storm it gets in it and goes, as the ash is nothing to a Ripley. Null for anybody else, or a Ripley out on the rock.
+/datum/bot_brain/proc/storm_proof_ride()
+	if(!is_mech_miner())
+		return null
+	var/obj/mecha/working/ripley/R = mining_ripley()
+	if(!R || !bot_mech_ore_box(R) || !under_the_same_roof(R))
+		return null
+	return R
+
 /// Whether to call this trip done and take the Ripley home.
 /datum/bot_brain/proc/mech_time_to_head_back(obj/mecha/working/ripley/R)
 	if(mech_trip_over || bot_going_home_soon() || mech_dug_out || mech_retreats >= BOT_MECH_RETREATS)

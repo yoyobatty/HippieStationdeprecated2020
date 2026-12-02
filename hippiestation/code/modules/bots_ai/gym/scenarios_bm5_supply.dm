@@ -573,3 +573,241 @@
 		T.ChangeTurf(walled[T])
 	walled.Cut()
 	. = ..()
+
+/// The user's round, 2026-12-02: the mech miner landed on Lavaland in the round's first ash storm (Lavaland's weather starts with the round,
+/// and the first miners get down in the middle of it) and stood on the shuttle beside its Ripley for the whole storm, held where it set down
+/// by the shelter duty. Nearly every miner and explorer who landed in it did the same, for 30 s to almost two minutes, in the batches
+/// bm5_after_2 and bm6_after_1. The station's own Lavaland and mining shuttle, so by name, on bot-map=hippiestation:
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "landed in an ash storm" 1
+/// The shuttle's docked at Lavaland for it, and sent home again after. The bot runs its own round (not scripted): the hold is handle_wander()'s.
+/datum/bot_scenario/storm_landing
+	name = "lavaland: landed in an ash storm on foot, a miner gets off the shuttle and waits it out in the outpost"
+	desc = "The mining shuttle in at Lavaland, a miner aboard beside the console with its mask and tank on, an ash storm on its way. It doesn't stand on the shuttle where it set down: it walks into the outpost and waits there, under the roof."
+	job = "Shaft Miner"
+	time_limit = 30 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/not_applicable
+	var/setup_problem
+	var/moved_shuttle = FALSE
+	var/datum/weather/ash_storm/storm
+	/// Free floors aboard by the console, the nearest first
+	var/list/aboard
+
+/datum/bot_scenario/storm_landing/post_spawn()
+	give_job_id(list(ACCESS_MAINT_TUNNELS, ACCESS_MINING, ACCESS_MINING_STATION, ACCESS_CARGO, ACCESS_MAILSORTING))
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen(bot), ITEM_SLOT_BELT)
+	var/obj/docking_port/mobile/M = bot_mining_shuttle()
+	var/obj/docking_port/stationary/away = SSshuttle.getDock("mining_away")
+	var/obj/machinery/computer/shuttle/mining/C = bot_mining_shuttle_console()
+	if(!M || !away || !C)
+		not_applicable = TRUE
+		return
+	if(!bot_mining_shuttle_at("mining_away"))
+		if(M.mode != SHUTTLE_IDLE || M.initiate_docking(away) != DOCKING_SUCCESS)
+			setup_problem = "setup: couldn't dock the mining shuttle at Lavaland"
+			return
+		moved_shuttle = TRUE
+	aboard = list()
+	for(var/turf/open/floor/T in range(3, C))
+		if(M.shuttle_areas[T.loc] && !is_blocked_turf(T, TRUE))
+			aboard += T
+	if(length(aboard) < 2)
+		setup_problem = "setup: no free floor aboard by the console"
+		return
+	bot.forceMove(aboard[1])
+	storm = new(list(bot.z))
+	storm.telegraph() //thirty seconds before the ash, and it counts as the storm (bot_storm_over())
+	brain.gym_scripted = FALSE
+	setup_landing()
+	// On shift a while, as anybody stepping off the shuttle is: its duties due a look now. A bot just spawned has them up to a few seconds
+	// off (my_duties()), and its first tick set off on a stroll before the shelter duty had had a look.
+	for(var/tier in list(BOT_DUTY_URGENT, BOT_DUTY_WORK, BOT_DUTY_LEISURE))
+		for(var/datum/bot_duty/D as anything in brain.my_duties(tier))
+			brain.duty_next_check[D] = world.time
+
+/// What else the landing has aboard (the Ripley, a pursuit)
+/datum/bot_scenario/storm_landing/proc/setup_landing()
+	return
+
+/datum/bot_scenario/storm_landing/make_goal()
+	return null
+
+/datum/bot_scenario/storm_landing/check()
+	if(not_applicable)
+		log_line("not applicable: this map has no mining shuttle or Lavaland dock")
+		return BOT_GYM_PASS
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.out_in_the_open())
+		fail_reason = "went out in the storm at [bot_coord(get_turf(bot))]"
+		return BOT_GYM_FAIL
+	return waited_well()
+
+/// PASS once it's done what this landing is about, the storm still on
+/datum/bot_scenario/storm_landing/proc/waited_well()
+	if(!bot_aboard_mining_shuttle(bot) && is_mining_level(bot.z))
+		log_line("waiting out the storm at [bot_coord(get_turf(bot))] ([get_area_name(bot)])")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/storm_landing/on_timeout()
+	fail_reason = "still on the shuttle where it landed, at [bot_coord(get_turf(bot))]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/storm_landing/release_run()
+	if(storm)
+		storm.end()
+		storm = null
+	if(moved_shuttle)
+		var/obj/docking_port/mobile/M = bot_mining_shuttle()
+		M?.initiate_docking(SSshuttle.getDock("mining_home"))
+	. = ..()
+
+/// The round the user watched: the Ripley's pilot gets in the Ripley it brought down, and the storm is nothing to it in there.
+/datum/bot_scenario/storm_landing/pilot
+	name = "lavaland: landed in an ash storm with the Ripley aboard, the mech miner gets in it rather than stand beside it"
+	desc = "As the miner landing in a storm, with the Ripley it drove aboard at the station parked beside it: drill, clamp, ore box. Inside a Ripley the ash is nothing, so it climbs in and gets on with the trip."
+	var/obj/mecha/working/ripley/ripley
+
+/datum/bot_scenario/storm_landing/pilot/setup_landing()
+	for(var/turf/T as anything in aboard)
+		if(T != get_turf(bot) && get_dist(T, bot) == 1)
+			ripley = new /obj/mecha/working/ripley/mining_roundstart(T)
+			break
+	if(!ripley)
+		setup_problem = "setup: no floor aboard beside the miner for the Ripley"
+
+/datum/bot_scenario/storm_landing/pilot/waited_well()
+	if(ripley && brain.in_mech() == ripley)
+		log_line("in [ripley] at [bot_coord(get_turf(ripley))]")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/storm_landing/pilot/on_timeout()
+	fail_reason = "never got in the Ripley: at [bot_coord(get_turf(bot))], [bot_aboard_mining_shuttle(bot) ? "aboard" : "off the shuttle"]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/storm_landing/pilot/release_run()
+	if(ripley)
+		if(ripley.occupant)
+			ripley.go_out()
+		qdel(ripley)
+		ripley = null
+	. = ..()
+
+/// An explorer who lands in it gets its explorer suit on from the outpost's suit storage while it waits, as a player does.
+/datum/bot_scenario/storm_landing/explorer
+	name = "lavaland: landed in an ash storm to explore, it puts the explorer suit on in the outpost while it waits"
+	desc = "As the miner landing in a storm, out exploring. The outpost's suit storage is under the same roof: it goes for the explorer suit while the storm's on, not after."
+	var/went_for_suit = FALSE
+
+/datum/bot_scenario/storm_landing/explorer/setup_landing()
+	brain.pursuit = BOT_PURSUIT_EXPLORE
+	brain.duties = null //worked out again, with the exploring duty
+
+/datum/bot_scenario/storm_landing/explorer/waited_well()
+	if(istype(brain.current_goal, /datum/bot_goal/explorer_suit_up) || istype(bot.wear_suit, /obj/item/clothing/suit/hooded/explorer))
+		log_line("went for the explorer suit with the storm on, from [bot_coord(get_turf(bot))]")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/storm_landing/explorer/on_timeout()
+	fail_reason = "didn't go for the explorer suit while the storm was on: at [bot_coord(get_turf(bot))]"
+	return BOT_GYM_FAIL
+
+/// Bot Shift batch storm_after_1 run1 (Elliot Mbeki, the Ripley's pilot out exploring): up from Lavaland on 183 kPa, the exploring round sent
+/// it straight back down on that, and it suffocated aboard the shuttle there. The mining round fills a tank under half first, and so does
+/// exploring now. MAP=hippiestation tools/bot_gym/run_bot_gym.sh "explorer whose tank is running out" 1
+/datum/bot_scenario/miner_low_tank_stays_up/explorer
+	name = "exploring: an explorer whose tank is running out isn't sent down to Lavaland on it, it fills it first"
+	desc = "As the miner in the mining dock with its tank down to a fifth, out exploring: the exploring round doesn't send it down on that either."
+
+/datum/bot_scenario/miner_low_tank_stays_up/explorer/post_spawn()
+	..()
+	brain.pursuit = BOT_PURSUIT_EXPLORE
+	brain.duties = null //worked out again, with the exploring duty
+
+/datum/bot_scenario/miner_low_tank_stays_up/explorer/check()
+	if(not_applicable || setup_problem || checked)
+		return ..()
+	checked = TRUE
+	var/datum/bot_duty/explore/D = new
+	D.try_start(brain)
+	var/datum/bot_goal/G = brain.current_goal
+	log_line("the exploring round's next goal: [G ? G.type : "none"]")
+	var/datum/bot_goal/ride_mining_shuttle/ride = G
+	var/down = istype(ride) && ride.destination == "mining_away"
+	brain.stop_pursuit()
+	brain.drop_goals("the scenario's seen what it chose")
+	if(down)
+		fail_reason = "sent down to Lavaland on a tank that's running out"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Bot Shift batch storm_after_1: miners a watcher had hurt broke off running from it for a canister fifty tiles off, their tanks only half
+/// gone, with the watcher still at them, three times (Corey Ishikawa and Sam Delacroix killed by it, Elliot Mbeki burned walking on into an
+/// ash storm). The air check (mind_air_supply(), refill_internals.dm) is asked once, as process() asks it every second, while it's getting away.
+/datum/bot_scenario/bm5sup_flee_before_refill
+	name = "lavaland: getting away from a beast on a tank half gone, the air check doesn't break off the run for a refill"
+	desc = "A miner breathing from a tank down to under half (not yet running out), an oxygen canister across the room, getting away from something. The once-a-second air check leaves the run alone: the refill waits until it's away."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#######",
+		"#B...k#",
+		"#.....#",
+		"#######")
+	var/asked = FALSE
+	var/obj/item/tank/internals/emergency_oxygen/tank
+
+/datum/bot_scenario/bm5sup_flee_before_refill/setup()
+	for(var/turf/T in markers["k"])
+		place("k", new /obj/machinery/portable_atmospherics/canister/oxygen(T))
+
+/datum/bot_scenario/bm5sup_flee_before_refill/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	tank = new(bot)
+	bot.equip_to_slot_or_del(tank, ITEM_SLOT_BELT)
+	bot.internal = tank
+	// the gauge read full when it was handed out (tank_needs_refill()), and it's down to two fifths now
+	brain.last_seen_internals_tank = tank
+	brain.internals_tank_max_pressure_seen = bot_tank_room_pressure(tank)
+	tank.air_contents.remove_ratio(0.6)
+
+/datum/bot_scenario/bm5sup_flee_before_refill/make_goal()
+	return null
+
+/datum/bot_scenario/bm5sup_flee_before_refill/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(asked)
+		return BOT_GYM_PENDING
+	asked = TRUE
+	var/low = brain.tank_needs_refill()
+	var/out = brain.tank_running_out()
+	if(!low || out)
+		fail_reason = "setup: the tank should be under half and not running out ([round(bot_tank_room_pressure(tank))] kPa: under half [low], running out [out])"
+		return BOT_GYM_FAIL
+	var/datum/bot_goal/run_from/away = new(null)
+	brain.current_goal = away
+	brain.state = BOT_STATE_GOAL
+	brain.gym_scripted = FALSE //a scripted bot skips the air check's errands
+	brain.mind_air_supply()
+	brain.gym_scripted = TRUE
+	var/datum/bot_goal/now = brain.current_goal
+	log_line("[round(bot_tank_room_pressure(tank))] kPa; after the air check: [now ? now.type : "nothing"]")
+	brain.drop_goals("the scenario's seen what it chose")
+	brain.suspended_goal = null
+	brain.state = BOT_STATE_WANDER
+	if(now != away)
+		fail_reason = "broke off getting away for [now ? now.type : "nothing"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

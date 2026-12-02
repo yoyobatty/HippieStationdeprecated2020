@@ -653,6 +653,12 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	if(state == BOT_STATE_GOAL && istype(current_goal, /datum/bot_goal/brig_prisoner))
 		arrest_refusal_note = "already taking somebody to a cell"
 		return FALSE
+	// Nor the way out to air it can breathe, or a refill with the tank running out: an officer suffocating in a maintenance tunnel a fire
+	// had burned down to 19 kPa dropped its walk to air for an arrest, and died where it stood (Bot Shift batch storm_after_2 run7, Terry
+	// Mwangi).
+	if(state == BOT_STATE_GOAL && (istype(current_goal, /datum/bot_goal/seek_air) || (istype(current_goal, /datum/bot_goal/refill_internals) && tank_running_out())))
+		arrest_refusal_note = "getting to air first"
+		return FALSE
 	// Nor red alert, the armory or arming up, for somebody walking past: the Warden off for the ion rifle took a cuffed prisoner to the
 	// brig instead, and never went back for it.
 	if(state == BOT_STATE_GOAL && current_goal?.holds_for_calls)
