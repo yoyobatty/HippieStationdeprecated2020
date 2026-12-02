@@ -2,3 +2,148 @@
 //
 // Each scenario here proves one behaviour fix of the review: it fails on the code before the fix and passes after
 // (tools/bot_gym/ab_gym.sh). Anything only the fix adds is reached by name (text2path(), GLOB.vars[]) so the "before" build compiles.
+
+// ---------------------------------------------------------------------------------------------
+// Strolls: where a crewman's free time takes it (bot_brain.dm wander_area_ok())
+// ---------------------------------------------------------------------------------------------
+// Batch bm5_ev1: 316 of 472 "can somebody let me out" calls came from bots whose last stroll had taken them into maintenance with no
+// maintenance ID, or into another department's staff-only rooms, and a bartender stood 306 s in Port Engineering, a doctor 294 s in
+// Xenobiology. The picks are asked directly (pick_local_destination()), as in the cold room scenario (scenarios_fixes1112.dm).
+
+/// Maintenance of the arena's own
+/area/maintenance/bm5_core_maint
+	name = "Bot Gym maintenance"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/// Engineering of the arena's own
+/area/engine/bm5_core_engineering
+	name = "Bot Gym engineering"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/datum/bot_scenario/bm5core
+
+/// Moves the tiles with these layout letters into A.
+/datum/bot_scenario/bm5core/proc/move_into(area/A, list/chars)
+	for(var/char in chars)
+		for(var/turf/T as anything in markers[char])
+			var/area/old_area = T.loc
+			old_area.contents -= T
+			A.contents += T
+			T.change_area(old_area, A)
+	return A
+
+/datum/bot_scenario/bm5core/stroll
+	desc = "A room of another kind a few tiles along a one-wide hall (n), the bot's own floor on the near side. Where it would stroll to is asked 80 times (pick_local_destination()): whether any of the picks land in the room is the verdict."
+	time_limit = 10 SECONDS
+	layout = list(
+		"############",
+		"#B....nnnn.#",
+		"############")
+	job = "Bartender"
+	/// The room the n tiles are made into, and whether the bot's ID opens it.
+	var/room_type = /area/maintenance/bm5_core_maint
+	var/list/id_access
+	/// FALSE: no stroll may land there. TRUE: it's somewhere this bot may go, so some should.
+	var/expect_picks = FALSE
+	var/area/room
+
+/datum/bot_scenario/bm5core/stroll/setup()
+	room = move_into(new room_type, list("n"))
+
+/datum/bot_scenario/bm5core/stroll/post_spawn()
+	if(id_access)
+		give_job_id(id_access)
+
+/// No errand: where it would stroll to is the whole test.
+/datum/bot_scenario/bm5core/stroll/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/stroll/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/in_room = 0
+	for(var/i in 1 to 80)
+		var/turf/T = brain.pick_local_destination()
+		if(T && get_area(T) == room)
+			in_room++
+	if(expect_picks)
+		if(!in_room)
+			fail_reason = "never picked the room to stroll to in 80 tries, though it's somewhere it may go"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	if(in_room)
+		fail_reason = "picked the room to stroll to [in_room] times in 80"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bm5core/stroll/maintenance_without_id
+	name = "stroll: a bartender with no maintenance ID doesn't stroll into maintenance"
+
+/datum/bot_scenario/bm5core/stroll/maintenance_with_id
+	name = "stroll: a bartender with a maintenance ID still can"
+	id_access = list(ACCESS_MAINT_TUNNELS)
+	expect_picks = TRUE
+
+/datum/bot_scenario/bm5core/stroll/other_department
+	name = "stroll: a bartender doesn't stroll into Engineering"
+	room_type = /area/engine/bm5_core_engineering
+	id_access = list(ACCESS_MAINT_TUNNELS, ACCESS_ENGINE)
+
+/datum/bot_scenario/bm5core/stroll/own_department
+	name = "stroll: an engineer does"
+	job = "Station Engineer"
+	room_type = /area/engine/bm5_core_engineering
+	id_access = list(ACCESS_ENGINE)
+	expect_picks = TRUE
+
+// ---------------------------------------------------------------------------------------------
+// The idle record (bot_telemetry.dm): sat for the stretch, not at the instant it ends
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/sat_stretch
+	name = "idle record: a bot that sat out a stretch is on record as having sat, though it is on its feet when the stretch ends"
+	desc = "Sat in a chair for the best part of a minute with nothing to do (a break, a desk), then up and away. idle_scan.py read the chair and the hangout from the moment the stretch closed, and put every desk sitting that ended in a new goal down as 'visit_department stood 273 s', 'have_drink stood 262 s' and the like (batch bm5_ev1: the longest 'freezes' of the batch were a Captain and a Cargo Technician sat at their desks). The record is read off the brain: telemetry_idle_sat and telemetry_idle_why."
+	time_limit = 20 SECONDS
+	layout = list(
+		"#######",
+		"#B.h..#",
+		"#######")
+	var/stage = 0
+
+/datum/bot_scenario/bm5core/sat_stretch/setup()
+	new /obj/structure/chair(first_marker("h"))
+
+/datum/bot_scenario/bm5core/sat_stretch/post_spawn()
+	var/obj/structure/chair/chair = locate() in first_marker("h")
+	bot.forceMove(get_turf(chair))
+	chair.buckle_mob(bot, TRUE)
+	brain.hangout_until = world.time + 1 MINUTES
+
+/// Nothing to do: it just sits.
+/datum/bot_scenario/bm5core/sat_stretch/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/sat_stretch/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 7 SECONDS)
+		return BOT_GYM_PENDING
+	// Reached by name, so the build without the record compiles (a var that isn't there is a runtime to read, hence the "in")
+	var/sat = ("telemetry_idle_sat" in brain.vars) ? brain.vars["telemetry_idle_sat"] : null
+	var/why = ("telemetry_idle_why" in brain.vars) ? brain.vars["telemetry_idle_why"] : null
+	if(!stage)
+		if(!sat || why != "hangout")
+			fail_reason = "sat still in a chair for seven seconds and the idle record has sat=[sat] why=[why]"
+			return BOT_GYM_FAIL
+		bot.buckled?.unbuckle_mob(bot, TRUE)
+		step(bot, EAST)
+		stage = 1
+		return BOT_GYM_PENDING
+	// It walked off: the stretch is written and the next one starts clean
+	if(brain.telemetry_idle_since || sat)
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS
