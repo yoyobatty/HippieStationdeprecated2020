@@ -40,6 +40,7 @@
 	GLOB.blob_cores -= src
 	if(overmind)
 		overmind.blob_core = null
+		overmind.blobs_legit -= src // hippie -- /obj/structure/blob/Destroy() does this, but only if overmind is still set
 	overmind = null
 	STOP_PROCESSING(SSobj, src)
 	GLOB.poi_list -= src

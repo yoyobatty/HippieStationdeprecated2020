@@ -67,13 +67,23 @@
 	if(tank != last_seen_internals_tank)
 		last_seen_internals_tank = tank
 		internals_tank_max_pressure_seen = 0
-	var/pressure = tank.air_contents.return_pressure()
+	// By how much gas is in it, at room temperature: its pressure follows its temperature, and a tank warmed by the engine then cooled
+	// in space read as half empty with all its air still in it. A Chief Engineer out by the tesla set off for a canister every few
+	// seconds and gave up every time, with 422 kPa in its tank (install_check3, 2026-11-30).
+	var/pressure = bot_tank_room_pressure(tank)
 	if(pressure > internals_tank_max_pressure_seen)
 		internals_tank_max_pressure_seen = pressure
 		return FALSE //just saw a new high (freshly filled, or the first read) - not low by definition
 	if(!internals_tank_max_pressure_seen)
 		return FALSE //nothing to compare against yet
 	return pressure < (internals_tank_max_pressure_seen * 0.5)
+
+/// What a tank's gas would read at room temperature: how full it is, whatever it's been through
+/proc/bot_tank_room_pressure(obj/item/tank/T)
+	var/datum/gas_mixture/air = T.air_contents
+	if(!air || !air.volume)
+		return 0
+	return air.total_moles() * R_IDEAL_GAS_EQUATION * T20C / air.volume
 
 /// The pressure a refill stops at: back above the halfway mark that sent the bot here, with a little headroom so it
 /// doesn't qualify as low again the moment it's put back on
@@ -114,6 +124,8 @@
 /datum/bot_brain/proc/try_refill_internals_round()
 	if(try_retrieve_stranded_tank())
 		return TRUE
+	if(world.time < no_refill_canister_until)
+		return FALSE // none to be had a moment ago: not every few seconds
 	// Not gated on safe_to_refill_tank() here any more: that asks whether the tank can come off where the bot is
 	// standing NOW, so a bot out in space never even set off for a canister - and out in space is exactly where a
 	// low tank matters. The step that takes the tank off checks it at the canister, where it counts.
@@ -271,6 +283,8 @@
 		bot_log(bot, "had to leave [tank] in [C] - will come back for it")
 	else if(target && !retrieve_only)
 		LAZYSET(bot.failed_refill_canisters, target, world.time + rand(1200, 1800)) //try a different one next - see find_oxygen_canister()
+	else if(!target && !retrieve_only)
+		bot.no_refill_canister_until = world.time + 1 MINUTES // none it could get to: not again every few seconds
 	// Nearly out, in air it can't breathe, and that canister no good: to air first, not the next canister and the next. A miner aboard the
 	// mining shuttle on 55 kPa tried four canisters across the station in a second, none of them reachable, while the shuttle (its air
 	// Lavaland's, let in at the outpost) took it back down; it suffocated aboard (storm_after2 run2, Casey Nakamura; 5 of 9 air deaths there)
@@ -412,6 +426,8 @@
 	var/internals_opened_at = 0
 	/// Canister -> world.time before it's worth trying again, see find_oxygen_canister().
 	var/list/failed_refill_canisters
+	/// world.time before a refill is looked for again, after one found no canister at all (out in space, say)
+	var/no_refill_canister_until = 0
 	/// In good air with the tank nearly empty: no routes across space until it's refilled. Only out where the tank
 	/// is all there is does a nearly empty one still get used - the way home runs through it.
 	var/low_air_stay_in = FALSE
@@ -545,7 +561,7 @@
 	var/obj/item/tank/internals/tank = eva_tank()
 	if(!tank || tank != last_seen_internals_tank || !internals_tank_max_pressure_seen)
 		return FALSE
-	return tank.air_contents.return_pressure() < internals_tank_max_pressure_seen * BOT_TANK_RUNNING_OUT
+	return bot_tank_room_pressure(tank) < internals_tank_max_pressure_seen * BOT_TANK_RUNNING_OUT // how full, not how warm (tank_needs_refill())
 
 /// Once a second, whatever else the bot is doing (process(), bot_brain.dm): the valve, and the gauge.
 /// Breathing from a tank that's under half gone, it breaks off for a refill - pausing the goal in hand

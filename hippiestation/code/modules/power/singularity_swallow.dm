@@ -8,28 +8,33 @@
 	var/swallow_second = -1 // which second the swallow visuals are being counted for
 	var/swallows_left = 0 // how many more it can show in that second
 
+// Only what's really eaten spirals in (2026-11-30). eat() consumes everything in reach every fire, what it can't eat
+// included: the tear in reality mapped at CentCom "ate" the same indestructible floor every second and showed 25 copies of
+// it spiralling in, a second, all round (~0.6 ms a game second). So the look is taken first, and shown if the thing is
+// gone afterwards (a turf torn up changes type in place; anything else is deleted).
 /obj/singularity/consume(atom/A)
-	show_swallow(A)
-	return ..()
-
-/// Shows A spiralling into us as it's eaten.
-/obj/singularity/proc/show_swallow(atom/A)
 	if(current_size < STAGE_THREE || A.invisibility || !A.alpha || iseffect(A))
-		return
+		return ..()
 	// eat() consumes every turf in reach each fire, space it already ate included: only a turf it really tears up shows
 	if(isspaceturf(A) || istype(A, /turf/open/openspace))
-		return
+		return ..()
+	var/old_type = A.type
+	var/old_look = A.appearance
+	var/turf/T = get_turf(A)
+	. = ..()
+	if(T && (QDELETED(A) || A.type != old_type))
+		show_swallow(old_look, T)
+
+/// Shows a thing that looked like `look` spiralling from turf T into us, so many a second.
+/obj/singularity/proc/show_swallow(look, turf/T)
 	var/second = world.time - (world.time % 10)
 	if(second != swallow_second)
 		swallow_second = second
 		swallows_left = SINGULARITY_SWALLOWS_PER_SECOND
 	if(swallows_left <= 0)
 		return
-	var/turf/T = get_turf(A)
-	if(!T)
-		return
 	swallows_left--
-	new /obj/effect/temp_visual/singularity_swallow(T, A, src)
+	new /obj/effect/temp_visual/singularity_swallow(T, look, src)
 
 /obj/effect/temp_visual/singularity_swallow
 	duration = 8
@@ -37,11 +42,11 @@
 	layer = MASSIVE_OBJ_LAYER
 	appearance_flags = KEEP_TOGETHER | PIXEL_SCALE
 
-/obj/effect/temp_visual/singularity_swallow/Initialize(mapload, atom/eaten, obj/singularity/S)
+/obj/effect/temp_visual/singularity_swallow/Initialize(mapload, look, obj/singularity/S)
 	. = ..()
-	if(!eaten || !S)
+	if(!look || !S)
 		return INITIALIZE_HINT_QDEL
-	appearance = eaten.appearance
+	appearance = look
 	mouse_opacity = MOUSE_OPACITY_TRANSPARENT
 	plane = GAME_PLANE
 	layer = MASSIVE_OBJ_LAYER - 0.01

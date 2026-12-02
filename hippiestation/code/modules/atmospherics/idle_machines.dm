@@ -118,6 +118,8 @@
 			M.atmos_idle_turf = null
 			if(M.atmos_idle_since)
 				atmos_wake_machine(M)
+			else if(M.asleep) // a sleeping air alarm (machine_sleep.dm)
+				M.machine_wake()
 		T.idle_atmos_machines = still
 		return
 	T.idle_atmos_machines = null
@@ -127,6 +129,8 @@
 			M.atmos_air_woken = TRUE
 		if(M.atmos_idle_since)
 			atmos_wake_machine(M)
+		else if(M.asleep) // a sleeping air alarm (machine_sleep.dm)
+			M.machine_wake()
 
 /// process_atmos() said there's nothing to do
 /datum/controller/subsystem/air/proc/atmos_went_idle(obj/machinery/M, fired)
@@ -424,3 +428,66 @@
 			counts["[M.type] at [AREACOORD(M)], tick [times_fired]"] = 1
 	else if(!acted && M.atmos_engine_predicted)
 		counts["woken for nothing"]++
+
+// Quiet machines (2026-11-30): machines on SSmachines that ran every machine tick only to find nothing had changed. Air alarms
+// are here, since they wait on a turf's air the way the idle atmos machines above do; turrets are in
+// hippiestation/code/game/machinery/porta_turret/portable_turret.dm. -params "machines-quiet=off" runs them every tick as
+// before; "shadow" runs them every tick anyway and counts each time skipping would have missed something
+// (GLOB.machines_quiet_misses, and the first few in the world log).
+
+/// "on", "off" or "shadow"
+GLOBAL_VAR_INIT(machines_quiet, world.params["machines-quiet"] || "on")
+/// machines-quiet=shadow: what skipping would have got wrong, "kind" = count, plus the first few as text
+GLOBAL_LIST_EMPTY(machines_quiet_misses)
+
+/proc/machines_quiet_missed(kind, detail)
+	GLOB.machines_quiet_misses[kind]++
+	if(GLOB.machines_quiet_misses[kind] <= 5)
+		log_world("machines-quiet shadow: [kind] would have been missed: [detail]")
+
+/// How long an air alarm whose air hasn't changed goes without looking anyway, in atmos ticks (20 seconds): a backstop for air
+/// changed without add_to_active() or the tile engine (breathing, heat through walls), like ATMOS_IDLE_RECHECK_WATCHED
+#define AIRALARM_RECHECK 40
+
+/obj/machinery/airalarm
+	/// SSair.times_fired when process() last read our turf's air, or 0 to have the next one read it whatever (settings changed)
+	var/air_checked_at = 0
+
+// An air alarm read its turf's air every machine tick (192 on the station, ~1.5 ms a game second) and worked out the same danger
+// level from the same air. The air on a turf only changes when the tile engine changes it or something calls add_to_active() on
+// it, and both stamp air_changed_at (see the top of this file), so an alarm whose turf hasn't been stamped since it last looked
+// skips. Only while the tile engine runs the turfs (LINDA keeps no stamps) and not with atmos_never_idle. Its own settings
+// changing (a tgui action, power, an EMP) has it look again at once.
+/obj/machinery/airalarm/process()
+	if((stat & (NOPOWER|BROKEN)) || shorted)
+		return ..()
+	var/turf/T = get_turf(src)
+	var/unchanged = air_checked_at && T && SSair.tile_engine && !SSair.atmos_never_idle && T.air_changed_at < air_checked_at && SSair.times_fired - air_checked_at < AIRALARM_RECHECK
+	if(unchanged && GLOB.machines_quiet == "on")
+		return
+	air_checked_at = SSair.times_fired
+	if(!unchanged || GLOB.machines_quiet != "shadow")
+		return ..()
+	var/old_danger = danger_level
+	var/old_mode = mode
+	. = ..()
+	if(danger_level != old_danger || mode != old_mode)
+		machines_quiet_missed("air alarm", "[src] at [AREACOORD(src)]: danger [old_danger] -> [danger_level], mode [old_mode] -> [mode], turf air changed at [T.air_changed_at], looked at [air_checked_at]")
+
+/obj/machinery/airalarm/ui_act(action, list/params, datum/tgui/ui, datum/ui_state/state)
+	air_checked_at = 0
+	return ..()
+
+/obj/machinery/airalarm/power_change()
+	air_checked_at = 0
+	return ..()
+
+/obj/machinery/airalarm/emp_act(severity)
+	air_checked_at = 0
+	return ..()
+
+/obj/machinery/airalarm/emag_act(mob/user)
+	air_checked_at = 0
+	return ..()
+
+#undef AIRALARM_RECHECK

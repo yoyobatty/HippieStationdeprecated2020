@@ -94,6 +94,16 @@ a creative player the means to solve many problems.  Circuits are held inside an
 	QDEL_LIST(inputs)
 	QDEL_LIST(outputs)
 	QDEL_LIST(activators)
+	if(assembly) // destroyed in place (a blast, an acid): off its assembly's list and counts, or the assembly holds it and it's hard deleted (2026-11-30)
+		var/obj/item/electronic_assembly/holder = assembly
+		holder.assembly_components -= src
+		if(action_flags & IC_ACTION_COMBAT)
+			holder.combat_circuits -= 1
+			if(holder.combat_circuits <= 0)
+				GLOB.hostile_machines -= holder
+		if(action_flags & IC_ACTION_LONG_RANGE)
+			holder.long_range_circuits -= 1
+		assembly = null
 	. = ..()
 
 /obj/item/integrated_circuit/emp_act(severity)

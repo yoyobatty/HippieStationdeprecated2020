@@ -222,6 +222,8 @@
 		return list(.)
 
 /datum/proc/AddComponent(new_type, ...)
+	if(QDELETED(src)) // hippie -- nothing would ever delete it, and it and its parent hold each other: both hard deleted (prints on a mouse already squashed)
+		return
 	var/datum/component/nt = new_type
 	var/dm = initial(nt.dupe_mode)
 	var/dt = initial(nt.dupe_type)

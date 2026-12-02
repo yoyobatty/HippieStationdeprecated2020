@@ -610,6 +610,19 @@ GLOBAL_REAL(Master, /datum/controller/master) = new
 
 			current_ticklimit = round(TICK_USAGE + tick_precentage)
 
+			// hippie start -- a subsystem with a tick_share takes no more than that much of any one tick, and waits for the next
+			// tick once it has (hippiestation/code/controllers/tick_share.dm). Skipped before it counts as having run, so a pass
+			// with nothing else to run ends the loop.
+			if (queue_node.tick_share)
+				if (queue_node.share_tick != world.time)
+					queue_node.share_tick = world.time
+					queue_node.share_left = queue_node.tick_share
+				if (queue_node.share_left <= 0)
+					queue_node = queue_node.queue_next
+					continue
+				current_ticklimit = min(current_ticklimit, round(TICK_USAGE + queue_node.share_left))
+			// hippie end
+
 			if (!(queue_node_flags & SS_TICKER))
 				ran_non_ticker = TRUE
 			ran = TRUE
@@ -629,6 +642,8 @@ GLOBAL_REAL(Master, /datum/controller/master) = new
 
 			if (tick_usage < 0)
 				tick_usage = 0
+			if (queue_node.tick_share) // hippie -- tick_share.dm
+				queue_node.share_left -= tick_usage
 			queue_node.total_ms += TICK_DELTA_TO_MS(tick_usage) //hippie
 			queue_node.tick_overrun = max(0, MC_AVG_FAST_UP_SLOW_DOWN(queue_node.tick_overrun, tick_usage-tick_precentage))
 			queue_node.state = state

@@ -240,6 +240,7 @@
 				try_put_self_out()
 			try_drift_back() //bot_hazards.dm: like putting itself out, not an errand
 			try_step_out_of_beam() //bot_hazards.dm
+			try_escape_zap() //bot_hazards.dm
 			notice_open_canister() //foundation/threat_read.dm: getting out of a plasma leak, not an errand either
 			if(world.time >= next_air_check_time)
 				next_air_check_time = world.time + 10
@@ -279,6 +280,8 @@
 	if(try_escape_radiation()) //bot_hazards.dm
 		return
 	if(try_step_out_of_beam()) //bot_hazards.dm
+		return
+	if(try_escape_zap()) //bot_hazards.dm
 		return
 	if(notice_open_canister()) //foundation/threat_read.dm
 		return
@@ -1108,8 +1111,8 @@
 	// Bare plating out in the open, like the floor round the tesla: nobody takes a stroll in a vacuum.
 	if(istype(A, /area/space))
 		return FALSE
-	// Or to a spot an emitter's firing across (bot_hazards.dm)
-	if(bot_turf_in_beam(T))
+	// Or to a spot an emitter's firing across, or a running tesla could zap (bot_hazards.dm)
+	if(bot_turf_in_beam(T) || bot_turf_in_zap(T))
 		return FALSE
 	// Or into a cell somebody's serving time in (goals/security_patrol.dm), unless it's the cell it's in itself, so a prisoner still
 	// paces its own. An officer's ID opens the cell door with the timer running: one strolled into Cell 3 for a look round partway

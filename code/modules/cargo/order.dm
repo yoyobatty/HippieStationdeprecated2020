@@ -90,7 +90,10 @@
 		else
 			var/lost = max(round(C.contents.len / 10), 1)
 			while(--lost >= 0)
-				qdel(pick(C.contents))
+				var/list/losable = C.contents - P // hippie -- the manifest is in the crate too: it could lose itself, then be put back on the crate deleted (a hard delete)
+				if(!length(losable))
+					break
+				qdel(pick(losable))
 
 	P.update_icon()
 	P.forceMove(C)
