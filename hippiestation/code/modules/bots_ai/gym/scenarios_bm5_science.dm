@@ -457,3 +457,53 @@
 	if(brain.find_carried_tool(/obj/item/assembly/timer) && brain.find_carried_tool(/obj/item/transfer_valve))
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// The Ripley chassis (goals/mech_build.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// The chassis printed into a nook, a one-wide channel under the fabricator with a dead end below it, goes dense when it's whole and walls
+/// the channel: the roboticist on the wrong side of it had no way out (bm5_ev1, "can't get past the Ripley chassis" 14 times, 8
+/// print_design/for_mech give-ups). The roboticist drags it out into the open lab before the first part goes on. The parts are on the
+/// floor; the fabricator has no part of the build to do. Letters as the Ripley scenario: k the fabricator, a metal, h tools, y boards and
+/// parts; n the chassis, already printed, in the nook next to the fabricator's print tile.
+/datum/bot_scenario/mech_ripley/nook
+	name = "robotics: the Ripley chassis printed into a nook is dragged out into the lab before it's built"
+	desc = "A chassis standing in a one-wide channel under the fabricator, a dead end below it, and the parts on the floor. The roboticist moves the chassis out to open floor first: a frame left there walls the channel across when it's whole."
+	time_limit = 90 SECONDS
+	layout = list(
+		"##############",
+		"#B...........#",
+		"#.aaau.......#",
+		"#.hhy........#",
+		"#.#####k######",
+		"#.......n#####",
+		"#######.######",
+		"#######.######",
+		"##############")
+
+/datum/bot_scenario/mech_ripley/nook/setup()
+	..()
+	place("n", new /obj/item/mecha_parts/chassis/ripley(first_marker("n")))
+
+/// How many of the chassis tile's four sides are open floor, counted here so the build before the fix compiles.
+/datum/bot_scenario/mech_ripley/nook/proc/open_sides(turf/T)
+	. = 0
+	for(var/direction in GLOB.cardinals)
+		var/turf/next = get_step(T, direction)
+		if(next && isopenturf(next) && !is_blocked_turf(next, TRUE))
+			.++
+
+/datum/bot_scenario/mech_ripley/nook/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/mecha_parts/chassis/ripley/C = first_placed("n")
+	if(QDELETED(C))
+		fail_reason = "the chassis was built on in its nook"
+		return BOT_GYM_FAIL
+	if(isturf(C.loc) && open_sides(C.loc) >= 3)
+		return BOT_GYM_PASS
+	if(world.time - start_time > 60 SECONDS)
+		fail_reason = "the chassis is still in its nook after a minute"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING

@@ -127,6 +127,7 @@ This review's scenarios (all fail on the code before, pass after):
 | xenobiology: hands and bag full, it still sets off the extract ... | no juggling three things in two hands |
 | upgrades: a wrench in its other hand is put away ... | the RPED isn't put on the floor for each machine |
 | toxins: a stage that keeps failing is rested longer each round ... | the back-off and the give-up |
+| robotics: the Ripley chassis printed into a nook is dragged out into the lab before it's built | the chassis ends on a tile with three or four open sides (0 of 2 before, 2 of 2 after) |
 
 Wrap every dm.exe and dd.exe run in the shared slot script when other agents are working. Thirty-odd scenarios on one server share
 globals and the heavy ones ("an RPED full of old parts", "upgrades: ... bluespace RPED ...") can time out under that load: they pass alone.
@@ -165,6 +166,11 @@ globals and the heavy ones ("an RPED full of old parts", "upgrades: ... bluespac
    roboticist has claimed), no print started without metal for it, a longer rest after each give-up.
 8. Readability: entry-point headers, doc comments where the name doesn't say it (units, caps, traps, evidence), named defines in
    `toxins.dm`, `rnd_bench.dm` and `rped_rounds.dm`; the robotics assembly steps catch runtimes.
+9. Toxins: a traitor scientist who can't lawfully reach the Medbay health sensor builds the bomb on a timer, the way a player would (was a
+   give-up every round); canisters are taken from the one nearest the port they go on.
+10. Ripley chassis: a frame that comes out of the fabricator in a nook (fewer than three open sides) is dragged to open floor in the lab
+    before the first part goes on (`open_spot_for_chassis()`, `/datum/bot_goal/move_chassis`). The finished frame is dense, and a
+    roboticist on the wrong side of it was shut in (14 "can't get past the Ripley chassis" events, 8 give-ups in the batch).
 
 The scenarios for 5-7 are in `gym/scenarios_bm5_science.dm` too: "a flux anomaly it has no way to ...", "a nanite console it has no way to
 ...", "a spare part in a room it has no way into ...", "a slime console it has no way to ...", "asked into the nanite chamber and the operator
