@@ -1080,6 +1080,16 @@
 	bot_log(src, "wandering to [T] @ [bot_coord(T)] ([get_area_name(T)])")
 	pursue(T, "wander")
 
+/// The timer of the cell this turf is inside, running or not (bot_get_cell_interior(), goals/security_patrol.dm); null if it's in none.
+/datum/bot_brain/proc/cell_timer_at(turf/T)
+	for(var/obj/machinery/door_timer/D as anything in bot_instances_of(/obj/machinery/door_timer))
+		if(D.z != T.z)
+			continue
+		var/list/interior = bot_get_cell_interior(D)
+		if(interior && (T in interior))
+			return D
+	return null
+
 // T.density is the TURF's own density, which stays FALSE even when a dense structure
 // (table, rack, counter, ...) sits on top of it - so a plain T.density check let wander
 // destination-picking freely send a bot climbing onto a table or bumping into a rack
@@ -1114,11 +1124,13 @@
 	// Or to a spot an emitter's firing across, or a running tesla could zap (bot_hazards.dm)
 	if(bot_turf_in_beam(T) || bot_turf_in_zap(T))
 		return FALSE
-	// Or into a cell somebody's serving time in (goals/security_patrol.dm), unless it's the cell it's in itself, so a prisoner still
-	// paces its own. An officer's ID opens the cell door with the timer running: one strolled into Cell 3 for a look round partway
-	// through a ten-minute sentence, swapped places with the janitor in there, and the janitor walked off without its things.
-	var/obj/machinery/door_timer/running_cell = active_cell_of(T)
-	if(running_cell && running_cell != my_cell_timer()) //goals/prisoner.dm: the cell it's serving in, not one it walked into for work
+	// Or into a cell (goals/security_patrol.dm), unless it's the cell it's in itself, so a prisoner still paces its own. An officer's ID
+	// opens the cell door with the timer running: one strolled into Cell 3 for a look round partway through a ten-minute sentence,
+	// swapped places with the janitor in there, and the janitor walked off without its things. And not into an empty one either: a
+	// Warden sat down in the Holding Cell for 37 s, a stroll's whole stop (batch bm5_ev1 run12, "cell" in oddities.py), and nobody
+	// strolls into a cell with nobody in it to look at.
+	var/obj/machinery/door_timer/cell = cell_timer_at(T)
+	if(cell && cell != my_cell_timer()) //goals/prisoner.dm: the cell it's serving in, not one it walked into for work
 		return FALSE
 	for(var/obj/structure/S in T)
 		// Nor behind plastic flaps: not dense, but nobody gets through them standing up (plasticflaps CanPass()). The kitchen cold room's
