@@ -8,10 +8,7 @@
 //!
 //! DM calls it with text and gets JSON back (see map_parse() for the shape). It never holds anything of BYOND's.
 
-use std::cell::RefCell;
-use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// Bumped whenever the JSON DM gets changes. DM won't use a library that says anything else.
 pub const ENGINE_VERSION: &str = "1";
@@ -525,6 +522,18 @@ pub fn to_json(parsed: &Parsed, measure: bool) -> Result<String, String> {
 	Ok(out)
 }
 
+// call_ext's string calls (arguments, answers, the panic guard) and pinning are tools/native_common's, shared by every Hippie library
+use native_common::text::{self, arguments};
+
+fn answer(text: String) -> *const c_char {
+	text::answer(&text)
+}
+
+/// Runs an export behind catch_unwind; a panic answers {"error":"panicked"}, as error_json() would put it
+fn guarded(call: impl FnOnce() -> String) -> *const c_char {
+	text::guarded(r#"{"error":"panicked"}"#, call)
+}
+
 fn error_json(text: &str) -> String {
 	let mut out = String::from("{\"error\":");
 	json_string(&mut out, text);
@@ -544,40 +553,6 @@ pub fn parse_file(path: &str, crop: Crop, measure: bool) -> String {
 	match parse(&bytes, crop, measure).and_then(|p| to_json(&p, measure)) {
 		Ok(json) => json,
 		Err(e) => error_json(&e),
-	}
-}
-
-thread_local! {
-	static ANSWER: RefCell<CString> = RefCell::new(CString::default());
-}
-
-fn answer(text: String) -> *const c_char {
-	ANSWER.with(|cell| {
-		*cell.borrow_mut() = CString::new(text.replace('\0', "")).unwrap_or_default();
-		cell.borrow().as_ptr()
-	})
-}
-
-unsafe fn arguments(argc: c_int, argv: *const *const c_char) -> Vec<String> {
-	if argv.is_null() || argc <= 0 {
-		return Vec::new();
-	}
-	(0..argc as usize)
-		.map(|i| {
-			let p = *argv.add(i);
-			if p.is_null() {
-				String::new()
-			} else {
-				CStr::from_ptr(p).to_string_lossy().into_owned()
-			}
-		})
-		.collect()
-}
-
-fn guarded(call: impl FnOnce() -> String) -> *const c_char {
-	match catch_unwind(AssertUnwindSafe(call)) {
-		Ok(text) => answer(text),
-		Err(_) => answer(error_json("panicked")),
 	}
 }
 

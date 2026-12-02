@@ -1,0 +1,9 @@
+[package]
+name = "native_common"
+version = "1.0.0"
+edition = "2021"
+description = "What every Hippie native library needs on the BYOND side: BYOND's values, byondcore's list calls, call_ext's string calls, panic guards and pinning (see src/lib.rs)"
+
+# No dependencies, like the libraries that use it: they build offline from a path dependency on this folder
+[lib]
+crate-type = ["rlib"]

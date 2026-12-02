@@ -13,13 +13,10 @@
 //! library on a reboot, so dashboard_start() pins this one first (pin_self): unpinned, a page opened after a reboot ran the
 //! server's thread in freed memory and crashed dd.exe (0xC0000005, 2026-12-02).
 
-use std::cell::RefCell;
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, VecDeque};
-use std::ffi::{CStr, CString};
 use std::hash::{BuildHasher, Hasher};
 use std::os::raw::{c_char, c_int};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
@@ -94,38 +91,12 @@ fn new_token() -> String {
 	out
 }
 
-thread_local! {
-	static ANSWER: RefCell<CString> = RefCell::new(CString::default());
-}
-
-fn answer(text: String) -> *const c_char {
-	ANSWER.with(|cell| {
-		*cell.borrow_mut() = CString::new(text.replace('\0', "")).unwrap_or_default();
-		cell.borrow().as_ptr()
-	})
-}
-
-unsafe fn arguments(argc: c_int, argv: *const *const c_char) -> Vec<String> {
-	if argv.is_null() || argc <= 0 {
-		return Vec::new();
-	}
-	(0..argc as usize)
-		.map(|i| {
-			let p = *argv.add(i);
-			if p.is_null() {
-				String::new()
-			} else {
-				CStr::from_ptr(p).to_string_lossy().into_owned()
-			}
-		})
-		.collect()
-}
+// call_ext's string calls (arguments, answers, the panic guard) and pinning are tools/native_common's, shared by every Hippie library
+use native_common::pin_self;
+use native_common::text::{self, arguments};
 
 fn guarded(call: impl FnOnce() -> String) -> *const c_char {
-	match catch_unwind(AssertUnwindSafe(call)) {
-		Ok(text) => answer(text),
-		Err(_) => answer("error: panicked".into()),
-	}
+	text::guarded("error: panicked", call)
 }
 
 /// dashboard_start(port, bind): starts the server if it isn't running. Asked again with it running, says so.
@@ -156,24 +127,6 @@ pub unsafe extern "C" fn dashboard_start(argc: c_int, argv: *const *const c_char
 		}
 	})
 }
-
-/// BYOND may unload a library it called; the server's threads run in this one, so it stays loaded for good (as tools/log_writer does)
-#[cfg(windows)]
-fn pin_self() {
-	#[link(name = "kernel32")]
-	extern "system" {
-		fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut *mut std::ffi::c_void) -> i32;
-	}
-	const PIN: u32 = 0x1;
-	const FROM_ADDRESS: u32 = 0x4;
-	let mut module = std::ptr::null_mut();
-	unsafe {
-		GetModuleHandleExW(PIN | FROM_ADDRESS, pin_self as *const u16, &mut module);
-	}
-}
-
-#[cfg(not(windows))]
-fn pin_self() {}
 
 /// dashboard_token(name, seconds): a new link token for that admin
 #[no_mangle]

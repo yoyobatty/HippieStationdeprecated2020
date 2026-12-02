@@ -18,65 +18,15 @@ use engine::{NewTile, Tick, KIND_NO_AIR};
 use std::collections::HashMap;
 use world::{Known, World};
 use std::ffi::c_void;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, OnceLock};
 
 /// Bumped whenever the lists DM and the engine pass each other change shape. DM won't use a library that says
 /// anything else and runs LINDA instead.
 pub const ENGINE_VERSION: f32 = 13.0;
 
-const TYPE_NULL: u8 = 0x00;
-const TYPE_TURF: u8 = 0x01;
-const TYPE_NUMBER: u8 = 0x2A;
-
 /// A gas in DM's list that setup wasn't told about
 const NO_GAS: u8 = u8::MAX;
 
-/// BYOND's CByondValue: a type byte, padding, then a number or a reference
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ByondValue {
-	kind: u8,
-	junk: [u8; 3],
-	data: u32,
-}
-
-impl ByondValue {
-	fn num(value: f32) -> Self {
-		ByondValue {
-			kind: TYPE_NUMBER,
-			junk: [0; 3],
-			data: value.to_bits(),
-		}
-	}
-
-	fn turf(id: u32) -> Self {
-		ByondValue {
-			kind: TYPE_TURF,
-			junk: [0; 3],
-			data: id,
-		}
-	}
-
-	fn as_number(&self) -> f64 {
-		if self.kind == TYPE_NUMBER {
-			f32::from_bits(self.data) as f64
-		} else {
-			0.0 // nulls (from DM growing a list) count as 0
-		}
-	}
-
-	fn null() -> Self {
-		ByondValue {
-			kind: TYPE_NULL,
-			junk: [0; 3],
-			data: 0,
-		}
-	}
-}
-
-type ReadListFn = unsafe extern "C" fn(loc: *const ByondValue, list: *mut ByondValue, len: *mut u32) -> bool;
-type WriteListFn = unsafe extern "C" fn(loc: *const ByondValue, list: *const ByondValue, len: u32) -> bool;
 type WriteListIndexFn = unsafe extern "C" fn(loc: *const ByondValue, index: *const ByondValue, value: *const ByondValue) -> bool;
 type WriteVarFn = unsafe extern "C" fn(loc: *const ByondValue, name: u32, value: *const ByondValue) -> bool;
 type GetStrIdFn = unsafe extern "C" fn(name: *const u8) -> u32;
@@ -96,11 +46,11 @@ fn writer() -> Option<&'static Writer> {
 	static WRITER: OnceLock<Option<Writer>> = OnceLock::new();
 	WRITER
 		.get_or_init(|| {
-			let index = platform::find(b"Byond_WriteListIndex\0");
-			let var = platform::find(b"Byond_WriteVarByStrId\0");
-			let str_id = platform::find(b"Byond_GetStrId\0");
-			let dec_ref = platform::find(b"ByondValue_DecRef\0");
-			let refcount = platform::find(b"Byond_Refcount\0");
+			let index = byond::find(b"Byond_WriteListIndex\0");
+			let var = byond::find(b"Byond_WriteVarByStrId\0");
+			let str_id = byond::find(b"Byond_GetStrId\0");
+			let dec_ref = byond::find(b"ByondValue_DecRef\0");
+			let refcount = byond::find(b"Byond_Refcount\0");
 			if [index, var, str_id, dec_ref, refcount].iter().any(|f| f.is_null()) {
 				return None;
 			}
@@ -117,92 +67,26 @@ fn writer() -> Option<&'static Writer> {
 		.as_ref()
 }
 
-struct Api {
-	read_list: ReadListFn,
-	write_list: WriteListFn,
-}
-
-#[cfg(windows)]
-mod platform {
-	use std::ffi::c_void;
-	extern "system" {
-		pub fn GetModuleHandleA(name: *const u8) -> *mut c_void;
-		pub fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
-	}
-
-	pub fn find(name: &[u8]) -> *mut c_void {
-		unsafe {
-			let module = GetModuleHandleA(b"byondcore.dll\0".as_ptr());
-			if module.is_null() {
-				return std::ptr::null_mut();
-			}
-			GetProcAddress(module, name.as_ptr())
-		}
-	}
-}
-
-#[cfg(not(windows))]
-mod platform {
-	use std::ffi::c_void;
-	extern "C" {
-		fn dlsym(handle: *mut c_void, name: *const u8) -> *mut c_void;
-	}
-
-	pub fn find(name: &[u8]) -> *mut c_void {
-		// RTLD_DEFAULT: look through everything already loaded, which includes libbyond.so
-		unsafe { dlsym(std::ptr::null_mut(), name.as_ptr()) }
-	}
-}
+// The BYOND side (BYOND's values, byondcore's list calls, the panic guard) is tools/native_common's, shared by every Hippie library
+use native_common::api::{self as byond, Lists as Api};
+use native_common::value::{arguments, ByondValue, TYPE_NULL, TYPE_NUMBER, TYPE_TURF};
 
 fn api() -> Option<&'static Api> {
-	static API: OnceLock<Option<Api>> = OnceLock::new();
-	API.get_or_init(|| {
-		let read = platform::find(b"Byond_ReadList\0");
-		let write = platform::find(b"Byond_WriteList\0");
-		if read.is_null() || write.is_null() {
-			return None;
-		}
-		unsafe {
-			Some(Api {
-				read_list: std::mem::transmute::<*mut c_void, ReadListFn>(read),
-				write_list: std::mem::transmute::<*mut c_void, WriteListFn>(write),
-			})
-		}
-	})
-	.as_ref()
+	byond::lists()
 }
 
-/// Reads a list's items into `into`, which keeps its size for the next read
 fn read_values(api: &Api, list: &ByondValue, into: &mut Vec<ByondValue>) -> Result<(), String> {
-	if into.len() < 256 {
-		into.resize(256, ByondValue::null());
-	}
-	loop {
-		let mut len = into.capacity() as u32;
-		into.resize(len as usize, ByondValue::null());
-		if unsafe { (api.read_list)(list, into.as_mut_ptr(), &mut len) } {
-			into.truncate(len as usize);
-			return Ok(());
-		}
-		if len as usize <= into.len() {
-			return Err("couldn't read a list".into());
-		}
-		into.resize(len as usize, ByondValue::null());
-	}
+	byond::read_values(api, list, into, 256)
+}
+
+fn write_values(api: &Api, list: &ByondValue, values: &[ByondValue]) -> Result<(), String> {
+	byond::write_values(api, list, values)
 }
 
 fn read_numbers(api: &Api, list: &ByondValue) -> Result<Vec<f64>, String> {
 	let mut buffer = Vec::new();
 	read_values(api, list, &mut buffer)?;
 	Ok(buffer.iter().map(ByondValue::as_number).collect())
-}
-
-fn write_values(api: &Api, list: &ByondValue, values: &[ByondValue]) -> Result<(), String> {
-	if unsafe { (api.write_list)(list, values.as_ptr(), values.len() as u32) } {
-		Ok(())
-	} else {
-		Err("couldn't write a result list".into())
-	}
 }
 
 fn turf_number(value: &ByondValue) -> Result<u32, String> {
@@ -213,14 +97,6 @@ fn turf_number(value: &ByondValue) -> Result<u32, String> {
 	}
 }
 
-/// The arguments call_ext() passed, as a slice
-unsafe fn arguments<'a>(argc: u32, argv: *const ByondValue) -> &'a [ByondValue] {
-	if argv.is_null() || argc == 0 {
-		&[]
-	} else {
-		std::slice::from_raw_parts(argv, argc as usize)
-	}
-}
 
 struct State {
 	config: engine::Config,
@@ -285,17 +161,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 /// Runs one of the calls, turning an error or a panic into a negative number for DM and a line in the server log
 fn guarded(name: &str, call: impl FnOnce() -> Result<f32, String>) -> ByondValue {
-	match catch_unwind(AssertUnwindSafe(call)) {
-		Ok(Ok(value)) => ByondValue::num(value),
-		Ok(Err(error)) => {
-			eprintln!("hippie_atmos {name}: {error}");
-			ByondValue::num(-1.0)
-		}
-		Err(_) => {
-			eprintln!("hippie_atmos {name}: panicked");
-			ByondValue::num(-2.0)
-		}
-	}
+	native_common::guarded_num("hippie_atmos", name, call)
 }
 
 /// call_ext("hippie_atmos", "byond:atmos_engine_version")()

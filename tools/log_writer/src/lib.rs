@@ -21,9 +21,8 @@
 //! log_replace(path, text) writes a whole file instead (profiler.json every 5 minutes), also on the writer thread: to path.tmp,
 //! then over the old one.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, CStr, CString};
+use std::ffi::{c_char, c_int};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -381,23 +380,18 @@ fn open(path: &Path) -> io::Result<File> {
 	OpenOptions::new().append(true).create(true).open(path)
 }
 
-/// BYOND may unload a library it called; ours has a thread running in it, so it stays loaded for good
-#[cfg(windows)]
-fn pin_self() {
-	#[link(name = "kernel32")]
-	extern "system" {
-		fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut *mut std::ffi::c_void) -> i32;
-	}
-	const PIN: u32 = 0x1;
-	const FROM_ADDRESS: u32 = 0x4;
-	let mut module = std::ptr::null_mut();
-	unsafe {
-		GetModuleHandleExW(PIN | FROM_ADDRESS, pin_self as *const u16, &mut module);
-	}
+// call_ext's string calls (arguments, answers, the panic guard) and pinning are tools/native_common's, shared by every Hippie library
+use native_common::pin_self;
+use native_common::text::{self, answer};
+
+/// One argument's bytes, or None past the end: no allocation per line
+unsafe fn arg<'a>(argc: c_int, argv: *const *const c_char, i: usize) -> Option<&'a [u8]> {
+	text::argument_bytes(argc, argv, i)
 }
 
-#[cfg(not(windows))]
-fn pin_self() {}
+fn guarded(f: impl FnOnce() -> String) -> *const c_char {
+	text::guarded("hippie_log: panicked", f)
+}
 
 /// A line as rust_g 7.0.0 writes it: "[time] first line\n", then " - line\n" for each further line
 pub fn format_line(data: &[u8], timestamped: bool, now: SystemTime) -> Vec<u8> {
@@ -451,38 +445,6 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 // ---- what BYOND calls
-
-thread_local! {
-	static ANSWER: RefCell<CString> = RefCell::new(CString::default());
-}
-
-fn answer(text: &str) -> *const c_char {
-	if text.is_empty() {
-		return c"".as_ptr(); // log_write's answer, nearly always: no allocation for it
-	}
-	ANSWER.with(|cell| {
-		*cell.borrow_mut() = CString::new(text.replace('\0', "")).unwrap_or_default();
-		cell.borrow().as_ptr()
-	})
-}
-
-unsafe fn arg<'a>(argc: c_int, argv: *const *const c_char, i: usize) -> Option<&'a [u8]> {
-	if argv.is_null() || i >= argc.max(0) as usize {
-		return None;
-	}
-	let ptr = *argv.add(i);
-	if ptr.is_null() {
-		return None;
-	}
-	Some(CStr::from_ptr(ptr).to_bytes())
-}
-
-fn guarded(f: impl FnOnce() -> String) -> *const c_char {
-	match catch_unwind(AssertUnwindSafe(f)) {
-		Ok(text) => answer(&text),
-		Err(_) => answer("hippie_log: panicked"),
-	}
-}
 
 #[no_mangle]
 pub extern "C" fn log_version(_argc: c_int, _argv: *const *const c_char) -> *const c_char {
@@ -592,6 +554,7 @@ pub unsafe extern "C" fn log_stall(argc: c_int, argv: *const *const c_char) -> *
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use std::ffi::{CStr, CString};
 
 	#[test]
 	fn timestamps_match_chrono() {
