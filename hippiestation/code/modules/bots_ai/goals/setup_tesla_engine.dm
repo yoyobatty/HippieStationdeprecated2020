@@ -864,6 +864,8 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 
 /// The longest walk, in steps, from the muzzle round to the side of an emitter before it's switched on: a step or two aside, not a lap of the room.
 #define BOT_EMITTER_SIDESTEP_MAX 6
+/// How far along an emitter's line of fire emitter_line_occupied() looks for somebody.
+#define BOT_EMITTER_LINE_LOOK 24
 
 /// Off the tile in front of it before it's switched on: an emitter fires straight out of its muzzle into whoever is
 /// there. A Chief Engineer switched one on from that tile, took four beams walking away and died of them.
@@ -923,6 +925,23 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 			best_steps = steps
 			. = beside
 	end_reach_scope()
+
+/// Whether anybody's stood in an emitter's line of fire, the straight run out from its muzzle to the first thing that would stop the beam
+/// (as bot_mark_beam() follows it, bot_hazards.dm): the first shots of one switched on go there. The supermatter's emitters are lit one by one
+/// by whoever's free, and that one isn't next while there's somebody in front of it, in the room or passing through.
+/proc/emitter_line_occupied(obj/machinery/power/emitter/E)
+	var/turf/T = get_turf(E)
+	for(var/i in 1 to BOT_EMITTER_LINE_LOOK)
+		T = get_step(T, E.dir)
+		if(!T || T.density)
+			return FALSE
+		for(var/mob/living/L in T)
+			if(L.stat != DEAD)
+				return TRUE
+		for(var/obj/O in T)
+			if(O.density)
+				return FALSE
+	return FALSE
 
 /// How it goes to an emitter to switch it on or off: to the tile beside it or behind it that it can walk to (emitter_side_to_stand()), not to
 /// the nearest tile of the lot, which is the muzzle on the side it comes from. On Meta the engineers went in to the third emitter's muzzle with
@@ -1638,6 +1657,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 #undef BOT_CONTAINMENT_STEADY_TIME
 #undef BOT_CONTAINMENT_MIN_CHARGE
 #undef BOT_EMITTER_SIDESTEP_MAX
+#undef BOT_EMITTER_LINE_LOOK
 #undef BOT_EMITTERS_DOWN_HEARD
 #undef BOT_ENGINE_PART_REST
 #undef BOT_PA_RANGE
