@@ -1022,12 +1022,14 @@ GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
 // A dispenser too flat for the batch
 // ---------------------------------------------------------------------------------------------
 // The dispenser's pour takes units / powerefficiency from its cell (chem_dispenser.dm "dispense": cell.use(actual / powerefficiency)), and
-// at the stock efficiency (0.1) that's 10 charge a unit, while the cell gets back recharge_amount (10) every fourth machine tick: about a
-// unit's worth every 8 seconds. Since the reaction planner, chemists and doctors make far more, and in two of six shifts (batch bm2_after,
+// at the stock efficiency (0.1) that's 10 charge a unit, while the cell gets back recharge_amount (10) every fifth machine tick (2 s each, so
+// every 10 s): a unit's worth every 10 seconds, six an in-game minute, a hundred-unit batch's worth in a quarter of an hour. Since the reaction
+// planner, chemists and doctors make far more, and in two of six shifts (batch bm2_after,
 // 2026-11-28) Medbay's dispenser ran down: every batch after that was walked to it, refused at the first pour ("wouldn't give me sugar: it's
 // off or broken", 41 refusals, 0 before the push) and given up, then tried again two minutes later, the same bot four to nine times
 // (giveup_loops.py: synthesize_medicine 5 loops, 68 game minutes). A chemist reads the energy bar on the dispenser's screen before a batch
-// and leaves a flat one to charge.
+// and leaves a flat one to charge. The screen is read for the whole brew, every pour of it (brew_pours_after()), not stage by stage, and each time it's
+// found flat again the wait doubles (2, 4, 8, 15 minutes: bm5_ev1, run8, nine reads in twenty minutes by one doctor).
 
 /// The cell charge `units` of pouring takes out of D (its own dispense code's sum).
 /proc/bot_dispenser_charge_for(obj/machinery/chem_dispenser/D, units)
