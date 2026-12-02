@@ -126,16 +126,12 @@
 	var/saw_fire
 	var/saw_atmos
 
-/// Works out what "check alert console" is going to, each time it starts or is tried again; a goal left with no target is
-/// refused.
 /datum/bot_goal/check_alert_console/resolve_target(datum/bot_brain/bot)
 	target = bot.find_alerted_console()
 
-/// The ways of going about "check alert console", tried in order (bot_goals.dm); built from: check_alert_console.
 /datum/bot_goal/check_alert_console/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/check_alert_console())
 
-/// Runs when "check alert console" is done.
 /datum/bot_goal/check_alert_console/on_success(datum/bot_brain/bot)
 	if(saw_fire)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, try_fire_response_round)))
@@ -146,11 +142,9 @@
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/read_alert_console())
 
-/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/check_alert_console/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
-/// The step's one go: GOAL_STEP_SUCCESS, GOAL_STEP_FAIL, or GOAL_STEP_PENDING while it waits to be called back.
 /datum/bot_step/read_alert_console/execute(datum/bot_brain/bot)
 	var/obj/machinery/computer/C = bot.current_goal?.target
 	if(!C || QDELETED(C))

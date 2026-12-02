@@ -68,7 +68,6 @@
 	. = ..()
 	goal = G
 
-/// The step's one go: GOAL_STEP_SUCCESS, GOAL_STEP_FAIL, or GOAL_STEP_PENDING while it waits to be called back.
 /datum/bot_step/move_to/brig_first_aid/execute(datum/bot_brain/bot)
 	step_target = null
 	goal.first_aid = bot.brig_first_aid_wanted(goal.prisoner, goal.cell_timer)
@@ -87,7 +86,6 @@
 	. = ..()
 	goal = G
 
-/// The step's one go: GOAL_STEP_SUCCESS, GOAL_STEP_FAIL, or GOAL_STEP_PENDING while it waits to be called back.
 /datum/bot_step/take_brig_first_aid/execute(datum/bot_brain/bot)
 	var/obj/item/storage/firstaid/K = goal.first_aid
 	goal.first_aid = null

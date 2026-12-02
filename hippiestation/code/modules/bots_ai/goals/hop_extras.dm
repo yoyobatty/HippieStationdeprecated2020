@@ -30,8 +30,6 @@
 	interval_min = 600
 	interval_max = 1500
 
-/// The duty "seeing to Ian" (bot_duties.dm): asked while the bot is idle, every 60 s to 2.5 min. Starts the goal when there is
-/// something to do and returns TRUE if it did.
 /datum/bot_duty/visit_ian/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_ian_visit || (bot.state == BOT_STATE_GOAL && bot.current_goal))
 		return FALSE
@@ -50,20 +48,16 @@
 	target = C
 	pats_wanted = rand(2, 3)
 
-/// Works out what "seeing to Ian" is going to, each time it starts or is tried again; a goal left with no target is refused.
 /datum/bot_goal/visit_ian/resolve_target(datum/bot_brain/bot)
 	var/mob/living/simple_animal/pet/dog/corgi/C = target
 	if(!istype(C) || QDELETED(C) || C.stat == DEAD)
 		target = null
 
-/// The ways of going about "seeing to Ian", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/visit_ian/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
-/// The work of "seeing to Ian", a stage (step.stage) a call: returns step.again() to come back in a moment, GOAL_STEP_SUCCESS or
-/// GOAL_STEP_FAIL.
 /datum/bot_goal/visit_ian/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/mob/living/simple_animal/pet/dog/corgi/C = target
@@ -131,8 +125,6 @@
 	interval_min = 300
 	interval_max = 600
 
-/// The duty "picking up a camera" (bot_duties.dm): asked while the bot is idle, every 30 s to 60 s. Starts the goal when there is
-/// something to do and returns TRUE if it did.
 /datum/bot_duty/detective_camera/try_start(datum/bot_brain/bot)
 	if(bot.camera_looked_for || bot.find_carried_tool(/obj/item/camera))
 		return FALSE
@@ -151,13 +143,11 @@
 	optional = TRUE //no camera: on to the scan
 	var/taken = FALSE
 
-/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/photograph_scene/start(datum/bot_brain/bot)
 	taken = FALSE
 	var/obj/item/camera/C = bot.find_carried_tool(/obj/item/camera)
 	return C && C.pictures_left > 0
 
-/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/photograph_scene/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/body = bot.current_goal?.target
 	var/obj/item/camera/C = bot.find_carried_tool(/obj/item/camera)
@@ -181,7 +171,6 @@
 			break
 	return TRUE
 
-/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/photograph_scene/finish(datum/bot_brain/bot)
 	return GOAL_STEP_SUCCESS
 
@@ -226,8 +215,6 @@
 	interval_min = 1200
 	interval_max = 3000
 
-/// The duty "target practice" (bot_duties.dm): asked while the bot is idle, every 2 min to 5 min. Starts the goal when there is
-/// something to do and returns TRUE if it did.
 /datum/bot_duty/firing_range/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_range_visit || (bot.state == BOT_STATE_GOAL && bot.current_goal) || !bot.find_usable_gun())
 		return FALSE
@@ -247,14 +234,11 @@
 	target = T
 	shots_wanted = rand(3, 6)
 
-/// The ways of going about "at the firing range", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/target_practice/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
-/// The work of "at the firing range", a stage (step.stage) a call: returns step.again() to come back in a moment,
-/// GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/target_practice/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/obj/item/target/T = target
@@ -320,8 +304,6 @@ GLOBAL_LIST_INIT(bot_inspection_rooms, list(
 	interval_min = 900
 	interval_max = 1800
 
-/// The duty "inspecting a department" (bot_duties.dm): asked while the bot is idle, every 90 s to 3 min. Starts the goal when
-/// there is something to do and returns TRUE if it did.
 /datum/bot_duty/captain_inspection/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_inspection || (bot.state == BOT_STATE_GOAL && bot.current_goal))
 		return FALSE
@@ -350,14 +332,11 @@ GLOBAL_LIST_INIT(bot_inspection_rooms, list(
 	room_name = name
 	doing = "inspecting [name]"
 
-/// The ways of going about "inspecting a department", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/captain_inspection/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
-/// The work of "inspecting a department", a stage (step.stage) a call: returns step.again() to come back in a moment,
-/// GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/captain_inspection/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/turf/T = target
@@ -456,8 +435,6 @@ GLOBAL_LIST_INIT(bot_medal_deeds, list("hull_patched" = 5, "machines_upgraded" =
 	interval_min = 1200
 	interval_max = 2400
 
-/// The duty "giving out a medal" (bot_duties.dm): asked while the bot is idle, every 2 min to 4 min. Starts the goal when there
-/// is something to do and returns TRUE if it did.
 /datum/bot_duty/captain_medal/try_start(datum/bot_brain/bot)
 	if(bot.medal_given || (bot.state == BOT_STATE_GOAL && bot.current_goal))
 		return FALSE
@@ -487,14 +464,11 @@ GLOBAL_LIST_INIT(bot_medal_deeds, list("hull_patched" = 5, "machines_upgraded" =
 	why = reason
 	target = H
 
-/// The ways of going about "giving somebody a medal", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/give_medal/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
-/// The work of "giving somebody a medal", a stage (step.stage) a call: returns step.again() to come back in a moment,
-/// GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/give_medal/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/mob/living/carbon/human/who = who_ref?.resolve()

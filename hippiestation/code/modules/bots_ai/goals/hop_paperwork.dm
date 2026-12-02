@@ -47,8 +47,6 @@
 	interval_min = 300
 	interval_max = 600
 
-/// The duty "doing the paperwork" (bot_duties.dm): asked while the bot is idle, every 30 s to 60 s. Starts the goal when there is
-/// something to do and returns TRUE if it did.
 /datum/bot_duty/hop_paperwork/try_start(datum/bot_brain/bot)
 	if(!LAZYLEN(bot.paperwork_due) || bot.state != BOT_STATE_WANDER)
 		return FALSE
@@ -85,13 +83,11 @@
 	cabinet = C
 	target = B
 
-/// The ways of going about "doing the paperwork", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/hop_paperwork/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
-/// Runs when "doing the paperwork" is given up on, to clean up after it.
 /datum/bot_goal/hop_paperwork/on_give_up(datum/bot_brain/bot)
 	put_things_back(bot)
 	if(!QDELETED(sheet) && (sheet in bot.owner.held_items))
@@ -110,8 +106,6 @@
 		else if(I in H.held_items)
 			bot.stow_item(I)
 
-/// The work of "doing the paperwork", a stage (step.stage) a call - start, sheet, write, stamp, file, tidy: returns step.again()
-/// to come back in a moment, GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/hop_paperwork/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	switch(step.stage)

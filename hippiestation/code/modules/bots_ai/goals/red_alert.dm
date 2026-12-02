@@ -89,8 +89,6 @@ GLOBAL_LIST_INIT(bot_red_alert_heads, list("Head of Security", "Captain", "Head 
 	interval_min = 100
 	interval_max = 200
 
-/// The duty "calling red alert" (bot_duties.dm): asked while the bot is idle, every 10 s to 20 s. Starts the goal when there is
-/// something to do and returns TRUE if it did.
 /datum/bot_duty/red_alert/try_start(datum/bot_brain/bot)
 	// One head working out a plan at a time. Finding the devices checks routes, which sleep, and a second head's look in that gap made a
 	// plan of its own, couldn't seat the first, and wiped the plan both were already walking to (the gym caught it).
@@ -189,27 +187,21 @@ GLOBAL_VAR_INIT(bot_red_alert_asked_player_at, -10000)
 	target = K
 	plan = P
 
-/// Works out what "on my way to a keycard device, we're going to red alert" is going to, each time it starts or is tried again; a
-/// goal left with no target is refused.
 /datum/bot_goal/red_alert/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target) || !GLOB.bot_red_alert_plan)
 		target = null
 
-/// The ways of going about "on my way to a keycard device, we're going to red alert", tried in order (bot_goals.dm); built from: move_to,
-/// paced/keycard_swipe.
 /datum/bot_goal/red_alert/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/red_alert/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/keycard_swipe())
 	return list(S)
 
-/// Runs when "on my way to a keycard device, we're going to red alert" is given up on, to clean up after it.
 /datum/bot_goal/red_alert/on_give_up(datum/bot_brain/bot)
 	if(plan && GLOB.bot_red_alert_plan == plan)
 		GLOB.bot_red_alert_plan = null
 		if(!bot.gym_run)
 			GLOB.bot_red_alert_next_try = world.time + 5 MINUTES
 
-/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/red_alert/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -220,13 +212,11 @@ GLOBAL_VAR_INIT(bot_red_alert_asked_player_at, -10000)
 	var/until = 0
 	var/pressed = FALSE
 
-/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/keycard_swipe/start(datum/bot_brain/bot)
 	until = world.time + 90 SECONDS
 	pressed = FALSE
 	return bot.owner.Adjacent(bot.current_goal?.target)
 
-/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/keycard_swipe/do_click(datum/bot_brain/bot)
 	var/datum/bot_red_alert_plan/P = GLOB.bot_red_alert_plan
 	if(GLOB.security_level >= SEC_LEVEL_RED)
@@ -259,7 +249,6 @@ GLOBAL_VAR_INIT(bot_red_alert_asked_player_at, -10000)
 		second.event_source.trigger_event(swiper)
 		second.event_source = null
 
-/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/keycard_swipe/finish(datum/bot_brain/bot)
 	var/datum/bot_red_alert_plan/P = GLOB.bot_red_alert_plan
 	if(GLOB.security_level >= SEC_LEVEL_RED)

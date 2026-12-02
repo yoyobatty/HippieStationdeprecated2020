@@ -398,8 +398,6 @@
 	. = ..()
 	foe_ref = WEAKREF(foe)
 
-/// Works out what "getting away from somebody" is going to, each time it starts or is tried again; a goal left with no target is
-/// refused.
 /datum/bot_goal/run_from/resolve_target(datum/bot_brain/bot)
 	var/atom/foe = foe_ref?.resolve()
 	// Out in air it can't breathe already (Lavaland's), anywhere else in it is no worse: "Back to the shuttle!" went nowhere, every
@@ -492,7 +490,6 @@
 			bot_log_verbose(bot, "run_from: none of the spots, so the furthest floor it can walk to, [far] @ [bot_coord(far)]")
 			target = far
 
-/// The ways of going about "getting away from somebody", tried in order (bot_goals.dm); built from: move_to, paced/keep_clear.
 /datum/bot_goal/run_from/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/run_from/S = new
 	S.steps = list(new /datum/bot_step/move_to())
@@ -655,12 +652,10 @@ GLOBAL_LIST_EMPTY(bot_bomber_warned)
 	. = ..()
 	thing_ref = WEAKREF(A)
 
-/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/keep_clear/start(datum/bot_brain/bot)
 	started = world.time
 	return TRUE
 
-/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/keep_clear/do_click(datum/bot_brain/bot)
 	var/atom/A = thing_ref?.resolve()
 	if(QDELETED(A) || (!bot_live_explosive(A) && !bot_held_bomb(A) && world.time > started + 2 SECONDS)) //a moment for the pin to come out
@@ -683,7 +678,6 @@ GLOBAL_LIST_EMPTY(bot_bomber_warned)
 	wait_for = 10
 	return TRUE
 
-/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/run_from/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
