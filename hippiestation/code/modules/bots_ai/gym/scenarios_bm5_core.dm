@@ -929,6 +929,8 @@
 		mine[room.name] = room
 	GLOB.teleportlocs = mine
 	for(var/i in 1 to 600)
+		if("recent_strolls" in brain.vars)
+			brain.vars["recent_strolls"] = null //each pick as if the last stroll were long ago: this one measures the distances only
 		var/turf/T = brain.pick_poi_destination()
 		if(!T)
 			continue
@@ -1072,3 +1074,46 @@
 /datum/bot_scenario/bm5core/let_out_alcove/on_timeout()
 	fail_reason = "never got out through the room's door"
 	return BOT_GYM_FAIL
+
+/// Bot Shift batch bm5_after_2 run7, Harper Nwosu (Bartender): bar, kitchen, bar, kitchen, seven times in seven minutes on strolls, the kitchen
+/// being the nearest room (stroll_far above) and nothing to say it had just been. A room strolled to isn't strolled to again for four minutes
+/// while there's another (pick_poi_destination(), recent_strolls). The same seven rooms, sixty picks a minute apart: how many land on a room
+/// picked in the three minutes before.
+/datum/bot_scenario/bm5core/stroll_far/not_the_same_room_again
+	name = "stroll: a room it strolled to a minute ago isn't strolled to again, while there are others to go to"
+	desc = "Seven rooms in a row, the bot in the first; pick_poi_destination() asked sixty times, a minute of the shift apart (the time it keeps rooms by is wound back a minute between picks). With the nearer rooms favoured, a bartender went bar, kitchen, bar, kitchen, seven times in seven minutes. Fewer than one pick in ten may land on a room it picked in the three minutes before."
+
+/datum/bot_scenario/bm5core/stroll_far/not_the_same_room_again/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/saved_locs = GLOB.teleportlocs
+	var/list/mine = list()
+	for(var/area/room as anything in list(arena_area) + rooms)
+		mine[room.name] = room
+	GLOB.teleportlocs = mine
+	var/list/history = list()
+	var/repeats = 0
+	var/picks = 0
+	for(var/i in 1 to 60)
+		var/turf/T = brain.pick_poi_destination()
+		if("recent_strolls" in brain.vars) //a minute passes: the times it keeps rooms by come a minute nearer
+			var/list/kept = brain.vars["recent_strolls"]
+			for(var/area/A as anything in kept)
+				kept[A] -= 1 MINUTES
+		if(!T)
+			continue
+		var/area/where = get_area(T)
+		var/list/last_three = history.Copy(max(1, length(history) - 2))
+		if(where in last_three)
+			repeats++
+		history += where
+		picks++
+	GLOB.teleportlocs = saved_locs
+	if(picks < 50)
+		fail_reason = "only [picks] of 60 picks found a turf"
+		return BOT_GYM_FAIL
+	log_line("[repeats] of [picks] picks landed on a room picked in the three minutes before")
+	if(repeats > picks / 10)
+		fail_reason = "[repeats] of [picks] picks landed on a room it had picked in the three minutes before"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
