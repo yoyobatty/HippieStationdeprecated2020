@@ -437,3 +437,56 @@
 		fail_reason = "left the brew's beaker on the floor at its feet"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Two chemists, one heater
+// ---------------------------------------------------------------------------------------------
+
+/// Two chemists at two dispensers each making sodium fluoride (the heater twice) with one heater and one ChemMaster between them: what the
+/// real Chemistry is at the start of a shift (bm5_ev1: three chemists inside a minute at one heater, run3).
+/datum/bot_scenario/chem_brew/crowd
+	name = "chem: two chemists make sodium fluoride at one heater and one ChemMaster, and each gets its pills"
+	desc = "Two dispensers, one heater, one ChemMaster, two chemists each with their own beaker and the same batch. Before the review the one who found the heater or the ChemMaster in use gave up, or made its pills out of the other's batch, or had its beaker taken."
+	layout = list(
+		"###########",
+		"#D...D....#",
+		"#...H.....#",
+		"#..B...c..#",
+		"#........M#",
+		"###########")
+	label = "sodium fluoride"
+	time_limit = 240 SECONDS
+	var/list/crowd = list()
+	/// The chemists that have made their pills.
+	var/list/made = list()
+
+/datum/bot_scenario/chem_brew/crowd/post_spawn()
+	..()
+	var/list/spots = list(first_marker("c"))
+	var/i = 0
+	for(var/turf/T in spots)
+		i++
+		var/mob/living/carbon/human/H = second_bot(T, "Chemist [i]")
+		H.mind.assigned_role = "Chemist"
+		var/datum/bot_brain/other = H.bot_brain
+		other.job_is_chemist_for_gym = TRUE
+		other.set_playstyle(BOT_STYLE_POWERGAMER)
+		H.equip_to_slot_or_del(new /obj/item/reagent_containers/glass/beaker/large(H), ITEM_SLOT_BACKPACK)
+		var/datum/bot_goal/synthesize_medicine/fixed/G = new
+		G.brew = brew()
+		crowd += H
+		addtimer(CALLBACK(other, TYPE_PROC_REF(/datum/bot_brain, assign_goal), G), 1 SECONDS)
+
+/datum/bot_scenario/chem_brew/crowd/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/chemists = list(bot)
+	chemists += crowd
+	for(var/mob/living/carbon/human/H in chemists)
+		if(H in made)
+			continue
+		for(var/obj/item/reagent_containers/pill/P in H.GetAllContents(/obj/item/reagent_containers/pill))
+			if(P.reagents.get_reagent_amount(/datum/reagent/medicine/sodiumf) >= 5)
+				made += H //a batch of its own, once it has pills: what it does with them after isn't the test
+				break
+	return length(made) >= 2 ? BOT_GYM_PASS : BOT_GYM_PENDING
