@@ -44,10 +44,12 @@ GLOBAL_REAL(MCWatchdog, /datum/mc_watchdog)
 /// Players' and admins' latest clicks and window actions: list(real time, ckey, href), a ring of MC_WATCHDOG_ACTIONS_KEPT
 GLOBAL_REAL_VAR(list/mc_watchdog_actions) = new /list(MC_WATCHDOG_ACTIONS_KEPT)
 GLOBAL_REAL_VAR(mc_watchdog_action_next) = 1
-/// Real time the last player left (client/Destroy below). With world.sleep_offline the world stops ticking until someone joins,
-/// and was_offline alone misses that when the last player leaves after the watchdog's turn in a tick: the sleep was logged as a
-/// freeze (2026-11-12, "stood still for 2.8 s" between the user's logout and login)
+/// Real time and world.time the last player left (client/Destroy below). With world.sleep_offline the world stops ticking until
+/// someone joins, and was_offline alone misses that when the last player leaves after the watchdog's turn in a tick: the sleep was
+/// logged as a freeze (2026-11-12, "stood still for 2.8 s" between the user's logout and login). A stretch they left in counts up
+/// to when they left.
 GLOBAL_REAL_VAR(mc_watchdog_emptied_real) = -INFINITY
+GLOBAL_REAL_VAR(mc_watchdog_emptied_time) = 0
 
 /datum/mc_watchdog
 	var/running = TRUE
@@ -55,10 +57,9 @@ GLOBAL_REAL_VAR(mc_watchdog_emptied_real) = -INFINITY
 	var/lasttick = 0
 	var/last_real
 	var/last_time
-	/// The world may have been asleep with nobody on last tick (world.sleep_offline): the real time that passed isn't a freeze
+	/// Nobody was on last tick, so the world may have been asleep since (world.sleep_offline): the real time that passed isn't a freeze
 	var/was_offline = FALSE
-	/// Count freezes with nobody on too: headless runs (tools/mc_check). dd -invisible reports sleep_offline as 1 and won't
-	/// take 0, though the world keeps ticking
+	/// Count freezes with nobody on too: headless runs (tools/mc_check), which turn sleep_offline off and keep ticking
 	var/static/watch_with_nobody_on = FALSE
 	var/next_slow = 0
 	/// Every 2 s: list(real time, world.time, list(subsystem = total_ms)), back to the start of the lag window
@@ -122,13 +123,22 @@ GLOBAL_REAL_VAR(mc_watchdog_emptied_real) = -INFINITY
 /datum/mc_watchdog/proc/tick()
 	var/now_real = REALTIMEOFDAY
 	var/now_time = world.time
-	var/lost = (now_real - last_real) - (now_time - last_time)
-	var/emptied = !watch_with_nobody_on && world.sleep_offline && mc_watchdog_emptied_real >= last_real
-	if(lost >= MC_WATCHDOG_FREEZE_LOG && !was_offline && !emptied)
-		saw_freeze(lost, last_real, last_time, now_real, now_time)
+	// With nobody on the world may sleep until someone joins (world.sleep_offline, on in a live round): that isn't a freeze. It's
+	// told from who's on, not from world.sleep_offline: BYOND 516.1689 reads that back the other way round (set to 1, the world
+	// sleeps and it reads 0; set to 0, it reads 1), so on a live server every player's reconnect with nobody else on was logged as
+	// the server standing still (2026-12-02: 1.2 and 6.7 s while the user restarted DreamSeeker; tools/byond_reports/sleep_offline).
+	// A stretch the last player left in counts up to when they left.
+	var/until_real = now_real
+	var/until_time = now_time
+	if(!watch_with_nobody_on && mc_watchdog_emptied_real >= last_real)
+		until_real = mc_watchdog_emptied_real
+		until_time = mc_watchdog_emptied_time
+	var/lost = (until_real - last_real) - (until_time - last_time)
+	if(lost >= MC_WATCHDOG_FREEZE_LOG && !was_offline)
+		saw_freeze(lost, last_real, last_time, until_real, until_time)
 	last_real = now_real
 	last_time = now_time
-	was_offline = !watch_with_nobody_on && world.sleep_offline && !length(GLOB.clients)
+	was_offline = !watch_with_nobody_on && !length(GLOB.clients)
 	if(now_time < next_slow)
 		return
 	next_slow = now_time + 2 SECONDS
@@ -453,6 +463,7 @@ GLOBAL_REAL_VAR(mc_watchdog_emptied_real) = -INFINITY
 	. = ..()
 	if(!length(GLOB.clients))
 		mc_watchdog_emptied_real = REALTIMEOFDAY
+		mc_watchdog_emptied_time = world.time
 
 /// Actions between two real times, newest last, without admin tokens
 /datum/mc_watchdog/proc/recent_actions(from_real, to_real, count)

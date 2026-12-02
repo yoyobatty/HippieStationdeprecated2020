@@ -1,0 +1,13 @@
+Logging in...Wed Dec  2 01:40:35 2026
+Auto-safety mode: safe (working directory access)
+World opened on network port 60317.
+Welcome BYOND! (5.0 Public Version 516.1689)
+BYOND 516.1689
+compiled as 0: reads 1, expected 0  <-- WRONG
+set to 0: reads 1, expected 0  <-- WRONG
+set to TRUE: reads 0, expected 1  <-- WRONG
+set to 1 again: reads 0, expected 1  <-- WRONG
+set to FALSE: reads 1, expected 0  <-- WRONG
+connected
+Logged in as Yoyobatty.
+exit 0

@@ -254,9 +254,11 @@ GLOBAL_REAL_VAR(lobby_build_loading) = FALSE
 		message_admins(msg)
 	// Only if nothing has wanted the world awake since (a headless run sets FALSE): a Bot Shift on a map with Lavaland used to
 	// fall asleep here, before its round started, and never woke (2026-11-16, every full-station shift stalled after this line)
+	// Whoever is on: with someone joined during the build it was left off, and that server then never slept with nobody on, where
+	// one joined after it did (2026-12-02, tools/keybind_check/tgui_rejoin_check.dm on the Hippie map). It doesn't sleep while anyone's on.
 	if(lobby_build_sleep_after && isnull(Master.sleep_offline_after_initializations))
 		Master.sleep_offline_after_initializations = TRUE
-		if(!length(GLOB.clients) && !CONFIG_GET(flag/resume_after_initializations))
+		if(!CONFIG_GET(flag/resume_after_initializations))
 			world.sleep_offline = TRUE
 
 /// The map loader's no_changeturf turfs never told the station picture they'd changed: if the path engine has kept one already,

@@ -179,8 +179,8 @@ SUBSYSTEM_DEF(mctest)
 	check("watchdog running", MCWatchdog && MCWatchdog.lasttick >= world.time - 1 SECONDS, "last woke [MCWatchdog ? world.time - MCWatchdog.lasttick : "never"] ds ago")
 	check("test subsystem firing", SSmctest.fires > 0, "[SSmctest.fires] fires")
 	last_alert_id = latest_alert_id()
-	// dd -invisible reports world.sleep_offline as 1 and won't take 0, though the world keeps ticking: without this the watchdog
-	// takes the freezes for the world asleep with nobody on
+	// Nobody is on in this run: without this the watchdog takes the freezes for the world asleep with nobody on. (What looked like
+	// dd -invisible not taking sleep_offline 0 is BYOND reading it back inverted: tools/byond_reports/sleep_offline.)
 	MCWatchdog.watch_with_nobody_on = TRUE
 	var/list/steps = list("stack_end", "freeze_outside", "freeze_inside", "native", "prof_depth", "asleep", "stale", "lag", "strikes", "tgui_strikes", "timer_edge", "timers", "timers_late", "backlog", "profile", "recover", "inits", "status", "duty")
 	// init_fail runs only when asked (STEPS=init_fail): its subsystem breaks at boot
