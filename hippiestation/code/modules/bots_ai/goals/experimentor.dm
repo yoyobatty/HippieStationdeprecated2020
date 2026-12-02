@@ -76,11 +76,6 @@ GLOBAL_LIST_EMPTY(bot_experiment_findings)
 				found += part
 	return found
 
-/// Something to put in the machine: the first of test_subject_candidates().
-/datum/bot_brain/proc/find_test_subject()
-	var/list/found = test_subject_candidates()
-	return length(found) ? found[1] : null
-
 /// What goes to the machine on one trip: the first candidate, and up to BOT_EXPERIMENT_BATCH - 1 more lying in the same pile (within
 /// BOT_EXPERIMENT_PILE tiles of it), one of each part type since a second capacitor tells nothing a first doesn't. Empty if there's
 /// nothing to test.
@@ -88,14 +83,22 @@ GLOBAL_LIST_EMPTY(bot_experiment_findings)
 	var/list/found = test_subject_candidates()
 	if(!length(found))
 		return found
-	var/obj/item/first = found[1]
+	// The first one it can walk to by doors its own ID opens: a part lying in a room it has no way into isn't one to set off for (bm5_ev1: "no path
+	// to the plating (Experimentation Lab)", "couldn't find a target for take_item/exact", and a five minute rest each time)
+	var/obj/item/first
+	for(var/obj/item/I as anything in found)
+		if(can_walk_lawfully_to(I))
+			first = I
+			break
+	if(!first)
+		return list()
 	var/turf/pile = get_turf(first)
 	var/list/batch = list(first)
 	var/list/kinds = list(first.type)
 	for(var/obj/item/I as anything in found)
 		if(length(batch) >= BOT_EXPERIMENT_BATCH)
 			break
-		if(I == first || (I.type in kinds) || get_dist(get_turf(I), pile) > BOT_EXPERIMENT_PILE)
+		if(I == first || (I.type in kinds) || get_dist(get_turf(I), pile) > BOT_EXPERIMENT_PILE || !can_walk_lawfully_to(I))
 			continue
 		batch += I
 		kinds += I.type
@@ -108,7 +111,10 @@ GLOBAL_LIST_EMPTY(bot_experiment_findings)
 	interval_max = 900
 
 /datum/bot_duty/experimentor/try_start(datum/bot_brain/bot)
-	if(world.time < bot.experiment_blocked_until || !bot.find_experimentor())
+	if(world.time < bot.experiment_blocked_until)
+		return FALSE
+	var/obj/machinery/rnd/experimentor/machine = bot.find_experimentor()
+	if(!machine || !bot.can_walk_lawfully_to(machine))
 		return FALSE
 	var/list/batch = bot.find_test_subjects()
 	if(!length(batch))

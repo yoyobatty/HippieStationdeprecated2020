@@ -214,3 +214,24 @@
 		fail_reason = "went for a console it couldn't reach and gave the goal up"
 		return BOT_GYM_FAIL
 	return world.time - start_time > 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// A spare part in a room with no door while the machine is reachable: no fetch, no give-up (bm5_ev1: "no path to the plating
+/// (Experimentation Lab)" and "couldn't find a target for take_item/exact", then five minutes' rest, again and again). Letters as the
+/// other experimentor scenarios: M the machine, C the console, q a capacitor.
+/datum/bot_scenario/duty/experimentor/walled_off
+	name = "science: a spare part in a room it has no way into isn't fetched for the experimentor"
+	desc = "The machine and its console on the bot's side, a capacitor behind a wall with no door. The scientist leaves the part: no goal is started and given up."
+	time_limit = 12 SECONDS
+	layout = list(
+		"###########",
+		"#B..M#.q..#",
+		"#...C#....#",
+		"###########")
+
+/datum/bot_scenario/duty/experimentor/walled_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.experiment_blocked_until) //set only when a sitting is given up
+		fail_reason = "went for a part it couldn't reach and gave the goal up"
+		return BOT_GYM_FAIL
+	return world.time - start_time > 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
