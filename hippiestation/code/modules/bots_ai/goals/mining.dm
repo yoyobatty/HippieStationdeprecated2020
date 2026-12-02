@@ -34,6 +34,8 @@
 #define BOT_MINER_SEAM_REST (5 MINUTES)
 /// Sheets of something in the silo that answer a request for it.
 #define BOT_MINER_ENOUGH_SHEETS 30
+/// Looks at a beast near the rock face that don't come to a shot before the miner goes on digging beside it.
+#define BOT_MINER_BEAST_LOOKS 12
 /// Sand a miner digs at one stop, when somebody is short of glass.
 #define BOT_MINER_SAND_LOAD 20
 /// How far the automatic scanner from the locker reads, and a manual one (the whole screen).
@@ -804,6 +806,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/list/seams
 	var/turf/closed/mineral/seam
 	var/sand_taken = 0
+	/// Looks in a row at a beast near the rock face with no shot taken at it, and what the shot clock read at the last one.
+	var/beast_looks = 0
+	var/shot_mark = 0
+	/// A beast it has stopped waiting on (it can't be got a shot at and isn't coming): the digging goes on beside it.
+	var/datum/weakref/beast_let_be
 
 /datum/bot_step/paced/dig_out_ore/start(datum/bot_brain/bot)
 	bot.note_scanned_from(get_turf(bot.owner))
@@ -859,9 +866,18 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// recharges). A miner kept digging with a goliath three tiles off, two shots between swings, and was held and beaten to death with the
 	// seam half dug (tank_disp6 run7, Terry Mwangi; 3 of 17 fauna deaths there were at the rock face).
 	var/mob/living/simple_animal/hostile/asteroid/beast = bot.fauna_close(5)
-	if(beast)
+	if(beast && beast_let_be?.resolve() != beast)
 		if(!bot.fight_fauna(beast))
 			return FALSE
+		// A beast across the glass or the lava, with no clear shot at it and no way to us: fight_fauna() says it's seen to whether or not a
+		// shot was taken, and a miner stood at the rock face for four game minutes watching one (Bot Shift batch bm5_ev1 run1, Lane Sorensen,
+		// 17 pacing hits). A few looks without a shot, and it goes on with the digging, as a player does with one that isn't coming.
+		if(bot.next_taser_time != shot_mark)
+			shot_mark = bot.next_taser_time
+			beast_looks = 0
+		else if(++beast_looks > BOT_MINER_BEAST_LOOKS)
+			bot_log(bot, "[beast] isn't coming and I can't get a shot at it - back to the digging")
+			beast_let_be = WEAKREF(beast)
 		wait_for = 3
 		return TRUE
 	var/obj/item/pickaxe/pick = bot.find_carried_tool(/obj/item/pickaxe)
