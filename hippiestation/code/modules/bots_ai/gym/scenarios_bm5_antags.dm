@@ -191,3 +191,30 @@
 		fail_reason = "refused at the door [refused] times in [DisplayTimeText(world.time - start_time)]"
 		return BOT_GYM_FAIL
 	return victim.stat == DEAD ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// bm5_ev1 run6, Rowan Kessler: one steal objective gave up eight times in eighteen minutes, two minutes apart. Each try that comes to nothing
+/// leaves it longer now, as a player leaves what keeps not working. Reads the park after each give-up, which is all that needs reading.
+/datum/bot_scenario/traitor_steal_park_grows
+	name = "traitor: a steal that keeps coming to nothing is left longer each time"
+	desc = "The same steal objective given up four times running. The wait before it's tried again gets longer each time, not the same two minutes."
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	time_limit = 8 SECONDS
+
+/datum/bot_scenario/traitor_steal_park_grows/check()
+	var/datum/objective/steal/S = new
+	S.steal_target = /obj/item/hand_tele
+	var/datum/bot_goal/traitor_steal/G = new(S)
+	var/last = 0
+	var/list/lengths = list()
+	for(var/i in 1 to 4)
+		G.on_give_up(brain)
+		var/wait = LAZYACCESS(brain.objectives_parked, S) - world.time
+		lengths += round(wait / 10)
+		if(wait <= last)
+			fail_reason = "left it [wait / 10] s after try [i], no longer than the [last / 10] s before ([lengths.Join(", ")])"
+			return BOT_GYM_FAIL
+		last = wait
+	return BOT_GYM_PASS

@@ -28,6 +28,10 @@
 #define BOT_TRAITOR_PARK (2 MINUTES)
 /// How long it stays on somebody's heels, waiting for its moment.
 #define BOT_STALK_TIME (150 SECONDS)
+/// A steal objective that keeps coming to nothing (a room it can't get into, no way to the thing) is left longer each time, by this many
+/// BOT_TRAITOR_PARK at most: 2, 4, 6, 8, 10 minutes. bm5_ev1 run6, Rowan Kessler: the same objective gave up eight times in eighteen minutes,
+/// two minutes apart, where a player tries a couple of times and leaves it for a long while.
+#define BOT_TRAITOR_PARK_STEPS 5
 /// How long a steal objective is left after what it took turned out to be the wrong one of them (a tank that isn't full of plasma).
 #define BOT_TRAITOR_WRONG_ITEM_PARK (5 MINUTES)
 /// The most witnesses it will put up with for a try, however many tries have come to nothing (witnesses_it_can_stand()), and how many more
@@ -46,6 +50,8 @@
 	var/being_issued_kit = FALSE
 	/// Whether it's been through the uplink yet.
 	var/traitor_shopped = FALSE
+	/// Steal objective -> how many tries at it in a row have come to nothing (traitor_steal on_give_up()).
+	var/list/objective_fails
 	/// How many times it's stood beside somebody and never got its moment.
 	var/failed_goes = 0
 
@@ -616,6 +622,7 @@
 /// In the bag. If the objective still isn't met (it took the wrong one of them), the objective is parked five minutes.
 /datum/bot_goal/traitor_steal/on_success(datum/bot_brain/bot)
 	bot_log(bot, "got the [objective.targetinfo?.name || item_type]")
+	LAZYREMOVE(bot.objective_fails, objective)
 	var/obj/item/held = isitem(target) && (target in bot.owner.held_items) ? target : null
 	bot.stash_stolen(held || bot.find_carried_tool(item_type))
 	// Not what the job wants after all (it looked right and wasn't): it doesn't go round fetching the next of them
@@ -623,9 +630,11 @@
 		bot_log(bot, "that's no good for the job: leaving it a while")
 		LAZYSET(bot.objectives_parked, objective, world.time + BOT_TRAITOR_WRONG_ITEM_PARK)
 
-/// Parks the objective BOT_TRAITOR_PARK, so the next duty look goes on to another.
+/// Parks the objective, so the next duty look goes on to another: BOT_TRAITOR_PARK, and longer for each try in a row that's come to nothing.
 /datum/bot_goal/traitor_steal/on_give_up(datum/bot_brain/bot)
-	LAZYSET(bot.objectives_parked, objective, world.time + BOT_TRAITOR_PARK)
+	var/fails = LAZYACCESS(bot.objective_fails, objective) + 1
+	LAZYSET(bot.objective_fails, objective, fails)
+	LAZYSET(bot.objectives_parked, objective, world.time + BOT_TRAITOR_PARK * min(fails, BOT_TRAITOR_PARK_STEPS))
 
 // ---------------------------------------------------------------------------------------------
 // What somebody's carrying
@@ -922,6 +931,7 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 
 #undef BOT_TRAITOR_PARK
 #undef BOT_STALK_TIME
+#undef BOT_TRAITOR_PARK_STEPS
 #undef BOT_TRAITOR_WRONG_ITEM_PARK
 #undef BOT_TRAITOR_MAX_WITNESSES
 #undef BOT_TRAITOR_WITNESSES_NO_SHUTTLE
