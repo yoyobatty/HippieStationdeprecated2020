@@ -5,6 +5,11 @@
 //    exosuit parked in Robotics, along with its scanning module and capacitor (in, maintenance permitted from the seat, out; ID for
 //    the protocols; RPED; the protocols back off and the permission taken back).
 //  - Cargo restocks vending machines that are running low: the vendor's refill crate ordered, its canisters carried round.
+//
+// Entry points: three duties. "putting better cells in the APCs" (Station Engineer, Chief Engineer; keen ones only) plans a round of APCs and
+// does them one at a time (apc_cell); "better cells for the cyborgs and exosuits" (Roboticist) charges a cell and swaps it in (charge_cell,
+// take_charged_cell, fit_robotics_cell, exofab_print); "restocking the vending machines" (Cargo) carries refill canisters round
+// (restock_vendor). They share the RPED and the lathe with goals/rnd_bench.dm, and its one-RPED-at-a-time rule.
 
 /// APCs in one engineer's round at most.
 #define BOT_APC_ROUND 6
@@ -54,7 +59,9 @@
 /datum/bot_brain
 	/// The APCs this round's cells are for.
 	var/list/apc_round
+	/// The round's cells are printed and in the RPED: from here it's only fitting them.
 	var/apc_round_fitting = FALSE
+	/// The APC duty leaves it alone until this world.time (nothing to print with, or no APC wants a cell).
 	var/apc_blocked_until = 0
 
 /// Whether the grid is powering it right now. The Bot Gym's has no grid, so its APC says so itself.
@@ -186,7 +193,9 @@
 
 /// A tool of a kind on the bot, fetched if it hasn't one.
 /datum/bot_step/take_tool
+	/// The kind of tool to have on it.
 	var/tool_type
+	/// It has already gone for one once.
 	var/tried = FALSE
 
 /datum/bot_step/take_tool/crowbar
@@ -283,6 +292,7 @@
 /datum/bot_brain
 	/// Cyborgs seen in Robotics: borg -> list(turf, since when)
 	var/list/borgs_seen
+	/// The Robotics cell duty waits until this world.time (a charger or the fabricator is busy, or something didn't work).
 	var/robotics_cells_blocked_until = 0
 
 /// What an RPED would take out of it: its cell's rating, 0 for none.
@@ -415,6 +425,7 @@
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "printing at the exosuit fabricator"
+	/// What the fabricator is to print.
 	var/datum/design/design
 
 /datum/bot_goal/exofab_print/New(obj/machinery/mecha_part_fabricator/F, datum/design/D)
@@ -435,7 +446,9 @@
 
 /datum/bot_step/paced/exofab_print
 	max_clicks = 120
+	/// The print has been started.
 	var/started = FALSE
+	/// How long it has waited for the print to finish (ds); it gives up after 90 seconds.
 	var/waited = 0
 
 /datum/bot_step/paced/exofab_print/start(datum/bot_brain/bot)
@@ -475,6 +488,7 @@
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "charging a cell"
+	/// The cell to put in the charger.
 	var/obj/item/stock_parts/cell/cell
 
 /datum/bot_goal/charge_cell/New(obj/item/stock_parts/cell/C, obj/machinery/cell_charger/charger)
@@ -499,6 +513,7 @@
 	bot.robotics_cells_blocked_until = world.time + 2 MINUTES
 
 /datum/bot_step/charge_cell
+	/// Walks the step has had (to the cell, to the charger); more than six fails it.
 	var/legs = 0
 
 /datum/bot_step/charge_cell/execute(datum/bot_brain/bot)
@@ -598,7 +613,9 @@
 /// ID (cover unlocked), crowbar (open), RPED, crowbar (shut), ID (locked).
 /datum/bot_step/paced/fit_cyborg
 	max_clicks = 12
+	/// The RPED has been used on the open cyborg, whether or not a cell changed hands: what's left is shutting it up.
 	var/swapped = FALSE
+	/// A better cell actually went in.
 	var/fitted = FALSE
 
 /datum/bot_step/paced/fit_cyborg/start(datum/bot_brain/bot)
@@ -676,8 +693,11 @@
 /// the permission back, out. The user's ruling (2026-11-08): a pilot has to permit them, so the roboticist sits in to do it.
 /datum/bot_step/paced/fit_mecha
 	max_clicks = 30
+	/// It switched maintenance permission on from the seat (and takes it off again).
 	var/permitted_here = FALSE
+	/// A better part went in.
 	var/fitted = FALSE
+	/// The exosuit's cell has been swapped.
 	var/swapped = FALSE
 
 /datum/bot_step/paced/fit_mecha/start(datum/bot_brain/bot)
@@ -686,6 +706,7 @@
 	swapped = FALSE
 	return TRUE
 
+/// Into the seat (the climb takes a few seconds): FALSE if it didn't get in.
 /datum/bot_step/paced/fit_mecha/proc/climb_in(datum/bot_brain/bot, obj/mecha/M)
 	bot.telemetry_ui_action(M, "climb in")
 	M.MouseDrop_T(bot.owner, bot.owner) // do_after: the climb takes a few seconds
@@ -850,6 +871,7 @@ GLOBAL_LIST_EMPTY(bot_vendors_low)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "restocking a vending machine"
+	/// The refill canister in hand.
 	var/obj/item/vending_refill/canister
 
 /datum/bot_goal/restock_vendor/New(obj/machinery/vending/V, obj/item/vending_refill/C)
@@ -872,6 +894,7 @@ GLOBAL_LIST_EMPTY(bot_vendors_low)
 
 /// The canister into a hand: the crate it's in opened first.
 /datum/bot_step/fetch_canister
+	/// Walks the step has had; more than six fails it.
 	var/legs = 0
 
 /datum/bot_step/fetch_canister/execute(datum/bot_brain/bot)
@@ -898,6 +921,7 @@ GLOBAL_LIST_EMPTY(bot_vendors_low)
 /// Screwdriver (service panel open), the canister, screwdriver (shut).
 /datum/bot_step/paced/restock_vendor
 	max_clicks = 8
+	/// A canister has gone into the machine.
 	var/restocked = FALSE
 
 /datum/bot_step/paced/restock_vendor/start(datum/bot_brain/bot)

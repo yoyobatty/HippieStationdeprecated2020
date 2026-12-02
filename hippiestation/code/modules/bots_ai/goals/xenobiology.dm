@@ -9,6 +9,10 @@
 //  - the body comes out the same way, and goes down by the processor, which pulls in a dead slime next to it
 //    (processor/slime/process()) and has to be started by hand. The extract comes out on its tile and goes in the fridge.
 //  - a colour nobody has seen yet this shift gets kept, and gets mentioned.
+//
+// Entry point: the "xenobiology" duty (Scientist, Research Director; every 20-50 s) looks at the pens from the console: cubes in, the
+// slimes fed, or the commonest colour thinned out. Its goals (xeno_work/stock_console, feed_slimes, harvest_slime) hand back to the
+// duty when done. The extracts that come out are goals/xeno_extracts.dm; the pen floors are hazards to everybody else (bot_mark_slime_pen()).
 
 /// Slimes in the pens before the commonest colour gets thinned out.
 #define BOT_XENO_PENS_FULL 5
@@ -19,18 +23,25 @@
 
 /// Slime colours bred so far this shift: colour -> TRUE.
 GLOBAL_LIST_EMPTY(bot_slime_colours)
+/// When a bot last dropped this slime a monkey (world.time), so it isn't fed again at once (bot_slime_wants_feeding()).
 /mob/living/simple_animal/slime/var/bot_fed_at = 0 //when a bot last dropped it a monkey. Not a global keyed by slime: that held every slime ever fed, so they all hard deleted
 
 /datum/bot_brain
+	/// Monkeys it has dropped in for the slimes (shift report).
 	var/monkeys_fed = 0
+	/// Slimes it has put through the processor.
 	var/slimes_processed = 0
+	/// Extracts it has put in the fridge.
 	var/extracts_stored = 0
+	/// The xenobiology duty leaves the lab alone until this world.time (after a give-up, or when the lab can't be walked into).
 	var/xeno_blocked_until = 0
 
+/// Whether something is in the slime lab (in the Bot Gym: in this bot's arena).
 /datum/bot_brain/proc/in_xenobiology(atom/A)
 	var/area/where = get_area(A)
 	return gym_run ? (where == get_area(owner)) : istype(where, /area/science/xenobiology)
 
+/// The nearest slime management console that works and nobody's using, or null.
 /datum/bot_brain/proc/find_xeno_console()
 	var/obj/machinery/computer/camera_advanced/xenobio/best
 	var/best_dist
@@ -84,6 +95,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 			return FALSE //its dinner is right there
 	return TRUE
 
+/// A box of monkey cubes with cubes in it: the one it carries, or one in the lab it knows of.
 /datum/bot_brain/proc/find_monkey_cubes()
 	var/obj/item/storage/box/monkeycubes/box = find_carried_tool(/obj/item/storage/box/monkeycubes)
 	if(box)
@@ -93,6 +105,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 			return B
 	return null
 
+/// The lab's slime processor, if it works and nobody's using it.
 /datum/bot_brain/proc/find_slime_processor()
 	for(var/obj/machinery/processor/slime/P as anything in bot_instances_of(/obj/machinery/processor/slime))
 		if(!QDELETED(P) && P.z == owner.z && !(P.stat & (BROKEN|NOPOWER)) && in_xenobiology(P) && !taken_by_another(P))
@@ -211,6 +224,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 
 /datum/bot_goal/xeno_work/stock_console
 	doing = "stocking the slime console"
+	/// The box the cubes come out of.
 	var/obj/item/storage/box/monkeycubes/box
 
 /datum/bot_goal/xeno_work/stock_console/New(obj/machinery/computer/camera_advanced/xenobio/X, obj/item/storage/box/monkeycubes/B)
@@ -224,6 +238,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 	return list(S)
 
 /datum/bot_step/fetch_cube_box
+	/// Times it has gone for the box; more than three fails it.
 	var/tries = 0
 
 /datum/bot_step/fetch_cube_box/execute(datum/bot_brain/bot)
@@ -243,6 +258,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 /// One cube out of the box and into the console, a click for each, and the empty box left behind.
 /datum/bot_step/paced/feed_cubes
 	max_clicks = 8
+	/// Cubes it has put in the console so far.
 	var/loaded = 0
 
 /datum/bot_step/paced/feed_cubes/start(datum/bot_brain/bot)
@@ -295,6 +311,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 /// In the chair: the camera on a hungry slime, a monkey dropped beside it. The console only works where a camera can see.
 /datum/bot_step/paced/feed_slimes
 	max_clicks = 6
+	/// Monkeys it has dropped in so far this sitting.
 	var/fed = 0
 
 /datum/bot_step/paced/feed_slimes/start(datum/bot_brain/bot)
@@ -359,7 +376,9 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 /// The processor is what's claimed: there's the one, however many consoles the lab has, and often the one tile beside it.
 /datum/bot_goal/xeno_work/harvest_slime
 	doing = "processing a slime"
+	/// The console it sits at to move the slime.
 	var/obj/machinery/computer/camera_advanced/xenobio/console
+	/// The slime to be thinned out.
 	var/mob/living/simple_animal/slime/slime
 
 /datum/bot_goal/xeno_work/harvest_slime/New(obj/machinery/processor/slime/P, obj/machinery/computer/camera_advanced/xenobio/X, mob/living/simple_animal/slime/S)
@@ -378,6 +397,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 /// In the chair: the slime into the kill room, a watch on it, and the body out to the processor. The console reaches every pen.
 /datum/bot_step/paced/send_to_kill_room
 	max_clicks = 120
+	/// The slime has been moved to the kill room: what's left is waiting for the cold to do its work, then moving the body.
 	var/sent = FALSE
 
 /datum/bot_step/paced/send_to_kill_room/start(datum/bot_brain/bot)
@@ -428,6 +448,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 	var/datum/bot_goal/xeno_work/harvest_slime/G = bot.current_goal
 	return (istype(G) && !QDELETED(G.slime) && G.slime.stat == DEAD) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
+/// What the console's "move slime" does: the slime vanishes and warps in on the tile.
 /proc/bot_warp_slime(mob/living/simple_animal/slime/S, turf/T)
 	S.visible_message("[S] vanishes in a flash of light!")
 	S.forceMove(T)
@@ -479,6 +500,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 		return TRUE
 	return bot.store_extract(extract, fridge) || TRUE
 
+/// An extract in hand into the extract fridge (a click with it): TRUE if it went in.
 /datum/bot_brain/proc/store_extract(obj/item/slime_extract/extract, obj/machinery/smartfridge/extract/fridge)
 	if(!bot_near_pickup(extract))
 		return FALSE
@@ -488,6 +510,7 @@ GLOBAL_LIST_EMPTY(bot_slime_colours)
 	bot_log(src, "put [extract] in [fridge]")
 	return TRUE
 
+/// Whether the item is in a hand now, taking it up first if it isn't.
 /datum/bot_brain/proc/bot_near_pickup(obj/item/I)
 	return (I in owner.held_items) || take_in_hand(I)
 

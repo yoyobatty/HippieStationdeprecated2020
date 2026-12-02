@@ -20,6 +20,12 @@
 //
 // A traitor who gets this far fits a health sensor instead and keeps it in the bag: if they go down, everybody round them goes with them.
 //
+// Entry points: the "the toxins lab" duty (Scientists and the RD, after the first BOT_TOXINS_SETTLE_IN of the round) asks the shared
+// /datum/bot_toxins for the next goal of the bomb: one stage at a time, 21 of them (next_goal() lists them), each its own goal, so any
+// scientist can take up where the last left off and nobody queues for the one lab. A stage that fails three times rests the lab,
+// longer each round, and the fourth round gives it up for the shift (failed()). The bomb's end is the launch (toxins/launch) or, with a
+// blob on the station, the blob's core (goals/blob_tactics.dm).
+//
 // The old way, before the user's: a lean mix through the Hippie map's three-port mixers, lit on the heater and burned out in its canister,
 // radius 11-12 and on that one map only, since the canister burn stays a fifth burned gas.
 
@@ -41,6 +47,21 @@
 #define BOT_TOXINS_COLD_ENOUGH 85
 /// Timer on the valve, from when it's set down on the driver.
 #define BOT_TOXINS_FUSE 20
+/// Canister pressure (kPa) that counts as full enough to build a bomb from: a full one reads about 4,000, a part-used one doesn't do.
+#define BOT_TOXINS_FULL_CAN_KPA 2000
+/// A chamber or canister under this (kPa) is empty as far as the bomb's concerned.
+#define BOT_TOXINS_EMPTY_KPA 10
+/// A scrubbed tank under this (kPa) is empty.
+#define BOT_TOXINS_TANK_EMPTY_KPA 1
+/// How long the lab is left alone when the station's lab couldn't be reached (a scientist shut in somewhere at the time).
+#define BOT_TOXINS_UNREACHABLE_REST (2 MINUTES)
+/// Chamber temperature (K) under which the burn hasn't caught.
+#define BOT_TOXINS_LIT_AT 400
+/// How long after pressing the ignition switch before it's judged not to have caught, and pressed again; and how many presses it makes.
+#define BOT_TOXINS_RELIGHT_AFTER (40 SECONDS)
+#define BOT_TOXINS_PRESSES 3
+/// Tiles the pulled canister is taken from where it stood, to clear a port.
+#define BOT_TOXINS_PULL_ASIDE 3
 /// How many times one stage can fail before the lab's left alone for a while.
 #define BOT_TOXINS_TRIES 3
 /// How long the lab is left alone after a stage has used up its tries. Doubled for each round of failures the stage has had in a row.
@@ -70,31 +91,51 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	var/rest_until = 0
 	// The burn chamber: what goes in, what comes out, and what works it
 	var/obj/machinery/atmospherics/components/unary/outlet_injector/injector
+	/// The chamber's inlet port: the plasma canister goes on it, then the oxygen one.
 	var/obj/machinery/atmospherics/components/unary/portables_connector/inlet_port
+	/// The valve on the inlet line, shut before each canister comes off.
 	var/obj/machinery/atmospherics/components/binary/valve/inlet_valve
+	/// The pump on the inlet line, where the map has one.
 	var/obj/machinery/atmospherics/components/binary/pump/inlet_pump
+	/// The chamber's vent scrubber (set at its air alarm).
 	var/obj/machinery/atmospherics/components/unary/vent_scrubber/scrubber
+	/// The outlet port: the portable pump goes on it.
 	var/obj/machinery/atmospherics/components/unary/portables_connector/outlet_port
+	/// The valve on the outlet line.
 	var/obj/machinery/atmospherics/components/binary/valve/outlet_valve
+	/// The pump on the outlet line, where the map has one.
 	var/obj/machinery/atmospherics/components/binary/pump/outlet_pump
+	/// The chamber's air alarm, where its scrubber is worked.
 	var/obj/machinery/airalarm/chamber_alarm
+	/// The ignition switch for the burn.
 	var/obj/machinery/button/ignition/ignition
+	/// The button for the blast doors that vent the chamber to space.
 	var/obj/machinery/button/door/vent_button
 	/// The chamber's pressure once the plasma's in, which the oxygen goes on top of
 	var/plasma_in_kpa = 0
+	/// The port at the end of the freezer's pipe: the cold oxygen canister goes on it.
 	var/obj/machinery/atmospherics/components/unary/portables_connector/freezer_port
+	/// The freezer that chills the oxygen.
 	var/obj/machinery/atmospherics/components/unary/thermomachine/freezer/freezer
+	/// The canister of plasma that goes on the inlet port.
 	var/obj/machinery/portable_atmospherics/canister/plasma_can
 	/// The cold one, for the tank, and the one that goes in the chamber
 	var/obj/machinery/portable_atmospherics/canister/oxygen_can
+	/// The canister of oxygen that goes on the inlet port for the burn (the other is the cold one, for the tank).
 	var/obj/machinery/portable_atmospherics/canister/burn_oxygen_can
+	/// The portable pump on the outlet port that fills the hot tank.
 	var/obj/machinery/portable_atmospherics/pump/pump
 	/// What the plasma tank's scrubbed out in
 	var/obj/machinery/portable_atmospherics/scrubber/tank_scrubber
+	/// The plasma tank, filled from what the chamber gives off.
 	var/obj/item/tank/hot_tank
+	/// The oxygen tank, filled from the chilled canister.
 	var/obj/item/tank/cold_tank
+	/// The tank transfer valve, once it's built; null until stage 20.
 	var/obj/item/transfer_valve/valve
+	/// When the freezer was switched on (world.time): the oxygen canister is given BOT_TOXINS_CHILL_LIMIT from then to get cold.
 	var/chill_started = 0
+	/// Done with Toxins for the shift: the bomb's launched, the station has no lab to work, or a stage wouldn't go (failed()). A blob reopens it (again_for_blob()).
 	var/finished = FALSE
 	/// Everything found and walkable to; FALSE till then
 	var/found = FALSE
@@ -128,6 +169,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 					frontier += C
 	return line
 
+/// The port a freezer or heater's pipe ends in (what a canister is wrenched to), or null.
 /proc/bot_lab_thermomachine_port(obj/machinery/atmospherics/components/unary/thermomachine/M)
 	var/obj/machinery/atmospherics/components/unary/portables_connector/C = M.nodes[1]
 	if(istype(C))
@@ -203,9 +245,9 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 		if(!istype(get_area(C), /area/science) || C.connected_port || C.stat & BROKEN)
 			continue
 		var/pressure = C.air_contents.return_pressure()
-		if(!plasma_can && istype(C, /obj/machinery/portable_atmospherics/canister/toxins) && pressure > 2000 && bot.can_walk_lawfully_to(C))
+		if(!plasma_can && istype(C, /obj/machinery/portable_atmospherics/canister/toxins) && pressure > BOT_TOXINS_FULL_CAN_KPA && bot.can_walk_lawfully_to(C))
 			plasma_can = C
-		else if(istype(C, /obj/machinery/portable_atmospherics/canister/oxygen) && pressure > 2000 && bot.can_walk_lawfully_to(C))
+		else if(istype(C, /obj/machinery/portable_atmospherics/canister/oxygen) && pressure > BOT_TOXINS_FULL_CAN_KPA && bot.can_walk_lawfully_to(C))
 			if(!oxygen_can)
 				oxygen_can = C
 			else if(!burn_oxygen_can)
@@ -240,11 +282,11 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	stage_failures = 0
 	plasma_in_kpa = 0
 	for(var/obj/machinery/portable_atmospherics/canister/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister))
-		if(!istype(get_area(C), /area/science) || C.connected_port || (C.stat & BROKEN) || C.air_contents.return_pressure() < 2000 || C == oxygen_can)
+		if(!istype(get_area(C), /area/science) || C.connected_port || (C.stat & BROKEN) || C.air_contents.return_pressure() < BOT_TOXINS_FULL_CAN_KPA || C == oxygen_can)
 			continue
-		if(istype(C, /obj/machinery/portable_atmospherics/canister/toxins) && plasma_can?.air_contents.return_pressure() < 2000)
+		if(istype(C, /obj/machinery/portable_atmospherics/canister/toxins) && plasma_can?.air_contents.return_pressure() < BOT_TOXINS_FULL_CAN_KPA)
 			plasma_can = C
-		else if(istype(C, /obj/machinery/portable_atmospherics/canister/oxygen) && burn_oxygen_can?.air_contents.return_pressure() < 2000)
+		else if(istype(C, /obj/machinery/portable_atmospherics/canister/oxygen) && burn_oxygen_can?.air_contents.return_pressure() < BOT_TOXINS_FULL_CAN_KPA)
 			burn_oxygen_can = C
 
 /// Onto a port, or first whatever's stood on it out of the way: Meta's inlet port has an empty canister on it from the start
@@ -283,7 +325,13 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 		return
 	rest_until = world.time + BOT_TOXINS_REST * (2 ** (failed_rounds - 1))
 
-/// The next thing that wants doing, as a goal, or null if there's nothing to do but wait.
+/// The next thing that wants doing, as a goal, or null if there's nothing to do but wait. The stages: 1 the valve and trigger from the rack,
+/// 2 the freezer on, 3 the cold oxygen canister on the freezer's port, 4 the two tanks from the dispenser, 5 the plasma tank scrubbed empty,
+/// 6 the oxygen tank scrubbed empty, 7 the chamber's scrubber off, 8 the chamber vented, 9 the portable pump on the outlet port, 10 the
+/// plasma canister on the inlet port, 11 the chamber filled with plasma, 12 that canister off the port, 13 the burn oxygen canister on,
+/// 14 the chamber filled with oxygen, 15 the ignition switch, 16 the scrubber on plasma only, 17 the output line open, 18 the hot tank
+/// filled, 19 the cold tank filled, 20 the bomb assembled, 21 the launch (or the blob bomb). handover() here and again_for_blob()
+/// (goals/blob_tactics.dm) start again from 4.
 /datum/bot_toxins/proc/next_goal(datum/bot_brain/bot)
 	switch(stage)
 		if(1)
@@ -302,7 +350,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 			return new /datum/bot_goal/toxins/at_machine(src, chamber_alarm, new /datum/bot_step/paced/toxins/scrubber_off(src))
 		if(8)
 			var/datum/gas_mixture/air = chamber_air()
-			if(!vent_button || !air || air.return_pressure() < 10) //nothing left in it from before
+			if(!vent_button || !air || air.return_pressure() < BOT_TOXINS_EMPTY_KPA) //nothing left in it from before
 				advance(bot)
 				return next_goal(bot)
 			return new /datum/bot_goal/toxins/at_machine(src, vent_button, new /datum/bot_step/paced/toxins/vent_chamber(src))
@@ -356,7 +404,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 		if(lab.find_lab(bot))
 			lab.found = TRUE
 		else if(lab.unreachable) // A scientist shut in somewhere at the time made it "no lab" for the round, on two maps of three
-			lab.rest_until = world.time + 2 MINUTES
+			lab.rest_until = world.time + BOT_TOXINS_UNREACHABLE_REST
 		else
 			lab.finished = TRUE
 			log_game("BOT TOXINS: this station has no lab a bot can work")
@@ -380,6 +428,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "working in Toxins"
+	/// The shared lab record the goal works from.
 	var/datum/bot_toxins/lab
 
 /datum/bot_goal/toxins/New(datum/bot_toxins/L)
@@ -401,11 +450,15 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// Base of the steps that work one thing in the lab.
 /datum/bot_step/paced/toxins
 	max_clicks = 400
+	/// The shared lab record the step works on.
 	var/datum/bot_toxins/lab
+	/// When the wait gives up (world.time): start() plus limit.
 	var/ends_at = 0
+	/// How long this step waits for its ready() before it fails.
 	var/limit = 2 MINUTES
 	/// Where it stood to start waiting, and when it next moves about a little.
 	var/turf/anchor
+	/// When it next steps about a little while waiting (a long wait isn't stood on one tile).
 	var/next_mill = 0
 
 /datum/bot_step/paced/toxins/New(datum/bot_toxins/L)
@@ -418,6 +471,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	next_mill = world.time + rand(15 SECONDS, 30 SECONDS)
 	return begin(bot)
 
+/// What the step does once, when it starts: FALSE if it can't (the step fails).
 /datum/bot_step/paced/toxins/proc/begin(datum/bot_brain/bot)
 	return TRUE
 
@@ -445,6 +499,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	. = ready(bot) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 	wrap_up(bot)
 
+/// What the step does once when it ends, whether or not ready() came true: valves shut, switches off.
 /datum/bot_step/paced/toxins/proc/wrap_up(datum/bot_brain/bot)
 	return
 
@@ -454,7 +509,9 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// A canister or a pump from wherever it is to a port, and wrenched on.
 /datum/bot_goal/toxins/place
+	/// The canister or pump to move.
 	var/obj/machinery/portable_atmospherics/thing
+	/// The port it's going on.
 	var/obj/machinery/atmospherics/components/unary/portables_connector/port
 
 /datum/bot_goal/toxins/place/New(datum/bot_toxins/L, obj/machinery/portable_atmospherics/P, obj/machinery/atmospherics/components/unary/portables_connector/C)
@@ -482,6 +539,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	return list(S)
 
 /datum/bot_step/free_portable
+	/// The canister to unwrench from the port it's on.
 	var/obj/machinery/portable_atmospherics/thing
 
 /datum/bot_step/free_portable/New(obj/machinery/portable_atmospherics/P)
@@ -499,6 +557,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	return thing.connected_port ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
 /datum/bot_step/grab_portable
+	/// The canister to take hold of (pull) once it's free.
 	var/obj/machinery/portable_atmospherics/thing
 
 /datum/bot_step/grab_portable/New(obj/machinery/portable_atmospherics/P)
@@ -515,7 +574,9 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// It's got to be sat right on the port: a pull leaves it a tile behind, so the last step is out of the way, or the pulled thing's own.
 /datum/bot_step/paced/park_on_port
 	max_clicks = 12
+	/// The canister or pump being pulled onto the port's tile.
 	var/obj/machinery/portable_atmospherics/thing
+	/// The port it has to sit on.
 	var/obj/machinery/atmospherics/components/unary/portables_connector/port
 
 /datum/bot_step/paced/park_on_port/New(obj/machinery/portable_atmospherics/P, obj/machinery/atmospherics/components/unary/portables_connector/C)
@@ -553,7 +614,9 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// Over to something and one job at it.
 /datum/bot_goal/toxins/at_machine
+	/// What it goes to: a machine, an air alarm, a canister.
 	var/atom/machine
+	/// The step that does the job once it's there.
 	var/datum/bot_step/job
 
 /datum/bot_goal/toxins/at_machine/New(datum/bot_toxins/L, atom/M, datum/bot_step/J)
@@ -642,12 +705,14 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// a tank of cold plasma would take the heat out of the hot, and a dispenser's oxygen tank comes full of room-warm oxygen, which left the
 /// cold one at 944 kPa and 144 K. The scrubber takes oxygen only when told to, as its own window has it.
 /datum/bot_step/paced/toxins/scrub_tank
+	/// Which tank: the oxygen one (TRUE, scrubbed of oxygen too) or the plasma one.
 	var/cold = FALSE
 
 /datum/bot_step/paced/toxins/scrub_tank/New(datum/bot_toxins/L, cold)
 	. = ..(L)
 	src.cold = cold
 
+/// The tank this step is scrubbing.
 /datum/bot_step/paced/toxins/scrub_tank/proc/tank()
 	return cold ? lab.cold_tank : lab.hot_tank
 
@@ -664,7 +729,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /datum/bot_step/paced/toxins/scrub_tank/ready(datum/bot_brain/bot)
 	var/obj/item/tank/T = tank()
-	return T.air_contents.return_pressure() < 1
+	return T.air_contents.return_pressure() < BOT_TOXINS_TANK_EMPTY_KPA
 
 /datum/bot_step/paced/toxins/scrub_tank/wrap_up(datum/bot_brain/bot)
 	var/obj/machinery/portable_atmospherics/scrubber/S = lab.tank_scrubber
@@ -689,6 +754,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// What's left in the chamber from before, out through the blast doors to space, and the doors shut again
 /datum/bot_step/paced/toxins/vent_chamber
 	limit = 1 MINUTES
+	/// The blast doors have been opened (and are to be shut again in wrap_up()).
 	var/opened = FALSE
 
 /datum/bot_step/paced/toxins/vent_chamber/begin(datum/bot_brain/bot)
@@ -708,7 +774,9 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// before the canister comes off: what's in the line behind the valve goes on in otherwise.
 /datum/bot_step/paced/toxins/fill_chamber
 	limit = 3 MINUTES
+	/// Which fill: the oxygen on top (TRUE) or the plasma first.
 	var/oxygen = FALSE
+	/// The chamber pressure this fill is done at.
 	var/target_kpa = 0
 
 /datum/bot_step/paced/toxins/fill_chamber/New(datum/bot_toxins/L, oxygen)
@@ -739,7 +807,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	if(!air)
 		return FALSE
 	var/obj/machinery/portable_atmospherics/canister/C = oxygen ? lab.burn_oxygen_can : lab.plasma_can
-	return air.return_pressure() >= target_kpa || (C && C.air_contents.return_pressure() < 10)
+	return air.return_pressure() >= target_kpa || (C && C.air_contents.return_pressure() < BOT_TOXINS_EMPTY_KPA)
 
 /datum/bot_step/paced/toxins/fill_chamber/wrap_up(datum/bot_brain/bot)
 	if(lab.inlet_valve.on)
@@ -750,6 +818,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// A canister off a port and pulled aside, out of the way of the next
 /datum/bot_goal/toxins/clear_port
+	/// The canister to take off its port and pull aside.
 	var/obj/machinery/portable_atmospherics/thing
 
 /datum/bot_goal/toxins/clear_port/New(datum/bot_toxins/L, obj/machinery/portable_atmospherics/P)
@@ -774,7 +843,9 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// stood between its inlet and outlet ports, in the way of both
 /datum/bot_step/paced/pull_aside
 	max_clicks = 8
+	/// What's being pulled away from the port.
 	var/obj/machinery/portable_atmospherics/thing
+	/// Where it stood when the pull started: it's taken BOT_TOXINS_PULL_ASIDE tiles from there.
 	var/turf/from
 
 /datum/bot_step/paced/pull_aside/New(obj/machinery/portable_atmospherics/P)
@@ -786,7 +857,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	return !QDELETED(thing) && bot.owner.pulling == thing
 
 /datum/bot_step/paced/pull_aside/do_click(datum/bot_brain/bot)
-	if(QDELETED(thing) || bot.owner.pulling != thing || get_dist(thing, from) >= 3)
+	if(QDELETED(thing) || bot.owner.pulling != thing || get_dist(thing, from) >= BOT_TOXINS_PULL_ASIDE)
 		return FALSE
 	var/turf/best
 	for(var/turf/open/T in orange(1, bot.owner)) //the diagonals too: by Meta's inlet port every straight step stays a tile from it
@@ -806,7 +877,9 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// A tank back in hand before it's wanted, if it was set down: both hands wanted at once, and it was the one put on the floor
 /datum/bot_step/fetch_tank
+	/// The shared lab record.
 	var/datum/bot_toxins/lab
+	/// Which tank to have in hand: the oxygen one (TRUE) or the plasma one.
 	var/cold = FALSE
 
 /datum/bot_step/fetch_tank/New(datum/bot_toxins/L, cold)
@@ -826,14 +899,18 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// sparkers that didn't take.
 /datum/bot_step/paced/toxins/ignite
 	limit = BOT_TOXINS_BURN_LIMIT
+	/// When the ignition switch was last pressed (world.time).
 	var/pressed_at = 0
+	/// Times it has pressed the switch.
 	var/presses = 0
+	/// When the chamber's heat is next put in the log.
 	var/next_note = 0
 
 /datum/bot_step/paced/toxins/ignite/begin(datum/bot_brain/bot)
 	press(bot)
 	return TRUE
 
+/// One press of the ignition switch, noted.
 /datum/bot_step/paced/toxins/ignite/proc/press(datum/bot_brain/bot)
 	if(QDELETED(lab.ignition) || !bot.owner.Adjacent(lab.ignition))
 		return
@@ -849,7 +926,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	var/datum/gas_mixture/air = lab.chamber_air()
 	if(!air)
 		return
-	if(air.temperature < 400 && world.time > pressed_at + 40 SECONDS && presses < 3)
+	if(air.temperature < BOT_TOXINS_LIT_AT && world.time > pressed_at + BOT_TOXINS_RELIGHT_AFTER && presses < BOT_TOXINS_PRESSES)
 		var/lit_igniter = FALSE
 		for(var/obj/machinery/igniter/I in GLOB.machines)
 			if(I.id == lab.ignition.id && I.on)
@@ -989,6 +1066,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// A tank that ended up on the floor, with the bot's hands full when it came out of the machine.
 /datum/bot_step/gather_tanks
+	/// The shared lab record.
 	var/datum/bot_toxins/lab
 
 /datum/bot_step/gather_tanks/New(datum/bot_toxins/L)
@@ -1011,7 +1089,9 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	return GOAL_STEP_SUCCESS
 
 /datum/bot_step/fetch_bomb_parts
+	/// The shared lab record.
 	var/datum/bot_toxins/lab
+	/// Parts it has already gone after once: one it couldn't get isn't tried again this stage.
 	var/list/tried = list()
 
 /datum/bot_step/fetch_bomb_parts/New(datum/bot_toxins/L)
@@ -1087,6 +1167,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// One particular loose thing, picked up from a given tile beside it
 /datum/bot_goal/take_item/exact/from_spot
+	/// The tile to stand on to take it (a corner table is only reached across the diagonal).
 	var/turf/spot
 
 /datum/bot_goal/take_item/exact/from_spot/New(obj/item/I, turf/T)
@@ -1103,6 +1184,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// The tanks on the valve, then what sets it off. A health sensor on a traitor's bomb is as good as a dead man's switch from here on.
 /datum/bot_step/paced/assemble_valve
 	max_clicks = 6
+	/// The shared lab record.
 	var/datum/bot_toxins/lab
 
 /datum/bot_step/paced/assemble_valve/New(datum/bot_toxins/L)
@@ -1190,6 +1272,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// Back for it if it's been set down: a valve with two tanks on it doesn't go in a bag, and it's first to go when both hands are wanted.
 /datum/bot_step/fetch_valve
+	/// The shared lab record.
 	var/datum/bot_toxins/lab
 
 /datum/bot_step/fetch_valve/New(datum/bot_toxins/L)
@@ -1207,6 +1290,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	return GOAL_STEP_FAIL
 
 /datum/bot_step/set_down_bomb
+	/// The shared lab record.
 	var/datum/bot_toxins/lab
 
 /datum/bot_step/set_down_bomb/New(datum/bot_toxins/L)
@@ -1236,7 +1320,9 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /datum/bot_step/paced/press_launch
 	max_clicks = 3
+	/// The shared lab record.
 	var/datum/bot_toxins/lab
+	/// The mass driver's launch button.
 	var/obj/machinery/button/massdriver/button
 
 /datum/bot_step/paced/press_launch/New(datum/bot_toxins/L, obj/machinery/button/massdriver/B)
@@ -1271,6 +1357,14 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 #undef BOT_TOXINS_CHILL_LIMIT
 #undef BOT_TOXINS_COLD_ENOUGH
 #undef BOT_TOXINS_FUSE
+#undef BOT_TOXINS_FULL_CAN_KPA
+#undef BOT_TOXINS_EMPTY_KPA
+#undef BOT_TOXINS_TANK_EMPTY_KPA
+#undef BOT_TOXINS_UNREACHABLE_REST
+#undef BOT_TOXINS_LIT_AT
+#undef BOT_TOXINS_RELIGHT_AFTER
+#undef BOT_TOXINS_PRESSES
+#undef BOT_TOXINS_PULL_ASIDE
 #undef BOT_TOXINS_TRIES
 #undef BOT_TOXINS_REST
 #undef BOT_TOXINS_ROUNDS

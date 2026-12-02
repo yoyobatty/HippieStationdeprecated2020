@@ -10,6 +10,11 @@
 //  - Hand-outs: what the tree unlocks for other departments gets printed at Science's protolathe and left on a table of theirs, once a
 //    shift each, with a word on the radio: the jaws of life, the hand drill and the experimental welder for Engineering, the advanced
 //    health analyzer, the compact defibrillator and a health HUD for Medbay, the diamond drill and the plasma cutter for Mining.
+//
+// Entry points: the "analysing for research" duty (Scientist, Research Director; a look every 40-90 s) takes a hand-out it carries
+// or finds waiting on the lathe to its department (science_handout), else puts something lying in Science that's worth points through
+// the analyzer (analyse_for_research), else prints the next hand-out due (print_design/handout). Hidden nodes: goals/science_evidence.dm
+// asks Security for what's in the evidence locker.
 
 /// Design id -> the area (and its subtypes) it goes to.
 GLOBAL_LIST_INIT(bot_science_handouts, list(
@@ -34,11 +39,15 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 	/obj/item/storage, /obj/item/flashlight, /obj/item/multitool, /obj/item/t_scanner, /obj/item/analyzer, /obj/item/healthanalyzer,
 	/obj/item/experi_scanner, /obj/item/slime_scanner, /obj/item/nanite_remote, /obj/item/nanite_scanner, /obj/item/disk/nanite_program)))
 
+/// The area type a printed hand-out is for (null for anything else): it's carried there and left on a table.
 /obj/item/var/bot_handout_for
 
 /datum/bot_brain
+	/// Things it has put through the destructive analyzer for research (shift report).
 	var/items_analysed = 0
+	/// Hand-outs it has printed and delivered.
 	var/handouts_given = 0
+	/// The duty leaves analysis and hand-outs alone until this world.time.
 	var/rnd_analysis_rest_until = 0
 
 /// What analysing this would get the station, or null: a node id, or RESEARCH_MATERIAL_RECLAMATION_ID for its points.
@@ -143,6 +152,7 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 /datum/bot_goal/print_design/handout
 	doing = "printing something for another department"
 	chain_duty = null
+	/// The department's area it's for.
 	var/area_type
 
 /// What it printed, marked for where it's going: the duty's next look picks it up off the lathe.
@@ -165,7 +175,9 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 /datum/bot_goal/analyse_for_research
 	lawful = TRUE
 	doing = "analysing something for research"
+	/// The analyzer it goes to.
 	var/obj/machinery/rnd/destructive_analyzer/analyzer
+	/// What goes in it.
 	var/obj/item/thing
 
 /datum/bot_goal/analyse_for_research/New(obj/machinery/rnd/destructive_analyzer/D, obj/item/I)
@@ -244,7 +256,9 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 /datum/bot_goal/science_handout
 	lawful = TRUE
 	doing = "taking something Science made to the department it's for"
+	/// What's being taken over.
 	var/obj/item/handout
+	/// The table in the department's rooms it's left on.
 	var/obj/structure/table/table
 
 /datum/bot_goal/science_handout/New(obj/item/I)

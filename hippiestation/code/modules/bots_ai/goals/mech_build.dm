@@ -9,6 +9,9 @@
 //    cell off a protolathe (or the lab's tables), metal for the plating, rods made from metal for the cockpit, a lit welder.
 //  - The mech stands where the chassis was, and a drill off the fabricator goes on it. One a shift; it's left in the lab for whoever
 //    wants it (goals/mech_pilot.dm takes it down to Lavaland).
+//
+// Entry point: the "building a Ripley" duty (Roboticist; priority 2). The build is one goal of staged steps; goals/mech_upgrade.dm
+// reuses it for the diamond drill.
 
 /// Before it tries again when the build couldn't go on (no metal, nothing to print with).
 #define BOT_RIPLEY_REST (10 MINUTES)
@@ -36,7 +39,9 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 	TOOL_WIRECUTTER = /obj/item/wirecutters, TOOL_WELDER = /obj/item/weldingtool, TOOL_CROWBAR = /obj/item/crowbar, TOOL_MULTITOOL = /obj/item/multitool))
 
 /datum/bot_brain
+	/// The Ripley duty rests until this world.time after a build that couldn't go on.
 	var/ripley_blocked_until = 0
+	/// Ripleys it has finished (shift report).
 	var/ripleys_built = 0
 
 /// A Ripley about the station already (built, or one a crew's been at), or one being put together.
@@ -67,6 +72,7 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 	lawful = TRUE
 	exclusive = TRUE //one at the fabricator
 	doing = "building a Ripley"
+	/// The chassis being built on, where it was printed (it can't be picked up).
 	var/obj/item/mecha_parts/chassis/chassis
 
 /datum/bot_goal/build_ripley/New(obj/machinery/mecha_part_fabricator/F)
@@ -114,21 +120,29 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 
 /// The build, one thing at a time, each look deciding the next: run again after every click, fetch and print.
 /datum/bot_step/work_on_ripley
+	/// Looks the step has made, a cap on a build that isn't getting anywhere.
 	var/actions = 0
+	/// Trips for parts so far; thirty fail the step (fetch()).
 	var/fetches = 0
+	/// Where the chassis stood: the finished mech stands there.
 	var/turf/built_at
 	/// A lathe it's had print something, so what's on its tile counts as the bot's.
 	var/obj/machinery/rnd/production/printed_at
+	/// Waits on the fabricator so far (a hundred and twenty one-second waits fail the step).
 	var/waits = 0
 	/// How far the chassis has got, as a number that only goes up.
 	var/best_progress = 0
+	/// Tries at getting a drill onto the mech; past three it goes without.
 	var/drill_goes = 0
+	/// The same for the hydraulic clamp.
 	var/clamp_goes = 0
 
+/// Looks again after `delay` ds: PENDING.
 /datum/bot_step/work_on_ripley/proc/again(datum/bot_brain/bot, delay = 5)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay)
 	return GOAL_STEP_PENDING
 
+/// The timer's look: a runtime in it fails the step instead of freezing the bot.
 /datum/bot_step/work_on_ripley/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || !bot.on_this_step(src))
 		return
@@ -141,12 +155,14 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 	if(result != GOAL_STEP_PENDING)
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
+/// Runs a sub-goal (a part to take, somewhere to walk) and looks again after it: FAIL once there have been too many trips.
 /datum/bot_step/work_on_ripley/proc/fetch(datum/bot_brain/bot, datum/bot_goal/G)
 	if(++fetches > 30)
 		bot_log(bot, "RIPLEY: too many trips for parts, leaving it")
 		return GOAL_STEP_FAIL
 	return bot.suspend_goal_for(G) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
+/// A click with the item on the chassis or mech, walking up to it first.
 /datum/bot_step/work_on_ripley/proc/use(datum/bot_brain/bot, obj/item/I, atom/on)
 	if(!bot.owner.Adjacent(on))
 		return fetch(bot, new /datum/bot_goal/walk_up_to(on))

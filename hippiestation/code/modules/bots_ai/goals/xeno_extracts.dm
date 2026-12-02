@@ -14,6 +14,11 @@
 //    The rest stay in the fridge: orange is fire, gold makes monsters, oil goes off, green and black turn people into slimes.
 //  - Potions go on the slimes through the console (its potion slot: xenobio/attackby(), then the potion on the slime where the camera
 //    sees it, XenoSlimeClickAlt()), so nobody goes into a pen for it.
+//
+// Entry point: the "using the slime extracts" duty (Scientist, Research Director; every 30-70 s): what an earlier activation made goes
+// where it's wanted (xeno_extract/deliver), a potion in the bag goes on a slime or an extract (use_potion), else an extract worth using
+// is set off (activate). All three run as one staged step (/datum/bot_step/staged below), a look at a time on a timer, each look
+// deciding the next stage; a give-up rests the duty three minutes.
 
 /// Colour -> the reagent that makes something useful of it.
 GLOBAL_LIST_INIT(bot_extract_reagents, list(
@@ -31,8 +36,11 @@ GLOBAL_LIST_INIT(bot_extract_reagents, list(
 GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /obj/item/slimepotion/slime/mutator, /obj/item/slimepotion/enhancer))
 
 /datum/bot_brain
+	/// Extracts it has set off (shift report).
 	var/extracts_used = 0
+	/// Potions it has used.
 	var/potions_given = 0
+	/// The extract duty rests until this world.time after a give-up.
 	var/xeno_extract_rest_until = 0
 
 /// The reagent this extract wants, if it's a colour worth using and it has a use left.
@@ -119,14 +127,19 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 
 /// A step that's a run of looks, each one the goal's staged_work(), on its own timer.
 /datum/bot_step/staged
+	/// Which stage the errand is at: the goal's staged_work() reads and sets it.
 	var/stage = "start"
+	/// Looks the step has made; a hundred and twenty fail it.
 	var/actions = 0
+	/// Tries at the stage's walk or fetch; more than six fails the step. The goal resets it between stages.
 	var/tries = 0
 
+/// Look again after `delay` ds (the staged step's own timer): PENDING.
 /datum/bot_step/staged/proc/again(datum/bot_brain/bot, delay = 5)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay)
 	return GOAL_STEP_PENDING
 
+/// The timer's look: runs the goal's staged_work(), and a runtime in it fails the step instead of freezing the bot.
 /datum/bot_step/staged/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || !bot.on_this_step(src))
 		return
@@ -162,8 +175,11 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 
 /datum/bot_goal/xeno_extract/activate
 	doing = "using a slime extract"
+	/// The extract to set off.
 	var/obj/item/slime_extract/extract
+	/// What goes on it: plasma, or water for a metal extract when somebody's short of glass.
 	var/reagent
+	/// What was on the tile before the dropper was squeezed, so what appeared is what the extract made.
 	var/list/before
 	/// Where it set the extract down, and what it made lands: an extract used up is deleted (slime reactions' use_slime_core())
 	var/turf/drop_turf
@@ -185,6 +201,7 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			return B
 	return null
 
+/// A beaker it carries with nothing in it, or null.
 /datum/bot_brain/proc/empty_beaker()
 	for(var/obj/item/reagent_containers/glass/beaker/B in owner.GetAllContents(/obj/item/reagent_containers/glass/beaker))
 		if(!B.reagents.total_volume)
@@ -404,8 +421,11 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 
 /datum/bot_goal/xeno_extract/use_potion
 	doing = "giving a slime a potion"
+	/// The potion in hand.
 	var/obj/item/slimepotion/potion
+	/// The slime it's for (steroid, mutator).
 	var/mob/living/simple_animal/slime/slime
+	/// The extract it's for (enhancer).
 	var/obj/item/slime_extract/extract
 
 /datum/bot_goal/xeno_extract/use_potion/New(obj/item/slimepotion/P)
@@ -519,6 +539,7 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 
 /datum/bot_goal/xeno_extract/deliver
 	doing = "taking what the extracts made where it's wanted"
+	/// What an extract made: sheets and crystals for the protolathe, a cell for Robotics.
 	var/obj/item/produce
 
 /datum/bot_goal/xeno_extract/deliver/New(obj/item/I)
@@ -538,6 +559,7 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			target = T
 			return
 
+/// Science's protolathe, if it works, is in Science and can be walked to.
 /datum/bot_brain/proc/find_science_protolathe()
 	for(var/obj/machinery/rnd/production/protolathe/P as anything in bot_instances_of(/obj/machinery/rnd/production/protolathe))
 		if(!QDELETED(P) && P.z == my_z() && !(P.stat & (NOPOWER|BROKEN)) && (gym_run ? get_area(P) == get_area(owner) : istype(get_area(P), /area/science)) && can_walk_lawfully_to(P))

@@ -7,6 +7,9 @@
 //    radio) and, for anything that would put a hidden node on the tree, asks Security for it
 //  - An officer who's free takes it out of the evidence locker and brings it over to whoever asked, on a table by them in Science
 //  - From there the analysis is the usual (thing_to_analyse(): anything lying in Science that's worth it)
+//
+// Entry point: the "asking Security for something to research" duty (Scientist, Research Director; every 3-6 minutes, from inside
+// Science), answered by a free officer (bot_answer_evidence_ask()), who takes it out of the locker and over (deliver_item/from_evidence).
 
 /// Asked for once a shift each, by item (REF)
 GLOBAL_LIST_EMPTY(bot_evidence_asked)
@@ -76,6 +79,7 @@ GLOBAL_LIST_EMPTY(bot_evidence_asked)
 	bot.stand_still_until = max(bot.stand_still_until, world.time + 2 SECONDS)
 	return TRUE
 
+/// The free officer's answer to a scientist asking for something out of evidence: a word back, and the delivery goal.
 /proc/bot_answer_evidence_ask(datum/bot_brain/officer, obj/item/I, mob/living/carbon/human/asker)
 	if(QDELETED(officer) || QDELETED(officer.owner) || QDELETED(I) || QDELETED(asker) || officer.state != BOT_STATE_WANDER)
 		return

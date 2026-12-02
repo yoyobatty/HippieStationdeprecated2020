@@ -11,6 +11,14 @@
 //  - a lathe's panel coming open unlinks it from the console (rnd/attackby()), so the console's Sync goes after it.
 //  - the parts the RPED swaps out are reused on lesser machines, and the junk goes in the destructive analyzer, which puts
 //    their materials back in the silo.
+//
+// Entry points: the "R&D bench" duty (Scientist, Research Director; a look every 15-40 s) picks the next errand in this order: shut a panel
+// somebody left open, sync the console after a lathe came unlinked, stock the lathe with sheets, print an RPED, collect what's on the
+// lathe, plan an upgrade round (up to BOT_ROUND_MACHINES machines), print the round's parts, then fit the machines nearest first. Every
+// errand is a goal (stock_lathe, print_design, collect_prints, fit_upgrades, put_rped_back, close_panel, sync_console) that hands back
+// to the duty when it's done (continue_goal_chain(), via the goal's chain_duty), so one errand runs into the next. The
+// "department_upgrades" duty at the bottom runs the same round for every other department's staff at their own techfab. What research
+// to spend points on is goals/science.dm; the hand-outs and the analyzer are goals/rnd_analysis.dm.
 
 /// Silo metal or glass below which the sheets on the lab tables go into the lathe, in sheets.
 #define BOT_RND_LOW_SHEETS 20
@@ -134,11 +142,15 @@ GLOBAL_LIST_INIT(bot_upgrade_order, list(
 GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /datum/bot_brain
+	/// Designs this bot has printed (shift report).
 	var/designs_printed = 0
+	/// Machines it has fitted better parts into.
 	var/machines_upgraded = 0
+	/// Things it put through the destructive analyzer when clearing the RPED of junk.
 	var/items_analyzed = 0
 	/// Machine -> when it's worth another look at upgrading it.
 	var/list/upgrade_blocked
+	/// The bench duty leaves the lab alone until this world.time (after a failed errand, or when a round found nothing to fit).
 	var/rnd_bench_blocked_until = 0
 
 /// A machine counts as part of the lab if it's in Science. A Bot Gym bot's lab is its arena.
@@ -303,6 +315,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		if(!.[id])
 			. -= id
 
+/// Whether a part is of the kind (capacitor, matter bin, ...) that a design builds.
 /proc/bot_same_part_kind(obj/item/stock_parts/part, build_path)
 	for(var/kind in GLOB.bot_part_designs)
 		if(istype(part, kind))
@@ -522,6 +535,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "stocking the lathe"
+	/// The stack of sheets to feed the lathe.
 	var/obj/item/stack/sheet/sheets
 
 /datum/bot_goal/stock_lathe/New(obj/item/stack/sheet/S)
@@ -541,7 +555,9 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /// Fetches the stack, walks it to the machine, clicks. Runs again after each leg, from wherever things have got to.
 /datum/bot_step/feed_lathe
+	/// It has gone to the sheets once already.
 	var/fetched = FALSE
+	/// It has walked to the lathe once already.
 	var/walked = FALSE
 
 /datum/bot_step/feed_lathe/execute(datum/bot_brain/bot)
@@ -576,7 +592,9 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	lawful = TRUE
 	exclusive = TRUE //one at a lathe
 	doing = "printing something at the lathe"
+	/// What's printed.
 	var/datum/design/design
+	/// How many of it, in one go.
 	var/amount = 1
 
 /datum/bot_goal/print_design/New(obj/machinery/rnd/production/L, datum/design/D, amount)
@@ -620,7 +638,9 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /// The button, and a wait: the print turns up on the lathe's own tile when it's done.
 /datum/bot_step/paced/print_design
 	max_clicks = 200
+	/// The print has been started at the lathe.
 	var/started = FALSE
+	/// How long it has waited for the print to come out (ds).
 	var/waited = 0
 
 /datum/bot_step/paced/print_design/start(datum/bot_brain/bot)
@@ -686,6 +706,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /datum/bot_step/paced/gather_print
 	max_clicks = 30
+	/// Parts picked up into the RPED so far.
 	var/gathered = 0
 
 /datum/bot_step/paced/gather_print/finish(datum/bot_brain/bot)
@@ -757,6 +778,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /// The RPED into a hand, walking over to it if it's lying about, and a screwdriver on the bot to go with it.
 /datum/bot_step/take_rped
+	/// Times it has been asked to find or take the RPED (it gives up after four).
 	var/tries = 0
 
 /datum/bot_step/take_rped/execute(datum/bot_brain/bot)
@@ -790,6 +812,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /// The bluespace RPED: walking until the machine's in sight and near enough, then one click from there. No panel, no screwdriver.
 /datum/bot_step/paced/fit_from_range
 	max_clicks = 120
+	/// The one click with the bluespace RPED has been made.
 	var/fitted = FALSE
 
 /datum/bot_step/paced/fit_from_range/start(datum/bot_brain/bot)
@@ -842,6 +865,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /// Panel open, RPED, panel shut, the three clicks a player makes.
 /datum/bot_step/paced/fit_upgrades
 	max_clicks = 8
+	/// The RPED has been used on the open panel: what's left is shutting it.
 	var/fitted = FALSE
 
 /datum/bot_step/paced/fit_upgrades/start(datum/bot_brain/bot)
@@ -928,6 +952,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		LAZYSET(bot.upgrade_blocked, target, world.time + 10 MINUTES)
 
 /datum/bot_step/take_screwdriver
+	/// It has already gone for a screwdriver once.
 	var/tried = FALSE
 
 /datum/bot_step/take_screwdriver/execute(datum/bot_brain/bot)
@@ -986,6 +1011,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /datum/bot_goal/put_rped_back
 	lawful = TRUE
 	doing = "tidying up the lab"
+	/// The RPED to take back to the lathe.
 	var/obj/item/storage/part_replacer/rped
 
 /datum/bot_goal/put_rped_back/New(obj/item/storage/part_replacer/R)
@@ -1017,7 +1043,9 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "moving the parts into the bluespace RPED"
+	/// The bluespace RPED printed and waiting on the lathe.
 	var/obj/item/storage/part_replacer/bluespace/brped
+	/// The plain RPED whose parts go into it.
 	var/obj/item/storage/part_replacer/old
 
 /datum/bot_goal/switch_to_brped/New(obj/item/storage/part_replacer/bluespace/B, obj/item/storage/part_replacer/O)
@@ -1043,6 +1071,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /// Fetches each RPED in turn, then tips the plain one into the bluespace one: a click, the whole lot.
 /datum/bot_step/fill_brped
+	/// Times the parts have been moved across (it gives up after a few).
 	var/tries = 0
 
 /datum/bot_step/fill_brped/execute(datum/bot_brain/bot)
@@ -1153,12 +1182,15 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /// Which duty a bench goal goes back to when it's done: Science's bench, or a department's.
 /datum/bot_goal/print_design
+	/// The duty it goes back to when done: Science's bench, or a department's.
 	var/chain_duty = /datum/bot_duty/rnd_bench
 
 /datum/bot_goal/collect_prints
+	/// The duty it goes back to when done.
 	var/chain_duty = /datum/bot_duty/rnd_bench
 
 /datum/bot_goal/fit_upgrades
+	/// The duty it goes back to when done.
 	var/chain_duty = /datum/bot_duty/rnd_bench
 
 /// Its department's own techfab or lathe, powered and stocked from the silo, if it's got one that works without a console.
@@ -1292,6 +1324,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /datum/bot_goal/put_department_rped_back
 	lawful = TRUE
 	doing = "putting the RPED back"
+	/// The department's RPED to put back where it's kept.
 	var/obj/item/storage/part_replacer/rped
 
 /datum/bot_goal/put_department_rped_back/New(obj/item/storage/part_replacer/R, atom/where)
