@@ -86,6 +86,36 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_brain/proc/kitchen_usable(atom/A)
 	return in_kitchen(A) && !(LAZYACCESS(kitchen_blocked, A) > world.time)
 
+/// Where to stand to work at something in the kitchen that a person could also reach from outside it (a table on the kitchen's edge, with
+/// the bar's side of it open to the bar): a floor tile beside it in the kitchen, the nearest. Null when there's no choice to make (it
+/// can only be got at from one side, or it's lying on the floor). The walk to a thing chose the closest tile beside it, and from a visit
+/// to the bar that was the bar's side of the counter: the cook picked ingredients up and set dishes out across the counter, stood on the
+/// bar's side with the way back to the kitchen forty tiles round through the halls (and shut, with a fire or a breach on the way:
+/// "no path to the floor (Kitchen)", 51 give-ups in batch bm5_ev1, run2 Alex Reyes 24 of them in two seconds), and was at the bar for 5 to
+/// 27% of its shift, going between the kitchen and the bar four to six times in a few minutes.
+/datum/bot_brain/proc/kitchen_side_spot(atom/A)
+	if(!A || QDELETED(A) || !in_kitchen(A))
+		return null
+	var/turf/home = get_turf(A)
+	if(!home || !is_blocked_turf(home, TRUE))
+		return null
+	var/turf/best
+	var/outside = FALSE
+	for(var/turf/open/next_to in get_adjacent_open_turfs(A))
+		if(is_blocked_turf(next_to, TRUE))
+			continue
+		if(!in_kitchen(next_to))
+			outside = TRUE
+		else if(!best || get_dist(owner, next_to) < get_dist(owner, best))
+			best = next_to
+	return outside ? best : null
+
+/// A walk to `target` that ends on the kitchen's side of it (kitchen_side_spot()), or the plain walk to it.
+/datum/bot_brain/proc/kitchen_move_to(atom/target)
+	var/datum/bot_step/move_to/M = new
+	M.step_target = kitchen_side_spot(target)
+	return M
+
 /datum/bot_brain
 	/// What's set down in the kitchen, and the tick it was looked over (kitchen_census()).
 	var/list/kitchen_census
@@ -329,9 +359,9 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_goal/cook_dish/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cook/S = new
 	var/datum/bot_step/move_to/to_counter = new
-	to_counter.step_target = counter
+	to_counter.step_target = bot.kitchen_side_spot(counter) || counter
 	S.steps = collect_from ? list() : list(new /datum/bot_step/gather_ingredients())
-	S.steps += list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/run_kitchen_machine(), to_counter, new /datum/bot_step/paced/serve_dishes())
+	S.steps += list(bot.kitchen_move_to(target), new /datum/bot_step/paced/run_kitchen_machine(), to_counter, new /datum/bot_step/paced/serve_dishes())
 	return list(S)
 
 /datum/bot_goal/cook_dish/on_success(datum/bot_brain/bot)
@@ -410,7 +440,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 
 /datum/bot_goal/fetch_ingredient/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cook/S = new
-	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_ingredient())
+	S.steps = list(bot.kitchen_move_to(target), new /datum/bot_step/take_ingredient())
 	return list(S)
 
 /datum/bot_goal/fetch_ingredient/on_give_up(datum/bot_brain/bot)

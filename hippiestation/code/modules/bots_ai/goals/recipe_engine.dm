@@ -22,6 +22,9 @@
 #define BOT_ENGINE_HAVE "have"
 /// Dishes a cook thinks of at a time when it's choosing what to make
 #define BOT_ENGINE_THINKS_OF 70
+/// After an order it couldn't fill, how long before the cook tries an order again: three goes at a dish took four seconds of wall clock and
+/// the same errands to the same grinder each time (batch bm5_ev1, run8 Charlie Vasquez: "Butter Biscuit: make stick of butter", 11 give-ups).
+#define BOT_ENGINE_ORDER_RETRY (60 SECONDS)
 
 /// The ways something is made, in the order a cook would think of them.
 #define BOT_WAY_MICROWAVE "microwave"
@@ -921,7 +924,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		S.steps = list(new /datum/bot_step/cook_drive(), new /datum/bot_step/paced/lay_leftovers_down())
 		return list(S)
 	var/datum/bot_step/move_to/to_counter = new
-	to_counter.step_target = counter
+	to_counter.step_target = bot.kitchen_side_spot(counter) || counter //the kitchen's side of the counter, not the bar's
 	S.steps = list(new /datum/bot_step/cook_drive(), new /datum/bot_step/paced/lay_leftovers_down(), to_counter, new /datum/bot_step/paced/serve_dishes())
 	return list(S)
 
@@ -978,9 +981,11 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			bot_log(bot, "said \"[line]\"")
 	..()
 
-/// An order it couldn't fill is tried again, but not over and over.
+/// An order it couldn't fill is tried again, but not over and over, nor at once: something else first (engine_order_retry_at).
 /datum/bot_goal/cook_dish/cook_recipe/on_give_up(datum/bot_brain/bot)
 	bot.engine_dish_failed(dish)
+	if(order)
+		bot.engine_order_retry_at = world.time + BOT_ENGINE_ORDER_RETRY
 	if(order && ++order.failures >= 3)
 		LAZYREMOVE(bot.food_orders, order)
 		var/mob/living/who = order.caller_ref?.resolve()
@@ -1129,13 +1134,13 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/datum/bot_strategy/cook/S = new
 	switch(action.kind)
 		if("fetch")
-			S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_ingredient/kitchen())
+			S.steps = list(bot.kitchen_move_to(target), new /datum/bot_step/take_ingredient/kitchen())
 		if("vend")
-			S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/vend_products(list(action.source.product)))
+			S.steps = list(bot.kitchen_move_to(target), new /datum/bot_step/paced/vend_products(list(action.source.product)))
 		if("water")
-			S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/kt_fill())
+			S.steps = list(bot.kitchen_move_to(target), new /datum/bot_step/paced/kt_fill())
 		if("make")
-			S.steps = list(new /datum/bot_step/move_to(), action.way.kind == BOT_WAY_GRIND ? new /datum/bot_step/paced/kt_grinder() : (action.way.machine_type ? new /datum/bot_step/paced/kt_machine() : new /datum/bot_step/paced/kt_table()))
+			S.steps = list(bot.kitchen_move_to(target), action.way.kind == BOT_WAY_GRIND ? new /datum/bot_step/paced/kt_grinder() : (action.way.machine_type ? new /datum/bot_step/paced/kt_machine() : new /datum/bot_step/paced/kt_table()))
 	return list(S)
 
 /// At the source: the legacy step (goals/cook.dm) except at the smartfridge, where it takes what the dish wants and not just a batch of three: a
@@ -1630,6 +1635,8 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/list/engine_made
 	/// dish -> when it's worth trying again after it didn't come out
 	var/list/engine_resting
+	/// Until when an order isn't tried again: set when the cook gave one up (cook_recipe/on_give_up()). It makes what it would anyway meanwhile.
+	var/engine_order_retry_at = 0
 
 /datum/bot_brain/proc/engine_dish_made(datum/bot_dish/dish)
 	LAZYSET(engine_made, dish, LAZYACCESS(engine_made, dish) + 1)
@@ -1976,6 +1983,8 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 /// not what there's one of out already, and a bit of what it hasn't made lately. Null when there's nothing to make or nowhere to make it.
 /datum/bot_brain/proc/engine_dish_goal(datum/bot_request/order)
 	bot_cookbook_init()
+	if(order && world.time < engine_order_retry_at)
+		return null //it has only just given one up: not straight at the next, nor the same again; the order waits (it lapses after eight minutes)
 	var/obj/structure/table/prep = find_prep_table()
 	if(!prep || !find_serving_table())
 		return null
@@ -2014,4 +2023,5 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 
 #undef BOT_ENGINE_DEPTH
 #undef BOT_ENGINE_THINKS_OF
+#undef BOT_ENGINE_ORDER_RETRY
 #undef BOT_ENGINE_MAX_ERRANDS

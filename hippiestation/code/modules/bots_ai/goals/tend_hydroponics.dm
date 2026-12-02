@@ -373,11 +373,13 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		return FALSE
 	return gym_run ? get_area(I) == get_area(owner) : istype(get_area(I), /area/hydroponics)
 
-/// Whether a thing held in the hand has no business there once the bag has no room for it: a crop, a glass or a bowl picked up in
-/// passing, not a tool of the trade (the bucket, the bottle, the cultivator, the spray) or a seed packet, which are kept.
+/// Whether a thing held in the hand has no business there once the bag has no room for it: a crop, or an empty glass or bowl picked up in
+/// passing, not a tool of the trade (the bucket, the bottle, the cultivator, the spray), a seed packet, or anything with something in it.
 /datum/bot_brain/proc/leaves_behind_in_the_bay(obj/item/I)
 	if(istype(I, /obj/item/reagent_containers/food/snacks/grown) || istype(I, /obj/item/grown))
 		return TRUE
+	if(I.reagents?.total_volume)
+		return FALSE //a beaker of mutagen for a project, a drink somebody's carrying: not rubbish
 	return !is_botany_tool(I) && (istype(I, /obj/item/reagent_containers/glass/beaker) || istype(I, /obj/item/reagent_containers/food/drinks) || istype(I, /obj/item/reagent_containers/glass/bowl))
 
 /// Down on the floor where it stands, for good: not picked up again on the next stroll (let_go_recently(), bot_human.dm).

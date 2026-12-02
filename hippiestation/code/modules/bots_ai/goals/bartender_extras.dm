@@ -9,8 +9,6 @@
 
 /// Between one look round for empties or dishes and the next.
 #define BOT_BAR_EXTRAS_GAP (3 MINUTES)
-/// A radio order from further off than this is walked over.
-#define BOT_DRINK_TO_GO_DIST 12
 /// The bar's well enough fed with this many dishes on its tables.
 #define BOT_BAR_DISHES 2
 
@@ -276,7 +274,6 @@ GLOBAL_LIST_EMPTY(bot_gym_kitchen_turfs)
 	return GOAL_STEP_SUCCESS
 
 #undef BOT_BAR_EXTRAS_GAP
-#undef BOT_DRINK_TO_GO_DIST
 #undef BOT_BAR_DISHES
 
 // ---------------------------------------------------------------------------------------------
