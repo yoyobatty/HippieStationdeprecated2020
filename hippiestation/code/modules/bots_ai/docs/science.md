@@ -141,6 +141,8 @@ globals and the heavy ones ("an RPED full of old parts", "upgrades: ... bluespac
   `goals/own_upkeep.dm`'s shoe fetch picks a pair up, `tidy_hands()` leaves clothing it has no bag room for, the duty fetches it again.
 - **Traitor scientists** whose health sensor is behind Medbay's doors give up Toxins for the shift after four rounds; they don't fall
   back to a timer or break in.
+- **Metal.** Printing in Robotics and Science draws on one silo; when it runs short the roboticist now doesn't start limb prints it can't finish,
+  but it still doesn't ask Mining for metal the way the lathe's bench does.
 - **Roboticists** spend about 70% of a shift with no goal: three robots a shift each, one Ripley, and the cell round. Cyborg building
   from parts, and Odysseus/Gygax/Durand, are not done.
 - **Geneticist** monkeys wander off while dragged and block each other (five give-ups in eight minutes in one shift, then it works).
@@ -155,5 +157,16 @@ globals and the heavy ones ("an RPED full of old parts", "upgrades: ... bluespac
 2. Slime extracts: the stage order and the grinder's own beaker (was three things in two hands, given up four times in 12 minutes).
 3. RPED rounds: the other hand's item put away (was the RPED on the floor for each machine, 33 pickups in four minutes).
 4. Toxins: a stage that keeps failing rests longer each round and is given up after four (was every five minutes, forever).
-5. Reach checks: the anomaly, nanite, experimentor and xenobiology duties don't start on something the bot has no way to walk to (each was a give-up loop in the batch).
-6. Readability: entry-point headers, doc comments where the name doesn't say it (units, caps, traps, evidence), named defines in `toxins.dm`, `rnd_bench.dm` and `rped_rounds.dm`; the robotics assembly steps catch runtimes.
+5. Reach checks: the anomaly, nanite, experimentor and xenobiology duties don't start on something the bot has no way to walk to (each was
+   a give-up loop in the batch; the anomaly one also sent the scientist for a signaller from Technical Storage, setting its alarm off).
+6. Nanite volunteers let themselves out after a minute if the operator never comes (they sat shut in); destroyed vending machines leave
+   the restock list (a hard delete).
+7. Limbs for Medbay (`bot_collabs.dm`, the social agent's file): one set between all the roboticists (skip a limb Medbay has or another
+   roboticist has claimed), no print started without metal for it, a longer rest after each give-up.
+8. Readability: entry-point headers, doc comments where the name doesn't say it (units, caps, traps, evidence), named defines in
+   `toxins.dm`, `rnd_bench.dm` and `rped_rounds.dm`; the robotics assembly steps catch runtimes.
+
+The scenarios for 5-7 are in `gym/scenarios_bm5_science.dm` too: "a flux anomaly it has no way to ...", "a nanite console it has no way to
+...", "a spare part in a room it has no way into ...", "a slime console it has no way to ...", "asked into the nanite chamber and the operator
+never comes ...", "a vending machine on the restock list that's destroyed leaves the list", and the three limb ones ("Medbay already has the
+limbs lying there", "another roboticist is already printing Medbay's right arm", "no metal for a limb").
