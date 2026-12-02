@@ -37,11 +37,12 @@
 /// on a call: a traitor goes through like anybody who's up to no good.
 /datum/bot_scenario/no_hacking_security/traitor
 	name = "traitor doctor at a Security door does not ask to be let in like a doctor on a call"
-	desc = "The same casualty behind the same Security door and an officer about, but the doctor is a traitor. It doesn't ask the radio to be let in with a doctor's line: it goes at the door the way anybody breaking in does."
+	desc = "The same casualty behind the same Security door and an officer about, but the doctor is a traitor in the middle of a crime. It doesn't ask the radio to be let in with a doctor's line: it goes at the door the way anybody breaking in does."
 
 /datum/bot_scenario/no_hacking_security/traitor/post_spawn()
 	..()
-	brain.bot_traitor = TRUE //the antagonist datum isn't the point: what a traitor does at a door is (bot_items.dm medical_kept_out_of())
+	brain.bot_traitor = TRUE //the antagonist datum isn't the point: what a traitor out on its crime does at a door is (bot_items.dm medical_kept_out_of())
+	brain.trouble_until = world.time + 5 MINUTES //up_to_no_good(): an undercover one on a doctor's errand still asks, like the doctor it's passing for
 
 /datum/bot_scenario/no_hacking_security/traitor/check()
 	if(bot_lost())
@@ -109,3 +110,12 @@
 		fail_reason = "snarled a threat where it should have reported the disk"
 		return BOT_GYM_FAIL
 	return brain.find_carried_tool(/obj/item/disk/nuclear) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// An undercover traitor on a doctor's errand is still a doctor, and asks as one does.
+/datum/bot_scenario/no_hacking_security/traitor_undercover
+	name = "traitor doctor on a doctor's errand, nothing yet done, still asks to be let in"
+	desc = "The same casualty behind the same Security door, and the doctor a traitor who hasn't done anything yet. It asks on the radio to be let in, as the doctor it's passing for does."
+
+/datum/bot_scenario/no_hacking_security/traitor_undercover/post_spawn()
+	..()
+	brain.bot_traitor = TRUE
