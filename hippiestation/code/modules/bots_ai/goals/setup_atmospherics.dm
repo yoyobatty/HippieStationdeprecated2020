@@ -132,10 +132,19 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 	var/action = GLOB.bot_atmos_pump_actions[P.name]
 	if(!bot.atmos_pump_needs_action(P)) //already fixed up by someone else since this step was queued
 		return GOAL_STEP_SUCCESS
+	// A look at it and a click, as a player's: the pumps stand side by side, and a technician used to go down the row flipping one a
+	// tick (the same as sm_work() does for the supermatter's, goals/setup_supermatter.dm)
+	bot.human_pause(P)
+	if(QDELETED(P) || !bot.owner.Adjacent(P))
+		return GOAL_STEP_FAIL
+	if(!bot.atmos_pump_needs_action(P))
+		return GOAL_STEP_SUCCESS
 	if(action == ATMOS_ACTION_OFF)
+		bot.telemetry_ui_action(P, "off")
 		P.on = FALSE
 		bot_log(bot, "shut off [P]")
 	else //ATMOS_ACTION_ON_MAXED
+		bot.telemetry_ui_action(P, "on and maxed")
 		P.on = TRUE
 		P.target_pressure = MAX_OUTPUT_PRESSURE
 		bot_log(bot, "maxed out [P]")

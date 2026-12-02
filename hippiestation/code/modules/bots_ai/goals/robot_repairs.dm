@@ -117,16 +117,28 @@
 // The cyborg's side
 // ---------------------------------------------------------------------------------------------
 
+/// How long it waits in Robotics for a welder before it gets on with its work again, and how long it then leaves asking. A cyborg dented
+/// past the line, with nobody in Robotics to come to it, stood there for the rest of the shift: seek_repairs() was ahead of every job it has.
+#define BOT_BORG_REPAIR_WAIT (5 MINUTES)
+#define BOT_BORG_REPAIR_REST (10 MINUTES)
+
 /datum/bot_silicon/borg
 	var/next_repair_call = 0
 	var/turf/repair_spot
+	/// When it got to Robotics and began waiting for a welder: 0 when it isn't waiting.
+	var/repair_wait_since = 0
+	/// Not off to Robotics again before this, after a wait nobody answered.
+	var/repair_rest_until = 0
+	/// How long it waits (BOT_BORG_REPAIR_WAIT): a Bot Gym scenario shortens it.
+	var/repair_wait_time = BOT_BORG_REPAIR_WAIT
 
-/// Badly dented: to Robotics, a word on the radio on the way, and it waits there till a roboticist's welder has been over it. TRUE while
-/// that's what it's doing.
+/// Badly dented: to Robotics, a word on the radio on the way, and it waits there till a roboticist's welder has been over it, or for five
+/// minutes, then gets on with its work for ten before it asks again. TRUE while that's what it's doing.
 /datum/bot_silicon/borg/proc/seek_repairs()
 	var/mob/living/silicon/robot/R = owner
-	if(R.getBruteLoss() < R.maxHealth * 0.3)
+	if(R.getBruteLoss() < R.maxHealth * 0.3 || world.time < repair_rest_until)
 		repair_spot = null
+		repair_wait_since = 0
 		return FALSE
 	if(!repair_spot || repair_spot.z != R.z)
 		var/list/spots = bot_borg_post_turfs(/area/science/robotics, R.z)
@@ -138,8 +150,20 @@
 		note("going to Robotics for repairs ([round(R.getBruteLoss())] brute)")
 		say_it(";Robotics, [R.name] here. I've taken a beating, coming to you for repairs.")
 	if(istype(get_area(R), /area/science/robotics))
-		return TRUE //there: waiting on the welder
+		if(!repair_wait_since)
+			repair_wait_since = world.time
+		if(world.time < repair_wait_since + repair_wait_time)
+			return TRUE //there: waiting on the welder
+		note("nobody came with a welder in [round(repair_wait_time / (1 MINUTES))] minutes: back to work")
+		repair_spot = null
+		repair_wait_since = 0
+		repair_rest_until = world.time + BOT_BORG_REPAIR_REST
+		return FALSE
+	repair_wait_since = 0
 	if(!length(route) && !go_to(repair_spot))
 		return FALSE
 	keep_walking()
 	return TRUE
+
+#undef BOT_BORG_REPAIR_WAIT
+#undef BOT_BORG_REPAIR_REST
