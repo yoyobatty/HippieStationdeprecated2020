@@ -106,3 +106,7 @@
 #define BOT_PENALTY_GRILLE 10
 #define BOT_PENALTY_WINDOOR 20
 #define BOT_PENALTY_TABLE 8
+/// And for a shut airlock: one with security shielding to strip, or any other, and on top of either a welded seam to cut (about four seconds).
+#define BOT_PENALTY_AIRLOCK_SHIELDED 25
+#define BOT_PENALTY_AIRLOCK 8
+#define BOT_PENALTY_WELDED 15

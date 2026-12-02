@@ -17,15 +17,21 @@ whole area is the user's: a bot does what a player does with the same tools, at 
   alone for two minutes.
 - **Hands.** Every click comes a beat after the last (`human_pause()`, `hand_beat()`), a tool is drawn into the active hand before it is
   used (`ready_in_hand()`), and between jobs what is in the hands goes back in the bag or on the belt (`tidy_hands()`). Something set
-  down "for a moment" is gone back for, unless it can't be reached.
+  down "for a moment" is gone back for, unless it can't be reached. A route search (`can_path_through_space()` and its like) only
+  looks: whatever it finds is done afterwards, as an input of its own. What it was dragging and lost on the way (a bump in a crowd, a
+  swap of places) is gone back for, up to three times a walk, when it lies within three tiles: `go_back_for_load()`.
 - **Hazards and reflexes.** Out of flames, a beam, a tesla's reach, the crystal's radiation; back out of a pool; a push-off in zero-g or a
   throw to drift back to the hull; Resist against a grip, cuffs or a locker; a word, a shove or a fight, by temper, for what somebody
   does to it; the thing knocked out of its hand picked back up.
 - **Self-care and equipment.** Bandages and patches for itself, then Medbay's sleeper; a refill of its oxygen tank from a canister, a
-  tank dispenser or the suit's storage; hardsuit, mask, boots and jetpack for engineers and atmos techs who work outside; fire,
-  contamination and radiation-storm responses for the jobs they belong to.
-- **Knowing.** A bot only knows where things are as the map put them, or where it has seen them (`bot_knowledge.dm`); what it has heard,
-  seen and been told is its own memory (`bot_memory.dm`), which other areas answer questions from.
+  tank dispenser or the suit's storage (the tank in, the pressure turned up, the valve opened: a beat each); hardsuit, mask, boots and
+  jetpack for engineers and atmos techs who work outside (the Chief Engineer's magboots are switched on a beat before the first step
+  off the floor: `sync_magpulse()`); fire, contamination and radiation-storm responses for the jobs they belong to. Gear that comes off
+  again (the EVA suit and the magboots' pulse, a fire suit and helmet and mask worn for work in bad air) comes off a piece at a time, a
+  beat apart (`take_eva_gear_off()`, `take_off_air_kit()`); an extinguisher is drawn, its safety taken off and sprayed a beat apart.
+- **Knowing.** A bot only knows where things are as the map put them, or where it has seen them (`bot_knowledge.dm`): that includes what is
+  in a shut locker, which is known only as the map filled it (a crowbar put in since is nobody's knowledge until somebody sees it go in
+  or opens it); what it has heard, seen and been told is its own memory (`bot_memory.dm`), which other areas answer questions from.
 
 ## Files
 
@@ -81,6 +87,10 @@ whole area is the user's: a bot does what a player does with the same tools, at 
 | --- | --- | --- |
 | `BOT_STEP_WAIT`, `BOT_STEP_FLOAT_WAIT`, `BOT_STEP_RETRY`, `BOT_STUCK_CHECK` | `bot_movement.dm` | Walk waits, in deciseconds |
 | `BOT_STRONG_FORCE`, `BOT_FIREAXE_FORCE`, `BOT_STRIP_FUEL` | `bot_items.dm` | What counts as a weapon that smashes; welder fuel for shielded doors |
+| `BOT_BLOCKER_TRIES`, `BOT_BLOCKER_REST_*`, `BOT_*_BUTTON_WAIT`, `BOT_SUSPEND_LIMIT`, `BOT_*_RETRY` | `bot_items.dm` | Failures at one obstacle before it is given up and for how long it's left; a pressed button's wait; fetches per goal; the fuel and axe trips |
+| `BOT_HAUL_REGRABS`, `BOT_HAUL_REGRAB_RANGE` | `bot_movement.dm` | How often a walk goes back for what it was dragging and lost, and how far back |
+| `BOT_TANK_LOW`, `BOT_TANK_REFILL_TO`, `BOT_TANK_RUNNING_OUT` | `goals/refill_internals.dm` | When a tank counts as low, how far it's refilled, when nothing else matters but air |
+| `BOT_PENALTY_AIRLOCK*`, `BOT_PENALTY_WELDED` | `__DEFINES/~hippie_defines/bots_ai.dm` | The price of a shut or welded airlock in a route search, with the window and grille prices |
 | `BOT_GRUDGE_*`, `BOT_GRIP_PATIENCE`, `BOT_CUFFED_PATIENCE` | `bot_reflexes.dm` | Anger limits and patience |
 | `BOT_HAZARD_*` | `bot_hazards.dm` | Ranges and refresh of the hazard map |
 | `BOT_ALARM_RETRY` | `goals/respond_to_contamination.dm` | How long an unreachable air alarm is left |
@@ -97,7 +107,10 @@ Run any with `NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "<filter>" <runs>` after 
 `tools/bot_gym/ab_gym.sh "<filter>" N <fix files>`. Where they are:
 
 - `gym/scenarios_bm5_movement.dm`: the card in the other hand, a door it gave up on, what it set down or had knocked away and can't reach, an air
-  alarm it can't reach or can't unlock, a weapon it can see beyond the window it is breaking, a blocked MULE, two bots walking towards each other.
+  alarm it can't reach or can't unlock, a weapon it can see beyond the window it is breaking, a blocked MULE, two bots walking towards each other;
+  a route query that leaves the magboots alone, a shut locker's tool nobody saw go in, the canister's panel clicked a beat at a time, the fire
+  kit taken off a piece at a time, the extinguisher's safety and spray a beat apart, a monkey that comes loose on a haul and is gone back for,
+  and (on the station's own map, `MAP=hippiestation`) a geneticist taking a monkey out of the pen.
 - `scenarios_doors.dm`, `scenarios_breach.dm`, `scenarios_clear_way.dm`: doors, forcing things, shoving and climbing.
 - `scenarios_internals.dm`, `scenarios_jetpack.dm`, `scenarios_cold.dm`: tank, jetpack, heat and cold.
 - `scenarios_knowledge.dm`, `scenarios_human.dm`: what it knows, and the human pace (hands, walking, pauses).
@@ -121,4 +134,12 @@ Filters worth running together after a change here: `"door|doctor: a patient beh
   walk now fails at once with "no path" instead of at the MULE. A player can't swap with, push or pull a MULE (harm intent, strong `move_resist`).
 - No general brake on a bot that gives up four or five goals in a second at one place: the fixes above are for the causes found (a door it can't
   open, an item it can't walk to, a weapon behind the window, an alarm it can't reach).
+- A bot hauling something through a crowd that won't move (a pen of monkeys, a queue) still waits up to twenty seconds on the one in its way:
+  only a bot or a small pet steps aside at "coming through", and a swap of places leaves what's dragged behind. A tow that does come loose is
+  gone back for (`go_back_for_load()`). The geneticist's five give-ups in a minute at the monkey pen (bm5_ev1 run9) were not reproduced on the
+  station's own map with no other crew about: that scenario passes without the fix too, and the one that proves it is a monkey knocked loose
+  in the gym's corridor. What broke the tow in the batch (other crew bumping a bot that stood waiting in the doorway with the monkey) wants a
+  shift to show.
+- Slips (`foundation/slips.dm`) draw the peel and throw or drop it in the same instant. A beat between the two was tried and left out: the
+  foe is on top of it by then and the trick fails or the bot dies, in the gym's own fight.
 - "Engineer hauling an emitter waits for somebody stood in the doorway" and "wizard: a spell nearly ready" fail on the base build too.

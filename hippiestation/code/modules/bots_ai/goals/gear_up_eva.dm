@@ -70,6 +70,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 
 // Deliberately narrower than "every job with a loadout entry above" - see the big
 // comment at the top of this file for why.
+/// The jobs gear_up_for_eva starts for by itself: the three engineering ones, whose work goes out into space.
 /datum/bot_brain/proc/is_eva_job()
 	var/role = work_role()
 	return role == "Station Engineer" || role == "Chief Engineer" || role == "Atmospheric Technician"
@@ -111,6 +112,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 // suited-but-bootless bot cross a real, player-reachable space tile via push-off physics
 // same as a real player without magboots can, there's no actual survival gap left for
 // these two jobs to compensate for by fetching gear they can't get to anyway.
+/// The magboots its job's loadout names, or null (only the Chief Engineer's has them: see the note above).
 /datum/bot_brain/proc/get_job_boots_type()
 	var/list/loadout = get_eva_loadout()
 	return loadout ? loadout["boots"] : null
@@ -119,12 +121,20 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 // suit_storage_unit subtype in the base game - the CE's own is mapped in their office,
 // separate from the general engineering one. Same mechanism, same proc, for every role -
 // just a different preferred type per job, pulled from the same table.
+/// The suit storage unit made for its job (the Chief Engineer's, the atmos techs'...), or null.
 /datum/bot_brain/proc/get_preferred_ssu_type()
 	var/list/loadout = get_eva_loadout()
 	return loadout ? loadout["ssu"] : null
 
 /// Most storage units find_eva_ssu() asks the way to in one look: each is a route search or several.
 #define BOT_EVA_SSU_TRIES 3
+/// How far off (tiles) a unit is still worth the trip, and how long one it found no way to is left alone.
+#define BOT_EVA_SSU_RANGE 100
+#define BOT_EVA_SSU_REST (10 MINUTES)
+/// After a failed suit-up the next try waits this long (a random time in it) times the failures in a row, up to BOT_EVA_FAILURES_MAX of them.
+#define BOT_EVA_RETRY_MIN (2 MINUTES)
+#define BOT_EVA_RETRY_MAX (4 MINUTES)
+#define BOT_EVA_FAILURES_MAX 4
 
 /datum/bot_brain
 	/// Storage units it found no way to by doors its ID opens: weakref -> when to think of them again (find_eva_ssu()).
@@ -139,6 +149,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 // do before, behind any door: an engineer whose department's units were empty went for the Captain's in the Captain's Quarters, found
 // no way in, gave up, and went again a few minutes later, four times over ten minutes and more (giveup_loops.py: 39 of 55
 // raid_suit_storage_unit give-ups in three batches were "no path to the floor (Captain's Quarters)").
+/// The unit to raid: its job's own first, else any with something left in it, nearest first, and only one it can walk to by doors its ID opens. Null if there's none.
 /datum/bot_brain/proc/find_eva_ssu()
 	var/preferred = get_preferred_ssu_type()
 	var/list/scored = list()
@@ -148,7 +159,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 		if(!S.suit && !S.mask && !S.storage)
 			continue //empty - nothing left to raid
 		var/dist = get_dist(owner, S)
-		if(dist > 100)
+		if(dist > BOT_EVA_SSU_RANGE)
 			continue
 		if(LAZYACCESS(eva_ssus_out_of_reach, WEAKREF(S)) > world.time)
 			continue
@@ -163,11 +174,13 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 		tries++
 		if(can_walk_lawfully_to(best)) //bot_doors.dm
 			return best
-		LAZYSET(eva_ssus_out_of_reach, WEAKREF(best), world.time + 10 MINUTES)
+		LAZYSET(eva_ssus_out_of_reach, WEAKREF(best), world.time + BOT_EVA_SSU_REST)
 		bot_log(src, "no way to [best] in [get_area_name(best)] that my ID opens - not that one")
 	return null
 
 #undef BOT_EVA_SSU_TRIES
+#undef BOT_EVA_SSU_RANGE
+#undef BOT_EVA_SSU_REST
 
 // True when the bot's immediate surroundings are hazardous enough that a real engineer
 // would actually clip their mag-boots down - no gravity, a hull breach (pressure under
@@ -185,6 +198,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 // hazardous tile" alone would leave a real gap where the bot could already be mid-route
 // onto space with mag-pulse still off. Reacting one tile early closes that gap in
 // practice, since a bot approaching a room boundary crosses several ordinary tiles first.
+/// Whether where it stands calls for the magboots' pulse on: no gravity, a fire, a breach, or space next to it (air_under_threat()).
 /datum/bot_brain/proc/needs_mag_pulse()
 	var/turf/T = get_turf(owner)
 	if(!T)
@@ -288,7 +302,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 		if(pulse_matters && boots.magpulse != needs_mag_pulse())
 			EVA_NOT_READY("[boots] mag-pulse is [boots.magpulse ? "on" : "off"], needs to be [needs_mag_pulse() ? "on" : "off"]")
 			return FALSE
-	if(eva_unready_logged)
+	if(pulse_matters && eva_unready_logged)
 		eva_unready_logged = ""
 		bot_log_verbose(src, "is_eva_ready: TRUE")
 	return TRUE
@@ -305,6 +319,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 // bot_movement.dm). No bot_log_verbose here unlike is_eva_ready() - this gets called
 // once per candidate turf during pathfinding, not once per readiness check, so logging
 // every call would flood the log for no benefit.
+/// Suit and helmet, mask and a tank on it, and air to spare: it can live in vacuum, only without the grip magboots give.
 /datum/bot_brain/proc/is_space_protected_without_boots()
 	var/obj/item/clothing/suit/space/hardsuit/suit = owner.wear_suit
 	if(istype(suit) ? !suit.suittoggled : !in_plain_space_suit())
@@ -339,6 +354,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 // click on every look, from any caller, nowhere near a person's pace (bm5 review). A route query
 // only looks. The walk flips them: sync_magpulse(), a beat of its own, in bot_step_towards() just
 // before the step that leaves the floor, and equip_eva_gear() does it for gearing up.
+/// Whether route searches may cross open space: only dressed for it (is_eva_ready(FALSE)) and with a jetpack running (an operative's, one it will switch on). Only looks; the magboots are switched by sync_magpulse().
 /datum/bot_brain/proc/can_path_through_space()
 	if(!is_eva_ready(FALSE) || (low_air_stay_in && !op_team)) //an operative has nowhere to refill, and the hardsuit's jetpack drinks from the same small tank
 		return FALSE
@@ -413,8 +429,8 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 
 /// Longer each time running: no suit to be had is likely still none in a few minutes (2-4 minutes, then 4-8, 6-12, 8-16).
 /datum/bot_goal/gear_up_for_eva/on_give_up(datum/bot_brain/bot)
-	bot.eva_gearing_failures = min(bot.eva_gearing_failures + 1, 4)
-	bot.eva_gearing_blocked_until = world.time + rand(2 MINUTES, 4 MINUTES) * bot.eva_gearing_failures
+	bot.eva_gearing_failures = min(bot.eva_gearing_failures + 1, BOT_EVA_FAILURES_MAX)
+	bot.eva_gearing_blocked_until = world.time + rand(BOT_EVA_RETRY_MIN, BOT_EVA_RETRY_MAX) * bot.eva_gearing_failures
 
 /datum/bot_strategy/gear_up/New()
 	. = ..()
@@ -439,6 +455,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 	/// Its own kind of hardsuit wasn't to be had, so it went for any it could lawfully get.
 	var/tried_any_hardsuit = FALSE
 
+/// One look at the kit and the next piece of it: from the unit first, then what's still missing (suit, mask, tank, boots, helmet) fetched or put on. Works out what's missing afresh each time. SUCCESS once is_eva_ready().
 /datum/bot_step/equip_eva_gear/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	var/suit_type = bot.get_job_hardsuit_type()
@@ -631,6 +648,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 /datum/bot_strategy/raid_ssu/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
+/// At the unit: the door open, then a dispense and a pick-up for each piece, a beat apart.
 /datum/bot_step/raid_ssu/execute(datum/bot_brain/bot)
 	var/obj/machinery/suit_storage_unit/SSU = bot.current_goal?.target
 	if(!SSU || QDELETED(SSU))
@@ -695,6 +713,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 	interval_min = 60
 	interval_max = 120
 
+/// Back inside in air it can breathe, with no hole to patch: starts take_eva_gear_off() for a slow EVA suit and the magboots' pulse. TRUE if it started.
 /datum/bot_duty/eva_gear_off/try_start(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	var/turf/T = get_turf(H)
@@ -751,3 +770,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 /// Still in air it can breathe, on its feet and not in a fight, after a beat of taking the EVA gear off (take_eva_gear_off()): the gear stays on if not.
 /datum/bot_brain/proc/eva_gear_off_still_fine()
 	return !QDELETED(owner) && owner.stat == CONSCIOUS && !owner.incapacitated() && state != BOT_STATE_COMBAT && air_is_breathable() && !air_under_threat()
+
+#undef BOT_EVA_RETRY_MIN
+#undef BOT_EVA_RETRY_MAX
+#undef BOT_EVA_FAILURES_MAX

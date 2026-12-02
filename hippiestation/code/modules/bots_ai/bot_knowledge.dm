@@ -13,6 +13,13 @@
 
 /// Seen things a bot keeps track of at most (oldest go first)
 #define BOT_SEEN_ITEMS_MAX 400
+/// How long one answer to a player's "anyone seen a...?" holds the others back, so one bot answers (answer_where_to_get()).
+#define BOT_WHERE_ANSWERED_FOR (30 SECONDS)
+/// Somebody walking about under this share of their health is a casualty worth noting (note_casualty()).
+#define BOT_CASUALTY_HURT_SHARE 0.9
+/// Chance, in percent, a bot sets its suit sensors to tracking early in the shift: Medical, Security and the heads, and everybody else.
+#define BOT_SENSORS_CARE_PERCENT 85
+#define BOT_SENSORS_OTHER_PERCENT 55
 
 /obj/item
 	/// The tile the map put it on: common knowledge while it's still there (in whatever it came in, or not)
@@ -399,7 +406,7 @@ GLOBAL_LIST_INIT(bot_where_to_get_words, list("anyone seen", "anybody seen", "ha
 			best_dist = dist
 	if(!best)
 		return FALSE //nothing it knows of: somebody else may
-	GLOB.bot_where_answered[key] = world.time + 30 SECONDS
+	GLOB.bot_where_answered[key] = world.time + BOT_WHERE_ANSWERED_FOR
 	var/where = get_area_name(best, TRUE)
 	var/answer = istype(best, /obj/machinery/vending) ? "[best] in [where] sells them." : pick("There's one in [where].", "Try [where].", "[where] had one, last I saw.")
 	say_after_typing(bot_radio_prefix(radio_freq) + answer)
@@ -460,7 +467,7 @@ GLOBAL_LIST_INIT(bot_where_to_get_words, list("anyone seen", "anybody seen", "ha
 
 /// It saw somebody hurt, down or dead.
 /datum/bot_brain/proc/note_casualty(mob/living/carbon/human/H)
-	if(H.stat == CONSCIOUS && H.health >= H.maxHealth * 0.9)
+	if(H.stat == CONSCIOUS && H.health >= H.maxHealth * BOT_CASUALTY_HURT_SHARE)
 		return
 	LAZYINITLIST(casualties_seen)
 	var/datum/weakref/ref = WEAKREF(H)
@@ -508,7 +515,7 @@ GLOBAL_LIST_INIT(bot_where_to_get_words, list("anyone seen", "anybody seen", "ha
 	sensors_settled = TRUE
 	if(U.has_sensor != HAS_SENSORS) //none, or locked (a prisoner's)
 		return
-	var/chance = (is_medical_job() || is_security_job() || (work_role() in GLOB.command_positions)) ? 85 : 55
+	var/chance = (is_medical_job() || is_security_job() || (work_role() in GLOB.command_positions)) ? BOT_SENSORS_CARE_PERCENT : BOT_SENSORS_OTHER_PERCENT
 	if(prob(chance))
 		U.sensor_mode = SENSOR_COORDS
 		bot_log_verbose(src, "set my suit sensors to tracking")
@@ -520,3 +527,7 @@ GLOBAL_LIST_INIT(bot_where_to_get_words, list("anyone seen", "anybody seen", "ha
 #undef BOT_SOLD_OUT_MEMORY
 #undef BOT_VEND_BOTHER
 #undef BOT_SEEN_ITEMS_MAX
+#undef BOT_WHERE_ANSWERED_FOR
+#undef BOT_CASUALTY_HURT_SHARE
+#undef BOT_SENSORS_CARE_PERCENT
+#undef BOT_SENSORS_OTHER_PERCENT
