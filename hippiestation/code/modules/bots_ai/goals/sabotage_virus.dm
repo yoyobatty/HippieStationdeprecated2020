@@ -15,6 +15,9 @@
 // one of eleven plain chemicals, by how resistant it is: salt, sugar, orange juice, spaceacillin, saline-glucose, ethanol...). It
 // makes a pill of it at the dispenser, or takes an antiviral syringe out of the virus fridge for spaceacillin, and doses them. Nobody
 // in the bot crew did anything about a disease but say they'd noticed it.
+//
+// Entry points: /datum/bot_sabotage/virus (goals/sabotage.dm picks it); the crew's side is three duties (sample_the_sick, cure_the_sick,
+// feeling_ill, and the goals they start) that any bot with the right job or symptoms is offered.
 
 /// Symptoms a saboteur is after: they kill.
 GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /datum/symptom/flesh_eating, /datum/symptom/flesh_death, /datum/symptom/asphyxiation, /datum/symptom/alkali)))
@@ -28,12 +31,14 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 		return D
 	return null
 
+/// Whether any of the virus's symptoms is one that kills (GLOB.bot_lethal_symptoms).
 /proc/bot_virus_kills(datum/disease/advance/D)
 	for(var/datum/symptom/S as anything in D?.symptoms)
 		if(GLOB.bot_lethal_symptoms[S.type])
 			return TRUE
 	return FALSE
 
+/// The virus's symptoms as an english list, for the logs.
 /proc/bot_virus_symptoms(datum/disease/advance/D)
 	var/list/names = list()
 	for(var/datum/symptom/S as anything in D?.symptoms)
@@ -44,15 +49,18 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 // The saboteur
 // ---------------------------------------------------------------------------------------------
 
+/// A Virologist's plague: the flu culture and plasma worked up at the PanDEMIC until it kills, then a splash in the drinks on the bar.
 /datum/bot_sabotage/virus
 	id = "virus"
 	name = "a plague out of Virology"
 
+/// Virologists only, with a brew on them or the virus fridge's culture and plasma: 10.
 /datum/bot_sabotage/virus/weight(datum/bot_brain/bot)
 	if(bot.work_role() != "Virologist" && !(bot.gym_run && bot.owner.mind?.assigned_role == "Virologist"))
 		return 0
 	return (bot.carried_plague() || bot.virus_fridge()) ? 10 : 0
 
+/// With a brew carried, straight to the drinks; otherwise to the fridge.
 /datum/bot_sabotage/virus/start(datum/bot_brain/bot)
 	if(bot.carried_plague())
 		return bot.assign_goal(new /datum/bot_goal/sabotage_spike_drinks(src))
@@ -77,6 +85,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 			return B
 	return null
 
+/// Making the plague: the fridge's culture and plasma, a beaker, the PanDEMIC, then drops of plasma until it does what it wants.
 /datum/bot_goal/sabotage_virus
 	doing = "working in Virology"
 	breaks_in = TRUE
@@ -85,6 +94,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	/// Back at it with ground plasma (/datum/bot_goal/sabotage_grind_plasma): the brew's started already, and there's no grinding again.
 	var/resumed = FALSE
 
+/// `F`: the virus fridge; `A`: the act; `resume`: a beaker it's got started already (back with more ground plasma).
 /datum/bot_goal/sabotage_virus/New(obj/machinery/smartfridge/F, datum/bot_sabotage/A, obj/item/reagent_containers/glass/beaker/resume)
 	. = ..()
 	target = F
@@ -93,12 +103,14 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 		brew = resume
 		resumed = TRUE
 
+/// The fridge, or (resumed) the PanDEMIC.
 /datum/bot_goal/sabotage_virus/resolve_target(datum/bot_brain/bot)
 	if(resumed)
 		target = bot.nearest_pandemic() || bot.owner
 	else if(QDELETED(target))
 		target = bot.virus_fridge()
 
+/// The takings from the fridge and a beaker (unless resumed), a walk to the PanDEMIC, and the brewing.
 /datum/bot_goal/sabotage_virus/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = resumed ? list() : list(new /datum/bot_step/move_to(), new /datum/bot_step/take_virus_makings(), new /datum/bot_step/get_virus_beaker())
@@ -110,6 +122,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	S.steps += new /datum/bot_step/paced/evolve_virus(src)
 	return list(S)
 
+/// Not lethal and the lab has plasma sheets and a grinder: more plasma first. Otherwise the drinks.
 /datum/bot_goal/sabotage_virus/on_success(datum/bot_brain/bot)
 	var/datum/disease/advance/D = bot_virus_in(brew)
 	if(!resumed && D && !bot_virus_kills(D) && bot.plasma_to_grind() && bot.virology_grinder())
@@ -134,6 +147,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 			return R
 	return null
 
+/// Plasma sheets ground into a beaker, for a brew that's run out of drops.
 /datum/bot_goal/sabotage_grind_plasma
 	doing = "working in Virology"
 	breaks_in = TRUE
@@ -159,9 +173,11 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_plasma_sheet(), to_grinder, new /datum/bot_step/grind_plasma())
 	return list(S)
 
+/// Back to the brewing with the ground plasma.
 /datum/bot_goal/sabotage_grind_plasma/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/sabotage_virus(null, act, brew)))
 
+/// On to the drinks with what it's got.
 /datum/bot_goal/sabotage_grind_plasma/on_give_up(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/sabotage_spike_drinks(act)))
 
@@ -212,6 +228,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 		owner.dropItemToGround(held)
 		LAZYADD(set_down_items, held)
 
+/// The nearest working PanDEMIC on this level (in the gym, in its own arena).
 /datum/bot_brain/proc/nearest_pandemic()
 	var/obj/machinery/computer/pandemic/best
 	for(var/obj/machinery/computer/pandemic/P as anything in bot_instances_of(/obj/machinery/computer/pandemic))
@@ -252,6 +269,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 /datum/bot_step/get_virus_beaker
 	var/fetched = FALSE
 
+/// An empty beaker to brew in: one it has or one fetched (once). FAIL if there's none.
 /datum/bot_step/get_virus_beaker/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/sabotage_virus/G = bot.current_goal
 	if(!istype(G))
@@ -276,6 +294,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	var/waiting_since = 0
 	var/poured_culture = FALSE
 	var/drops = 0
+	/// Whether it's got what it wanted (or can't).
 	var/done = FALSE
 
 /datum/bot_step/paced/evolve_virus/New(datum/bot_goal/sabotage_virus/G)
@@ -286,6 +305,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	waiting_since = world.time
 	return goal?.brew && !QDELETED(goal.brew)
 
+/// Waits for nobody watching (a saboteur); the culture into the beaker; then plasma five units at a time with a look at the symptoms after each, until virus_done() or the plasma's gone or the beaker's full.
 /datum/bot_step/paced/evolve_virus/do_click(datum/bot_brain/bot)
 	var/obj/item/reagent_containers/glass/beaker/B = goal.brew
 	if(done || QDELETED(B))
@@ -347,6 +367,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 /datum/bot_step/paced/evolve_virus/proc/virus_done(datum/disease/advance/D)
 	return bot_virus_kills(D)
 
+/// What the log says the virus does when it's done: "kills" here.
 /datum/bot_step/paced/evolve_virus/proc/virus_done_words()
 	return "kills"
 
@@ -354,6 +375,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 /datum/bot_step/paced/evolve_virus/proc/unwatched(datum/bot_brain/bot)
 	return bot.sabotage_unwatched(waiting_since)
 
+/// SUCCESS with a virus of more than the flu's one symptom in the beaker.
 /datum/bot_step/paced/evolve_virus/finish(datum/bot_brain/bot)
 	var/datum/disease/advance/D = bot_virus_in(goal.brew)
 	if(!D || length(D.symptoms) <= 1)
@@ -367,6 +389,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	breaks_in = TRUE
 	var/datum/bot_sabotage/act
 	var/spiked = 0
+	/// The glasses it's done (it doesn't go back to them).
 	var/list/done_glasses
 
 /datum/bot_goal/sabotage_spike_drinks/New(datum/bot_sabotage/A, spiked_so_far = 0, list/glasses)
@@ -375,6 +398,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	spiked = spiked_so_far
 	done_glasses = glasses || list()
 
+/// The nearest glass of something on the bar it hasn't spiked, with room for five units more.
 /datum/bot_goal/sabotage_spike_drinks/resolve_target(datum/bot_brain/bot)
 	target = null
 	if(!bot.carried_plague())
@@ -393,6 +417,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/spike_drink(src))
 	return list(S)
 
+/// On to the next glass, up to five; then it counts the act done and lays low.
 /datum/bot_goal/sabotage_spike_drinks/on_success(datum/bot_brain/bot)
 	spiked++
 	done_glasses += target
@@ -405,6 +430,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	bot.sabotage_finished(act, "the Bar ([spiked] drinks)")
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/lay_low()))
 
+/// Five units of the plague into a glass, with nobody watching.
 /datum/bot_step/paced/spike_drink
 	max_clicks = 10
 	var/datum/bot_goal/sabotage_spike_drinks/goal
@@ -419,6 +445,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	waiting_since = world.time
 	return TRUE
 
+/// Beside the glass, with the beaker still in the bag, and unwatched (or out of patience): the pour. FALSE if the glass has gone, or it's too far.
 /datum/bot_step/paced/spike_drink/do_click(datum/bot_brain/bot)
 	var/obj/item/reagent_containers/food/drinks/drinkingglass/G = goal.target
 	var/obj/item/reagent_containers/glass/beaker/B = bot.carried_plague()
@@ -529,6 +556,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 			return TRUE
 	return FALSE
 
+/// A blood sample off the nearest sick-looking person in sight whose virus the analyzer doesn't show.
 /datum/bot_duty/sample_the_sick/try_start(datum/bot_brain/bot)
 	if(bot.saboteur || !bot.nearest_pandemic())
 		return FALSE
@@ -539,6 +567,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 		return bot.assign_goal(new /datum/bot_goal/sample_virus(H))
 	return FALSE
 
+/// A syringe of blood from a patient, read at the PanDEMIC, and what cures it said on the radio.
 /datum/bot_goal/sample_virus
 	lawful = TRUE
 	doing = "taking a blood sample"
@@ -548,6 +577,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	. = ..()
 	target = patient
 
+/// The patient, while they're alive; they're asked to hold still.
 /datum/bot_goal/sample_virus/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = target
 	if(!istype(H) || QDELETED(H) || H.stat == DEAD)
@@ -555,6 +585,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 		return
 	H.bot_brain?.wait_for_doctor(bot)
 
+/// A syringe, the patient, the draw, a walk to the PanDEMIC and the reading.
 /datum/bot_goal/sample_virus/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/get_sample_syringe(), new /datum/bot_step/move_to(), new /datum/bot_step/draw_sample())
@@ -566,10 +597,12 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 		S.steps += new /datum/bot_step/read_sample()
 	return list(S)
 
+/// The patient is left two minutes.
 /datum/bot_goal/sample_virus/on_give_up(datum/bot_brain/bot)
 	if(target)
 		LAZYSET(bot.uncurable_patients, WEAKREF(target), world.time + 2 MINUTES)
 
+/// An empty syringe: one it has, or one fetched (once).
 /datum/bot_step/get_sample_syringe
 	var/fetched = FALSE
 
@@ -589,6 +622,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	fetch.lawful = TRUE
 	return bot.suspend_goal_for(fetch) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
+/// "Hold still" and the draw. FAIL if there's no virus in the syringe after.
 /datum/bot_step/draw_sample/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/sample_virus/G = bot.current_goal
 	var/mob/living/carbon/human/patient = G?.target
@@ -673,6 +707,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	interval_min = 30
 	interval_max = 60
 
+/// The cure for whoever's sick that it knows of: a dose it has, an antiviral from the fridge, or a brew; otherwise the patient is written off ten minutes.
 /datum/bot_duty/cure_the_sick/try_start(datum/bot_brain/bot)
 	if(bot.saboteur)
 		return FALSE
@@ -704,12 +739,14 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	LAZYSET(bot.uncurable_patients, WEAKREF(patient), world.time + 10 MINUTES)
 	return FALSE
 
+/// A smart fridge with an antiviral syringe in it that it can walk to.
 /datum/bot_brain/proc/antiviral_fridge()
 	for(var/obj/machinery/smartfridge/F as anything in bot_instances_of(/obj/machinery/smartfridge))
 		if(F.z == owner.z && !(F.stat & (BROKEN|NOPOWER)) && (locate(/obj/item/reagent_containers/syringe/antiviral) in F) && (!gym_run || get_area(F) == get_area(owner)) && can_walk_lawfully_to(F))
 			return F
 	return null
 
+/// A syringe of spaceacillin out of the virus fridge.
 /datum/bot_goal/fetch_antiviral
 	lawful = TRUE
 	doing = "fetching spaceacillin"
@@ -723,9 +760,11 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_antiviral())
 	return list(S)
 
+/// Straight on to curing whoever it was for.
 /datum/bot_goal/fetch_antiviral/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/cure_the_sick), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
+/// The syringe released into a free hand and put away.
 /datum/bot_step/take_antiviral/execute(datum/bot_brain/bot)
 	var/obj/machinery/smartfridge/F = bot.current_goal?.target
 	var/obj/item/reagent_containers/syringe/antiviral/S = istype(F) ? (locate() in F) : null
@@ -747,6 +786,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 /datum/bot_goal/cure_patient
 	lawful = TRUE
 	doing = "seeing to a patient"
+	/// The reagent that cures the patient's virus.
 	var/cure
 
 /datum/bot_goal/cure_patient/New(mob/living/carbon/human/patient, cure_type)
@@ -766,6 +806,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/give_cure())
 	return list(S)
 
+/// Left three minutes.
 /datum/bot_goal/cure_patient/on_give_up(datum/bot_brain/bot)
 	if(target)
 		LAZYSET(bot.uncurable_patients, WEAKREF(target), world.time + 3 MINUTES)
@@ -774,6 +815,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 /datum/bot_step/give_cure
 	var/chases = 0
 
+/// Beside them (a few steps after them if they move on): the pill or syringe in. SUCCESS if the cure's in them.
 /datum/bot_step/give_cure/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/cure_patient/G = bot.current_goal
 	var/mob/living/carbon/human/patient = G?.target
@@ -827,6 +869,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 /datum/bot_duty/feeling_ill/applies_to(datum/bot_brain/bot)
 	return !bot.is_medical_job()
 
+/// Well along with something curable (stage 3): to a medic, once every six minutes.
 /datum/bot_duty/feeling_ill/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_ill_visit || bot.saboteur || bot.gone_loud() || !bot_feels_ill(bot.owner))
 		return FALSE
@@ -860,6 +903,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 		return best
 	return nearest_pandemic() //Virology, then: the nearest, and in the Bot Gym its own arena's
 
+/// Going to a medic to be seen about being ill.
 /datum/bot_goal/see_a_doctor
 	lawful = TRUE
 	doing = "going to see a doctor"
@@ -882,6 +926,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	max_clicks = 30
 	var/ends_at = 0
 
+/// Says so and lets Medbay know it's ill; starts a minute's wait.
 /datum/bot_step/paced/wait_to_be_seen/start(datum/bot_brain/bot)
 	ends_at = world.time + 60 SECONDS
 	var/atom/A = bot.current_goal?.target
@@ -893,6 +938,7 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	GLOB.bot_sick_known[WEAKREF(bot.owner)] = world.time //told them: they know who's sick, if not what with
 	return TRUE
 
+/// Stands about (still, fidgeting) until dosed, well, or the minute's up.
 /datum/bot_step/paced/wait_to_be_seen/do_click(datum/bot_brain/bot)
 	if(world.time > ends_at || !bot_feels_ill(bot.owner))
 		return FALSE

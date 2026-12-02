@@ -2,6 +2,9 @@
 // Captain round (2026-11-10) the Captain killed twenty of the crew one at a time, and the rest went on asking for arcade partners, going
 // exploring and reading out research. "Who's alive?" and "who's killing everyone?" on Common got no answer at all. The user's ruling: panic.
 // No small talk or idle errands, people hide or group up, and those questions get answered, even telling the killer "you are".
+//
+// Entry points: answer_massacre_question() is called from the chat code (bot_chatter.dm on_heard_speech()); /datum/bot_duty/group_up is
+// asked every 1.5-3 s of anybody who isn't Security or an antagonist.
 
 /// Whoever last hurt each of the dead, as the radio's been shouting it and a forensic scan would turn it up: name -> bodies. Counted now and then.
 GLOBAL_LIST_EMPTY(bot_body_counts)
@@ -148,6 +151,7 @@ GLOBAL_LIST_EMPTY(bot_alive_answers)
 /datum/bot_brain
 	/// When it last got to somebody to stick with, and until when it's done with that for a while (the duty below)
 	var/group_up_since = 0
+	/// Not before this: the rest after a spell of sticking together.
 	var/group_up_rest_until = 0
 
 /// Two of the crew near it, up and about, not the killer: safety in numbers. One will do if there's hardly anybody left.
@@ -189,6 +193,7 @@ GLOBAL_LIST_EMPTY(bot_alive_answers)
 			best_score = score
 	return best
 
+/// With three of the crew dead and the killer about, the rest stick together.
 /datum/bot_duty/group_up
 	name = "sticking together"
 	tier = BOT_DUTY_URGENT
@@ -196,6 +201,7 @@ GLOBAL_LIST_EMPTY(bot_alive_answers)
 	interval_min = 15
 	interval_max = 30
 
+/// Not for Security, traitors or the loud. With company already it stays put (holding_duty); otherwise it goes to the best group.
 /datum/bot_duty/group_up/try_start(datum/bot_brain/bot)
 	if(world.time < bot.group_up_rest_until || bot.is_security_job() || bot.bot_traitor || bot.op_team || bot.gone_loud() || bot.fights_back_now())
 		return FALSE
@@ -223,8 +229,10 @@ GLOBAL_LIST_EMPTY(bot_alive_answers)
 
 /datum/bot_goal/group_up
 	doing = "getting to the others"
+	/// The killer it's keeping away from (weakref).
 	var/datum/weakref/killer
 
+/// The best group to join, if it can walk to it.
 /datum/bot_goal/group_up/resolve_target(datum/bot_brain/bot)
 	target = bot.group_to_join(killer?.resolve())
 	if(target && !bot.can_walk_lawfully_to(target))
@@ -235,6 +243,7 @@ GLOBAL_LIST_EMPTY(bot_alive_answers)
 	S.steps = list(new /datum/bot_step/move_to())
 	return list(S)
 
+/// Holds there; sometimes says so.
 /datum/bot_goal/group_up/on_success(datum/bot_brain/bot)
 	bot.group_up_since = world.time
 	bot.holding_duty = bot_duty_of(/datum/bot_duty/group_up)

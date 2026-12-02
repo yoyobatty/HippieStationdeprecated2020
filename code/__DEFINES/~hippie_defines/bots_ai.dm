@@ -105,3 +105,7 @@
 /// How long a bot that has just reacted to something it overheard (not said to it) waits before reacting to another, 8 to 20 seconds (bot_chatter.dm, bot_conversation.dm)
 #define BOT_REACTION_GAP_MIN (8 SECONDS)
 #define BOT_REACTION_GAP_MAX (20 SECONDS)
+// bm5 antags
+/// How long a wizard or an operative leaves somebody it couldn't get to alone before it picks them again (robust_rested, goals/wizard.dm,
+/// goals/nuke_ops.dm): the nearest man in view behind a door it won't force was picked again the moment the goal was dropped
+#define BOT_ANTAG_TARGET_REST (30 SECONDS)

@@ -13,6 +13,9 @@
 //  5. For a Virologist, a virus of its own: the lab's flu and plasma until it heals, and a gulp of it.
 // And it relies on them: hurt in a fight it slaps a patch on and fights on instead of running while it's got one, and it shoots
 // with whatever it printed (try_shoot_at(), bot_fighting.dm).
+//
+// Entry points: /datum/bot_duty/power_ladder (every 1-2 minutes, for the powergamer playstyle) calls climb_power_ladder(); the mid-fight heal
+// and the laser eyes hook into the fight code (try_run_for_it(), try_attack_from_range(), bot_fighting.dm).
 
 /// Before a rung it couldn't manage is tried again.
 #define BOT_POWER_RUNG_REST (8 MINUTES)
@@ -41,17 +44,20 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 /datum/bot_brain
 	/// Rung -> when it's next worth trying.
 	var/list/power_rests
+	/// Not before this: when it may next slap on a patch mid-fight.
 	var/next_power_heal = 0
 
 /datum/bot_brain/proc/is_powergamer()
 	return playstyle == BOT_STYLE_POWERGAMER
 
+/// The powergamer's ladder: access, powers, a virus, heals, nanites, a gun; a rung a look, each rested after a try.
 /datum/bot_duty/power_ladder
 	name = "powergaming"
 	priority = 16 //before stocking up: the kit's the bottom rung
 	interval_min = 1 MINUTES
 	interval_max = 2 MINUTES
 
+/// The next rung it hasn't rested; FALSE for anybody who isn't a powergamer, or is busy fighting, hurt or boarding the shuttle.
 /datum/bot_duty/power_ladder/try_start(datum/bot_brain/bot)
 	if(!bot.is_powergamer())
 		return FALSE
@@ -100,6 +106,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 				. += word
 				break
 
+/// Its card to the HoP's window for maintenance and the departments; how much it asks for depends on the HoP's strictness.
 /datum/bot_brain/proc/try_power_access()
 	var/list/missing = power_access_missing()
 	if(!length(missing) || !card_in_reach())
@@ -122,6 +129,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 /datum/bot_brain/proc/card_in_reach()
 	return !!owner.get_idcard(FALSE)
 
+/// Asking the HoP for access beyond its job's.
 /datum/bot_goal/job_transfer/access/power
 	doing = "asking the HoP for more access"
 
@@ -130,6 +138,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/await_transfer/access/power(add_access, access_names))
 	return list(S)
 
+/// Puts its card down for the HoP and says what it wants.
 /datum/bot_step/paced/await_transfer/access/power/start(datum/bot_brain/bot)
 	var/obj/item/card/id/card = bot.card_in_hand()
 	if(!card || !bot.owner.dropItemToGround(card))
@@ -185,6 +194,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 	var/datum/mutation/human/M = GET_INITIALIZED_MUTATION(path)
 	return istype(M) && who.dna.stability - M.instability >= 20
 
+/// The mutation this injector would give it, or null.
 /datum/bot_brain/proc/activator_gives(obj/item/dnainjector/activator/I)
 	return bot_injector_gives(I, owner)
 
@@ -250,6 +260,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 				best_rank = rank
 	return best
 
+/// An injector lying about or a stored gene to print; with nothing it can get to, it asks Genetics on the radio and waits.
 /datum/bot_brain/proc/try_power_genes()
 	if(!owner.has_dna() || power_mutations_had() >= 3)
 		return FALSE
@@ -283,16 +294,19 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 	S.steps = list(new /datum/bot_step/paced/await_activator())
 	return list(S)
 
+/// Waiting where it said it'd be for Genetics to put an injector down.
 /datum/bot_step/paced/await_activator
 	max_clicks = 3
 	var/give_up_at = 0
 	var/had = 0
 
+/// Starts the clock (BOT_POWER_WAIT_FOR_GENES) and counts its powers.
 /datum/bot_step/paced/await_activator/start(datum/bot_brain/bot)
 	give_up_at = world.time + BOT_POWER_WAIT_FOR_GENES
 	had = bot.power_mutations_had()
 	return TRUE
 
+/// A look every two seconds: an injector beside it is picked up and used. FALSE if nobody's answered the call in 20 seconds, or the time's up.
 /datum/bot_step/paced/await_activator/do_click(datum/bot_brain/bot)
 	if(world.time > give_up_at || (world.time > give_up_at - BOT_POWER_WAIT_FOR_GENES + BOT_POWER_WAIT_FOR_ANSWER && !bot.call_answered(/datum/bot_request_kind/genes)))
 		return FALSE //nobody's coming: two bots stood in maintenance for minutes on end waiting on nobody
@@ -307,6 +321,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 	wait_for = 2 SECONDS
 	return TRUE
 
+/// SUCCESS if it has one more power than at the start.
 /datum/bot_step/paced/await_activator/finish(datum/bot_brain/bot)
 	return bot.power_mutations_had() > had ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -322,6 +337,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 	doing = "taking somebody a power"
 	precedence = 1
 
+/// A Geneticist takes an injector to whoever asked (printed at the console, or one lying about); with neither, the call is handed back.
 /datum/bot_request_kind/genes/attend(datum/bot_brain/bot, datum/bot_request/R)
 	var/mob/living/carbon/human/who = R.caller_ref?.resolve()
 	if(!istype(who) || who == bot.owner)
@@ -345,8 +361,10 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 	var/obj/item/dnainjector/activator/injector
 	var/obj/machinery/computer/scan_consolenew/console
 	var/mutation
+	/// Who it's for (weakref).
 	var/datum/weakref/for_ref
 
+/// `who`: who the power's for; `I`: an injector to take; `C`: or a console to print at; `path`: the mutation to print.
 /datum/bot_goal/power_injector/New(mob/living/carbon/human/who, obj/item/dnainjector/activator/I, obj/machinery/computer/scan_consolenew/C, path)
 	. = ..()
 	for_ref = WEAKREF(who)
@@ -354,6 +372,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 	console = C
 	mutation = path
 
+/// The injector or the console, while they're usable.
 /datum/bot_goal/power_injector/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/who = for_ref?.resolve()
 	if(!who || who.stat == DEAD)
@@ -373,6 +392,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 /datum/bot_step/paced/print_mutator
 	max_clicks = 3
 
+/// The console's "mutator" with the stored gene (a short wait if it printed one in the last ten seconds), and the new injector picked up.
 /datum/bot_step/paced/print_mutator/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/power_injector/G = bot.current_goal
 	var/obj/machinery/computer/scan_consolenew/C = G?.console
@@ -403,6 +423,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 	var/datum/bot_goal/power_injector/G = bot.current_goal
 	return istype(G) && G.injector && bot.is_carried(G.injector) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
+/// Every injector it carries that gives it something, into its own arm.
 /datum/bot_step/inject_power/execute(datum/bot_brain/bot)
 	return bot.inject_activators() ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -410,6 +431,7 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 /datum/bot_step/paced/hand_over_injector
 	max_clicks = 60
 
+/// Over to whoever asked (hand_over pursuit), then put down at their feet with a word.
 /datum/bot_step/paced/hand_over_injector/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/power_injector/G = bot.current_goal
 	var/mob/living/who = G?.for_ref?.resolve()
@@ -462,12 +484,14 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 		else if(!GLOB.bot_harmless_symptoms[S.type])
 			return FALSE
 
+/// A virus in it that's good and nothing worse (bot_virus_good()).
 /datum/bot_brain/proc/has_good_virus()
 	for(var/datum/disease/advance/D in owner.diseases)
 		if(bot_virus_good(D))
 			return TRUE
 	return FALSE
 
+/// A Virologist's own virus: the saboteur's brew, kept at until it does good. Tried every 20 minutes.
 /datum/bot_brain/proc/try_power_virus()
 	if(work_role() != "Virologist" || has_good_virus())
 		return FALSE
@@ -475,6 +499,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	var/obj/machinery/smartfridge/F = virus_fridge()
 	return F ? assign_goal(new /datum/bot_goal/sabotage_virus/power(F)) : FALSE
 
+/// The same brew with nothing to hide and nothing to spike: it's for itself.
 /datum/bot_goal/sabotage_virus/power
 	doing = "working on a virus"
 	breaks_in = FALSE
@@ -482,11 +507,13 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 /datum/bot_goal/sabotage_virus/power/New(obj/machinery/smartfridge/F)
 	. = ..(F, null)
 
+/// As the saboteur's, but its last step is the powergamer's kind of brewing.
 /datum/bot_goal/sabotage_virus/power/get_strategies(datum/bot_brain/bot)
 	. = ..()
 	var/datum/bot_strategy/S = .[1]
 	S.steps[length(S.steps)] = new /datum/bot_step/paced/evolve_virus/power(src)
 
+/// Drinks it if it came out good; otherwise logs that it's no use.
 /datum/bot_goal/sabotage_virus/power/on_success(datum/bot_brain/bot)
 	var/datum/disease/advance/D = bot_virus_in(brew)
 	if(!bot_virus_good(D))
@@ -497,9 +524,11 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 /datum/bot_step/paced/evolve_virus/power/virus_done(datum/disease/advance/D)
 	return bot_virus_good(D)
 
+/// "does me good".
 /datum/bot_step/paced/evolve_virus/power/virus_done_words()
 	return "does me good"
 
+/// Nothing to hide: always.
 /datum/bot_step/paced/evolve_virus/power/unwatched(datum/bot_brain/bot)
 	return TRUE //nothing to hide
 
@@ -541,6 +570,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 			burn++
 	return list(brute, burn)
 
+/// A couple of each patch off a NanoMed, then healing pills from Chemistry (asked for on the radio, with a wait).
 /datum/bot_brain/proc/try_power_heals()
 	var/list/have = power_patches()
 	var/patched = have[1] >= BOT_POWER_PATCHES && have[2] >= BOT_POWER_PATCHES
@@ -626,9 +656,11 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	S.steps = list(new /datum/bot_step/paced/await_pills())
 	return list(S)
 
+/// Waiting where it said it'd be for Chemistry to put heal pills down.
 /datum/bot_step/paced/await_pills
 	max_clicks = 3
 	var/give_up_at = 0
+	/// How many heal pills it had when it started waiting.
 	var/had = 0
 
 /datum/bot_step/paced/await_pills/start(datum/bot_brain/bot)
@@ -636,6 +668,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	had = bot.carried_chems(BOT_POWER_HEAL_KIND)
 	return TRUE
 
+/// A look every two seconds: a heal pill beside it is picked up. FALSE if nobody took the call in 20 seconds, or the time's up.
 /datum/bot_step/paced/await_pills/do_click(datum/bot_brain/bot)
 	if(world.time > give_up_at || bot.carried_chems(BOT_POWER_HEAL_KIND) > had)
 		return FALSE
@@ -648,6 +681,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	wait_for = 2 SECONDS
 	return TRUE
 
+/// SUCCESS with more pills than at the start.
 /datum/bot_step/paced/await_pills/finish(datum/bot_brain/bot)
 	return bot.carried_chems(BOT_POWER_HEAL_KIND) > had ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -676,6 +710,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	var/mob/living/who = R.caller_ref?.resolve()
 	return who && who != bot.owner && bot.can_walk_lawfully_to(who)
 
+/// A chemist with a spare pill takes it over; with none it closes the call, says so, and makes a couple more next round (heals_owed).
 /datum/bot_request_kind/heal_chems/attend(datum/bot_brain/bot, datum/bot_request/R)
 	var/mob/living/carbon/human/who = R.caller_ref?.resolve()
 	if(!istype(who) || who == bot.owner)
@@ -706,6 +741,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	/// Heal pills a chemist means to make for others, on top of its own stock.
 	var/heals_owed = 0
 
+/// A chemist's wishlist with the heals it owes others on top.
 /datum/bot_brain/chem_wishlist()
 	. = ..()
 	var/list/wanted = .
@@ -717,6 +753,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	lawful = TRUE
 	doing = "taking somebody something"
 	var/obj/item/thing
+	/// To whom (weakref).
 	var/datum/weakref/for_ref
 
 /datum/bot_goal/hand_over/New(obj/item/I, mob/living/who)
@@ -724,6 +761,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	thing = I
 	for_ref = WEAKREF(who)
 
+/// The person, while they're alive and it's still carrying the thing.
 /datum/bot_goal/hand_over/resolve_target(datum/bot_brain/bot)
 	var/mob/living/who = for_ref?.resolve()
 	target = (!who || QDELETED(thing) || !bot.is_carried(thing) || who.stat == DEAD) ? null : who
@@ -750,6 +788,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	if(bot.heals_owed && bot_chem_kind_of(thing) == BOT_POWER_HEAL_KIND)
 		bot.heals_owed = max(0, bot.heals_owed - 1)
 
+/// The thing put down beside them with a word. FAIL if it's not in hand or they've gone.
 /datum/bot_step/put_down_for/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/hand_over/G = bot.current_goal
 	var/mob/living/who = G?.target
@@ -807,6 +846,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 // A gun
 // ---------------------------------------------------------------------------------------------
 
+/// The best gun the station's researched that a lathe it can use will make with what's in it.
 /datum/bot_brain/proc/try_power_gun()
 	if(find_carried_tool(/obj/item/gun))
 		return FALSE
@@ -843,6 +883,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	doing = "printing myself something"
 	chain_duty = null
 
+/// The gun that came out is picked up.
 /datum/bot_goal/print_design/power/on_success(datum/bot_brain/bot)
 	var/obj/machinery/rnd/production/L = target
 	for(var/obj/item/gun/G in get_turf(L))
@@ -853,6 +894,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 /datum/bot_goal/print_design/power/on_give_up(datum/bot_brain/bot)
 	return
 
+/// A pick-up goal for the printed item.
 /datum/bot_brain/proc/take_print(obj/item/I)
 	if(!QDELETED(I) && isturf(I.loc) && assign_goal(new /datum/bot_goal/take_item/exact(I)))
 		bot_log(src, "POWER: printed [I], picking it up")
@@ -875,6 +917,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 		return FALSE
 	return assign_goal(new /datum/bot_goal/get_nanites(C.chamber))
 
+/// Getting into the nanite chamber and asking Science to put nanites in.
 /datum/bot_goal/get_nanites
 	lawful = TRUE
 	exclusive = TRUE
@@ -904,6 +947,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	until = world.time + 2 MINUTES
 	return TRUE
 
+/// Into the chamber, a call to Science once, then a wait for an answer. FALSE if nobody comes.
 /datum/bot_step/paced/wait_in_chamber/do_click(datum/bot_brain/bot)
 	var/obj/machinery/nanite_chamber/N = bot.current_goal?.target
 	if(!istype(N) || QDELETED(N) || world.time > until || bot_has_nanites(bot.owner))
@@ -935,6 +979,7 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 		return FALSE
 	return TRUE
 
+/// Out of the chamber again either way. SUCCESS if it has nanites.
 /datum/bot_step/paced/wait_in_chamber/finish(datum/bot_brain/bot)
 	var/obj/machinery/nanite_chamber/N = bot.current_goal?.target
 	if(istype(N) && bot.owner.loc == N && !N.busy && !N.locked)
@@ -962,10 +1007,12 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 			return bot.can_walk_lawfully_to(C) ? C : null
 	return null
 
+/// Only a scientist who can get to the console of the chamber they're in.
 /datum/bot_request_kind/nanites/answered_by(datum/bot_brain/bot, datum/bot_request/R)
 	var/mob/living/who = R.caller_ref?.resolve()
 	return ..() && istype(who) && !bot_has_nanites(who) && console_for(bot, who)
 
+/// A scientist goes to the console and works it (run_nanite_chamber).
 /datum/bot_request_kind/nanites/attend(datum/bot_brain/bot, datum/bot_request/R)
 	var/mob/living/carbon/human/who = R.caller_ref?.resolve()
 	var/obj/machinery/computer/nanite_chamber_control/C = istype(who) && console_for(bot, who)

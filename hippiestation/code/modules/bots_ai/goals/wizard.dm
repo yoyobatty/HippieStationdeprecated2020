@@ -20,6 +20,9 @@
 //  - The staff stays in its hand, and comes out of the bag for a spell that needs it.
 //  - Robe or hat gone: back on from the floor or the bag, or off whoever took them once they're down.
 //  - In a fight: mutate first if it has it, a forcewall when hurt and cornered, smoke as it gets away, the curse on whoever's nearest.
+//
+// Entry points: bot_spawn_wizards() or the wizard antagonist's on_gain() sets bot_wizard; /datum/bot_duty/wizard asks wizard_business()
+// every two to four seconds; the spells themselves are cast from the fight code (try_attack_from_range(), bot_fighting.dm).
 
 /// Spells it buys, in this order, while the book has the points: the old standby.
 GLOBAL_LIST_INIT(bot_wizard_spells, list(/datum/spellbook_entry/fireball, /datum/spellbook_entry/magicm, /datum/spellbook_entry/blink, /datum/spellbook_entry/jaunt, /datum/spellbook_entry/mutate))
@@ -40,7 +43,9 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 /datum/bot_brain
 	var/bot_wizard = FALSE
 	var/wizard_shopped = FALSE
+	/// Not before this: when it may blink or jaunt away again.
 	var/next_wizard_escape = 0
+	/// Not before this: when the log next says a spell wouldn't cast.
 	var/next_wizard_fail_note = 0
 	/// "destroyer", "battlemage", "trickster" or "classic"
 	var/wizard_loadout
@@ -57,6 +62,7 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 	H.bot_brain.set_playstyle(BOT_STYLE_ROBUST)
 	log_game("BOT WIZARD: [H.real_name] at [AREACOORD(H)]")
 
+/// Makes `count` wizards at the Federation's den (or a latejoin spot) with brains. Returns how many.
 /proc/bot_spawn_wizards(count)
 	var/made = 0
 	for(var/i in 1 to count)
@@ -73,6 +79,7 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 		made++
 	return made
 
+/// The wizard's duty, asked every two to four seconds.
 /datum/bot_duty/wizard
 	name = "wizardry"
 	tier = BOT_DUTY_URGENT
@@ -89,6 +96,7 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 /datum/bot_duty/wizard/try_start(datum/bot_brain/bot)
 	return bot.wizard_business()
 
+/// The book bought once; then, cuffed, a blink or jaunt out; off the station, the scroll; robe or hat missing, back in them; otherwise the nearest man (in view, else anywhere on the level) it hasn't just failed to reach.
 /datum/bot_brain/proc/wizard_business()
 	if(owner.incapacitated())
 		return FALSE
@@ -113,7 +121,7 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 	var/mob/living/carbon/human/V
 	var/best_dist
 	for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, owner))
-		if(H == owner || H.stat == DEAD || H.bot_brain?.bot_wizard || iswizard(H))
+		if(H == owner || H.stat == DEAD || H.bot_brain?.bot_wizard || iswizard(H) || LAZYACCESS(robust_rested, WEAKREF(H)) > world.time)
 			continue
 		var/dist = get_dist(owner, H)
 		if(!V || dist < best_dist)
@@ -121,7 +129,7 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 			best_dist = dist
 	if(!V) //nobody in sight: off to wherever there's somebody
 		for(var/mob/living/carbon/human/H in GLOB.carbon_list)
-			if(H == owner || H.stat == DEAD || H.z != owner.z || H.bot_brain?.bot_wizard || iswizard(H) || !H.mind?.assigned_role)
+			if(H == owner || H.stat == DEAD || H.z != owner.z || H.bot_brain?.bot_wizard || iswizard(H) || !H.mind?.assigned_role || LAZYACCESS(robust_rested, WEAKREF(H)) > world.time)
 				continue
 			var/dist = get_dist(owner, H)
 			if(!V || dist < best_dist)
@@ -186,6 +194,7 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 			return I
 	return null
 
+/// The staff (or anything that catalyses spells) in a hand. TRUE if it's there.
 /datum/bot_brain/proc/wizard_hold_staff()
 	var/obj/item/C = wizard_catalyst()
 	if(!C || (C in owner.held_items))
@@ -403,6 +412,7 @@ GLOBAL_LIST_INIT(bot_wizard_no_landing, typecacheof(list(/area/engine/engineerin
 			return TRUE
 	return FALSE
 
+/// Teaching somebody a lesson: close in and strike, with the spells (try_attack_from_range()) doing the rest.
 /datum/bot_goal/traitor_kill/robust/wizard
 	doing = "teaching somebody a lesson"
 	breaks_in = TRUE
@@ -412,8 +422,11 @@ GLOBAL_LIST_INIT(bot_wizard_no_landing, typecacheof(list(/area/engine/engineerin
 	S.steps = list(new /datum/bot_step/paced/close_in(), new /datum/bot_step/paced/strike/robust())
 	return list(S)
 
+/// wizard_business() decides again, and not on the same one: somebody it couldn't get to (a door it won't force) was the nearest in view again
+/// and again, a goal given up every few seconds for as long as they stood there.
 /datum/bot_goal/traitor_kill/robust/wizard/on_give_up(datum/bot_brain/bot)
-	return //wizard_business() decides again
+	if(mark_ref)
+		LAZYSET(bot.robust_rested, mark_ref, world.time + BOT_ANTAG_TARGET_REST)
 
 /datum/bot_goal/traitor_kill/robust/wizard/on_success(datum/bot_brain/bot)
 	return

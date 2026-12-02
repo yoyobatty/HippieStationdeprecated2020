@@ -5,6 +5,9 @@
 //
 // And the crew's side: anybody who sees it primed gets clear of it and stays clear (bot_note_bomb(), bot_witness.dm, and run_from,
 // bot_fighting.dm), and anybody who saw it thrown calls it in (bot_witness_sabotage()).
+//
+// Entry points: /datum/bot_sabotage/grenade and /datum/bot_sabotage/superboom (goals/sabotage.dm picks them); the brew itself is
+// synthesize_medicine's, which asks brew_for_sabotage() (goals/synthesize_medicine.dm).
 
 /// Brews nobody makes for Medbay or for themselves, only a saboteur.
 GLOBAL_LIST_INIT(bot_sabotage_brews, list(
@@ -41,6 +44,7 @@ GLOBAL_LIST_INIT(bot_sabotage_brews, list(
 	)),
 ))
 
+/// The saboteur's brew that makes this reagent (GLOB.bot_sabotage_brews), or null.
 /proc/bot_sabotage_brew(reagent_type)
 	for(var/list/brew in GLOB.bot_sabotage_brews)
 		if(brew["reagent"] == reagent_type)
@@ -69,6 +73,7 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 		potassium = potassium || B.reagents?.has_reagent(/datum/reagent/potassium)
 	return water && potassium
 
+/// A finished potassium-and-water grenade on it that isn't tied to a spear.
 /datum/bot_brain/proc/bot_ready_bomb_grenade()
 	for(var/obj/item/grenade/chem_grenade/G in owner.GetAllContents(/obj/item/grenade/chem_grenade))
 		if(G.stage == GRENADE_READY && !G.active && bot_grenade_explosive(G) && !istype(G.loc, /obj/item/twohanded/spear/explosive)) //not the one tied to a lance
@@ -95,10 +100,12 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 			return P
 	return null
 
+/// An explosive grenade made at the dispenser and thrown into a crowd (or, for hotheads, held primed in among them).
 /datum/bot_sabotage/grenade
 	id = "grenade"
 	name = "a grenade in a crowd"
 
+/// Chemists only, with a grenade ready or the means to brew one.
 /datum/bot_sabotage/grenade/weight(datum/bot_brain/bot)
 	// The job it was hired for, as well as what it's doing now: a chemist covering somewhere short-handed still knows its chemistry.
 	var/static/list/chemists = list("Chemist", "Chief Medical Officer")
@@ -108,6 +115,7 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 		return 0
 	return 8 //its own trade first: a chemist that went for a plasma canister instead never came back to it
 
+/// No grenade yet: a brew first (wants_bomb_grenade) and it comes back. With one: to the crowd, thrown or held (a hothead, chaos 2 sometimes).
 /datum/bot_sabotage/grenade/start(datum/bot_brain/bot)
 	if(!bot.bot_ready_bomb_grenade())
 		bot.wants_bomb_grenade = TRUE
@@ -122,6 +130,7 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	doing = "heading over"
 	breaks_in = TRUE //the emag through any door (bot_doors.dm emag_for_doors())
 	var/turf/spot
+	/// Whether it holds the grenade primed in the crowd instead of throwing it.
 	var/suicide = FALSE
 	var/datum/bot_sabotage/act
 	/// The grenade, once it's thrown: what it gets away from.
@@ -133,6 +142,7 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	suicide = is_suicide
 	act = A
 
+/// For a thrower, somewhere four to six tiles short of them with a view of them; for a bomber, the crowd itself.
 /datum/bot_goal/sabotage_grenade/resolve_target(datum/bot_brain/bot)
 	if(!spot || !bot.bot_ready_bomb_grenade())
 		return
@@ -172,6 +182,7 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	. = ..()
 	goal = G
 
+/// The pin out (another go if it fails), then the throw at the crowd's tile, and whoever saw it calls it in.
 /datum/bot_step/paced/sabotage_throw_grenade/do_click(datum/bot_brain/bot)
 	if(thrown)
 		return FALSE
@@ -203,6 +214,7 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	. = ..()
 	goal = G
 
+/// A shout and the pin out, then it stays in among them holding it until it goes (or fails to).
 /datum/bot_step/paced/sabotage_hold_grenade/do_click(datum/bot_brain/bot)
 	if(bomb)
 		if(QDELETED(bomb) || !bomb.active)
@@ -230,6 +242,7 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 // sees one primed run from it, and run_from (bot_fighting.dm) keeps them clear of it until it's gone off.
 
 /datum/bot_brain
+	/// When it may next shout about a ticking bomb (bomb.dm react_to_bomb()).
 	var/world_time_next_grenade_shout = 0
 
 // ---------------------------------------------------------------------------------------------
@@ -239,10 +252,12 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 // Superboom in somebody who's running goes off in their first few seconds of it (superboom on_mob_life(): run intent, the first five
 // cycles), as big as there is of it in them. So the bomber walks into the crowd, breaks into a run and swallows the pill there.
 
+/// Hippie's superboom pill swallowed on the run in the middle of a crowd.
 /datum/bot_sabotage/superboom
 	id = "superboom"
 	name = "a superboom bomber"
 
+/// A pill in the bag: 10. Otherwise a chemist who can brew it (Hippie Station's pressure chamber): 6.
 /datum/bot_sabotage/superboom/weight(datum/bot_brain/bot)
 	if(bot.superboom_pill())
 		return 10
@@ -251,6 +266,7 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 		return 0
 	return bot.can_brew(bot_sabotage_brew(/datum/reagent/superboom)) ? 6 : 0
 
+/// No pill yet: brew one and come back. With one: to the crowd.
 /datum/bot_sabotage/superboom/start(datum/bot_brain/bot)
 	var/obj/item/reagent_containers/pill/P = bot.superboom_pill()
 	if(!P)
@@ -269,6 +285,7 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	target = T
 	act = A
 
+/// Nothing once the pill's gone.
 /datum/bot_goal/sabotage_superboom/resolve_target(datum/bot_brain/bot)
 	if(!bot.superboom_pill())
 		target = null
@@ -281,10 +298,12 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 /datum/bot_goal/sabotage_superboom/on_success(datum/bot_brain/bot)
 	bot.sabotage_finished(act, get_area_name(target, TRUE))
 
+/// Running, the pill in the mouth, and a stay in among them until it goes off on the body's next tick.
 /datum/bot_step/paced/sabotage_swallow_superboom
 	max_clicks = 80 // swallowed, it stays in among them till it goes: about 40 s at most
 	var/swallowed = FALSE
 
+/// Run intent and a shout, then the pill; after that it stands (running) among them until it goes.
 /datum/bot_step/paced/sabotage_swallow_superboom/do_click(datum/bot_brain/bot)
 	if(swallowed)
 		if(QDELETED(bot.owner) || bot.owner.stat == DEAD)

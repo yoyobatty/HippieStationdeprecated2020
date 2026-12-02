@@ -4,6 +4,9 @@
 //
 // The crew's side. Everybody keeps clear of a loose slime already (bot_hazards.dm). Now somebody who sees one out of the lab calls it in,
 // and Security goes and puts the ones it's been told about down, from as far off as a gun reaches.
+//
+// Entry points: /datum/bot_sabotage/slimes (goals/sabotage.dm picks it); notice_loose_slimes() is called from the brain's look-round
+// (bot_witness.dm); the loose_slimes duty is Security's.
 
 /// How many it lets out at most.
 #define BOT_SLIMES_LET_OUT 6
@@ -14,10 +17,12 @@
 GLOBAL_LIST_EMPTY(bot_loose_slime_reports)
 GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 
+/// Every slime out of its pen at the lab door, and the door swiped open for good.
 /datum/bot_sabotage/slimes
 	id = "slimes"
 	name = "the slimes let out"
 
+/// Scientists only, with the management console and two slimes or more to let out.
 /datum/bot_sabotage/slimes/weight(datum/bot_brain/bot)
 	if(!(bot.work_role() in list("Scientist", "Research Director")))
 		return 0
@@ -25,6 +30,7 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 		return 0
 	return 4
 
+/// The console and the lab's way out; FALSE if either's missing.
 /datum/bot_sabotage/slimes/start(datum/bot_brain/bot)
 	var/obj/machinery/computer/camera_advanced/xenobio/X = bot.find_xeno_console()
 	var/obj/machinery/door/airlock/exit = bot.xeno_exit_door(X)
@@ -60,6 +66,7 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 			best_dist = dist
 	return best
 
+/// From the management console: slimes warped to the lab door, then the door emagged open.
 /datum/bot_goal/sabotage_slimes
 	doing = "working the slime pens"
 	breaks_in = TRUE
@@ -78,6 +85,7 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 	if(!QDELETED(console) && !QDELETED(exit))
 		target = bot.spot_beside(console) || console
 
+/// The console, the slimes (BOT_SLIMES_LET_OUT at most), the door.
 /datum/bot_goal/sabotage_slimes/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	var/datum/bot_step/move_to/to_door = new
@@ -103,6 +111,7 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 	waiting_since = world.time
 	return !QDELETED(goal.console) && bot.owner.Adjacent(goal.console)
 
+/// Waits for nobody to be watching before the first, then a slime a click, down by the door where the cameras see.
 /datum/bot_step/paced/sabotage_release_slimes/do_click(datum/bot_brain/bot)
 	var/obj/machinery/computer/camera_advanced/xenobio/X = goal.console
 	if(goal.let_out >= BOT_SLIMES_LET_OUT || QDELETED(X) || !bot.owner.Adjacent(X))
@@ -129,6 +138,7 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 		return TRUE
 	return FALSE
 
+/// SUCCESS if at least one's out.
 /datum/bot_step/paced/sabotage_release_slimes/finish(datum/bot_brain/bot)
 	return goal.let_out ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -140,6 +150,7 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 	. = ..()
 	goal = G
 
+/// The door swiped (stays open), opened if it's still shut, and the act is seen to by whoever's about.
 /datum/bot_step/sabotage_open_lab/execute(datum/bot_brain/bot)
 	var/obj/machinery/door/airlock/A = goal.exit
 	if(QDELETED(A))
@@ -165,6 +176,7 @@ GLOBAL_VAR_INIT(bot_next_slime_call, 0)
 /// lizard, the HoS's tarantula). Called in as loose and set on by Security in a batch, they're nobody's business.
 GLOBAL_LIST_EMPTY(bot_resident_animals)
 
+/// Round start: the animals aboard are the station's pets, not loose creatures.
 /proc/bot_note_resident_animals()
 	for(var/mob/living/simple_animal/M in GLOB.alive_mob_list)
 		GLOB.bot_resident_animals[REF(M)] = TRUE
@@ -181,6 +193,7 @@ GLOBAL_LIST_EMPTY(bot_resident_animals)
 		return FALSE
 	return !("neutral" in M.faction) && !("station" in M.faction)
 
+/// A loose slime, or a hostile animal on the station that nobody's playing and isn't a pet.
 /proc/bot_loose_creature(mob/living/simple_animal/M)
 	return bot_loose_slime(M) || bot_loose_beast(M)
 
@@ -224,6 +237,7 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 	interval_min = 30
 	interval_max = 60
 
+/// The nearest loose creature in a room somebody called in within five minutes, that it hasn't found unreachable lately.
 /datum/bot_duty/loose_slimes/try_start(datum/bot_brain/bot)
 	if(!length(GLOB.bot_loose_slime_reports))
 		return FALSE
@@ -232,7 +246,7 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 	for(var/mob/living/simple_animal/S in GLOB.alive_mob_list)
 		if(!bot_loose_creature(S) || S.z != bot.owner.z || GLOB.bot_loose_slime_reports[get_area(S)] < world.time - 5 MINUTES || bot.taken_by_another(S))
 			continue
-		if(LAZYACCESS(bot.unreachable_creatures, S) > world.time) //tried, and there was no way to it from here
+		if(LAZYACCESS(bot.unreachable_creatures, WEAKREF(S)) > world.time) //tried, and there was no way to it from here
 			continue
 		var/dist = get_dist(bot.owner, S)
 		if(dist <= 60 && (!best || dist < best_dist))
@@ -241,9 +255,10 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 	return best ? bot.assign_goal(new /datum/bot_goal/put_down_slime(best)) : FALSE
 
 /datum/bot_brain
-	/// Loose creatures it tried for and found no way to: creature -> world.time it'll try again (loose_slimes duty)
+	/// Loose creatures it tried for and found no way to: weakref of the creature -> world.time it'll try again (loose_slimes duty)
 	var/list/unreachable_creatures
 
+/// Killing a loose slime (or carp, or other beast): an extinguisher or a gun that hurts a slime; for anything else, whatever it has.
 /datum/bot_goal/put_down_slime
 	doing = "dealing with a loose slime"
 	exclusive = TRUE
@@ -257,6 +272,7 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 	if(!bot_loose_creature(target))
 		target = null
 
+/// One step; a slime with no gun that hurts it first gets an extinguisher from the hall's cabinet.
 /datum/bot_goal/put_down_slime/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = list(new /datum/bot_step/paced/shoot_slime())
@@ -285,6 +301,7 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 /// a spray, apply_water()), or a gun that does brute. A laser heals them: an officer shot one twelve times and it was the better for it.
 /datum/bot_step/paced/shoot_slime
 	max_clicks = 60
+	/// Times in a row there's been no route to the creature.
 	var/no_route = 0
 
 /// Goes after it; with no way there twice running, it's left for a while for one that can be got to. Officers stood
@@ -298,10 +315,11 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 		return TRUE
 	if(++no_route < 2)
 		return TRUE
-	LAZYSET(bot.unreachable_creatures, S, world.time + 3 MINUTES)
+	LAZYSET(bot.unreachable_creatures, WEAKREF(S), world.time + 3 MINUTES)
 	bot_log(bot, "no way to [S] from here - leaving it for one that can be got to")
 	return FALSE
 
+/// One action a look: a shot from range, a spray, a blow up close, or a step nearer (go_after()). FALSE when it's dead or gone.
 /datum/bot_step/paced/shoot_slime/do_click(datum/bot_brain/bot)
 	var/mob/living/simple_animal/S = bot.current_goal?.target
 	if(!istype(S) || QDELETED(S) || S.stat == DEAD)
@@ -368,8 +386,10 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 	wait_for = 5
 	return TRUE
 
+/// SUCCESS only if the creature's dead or gone.
 /datum/bot_step/paced/shoot_slime/finish(datum/bot_brain/bot)
-	var/mob/living/simple_animal/slime/S = bot.current_goal?.target
+	// Any creature, not only a slime: a carp it found no way to (go_after()) isn't "put down", and counted as done it was picked again at once.
+	var/mob/living/simple_animal/S = bot.current_goal?.target
 	return (!istype(S) || QDELETED(S) || S.stat == DEAD) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 #undef BOT_SLIMES_LET_OUT

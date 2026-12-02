@@ -11,6 +11,9 @@
 // clears the way to the core, it doesn't end it.
 //
 // The rest of the crew's side (the core first, then what feeds it; emitters on lines through the core; the rally) is in goals/blob.dm.
+//
+// Entry points: the weapons by strain are asked by hit_blob (goals/blob.dm); the bomb is a goal Science's toxins duty starts
+// (bot_blob_bomb_core(), goals/toxins.dm).
 
 /// Seconds on a blob bomb's timer: time to get well clear, not so long the blob grows over it first. The timer counts once per SSobj
 /// tick, two seconds (assembly/timer.dm process()): it's set to half this. A first try set 20 and took it for seconds: forty, and the
@@ -50,7 +53,9 @@
 	next_dispatch = 0
 	log_game("BOT BLOB: the core's hurt ([round(C.obj_integrity)]/[C.max_integrity]): everybody in")
 
+/// Whether somebody's scanned this blob and told the radio its strain.
 /mob/camera/blob/var/bot_strain_known = FALSE
+/// Bombs the crew have set on it (BOT_BLOB_BOMBS_MAX at most).
 /mob/camera/blob/var/bot_bombs_had = 0
 
 /// Science's bomb for a blob, announced: nobody takes its carrier for a bomber or pulls its timer.
@@ -136,6 +141,7 @@
 /datum/bot_step/ready_analyzer
 	var/fetched = FALSE
 
+/// For Science and Engineering, an analyzer fetched once (PENDING); it goes without one if there's none.
 /datum/bot_step/ready_analyzer/execute(datum/bot_brain/bot)
 	var/obj/structure/blob/core/C = bot.crew_blob_core()
 	if(fetched || bot.find_carried_tool(/obj/item/analyzer) || !C || C.overmind.bot_strain_known)
@@ -174,6 +180,7 @@
 /// to hit with, and water for the one water hurts), otherwise a welder (ready_welder).
 /datum/bot_step/ensure_extinguisher/for_blob
 
+/// Armed already: SUCCESS. Otherwise the extinguisher fetch; if there's none to be had it goes in with what it has.
 /datum/bot_step/ensure_extinguisher/for_blob/execute(datum/bot_brain/bot)
 	if(bot.armed_against_blob())
 		return GOAL_STEP_SUCCESS
@@ -203,6 +210,7 @@
 		return null
 	return C
 
+/// Whether a bomb's on its way to that core or set by it (the crew waiting to go in wait for it).
 /proc/bot_blob_bomb_pending(core_ref)
 	var/obj/structure/blob/core/C = locate(core_ref)
 	return istype(C) && !QDELETED(C) && C.overmind && world.time < C.overmind.bot_bomb_due
@@ -236,6 +244,7 @@
 /datum/bot_goal/toxins/blob_bomb
 	doing = "taking a bomb to the blob"
 	braves_bad_air = TRUE
+	/// REF() of the core (the crew kill it).
 	var/core_ref
 	var/turf/spot
 
@@ -243,6 +252,7 @@
 	. = ..(L)
 	core_ref = REF(C)
 
+/// The spot to set it down: two tiles off the blob's edge, as near the core as that goes.
 /datum/bot_goal/toxins/blob_bomb/resolve_target(datum/bot_brain/bot)
 	target = null
 	var/obj/structure/blob/core/C = locate(core_ref)
@@ -261,6 +271,7 @@
 	var/obj/item/transfer_valve/V = lab.valve
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, run_from), V || spot, "a bomb going off"))
 
+/// Clears the "bomb due" and takes the blob mark off it; the lab will try again.
 /datum/bot_goal/toxins/blob_bomb/on_give_up(datum/bot_brain/bot)
 	var/obj/structure/blob/core/C = locate(core_ref)
 	if(istype(C) && C.overmind)
@@ -273,6 +284,7 @@
 /datum/bot_step/announce_blob_bomb
 	var/said = FALSE
 
+/// Marks the valve as the crew's own and says on the radio it's coming, once.
 /datum/bot_step/announce_blob_bomb/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/toxins/blob_bomb/G = bot.current_goal
 	if(!istype(G) || !G.spot || QDELETED(G.lab.valve))
@@ -288,6 +300,7 @@
 		log_game("BOT BLOB: [bot.owner.real_name] is taking a tank bomb to the blob at [AREACOORD(G.spot)]")
 	return GOAL_STEP_SUCCESS
 
+/// The timer secured and set to half BOT_BLOB_BOMB_FUSE ticks and started, the bomb put down, a shout, and everybody near it told to run.
 /datum/bot_step/set_blob_bomb/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/toxins/blob_bomb/G = bot.current_goal
 	var/obj/item/transfer_valve/V = G?.lab.valve
@@ -324,9 +337,12 @@
 /// One set by a blob, watched till it's gone off: then the crew rush in, and Science starts another while the blob's still there.
 /datum/bot_blob_bomb
 	var/obj/item/transfer_valve/valve
+	/// REF() of the core it's for.
 	var/core_ref
 	var/datum/bot_toxins/lab
+	/// How much blob there was when it was set.
 	var/tiles_before = 0
+	/// How hurt the core was when it was set.
 	var/core_before = 0
 	/// Given up on by then: pulled, eaten by the blob, or a dud
 	var/give_up_at = 0
@@ -349,6 +365,7 @@
 	lab = null
 	return ..()
 
+/// Waits for the valve to open and the blast to land (or the deadline), then went_off().
 /datum/bot_blob_bomb/process()
 	if(!opened_at && (QDELETED(valve) || valve.valve_open))
 		opened_at = world.time
@@ -357,6 +374,7 @@
 	went_off()
 	qdel(src)
 
+/// Logs what it did to the blob, sends the crew straight in (rush), and has the lab make another if the blob's still there.
 /datum/bot_blob_bomb/proc/went_off()
 	var/obj/structure/blob/core/C = locate(core_ref)
 	var/alive = istype(C) && !QDELETED(C)

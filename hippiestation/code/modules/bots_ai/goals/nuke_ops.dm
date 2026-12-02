@@ -12,6 +12,10 @@
 //  - Then they hold the shuttle: anybody who comes aboard to stop it gets killed.
 //
 // They're loud from the start (gone_loud()): no job, no small talk, and what they say is what an antagonist says.
+//
+// Entry points: bot_spawn_nukeops() or the nuclear operative antagonist's on_gain() (round types: bot_round_type.dm) sets op_team; then
+// /datum/bot_duty/nuke_op asks op_business() every two to four seconds, and everything below is a goal it starts. The crew's side of
+// all this is goals/nuke_defence.dm.
 
 /// How long a team talks it over and shops at the base before it'll go, as players do. Going the moment they were suited, they had the
 /// station nuked four and a half minutes into the round, before the crew had finished getting to their posts.
@@ -25,11 +29,14 @@
 #define BOT_OPS_HOLD 4
 #define BOT_OPS_GUARD 8
 
+/// The bots' nuclear operative team: its members, leader, the nuke and its code, and when it flies.
 /datum/bot_nuke_team
 	var/list/members = list()
+	/// The one who flies it.
 	var/datum/bot_brain/leader
 	var/obj/machinery/nuclearbomb/nuke
 	var/code
+	/// Whether the shuttle's gone (or a player on the team flew it).
 	var/launched = FALSE
 	/// Not before this.
 	var/earliest_launch = 0
@@ -44,8 +51,11 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 
 /datum/bot_brain
 	var/datum/bot_nuke_team/op_team
+	/// Whether it's been to the uplink.
 	var/op_shopped = FALSE
+	/// Whether it bought its suit (the shuttle's units were taken).
 	var/op_bought_suit = FALSE
+	/// Whether the log's noted its arrival at the station.
 	var/op_arrival_noted = FALSE
 	var/op_space_note_at = 0
 	var/op_tank_tried = FALSE
@@ -78,12 +88,14 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	log_game("BOT OPS: [count] operatives, nuke [team.nuke ? AREACOORD(team.nuke) : "missing"]")
 	return count
 
+/// Members who are alive.
 /datum/bot_nuke_team/proc/living_members()
 	. = list()
 	for(var/datum/bot_brain/B as anything in members)
 		if(!QDELETED(B.owner) && B.owner.stat != DEAD)
 			. += B
 
+/// Sets the earliest launch BOT_OPS_PLAN_MIN to MAX from now, and the latest BOT_OPS_LAUNCH_WAIT after that.
 /datum/bot_nuke_team/proc/plan_launch()
 	earliest_launch = world.time + rand(BOT_OPS_PLAN_MIN, BOT_OPS_PLAN_MAX)
 	launch_at = earliest_launch + BOT_OPS_LAUNCH_WAIT
@@ -181,6 +193,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 		if(B.id == P.id)
 			button = B
 
+/// The tile in front of the hatch (or the one past an airlock in the doorway) it presses its button from.
 /datum/bot_goal/op_hatch/resolve_target(datum/bot_brain/bot)
 	target = null
 	if(QDELETED(door) || QDELETED(button) || door.z != bot.owner.z)
@@ -204,12 +217,14 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/op_hatch())
 	return list(S)
 
+/// The hatch's button, from the doorway: a step in by hand if the walk stopped short.
 /datum/bot_step/paced/op_hatch
 	max_clicks = 12
 
 /datum/bot_step/paced/op_hatch/start(datum/bot_brain/bot)
 	return TRUE
 
+/// A look at the button and the press; or the last few tiles to the doorway by hand.
 /datum/bot_step/paced/op_hatch/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/op_hatch/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.button) || QDELETED(G.door) || !G.door.density)
@@ -290,6 +305,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	log_game("BOT OPS: no landing found: [length(airlocks)] external airlocks, [tried] facing space")
 	return FALSE
 
+/// Whether the shuttle fits at `spot` facing `pdir` by the navigation computer's own check on every tile it would sit on.
 /proc/bot_ops_landing_clear(obj/machinery/computer/camera_advanced/shuttle_docker/nav, turf/spot, pdir)
 	if(!spot)
 		return FALSE
@@ -317,6 +333,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 /proc/bot_ops_shuttle()
 	return SSshuttle.getShuttle("syndicate")
 
+/// Docked (not flying) at the station's level.
 /proc/bot_ops_at_station()
 	var/obj/docking_port/mobile/S = bot_ops_shuttle()
 	return S && S.mode == SHUTTLE_IDLE && is_station_level(S.z)
@@ -330,10 +347,12 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 			return D
 	return null
 
+/// In the hardsuit with the helmet up, the mask on and a tank in the suit's storage.
 /datum/bot_brain/proc/op_suited()
 	var/obj/item/clothing/suit/space/hardsuit/suit = owner.wear_suit
 	return istype(suit) && suit.suittoggled && (suit.clothing_flags & STOPSPRESSUREDAMAGE) && istype(owner.s_store, /obj/item/tank/internals) && (owner.wear_mask?.clothing_flags & MASKINTERNALS)
 
+/// The operation, asked every two to four seconds: shop, suit up, board, launch; at the station the disk, the nuke and the guard (op_business()).
 /datum/bot_duty/nuke_op
 	name = "the operation"
 	tier = BOT_DUTY_URGENT
@@ -350,6 +369,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 /datum/bot_duty/nuke_op/try_start(datum/bot_brain/bot)
 	return bot.op_business()
 
+/// The next thing an operative does: at the base the uplink, the hatch, a suit, a tank, boarding, the launch (the leader's); at the station the nuke (arm it with the disk, hold it armed) or the disk (off whoever has it, off the floor) and Security in the way. TRUE if it started something.
 /datum/bot_brain/proc/op_business()
 	var/datum/bot_nuke_team/team = op_team
 	if(owner.incapacitated() || !team)
@@ -407,7 +427,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 		return op_hunt_crew()
 	if(N.timing)
 		return op_hold()
-	var/obj/item/disk/nuclear/disk = bot_find_nuke_disk()
+	var/obj/item/disk/nuclear/disk = bot_find_nuke_disk(src) //its own arena's, in the Bot Gym
 	if(disk && (disk in owner.GetAllContents()))
 		return assign_goal(new /datum/bot_goal/op_arm(N))
 	if(disk && disk.loc == N)
@@ -427,6 +447,8 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 			return op_hold() //one of us has it
 		if(istype(carrier.loc, /obj/machinery) || istype(carrier.loc, /obj/structure/closet)) //a sleeper, say: out they come first
 			return assign_goal(new /datum/bot_goal/op_eject(carrier.loc))
+		if(LAZYACCESS(robust_rested, WEAKREF(carrier)) > world.time)
+			return op_hold() //couldn't get to them a moment ago: not the same try again at once
 		return assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, carrier))
 	return assign_goal(new /datum/bot_goal/op_grab_disk(disk))
 
@@ -436,7 +458,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	if(!find_usable_gun() && !find_carried_tool(/obj/item/melee/transforming/energy/sword))
 		return FALSE
 	for(var/mob/living/carbon/human/H in view(BOT_OPS_GUARD, owner))
-		if(H.stat != CONSCIOUS || H.handcuffed || !bot_is_officer(H) || on_my_side(H))
+		if(H.stat != CONSCIOUS || H.handcuffed || !bot_is_officer(H) || on_my_side(H) || LAZYACCESS(robust_rested, WEAKREF(H)) > world.time)
 			continue
 		if(assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, H)))
 			bot_log(src, "taking on [H] before they take us")
@@ -449,7 +471,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	if(QDELETED(N))
 		return op_hunt_crew()
 	for(var/mob/living/carbon/human/H in view(BOT_OPS_GUARD, N))
-		if(H.stat != DEAD && !H.bot_brain?.op_team && !is_nuclear_operative(H) && assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, H)))
+		if(H.stat != DEAD && !H.bot_brain?.op_team && !is_nuclear_operative(H) && LAZYACCESS(robust_rested, WEAKREF(H)) <= world.time && assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, H)))
 			return TRUE
 	if(get_dist(owner, N) > BOT_OPS_HOLD)
 		return assign_goal(new /datum/bot_goal/op_board(N))
@@ -458,7 +480,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 /// Nothing to arm and nothing to guard: whoever's about.
 /datum/bot_brain/proc/op_hunt_crew()
 	for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, owner))
-		if(H.stat != DEAD && !H.bot_brain?.op_team && !is_nuclear_operative(H) && assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, H)))
+		if(H.stat != DEAD && !H.bot_brain?.op_team && !is_nuclear_operative(H) && LAZYACCESS(robust_rested, WEAKREF(H)) <= world.time && assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, H)))
 			return TRUE
 	return FALSE
 
@@ -482,6 +504,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 // At the base
 // ---------------------------------------------------------------------------------------------
 
+/// The uplink: a gun and spare magazines, the emag and a sword (GLOB.bot_op_shopping).
 /datum/bot_goal/op_shop
 	doing = "gearing up"
 
@@ -502,6 +525,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /obj/item/ammo_box/magazine/smgm45, /obj/item/card/emag,
 	/obj/item/melee/transforming/energy/sword/saber, /obj/item/ammo_box/magazine/smgm45))
 
+/// Buys what it hasn't got in order; each buy goes away (a gun too big for the bag stays in hand).
 /datum/bot_step/op_shop/execute(datum/bot_brain/bot)
 	for(var/path in GLOB.bot_op_shopping)
 		var/spare = ispath(path, /obj/item/ammo_box) //one's in the gun already: these are on top
@@ -514,6 +538,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 		bot.put_away(I) //a gun too big for the bag stays in hand, which is where it's wanted
 	return GOAL_STEP_SUCCESS
 
+/// The hardsuit on, with the mask, the tank and the helmet up: from a suit storage unit, or off the uplink and put on where it stands.
 /datum/bot_goal/op_suit_up
 	doing = "suiting up"
 	var/obj/machinery/suit_storage_unit/unit
@@ -539,6 +564,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	stage = 0
 	return bot.owner.Adjacent(bot.current_goal?.target)
 
+/// One stage a click: open the unit (or buy the suit), the suit, the mask, the tank, the helmet up. A suit stays on while the click that follows is waited for.
 /datum/bot_step/paced/op_suit_up/do_click(datum/bot_brain/bot)
 	var/obj/machinery/suit_storage_unit/U = bot.current_goal?.target
 	var/mob/living/carbon/human/H = bot.owner
@@ -686,11 +712,13 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	var/obj/item/tank/internals/T = owner.s_store
 	return !istype(T) || T.volume < 10
 
+/// A tank dispenser on the shuttle with an oxygen tank in it.
 /datum/bot_brain/proc/op_tank_dispenser()
 	for(var/obj/structure/tank_dispenser/D as anything in bot_instances_of(/obj/structure/tank_dispenser))
 		if(D.oxygentanks > 0 && D.z == owner.z && istype(get_area(D), /area/shuttle/syndicate))
 			return D
 
+/// A full oxygen tank for the suit's storage, off the shuttle's dispenser.
 /datum/bot_goal/op_tank
 	doing = "getting a full tank"
 	var/obj/structure/tank_dispenser/dispenser
@@ -716,6 +744,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	stage = 0
 	return bot.owner.Adjacent(bot.current_goal?.target)
 
+/// A tank out of the dispenser, then the little one out of the suit's storage and the full one in.
 /datum/bot_step/paced/op_tank/do_click(datum/bot_brain/bot)
 	var/obj/structure/tank_dispenser/D = bot.current_goal?.target
 	var/mob/living/carbon/human/H = bot.owner
@@ -753,6 +782,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /datum/bot_goal/op_board
 	doing = "getting aboard"
 	breaks_in = TRUE
+	/// Where to be: the nuke, or null for the shuttle's console.
 	var/atom/spot
 
 /datum/bot_goal/op_board/New(atom/A)
@@ -770,6 +800,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	S.steps = list(new /datum/bot_step/move_to())
 	return list(S)
 
+/// The leader flying the team in, at the shuttle console.
 /datum/bot_goal/op_launch
 	doing = "flying us in"
 
@@ -811,7 +842,9 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 		return GOAL_STEP_FAIL
 	bot.op_team.launched = TRUE
 	log_game("BOT OPS: launched for [dock]")
-	bot_say(bot.owner, pick(";Here we go.", ";Launching. Weapons ready.", ";Moving out. Get the disk."))
+	// On the team's own channel, and "in character": a plain bot_say() from somebody gone_loud() is swapped for a threat (bot_say()), which is
+	// all these three lines ever were, and on the common channel it would tell the crew the plan.
+	bot_say(bot.owner, ":t [pick("Here we go.", "Launching. Weapons ready.", "Moving out. Get the disk.")]", TRUE)
 	return GOAL_STEP_SUCCESS
 
 // ---------------------------------------------------------------------------------------------
@@ -826,14 +859,19 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /datum/bot_goal/traitor_kill/robust/op_disk/resolve_target(datum/bot_brain/bot)
 	target = victim()
 
+/// A walk, the chase, the blows, and the disk off the body.
 /datum/bot_goal/traitor_kill/robust/op_disk/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_kill/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/close_in(), new /datum/bot_step/paced/strike/robust(), new /datum/bot_step/op_take_disk())
 	return list(S)
 
+/// No chain of victims for an operative: op_business() decides again, and not on the same one (an officer behind a door it can't get
+/// through was the nearest in view each time).
 /datum/bot_goal/traitor_kill/robust/op_disk/on_give_up(datum/bot_brain/bot)
-	return //no chain of victims for an operative: op_business() decides again
+	if(mark_ref)
+		LAZYSET(bot.robust_rested, mark_ref, world.time + BOT_ANTAG_TARGET_REST)
 
+/// Nothing more: op_business() decides again.
 /datum/bot_goal/traitor_kill/robust/op_disk/on_success(datum/bot_brain/bot)
 	return
 
@@ -841,7 +879,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /datum/bot_step/op_take_disk/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/carbon/human/body = G?.victim()
-	var/obj/item/disk/nuclear/disk = bot_find_nuke_disk()
+	var/obj/item/disk/nuclear/disk = bot_find_nuke_disk(bot) //its own arena's, in the Bot Gym
 	if(!istype(body) || !disk || !(disk in body.GetAllContents()))
 		return GOAL_STEP_SUCCESS //they didn't have it after all, or never did
 	if(!bot.owner.Adjacent(body) || body.stat != DEAD && !body.IsUnconscious())
@@ -864,7 +902,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 		bot.try_pickup_target(disk)
 	if(!(disk in bot.owner.GetAllContents()))
 		return GOAL_STEP_FAIL
-	bot_say(bot.owner, pick(";Got the disk.", ";Disk secured. Heading to the nuke.", ";I have the disk!"))
+	bot_say(bot.owner, ":t [pick("Got the disk.", "Disk secured. Heading to the nuke.", "I have the disk!")]", TRUE) //the team's channel, as at the launch
 	bot.put_away(disk)
 	return GOAL_STEP_SUCCESS
 
@@ -872,6 +910,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /datum/bot_goal/op_eject
 	doing = "after the disk"
 	breaks_in = TRUE
+	/// What the carrier's shut in.
 	var/atom/movable/box
 
 /datum/bot_goal/op_eject/New(atom/movable/A)
@@ -886,6 +925,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/op_eject())
 	return list(S)
 
+/// The machine's eject, or the closet's door (burst if it won't open).
 /datum/bot_step/op_eject/execute(datum/bot_brain/bot)
 	var/atom/movable/A = bot.current_goal?.target
 	if(!A || !bot.owner.Adjacent(A))
@@ -901,6 +941,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 			C.bust_open()
 	return GOAL_STEP_SUCCESS
 
+/// A disk that's lying about or locked in something: picked up, or the closet got into.
 /datum/bot_goal/op_grab_disk
 	doing = "after the disk"
 	breaks_in = TRUE
@@ -910,9 +951,11 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	. = ..()
 	disk = D
 
+/// What the disk's in, or the disk.
 /datum/bot_goal/op_grab_disk/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(disk) ? null : bot_outermost_holder(disk)
 
+/// By what it's in: picked up; a closet's lock swiped or broken; anything else the closet strategy.
 /datum/bot_goal/op_grab_disk/get_strategies(datum/bot_brain/bot)
 	if(isitem(target))
 		return list(new /datum/bot_strategy/grab_item())
@@ -949,6 +992,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	door_tried = FALSE
 	return get_dist(bot.owner, bot.current_goal?.target) <= 1
 
+/// One button a click, as on the panel: the disk in, the code, the shortest timer and the safety off, Arm. FALSE if a teammate beat it to the last.
 /datum/bot_step/paced/op_arm/do_click(datum/bot_brain/bot)
 	var/obj/machinery/nuclearbomb/N = bot.current_goal?.target
 	if(!istype(N) || QDELETED(N) || N.exploded)
@@ -999,7 +1043,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 			if(N.timing)
 				log_game("BOT OPS: [bot.owner] armed the nuke at [AREACOORD(N)]")
 				GLOB.bot_shift?.note("[bot.owner.real_name] armed the nuke") //gym/bot_shift.dm: on the shift's own clock
-				bot_say(bot.owner, pick(";Nuke's armed. Hold the shuttle.", ";It's armed. Nobody gets near it.", ";Armed. Ninety seconds."))
+				bot_say(bot.owner, ":t [pick("Nuke's armed. Hold the shuttle.", "It's armed. Nobody gets near it.", "Armed. Ninety seconds.")]", TRUE)
 			return FALSE
 	return TRUE
 
