@@ -71,8 +71,8 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 /// Type -> the extra tiles' worth of cost the permissive pass adds for crossing it (a window 60, a grille 10, a door by kind): the same numbers as bot_turf_penalty() in bot_pathing_permissive.dm.
 /proc/path_engine_penalty_types()
 	. = list()
-	for(var/list/kind in list(list(/obj/structure/window, 60), list(/obj/structure/grille, 10), list(/obj/machinery/door/window, 20), \
-		list(/obj/machinery/door/airlock, PATH_ENGINE_PENALTY_AIRLOCK), list(/obj/machinery/door/firedoor, PATH_ENGINE_PENALTY_FIREDOOR), list(/obj/structure/table, 8)))
+	for(var/list/kind in list(list(/obj/structure/window, BOT_PENALTY_WINDOW), list(/obj/structure/grille, BOT_PENALTY_GRILLE), list(/obj/machinery/door/window, BOT_PENALTY_WINDOOR), \
+		list(/obj/machinery/door/airlock, PATH_ENGINE_PENALTY_AIRLOCK), list(/obj/machinery/door/firedoor, PATH_ENGINE_PENALTY_FIREDOOR), list(/obj/structure/table, BOT_PENALTY_TABLE)))
 		for(var/type in typesof(kind[1]))
 			.[type] = kind[2]
 	for(var/type in typecacheof(bot_movable_penalty_kinds())) //bot_movable_penalty(), foundation/movables.dm

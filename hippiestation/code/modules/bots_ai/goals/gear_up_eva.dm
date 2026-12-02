@@ -401,7 +401,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 /// Longer each time running: no suit to be had is likely still none in a few minutes (2-4 minutes, then 4-8, 6-12, 8-16).
 /datum/bot_goal/gear_up_for_eva/on_give_up(datum/bot_brain/bot)
 	bot.eva_gearing_failures = min(bot.eva_gearing_failures + 1, 4)
-	bot.eva_gearing_blocked_until = world.time + rand(1200, 2400) * bot.eva_gearing_failures
+	bot.eva_gearing_blocked_until = world.time + rand(2 MINUTES, 4 MINUTES) * bot.eva_gearing_failures
 
 /datum/bot_strategy/gear_up/New()
 	. = ..()

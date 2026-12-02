@@ -284,7 +284,7 @@
 		bot.stranded_refill_tank = WEAKREF(tank)
 		bot_log(bot, "had to leave [tank] in [C] - will come back for it")
 	else if(target && !retrieve_only)
-		LAZYSET(bot.failed_refill_canisters, target, world.time + rand(1200, 1800)) //try a different one next - see find_oxygen_canister()
+		LAZYSET(bot.failed_refill_canisters, target, world.time + rand(2 MINUTES, 3 MINUTES)) //try a different one next - see find_oxygen_canister()
 	else if(!target && !retrieve_only)
 		bot.no_refill_canister_until = world.time + 1 MINUTES // none it could get to: not again every few seconds
 	// Nearly out, in air it can't breathe, and that canister no good: to air first, not the next canister and the next. A miner aboard the

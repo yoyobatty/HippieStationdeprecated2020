@@ -2154,7 +2154,7 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	if(failed_blocker_count >= 3)
 		last_path_fail_reason = "couldn't get past [blocker] after repeated attempts"
 		bot_log(src, "giving up - can't get past [blocker]")
-		LAZYSET(failed_blockers, blocker, world.time + rand(1800, 3600))
+		LAZYSET(failed_blockers, blocker, world.time + rand(3 MINUTES, 6 MINUTES))
 		last_failed_blocker = null
 		failed_blocker_count = 0
 		finish_pursuit(FALSE)
@@ -2192,7 +2192,7 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	// Out of welding fuel is fixable at the nearest fuel tank - do that before anything
 	// more drastic, and before "smash it instead".
 	if(state == BOT_STATE_GOAL && istype(blocker, /obj/machinery/door) && world.time >= fuel_retry_time && welder_needs_fuel())
-		fuel_retry_time = world.time + 1800
+		fuel_retry_time = world.time + 3 MINUTES
 		bot_log(src, "my welder is nearly out of fuel - going to refill it")
 		if(suspend_goal_for(new /datum/bot_goal/acquire_fuel()))
 			return TRUE
@@ -2248,7 +2248,7 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	// nearest cabinet (unlocked with a multitool). Only mid-goal, only with a multitool
 	// to open the cabinet, and only once per cooldown so it can't loop.
 	if(state == BOT_STATE_GOAL && istype(blocker, /obj/machinery/door) && world.time >= fireaxe_retry_time 		&& !has_strong_weapon() && find_carried_tool(/obj/item/multitool))
-		fireaxe_retry_time = world.time + 3000
+		fireaxe_retry_time = world.time + 5 MINUTES
 		bot_log(src, "can't get through [blocker] - going for a fire axe to smash it")
 		if(suspend_goal_for(new /datum/bot_goal/acquire_fireaxe()))
 			return TRUE

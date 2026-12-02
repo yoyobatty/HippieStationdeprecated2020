@@ -296,14 +296,6 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 				return
 		hazards[T] = BOT_HAZARD_BEAM
 
-#undef BOT_HAZARD_REFRESH
-#undef BOT_HAZARD_BEAM_SEEN
-#undef BOT_HAZARD_BALL_RANGE
-#undef BOT_HAZARD_BEAM_RANGE
-#undef BOT_HAZARD_PEN_REACH
-#undef BOT_HAZARD_GOLIATH_RANGE
-#undef BOT_HAZARD_BEAM
-#undef BOT_HAZARD_FIRE
 /// Near a running crystal in nothing against its radiation: out, whatever it was at, the way it gets out of flames (goals/respond_to_fire.dm).
 /// An officer who answered a call in Engineering chased a suspect round the supermatter at 1444 power, stuck there for minutes, and died
 /// of 3000 rads. The routes keep everybody out of there (bot_steps_into_hazard()), but not whoever's already in it.
@@ -369,14 +361,6 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		frontier = next
 	return null
 
-#undef BOT_HAZARD_GLASS
-#undef BOT_HAZARD_BALL
-#undef BOT_HAZARD_RADS
-#undef BOT_HAZARD_GOLIATH
-#undef BOT_HAZARD_ZAP
-#undef BOT_HAZARD_ZAP_RANGE
-#undef BOT_HAZARD_RADS_RANGE
-#undef BOT_HAZARD_RADS_FROM
 
 // ---------------------------------------------------------------------------------------------
 // Footing
@@ -497,9 +481,6 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 			return AM.name
 	return "slippery floor"
 
-#undef BOT_FOOTING_SEEN
-#undef BOT_FOOTING_SEEN_HURRIED
-#undef BOT_FOOTING_LOOK
 
 // ---------------------------------------------------------------------------------------------
 // Adrift
@@ -650,3 +631,24 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	owner.face_atom(away)
 	owner.throw_item(away)
 	owner.setDir(toward_dir)
+
+// This file's own defines come off here, at the bottom, whichever part of the file they were for.
+#undef BOT_HAZARD_REFRESH
+#undef BOT_HAZARD_BEAM_SEEN
+#undef BOT_HAZARD_BALL_RANGE
+#undef BOT_HAZARD_BEAM_RANGE
+#undef BOT_HAZARD_PEN_REACH
+#undef BOT_HAZARD_GOLIATH_RANGE
+#undef BOT_HAZARD_BEAM
+#undef BOT_HAZARD_FIRE
+#undef BOT_HAZARD_GLASS
+#undef BOT_HAZARD_BALL
+#undef BOT_HAZARD_RADS
+#undef BOT_HAZARD_GOLIATH
+#undef BOT_HAZARD_ZAP
+#undef BOT_HAZARD_ZAP_RANGE
+#undef BOT_HAZARD_RADS_RANGE
+#undef BOT_HAZARD_RADS_FROM
+#undef BOT_FOOTING_SEEN
+#undef BOT_FOOTING_SEEN_HURRIED
+#undef BOT_FOOTING_LOOK
