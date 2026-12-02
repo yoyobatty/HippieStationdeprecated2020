@@ -293,6 +293,15 @@
 // searches (above), an apex killer with the director's clues (apex/director.dm), from where it last saw them, or from their post (their
 // job's start point) if it never has. Operatives after the disk have a pinpointer, and go straight there.
 
+/// A sighting of the mark this recent is still where it heads; an apex killer's director clue to where they are comes this often, this often
+/// for a minute after a close call (the same rhythm as the director's own for a search, apex/director.dm), and it searches for a lost mark
+/// this many times before it's given up
+#define BOT_MARK_SEEN_FOR (10 SECONDS)
+#define BOT_MARK_CLUE_EVERY (15 SECONDS)
+#define BOT_MARK_CLUE_EASED (40 SECONDS)
+#define BOT_MARK_CLUE_EASE_FOR (60 SECONDS)
+#define BOT_MARK_SEARCHES 3
+
 /datum/bot_goal/traitor_kill
 	/// Where this killer last saw its mark, and when
 	var/turf/mark_seen_at
@@ -312,15 +321,15 @@
 		G.mark_seen_at = get_turf(V)
 		G.mark_seen_time = world.time
 		return V
-	if(G.mark_seen_at && world.time - G.mark_seen_time < 10 SECONDS && get_turf(owner) != G.mark_seen_at)
+	if(G.mark_seen_at && world.time - G.mark_seen_time < BOT_MARK_SEEN_FOR && get_turf(owner) != G.mark_seen_at)
 		return G.mark_seen_at
 	// An apex killer has the director (apex/director.dm): roughly where they are, a spot within three tiles of them, new every fifteen
 	// seconds (forty for a minute after a close call), and it heads there. At the spot and still nobody in sight, it searches.
 	if(is_apex())
 		if(!G.director_spot || world.time >= G.director_next)
-			var/eased = search_close_call_at && world.time - search_close_call_at < 60 SECONDS
+			var/eased = search_close_call_at && world.time - search_close_call_at < BOT_MARK_CLUE_EASE_FOR
 			G.director_spot = bot_director_rough_turf(V)
-			G.director_next = world.time + (eased ? 40 SECONDS : 15 SECONDS)
+			G.director_next = world.time + (eased ? BOT_MARK_CLUE_EASED : BOT_MARK_CLUE_EVERY)
 			if(G.director_spot)
 				bot_log(src, "DIRECTOR: [V] is somewhere round [get_area_name(G.director_spot, TRUE)][eased ? " (eased off)" : ""]")
 				bot_tally("director clues")
@@ -330,7 +339,7 @@
 
 /// Lost the mark: a search from where it last saw them, or their post. TRUE if it's off searching (the kill picks up after it).
 /datum/bot_brain/proc/search_for_mark(datum/bot_goal/traitor_kill/G, mob/living/V)
-	if(!G || !V || ++G.mark_searches > 3)
+	if(!G || !V || ++G.mark_searches > BOT_MARK_SEARCHES)
 		return FALSE
 	var/turf/from = G.mark_seen_at || bot_job_post(V)
 	// Never seen them and nowhere to start: an apex killer has the director's word on roughly where they are (apex/director.dm)
@@ -364,6 +373,10 @@
 // be; and if it's nearer that spot than they are, it heads there instead. Mid skill and up. A runner going straight away from it is just
 // followed.
 
+/// How far ahead along their way it looks (tiles of floor), and how long it keeps the spot it chose while they haven't moved
+#define BOT_CUT_AHEAD_TILES 6
+#define BOT_CUT_HOLD (1.5 SECONDS)
+
 /datum/bot_brain
 	var/datum/weakref/cut_watching
 	var/turf/cut_prev_turf
@@ -392,7 +405,7 @@
 	var/dx = SIGN(now.x - before.x)
 	var/dy = SIGN(now.y - before.y)
 	var/turf/ahead = now
-	for(var/i in 1 to 6)
+	for(var/i in 1 to BOT_CUT_AHEAD_TILES)
 		var/turf/next = locate(ahead.x + dx, ahead.y + dy, ahead.z)
 		if(!next || next.density || is_blocked_turf(next, TRUE))
 			break
@@ -401,7 +414,7 @@
 		cut_ahead = null
 		return null //it wouldn't get there first
 	cut_ahead = ahead
-	cut_ahead_until = world.time + 1.5 SECONDS
+	cut_ahead_until = world.time + BOT_CUT_HOLD
 	if(world.time >= next_cut_note)
 		next_cut_note = world.time + 10 SECONDS
 		bot_log(src, "HUNT: cutting [V] off at [bot_coord(ahead)]")
@@ -409,3 +422,10 @@
 	return ahead
 
 #undef BOT_SEARCH_RANGE
+#undef BOT_MARK_SEEN_FOR
+#undef BOT_MARK_CLUE_EVERY
+#undef BOT_MARK_CLUE_EASED
+#undef BOT_MARK_CLUE_EASE_FOR
+#undef BOT_MARK_SEARCHES
+#undef BOT_CUT_AHEAD_TILES
+#undef BOT_CUT_HOLD
