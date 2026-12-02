@@ -122,7 +122,7 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
 
 ## Gym scenarios
 
-`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker|seated: a bot sat out|give-ups:|barefoot:|stocking up:|route: a|dept: doors shut for a threat stay shut|stroll: the rooms it picks" 1`
+`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker|seated: a bot sat out|give-ups:|barefoot:|stocking up:|route: a|dept: doors shut for a threat stay shut|stroll: the rooms it picks|dept: shut in a room too big" 1`
 
 Strolls (`stroll:` x4: no maintenance without an ID, no other department's rooms, yes for an engineer and with a maintenance ID), the idle
 record counts a sat stretch as sat and names the goal, state and pursuit the bot was in through it (`idle record:` x3; a stretch is written
@@ -132,7 +132,7 @@ shut a blast door in a doorway as good practice (`dept: a keen bot`), `take_in_h
 yawns now and then (`seated:`), rests grow (`give-ups:`), no shoes for legs that can't wear them (`barefoot:`), no kit for a taken slot or from a
 desk lamp (`stocking up:`), a lawful route doesn't go through a windoor stood open or on a stale shut-in look (`route:` x4), blast doors
 shut for a threat stay shut for four minutes without a sighting (`dept: doors shut for a threat stay shut`), strolls lean to the nearer
-rooms (`stroll: the rooms it picks`), a failed stroll spot in the bot's own room doesn't write the room off (`stroll: a spot it can't get to`). Older groups
+rooms (`stroll: the rooms it picks`), a bot let out of a big room walks out through the door opened for it (`dept: shut in a room too big`), a failed stroll spot in the bot's own room doesn't write the room off (`stroll: a spot it can't get to`). Older groups
 that cover this area: `dept:`, `brig:`, `bar:`, `cold room`, `mutation`, `virus`, `warden:`, and the eat and drink ones.
 
 ## Known limits and open items
@@ -149,6 +149,15 @@ that cover this area: `dept:`, `brig:`, `bar:`, `cold room`, `mutation`, `virus`
   (`bot_panel.walkway`). The Council Chamber's blast doors going up and down between two heads (bm5_ev1 runs 2, 6, 8, 10 and 12) were a
   wanted person seen, lost for two minutes (`BOT_THREAT_MEMORY`) and seen again: doors shut for a threat now open only after four minutes
   without a sighting (`BOT_PANEL_CALM`), or when it's arrested, dead or gone.
+- Bots stood about in another department's rooms for minutes (oddities.py "dept", bm5_after_1: 71) are almost all shut in: raiders and
+  traitors who broke in and can't break out, errands that ended in a room that shut behind them, and prisoners in the Brig. A strolling bot
+  past `wander_area_ok()` was none of the five worst. The walk out after a let out gave up at once for 27% of them; `let_out/attend()` now sends
+  it as an errand with the door as its way (`dept: shut in a room too big`). Still open: a let out that opens a windoor of an alcove
+  ("Firefighting equipment", Cargo) and not the door; raiders without a screwdriver and multitool stay in (`goals/greytide.dm`).
+- Bots stand still more than the player: 39.9% of bot time in stills of 8 s or more against the player's 28.7% (bm5_after_1; 36.8% in bm5_ev1).
+  Seated stills went from 8.3% to 14.8% of bot time and standing ones from 28.5% to 25.1%, the rest of the seated rise a relabel (the idle
+  record counts the whole stretch). From the logs the desk sits are as many as before (955, 958) and 17% longer, the stroll sits 15% more
+  (986, 1133: fewer failed strolls, 40% to 34%), together 8.8% to 10.7% of bot time seated.
 - `bounty: three soaps` (supply) fails on the base build too: "claimed, and the budget's 6980 from 5000".
 - A lawful route (`can_walk_lawfully_to()`, `bot_doors.dm`) used to go through a windoor stood open (the bar's counter gate) and over a
   shut-in look kept after the bot was let out; both fixed. Refusals that remain are doors that shut while the bot walked to them, for example
