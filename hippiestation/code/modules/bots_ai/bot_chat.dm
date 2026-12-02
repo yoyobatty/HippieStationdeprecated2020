@@ -1,10 +1,15 @@
-// Milestone 1 chat: canned-line banter, not real language generation.
-/// `in_character` is for what a traitor everybody's after says as itself: anything else it was about to say gives it a threat instead.
-/// TRUE if it said it (not kept back as a repeat of what's just been said: worth_saying(), bot_chatter.dm).
+// Speech's front door and the stock lines. bot_say() is what every line a bot says goes through: kept back if it's a repeat (worth_saying(),
+// bot_chatter.dm), sent at a person's pace (pace_line()), typed the bot's own way (in_own_words(), bot_typing.dm), then say(). The stock lists (idle
+// mutters, shouts in a fight, hellos, "no idea") are what the other talk files pick from. The bot trace log (bot_log_verbose_line()) lives here too.
+// bot_say() is called from everywhere a bot talks; the lists from bot_chatter.dm, bot_brain.dm and bot_reflexes.dm.
+
 /// A Bot Gym run with bot-gym-pacing=1 in its params has every bot type its lines as in a live round (for checking that no flow depends on speech being instant)
 GLOBAL_VAR_INIT(bot_gym_paced, !!world.params["bot-gym-pacing"])
 
-/// `typed` is for a line that's had its typing time already (say_after_typing()): a reply.
+/// Has this bot say `line`. TRUE if it's said or queued to be (typed first, and gone out a few seconds on); null if it was kept back as a repeat of what's
+/// just been said (worth_saying(), bot_chatter.dm), a backlog nobody would type, or it's a mime, dead, or a traitor everybody's after (which says something
+/// hostile instead). `in_character` is for what that traitor says as itself (code words). `typed` is for a line that's had its typing time already
+/// (say_after_typing()): a reply.
 /proc/bot_say(mob/living/carbon/human/H, line, in_character = FALSE, typed = FALSE)
 	if(QDELETED(H) || !line || H.stat == DEAD) //a corpse's say() goes to deadchat, radio prefix and all
 		return
@@ -58,8 +63,10 @@ GLOBAL_VAR_INIT(bot_gym_paced, !!world.params["bot-gym-pacing"])
 /datum/bot_brain
 	/// The last line of the bot's trace (bot_log_verbose_line()), and how many times it's been said again since
 	var/trace_last
+	/// How many times the trace has said that line again since (bot_log_verbose_line()).
 	var/trace_repeats = 0
 
+/// Writes out the count of repeats folded into its last trace line before the brain goes.
 /datum/bot_brain/Destroy()
 	if(trace_repeats && GLOB.bot_trace_log)
 		WRITE_LOG(GLOB.bot_trace_log, "[owner?.real_name]: (and [trace_repeats] more of that)")
@@ -124,6 +131,7 @@ GLOBAL_VAR(bot_trace_log)
 /// Nobody says these with bodies in the hallways.
 GLOBAL_LIST_INIT(bot_calm_lines, list("Quiet shift so far.", "Not much. Same old.", "Nothing I've heard about.", "Medbay's quiet for once.", "Quiet in the brig today."))
 
+/// What it mutters to itself, with nobody about and nothing to say about how it's doing (idle_mutter()).
 GLOBAL_LIST_INIT(bot_idle_lines, list(
 	"Anyone else think the vents smell weird today?",
 	"I should really get back to work.",
@@ -152,6 +160,7 @@ GLOBAL_LIST_INIT(bot_idle_lines, list(
 	"That's the third time today.",
 ))
 
+/// What it shouts when somebody's at it (bot_brain.dm, bot_reflexes.dm).
 GLOBAL_LIST_INIT(bot_combat_lines, list(
 	"Hey, knock it off!",
 	"What the hell?!",
@@ -164,6 +173,8 @@ GLOBAL_LIST_INIT(bot_combat_lines, list(
 	"Cut it out!",
 ))
 
+/// What it used to say to its name alone, "Yeah, that's me.": it asks what they want now (just_my_name()). Kept for the gym scenarios that check it
+/// no longer says them.
 GLOBAL_LIST_INIT(bot_name_called_lines, list(
 	"Yeah, that's me.",
 	"What's up?",
@@ -172,6 +183,7 @@ GLOBAL_LIST_INIT(bot_name_called_lines, list(
 	"That's my name, don't wear it out.",
 ))
 
+/// What it says back to somebody's hello.
 GLOBAL_LIST_INIT(bot_greeting_reply_lines, list(
 	"Hey there.",
 	"Oh, hi!",
@@ -184,6 +196,7 @@ GLOBAL_LIST_INIT(bot_greeting_reply_lines, list(
 	"Heya.",
 ))
 
+/// What it says to a real question it has no answer to.
 GLOBAL_LIST_INIT(bot_question_reply_lines, list(
 	"Hm, not sure, honestly.",
 	"Beats me.",

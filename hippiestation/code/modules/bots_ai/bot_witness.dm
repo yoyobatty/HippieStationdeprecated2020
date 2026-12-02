@@ -13,6 +13,10 @@
 //
 // Things crew do to the station in an emergency, or a bot's own ordinary work, don't count: only somebody with no good
 // reason (bot_means_well(), bot_reflexes.dm).
+//
+// Entry points: bot_security_witness_combat() (goals/security_patrol.dm) calls bot_crew_witness_combat(), bot_note_vandalism(), bot_note_uncuffed(),
+// bot_note_kindness() and bot_note_backup(); keep_an_eye_out() (every few seconds from process(), bot_brain.dm) runs the look round the room and
+// watch_the_door(); log_bomber() calls bot_note_bomb(); the gas and engine hooks at the end sit on the machines' own ui_act().
 
 /// Bots already fighting somebody before another one thinks better of joining in.
 #define BOT_DOGPILE_LIMIT 3
@@ -63,6 +67,7 @@ GLOBAL_LIST_INIT(bot_staff_areas, list(
 	/area/quartermaster/storage = "supply",
 ))
 
+/// What it shouts at a fight it's seen and isn't the first to call in.
 GLOBAL_LIST_INIT(bot_saw_attack_lines, list(
 	"Hey! Stop that!",
 	"What are you doing?!",
@@ -80,6 +85,7 @@ GLOBAL_LIST_INIT(bot_saw_attack_lines, list(
 	"Let them go!",
 ))
 
+/// What it shouts at somebody smashing the place up, in a department that isn't its own.
 GLOBAL_LIST_INIT(bot_saw_vandal_lines, list(
 	"Hey! Stop smashing that!",
 	"What the hell are you doing?!",
@@ -95,6 +101,7 @@ GLOBAL_LIST_INIT(bot_saw_vandal_lines, list(
 	"You're going to get arrested for that, you know.",
 ))
 
+/// What it shouts at somebody smashing its own department up, or standing in it with no business there.
 GLOBAL_LIST_INIT(bot_own_turf_lines, list(
 	"Get out of my department!",
 	"Not in here you don't!",
@@ -104,6 +111,7 @@ GLOBAL_LIST_INIT(bot_own_turf_lines, list(
 	"Hey, who said you could come in?",
 ))
 
+/// What it says, the first time, to somebody in a staff-only room who doesn't belong.
 GLOBAL_LIST_INIT(bot_trespass_lines, list(
 	"Hey, you're not supposed to be in here.",
 	"Staff only, sorry. Who let you in?",
@@ -118,7 +126,9 @@ GLOBAL_LIST_INIT(bot_trespass_lines, list(
 /mob/living/carbon/human
 	/// Swings at the station in the current spree, when the last one was, and when it was last called in.
 	var/bot_vandal_hits = 0
+	/// When they last swung at the station (a gap of a minute starts a new count).
 	var/bot_vandal_last = 0
+	/// When somebody last called them in for it, so one spree isn't reported by everybody who saw it.
 	var/bot_vandal_called_in = 0
 	/// When they last hit somebody who's fair game (a nanosuit, a known traitor): what they break getting at one isn't vandalism
 	var/bot_fought_valid_at = 0
@@ -196,6 +206,7 @@ GLOBAL_LIST_INIT(bot_trespass_lines, list(
 		return
 	finish_call_in(culprit, crime, details, severity, victim)
 
+/// The call, once it's been typed: says it on the radio and has Security's records told once it's got out (or an officer in person if not).
 /datum/bot_brain/proc/finish_call_in(mob/living/carbon/human/culprit, crime, details, severity, mob/living/victim)
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || QDELETED(culprit) || gone_loud())
 		return //it couldn't have typed it, or it's turned
@@ -261,11 +272,14 @@ GLOBAL_LIST_INIT(bot_trespass_lines, list(
 		return
 	addtimer(CALLBACK(src, PROC_REF(react_now), reaction), delay + extra_delay)
 
+/// Runs the reaction, if it's still up and about.
 /datum/bot_brain/proc/react_now(datum/callback/reaction)
 	if(QDELETED(src) || QDELETED(owner) || owner.stat != CONSCIOUS)
 		return
 	reaction.Invoke()
 
+/// A blow in front of it, from react_to_sight(). Whoever's fighting it, on its side, or Security's own to deal with is left alone. Otherwise it calls
+/// it in once, or shouts; and then by nerve and friendship it steps in (not past BOT_DOGPILE_LIMIT on one person), keeps out of it or runs.
 /datum/bot_brain/proc/on_saw_violence(mob/living/carbon/human/assailant, mob/living/carbon/human/victim)
 	if(state == BOT_STATE_COMBAT && attacker == assailant)
 		last_hit_by_attacker = world.time //its fight's still going on
@@ -365,6 +379,8 @@ GLOBAL_LIST_INIT(bot_trespass_lines, list(
 			return TRUE
 	return FALSE
 
+/// Smashing in front of it, from react_to_sight(): a tider joins in; an officer writes it up and goes for them; anybody else calls it in once, then
+/// shouts, and takes them on in its own department if it has the nerve.
 /datum/bot_brain/proc/on_saw_vandalism(mob/living/carbon/human/vandal, obj/target)
 	if(world.time < next_witness_time || owner.incapacitated() || state == BOT_STATE_ARREST || state == BOT_STATE_COMBAT || istype(current_goal, /datum/bot_goal/brig_prisoner))
 		return
@@ -554,6 +570,7 @@ GLOBAL_VAR(bot_throw_aimed_at)
 /mob/living/carbon/human
 	/// Accidents they've had on somebody: REF of who -> list(when, forgiven)
 	var/list/bot_accidents
+	/// When they last said sorry, as heard by a bot (bot_heard_apology()).
 	var/bot_apologised_at = -INFINITY
 
 /// A thrown hit that looks like an accident, held back while they've time to say sorry. TRUE if it's held.
@@ -584,6 +601,7 @@ GLOBAL_VAR(bot_throw_aimed_at)
 		return
 	addtimer(CALLBACK(src, PROC_REF(sorry_to), WEAKREF(victim)), rand(15, 45))
 
+/// Says sorry for hitting them by accident, if it still can.
 /datum/bot_brain/proc/sorry_to(datum/weakref/victim_ref)
 	var/mob/living/carbon/human/victim = victim_ref?.resolve()
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || QDELETED(victim) || victim.stat == DEAD)
@@ -678,6 +696,7 @@ GLOBAL_VAR(bot_throw_aimed_at)
 /mob/living/carbon/human
 	/// The prisoner they let out of their cuffs: list(REF, when, cuffed again)
 	var/list/bot_uncuffed
+	/// When somebody last called it in that they'd uncuffed this person (as the prisoner).
 	var/bot_freed_called_in = -INFINITY
 
 /// Whether what was done names restraints: "stripped the handcuffs off"
@@ -701,6 +720,8 @@ GLOBAL_VAR(bot_throw_aimed_at)
 			return TRUE
 	return FALSE
 
+/// Somebody who isn't Security took the cuffs off one of Security's prisoners: noted against them, the prisoner told, and the first bystander to see
+/// it objects (object_to_uncuffing()).
 /proc/bot_note_uncuffed(mob/living/carbon/human/freer, mob/living/carbon/human/prisoner)
 	if(GLOB.bot_reflexes_off || !istype(freer) || !istype(prisoner) || bot_is_officer(freer) || !bot_in_custody(prisoner))
 		return //not Security's, or Security letting them go
@@ -867,14 +888,17 @@ GLOBAL_LIST_INIT(bot_harmless_gases, typecacheof(list(/datum/gas/oxygen, /datum/
 /obj/machinery
 	/// Who last hit it with something, and when: who it breaking open is put down to
 	var/datum/weakref/last_damager
+	/// When last_damager hit it.
 	var/last_damaged_at = 0
 
+/// Notes who hit a machine last, and when, for who it breaking open is put down to (broken_by()).
 /obj/machinery/attacked_by(obj/item/I, mob/living/user)
 	. = ..()
 	if(I?.force && ishuman(user))
 		last_damager = WEAKREF(user)
 		last_damaged_at = world.time
 
+/// Same for who shot it.
 /obj/machinery/bullet_act(obj/item/projectile/P, def_zone)
 	. = ..()
 	if(ishuman(P?.firer) && !P.nodamage)
@@ -887,6 +911,7 @@ GLOBAL_LIST_INIT(bot_harmless_gases, typecacheof(list(/datum/gas/oxygen, /datum/
 		return null
 	return last_damager?.resolve()
 
+/// Opened, or its release pressure turned up while open: judged as a gas release by whoever did it (bot_judge_gas_release()).
 /obj/machinery/portable_atmospherics/canister/ui_act(action, params)
 	var/was_open = valve_open
 	var/was_pressure = release_pressure
@@ -899,6 +924,7 @@ GLOBAL_LIST_INIT(bot_harmless_gases, typecacheof(list(/datum/gas/oxygen, /datum/
 		return
 	bot_judge_gas_release(usr, air_contents, src, dumping, "a canister")
 
+/// Switched to pump out, or its target pressure turned up while it's pumping out: judged the same way.
 /obj/machinery/portable_atmospherics/pump/ui_act(action, params)
 	var/was_releasing = on && direction == "out" && !holding
 	var/was_pressure = pump?.target_pressure
@@ -910,6 +936,7 @@ GLOBAL_LIST_INIT(bot_harmless_gases, typecacheof(list(/datum/gas/oxygen, /datum/
 		return
 	bot_judge_gas_release(usr, air_contents, src, dumping, "a portable pump")
 
+/// Broken open by somebody who hit it just now: what was in it counts as let out by them.
 /obj/machinery/portable_atmospherics/canister/canister_break()
 	var/datum/gas_mixture/inside = air_contents?.copy()
 	var/mob/living/carbon/human/breaker = broken_by()
@@ -917,6 +944,7 @@ GLOBAL_LIST_INIT(bot_harmless_gases, typecacheof(list(/datum/gas/oxygen, /datum/
 	if(breaker)
 		bot_judge_gas_release(breaker, inside, src, TRUE, "a canister broken open")
 
+/// A pipe broken open by somebody who hit it just now: what was in it counts as let out by them.
 /obj/machinery/atmospherics/pipe/releaseAirToTurf()
 	var/datum/gas_mixture/inside = air_temporary?.copy()
 	var/mob/living/carbon/human/breaker = broken_by()
@@ -929,18 +957,21 @@ GLOBAL_LIST_INIT(bot_harmless_gases, typecacheof(list(/datum/gas/oxygen, /datum/
 #undef BOT_PLASMA_IN_ROOM
 #undef BOT_DAMAGE_BLAME_TIME
 
+/// A crystal's loop pump switched off by somebody who isn't engineering staff: messing with the engine.
 /obj/machinery/atmospherics/components/binary/pump/ui_act(action, params)
 	var/was_on = on
 	. = ..()
 	if(action == "power" && was_on && !on && bot_running_crystal_part(src) && !bot_engine_staff(usr))
 		bot_saw_player_sabotage(usr, "is messing with the engine", TRUE)
 
+/// A crystal's loop filter switched off by somebody who isn't engineering staff: messing with the engine.
 /obj/machinery/atmospherics/components/trinary/filter/ui_act(action, params)
 	var/was_on = on
 	. = ..()
 	if(action == "power" && was_on && !on && bot_running_crystal_part(src) && !bot_engine_staff(usr))
 		bot_saw_player_sabotage(usr, "is messing with the engine", TRUE)
 
+/// An emitter at a caged tesla switched off by somebody who isn't engineering staff: messing with the engine.
 /obj/machinery/power/emitter/interact(mob/user)
 	var/was_active = active
 	. = ..()

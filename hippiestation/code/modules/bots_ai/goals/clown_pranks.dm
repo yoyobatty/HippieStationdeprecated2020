@@ -10,6 +10,9 @@
 //    takes in whoever's on its tile), a wait for somebody to walk past, and out with a honk (relaymove() from inside opens it).
 //
 // None of it while the station's in trouble: they're pastimes (bot_duties.dm station_in_trouble()).
+//
+// Entry points: three duties for the Clown, all pastimes (so never while the station's in trouble): clown_pie, clown_crayon and clown_ambush. Each
+// one's goal is a single staged job (staged_work()).
 
 /// Between one prank and the next, for one clown.
 #define BOT_PRANK_GAP (4 MINUTES)
@@ -24,6 +27,7 @@
 GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Security", "Chief Engineer", "Research Director", "Chief Medical Officer", "Quartermaster"))
 
 /datum/bot_brain
+	/// When it may start the next pie, drawing or ambush (BOT_PRANK_GAP).
 	var/next_prank = 0
 	/// When it last asked the kitchen for a pie.
 	var/pie_asked_at = -INFINITY
@@ -33,7 +37,9 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	return bot_on_duty(list("Cook"), owner) //bot_hopping.dm
 
 /// The nearest thing of this type it knows of, loose or in a locker it may open, within reach and lawfully walked to (three tries at
-/// most), or null. Quiet: nothing said and nothing logged, for a duty's look before it commits to the errand.
+/// most), or null. Quiet: nothing said and nothing logged, for a duty's look before it commits to the errand. It is the thing itself, never the locker
+/// it's in: its loc says whether it's loose (isturf()) or has a locker to be opened first. It had returned the locker, and give_medal and the virus
+/// fetch took it for the item and tried to pick a locker up (bm5_ev1 runs 10 and 11: "undefined proc /obj/structure/closet/secure_closet/RD/dropped()").
 /datum/bot_brain/proc/find_lawful_item(type, reach)
 	var/list/found = list()
 	for(var/obj/item/I as anything in bot_instances_of(type))
@@ -57,7 +63,7 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 			return null
 		found -= nearest
 		if(can_walk_lawfully_to(nearest))
-			return nearest
+			return isitem(nearest) ? nearest : knows_of_inside(nearest, type)
 	return null
 
 /// Whether somebody's a fair mark for a prank now: awake, about, not in a fight, not Security's prisoner, not the clown's own kind.
@@ -98,6 +104,8 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	interval_min = 300
 	interval_max = 900
 
+/// A mark in sight, and a pie to throw (carried, lying about, or asked of the Cook, once every 15 minutes): sets off. BOT_PRANK_GAP between one prank
+/// and the next.
 /datum/bot_duty/clown_pie/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_prank)
 		return FALSE
@@ -133,6 +141,8 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Gets a pie if it has none, walks up to within BOT_PIE_RANGE with a clear shot, draws it, aims for a beat, throws, honks, and runs off (stage
+/// "thrown"; success once it's away).
 /datum/bot_goal/clown_pie/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/mob/living/carbon/human/mark = mark_ref?.resolve()
@@ -187,6 +197,7 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	interval_min = 600
 	interval_max = 1500
 
+/// A crayon about, and a clear bit of floor in a hallway or the bar: goes and draws something.
 /datum/bot_duty/clown_crayon/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_prank)
 		return FALSE
@@ -224,6 +235,7 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Gets a crayon if it has none, goes up to the spot, picks a drawing on the crayon's window, and draws it.
 /datum/bot_goal/crayon_art/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/turf/open/floor/F = target
@@ -315,11 +327,14 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Never left shut in: opens up if it's inside.
 /datum/bot_goal/locker_ambush/on_give_up(datum/bot_brain/bot)
 	var/obj/structure/closet/C = target
 	if(istype(C) && bot.owner.loc == C)
 		C.open(bot.owner) //never left shut in
 
+/// "start": goes to the locker, opens it, steps in and shuts it behind it. "hiding": waits up to BOT_AMBUSH_WAIT for somebody fair to come within a
+/// tile of it, then out with a honk; nobody coming, out again.
 /datum/bot_goal/locker_ambush/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/obj/structure/closet/C = target

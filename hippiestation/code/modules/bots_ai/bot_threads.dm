@@ -5,6 +5,9 @@
 //
 // The whole exchange is worked out when it starts, from who the two are, then said a line at a time at typing speed. It stops if
 // either walks off, gets into a fight, or goes down.
+//
+// Entry points: make_small_talk() (bot_chatter.dm) starts one between two bots six times in ten (start_thread()); answer_for() (bot_chatter.dm)
+// calls thread_reply() when somebody puts a word in.
 
 /// How close two have to stay to keep talking
 #define BOT_THREAD_RANGE 4
@@ -43,16 +46,23 @@ GLOBAL_LIST_INIT(bot_complaints, list(
 	list("This shift's taking forever.", list("Tell me about it.", "It's barely started.", "Not long now, surely.")),
 ))
 
+/// How a conversation ends when it has nothing particular to end on.
 GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Right.", "Anyway, I'd better get on.", "Yeah.", "Huh."))
 
 /datum/bot_thread
+	/// The one who started it.
 	var/datum/bot_brain/a
+	/// The one it was started with.
 	var/datum/bot_brain/b
+	/// What it's about: "gossip", "joke", "complain", "about", "work", "opinion" or "plan".
 	var/topic
 	/// list(list(1 or 2, line)): who says what, in order
 	var/list/script = list()
+	/// How far through the script it is.
 	var/beat = 0
+	/// The news a gossip conversation is about (bot_memory.dm): somebody putting a word in is answered from it.
 	var/datum/bot_fact/fact
+	/// When it started: a conversation is over after two minutes whatever.
 	var/started_at
 
 /datum/bot_brain
@@ -75,6 +85,7 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	fact = null
 	return ..()
 
+/// Adds a line to the script: `who` is 1 for the one who started it, 2 for the other.
 /datum/bot_thread/proc/add(who, line)
 	if(line)
 		script += list(list(who, line))
@@ -212,6 +223,7 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	add(2, gossip_closer(F))
 	return TRUE
 
+/// How the one who was told ends it, by what kind of news it was.
 /datum/bot_thread/proc/gossip_closer(datum/bot_fact/F)
 	switch(F.kind)
 		if(BOT_FACT_KILLED)
@@ -249,6 +261,7 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	var/wait = bot_typing_time(line) + (beat == 1 ? 0 : rand(5, 15))
 	addtimer(CALLBACK(src, PROC_REF(say_line), speaker, line), wait)
 
+/// Says the next line. A line that's kept back (bot_say()) ends the conversation: the other would be answering nothing.
 /datum/bot_thread/proc/say_line(datum/bot_brain/speaker, line)
 	if(QDELETED(src) || !still_talking())
 		qdel(src)
@@ -256,13 +269,16 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	var/datum/bot_brain/listener = speaker == a ? b : a
 	if(!speaker.pursuing_kind)
 		speaker.owner.face_atom(listener.owner)
-	bot_say(speaker.owner, line)
+	if(!bot_say(speaker.owner, line)) //kept back (a line it's said lately, a calm one in a bad shift, a mime): the other would be answering nothing
+		qdel(src)
+		return
 	bot_log(speaker, "said \"[line]\" to [listener.owner]")
 	if(beat == 1 && fact)
 		a.told_fact(fact, b.owner)
 	speaker.chatted_with(listener.owner)
 	next_line()
 
+/// Both still up and about, not fighting or turned, within BOT_THREAD_RANGE of each other, and it's under two minutes.
 /datum/bot_thread/proc/still_talking()
 	for(var/datum/bot_brain/B in list(a, b))
 		if(QDELETED(B) || B.logged_off || QDELETED(B.owner) || B.owner.stat != CONSCIOUS || B.state == BOT_STATE_COMBAT || B.state == BOT_STATE_ARREST || B.gone_loud())

@@ -9,6 +9,10 @@
 //    in a shove, which the other one answers the way it would any shove.
 //  - People questions: where somebody is (only what it could know: who's in sight, and where that job works), who the Captain or
 //    any other job is, and what time it is.
+//
+// Entry points: on_heard_speech() (bot_chatter.dm) tries the answer_* procs here in turn; priority_announce() and minor_announce()
+// (code/__HELPERS/priority_announce.dm) call bot_crew_heard_announcement(); handle_idle_chat() (bot_chatter.dm) calls start_argument(); mood_pick()
+// is used by most of the talk files for an answer that fits the bot.
 
 #define BOT_MOOD_CHEERY 1
 #define BOT_MOOD_PLAIN 2
@@ -21,8 +25,10 @@
 #define BOT_ARGUMENT_GAP (6 MINUTES)
 
 /datum/bot_brain
+	/// When it may next pick at somebody (BOT_ARGUMENT_GAP).
 	var/next_argument_time = 0
 
+/// Its mood in a line (BOT_MOOD_*): grumpy when short-tempered, cheery when easygoing and sociable, otherwise plain.
 /datum/bot_brain/proc/mood()
 	if(temper >= 0.65)
 		return BOT_MOOD_GRUMPY
@@ -79,6 +85,7 @@ GLOBAL_LIST_INIT(bot_announcement_lines, list(
 		reactors--
 		addtimer(CALLBACK(B, TYPE_PROC_REF(/datum/bot_brain, say_after_typing), ";" + pick_n_take(lines)), rand(2 SECONDS, 12 SECONDS))
 
+/// Which kind of announcement the speakers made, from its words, or null for one the crew has nothing to say about.
 /proc/bot_announcement_kind(lower, type)
 	if(type == "Captain")
 		return "captain"
@@ -114,6 +121,7 @@ GLOBAL_LIST_INIT(bot_announcement_lines, list(
 // Insults and arguments
 // ---------------------------------------------------------------------------------------------
 
+/// Words in what's said to a bot that count as an insult (insulted_by()).
 GLOBAL_LIST_INIT(bot_insult_words, list("idiot", "stupid", "moron", "fuck you", "shut up", "asshole", "dumbass", "loser", "noob", "useless", "you suck",
 	"piece of shit", "prick", "bitch", "screw you", "get lost", "go away", "shithead", "dipshit", "jackass", "clueless", "incompetent"))
 
@@ -166,6 +174,7 @@ GLOBAL_LIST_INIT(bot_insult_words, list("idiot", "stupid", "moron", "fuck you", 
 		them.add_grudge(owner, BOT_INSULT_POINTS)
 		addtimer(CALLBACK(them, PROC_REF(argue_back), WEAKREF(owner), round + 1), rand(2 SECONDS, 4 SECONDS))
 
+/// What it says to start picking at somebody it's next to (start_argument()).
 GLOBAL_LIST_INIT(bot_jab_lines, list(
 	"Do you ever actually work?",
 	"Nice outfit. Lose a bet?",
@@ -178,6 +187,7 @@ GLOBAL_LIST_INIT(bot_jab_lines, list(
 	"Great, it's you.",
 ))
 
+/// The first answer to a jab.
 GLOBAL_LIST_INIT(bot_argue_back_lines, list(
 	"Excuse me?",
 	"Mind your own business.",
@@ -187,6 +197,7 @@ GLOBAL_LIST_INIT(bot_argue_back_lines, list(
 	"Wow. Okay. And you are?",
 ))
 
+/// The second one, from somebody short-tempered enough to carry on.
 GLOBAL_LIST_INIT(bot_argue_harder_lines, list(
 	"You heard me.",
 	"Don't start with me.",
@@ -305,7 +316,7 @@ GLOBAL_LIST_EMPTY(bot_station_answered)
 	GLOB.bot_station_answered[key] = world.time + 20 SECONDS
 	if(length(GLOB.bot_station_answered) > 30)
 		GLOB.bot_station_answered.Cut(1, 16)
-	next_reaction_time = world.time + rand(80, 200)
+	next_reaction_time = world.time + rand(BOT_REACTION_GAP_MIN, BOT_REACTION_GAP_MAX)
 	if(!radio_freq && !pursuing_kind)
 		owner.face_atom(talker)
 	say_after_typing(bot_radio_prefix(radio_freq) + line)
@@ -367,7 +378,7 @@ GLOBAL_LIST_EMPTY(bot_status_answered)
 	GLOB.bot_status_answered[key] = world.time + 30 SECONDS
 	if(length(GLOB.bot_status_answered) > 20)
 		GLOB.bot_status_answered.Cut(1, 11)
-	next_answer_time = world.time + 25
+	next_answer_time = world.time + BOT_ANSWER_GAP
 	var/prefix = bot_radio_prefix(radio_freq)
 	var/list/place = GLOB.bot_status_places[dept]
 	if(istype(get_area(owner), place[1]))
@@ -401,6 +412,7 @@ GLOBAL_LIST_EMPTY(bot_status_answered)
 /datum/bot_goal/check_on
 	lawful = TRUE
 	doing = "going to have a look at something"
+	/// Where it was sent to look.
 	var/turf/spot
 	var/radio_freq
 
@@ -416,6 +428,7 @@ GLOBAL_LIST_EMPTY(bot_status_answered)
 /datum/bot_goal/check_on/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/respond_to_call())
 
+/// There: says how the department is, from what it can see.
 /datum/bot_goal/check_on/on_success(datum/bot_brain/bot)
 	var/list/fact = bot.shop_talk_now()
 	bot.say_after_typing(bot_radio_prefix(radio_freq) + (fact ? fact[1] : pick("All quiet.", "Looks fine.", "Nothing wrong that I can see.")))
@@ -436,7 +449,7 @@ GLOBAL_LIST_EMPTY(bot_jobs_open_answered)
 	GLOB.bot_jobs_open_answered[key] = world.time + 15 SECONDS
 	if(length(GLOB.bot_jobs_open_answered) > 20)
 		GLOB.bot_jobs_open_answered.Cut(1, 11)
-	next_answer_time = world.time + 25
+	next_answer_time = world.time + BOT_ANSWER_GAP
 	var/list/open = bot_open_jobs()
 	if(length(open) > 5)
 		open.Cut(6)
@@ -490,7 +503,7 @@ GLOBAL_LIST_INIT(bot_roll_call_trades, list(
 	GLOB.bot_roll_call_answered[key] = world.time + 20 SECONDS
 	if(length(GLOB.bot_roll_call_answered) > 20)
 		GLOB.bot_roll_call_answered.Cut(1, 11)
-	next_answer_time = world.time + 25
+	next_answer_time = world.time + BOT_ANSWER_GAP
 	if(!radio_freq && !pursuing_kind)
 		owner.face_atom(talker)
 	say_after_typing(bot_radio_prefix(radio_freq) + fresh_pick(list("Here.", "Yeah, I'm here.", "Here, what's up?", "Yep. What do you need?", "Go ahead.", "I'm here, go ahead.")))
@@ -518,7 +531,7 @@ GLOBAL_LIST_INIT(bot_roll_call_trades, list(
 	GLOB.bot_radio_hello_answered[key] = world.time + 20 SECONDS
 	if(length(GLOB.bot_radio_hello_answered) > 20)
 		GLOB.bot_radio_hello_answered.Cut(1, 11)
-	next_reaction_time = world.time + rand(80, 200)
+	next_reaction_time = world.time + rand(BOT_REACTION_GAP_MIN, BOT_REACTION_GAP_MAX)
 	var/answer
 	if(check)
 		answer = pick("Loud and clear.", "Got you.", "Hear you fine.", "Reading you.")
@@ -546,7 +559,7 @@ GLOBAL_LIST_EMPTY(bot_cry_answered)
 	GLOB.bot_cry_answered[key] = world.time + 8 SECONDS
 	if(length(GLOB.bot_cry_answered) > 20)
 		GLOB.bot_cry_answered.Cut(1, 11)
-	next_reaction_time = world.time + rand(80, 200)
+	next_reaction_time = world.time + rand(BOT_REACTION_GAP_MIN, BOT_REACTION_GAP_MAX)
 	if(!pursuing_kind)
 		owner.face_atom(talker)
 	say_after_typing(pick("What's wrong?", "What happened?", "What do you need?", "Whoa, what's up?", "You alright?"))

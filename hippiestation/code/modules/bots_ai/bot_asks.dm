@@ -11,6 +11,10 @@
 //  - arrested, "why?" gets the charge, and what Security knows can drop it (bot_heard_plea())
 //  - "Max is a traitor!" on the radio: a paranoid officer or a hunter believes it, the rest go and look (bot_heard_accusation())
 //  - "what you in for?" to a prisoner, "where's Max?" to the station
+//
+// Entry points: on_heard_speech() (bot_chatter.dm) calls bot_heard_plea(), bot_heard_accusation(), say_nobody_on(), answer_whereabouts() and the
+// title checks; the cloning, upgrades and access kinds here are read by heard_call() (bot_requests.dm) like any other call; hold_still_for_talk() is
+// called from process() (bot_brain.dm); the Head of Personnel's transfer duty (bot_hopping.dm) calls find_promised_card().
 
 /// How long a bot that answered somebody takes what they say next as said to it.
 #define BOT_TALKING_WITH (25 SECONDS)
@@ -26,6 +30,7 @@
 	var/talking_until = 0
 	/// Stood still to listen to somebody who said "wait", until then.
 	var/talk_pause_until = 0
+	/// Who it stood still to listen to.
 	var/datum/weakref/talk_pause_for
 	/// A body somebody asked this doctor to clone (goals/cloning.dm), and until when.
 	var/datum/weakref/clone_wanted
@@ -105,6 +110,7 @@ GLOBAL_LIST_INIT(bot_title_words, list(
 	talking_with = WEAKREF(who)
 	talking_until = world.time + BOT_TALKING_WITH
 
+/// Whether what `who` says is to it still: it answered them in the last BOT_TALKING_WITH.
 /datum/bot_brain/proc/in_conversation_with(mob/living/who)
 	return world.time < talking_until && talking_with?.resolve() == who
 
@@ -264,10 +270,13 @@ GLOBAL_LIST_INIT(bot_job_short, list("Captain" = "captain", "Head of Personnel" 
 	reads_sensors = TRUE
 	doing = "coming for a body to clone"
 
+/// Notes the body the caller means (the one they're dragging, or the dead nearest them).
 /datum/bot_request_kind/cloning/read_details(datum/bot_request/R, lower_msg)
 	var/mob/living/carbon/human/body = bot_body_near(R.caller_ref?.resolve())
 	R.detail = body ? WEAKREF(body) : null
 
+/// There: asks where the body is if there's none, otherwise takes it, and the medical round clones it first (find_body_to_clone(),
+/// goals/treat_patient.dm).
 /datum/bot_request_kind/cloning/attend(datum/bot_brain/bot, datum/bot_request/R)
 	var/datum/weakref/ref = R.detail
 	var/mob/living/carbon/human/body = ref?.resolve() || bot_body_near(R.caller_ref?.resolve())
@@ -294,6 +303,7 @@ GLOBAL_LIST_INIT(bot_job_short, list("Captain" = "captain", "Head of Personnel" 
 	walks_there = FALSE
 	doing = "upgrading somebody's machines"
 
+/// Puts the caller's department first on its list of machines to upgrade, for 15 minutes (goals/rnd_bench.dm).
 /datum/bot_request_kind/upgrades/attend(datum/bot_brain/bot, datum/bot_request/R)
 	bot.upgrade_wanted_in = isarea(R.place) ? R.place : get_area(R.place)
 	bot.upgrade_wanted_until = world.time + 15 MINUTES

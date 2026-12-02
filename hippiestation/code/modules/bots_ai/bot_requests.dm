@@ -14,12 +14,21 @@
 //    walks past a pool of blood mentions it to the janitor
 //
 // Security has had its own version of this for longer (on_heard_security_call(), goals/security_patrol.dm).
+//
+// Entry points: heard_call() from on_heard_speech() (bot_chatter.dm) for what's said; call_for() from any goal that needs somebody of another trade;
+// maybe_ask_to_be_let_out() from process() (bot_brain.dm) and from the goals that can leave a bot shut in (acquire_tool.dm, disposals.dm,
+// evacuate.dm); the answer_call duty (BOT_DUTY_URGENT, it interrupts) picks up a call nobody was free for; bot_forget_deleted_globals() (called from
+// bot_brain.dm) sweeps the shared lists. The player's pathway: shout for a medic or the janitor on the radio, with where you are, and whoever's job
+// it is says so and comes; stuck behind a door, ask to be let out, or press the door's request button.
 
 /// How long a call stays worth answering.
 #define BOT_REQUEST_LIFETIME (3 MINUTES)
+/// How long somebody holding a door open for another waits for them to get any nearer before it lets the door go.
+#define BOT_HOLD_PATIENCE (12 SECONDS)
 /// The same person asking again within this is the same call.
 #define BOT_REQUEST_REPEAT (30 SECONDS)
 
+/// Open calls (/datum/bot_request), newest last. Expired ones are dropped as new ones are made, and once a minute (bot_forget_deleted_globals()).
 GLOBAL_LIST_EMPTY(bot_requests)
 
 /// A brain gone stayed on the requests it had set off for and given up on (failed_by): a hard delete
@@ -27,11 +36,13 @@ GLOBAL_LIST_EMPTY(bot_requests)
 	for(var/datum/bot_request/R as anything in GLOB.bot_requests)
 		LAZYREMOVE(R.failed_by, src)
 	return ..()
+/// One of each /datum/bot_request_kind, the most particular first (init_bot_request_kinds()).
 GLOBAL_LIST_INIT(bot_request_kinds, init_bot_request_kinds())
 /// Words that make a sentence with a trade in it a request for one.
 GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pls", "plz", "asap", "quick", "quickly", "hurry",
 	"come", "send", "urgent", "requesting", "required", "wanted", "can you", "could you", "can someone", "can we get", "get over here"))
 
+/// One of each kind of call (every /datum/bot_request_kind subtype), the most particular first.
 /proc/init_bot_request_kinds()
 	. = list()
 	for(var/path in subtypesof(/datum/bot_request_kind))
@@ -44,6 +55,7 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 	return B.precedence - A.precedence
 
 /datum/bot_request_kind
+	/// What it's called in the log and the tallies: "medical", "janitor".
 	var/name
 	/// Job titles that answer it.
 	var/list/jobs
@@ -51,6 +63,7 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 	var/list/strong_words
 	/// The trade, which needs something more to be a call for it ("janitor, could you...", "engineer to the bar").
 	var/list/role_words
+	/// What a bot says on the channel as it takes the call and sets off.
 	var/list/ack_lines = list("On my way.", "Coming.", "Be right there.", "On it.")
 	/// Said on getting there, to whoever called.
 	var/list/arrival_lines
@@ -98,6 +111,8 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 	reads_sensors = TRUE
 	doing = "answering a medical call"
 
+/// There: the caller is its patient for two minutes and its medical round (goals/treat_patient.dm) sees to them first. A "mutadone" ask is a pill
+/// from Genetics' bottle instead.
 /datum/bot_request_kind/medical/attend(datum/bot_brain/bot, datum/bot_request/R)
 	// "Anyone got mutadone?" (try_cure_mutation(), goals/self_heal.dm): a pill from Genetics' bottle, not a bandage
 	if(R.detail == "mutadone" && bot.bring_mutadone_to(R.caller_ref?.resolve()))
@@ -115,6 +130,7 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 	doing = "going to clean something up"
 	walks_there = FALSE //the mop and bucket first: the rounds do that, and go to the mess nearest the spot (pick_mess())
 
+/// Notes the spot for pick_mess() to start from, and a wandering janitor starts its round now.
 /datum/bot_request_kind/janitor/attend(datum/bot_brain/bot, datum/bot_request/R)
 	bot.janitor_called_to = get_turf(R.place)
 	bot.janitor_called_until = world.time + BOT_REQUEST_LIFETIME
@@ -129,6 +145,7 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 	arrival_lines = list("Right, what's the problem?", "What needs fixing?", "Engineering. What's up?")
 	doing = "answering a call for an engineer"
 
+/// Starts the engineering round (goals/setup_tesla_engine.dm), which finds the trouble the caller meant.
 /datum/bot_request_kind/engineer/attend(datum/bot_brain/bot, datum/bot_request/R)
 	bot.continue_engineering_round() //goals/setup_tesla_engine.dm
 
@@ -149,9 +166,11 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 	var/unheard = FALSE
 	/// Where to go, once that's known: the caller, or the place they named (an /area).
 	var/atom/place
+	/// When it was made, or last given a place: BOT_REQUEST_LIFETIME counts from here.
 	var/made = 0
 	/// The frequency it came over, for answering on - null for something said in person.
 	var/radio_freq
+	/// The bot that has taken it; null again once it has given up on it.
 	var/datum/bot_brain/taken_by
 	/// Somebody has already asked the caller where they are.
 	var/asked_where = FALSE
@@ -164,6 +183,8 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 	/// Times whoever took it has tried and not managed.
 	var/failures = 0
 
+/// Whether it's still worth taking: not run out (BOT_REQUEST_LIFETIME), not a call that never got out over the radio, nobody who can still see to it
+/// has it, and nobody has said "on it" (bot_claims.dm).
 /datum/bot_request/proc/still_open()
 	if(world.time > made + BOT_REQUEST_LIFETIME || unheard)
 		return FALSE
@@ -278,7 +299,9 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 			return R
 	return null
 
+/// When the crew's shared lists are next swept for what's been deleted.
 GLOBAL_VAR_INIT(bot_globals_forget_time, 0)
+/// Keeps the sweep going once the first bot has started it, with no bot left to: after a nuke there wasn't one.
 GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 
 /// Keeps bot_forget_deleted_globals() going once the first bot has run it, with no bot left alive to: after a nuke there wasn't one.
@@ -309,6 +332,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		if(claimant && QDELETED(claimant))
 			info["claim"] = null
 
+/// Opens a call from `talker` of this kind, over `radio_freq` (null: in person), at `place`, and drops the expired ones off the list.
 /proc/bot_new_request(datum/bot_request_kind/kind, mob/living/talker, radio_freq, atom/place)
 	for(var/datum/bot_request/old as anything in GLOB.bot_requests)
 		if(world.time > old.made + BOT_REQUEST_LIFETIME)
@@ -337,9 +361,11 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	var/next_call_time = 0
 	/// A patient who called for a medic and this bot answered - seen to first (treat_patient/resolve_target()).
 	var/datum/weakref/called_patient
+	/// Until when called_patient is who it sees to first.
 	var/called_patient_until = 0
 	/// Where the janitor was last asked to come, and until when that's worth bearing in mind (pick_mess()).
 	var/turf/janitor_called_to
+	/// Until when janitor_called_to is where it starts.
 	var/janitor_called_until = 0
 
 /// Whether this bot could take a call of this kind right now.
@@ -531,6 +557,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	interval_max = 60
 	interrupts = TRUE
 
+/// The nearest open call this bot could take now, or null.
 /datum/bot_duty/answer_call/proc/call_for_bot(datum/bot_brain/bot)
 	var/datum/bot_request/best
 	var/best_dist
@@ -543,12 +570,14 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			best_dist = dist
 	return best
 
+/// Picks up a call nobody was free for when it came in.
 /datum/bot_duty/answer_call/try_start(datum/bot_brain/bot)
 	if(!length(GLOB.bot_requests))
 		return FALSE
 	var/datum/bot_request/R = call_for_bot(bot)
 	return R ? bot.take_call(R) : FALSE
 
+/// Whether there's an open call to walk to that this bot could take: it drops everyday work for an urgent one.
 /datum/bot_duty/answer_call/should_interrupt(datum/bot_brain/bot)
 	if(!length(GLOB.bot_requests))
 		return FALSE
@@ -568,9 +597,12 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	request = R
 	doing = R.kind.doing
 
+/// Where to go: the caller, or somewhere in the place they named (the kind's where_to_go()).
 /datum/bot_goal/answer_call/resolve_target(datum/bot_brain/bot)
 	target = request.kind.where_to_go(bot, request)
 
+/// Walk there and attend. For a doctor called to Security's Brig with its doors shut to it: to the nearest door, to ask to be let in first
+/// (ask_let_in).
 /datum/bot_goal/answer_call/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/answer_call/S = new
 	S.steps = list()
@@ -610,13 +642,16 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 /// At a door it can't open with somebody inside to see to: asks to be let in, and waits for it to open
 /datum/bot_step/paced/ask_let_in
 	max_clicks = 6
+	/// When it stops waiting at the door.
 	var/until = 0
+	/// When it last asked on the radio.
 	var/asked_at = -INFINITY
 
 /datum/bot_step/paced/ask_let_in/start(datum/bot_brain/bot)
 	until = world.time + 75 SECONDS
 	return TRUE
 
+/// Asks on the radio every 25 seconds, and waits for a door to open.
 /datum/bot_step/paced/ask_let_in/do_click(datum/bot_brain/bot)
 	if(world.time > until)
 		return FALSE
@@ -629,6 +664,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	wait_for = 10
 	return TRUE
 
+/// A door open: it's in on this call, the door held open for it for 20 seconds though its own ID doesn't open it (let_in_door_now(), bot_doors.dm).
 /datum/bot_step/paced/ask_let_in/finish(datum/bot_brain/bot)
 	for(var/obj/machinery/door/airlock/D in range(1, bot.owner))
 		if(!D.density)
@@ -640,6 +676,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
 
+/// There: the call comes off the list and its kind's attend() sees to what it was for.
 /datum/bot_goal/answer_call/on_success(datum/bot_brain/bot)
 	GLOB.bot_requests -= request
 	request.kind.attend(bot, request)
@@ -702,6 +739,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	needs_place = FALSE
 	during_evacuation = TRUE
 
+/// "Let me out", "open the door", "open genetics": a person asking for a door. Not "is medbay open?", which asks whether it's open for business.
 /datum/bot_request_kind/let_out/matches(lower_msg, named, turf/near)
 	if(bot_text_has_any(lower_msg, list("let me out", "let me in", "let me into", "let me through", "locked in", "shut in", "stuck in", "trapped in", "open the door", "open this door", "get the door", "door open", "please open", "open please", "open up", "can someone open", "could someone open", "can you open", "could you open", "somebody open", "someone open", "unlock the door", "need in", "need to get in")))
 		return TRUE
@@ -711,6 +749,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return FALSE
 	return bot_text_has_any(lower_msg, list("open")) && !!bot_area_named(lower_msg, near)
 
+/// Everybody hears it: whoever has a way to the door takes it (answered_by()).
 /datum/bot_request_kind/let_out/heard_by(datum/bot_brain/bot, named)
 	return TRUE
 
@@ -737,6 +776,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			return D
 	return null
 
+/// Anybody but the caller, on their level, with one of the doors round them that its ID opens and it can walk up to.
 /datum/bot_request_kind/let_out/answered_by(datum/bot_brain/bot, datum/bot_request/R)
 	var/mob/living/who = R.caller_ref?.resolve()
 	if(!who || who == bot.owner || who.z != bot.owner.z || get_dist(who, bot.owner) > 120)
@@ -824,6 +864,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return region
 	return null
 
+/// Takes up holding the door it has just opened open for `who` (chained on from let_out/attend()).
 /datum/bot_brain/proc/hold_door_for(obj/machinery/door/airlock/D, mob/living/who)
 	return assign_goal(new /datum/bot_goal/hold_door(D, who))
 
@@ -849,10 +890,19 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 
 /datum/bot_step/paced/hold_door
 	max_clicks = 30
+	/// The longest it holds the door (45 seconds from start()).
 	var/until = 0
+	/// The nearest the one it holds it for has been to the door, and when they last got nearer: it waits while they're on their way. 167 of
+	/// 366 holds in batch bm5_ev1 stood the whole 45 seconds with nobody coming, for a thief it had let out of Engineering who wandered off.
+	var/nearest_they_came = INFINITY
+	/// When the one it's holding the door for last got nearer to it.
+	var/last_nearer_at = 0
 
+/// Gives itself 45 seconds, and works out which side it holds the door from (see below). Not at all if it isn't beside the door.
 /datum/bot_step/paced/hold_door/start(datum/bot_brain/bot)
 	until = world.time + 45 SECONDS
+	nearest_they_came = INFINITY
+	last_nearer_at = world.time
 	// The side it holds the door from (bot_door_side(), bot_doors.dm), and the side the one it holds it for comes out on. Whoever comes
 	// through changes places with it (living.dm MobBump()) and leaves it stood in the doorway, which bot_door_side() reads as EAST whichever
 	// way the door faces: it held on there for the full 45 seconds with them through and beside it, in 195 of 547 holds in a 12-shift batch
@@ -863,8 +913,11 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	return bot.owner.Adjacent(bot.current_goal?.target)
 
 /datum/bot_step/paced/hold_door
+	/// The side of the door it holds it from (bot_door_side(), bot_doors.dm), worked out in start(); null reads the side it's on each look.
 	var/held_from
 
+/// A look every couple of seconds: they're through (or the time's up, or nobody's coming), or it's in the doorway and steps back, or the door's shut
+/// and it opens it again.
 /datum/bot_step/paced/hold_door/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/hold_door/G = bot.current_goal
 	var/obj/machinery/door/airlock/D = G?.target
@@ -876,6 +929,14 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	var/turf/here = get_turf(bot.owner)
 	// Through: off the doorway, close by, and on the side it holds the door from.
 	if(theirs != doorway && get_dist(theirs, doorway) <= 2 && bot_door_side(doorway, theirs) == (held_from || bot_door_side(doorway, here)))
+		return FALSE
+	// Not coming: a person waits a few seconds on somebody who's on their way, not till the door's timer's out on somebody who isn't.
+	var/their_distance = get_dist(theirs, doorway)
+	if(their_distance < nearest_they_came)
+		nearest_they_came = their_distance
+		last_nearer_at = world.time
+	else if(world.time > last_nearer_at + BOT_HOLD_PATIENCE)
+		bot_log(bot, "[who] isn't coming through [D]: letting it go")
 		return FALSE
 	// Stood in the doorway itself, put there by somebody coming through: back off it to the side it holds the door from. Most doors have a
 	// firelock on the same tile, and that shuts on whoever's stood there when an alarm drops it: a Chief Engineer at 10 health, put in a
@@ -1019,14 +1080,21 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return FALSE
 	if(world.time < next_let_out_call || owner.stat != CONSCIOUS || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
 		return FALSE
-	if(owner.handcuffed || owner.bot_life_sentence || is_in_active_cell(owner) || !is_station_level(owner.z))
-		return FALSE //there on purpose, as far as anybody else is concerned
+	if(owner.handcuffed || owner.bot_life_sentence || is_in_active_cell(owner) || (!is_station_level(owner.z) && !gym_asks_out))
+		return FALSE //there on purpose, as far as anybody else is concerned (a Bot Gym arena isn't on a station level: a scenario about being shut in sets gym_asks_out)
 	// Sheltering from a radiation storm (goals/rad_storm.dm): in maintenance on purpose till it's passed. Four sheltering bots asked
 	// on the radio to be let out into it, and two were (round-14.43.45).
 	var/datum/weather/rad_storm/storm = bot_rad_storm(owner.z)
 	if(storm && !out_in_rads(storm))
 		return FALSE
 	if(is_shut_in(TRUE) && shove_aside_what_shuts_me_in())
+		return TRUE
+	// A blast door shutting it in with its button in the room: a person presses the button before shouting for somebody to come. The walk finds it
+	// anyway once it wants out (shutter_button_in_reach(), bot_doors.dm), but only after the call: the HoS shut the Bridge doors on himself at the start
+	// of run6 (bm5_ev1), called "Anyone near Bridge? I can't get the door open from in here" and was off to the button half a second later.
+	var/list/shutter = shutter_to_press()
+	if(shutter && press_button_for_door(shutter[1], shutter[2]))
+		bot_tally("shut in: pressed the button")
 		return TRUE
 	var/list/doors = doors_shutting_me_in()
 	if(!length(doors))
@@ -1038,6 +1106,23 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return try_pry_my_way_out() //goals/acquire_tool.dm: a firelock down on it is nothing to ask for, it wants a crowbar
 	var/where = get_area_name(owner, TRUE)
 	return call_for(/datum/bot_request_kind/let_out, pick("Can somebody let me out of [where]? Door won't open for me.", "I'm shut in [where] - could someone get the door?", "Anyone near [where]? I can't get the door open from in here."), doors)
+
+/// A blast door or shutter round the pocket it's shut in, whose button it can reach from inside with its ID: list(button, door), or null.
+/datum/bot_brain/proc/shutter_to_press()
+	if(!shut_in_region)
+		return null
+	for(var/turf/T as anything in shut_in_region)
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(T, d)
+			if(!next || shut_in_region[next])
+				continue
+			for(var/obj/machinery/door/poddoor/P in next)
+				if(!P.density)
+					continue
+				var/obj/machinery/button/door/B = shutter_button_in_reach(P) //bot_doors.dm
+				if(B)
+					return list(B, P)
+	return null
 
 /// Shut in by something that isn't bolted down, a person leans on it: it's the same walk into it that pushes anything.
 /// A Chief Engineer's drag of the singularity generator failed in its own office doorway, and it stood behind the
@@ -1060,6 +1145,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 /datum/bot_brain
 	/// A Bot Gym bot keeps quiet about being shut in unless its scenario is about that.
 	var/gym_asks_out = FALSE
+	/// When it next works out whether it's shut in.
 	var/next_shut_in_look = 0
 	/// When it may next ask to be let out: apart from its other calls (call_for())
 	var/next_let_out_call = 0
@@ -1091,3 +1177,4 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 
 #undef BOT_REQUEST_LIFETIME
 #undef BOT_REQUEST_REPEAT
+#undef BOT_HOLD_PATIENCE
