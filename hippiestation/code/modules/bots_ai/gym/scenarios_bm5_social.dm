@@ -309,3 +309,43 @@
 		fail_reason = "the box is gone"
 		return BOT_GYM_FAIL
 	return (box in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A raider shut in where it broke in (goals/greytide.dm break_out_the_way_it_came())
+// ---------------------------------------------------------------------------------------------
+
+/// Batch bm5_ev1: 133 of the 473 calls for a door to be opened came from bots that had begun a raid in the ten minutes before (a Bartender 306 s in Port
+/// Engineering; a Chemist several times). Whoever broke in breaks out, with the tools it broke in with.
+/datum/bot_scenario/raider_shut_in
+	name = "social: a raider shut in where it broke in hacks its way out, and doesn't radio for somebody to open up"
+	desc = "A room behind an airlock its ID doesn't open, a screwdriver and a multitool in its bag, and a raid just ended. It's shut in, and the first thing it does is set off through the door the way it came (hacking it), where it used to stand there calling \"Can somebody let me out?\" on the radio."
+	job = "Assistant"
+	layout = list(
+		"###########",
+		"#B...D...G#",
+		"###########")
+	time_limit = 40 SECONDS
+	kit_backpack = list(/obj/item/screwdriver, /obj/item/multitool)
+
+/datum/bot_scenario/raider_shut_in/setup()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_CAPTAIN)
+
+/datum/bot_scenario/raider_shut_in/post_spawn()
+	brain.gym_scripted = FALSE
+	brain.gym_asks_out = TRUE
+	brain.next_shut_in_look = 0
+	if("broke_in_until" in brain.vars) //a build without the fix has no such thing, and the bot calls
+		brain.vars["broke_in_until"] = world.time + 10 MINUTES
+
+/datum/bot_scenario/raider_shut_in/make_goal()
+	return null
+
+/datum/bot_scenario/raider_shut_in/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("called for a locked in"))
+		fail_reason = "radioed for somebody to let it out of where it broke in"
+		return BOT_GYM_FAIL
+	var/turf/door = first_marker("D")
+	return (isturf(bot.loc) && bot.x > door.x) ? BOT_GYM_PASS : BOT_GYM_PENDING
