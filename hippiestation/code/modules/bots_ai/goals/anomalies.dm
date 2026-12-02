@@ -235,6 +235,8 @@ GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/fl
 
 /// How many bots go at the vines at once.
 #define BOT_VINE_CUTTERS 4
+/// Half-second waits for a walk to a vine or to the rogue machine before the step gives up (max_clicks doesn't count waits).
+#define BOT_CHASE_WAITS 120
 /// And how far off they'll go for one.
 #define BOT_VINE_RANGE 45
 /// Once they're this many, everybody's business.
@@ -406,11 +408,14 @@ GLOBAL_LIST_EMPTY(bot_vine_reports)
 	/// Hit, and not cut yet.
 	var/struck = FALSE
 	var/cut = 0
+	/// Waits spent walking to a vine (BOT_CHASE_WAITS).
+	var/chased = 0
 
 /datum/bot_step/paced/cut_vines/start(datum/bot_brain/bot)
 	vine = bot.current_goal?.target
 	struck = FALSE
 	cut = 0
+	chased = 0
 	return istype(vine) && !QDELETED(vine)
 
 /datum/bot_step/paced/cut_vines/do_click(datum/bot_brain/bot)
@@ -431,7 +436,7 @@ GLOBAL_LIST_EMPTY(bot_vine_reports)
 			if(!bot.pursue(vine, "follow", force = TRUE))
 				return FALSE
 		wait_for = 5
-		return TRUE
+		return ++chased < BOT_CHASE_WAITS
 	if(bot.pursuing_kind)
 		bot.stop_pursuit()
 	bot.owner.face_atom(vine)
@@ -615,9 +620,12 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 /datum/bot_step/paced/smash_machine
 	max_clicks = 90
 	var/obj/machinery/vending/machine
+	/// Waits spent walking after the machine (BOT_CHASE_WAITS): it rolls about.
+	var/chased = 0
 
 /datum/bot_step/paced/smash_machine/start(datum/bot_brain/bot)
 	machine = bot.current_goal?.target
+	chased = 0
 	return istype(machine) && !QDELETED(machine)
 
 /datum/bot_step/paced/smash_machine/do_click(datum/bot_brain/bot)
@@ -631,7 +639,7 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 			if(!bot.pursue(machine, "follow", force = TRUE))
 				return FALSE
 		wait_for = 5
-		return TRUE
+		return ++chased < BOT_CHASE_WAITS
 	if(bot.pursuing_kind)
 		bot.stop_pursuit()
 	bot.owner.face_atom(machine)
@@ -972,3 +980,4 @@ GLOBAL_VAR_INIT(bot_rampant_announced_at, -10000)
 
 #undef BOT_PLASMA_FILL_MOLES
 #undef BOT_PLASMA_FILL_ENOUGH
+#undef BOT_CHASE_WAITS

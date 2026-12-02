@@ -507,3 +507,37 @@
 		fail_reason = "the chassis is still in its nook after a minute"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// The destructive analyzer left with a part in it (goals/rnd_bench.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// The scientist's RPED is full, and just as it starts making room somebody leaves a part in the destructive analyzer for good. The step
+/// that feeds the analyzer waited for it to empty with no limit (waits aren't counted by max_clicks): the scientist stood there, and the
+/// R&D bench with it. It gives the analyzer a minute and goes on.
+/datum/bot_scenario/duty/bench/full_rped/analyzer_stuck
+	name = "upgrades: a part left in the analyzer for good doesn't hold the scientist at it"
+	desc = "The RPED is full and the scientist comes to the destructive analyzer to clear it, but somebody's part is stuck in it. It waits a minute for it, then gives up and goes on instead of standing there."
+	time_limit = 200 SECONDS
+	/// When the part was put in the analyzer (the first time the scientist was on the errand).
+	var/stuck_at
+
+/datum/bot_scenario/duty/bench/full_rped/analyzer_stuck/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(isnull(stuck_at))
+		if(istype(brain.current_goal, /datum/bot_goal/put_rped_back) && !brain.items_analyzed)
+			var/obj/machinery/rnd/destructive_analyzer/D = first_placed("A")
+			var/obj/item/stuck = new /obj/item/screwdriver(D)
+			D.loaded_item = stuck
+			stuck_at = world.time
+		return BOT_GYM_PENDING
+	if(brain.items_analyzed)
+		fail_reason = "put a part through an analyzer that had somebody's in it"
+		return BOT_GYM_FAIL
+	if(world.time < stuck_at + 100 SECONDS)
+		return BOT_GYM_PENDING
+	if(istype(brain.current_goal, /datum/bot_goal/put_rped_back))
+		fail_reason = "still at the analyzer a hundred seconds after the part stuck in it"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
