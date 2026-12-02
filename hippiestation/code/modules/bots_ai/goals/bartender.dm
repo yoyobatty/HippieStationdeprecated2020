@@ -212,6 +212,25 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 			return FALSE
 	return TRUE
 
+/// Whether it has a way to the dispensers the drink takes, by its own doors. One it hasn't is left alone three minutes (bar_blocked), as a
+/// glass it can't get to is (nearest_reachable_bar_thing()). A bartender who'd lost its ID (a job-hopper that left the card behind) had no
+/// way through the bar's doors to the dispensers, and started a drink, took a glass, walked up to the counter and gave the drink up, over
+/// and over: 23 times in 16 minutes (batch bm5_ev1, run1 Ash Kowalski, "no path to the floor (Officer Beersky's)").
+/datum/bot_brain/proc/can_reach_dispensers_for(datum/bot_drink/D)
+	var/list/checked = list()
+	for(var/reagent_type in D.pours)
+		var/obj/machinery/chem_dispenser/dispenser = find_bar_dispenser(reagent_type)
+		if(!dispenser)
+			return FALSE
+		if(dispenser in checked)
+			continue
+		checked += dispenser
+		if(!can_walk_lawfully_to(dispenser))
+			LAZYSET(bar_blocked, dispenser, world.time + 3 MINUTES)
+			bot_log(src, "no way to [dispenser] by my own doors - leaving the bar's drinks for a few minutes")
+			return FALSE
+	return TRUE
+
 // ---------------------------------------------------------------------------------------------
 // The round
 // ---------------------------------------------------------------------------------------------
@@ -239,6 +258,8 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	var/obj/structure/table/counter = bot.find_bar_counter()
 	// A bar it can't get to (the air gone out of it, or shut in somewhere else) is no bar to tend.
 	if(!D || !counter || (!bot.carried_empty_glass() && !bot.find_glass_source()) || !bot.can_walk_lawfully_to(counter))
+		return FALSE
+	if(!bot.can_reach_dispensers_for(D))
 		return FALSE
 	var/datum/bot_goal/mix_drink/G = new(D)
 	G.order = order
