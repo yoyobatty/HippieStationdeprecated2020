@@ -256,7 +256,9 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	var/datum/bot_brain/listener = speaker == a ? b : a
 	if(!speaker.pursuing_kind)
 		speaker.owner.face_atom(listener.owner)
-	bot_say(speaker.owner, line)
+	if(!bot_say(speaker.owner, line)) //kept back (a line it's said lately, a calm one in a bad shift, a mime): the other would be answering nothing
+		qdel(src)
+		return
 	bot_log(speaker, "said \"[line]\" to [listener.owner]")
 	if(beat == 1 && fact)
 		a.told_fact(fact, b.owner)

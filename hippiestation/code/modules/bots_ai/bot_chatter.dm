@@ -142,8 +142,8 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 /datum/bot_brain/proc/speak_reply(reply)
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || logged_off)
 		return
-	bot_say(owner, reply, FALSE, TRUE)
-	bot_log(src, "said \"[reply]\"")
+	if(bot_say(owner, reply, FALSE, TRUE)) //not logged when it was kept back (worth_saying()): the log read "said" for lines nobody heard
+		bot_log(src, "said \"[reply]\"")
 
 // ---------------------------------------------------------------------------------------------
 // Being spoken to
@@ -300,7 +300,9 @@ GLOBAL_LIST_INIT(bot_you_words, list("you", "ya", "u", "your", "you're", "youre"
 	if(!addressed && radio_freq == FREQ_COMMON && answer_radio_hello(talker, lower_msg)) //"hey" on Common: one of them says hey back (bot_conversation.dm)
 		return
 	// Somebody dead is news for whoever's in earshot, not just who it's said to: the first one near enough takes it up (bot_talk_more.dm).
-	if(!addressed && !radio_freq && get_dist(owner, talker) <= 7 && bot_is_death_news(lower_msg) && world.time >= GLOB.bot_death_news_taken + 5 SECONDS)
+	// (A Bot Gym arena is a room of its own: the five seconds are for a real crowd, not for the other arenas running beside it, which made
+	// "told somebody's dead with the body in sight" fail in 5 of 6 runs of it at once.)
+	if(!addressed && !radio_freq && get_dist(owner, talker) <= 7 && bot_is_death_news(lower_msg) && (gym_run || world.time >= GLOB.bot_death_news_taken + 5 SECONDS))
 		GLOB.bot_death_news_taken = world.time
 		addressed = TRUE
 	if(!addressed && !radio_freq && asked_as_nearest(talker, lower_msg))
@@ -1416,7 +1418,8 @@ GLOBAL_LIST_INIT(bot_shop_talk_plain_replies, list("Good to know.", "Noted.", "A
 		other.next_reaction_time = world.time + 100 //it has its answer already - not a stock one as well
 	if(!pursuing_kind)
 		owner.face_atom(company)
-	bot_say(owner, opener)
+	if(!bot_say(owner, opener)) //kept back as a repeat (worth_saying()): nobody said anything, and a stock answer to nothing is odd
+		return
 	bot_log(src, "said \"[opener]\" to [company]")
 	if(gossip)
 		told_fact(gossip, company)
