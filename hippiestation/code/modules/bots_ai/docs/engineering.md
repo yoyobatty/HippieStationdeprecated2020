@@ -161,8 +161,8 @@ recompile before any `NOCOMPILE=1` run of the testbench scenarios afterwards).
   by a crystal's radiation...` and the two `supermatter: ... a radiation suit goes on first`) fail when run in the same server and pass
   alone (`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "<name>" 1`).
 - **Fixed in the review, in other areas' files:** an engineer hauling a heavy thing no longer gives the errand up after a second of
-  waiting for somebody in the way (`waiting_on_somebody_in_the_way()`, `bot_movement.dm`, guard in `try_clear_obstruction()`,
-  `bot_items.dm`), and one taking plasma for a blob emitter's generator is no longer left with all thirty sheets because the crate
+  waiting for somebody in the way (`haul_waits_on()`, `bot_movement.dm`, guard in `try_clear_obstruction()`, `bot_items.dm`; the
+  movement review fixed the same bug, and the merge kept its version), and one taking plasma for a blob emitter's generator is no longer left with all thirty sheets because the crate
   shut behind it (`take_what_fuel_is_needed()`, `goals/blob.dm`).
 - **Seen in the batch:** engineers configured the same SMES two or three times over a few minutes (`configure_smes`, runs 7 and 11).
   That is real re-tuning, not a loop: a Science `fit_upgrades` goal (`rnd_bench.dm`) upgraded those very SMES units with the part

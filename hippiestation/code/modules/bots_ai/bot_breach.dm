@@ -90,6 +90,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 	urgency_known_on = T
 	return urgency_known
 
+/// How much danger the bot is in right now at T (BOT_URGENCY_*): on fire or in bad air is panic, and so on down to calm. Only the urgent break things (breach_urgency()).
 /datum/bot_brain/proc/work_out_urgency(turf/T)
 	var/mob/living/carbon/human/H = owner
 	if(!istype(H) || H.stat == DEAD)
@@ -117,6 +118,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 	if(. >= BOT_URGENCY_CONCERNED && . < BOT_URGENCY_PANIC && H.health < H.maxHealth * 0.4)
 		.++
 
+/// The word for an urgency level, for the log.
 /proc/bot_urgency_name(urgency)
 	switch(urgency)
 		if(BOT_URGENCY_CALM)
@@ -138,6 +140,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 /datum/bot_brain/proc/destruction_allowed()
 	return breach_urgency() >= BOT_URGENCY_EMERGENCY //foundation/escape.dm: an apex bot breaking out counts as an emergency
 
+/// How many swings it'll put into something in its way at the urgency it's at: panic takes any number, emergency fewer, concerned a handful, calm none.
 /datum/bot_brain/proc/breach_hit_budget()
 	switch(breach_urgency())
 		if(BOT_URGENCY_PANIC)
@@ -189,6 +192,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 		return tool == TOOL_SCREWDRIVER || tool == TOOL_WRENCH //these take it apart instead
 	return istype(O, /obj/machinery) || istype(O, /obj/structure/rack) || istype(O, /obj/structure/closet)
 
+/// How many hits it takes W to break O: the object's own armour and integrity against the weapon's real damage (bot_breach_damage()), or INFINITY if W can't hurt it.
 /proc/bot_breach_hits(obj/item/W, obj/O)
 	var/damage = bot_breach_damage(W, O)
 	if(damage <= 0)
@@ -243,7 +247,10 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 
 /// Best way to break O with what's around: list(source, estimated deciseconds, hits), or null.
 /// `carried_only` is for pathing, which shouldn't plan around items it hasn't picked up yet.
-/datum/bot_brain/proc/choose_breach_weapon(obj/O, carried_only = FALSE)
+/// `check_reach` (the action, never a route search: it would search inside one) passes over a weapon it has no way to walk to. A traitor shut in
+/// a cell "grabbed" a seclite lying beyond the window it was breaking, 73 times in 130 s: the way to it was through that window
+/// (bm5_ev1 run8, Riley Osei).
+/datum/bot_brain/proc/choose_breach_weapon(obj/O, carried_only = FALSE, check_reach = FALSE)
 	breach_choices++
 	var/budget = breach_hit_budget()
 	if(budget <= 0 || LAZYACCESS(breach_failures_by_type, O.type) >= 2)
@@ -268,6 +275,8 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 		if(!carried)
 			cost += (get_dist(owner, source) + get_dist(source, O)) * move_delay + 10
 		if(!best || cost < best_cost)
+			if(check_reach && !carried && !owner.Adjacent(source) && !can_walk_lawfully_to(source))
+				continue //only asked of the ones that would win: the walk there is a route search
 			best = source
 			best_cost = cost
 			best_hits = hits
@@ -322,7 +331,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 			use_item_on(cutters, O)
 			if(QDELETED(O) || !O.density)
 				return TRUE
-	var/list/choice = choose_breach_weapon(O)
+	var/list/choice = choose_breach_weapon(O, FALSE, TRUE)
 	if(!choice)
 		bot_log(src, "[O] is in the way and nothing I have or can see nearby would break it in time ([bot_urgency_name(urgency)])")
 		return FALSE
@@ -475,7 +484,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 			for(var/obj/O in T)
 				if(!O.density || !bot_is_breach_target(O))
 					continue
-				var/list/choice = choose_breach_weapon(O)
+				var/list/choice = choose_breach_weapon(O, FALSE, TRUE)
 				if(!choice)
 					continue
 				var/atom/source = choice[1]
@@ -487,6 +496,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 				return suspend_goal_for(fetch)
 	return FALSE
 
+/// Whether any tile of the route holds a door that's shut and welded.
 /proc/bot_path_has_welded_door(list/path)
 	for(var/turf/T in path)
 		for(var/obj/machinery/door/D in T)

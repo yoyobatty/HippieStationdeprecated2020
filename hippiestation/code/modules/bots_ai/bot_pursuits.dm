@@ -60,6 +60,7 @@ GLOBAL_VAR_INIT(bot_explorers_made, 0)
 		W[pursuit] = W[pursuit] / 3 //bored of it
 	set_pursuit(pickweight(W), rand(15 MINUTES, 30 MINUTES), reason)
 
+/// Changes what it's after for `how_long` (BOT_PURSUIT_*): powergaming borrows the powergamer playstyle and gives it back, and it may say so (mention_pursuit()).
 /datum/bot_brain/proc/set_pursuit(what, how_long, reason)
 	var/was = pursuit
 	pursuit = what
@@ -77,8 +78,8 @@ GLOBAL_VAR_INIT(bot_explorers_made, 0)
 		duties = null //what it takes on has changed (tidy_up, maint_crawl for explorers): worked out again
 	bot_log(src, "now after [what] ([reason]), for [round(how_long / (1 MINUTES))] minutes")
 	telemetry_event("pursuit", list("pursuit" = what, "was" = was, "why" = reason))
+	pursuit_mentioned = FALSE
 	if(prob(25 + 50 * sociability))
-		next_pursuit_mention = 0
 		mention_pursuit()
 
 /// What people say about what they're up to.
@@ -90,14 +91,25 @@ GLOBAL_LIST_INIT(bot_pursuit_lines, list(
 	BOT_PURSUIT_CAREFUL = list("This shift is cursed.", "I'm staying out of trouble today.", "Not going anywhere alone, not after that.", "Keep your eyes open, people."),
 ))
 
+/// Out of a hundred, how often a line about what it's up to goes out on the radio rather than being said where it stands. The stock lines were
+/// 4.6% of everything said on Common in a batch (bm5_ev1), on top of the other chatter.
+#define BOT_PURSUIT_RADIO_PERCENT 15
+
+/datum/bot_brain
+	/// It has said its line about this pursuit: once for each, whatever the cooldown (mention_pursuit()).
+	var/pursuit_mentioned = FALSE
+
+/// Says a line about what it's up to: once for each pursuit, not before the 6-14 minutes since the last are up, and not in a fight or an arrest.
+/// A change of pursuit used to clear the cooldown, and while the shift was going badly everybody repeated the same careful line every 6-14 minutes.
 /datum/bot_brain/proc/mention_pursuit()
 	// With the bodies piling up nobody's asking who's up for arcade: a CE asked where the killer was last, and forty seconds later
 	// "Bored. Anyone up for some arcade?" (2026-11-10)
 	var/list/lines = GLOB.bot_pursuit_lines[bot_shift_gone_bad() && !gym_run ? BOT_PURSUIT_CAREFUL : pursuit]
-	if(!length(lines) || world.time < next_pursuit_mention || owner.stat != CONSCIOUS || gone_loud() || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
+	if(!length(lines) || pursuit_mentioned || world.time < next_pursuit_mention || owner.stat != CONSCIOUS || gone_loud() || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
 		return
 	next_pursuit_mention = world.time + rand(6 MINUTES, 14 MINUTES)
-	bot_say(owner, (prob(35) ? ";" : "") + pick(lines))
+	pursuit_mentioned = TRUE
+	bot_say(owner, (prob(BOT_PURSUIT_RADIO_PERCENT) ? ";" : "") + pick(lines))
 
 /// Once a wander: bored of it yet, and a word about it now and then.
 /datum/bot_brain/proc/mind_pursuit()
@@ -105,7 +117,7 @@ GLOBAL_LIST_INIT(bot_pursuit_lines, list(
 		pick_pursuit("bored of it")
 	else if(pursuit == BOT_PURSUIT_SOCIAL && station_in_trouble())
 		pick_pursuit("no time for the bar now") //nothing in the weights now puts it back on a social
-	else if(world.time >= next_pursuit_mention && prob(10 * sociability))
+	else if(!pursuit_mentioned && world.time >= next_pursuit_mention && prob(10 * sociability))
 		mention_pursuit()
 
 /// A scare (attacked, a body): the nervous go careful for a while, whatever they were at.
@@ -224,3 +236,5 @@ GLOBAL_LIST_INIT(bot_litter_types, typecacheof(list(/obj/item/trash, /obj/item/c
 /// An explorer goes through maintenance, whatever its job (goals/assistant.dm).
 /datum/bot_duty/maint_crawl/applies_to(datum/bot_brain/bot)
 	return ..() || bot.pursuit == BOT_PURSUIT_EXPLORE
+
+#undef BOT_PURSUIT_RADIO_PERCENT

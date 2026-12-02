@@ -11,8 +11,10 @@
 /datum/bot_brain/proc/click_interval()
 	return is_apex() ? rand(3, 5) : rand(4, 7)
 
+/// How long, in deciseconds, before it clicks on something new: 0.2-0.3 s for an apex bot, 0.2-0.4 s for the rest. human_pause() (bot_human.dm) waits it.
 /datum/bot_brain/proc/reaction_delay()
 	return is_apex() ? rand(20, 30) / 10 : rand(20, 40) / 10
 
+/// How long, in deciseconds, before it notices something that appeared in view: 0.18-0.3 s for an apex bot, 0.2-0.4 s for the rest.
 /datum/bot_brain/proc/perception_delay()
 	return is_apex() ? rand(18, 30) / 10 : rand(20, 40) / 10

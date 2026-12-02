@@ -22,6 +22,9 @@
 
 #define PATH_ENGINE_VERSION 3
 
+// What DM answers per tile in path_engine_rounds() is one number: bits 0-3 the ways ONTO the tile that are refused (a bit per direction the step
+// comes from), bits 4-7 the ways OFF it that are, the tile's price (bot_turf_penalty()) times 256 above that, and above that the picture's kind
+// below times PATH_PICTURE_UNIT. A tile nothing can step onto is 15 in the low bits; a full window is 255.
 /// The station picture's kinds (tools/path_engine/src/picture.rs), sent above each answer, times this
 #define PATH_PICTURE_UNIT 1048576
 #define PATH_PICTURE_OPEN 1
@@ -68,10 +71,11 @@ GLOBAL_LIST_INIT(path_engine_deadly_types, typecacheof(list(/turf/open/space/tra
 #define PATH_ENGINE_PENALTY_MOVABLE -3
 GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 
+/// Type -> the extra tiles' worth of cost the permissive pass adds for crossing it (a window 60, a grille 10, a door by kind): the same numbers as bot_turf_penalty() in bot_pathing_permissive.dm.
 /proc/path_engine_penalty_types()
 	. = list()
-	for(var/list/kind in list(list(/obj/structure/window, 60), list(/obj/structure/grille, 10), list(/obj/machinery/door/window, 20), \
-		list(/obj/machinery/door/airlock, PATH_ENGINE_PENALTY_AIRLOCK), list(/obj/machinery/door/firedoor, PATH_ENGINE_PENALTY_FIREDOOR), list(/obj/structure/table, 8)))
+	for(var/list/kind in list(list(/obj/structure/window, BOT_PENALTY_WINDOW), list(/obj/structure/grille, BOT_PENALTY_GRILLE), list(/obj/machinery/door/window, BOT_PENALTY_WINDOOR), \
+		list(/obj/machinery/door/airlock, PATH_ENGINE_PENALTY_AIRLOCK), list(/obj/machinery/door/firedoor, PATH_ENGINE_PENALTY_FIREDOOR), list(/obj/structure/table, BOT_PENALTY_TABLE)))
 		for(var/type in typesof(kind[1]))
 			.[type] = kind[2]
 	for(var/type in typecacheof(bot_movable_penalty_kinds())) //bot_movable_penalty(), foundation/movables.dm
@@ -87,6 +91,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 			types[type] = 2
 	return types
 
+/// Loads hippie_path.dll at world start and decides whether the engine is on. World param path-engine=dm turns it off (the DM searches run), =shadow runs both and compares.
 /proc/path_engine_setup()
 	GLOB.path_engine_on = FALSE
 	GLOB.station_picture_kept = FALSE
@@ -341,15 +346,15 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 						else if(kind_of_penalty == PATH_ENGINE_PENALTY_AIRLOCK)
 							var/obj/machinery/door/airlock/A = O
 							if(A.density)
-								penalty += A.security_level ? 25 : 8
+								penalty += A.security_level ? BOT_PENALTY_AIRLOCK_SHIELDED : BOT_PENALTY_AIRLOCK
 								if(A.welded)
-									penalty += 15
+									penalty += BOT_PENALTY_WELDED
 						else if(kind_of_penalty == PATH_ENGINE_PENALTY_MOVABLE)
 							penalty += bot_movable_penalty(O)
 						else if(kind_of_penalty == PATH_ENGINE_PENALTY_FIREDOOR)
 							var/obj/machinery/door/firedoor/F = O
 							if(F.density && F.welded)
-								penalty += 15
+								penalty += BOT_PENALTY_WELDED
 					if(!O.density && !O.astar_always_asks)
 						continue // passed by bot_can_astar_pass_permissive(): their CanAStarPass() is !density
 					if(bits != 15)
@@ -424,7 +429,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 						else if(istype(L, /mob/living/simple_animal/bot/mulebot)) // bot_parked_mule(): whether it's parked can change with nothing heard of it
 							var/mob/living/simple_animal/bot/mulebot/mule = L
 							kind = (kind & 1) ? PATH_PICTURE_VOLATILE : kind
-							if(!mule.on || mule.mode == BOT_IDLE)
+							if(bot_parked_mule(mule)) //off, idle, blocked or with no route: a stuck cart, walked round
 								bits = 15
 			bits |= exits << 4
 			if(weighted && (bits & 15) != 15)
@@ -644,6 +649,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 		path_engine_write_check()
 	return path
 
+/// Writes what the shadow comparison found (native against DM: how many searches, how many differed, the time each took) to the round's log file.
 /proc/path_engine_write_check()
 	var/list/check = GLOB.path_engine_check
 	var/list/lines = list("Path engine against AStar(), [time_stamp()]:")

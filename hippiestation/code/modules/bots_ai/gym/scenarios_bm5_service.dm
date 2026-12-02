@@ -450,7 +450,7 @@
 
 /// What it set down for a moment can't be walked to (a window between them, in sight): the walk was started again on every look, a repath
 /// each: 24 of them in two seconds, for a cook at the bar with a bowl down in the kitchen (batch bm5_ev1, run2 Alex Reyes).
-/datum/bot_scenario/set_down_out_of_reach
+/datum/bot_scenario/set_down_out_of_reach_looks
 	name = "bm5 hands: a thing it set down that it has no way to walk to isn't gone for again and again"
 	desc = "A crowbar on the far side of a window, in sight, on the list of what the bot set down for a moment. go_back_for_set_down() looked at once a second for eight seconds starts the walk to it at most twice."
 	layout = list(
@@ -461,7 +461,7 @@
 	/// How many looks it has made at the list.
 	var/looks = 0
 
-/datum/bot_scenario/set_down_out_of_reach/check()
+/datum/bot_scenario/set_down_out_of_reach_looks/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	var/obj/item/crowbar/C = first_placed("c")

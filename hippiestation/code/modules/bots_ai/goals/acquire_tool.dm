@@ -1,3 +1,19 @@
+// "I need a tool": the goal that fetches a screwdriver, a crowbar, a toolbox, whatever a job or a door in the way calls for.
+//
+// The player pathway: a person looks for the tool where tools are kept (a locker or rack in Tool Storage, a toolbox, a vendor), walks there by
+// doors they can open, takes it and goes back to what they were doing. resolve_target() picks the source: a closet or toolbox that really
+// holds the type needed, else a loose one, else something known to have worked before, nearest first by the walk and not by the crow's
+// flight (pick_reachable(): only sources it has a route to, and not one that failed lately: failed_tool_targets). The strategies
+// are one per kind of source (a locker, a toolbox, a loose item, a vendor), and a give-up puts the source on cooldown for a minute or two.
+// Started by: any goal that finds a tool missing (seek_tool_for_obstacle() in bot_items.dm, the engineer, botany, blob and mech goals: they
+// suspend themselves with suspend_goal_for(), run this, and resume), and by try_pry_my_way_out() below. What a bot knows is where it has
+// seen things (bot_knowledge.dm's knows_of()).
+
+/// A source that failed is left alone this long (on_give_up()), and the sources that worked are remembered up to this many (on_success()).
+#define BOT_TOOL_SOURCE_REST_MIN (1 MINUTES)
+#define BOT_TOOL_SOURCE_REST_MAX (2 MINUTES)
+#define BOT_TOOL_SOURCES_KEPT 10
+
 /datum/bot_goal/acquire_tool
 	// Set by New() when this goal was raised for a SPECIFIC missing tool (ensure_tools,
 	// acquire_captains_id.dm, always knows exactly which one it's still missing) rather
@@ -35,11 +51,12 @@
 // - No specific type (plain wandering picked this goal up on its own, or nothing
 //   anywhere has the specific type needed): a known-good source (see on_success()
 //   below) is checked first here instead - this tier isn't an exhaustive station-wide
-//   scan (find_tool_goal() is visibility-only, the tiers below cap at the 6 closest by
-//   raw distance), so a proven location is worth a quick check before falling back to
+//   scan (find_tool_goal() is visibility-only, the tiers below cap at the MAX_TOOL_CANDIDATES
+//   closest by raw distance), so a proven location is worth a quick check before falling back to
 //   a blind, capped search that might miss it entirely.
 // Each tier only runs if the previous one found nothing, and within a tier the closest
 // reachable candidate wins.
+/// Picks the source. For a tool of a particular type: the nearest closet, toolbox, loose one or vending machine it knows holds it. Otherwise, in order: a source that worked before, a tool in sight, a toolbox, a loose tool.
 /datum/bot_goal/acquire_tool/resolve_target(datum/bot_brain/bot)
 	// only what it knows of: where tools are kept, or where it saw them (bot_knowledge.dm). A look round first, as anybody does.
 	bot.glance_at_items()
@@ -131,6 +148,7 @@
 // contents check (one level, same as everywhere else in this module), so this only ever
 // picks a source that's actually going to solve the problem, not just something
 // tool-shaped.
+/// One list of everything it knows holds the type needed (closets, toolboxes, loose ones with a small penalty, vendors), nearest first, and the first of them it can get to.
 /datum/bot_goal/acquire_tool/proc/resolve_typed_target(datum/bot_brain/bot)
 	// ONE distance-ranked list across closets, toolboxes and loose items - NOT a strict
 	// closet > toolbox > item priority. That old tier order sent a bot to a tool closet
@@ -172,6 +190,7 @@
 // undocked and moved to a completely different part of the z-stack, say) as the
 // nearest option, ahead of a genuinely reachable one, and every one of those gets a
 // full failed pathfind before pick_reachable() ever falls through to something usable.
+/// Whether A is on the bot's own level: a candidate above or below shows as near by distance and can't be walked to.
 /datum/bot_goal/acquire_tool/proc/same_z(datum/bot_brain/bot, atom/A)
 	var/turf/T = get_turf(A)
 	var/turf/OT = get_turf(bot.owner)
@@ -185,6 +204,7 @@
 // break-in just to find the one thing inside it still locked - checking C.allowed()
 // up front means a locker the bot's ID was never going to open in the first place gets
 // skipped as a candidate entirely, not discovered as a wasted trip.
+/// A secure locker its ID won't open isn't a source, whatever door leads to the room.
 /datum/bot_goal/acquire_tool/proc/closet_accessible(datum/bot_brain/bot, obj/structure/closet/C)
 	return !(C.secure && C.locked && !C.allowed(bot.owner))
 
@@ -193,6 +213,7 @@
 // A source the bot personally emptied out (or that got cleaned out by someone/something
 // else since) drops out naturally via the "still has a tool" check rather than needing
 // its own separate bookkeeping to notice that.
+/// The closets and toolboxes it has got tools from before that are still there, still hold something it wants and are still open to it, nearest first.
 /datum/bot_goal/acquire_tool/proc/known_source_candidates(datum/bot_brain/bot)
 	var/list/candidates = list()
 	var/list/dists = list()
@@ -218,13 +239,14 @@
 // Keeps `sorted` ascending by distance (parallel to `dists`), capped at the closest
 // MAX_TOOL_CANDIDATES entries - a bounded insertion instead of sorting the whole
 // candidate set. Was briefly raised to 15 on a theory that a cluster of locked doors
-// near spawn could fill all 6 nearest slots with inaccessible rooms - reverted after a
-// test showed the full 15-candidate window populated and EVERY one still failing
-// reachability, which isn't a "ran out of candidates" symptom at all (that run's real
-// problem turned out to be the bot stuck cycling in a pool - see do_step_next_node()'s
-// swimming check, bot_movement.dm). Back to 6: no evidence it was ever the bottleneck,
-// and checking more candidates only adds pathfinding load for no proven benefit.
+// near spawn could fill all 6 nearest slots with inaccessible rooms - a test then showed
+// the full 15-candidate window populated and EVERY one still failing reachability, which
+// isn't a "ran out of candidates" symptom at all (that run's real problem turned out to be
+// the bot stuck cycling in a pool - see do_step_next_node()'s swimming check,
+// bot_movement.dm). It is 20 now (the number below), and pick_reachable_candidate() stops at
+// the third reachable one, so a long list costs a route search only for the ones that fail.
 #define MAX_TOOL_CANDIDATES 20
+/// Puts A into `sorted` where its distance `d` belongs in `dists` (both kept in step, nearest first).
 /datum/bot_goal/acquire_tool/proc/insert_by_distance(list/sorted, list/dists, atom/A, d)
 	var/insert_at = sorted.len + 1
 	for(var/i in 1 to sorted.len)
@@ -267,6 +289,7 @@
 //    over a genuinely open one the bot could just walk into - it doesn't mean a
 //    hack-required room is off the table entirely when nothing open exists at all; see
 //    the unconditional last-resort fallback below for that case.
+/// The cheapest of the first few reachable candidates (candidates are nearest first), or null. Takes a flood cache for the lot (begin_reach_scope()).
 /datum/bot_goal/acquire_tool/proc/pick_reachable(datum/bot_brain/bot, list/candidates)
 	if(!candidates.len || QDELETED(bot))
 		return null
@@ -274,6 +297,8 @@
 	. = pick_reachable_candidate(bot, candidates)
 	bot.end_reach_scope()
 
+/// The cheapest of the nearest few candidates by the real route cost (not the straight distance), in the order: one reachable by doors its ID opens; one reachable by hacking
+/// once it carries a screwdriver and a multitool; with nothing else, any with a route at all. Logs what it found and why it passed over the rest. Null if none.
 /datum/bot_goal/acquire_tool/proc/pick_reachable_candidate(datum/bot_brain/bot, list/candidates)
 	// Take the cheapest of the first few reachable candidates rather than just the first:
 	// the nearest fuel tank was reachable only by smashing a plasma window, while another
@@ -311,6 +336,7 @@
 // Diagnostic only: for a candidate that failed the strict check, finds the permissive
 // (hack/break) route and reports the first door on it the bot's ID doesn't open, so the
 // log says WHY it was rejected (locked, no access, welded) or that no route exists at all.
+/// Why a candidate wasn't reachable, for the log: the first door on a route through locked doors that its ID doesn't open, or that there is no route at all.
 /datum/bot_goal/acquire_tool/proc/describe_blocker(datum/bot_brain/bot, atom/A)
 	var/turf/T = get_turf(A)
 	if(!T)
@@ -350,6 +376,7 @@
 // different, worse route to the very same tile that happens to cross a door the ID
 // doesn't clear. Reusing the verified path sidesteps that entirely: there's only ever
 // one search, so there's nothing left to diverge from.
+/// Whether there's a route to A or to stand beside it, under pick_reachable_candidate()'s rules; keeps the route it found (cached_path) so the walk uses the same one.
 /datum/bot_goal/acquire_tool/proc/is_reachable(datum/bot_brain/bot, atom/A)
 	if(QDELETED(bot) || QDELETED(bot.owner))
 		return FALSE
@@ -357,6 +384,7 @@
 	. = check_reachable(bot, A)
 	bot.end_reach_scope()
 
+/// Whether there's a route to A (or to stand beside it) under the rules of pick_reachable_candidate(); keeps the route it found for the walk to reuse (cached_path).
 /datum/bot_goal/acquire_tool/proc/check_reachable(datum/bot_brain/bot, atom/A)
 	if(QDELETED(bot) || QDELETED(bot.owner))
 		return FALSE
@@ -423,22 +451,24 @@
 
 // Blacklists whatever target this goal ended up with, so a future acquire_tool retry
 // picks something else instead of the exact same target that just failed.
+/// The source that failed is left alone for a minute or two.
 /datum/bot_goal/acquire_tool/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_tool_targets, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_tool_targets, target, world.time + rand(BOT_TOOL_SOURCE_REST_MIN, BOT_TOOL_SOURCE_REST_MAX))
 
 // Remembers a closet/toolbox that actually worked, for known_source_candidates() above
 // to prefer next time - a real person remembers where the tool storage room is instead
 // of re-searching the whole station every time they need a screwdriver. Loose single
 // items (grab_item) aren't worth remembering - the item itself is now in the bot's
 // hands, there's nothing left at that location to come back for.
+/// A closet or toolbox that gave it what it came for is remembered (ten at most) for next time.
 /datum/bot_goal/acquire_tool/on_success(datum/bot_brain/bot)
 	if(!target || !(istype(target, /obj/structure/closet) || istype(target, /obj/item/storage/toolbox)))
 		return
 	if(target in bot.known_tool_sources)
 		return
 	LAZYADD(bot.known_tool_sources, target)
-	if(bot.known_tool_sources.len > 10)
+	if(bot.known_tool_sources.len > BOT_TOOL_SOURCES_KEPT)
 		bot.known_tool_sources.Cut(1, 2) //drop the oldest, not worth growing unbounded over a long round
 
 /datum/bot_goal/acquire_tool/get_strategies(datum/bot_brain/bot)
@@ -481,6 +511,10 @@
 
 /datum/bot_strategy/grab_tools_from_toolbox/is_feasible(datum/bot_brain/bot)
 	return TRUE
+
+#undef BOT_TOOL_SOURCE_REST_MIN
+#undef BOT_TOOL_SOURCE_REST_MAX
+#undef BOT_TOOL_SOURCES_KEPT
 
 // ---------------------------------------------------------------------------------------------
 // Shut in by a firelock
