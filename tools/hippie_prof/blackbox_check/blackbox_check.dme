@@ -1,0 +1,52 @@
+// World for blackbox_check.py (tools/hippie_prof/blackbox_check). Arms the black box (hippie_prof's blackbox export) in "crashes",
+// notes what it says in out.txt, then does what -params "mode=..." asks:
+//   unloaded: starts a thread in threader.dll and reboots; the thread wakes in the unloaded DLL and dd.exe crashes
+//   fault:    a proc a few calls deep has hippie_prof's test hook write through null; BYOND swallows it, the world goes on
+//   clean:    shuts down (the black box's answer says which crash came before)
+
+/world
+	loop_checks = 0
+
+/proc/note(text)
+	text2file("[world.timeofday] [text]", "out.txt")
+
+/world/New()
+	..()
+	var/prof = world.params["prof"]
+	note("blackbox: [call_ext(prof, "blackbox")("crashes")]")
+	switch(world.params["mode"])
+		if("clean")
+			shutdown()
+		if("fault")
+			spawn(10)
+				outer_proc(prof)
+			spawn(40)
+				note("still running")
+				shutdown()
+		if("unloaded")
+			if(fexists("rebooted.txt"))
+				note("rebooted")
+				spawn(150)
+					note("still running")
+					shutdown()
+				return
+			text2file("1", "rebooted.txt")
+			note("thread: [call_ext(world.params["threader"], "start_thread")()]")
+			spawn(5)
+				world.Reboot()
+
+/proc/outer_proc(prof)
+	// the 3rd proc to start from here faults: note() is the 1st, middle_proc() the 2nd, inner_proc() the 3rd
+	note("crash_test: [call_ext(prof, "crash_test")("3")]")
+	middle_proc()
+	note("not reached")
+
+/proc/middle_proc()
+	return inner_proc()
+
+/proc/inner_proc()
+	return 1
+
+/world/Del()
+	note("world closing")
+	..()
