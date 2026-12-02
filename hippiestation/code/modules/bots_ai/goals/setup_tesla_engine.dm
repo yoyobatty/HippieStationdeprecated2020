@@ -852,12 +852,13 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 
 /// Off the tile in front of it before it's switched on: an emitter fires straight out of its muzzle into whoever is
 /// there. A Chief Engineer switched one on from that tile, took four beams walking away and died of them.
-/// Only to a side the bot can walk to: on Meta the third supermatter emitter stands in a one-tile alcove, and the tile behind
-/// it is only reachable across the other two emitters' beams. An engineer already at its muzzle set off for the far side,
-/// found no way, and gave the emitter up with its hand a tile from the switch; the beams then shut the muzzle off too and three
-/// engineers retried it every couple of minutes for the rest of the shift (bm5_ev1 run10, Sage Whitlock, Marlow Singh, Drew
-/// Halvorsen). With no side to go to it switches it on from the muzzle: the first shot is seconds away and watch_emitter_fire()
-/// and try_escape_beam() see to getting out of its line after.
+/// Only to a side the bot can walk to: on Meta the third supermatter emitter's far side is only reachable across the other two
+/// emitters' beams. An engineer already at its muzzle set off for that side, found no way, and gave the emitter up with its hand a
+/// tile from the switch; the beams then shut the muzzle off too and three engineers retried it every couple of minutes for the rest
+/// of the shift (bm5_ev1 run10, Sage Whitlock, Marlow Singh, Drew Halvorsen). With no side to go to it switches it on from the muzzle,
+/// if there's a tile off the line of fire to step to the moment it's on (try_step_out_of_beam(), bot_hazards.dm: an emitter fires on
+/// its next process, and a bot that has to walk away along the beam takes the burst, as a Chief Engineer did and died). With neither,
+/// the emitter is left.
 /datum/bot_step/stand_clear_of_emitter/execute(datum/bot_brain/bot)
 	var/obj/machinery/power/emitter/E = bot.current_goal?.target
 	if(!E || QDELETED(E))
@@ -866,10 +867,24 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	if(get_turf(bot.owner) != muzzle)
 		return GOAL_STEP_SUCCESS
 	var/turf/side = bot.emitter_side_to_stand(E, muzzle)
-	if(!side)
-		return GOAL_STEP_SUCCESS
-	bot.pursue(side, "goal", force = TRUE)
-	return GOAL_STEP_PENDING
+	if(side)
+		bot.pursue(side, "goal", force = TRUE)
+		return GOAL_STEP_PENDING
+	if(!bot.muzzle_has_a_way_off(E, muzzle))
+		bot_log(bot, "[E]'s muzzle has no way off it but along the beam - leaving it")
+		return GOAL_STEP_FAIL
+	return GOAL_STEP_SUCCESS
+
+/// Whether a tile beside the muzzle is free to step to out of the line of fire: open, clear, not on the beam's axis and not under another
+/// emitter's beam.
+/datum/bot_brain/proc/muzzle_has_a_way_off(obj/machinery/power/emitter/E, turf/muzzle)
+	for(var/direction in GLOB.cardinals)
+		if(direction == E.dir || direction == turn(E.dir, 180))
+			continue
+		var/turf/open/off = get_step(muzzle, direction)
+		if(istype(off) && !isspaceturf(off) && !is_blocked_turf(off, TRUE) && !GLOB.bot_hazard_turfs[off] && !bot_turf_is_deadly(off))
+			return TRUE
+	return FALSE
 
 /// A tile beside the emitter, off its muzzle, that this bot has a route to from where it stands. Null if there is none.
 /datum/bot_brain/proc/emitter_side_to_stand(obj/machinery/power/emitter/E, turf/muzzle)
