@@ -400,3 +400,49 @@
 		return BOT_GYM_FAIL
 	var/obj/machinery/door/poddoor/D = first_placed("p")
 	return D.density && !D.operating ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Signs of life while seated (bot_brain.dm sit_fidget())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/sat_still
+	name = "seated: a bot sat out a long sit yawns, sighs or looks about now and then, not a silent minute"
+	desc = "Batch bm5_ev1's longest stand-stills were bots sat at a desk (a Captain 233 s, a Cargo Technician 273 s), and a seated bot did nothing a watcher would see for all of it. It's asked what a tick of handle_wander() does while it sits, a minute's worth, and has to have made its idle emote (next_emote_time moved) at least once."
+	time_limit = 20 SECONDS
+	layout = list(
+		"#######",
+		"#B.h..#",
+		"#######")
+
+/datum/bot_scenario/bm5core/sat_still/setup()
+	new /obj/structure/chair(first_marker("h"))
+
+/datum/bot_scenario/bm5core/sat_still/post_spawn()
+	var/obj/structure/chair/chair = locate() in first_marker("h")
+	bot.forceMove(get_turf(chair))
+	chair.buckle_mob(bot, TRUE)
+	brain.hangout_until = world.time + 5 MINUTES
+	if("gym_sits_fidget" in brain.vars) //by name: the build without it compiles
+		brain.vars["gym_sits_fidget"] = TRUE
+	brain.next_emote_time = 0
+
+/datum/bot_scenario/bm5core/sat_still/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/sat_still/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot.buckled)
+		fail_reason = "got up"
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 3 SECONDS)
+		return BOT_GYM_PENDING
+	for(var/i in 1 to 30) //thirty of its two-second ticks
+		brain.handle_wander()
+	if(brain.next_emote_time <= 0)
+		fail_reason = "sat through thirty ticks without a yawn, a sigh or a look"
+		return BOT_GYM_FAIL
+	if(!bot.buckled)
+		fail_reason = "got up out of its seat"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
