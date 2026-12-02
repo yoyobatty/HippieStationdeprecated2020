@@ -119,3 +119,31 @@
 /datum/bot_scenario/no_hacking_security/traitor_undercover/post_spawn()
 	..()
 	brain.bot_traitor = TRUE
+
+/// goals/revolution.dm go_after(): the uprising followed the head of staff about by their position, wherever they were, a walk straight to
+/// somebody it couldn't see. It goes by what it's seen now (foundation/hunt.dm), like the hit-list traitors.
+/datum/bot_scenario/rev_uprising_unseen
+	name = "revolution: the uprising doesn't walk straight to a head of staff it can't see"
+	desc = "A head of staff in the next room behind a shut door, and the gym has no office for a search to start from. The revolutionary doesn't set off for the head's position."
+	time_limit = 12 SECONDS
+	layout = list(
+		"############",
+		"#B....D...H#",
+		"############")
+	var/mob/living/carbon/human/head
+
+/datum/bot_scenario/rev_uprising_unseen/post_spawn()
+	head = stand_in(first_marker("H"), "Hal Head")
+	head.mind_initialize()
+	head.mind.assigned_role = "Captain"
+
+/datum/bot_scenario/rev_uprising_unseen/make_goal()
+	return new /datum/bot_goal/traitor_kill/uprising(head)
+
+/datum/bot_scenario/rev_uprising_unseen/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.pursue_target == head || brain.current_goal?.target == head && brain.pursuing_kind)
+		fail_reason = "set off for a head of staff it couldn't see"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING

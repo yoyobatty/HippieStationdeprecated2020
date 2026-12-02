@@ -220,10 +220,18 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 	if(bot.owner.Adjacent(V))
 		caught_up = TRUE
 		return FALSE
-	if(bot.pursuing_kind != "follow")
-		if(!bot.can_walk_lawfully_to(V))
+	// Only by what it's seen (foundation/hunt.dm): the head, where they just were, or a search from their office. It followed the head about by
+	// their position wherever they were, a walk straight to somebody it couldn't see.
+	var/atom/go = bot.mark_whereabouts(G, V)
+	if(!go)
+		if(bot.search_for_mark(G, V))
+			wait_for = 10
+			return TRUE
+		return FALSE
+	if(bot.pursuing_kind != "follow" || bot.pursue_target != go)
+		if(!bot.can_walk_lawfully_to(go))
 			return FALSE
-		bot.pursue(V, "follow", force = TRUE)
+		bot.pursue(go, "follow", force = TRUE)
 	wait_for = 20
 	return TRUE
 
