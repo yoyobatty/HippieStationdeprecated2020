@@ -207,11 +207,22 @@
 		// away, set it down and took it up again five times in a minute (tank_disp2, Devon Whitfield).
 		if(I == owner.internal || (istype(I, /obj/item/tank/internals) && I.w_class > WEIGHT_CLASS_SMALL && on_lavaland()))
 			continue //and on Lavaland it stays in hand between breaths: tidied away at every door, it was taken out again 828 times in 12 shifts
+		if(armed_for_trouble() && worth_going_back_for(I))
+			continue //what a tider took up for its spree isn't put away before the spree
 		var/datum/weakref/ref = WEAKREF(I)
 		if(LAZYACCESS(kept_in_hand, ref) > world.time)
 			continue
 		return I
 	return null
+
+/// How long a spree stays "due" for tidy_hands() (armed_for_trouble()) once its rest is over: a few duty looks, not the rest of the shift when it isn't allowed out.
+#define BOT_MISCHIEF_DUE_FOR (1 MINUTES)
+
+/// A greytider whose next spree is due (it has rested, and it's looking for something to swing, or has just found it): arms in hand are the point of
+/// the next job, whatever its job's own kit is. The toolbox it took up for the spree was put in the bag or left on a table in the two or three
+/// seconds before the spree's goal was assigned (arm_up, goals/greytide.dm).
+/datum/bot_brain/proc/armed_for_trouble()
+	return greytider && world.time >= next_mischief_time && world.time < next_mischief_time + BOT_MISCHIEF_DUE_FOR
 
 /// What a person with no room for it leaves where they stand rather than carry about: clothing they aren't wearing, a desk lamp, other
 /// bulky odds and ends. Not a tool, a weapon, cuffs, a kit, a bag, anything with something in it, or what a job's about.
@@ -536,3 +547,5 @@ GLOBAL_LIST_INIT(bot_hurried_goals, typecacheof(list(
 			bot_log(src, "squashed [M]")
 		return TRUE
 	return FALSE
+
+#undef BOT_MISCHIEF_DUE_FOR
