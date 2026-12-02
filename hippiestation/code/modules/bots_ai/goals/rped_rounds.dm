@@ -791,6 +791,12 @@
 /// Vendors somebody's said are nearly empty -> when. Cargo orders the refill crate and takes the canister round.
 GLOBAL_LIST_EMPTY(bot_vendors_low)
 
+/// A vending machine that's destroyed (the rogue one gets smashed, a blast takes the Bar's) leaves the list at once: the list holds it
+/// strongly, nothing cleaned it but a Cargo bot's look at it, and one that nobody looked at was a hard delete.
+/obj/machinery/vending/Destroy()
+	GLOB.bot_vendors_low -= src
+	return ..()
+
 /// How full a vendor is, of its ordinary stock.
 /proc/bot_vendor_fullness(obj/machinery/vending/V)
 	var/have = 0

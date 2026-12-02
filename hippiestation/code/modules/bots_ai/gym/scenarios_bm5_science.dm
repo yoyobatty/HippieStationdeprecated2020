@@ -261,3 +261,67 @@
 		fail_reason = "went for a console it couldn't reach and gave the goal up"
 		return BOT_GYM_FAIL
 	return world.time - start_time > 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Vending machines Cargo was told about (goals/rped_rounds.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// A nearly empty vending machine that's then destroyed is no longer on the list of ones to restock. The list holds it strongly, and one
+/// destroyed with nobody to look at it stayed there until the garbage collector gave up and hard-deleted it.
+/datum/bot_scenario/vendor_destroyed
+	name = "cargo: a vending machine on the restock list that's destroyed leaves the list"
+	desc = "A vending machine put on the list of nearly empty ones, then destroyed. It's off the list."
+	job = "Cargo Technician"
+	time_limit = 15 SECONDS
+	layout = list(
+		"#####",
+		"#B.V#",
+		"#####")
+
+/datum/bot_scenario/vendor_destroyed/make_goal()
+	return null //the scenario drives it
+
+/datum/bot_scenario/vendor_destroyed/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/low = GLOB.vars["bot_vendors_low"]
+	var/obj/machinery/vending/V = first_placed("V")
+	if(QDELETED(V) || !islist(low))
+		return BOT_GYM_PENDING
+	low[V] = world.time
+	qdel(V)
+	if(V in low)
+		low -= V //the next run's own look, not this one's
+		fail_reason = "the destroyed machine is still on the restock list"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Asked into the nanite chamber with nobody to work the console: it lets itself out. The waits inside don't count against the step's
+/// clicks, so before the fix it sat shut in until somebody opened the machine, with the operator dead or gone. Run by name (the
+/// chamber is station-wide state). Letters: N the chamber.
+/datum/bot_scenario/nanite_sitter_forgotten
+	name = "science: asked into the nanite chamber and the operator never comes, it lets itself out"
+	desc = "The bot is asked to step into the chamber and nobody works the console. After a minute it opens the machine and gets out."
+	job = "Scientist"
+	time_limit = 100 SECONDS
+	layout = list(
+		"#######",
+		"#B..N.#",
+		"#######")
+	var/was_in = FALSE
+
+/datum/bot_scenario/nanite_sitter_forgotten/setup()
+	place("N", new /obj/machinery/nanite_chamber(first_marker("N")))
+
+/datum/bot_scenario/nanite_sitter_forgotten/make_goal()
+	return new /datum/bot_goal/step_into_chamber(first_placed("N"), bot) //its own operator: the step never looks at them
+
+/datum/bot_scenario/nanite_sitter_forgotten/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/nanite_chamber/N = first_placed("N")
+	if(bot.loc == N)
+		was_in = TRUE
+	if(was_in && isturf(bot.loc))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
