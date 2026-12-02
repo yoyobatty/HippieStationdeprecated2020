@@ -355,3 +355,48 @@
 		fail_reason = "took a locker in hand"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Doors onto space with a doorway among them (bot_departments.dm panel_opinion())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/panel/space_doorway
+	name = "dept: a keen bot doesn't shut as good practice a blast door in a doorway, with space beyond it, and the button inside"
+	desc = "Batch bm5_ev1: the Bridge's 'Bridge Blast Door Control' works the window shutters onto space and the shutters across the corridor ends, so it counted as 'doors onto space, kept shut as good practice' and a keen bot shut it with the Bridge's staff inside and its own button inside as well: 81 closes in 12 shifts, the first within two minutes of the start, and the main source of the batch's 473 'can somebody let me out' calls. No threat anywhere here: a department isn't shut for a doorway it has nobody to keep out of."
+	time_limit = 70 SECONDS
+	layout = list(
+		"#########",
+		"#B.....b#",
+		"#.......#",
+		"####p####",
+		"####S####",
+		"#########")
+
+/datum/bot_scenario/duty/panel/space_doorway/post_spawn()
+	..()
+	brain.strictness = 0.9
+
+/datum/bot_scenario/duty/panel/space_doorway/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	if(D.density || D.operating)
+		fail_reason = "shut a blast door standing in a doorway as good practice, with nobody to keep out"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 60 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/panel/space_doorway/window
+	name = "dept: a keen bot still shuts the shutters over a window onto space as good practice"
+	desc = "The same panel with a window under the blast door instead of a doorway: nobody's shut in by it, so the old rule stands."
+	time_limit = 70 SECONDS
+
+/datum/bot_scenario/duty/panel/space_doorway/window/build_tile(turf/T, char)
+	..()
+	if(char == "p")
+		place(char, new /obj/structure/window/fulltile(T))
+
+/datum/bot_scenario/duty/panel/space_doorway/window/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	return D.density && !D.operating ? BOT_GYM_PASS : BOT_GYM_PENDING
