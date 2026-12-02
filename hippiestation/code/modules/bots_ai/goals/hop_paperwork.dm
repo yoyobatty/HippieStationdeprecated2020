@@ -89,6 +89,7 @@
 	return list(S)
 
 /datum/bot_goal/hop_paperwork/on_give_up(datum/bot_brain/bot)
+	bot.paperwork_since = world.time //a go that fell through waits the same three minutes as a first one, not the duty's half a minute (each go takes a sheet)
 	put_things_back(bot)
 	if(!QDELETED(sheet) && (sheet in bot.owner.held_items))
 		bot.set_down(sheet)

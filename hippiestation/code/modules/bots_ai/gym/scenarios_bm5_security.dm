@@ -213,7 +213,7 @@
 	name = "warden: no stroll into the armory while its shutters are down"
 	desc = "bm5_ev1: the shutters down, an idle Warden's stroll picked a tile inside, and its way in was to press the button and open them again. With them down (and no red alert or order) the armory isn't somewhere to stroll to; with them up, or open for Security, it is."
 	time_limit = 12 SECONDS
-	station_wide = TRUE //GLOB.bot_armory_open_until is the whole station's: run by name, one at a time
+	station_wide = TRUE //the armory's open time and the alert level are the whole station's: left out of the full gym, and by name it sees the other armory scenarios' (run it alone)
 	var/stage = 0
 
 /datum/bot_scenario/duty/panel/armory_shutters/stroll/issue_goal()
@@ -240,18 +240,17 @@
 					if(brain.pick_local_destination() in markers["q"])
 						fail_reason = "picked a tile in the armory, shutters down, to stroll to"
 						return BOT_GYM_FAIL
-				GLOB.bot_armory_open_until = world.time + 1 MINUTES //open for Security, red alert or an order
-				stage = 2
-		if(2)
-			if(!brain.is_wanderable_turf(inside))
-				fail_reason = "the armory's still off limits once it's been opened for Security"
-				return BOT_GYM_FAIL
-			return BOT_GYM_PASS
+				// Open for Security (red alert or an order), for this one look only: the time is the whole station's, and nothing else
+				// runs between the set and the put-back, so the scenarios beside this one (the armory's own) never see it
+				var/was = GLOB.bot_armory_open_until
+				GLOB.bot_armory_open_until = world.time + 1 MINUTES
+				var/wanderable = brain.is_wanderable_turf(inside)
+				GLOB.bot_armory_open_until = was
+				if(!wanderable)
+					fail_reason = "the armory's still off limits once it's been opened for Security"
+					return BOT_GYM_FAIL
+				return BOT_GYM_PASS
 	return BOT_GYM_PENDING
-
-/datum/bot_scenario/duty/panel/armory_shutters/stroll/release_run()
-	GLOB.bot_armory_open_until = 0
-	return ..()
 
 // ---------------------------------------------------------------------------------------------
 // A full brig: the holding cell (goals/security_patrol.dm brig_prisoner, goals/security_custody.dm find_holding_spot())
@@ -452,5 +451,127 @@
 /datum/bot_scenario/bm5sec/escort/slips/check_at_the_end()
 	fail_reason = "[goal_attempts] walks started, and none of them began by putting the prisoner down"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// A plasma drag it has already called in (apex/defenders.dm look_out_for_canister_drags())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/defence_drag/crew/seen_before
+	name = "defence: a crewman who's already called in a plasma drag isn't held up by seeing the same dragger again"
+	desc = "The call-in goes out once a minute between everybody. Seeing the same dragger inside that minute is nothing to do, and the look round the room (keep_an_eye_out(), bot_witness.dm: bombs, wanted people, runes, the door) goes on, where look_out_for_canister_drags() used to say it had acted every look for as long as the dragger stayed in sight, and cut the rest of the look short. The call is marked as made already; the second look must say it did nothing."
+	var/looked
+
+/datum/bot_scenario/defence_drag/crew/seen_before/post_spawn()
+	..()
+	GLOB.bot_canister_drag_called[REF(dragger)] = world.time + 1 MINUTES
+
+/datum/bot_scenario/defence_drag/crew/seen_before/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// Only once the dragger is somebody it'd act on: in sight, hauling the canister, a stranger to it. Otherwise "did nothing" proves nothing.
+	if(world.time - start_time < 3 SECONDS || !bot_canister_dragger(dragger) || !(dragger in view(BOT_SIGHT_RANGE, brain.owner)) || brain.on_my_side(dragger))
+		return BOT_GYM_PENDING
+	if(isnull(looked))
+		looked = brain.look_out_for_canister_drags() ? 1 : 0
+	if(looked)
+		fail_reason = "a dragger it had called in already still counted as something it did, and cut its look round short"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/defence_drag/crew/seen_before/release_run()
+	GLOB.bot_canister_drag_called -= REF(dragger)
+	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// The director's clue (apex/director.dm bot_director_rough_turf())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/director_rough_turf
+	name = "director: a clue to where somebody is is never the tile they stand on"
+	desc = "The ruling (2026-11-12) is a spot within three tiles of the hunted and the room it's in, never the tile itself. The tile was one of 49 the throw could land on, and was taken when it did (about one clue in fifty). 600 clues round the bot on open floor: none may be its own tile."
+	layout = list(
+		"#########",
+		"#.......#",
+		"#.......#",
+		"#...B...#",
+		"#.......#",
+		"#.......#",
+		"#########")
+	time_limit = 20 SECONDS
+	var/done = FALSE
+
+/datum/bot_scenario/director_rough_turf/make_goal()
+	return null
+
+/datum/bot_scenario/director_rough_turf/check()
+	if(done)
+		return BOT_GYM_PASS
+	done = TRUE
+	var/turf/at = get_turf(brain.owner)
+	var/own = 0
+	for(var/i in 1 to 600)
+		if(call("/proc/bot_director_rough_turf")(brain.owner) == at)
+			own++
+	if(own)
+		fail_reason = "[own] of 600 clues were the hunted's own tile"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A go at the paperwork that falls through (goals/hop_paperwork.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/hop_paperwork/falls_through
+	name = "hop: a go at the paperwork that falls through (nowhere to file it) waits before the next, not the duty's half minute"
+	desc = "The desk has a bin, a pen and a stamp but no filing cabinet, and its tables are taken away before the HoP starts, so the sheet can't be filed: the goal gives up. Each go takes a sheet from the bin, and the duty looks again every 30 to 60 s, so a go that fell through is put back by the same three minutes as a first one (paperwork_since). The scenario passes once the give-up has moved that time on from the moment the changes were written down."
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/duty/hop_paperwork/falls_through/setup()
+	var/list/desk = markers["t"]
+	place("t", new /obj/item/paper_bin(desk[1]))
+	pen = place("t", new /obj/item/pen(desk[2]))
+	stamp = place("t", new /obj/item/stamp/hop(desk[3]))
+
+/datum/bot_scenario/duty/hop_paperwork/falls_through/post_spawn()
+	for(var/obj/structure/table/T in range(3, first_marker("t")))
+		qdel(T)
+	..()
+
+/datum/bot_scenario/duty/hop_paperwork/falls_through/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// Written down at the start; only a give-up moves it on (a full minute's slack is more than the writing takes)
+	if(brain.paperwork_since - start_time >= 5 SECONDS)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A gun left in a recharger (goals/security_armed.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/recharge_gun/dropped
+	name = "security: an officer pulled off its recharging goes back for the gun it left in the recharger"
+	desc = "drop_goals() (an urgent duty, the shuttle, a radiation storm) doesn't run a goal's on_give_up, and the gun stayed in the recharger for good: the officer unarmed, the gun charging for nobody. Here the goal is dropped the moment the gun's in; the officer must have it back."
+	time_limit = 60 SECONDS
+	var/stage = 0
+
+/datum/bot_scenario/duty/recharge_gun/dropped/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!gun || QDELETED(gun))
+		fail_reason = "no gun"
+		return BOT_GYM_FAIL
+	switch(stage)
+		if(0)
+			if(istype(gun.loc, /obj/machinery/recharger))
+				brain.drop_goals("gym: pulled off the recharger")
+				stage = 1
+		if(1)
+			if(gun in bot.GetAllContents())
+				return BOT_GYM_PASS
+			var/datum/bot_duty/D = bot_duty_of(text2path("/datum/bot_duty/recharge_gun"))
+			if(D && brain.state == BOT_STATE_WANDER && !brain.current_goal)
+				D.try_start(brain) //a scripted bot doesn't look for its own duties
+	return BOT_GYM_PENDING
 
 // END block1
