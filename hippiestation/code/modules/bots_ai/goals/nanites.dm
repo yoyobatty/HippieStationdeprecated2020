@@ -16,6 +16,9 @@
 #define BOT_NANITE_HOSTS 8
 /// How long the operator waits for the volunteer to turn up and get in.
 #define BOT_NANITE_VOLUNTEER_WAIT (45 SECONDS)
+/// How long a volunteer sits in the chamber for the operator to work the console, before it lets itself out: the operator's own wait for
+/// a volunteer is shorter, so it's gone (dead, called away, given up) if this runs out.
+#define BOT_NANITE_SIT_WAIT (60 SECONDS)
 /// The one cloud backup the department runs.
 #define BOT_NANITE_CLOUD 1
 
@@ -280,9 +283,13 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 /datum/bot_step/paced/sit_in_chamber
 	max_clicks = 80
 	var/got_in = FALSE
+	/// How long it has sat in the chamber (ds). The waits below don't count against max_clicks, so this is the only limit: with the
+	/// operator gone it sat shut in for good.
+	var/sat = 0
 
 /datum/bot_step/paced/sit_in_chamber/start(datum/bot_brain/bot)
 	got_in = FALSE
+	sat = 0
 	return TRUE
 
 /datum/bot_step/paced/sit_in_chamber/do_click(datum/bot_brain/bot)
@@ -291,7 +298,8 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 		return FALSE
 	wait_for = 10
 	if(got_in)
-		return bot.owner.loc == N
+		sat += wait_for
+		return bot.owner.loc == N && sat < BOT_NANITE_SIT_WAIT
 	if(!bot.owner.Adjacent(N))
 		return FALSE
 	bot.human_pause(N)
@@ -472,4 +480,5 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 
 #undef BOT_NANITE_HOSTS
 #undef BOT_NANITE_VOLUNTEER_WAIT
+#undef BOT_NANITE_SIT_WAIT
 #undef BOT_NANITE_CLOUD
