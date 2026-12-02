@@ -353,6 +353,42 @@
 		bot.stow_or_drop(weapon)
 	return istype(case) && case.broken ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
+/// Out of a filing cabinet the way anybody gets anything out of one: there's no lock on it, the drawer is a window with a "take" button
+/// on each paper. "Steal any set of secret documents" was a cabinet in a locked room (bm5_ev1 run6, Rowan Kessler): the traitor went for it
+/// with the closet strategy, which wants a lock to break, fetched a fire axe, gave up, and did that eight times in eighteen minutes.
+/datum/bot_strategy/cabinet_theft/New(item_type)
+	. = ..()
+	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_from_cabinet(item_type))
+
+/datum/bot_strategy/cabinet_theft/is_feasible(datum/bot_brain/bot)
+	return TRUE
+
+/datum/bot_step/take_from_cabinet
+	var/item_type
+
+/datum/bot_step/take_from_cabinet/New(item_type)
+	. = ..()
+	src.item_type = item_type
+
+/// A hand free for it, then the cabinet's own "take" button (paperwork_tgui.dm): the thing comes out into the hand, and into the bag.
+/datum/bot_step/take_from_cabinet/execute(datum/bot_brain/bot)
+	var/obj/structure/filingcabinet/cabinet = bot.current_goal?.target
+	if(!istype(cabinet) || QDELETED(cabinet) || !bot.owner.Adjacent(cabinet))
+		return GOAL_STEP_FAIL
+	var/datum/bot_goal/traitor_steal/G = bot.current_goal
+	var/obj/item/wanted
+	for(var/obj/item/I in cabinet)
+		if(istype(I, item_type) && (!istype(G) || !G.objective?.targetinfo || G.objective.targetinfo.check_special_completion(I)))
+			wanted = I
+			break
+	if(!wanted)
+		return GOAL_STEP_FAIL //somebody had it out of there already
+	bot.make_hand_free()
+	if(!bot.press_button(cabinet, "take", list("ref" = REF(wanted))) || QDELETED(wanted) || bot_outermost_holder(wanted) != bot.owner)
+		return GOAL_STEP_FAIL
+	bot.stash_stolen(wanted)
+	return GOAL_STEP_SUCCESS
+
 /// Out of a smart fridge the way anybody gets anything out of one: there's no lock on it to break.
 /datum/bot_strategy/fridge_theft/New(item_type)
 	. = ..()
@@ -489,6 +525,13 @@
 	objective = S
 	item_type = S.steal_target
 
+/// Whether the thing a steal objective sits in is something this traitor knows how to get into: the thing itself loose, or a closet, a
+/// display case, a smart fridge, a suit storage unit or a filing cabinet (get_strategies()). Anything else would only get the closet
+/// strategy, which swings at a lock that isn't there.
+/proc/bot_steal_holder_workable(atom/movable/holder)
+	return isitem(holder) || istype(holder, /obj/structure/closet) || istype(holder, /obj/structure/displaycase) || istype(holder, /obj/machinery/smartfridge) \
+		|| istype(holder, /obj/machinery/suit_storage_unit) || istype(holder, /obj/structure/filingcabinet)
+
 /// The nearest one of these on this z-level that isn't on somebody: the thing itself, or whatever it's locked up in.
 /datum/bot_goal/traitor_steal/resolve_target(datum/bot_brain/bot)
 	var/atom/movable/best
@@ -497,6 +540,8 @@
 		var/atom/movable/holder = bot_outermost_holder(I)
 		if(QDELETED(I) || bot_on_somebody(I) || !isturf(holder.loc) || holder.z != bot.owner.z || istype(holder, /obj/structure/safe)) //nobody here cracks a safe
 			continue
+		if(!bot_steal_holder_workable(holder))
+			continue //locked up in something it has no way into (a bomb's core): a closet's strategy swung at it for minutes
 		if(bot.gym_run && get_area(holder) != get_area(bot.owner))
 			continue //the Bot Gym's arena next door is somebody else's
 		if(!bot.knows_of(I))
@@ -527,6 +572,8 @@
 		return list(new /datum/bot_strategy/fridge_theft(item_type))
 	if(istype(target, /obj/machinery/suit_storage_unit))
 		return list(new /datum/bot_strategy/raid_ssu())
+	if(istype(target, /obj/structure/filingcabinet))
+		return list(new /datum/bot_strategy/cabinet_theft(item_type))
 	return list(new /datum/bot_strategy/brute_force/theft(item_type))
 
 /datum/bot_goal/traitor_steal/on_success(datum/bot_brain/bot)
