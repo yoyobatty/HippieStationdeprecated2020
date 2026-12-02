@@ -2,6 +2,8 @@
 // Ian is the HoP's corgi, and a player in the job keeps an eye on him: a pat on the head now and then (dog attack_hand() on help intent: the
 // heart and the happy yap), and a bite of something set down by him, which a corgi goes for by itself (dog.dm's movement_target). A pastime:
 // not while the station's in trouble.
+//
+// Entry points: the visit_ian, detective_camera, firing_range, captain_inspection and captain_medal duties.
 
 /// Between one visit to Ian and the next, for one bot.
 #define BOT_IAN_GAP (8 MINUTES)

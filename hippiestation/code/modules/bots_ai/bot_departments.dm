@@ -144,12 +144,19 @@ GLOBAL_VAR_INIT(bot_open_departments_at, 0)
 			return TRUE
 	return FALSE
 
-/// A working button of this set that this bot's ID works.
+/// A working button of this set that this bot's ID works. One in the room the doors close off is the last choice, unless it's in that
+/// room already: Hippie's armory has one inside and one in the Warden's office, and the Warden shut the shutters from the inner one
+/// 5-6 times in the first ten minutes (bm5_ev1 runs 3, 5, 7, 9, 11), standing in the armory behind them, and pressed it again to get out.
 /datum/bot_panel/proc/button_for(datum/bot_brain/bot)
+	var/area/closed_off = length(doors) ? get_area(doors[1]) : null
+	var/obj/machinery/button/door/inside
 	for(var/obj/machinery/button/door/B as anything in buttons)
 		if(!QDELETED(B) && B.z == bot.owner.z && !B.panel_open && !(B.stat & (NOPOWER|BROKEN)) && B.allowed(bot.owner) && !bot.taken_by_another(B))
+			if(closed_off && get_area(B) == closed_off && get_area(bot.owner) != closed_off)
+				inside ||= B
+				continue
 			return B
-	return null
+	return inside
 
 /proc/bot_panel_kind(name, faces_space)
 	var/lower = lowertext(name)
@@ -291,7 +298,7 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 			return TRUE
 		return keen ? TRUE : null
 	// The armory's a matter of routine, and that's the Warden's.
-	if(P.department == "security" && work_role() == "Warden" && istype(get_area(P.doors[1]), /area/ai_monitored/security/armory))
+	if(P.department == "security" && work_role() == "Warden" && length(P.doors) && bot_is_armory_area(get_area(P.doors[1]))) //length(): doors blown out
 		return TRUE
 	return P.shut_for_threat ? FALSE : null
 
@@ -316,7 +323,7 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 		var/mob/living/threat = here
 		if(P.kind == BOT_PANEL_LOCKDOWN && (P.department == "command" || (P.department == "security" && bot_in_nanosuit(anywhere))))
 			threat = anywhere
-		if(threat && bot_armory_authorised() && P.department == "security" && length(P.doors) && istype(get_area(P.doors[1]), /area/ai_monitored/security/armory)) //length(): a panel whose doors have all been blown out
+		if(threat && bot_armory_authorised() && P.department == "security" && length(P.doors) && bot_is_armory_area(get_area(P.doors[1]))) //length(): a panel whose doors have all been blown out
 			threat = null //red alert: the armory opens for the officers to arm up (goals/security_tactics.dm)
 		var/shut = panel_opinion(P, threat)
 		if(isnull(shut) || shut == P.is_shut() || P.moving())
@@ -405,7 +412,7 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 		return FALSE
 	var/area/there = get_area(H)
 	for(var/datum/bot_panel/P as anything in my_panels())
-		if(P.is_shut() || P.moving() || !P.open_normally || (P.kind != BOT_PANEL_LOCKDOWN && P.kind != BOT_PANEL_SHUTTERS))
+		if(!length(P.doors) || P.is_shut() || P.moving() || !P.open_normally || (P.kind != BOT_PANEL_LOCKDOWN && P.kind != BOT_PANEL_SHUTTERS))
 			continue
 		var/obj/machinery/door/poddoor/D = P.doors[1]
 		if(get_area(D) != there && get_dist(D, H) > 6)

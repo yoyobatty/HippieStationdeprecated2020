@@ -5,6 +5,9 @@
 //  - Choosing its fights (apex): how long it'd take each of them to put the other down, from what they're holding and their armour. If they'd
 //    put it down well before it could them, it gets out, brave or not, hurt or not; if it'd put them down well first, it stays in, hurt or
 //    not. In between, the usual rules (nerve, how hurt it is: try_run_for_it(), bot_brain.dm).
+//
+// Entry points: try_kite() and try_strafe() (a gun fight), fight_estimate() and apex_melee() (whether to stay in a fight;
+//   try_run_for_it(), bot_brain.dm).
 
 /// How much faster they'd have to be at putting it down before it gets out, and it at putting them down before it stays in hurt
 #define BOT_WITHDRAW_RATIO 1.8
@@ -138,6 +141,8 @@
 	strafe_tick(++strafe_chain) //a new foe: the old loop sees it's not the live one and stops
 	return TRUE
 
+/// Whether a sidestep across a gunman's line is worth it now: an apex bot fighting somebody with a gun, on open floor, not firing
+/// from the dark.
 /datum/bot_brain/proc/strafe_worth_it(mob/living/foe)
 	if(dark_spot && world.time < dark_until && get_turf(owner) == dark_spot)
 		return FALSE //firing from the dark (foundation/gunfight.dm): a step across their line is a step into the light
@@ -155,6 +160,7 @@
 		strafe_step(foe)
 	addtimer(CALLBACK(src, PROC_REF(strafe_tick), chain), max(owner.movement_delay(), rand(3, 5)))
 
+/// One step across the line of fire, switching side after two in a row the same way.
 /datum/bot_brain/proc/strafe_step(mob/living/foe)
 	var/toward = get_dir(owner, foe)
 	var/turf/here = get_turf(owner)

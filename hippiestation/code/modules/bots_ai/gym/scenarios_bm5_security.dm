@@ -2,3 +2,576 @@
 //
 // Each scenario here proves one behaviour fix of the review: it fails on the code before the fix and passes after
 // (tools/bot_gym/ab_gym.sh). Anything only the fix adds is reached by name (text2path(), GLOB.vars[]) so the "before" build compiles.
+// BEGIN block1
+
+// ---------------------------------------------------------------------------------------------
+// A prisoner doesn't report the officer who subdued them (goals/security_patrol.dm bot_call_security())
+// ---------------------------------------------------------------------------------------------
+
+/// Base for the scenarios below: a bot in (or by) a brig cell with its timer, and a second bot as the officer. No name: it isn't run itself.
+/datum/bot_scenario/bm5sec
+	job = "Assistant"
+	layout = list(
+		"#########",
+		"#C..i...#",
+		"####d####",
+		"###B..###",
+		"###..l###",
+		"#########")
+	time_limit = 20 SECONDS
+	/// The officer, a second bot with Security's role.
+	var/mob/living/carbon/human/officer
+	var/obj/machinery/door_timer/timer
+	var/obj/structure/closet/secure_closet/brig/locker
+
+/// A cell as /datum/bot_scenario/brigged builds one: a windoor opening south into it, a locker inside, the timer outside.
+/datum/bot_scenario/bm5sec/setup()
+	var/id = "gymcell[rand(1, 99999)]"
+	var/obj/machinery/door/window/brigdoor/door = new /obj/machinery/door/window/brigdoor/security/cell(first_marker("d")) //opens for the Brig's access only
+	door.dir = SOUTH
+	door.id = id
+	place("d", door)
+	locker = new(first_marker("l"))
+	locker.id = id
+	place("l", locker)
+	timer = new(first_marker("i"))
+	timer.id = id
+	timer.targets = list(door, locker)
+	timer.stat &= ~BROKEN
+	place("i", timer)
+
+/datum/bot_scenario/bm5sec/issue_goal()
+	return //the scenarios here ask what the bot does by itself
+
+/datum/bot_scenario/bm5sec/release_run()
+	// A running timer outlives the arena, and the next arena built on these turfs would read as inside a cell
+	if(!QDELETED(timer) && timer.timing)
+		timer.timer_end(forced = TRUE)
+	GLOB.bot_brig_sentences -= timer
+	GLOB.bot_brig_cell_interiors -= timer
+	return ..()
+
+/datum/bot_scenario/bm5sec/prisoner_reports
+	name = "brig: a prisoner who went for the Warden and got flashed for it doesn't call the Warden in"
+	desc = "bm5_ev1 run6: Corey Ishikawa, brigged in Cell 1 by the Warden, went for her as the cuffs came off and was flashed. Wanted goes off the record once the sentence starts, so he radioed Security that she'd attacked him, the HoS arrested the Warden for Assault and put her in the same cell. A prisoner serving a sentence doesn't report an officer's stun or flash."
+	/// When the officer's blow lands.
+	var/blow_at = 0
+
+/datum/bot_scenario/bm5sec/prisoner_reports/post_spawn()
+	officer = second_bot(first_marker("C"), "Wanda Warden")
+	officer.mind.assigned_role = "Warden"
+	brain.greytider = TRUE //the sort that goes at the officer rather than protesting, and so reaches the call to Security
+	timer.set_timer(10 MINUTES)
+	timer.timer_start()
+	GLOB.bot_brig_sentences[timer] = WEAKREF(bot)
+	addtimer(CALLBACK(src, PROC_REF(flash)), 2 SECONDS)
+
+/datum/bot_scenario/bm5sec/prisoner_reports/proc/flash()
+	if(result != BOT_GYM_PENDING || QDELETED(bot))
+		return
+	if(!(get_turf(bot) in bot_get_cell_interior(timer)))
+		fail_reason = "SETUP: the prisoner isn't inside the cell"
+		return
+	blow_at = world.time
+	// The officer was the first to lay hands on them, at the arrest: the self-defence window doesn't clear the prisoner
+	GLOB.bot_recent_aggression["[REF(officer)]>[REF(bot)]"] = world.time - 5 SECONDS
+	GLOB.bot_recent_aggression["[REF(bot)]>[REF(officer)]"] = world.time - 1 SECONDS
+	brain.on_attacked(officer, "flashed", null)
+
+/datum/bot_scenario/bm5sec/prisoner_reports/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(fail_reason)
+		return BOT_GYM_FAIL
+	if(!blow_at)
+		return BOT_GYM_PENDING
+	if(brain.next_assault_report_time > 0 || bot_get_wanted_entry(officer))
+		fail_reason = "the prisoner reported the Warden to Security"
+		return BOT_GYM_FAIL
+	return world.time > blow_at + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// No strolls into an empty cell or the holding cell (bot_brain.dm is_wanderable_turf(), goals/security_patrol.dm bot_in_idle_cell())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5sec/idle_cell
+	name = "brig: an officer with nothing to do doesn't pick a tile in an empty cell or the holding cell to stand in"
+	desc = "bm5_ev1: Wardens and officers with no goal stood in MetaStation's holding cell (113-116,163) for 29-37 s a time in five shifts, and Hippie's empty cells for 22-24 s. With no sentence running, a cell and the holding cell are still no place to stroll to; the hall beside them is."
+	job = "Security Officer"
+	layout = list(
+		"###############",
+		"#B....i.......#",
+		"####d###h######",
+		"###...#...#####",
+		"###..l#...#####",
+		"###############")
+
+/datum/bot_scenario/bm5sec/idle_cell/setup()
+	..()
+	var/obj/machinery/door/window/brigdoor/security/holding/door = new(first_marker("h"))
+	door.dir = SOUTH
+	door.name = "Holding Cell" //as MetaStation's is called
+	place("h", door)
+
+/datum/bot_scenario/bm5sec/idle_cell/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/inside = bot_get_cell_interior(timer)
+	if(!length(inside))
+		fail_reason = "SETUP: no interior found for the cell"
+		return BOT_GYM_FAIL
+	var/list/holding = list() //the three tiles across and two deep behind the holding door
+	var/turf/hd = first_marker("h")
+	for(var/dx in -1 to 1)
+		for(var/dy in -2 to -1)
+			holding += locate(hd.x + dx, hd.y + dy, hd.z)
+	if(!length(holding))
+		fail_reason = "SETUP: no tiles found in the holding cell"
+		return BOT_GYM_FAIL
+	for(var/turf/T as anything in inside + holding)
+		if(brain.is_wanderable_turf(T))
+			fail_reason = "a stroll could pick [bot_coord(T)], in [(T in inside) ? "an empty cell" : "the holding cell"]"
+			return BOT_GYM_FAIL
+	if(!brain.is_wanderable_turf(first_marker("B")))
+		fail_reason = "SETUP: the hall isn't somewhere to stroll to either"
+		return BOT_GYM_FAIL
+	for(var/i in 1 to 30)
+		var/turf/pick = brain.pick_local_destination()
+		if(pick && ((pick in inside) || (pick in holding)))
+			fail_reason = "picked [bot_coord(pick)], in a cell, to stroll to"
+			return BOT_GYM_FAIL
+	return world.time > start_time + 4 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// The Warden's armory routine (bot_departments.dm button_for(), goals/warden_armory.dm bot_in_locked_armory())
+// ---------------------------------------------------------------------------------------------
+
+/// The room the armory shutters close off: a department of Security's, standing for the armory (bot_is_armory_area()).
+/area/bot_gym/armory_stand_in
+	name = "Armory (gym)"
+	department = "security"
+	bot_armory_stand_in = TRUE
+
+/// Shutters that stand open, a button for them outside the room (o), another inside it (i, made first, so the old first-button rule
+/// picked it) and the room's tiles (q). The Warden is in the corridor.
+/datum/bot_scenario/duty/panel/armory_shutters
+	name = "warden: shuts the armory's shutters from the button outside it, not shut in with the one inside"
+	desc = "bm5_ev1 runs 3, 5, 7, 9, 11 (Hippie): the Warden's routine is to keep the armory shut, and it took the first button of the set, the one inside the armory: 5-6 times in the first ten minutes it shut the shutters on itself, wandered about in there and pressed it again to get out. With a button outside the room as well, it uses that and stays out."
+	job = "Warden"
+	layout = list(
+		"###############",
+		"#B...o...pqqqq#",
+		"###############")
+	time_limit = 40 SECONDS
+	var/area/bot_gym/armory_stand_in/room
+
+/datum/bot_scenario/duty/panel/armory_shutters/build_tile(turf/T, char)
+	switch(char)
+		if("p")
+			door_id = "bot_gym_panel_[REF(src)]"
+			var/obj/machinery/door/poddoor/shutters/preopen/D = new(T)
+			D.id = door_id
+			place(char, D)
+		else
+			return ..()
+
+/datum/bot_scenario/duty/panel/armory_shutters/setup()
+	room = new
+	for(var/mark in list("p", "q"))
+		for(var/turf/T as anything in markers[mark])
+			var/area/old_area = T.loc
+			old_area.contents -= T
+			room.contents += T
+			T.change_area(old_area, room)
+	// The inner button first
+	for(var/where in list("inner", "outer"))
+		var/obj/machinery/button/door/B = new(where == "inner" ? markers["q"][2] : first_marker("o"))
+		B.id = door_id
+		B.name = "Armory Shutters"
+		B.req_access = list()
+		B.req_one_access = list()
+		B.device = new /obj/item/assembly/control(B)
+		var/obj/item/assembly/control/C = B.device
+		C.id = door_id
+		place(where, B)
+
+/datum/bot_scenario/duty/panel/armory_shutters/post_spawn()
+	arena_area.department = "security"
+
+/datum/bot_scenario/duty/panel/armory_shutters/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	if(!D.density || D.operating)
+		return BOT_GYM_PENDING
+	if(get_area(bot) == room)
+		fail_reason = "shut the armory's shutters standing in the armory, with the button inside"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/panel/armory_shutters/stroll
+	name = "warden: no stroll into the armory while its shutters are down"
+	desc = "bm5_ev1: the shutters down, an idle Warden's stroll picked a tile inside, and its way in was to press the button and open them again. With them down (and no red alert or order) the armory isn't somewhere to stroll to; with them up, or open for Security, it is."
+	time_limit = 12 SECONDS
+	station_wide = TRUE //the armory's open time and the alert level are the whole station's: left out of the full gym, and by name it sees the other armory scenarios' (run it alone)
+	var/stage = 0
+
+/datum/bot_scenario/duty/panel/armory_shutters/stroll/issue_goal()
+	return //asked about strolls directly, not given the routine
+
+/datum/bot_scenario/duty/panel/armory_shutters/stroll/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	var/turf/inside = markers["q"][1]
+	switch(stage)
+		if(0)
+			if(!brain.is_wanderable_turf(inside))
+				fail_reason = "SETUP: the armory isn't somewhere to stroll to with its shutters up"
+				return BOT_GYM_FAIL
+			INVOKE_ASYNC(D, TYPE_PROC_REF(/obj/machinery/door, close))
+			stage = 1
+		if(1)
+			if(D.density && !D.operating)
+				if(brain.is_wanderable_turf(inside))
+					fail_reason = "a stroll could pick [bot_coord(inside)], in the armory with its shutters down"
+					return BOT_GYM_FAIL
+				for(var/i in 1 to 20)
+					if(brain.pick_local_destination() in markers["q"])
+						fail_reason = "picked a tile in the armory, shutters down, to stroll to"
+						return BOT_GYM_FAIL
+				// Open for Security (red alert or an order), for this one look only: the time is the whole station's, and nothing else
+				// runs between the set and the put-back, so the scenarios beside this one (the armory's own) never see it
+				var/was = GLOB.bot_armory_open_until
+				GLOB.bot_armory_open_until = world.time + 1 MINUTES
+				var/wanderable = brain.is_wanderable_turf(inside)
+				GLOB.bot_armory_open_until = was
+				if(!wanderable)
+					fail_reason = "the armory's still off limits once it's been opened for Security"
+					return BOT_GYM_FAIL
+				return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A full brig: the holding cell (goals/security_patrol.dm brig_prisoner, goals/security_custody.dm find_holding_spot())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5sec/full_brig
+	name = "brig: every cell taken, the prisoner waits in the holding cell and is taken to the cell when it comes free"
+	desc = "bm5_ev1 run6 (MetaStation): 59 \"no free brig cell\" lines, prisoners cuffed where they were caught and officers walking up to them and giving up every minute. With the one cell taken the officer takes the prisoner to the holding cell, leaves them cuffed there and says so; once the cell's free the officer goes back for them (the loose_prisoner duty) and the sentence starts."
+	job = "Security Officer"
+	layout = list(
+		"################",
+		"#BC..i..........#",
+		"####d###h#######",
+		"###O..#...######",
+		"###..l#...######",
+		"################")
+	time_limit = 120 SECONDS
+	var/mob/living/carbon/human/prisoner
+	var/mob/living/carbon/human/occupant
+	/// 0 waiting for them to be put in the holding cell, 1 the cell freed and the officer asked to go back for them
+	var/stage = 0
+
+/datum/bot_scenario/bm5sec/full_brig/setup()
+	..()
+	var/obj/machinery/door/window/brigdoor/security/holding/door = new(first_marker("h"))
+	door.dir = SOUTH
+	door.name = "Holding Cell" //as MetaStation's is called
+	place("h", door)
+
+/datum/bot_scenario/bm5sec/full_brig/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG, ACCESS_SEC_DOORS))
+	brain.register_security()
+	prisoner = stand_in(first_marker("C"), "Pat Prisoner")
+	prisoner.handcuffed = new /obj/item/restraints/handcuffs(prisoner)
+	prisoner.update_handcuffed()
+	var/datum/bot_wanted/W = new
+	W.crime = "Assault"
+	W.severity = BOT_CRIME_MINOR
+	GLOB.bot_security_wanted[WEAKREF(prisoner)] = W
+	occupant = stand_in(first_marker("O"), "Olly Occupant")
+	timer.set_timer(10 MINUTES)
+	timer.timer_start()
+	GLOB.bot_brig_sentences[timer] = WEAKREF(occupant)
+
+/datum/bot_scenario/bm5sec/full_brig/issue_goal()
+	if(stage || brain.current_goal || QDELETED(prisoner))
+		return
+	var/datum/bot_goal/brig_prisoner/G = new()
+	G.prisoner = prisoner
+	if(brain.assign_goal(G))
+		goal_attempts++
+
+/datum/bot_scenario/bm5sec/full_brig/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!stage)
+		if(!bot_in_holding_cell(get_turf(prisoner)))
+			return BOT_GYM_PENDING
+		if(!prisoner.handcuffed || bot.pulling == prisoner)
+			return BOT_GYM_PENDING
+		log_line("the prisoner's in the holding cell")
+		// The cell comes free: its sentence over and its occupant out, the way a release leaves it
+		timer.timer_end(forced = TRUE)
+		GLOB.bot_brig_sentences -= timer
+		occupant.forceMove(first_marker("B"))
+		stage = 1
+		return BOT_GYM_PENDING
+	if(brain.state == BOT_STATE_WANDER && !brain.current_goal)
+		var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/loose_prisoner)
+		D.try_start(brain) //a scripted bot doesn't look for its own duties
+	if(timer.timing && (get_turf(prisoner) in bot_get_cell_interior(timer)))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/full_brig/on_timeout()
+	fail_reason = stage ? "left in the holding cell after the cell came free" : "never put in the holding cell ([goal_attempts] goes at it)"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5sec/full_brig/release_run()
+	GLOB.bot_security_wanted -= WEAKREF(prisoner)
+	bot_cell_wait_end(prisoner)
+	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// A walk with a prisoner that keeps failing (goals/security_custody.dm note_escort_failed(), no_way_to_prisoner())
+// ---------------------------------------------------------------------------------------------
+
+/// An officer with a cuffed prisoner to take in, asked once a second whether it will start (start_brig_escort(), what the duties and the
+/// arrest do), counting the walks it starts in goal_attempts.
+/datum/bot_scenario/bm5sec/escort
+	job = "Security Officer"
+	layout = list(
+		"#########",
+		"#BC..i..#",
+		"####d####",
+		"###...###",
+		"###..l###",
+		"#########")
+	time_limit = 70 SECONDS
+	var/mob/living/carbon/human/prisoner
+	var/next_ask = 0
+	/// A walk that began by putting the prisoner down (stun_first)
+	var/puts_down_first = FALSE
+
+/datum/bot_scenario/bm5sec/escort/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG, ACCESS_SEC_DOORS))
+	brain.register_security()
+	prisoner = stand_in(first_marker("C"), "Pat Prisoner")
+	prisoner.handcuffed = new /obj/item/restraints/handcuffs(prisoner)
+	prisoner.update_handcuffed()
+	var/datum/bot_wanted/W = new
+	W.crime = "Assault"
+	W.severity = BOT_CRIME_MINOR
+	GLOB.bot_security_wanted[WEAKREF(prisoner)] = W
+
+/datum/bot_scenario/bm5sec/escort/issue_goal()
+	if(brain.current_goal || world.time < next_ask || QDELETED(prisoner))
+		return
+	next_ask = world.time + 1 SECONDS
+	if(brain.start_brig_escort(prisoner))
+		goal_attempts++
+		log_line("a walk with [prisoner] starts (go [goal_attempts])")
+		var/datum/bot_goal/G = brain.current_goal
+		if(istype(G, /datum/bot_goal/brig_prisoner) && G.vars["stun_first"])
+			puts_down_first = TRUE
+
+/datum/bot_scenario/bm5sec/escort/on_timeout()
+	return check_at_the_end()
+
+/datum/bot_scenario/bm5sec/escort/proc/check_at_the_end()
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bm5sec/escort/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/escort/release_run()
+	GLOB.bot_security_wanted -= WEAKREF(prisoner)
+	bot_cell_wait_end(prisoner)
+	return ..()
+
+/datum/bot_scenario/bm5sec/escort/no_way
+	name = "brig: a prisoner cuffed behind a door the officer's ID doesn't open isn't gone at every minute, it waits for the way to be opened"
+	desc = "bm5_ev1 run11: Vic Sorrento went at a cuffed botanist in Hydroponics five times in 5.6 minutes, each go hacking at a door its ID doesn't open and giving up. It looks at the way first, and with no way through asks for the doors to be opened and waits: no walk starts."
+	layout = list(
+		"################",
+		"#B...i.....D..C#",
+		"####d###########",
+		"###...##########",
+		"###..l##########",
+		"################")
+
+/datum/bot_scenario/bm5sec/escort/no_way/setup()
+	..()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_ARMORY)
+	A.req_access_txt = "[ACCESS_ARMORY]"
+
+/datum/bot_scenario/bm5sec/escort/no_way/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(goal_attempts)
+		fail_reason = "set off for a prisoner behind a door its ID doesn't open (go [goal_attempts])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/escort/no_way/check_at_the_end()
+	if(!LAZYLEN(brain.vars["escort_failed"]))
+		fail_reason = "no note of the way being shut"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bm5sec/escort/slips
+	name = "brig: a prisoner who keeps getting away from the walk is put down before the next try"
+	desc = "bm5_ev1 run3: Shay Okonkwo took Ray Dubois up four times in 7.5 minutes, the prisoner pulling out of the grab each time, the same walk every 15 seconds. Each failed walk is written down and puts the next off longer (15 s, 30, 60, 2 min); once it has come to nothing twice the next starts with the baton (a prisoner who won't be led is put down first), and the fourth asks another officer. Here the prisoner can't be pulled at all."
+	time_limit = 90 SECONDS //the third walk starts at 45 s (15 s, then 30, between them)
+	layout = list(
+		"#########",
+		"#BC..i..#",
+		"####d####",
+		"###...###",
+		"###..l###",
+		"#########")
+
+/datum/bot_scenario/bm5sec/escort/slips/post_spawn()
+	..()
+	prisoner.move_resist = 100000 //can_be_pulled() turns it down: the grab fails each time
+
+/datum/bot_scenario/bm5sec/escort/slips/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(puts_down_first)
+		log_line("the walk starts with the baton, after [goal_attempts - 1] that came to nothing")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/escort/slips/check_at_the_end()
+	fail_reason = "[goal_attempts] walks started, and none of them began by putting the prisoner down"
+	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// A plasma drag it has already called in (apex/defenders.dm look_out_for_canister_drags())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/defence_drag/crew/seen_before
+	name = "defence: a crewman who's already called in a plasma drag isn't held up by seeing the same dragger again"
+	desc = "The call-in goes out once a minute between everybody. Seeing the same dragger inside that minute is nothing to do, and the look round the room (keep_an_eye_out(), bot_witness.dm: bombs, wanted people, runes, the door) goes on, where look_out_for_canister_drags() used to say it had acted every look for as long as the dragger stayed in sight, and cut the rest of the look short. The call is marked as made already; the second look must say it did nothing."
+	var/looked
+
+/datum/bot_scenario/defence_drag/crew/seen_before/post_spawn()
+	..()
+	GLOB.bot_canister_drag_called[REF(dragger)] = world.time + 1 MINUTES
+
+/datum/bot_scenario/defence_drag/crew/seen_before/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// Only once the dragger is somebody it'd act on: in sight, hauling the canister, a stranger to it. Otherwise "did nothing" proves nothing.
+	if(world.time - start_time < 3 SECONDS || !bot_canister_dragger(dragger) || !(dragger in view(BOT_SIGHT_RANGE, brain.owner)) || brain.on_my_side(dragger))
+		return BOT_GYM_PENDING
+	if(isnull(looked))
+		looked = brain.look_out_for_canister_drags() ? 1 : 0
+	if(looked)
+		fail_reason = "a dragger it had called in already still counted as something it did, and cut its look round short"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/defence_drag/crew/seen_before/release_run()
+	GLOB.bot_canister_drag_called -= REF(dragger)
+	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// The director's clue (apex/director.dm bot_director_rough_turf())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/director_rough_turf
+	name = "director: a clue to where somebody is is never the tile they stand on"
+	desc = "The ruling (2026-11-12) is a spot within three tiles of the hunted and the room it's in, never the tile itself. The tile was one of 49 the throw could land on, and was taken when it did (about one clue in fifty). 600 clues round the bot on open floor: none may be its own tile."
+	layout = list(
+		"#########",
+		"#.......#",
+		"#.......#",
+		"#...B...#",
+		"#.......#",
+		"#.......#",
+		"#########")
+	time_limit = 20 SECONDS
+	var/done = FALSE
+
+/datum/bot_scenario/director_rough_turf/make_goal()
+	return null
+
+/datum/bot_scenario/director_rough_turf/check()
+	if(done)
+		return BOT_GYM_PASS
+	done = TRUE
+	var/turf/at = get_turf(brain.owner)
+	var/own = 0
+	for(var/i in 1 to 600)
+		if(call("/proc/bot_director_rough_turf")(brain.owner) == at)
+			own++
+	if(own)
+		fail_reason = "[own] of 600 clues were the hunted's own tile"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A go at the paperwork that falls through (goals/hop_paperwork.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/hop_paperwork/falls_through
+	name = "hop: a go at the paperwork that falls through (nowhere to file it) waits before the next, not the duty's half minute"
+	desc = "The desk has a bin, a pen and a stamp but no filing cabinet, and its tables are taken away before the HoP starts, so the sheet can't be filed: the goal gives up. Each go takes a sheet from the bin, and the duty looks again every 30 to 60 s, so a go that fell through is put back by the same three minutes as a first one (paperwork_since). The scenario passes once the give-up has moved that time on from the moment the changes were written down."
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/duty/hop_paperwork/falls_through/setup()
+	var/list/desk = markers["t"]
+	place("t", new /obj/item/paper_bin(desk[1]))
+	pen = place("t", new /obj/item/pen(desk[2]))
+	stamp = place("t", new /obj/item/stamp/hop(desk[3]))
+
+/datum/bot_scenario/duty/hop_paperwork/falls_through/post_spawn()
+	for(var/obj/structure/table/T in range(3, first_marker("t")))
+		qdel(T)
+	..()
+
+/datum/bot_scenario/duty/hop_paperwork/falls_through/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// Written down at the start; only a give-up moves it on (a full minute's slack is more than the writing takes)
+	if(brain.paperwork_since - start_time >= 5 SECONDS)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A gun left in a recharger (goals/security_armed.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/recharge_gun/dropped
+	name = "security: an officer pulled off its recharging goes back for the gun it left in the recharger"
+	desc = "drop_goals() (an urgent duty, the shuttle, a radiation storm) doesn't run a goal's on_give_up, and the gun stayed in the recharger for good: the officer unarmed, the gun charging for nobody. Here the goal is dropped the moment the gun's in; the officer must have it back."
+	time_limit = 60 SECONDS
+	var/stage = 0
+
+/datum/bot_scenario/duty/recharge_gun/dropped/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!gun || QDELETED(gun))
+		fail_reason = "no gun"
+		return BOT_GYM_FAIL
+	switch(stage)
+		if(0)
+			if(istype(gun.loc, /obj/machinery/recharger))
+				brain.drop_goals("gym: pulled off the recharger")
+				stage = 1
+		if(1)
+			if(gun in bot.GetAllContents())
+				return BOT_GYM_PASS
+			var/datum/bot_duty/D = bot_duty_of(text2path("/datum/bot_duty/recharge_gun"))
+			if(D && brain.state == BOT_STATE_WANDER && !brain.current_goal)
+				D.try_start(brain) //a scripted bot doesn't look for its own duties
+	return BOT_GYM_PENDING
+
+// END block1

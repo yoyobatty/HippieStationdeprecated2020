@@ -19,6 +19,9 @@
 // for itself, some fall into a truce and stay out of each other's way, and now and then the code words really do make a team of two.
 //
 // What the crew does about all of this is at the end of this file.
+//
+// Entry points: pick_traitor_plan() (at spawn), robust_business() (the traitor duty's next thing), the traitor_kill/robust goal
+//   with its close_in and strike steps, and the threats and pacts between traitors.
 
 // nanosuit.dm's own defines are further down the .dme
 #define BOT_SUIT_STRENGTH "strength"
@@ -34,6 +37,15 @@
 #define BOT_ROBUST_CHASE (90 SECONDS)
 /// Before somebody it gave up on is worth another try.
 #define BOT_ROBUST_REST (1 MINUTES)
+/// The same, for somebody it couldn't get to at all (a door that won't open for it, between them): longer, nothing's changed in a minute.
+#define BOT_ROBUST_BLOCKED_REST (4 MINUTES)
+/// Goes at the same route in a row from the same tile, with no step taken, before it decides there's no way through to them. A traitor
+/// went on at a Head of Security's door that wouldn't open for it, at the officers inside, for 14 minutes (bm5_ev1 run9, Wren Gallagher).
+#define BOT_ROBUST_STUCK_TRIES 8
+/// A walk that ends on its own within this long of being set off, this many times running, is one that can't be made: something it can't get
+/// past (a MULEbot in the way, bm5_ev1 run12) however far it's got. The same walk was set off for again about ten times a second.
+#define BOT_ROBUST_QUICK_END (1 SECONDS)
+#define BOT_ROBUST_QUICK_ENDS 5
 /// The rank it gives each kind of person, added to how far off they are: lowest goes first.
 #define BOT_ROBUST_RANK_MARK -1000
 #define BOT_ROBUST_RANK_CAPTAIN -800
@@ -93,6 +105,7 @@
 /// urgent tier as well (a job that's never finished would otherwise starve the rest), so the tier alone doesn't tell them apart.
 GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor, /datum/bot_duty/nuke_op, /datum/bot_duty/wizard, /datum/bot_duty/evacuate, /datum/bot_duty/shelter_from_storm, /datum/bot_duty/rad_shelter)))
 
+/// Whether its playstyle is the robust one: a player who fights hard, goes loud and heals in time.
 /datum/bot_brain/proc/plays_robust()
 	return playstyle == BOT_STYLE_ROBUST
 
@@ -450,6 +463,7 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 		return TRUE
 	return try_seek_medbay_healing()
 
+/// The nearest NanoMed (wall or standing) it can get to, for a patch or a heal between fights.
 /datum/bot_brain/proc/find_nanomed()
 	var/obj/machinery/vending/best
 	var/best_dist
@@ -507,11 +521,14 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 /datum/bot_goal/traitor_kill/robust
 	doing = "going after somebody"
 	var/datum/weakref/mark_ref
+	/// close_in found no way through to the mark (it's behind a door that won't open): they're left alone for longer than after a lost chase
+	var/no_way_in = FALSE
 
 /datum/bot_goal/traitor_kill/robust/New(datum/objective/O, mob/living/carbon/human/H)
 	. = ..(O)
 	mark_ref = WEAKREF(H)
 
+/// The mark of this kill, or null if they're gone.
 /datum/bot_goal/traitor_kill/robust/victim()
 	return mark_ref?.resolve()
 
@@ -522,7 +539,7 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 
 /datum/bot_goal/traitor_kill/robust/on_give_up(datum/bot_brain/bot)
 	if(mark_ref)
-		LAZYSET(bot.robust_rested, mark_ref, world.time + BOT_ROBUST_REST)
+		LAZYSET(bot.robust_rested, mark_ref, world.time + (no_way_in ? BOT_ROBUST_BLOCKED_REST : BOT_ROBUST_REST))
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, keep_going)), TRUE)
 
 /datum/bot_goal/traitor_kill/robust/on_success(datum/bot_brain/bot)
@@ -532,10 +549,21 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 /datum/bot_step/paced/close_in
 	var/give_up_at = 0
 	var/got_there = FALSE
+	/// Where it stood the last time it set off on a route, and how many times in a row it's set off from there: a route that fails at once
+	/// (a door that won't open for it) is set off on again every couple of tenths of a second otherwise, for the whole chase.
+	var/turf/last_start
+	var/same_start_tries = 0
+	/// When it last set a walk off, and how many walks in a row have ended inside BOT_ROBUST_QUICK_END of that
+	var/last_walk_at = 0
+	var/quick_ends = 0
 
 /datum/bot_step/paced/close_in/start(datum/bot_brain/bot)
 	give_up_at = world.time + BOT_ROBUST_CHASE
 	got_there = FALSE
+	last_start = null
+	same_start_tries = 0
+	last_walk_at = 0
+	quick_ends = 0
 	return TRUE
 
 /datum/bot_step/paced/close_in/do_click(datum/bot_brain/bot)
@@ -566,6 +594,29 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 	if(bot.pursuing_kind != "follow" || bot.pursue_target != go)
 		if(!bot.can_walk_lawfully_to(go))
 			return FALSE
+		var/turf/here = get_turf(bot.owner)
+		if(here == last_start)
+			if(++same_start_tries >= BOT_ROBUST_STUCK_TRIES) //nothing it's tried has moved it: the way's shut
+				bot_log(bot, "no way through to [V], in [get_area_name(V, TRUE)] - leaving them for now")
+				var/datum/bot_goal/traitor_kill/robust/R = G
+				if(istype(R))
+					R.no_way_in = TRUE
+				return FALSE
+		else
+			last_start = here
+			same_start_tries = 0
+		// The walk before this one has ended by itself (a new target for one still under way isn't an end), and at once: five of those
+		// running, wherever it's standing, is a way that can't be walked
+		if(last_walk_at && !bot.pursuing_kind)
+			if(world.time - last_walk_at > BOT_ROBUST_QUICK_END)
+				quick_ends = 0
+			else if(++quick_ends >= BOT_ROBUST_QUICK_ENDS)
+				bot_log(bot, "walks to [V] keep ending at once - leaving them for now")
+				var/datum/bot_goal/traitor_kill/robust/blocked = G
+				if(istype(blocked))
+					blocked.no_way_in = TRUE
+				return FALSE
+		last_walk_at = world.time
 		bot.pursue(go, "follow", force = TRUE)
 	wait_for = get_dist(bot.owner, V) <= BOT_SIGHT_RANGE * 2 ? 2 : 10 //a look every couple of tiles, once it's close enough for a jump to matter
 	return TRUE
@@ -682,6 +733,7 @@ GLOBAL_LIST_EMPTY(bot_traitor_pacts)
 	for(var/word in words)
 		. += lowertext(word)
 
+/// A key for a pair of people, the same whichever way round they're asked (for the traitors' truces and teams).
 /proc/bot_pact_key(mob/A, mob/B)
 	var/a = REF(A)
 	var/b = REF(B)
@@ -751,6 +803,7 @@ GLOBAL_LIST_EMPTY(bot_traitor_pacts)
 	bot_say(owner, codeword_line(GLOB.syndicate_code_response), TRUE)
 	return TRUE
 
+/// Starts a team of two with another traitor who knew the code words.
 /datum/bot_brain/proc/make_team_with(mob/living/carbon/human/H)
 	if(GLOB.bot_traitor_pacts[bot_pact_key(owner, H)] != BOT_PACT_TEAM)
 		GLOB.bot_traitor_pacts[bot_pact_key(owner, H)] = BOT_PACT_TEAM
@@ -911,6 +964,7 @@ GLOBAL_LIST_INIT(bot_confession_words, list(
 		return FALSE
 	return shuttle_cant_wait(bot) && !bot.head_still_standing()
 
+/// How long before it looks again: sooner (10-20 s) once the shift's gone bad (people dying), otherwise the usual.
 /datum/bot_duty/stand_in_for_command/next_look(datum/bot_brain/bot)
 	return bot_shift_gone_bad() ? rand(100, 200) : ..()
 
@@ -946,6 +1000,8 @@ GLOBAL_LIST_INIT(bot_confession_words, list(
 	G.reason = reason
 	return bot.assign_goal(G)
 
+/// Sends the goal that calls the emergency shuttle from a comms console, with the reason to give. FALSE if there's no console to
+/// get to.
 /datum/bot_brain/proc/call_shuttle_for(reason)
 	var/datum/bot_goal/call_shuttle/G = new
 	G.reason = reason
@@ -1011,6 +1067,10 @@ GLOBAL_LIST_INIT(bot_confession_words, list(
 #undef BOT_SUIT_JUMP_RANGE
 #undef BOT_ROBUST_CHASE
 #undef BOT_ROBUST_REST
+#undef BOT_ROBUST_BLOCKED_REST
+#undef BOT_ROBUST_STUCK_TRIES
+#undef BOT_ROBUST_QUICK_END
+#undef BOT_ROBUST_QUICK_ENDS
 #undef BOT_ROBUST_RANK_MARK
 #undef BOT_ROBUST_RANK_CAPTAIN
 #undef BOT_ROBUST_RANK_SECURITY

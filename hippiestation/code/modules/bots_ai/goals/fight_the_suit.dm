@@ -4,11 +4,26 @@
 // and only runs once it's badly hurt itself. It doesn't stop when the suit goes down either: that's up again in seconds, so it's
 // kept at until it's cuffed or dead (handle_combat(), bot_brain.dm). One with nothing to swing gets the toolbox or extinguisher if there's one close, on the
 // way. Security keep their own way of doing it (goals/security_tactics.dm: together, from range, the Armory's gear).
+//
+// Entry points: the hunt_suit and make_kit duties, and the hooks in on_saw_violence(), look_out_for_trouble() and
+//   keep_an_eye_out() (bot_witness.dm).
 
 /// How far a crew bot goes for something to swing before taking a suit on: further and the fight's over before it's back
 #define BOT_SUIT_ARM_UP_RANGE 10
 /// How old a sighting of a suit is still worth going to
 #define BOT_SUIT_SIGHTING (3 MINUTES)
+/// How close it must be (tiles) to a suit for a made bola, a lance or something fetched to be followed by going back in on it, and how far
+/// off the last sighting of one can be for a hunt
+#define BOT_SUIT_RESUME_RANGE 12
+#define BOT_SUIT_HUNT_RANGE 60
+/// The crew's thrown things at a suit: a chem grenade from this near to this far (tiles) with nobody else this close to the suit, and a
+/// bola from up to this far; the gaps (deciseconds) between one throw and the next
+#define BOT_CREW_GRENADE_NEAR 4
+#define BOT_CREW_GRENADE_FAR 7
+#define BOT_CREW_GRENADE_CLEAR 2
+#define BOT_CREW_GRENADE_GAP (4 SECONDS)
+#define BOT_CREW_BOLA_RANGE 6
+#define BOT_CREW_BOLA_GAP (3 SECONDS)
 
 /// Every nanosuit there is, so the crew only looks round for one while somebody's wearing it
 GLOBAL_LIST_EMPTY(bot_nanosuits)
@@ -77,10 +92,10 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 	if(world.time < grenade_out_until && !owner.Adjacent(suit))
 		stop_pursuit()
 		return TRUE //one's on its way: not walking into it
-	if(dist >= 4 && dist <= 7 && world.time >= next_bola_time)
+	if(dist >= BOT_CREW_GRENADE_NEAR && dist <= BOT_CREW_GRENADE_FAR && world.time >= next_bola_time)
 		var/obj/item/grenade/chem_grenade/G = bot_ready_bomb_grenade() //goals/sabotage_grenades.dm
-		if(G && has_clear_shot(suit) && !anybody_else_near(suit, 2) && ready_in_hand(G))
-			next_bola_time = world.time + 4 SECONDS
+		if(G && has_clear_shot(suit) && !anybody_else_near(suit, BOT_CREW_GRENADE_CLEAR) && ready_in_hand(G))
+			next_bola_time = world.time + BOT_CREW_GRENADE_GAP
 			owner.face_atom(suit)
 			owner.changeNext_move(CLICK_CD_RANGE)
 			bot_log(src, "throwing [G] at [suit] (dist [dist])")
@@ -102,10 +117,10 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 			bot_tally("drove a lance into a nanosuit")
 			lance.melee_attack_chain(owner, suit)
 			return TRUE
-	if(!suit.legcuffed && world.time >= next_bola_time && get_dist(owner, suit) <= 6)
+	if(!suit.legcuffed && world.time >= next_bola_time && get_dist(owner, suit) <= BOT_CREW_BOLA_RANGE)
 		var/obj/item/restraints/legcuffs/bola/B = find_carried_tool(/obj/item/restraints/legcuffs/bola)
 		if(B && has_clear_shot(suit) && ready_in_hand(B)) //bot_fighting.dm
-			next_bola_time = world.time + 3 SECONDS
+			next_bola_time = world.time + BOT_CREW_BOLA_GAP
 			owner.face_atom(suit)
 			owner.changeNext_move(CLICK_CD_RANGE)
 			bot_log(src, "throwing [B] at [suit]'s legs")
@@ -152,12 +167,12 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 	var/mob/living/carbon/human/suit
 
 /datum/bot_goal/craft/for_suit/on_success(datum/bot_brain/bot)
-	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= 12)
+	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= BOT_SUIT_RESUME_RANGE)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, step_in_against), suit), TRUE)
 
 /datum/bot_goal/craft/for_suit/on_give_up(datum/bot_brain/bot)
 	..()
-	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= 12)
+	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= BOT_SUIT_RESUME_RANGE)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, step_in_against), suit), TRUE)
 
 /// Goes for it. With cable and metal on it and no bola, one made first if it's not right on top of it (two seconds, goals/crafting.dm).
@@ -204,11 +219,11 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 		target = null //nothing close: bare hands it is (take_on_the_suit() goes straight in)
 
 /datum/bot_goal/tide/arm_up/for_suit/on_success(datum/bot_brain/bot)
-	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= 12)
+	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= BOT_SUIT_RESUME_RANGE)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, step_in_against), suit), TRUE)
 
 /datum/bot_goal/tide/arm_up/for_suit/on_give_up(datum/bot_brain/bot)
-	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= 12)
+	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= BOT_SUIT_RESUME_RANGE)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, step_in_against), suit), TRUE)
 
 // ---------------------------------------------------------------------------------------------
@@ -236,7 +251,7 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 			continue
 		if(world.time > W.last_seen_at + BOT_SUIT_SIGHTING || LAZYACCESS(bot.hunted_sightings, REF(H)) == W.last_seen_at)
 			continue
-		if(get_dist(bot.owner, W.last_seen) > 60 || (bot.gym_run && get_area(W.last_seen) != get_area(bot.owner)))
+		if(get_dist(bot.owner, W.last_seen) > BOT_SUIT_HUNT_RANGE || (bot.gym_run && get_area(W.last_seen) != get_area(bot.owner)))
 			continue
 		LAZYSET(bot.hunted_sightings, REF(H), W.last_seen_at)
 		if(!bot.has_a_weapon())
@@ -306,3 +321,11 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 
 #undef BOT_SUIT_ARM_UP_RANGE
 #undef BOT_SUIT_SIGHTING
+#undef BOT_SUIT_RESUME_RANGE
+#undef BOT_SUIT_HUNT_RANGE
+#undef BOT_CREW_GRENADE_NEAR
+#undef BOT_CREW_GRENADE_FAR
+#undef BOT_CREW_GRENADE_CLEAR
+#undef BOT_CREW_GRENADE_GAP
+#undef BOT_CREW_BOLA_RANGE
+#undef BOT_CREW_BOLA_GAP

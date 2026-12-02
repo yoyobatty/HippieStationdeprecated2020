@@ -1120,6 +1120,9 @@
 	var/obj/machinery/door_timer/running_cell = active_cell_of(T)
 	if(running_cell && running_cell != my_cell_timer()) //goals/prisoner.dm: the cell it's serving in, not one it walked into for work
 		return FALSE
+	// Nor into an empty cell, the holding cell, or the armory behind its shutters (goals/security_patrol.dm bot_security_no_stroll())
+	if(bot_security_no_stroll(T))
+		return FALSE
 	for(var/obj/structure/S in T)
 		// Nor behind plastic flaps: not dense, but nobody gets through them standing up (plasticflaps CanPass()). The kitchen cold room's
 		// one tile of warm air is the delivery chute behind its flaps, so with the freezer floor off the list below, every stroll picked in

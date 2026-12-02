@@ -1080,7 +1080,7 @@
 
 /datum/bot_scenario/fixes1112/cell_stroll
 	name = "brig: an officer on a stroll doesn't pick a tile in a cell somebody's serving time in"
-	desc = "Shift bugs1112base run4, Alexis Byrne: a stroll picked a tile inside Cell 3 halfway through the janitor's ten-minute sentence, the officer's ID opened the cell, they swapped places, and the janitor walked out without its things. The cell's tiles aren't somewhere to stroll to while a sentence runs, and are again once it's served."
+	desc = "Shift bugs1112base run4, Alexis Byrne: a stroll picked a tile inside Cell 3 halfway through the janitor's ten-minute sentence, the officer's ID opened the cell, they swapped places, and the janitor walked out without its things. The cell's tiles aren't somewhere to stroll to while a sentence runs, and (bm5 security review) not once it's served either: nobody stands about in an empty cell."
 	job = "Security Officer"
 	time_limit = 30 SECONDS
 	layout = list(
@@ -1152,8 +1152,9 @@
 			timer.timing = FALSE //served; set by hand, as timer_end() would open the door
 			log_line("sentence served")
 		return BOT_GYM_PENDING
-	if(!brain.is_wanderable_turf(first_marker("a")))
-		fail_reason = "the cell's still off limits with no sentence running"
+	// An empty cell is no place to stroll to either (bm5 security, bot_in_idle_cell()): the same tiles, sentence served or not
+	if(brain.is_wanderable_turf(first_marker("a")))
+		fail_reason = "the cell's a place to stroll to once the sentence is served"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 20 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 

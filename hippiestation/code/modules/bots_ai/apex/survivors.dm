@@ -6,6 +6,8 @@
 //    comes out.
 //  - The brave one with nothing to fight with gets something: a toolbox, failing that an extinguisher. Armed, the crew's own rule takes
 //    over (look_out_for_trouble(), bot_witness.dm): somebody who's been hurting people is gone for on sight.
+//
+// Entry points: the hide_from_killer and vigilante_arm_up duties, the hide_in_locker goal and keep_hiding().
 
 /// Below this nerve it hides rather than looks for company
 #define BOT_HIDE_NERVE 0.45
@@ -14,6 +16,13 @@
 #define BOT_HIDE_MAX (150 SECONDS)
 /// At or above this nerve, and a robust player or better, it arms itself
 #define BOT_VIGILANTE_NERVE 0.7
+/// Once it's come out of hiding, not again before this; a vigilante's go at getting a weapon (it takes the next one on the list each time)
+#define BOT_HIDE_REST (1 MINUTES)
+#define BOT_VIGILANTE_REST (2 MINUTES)
+/// A hiding place is looked for within this many tiles (tiles of the room it's in, and what else it can see), and no nearer than this
+/// to the killer (tiles)
+#define BOT_HIDE_SEARCH 12
+#define BOT_HIDE_KILLER_DIST 2
 
 /datum/bot_brain
 	/// The locker it's hiding in (hide_in_locker), and until when it stays
@@ -28,6 +37,7 @@
 /// What a vigilante arms itself with, best first: things lying about the station, not the armory
 GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/item/extinguisher, /obj/item/crowbar))
 
+/// Whether it is in the locker it went to hide in.
 /datum/bot_brain/proc/hidden()
 	return hiding_spot && owner.loc == hiding_spot
 
@@ -45,7 +55,7 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 	var/best_score
 	var/area/here = get_area(owner)
 	var/list/in_sight = view(BOT_SIGHT_RANGE, owner)
-	for(var/obj/structure/closet/C in range(12, owner)) //the room it's in, which it knows, and whatever else it can see
+	for(var/obj/structure/closet/C in range(BOT_HIDE_SEARCH, owner)) //the room it's in, which it knows, and whatever else it can see
 		if(get_area(C) != here && !(C in in_sight))
 			continue
 		if(C.anchored || C.welded || !isturf(C.loc) || istype(C, /obj/structure/closet/body_bag) || (C.locked && !C.allowed(owner)))
@@ -54,7 +64,7 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 			continue //somebody's in it
 		var/to_it = get_dist(owner, C)
 		var/from_killer = get_dist(killer, C)
-		if(from_killer <= 2 || from_killer < to_it)
+		if(from_killer <= BOT_HIDE_KILLER_DIST || from_killer < to_it)
 			continue //towards them, not away
 		var/score = from_killer * 2 - to_it + (they_see[get_turf(C)] ? 0 : 10)
 		if(!best || score > best_score)
@@ -73,7 +83,7 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 		return TRUE
 	bot_log(src, killer ? "been in [hiding_spot] long enough - having a look" : "[hiding_spot]: it's over, coming out")
 	bot_tally("came out of hiding")
-	next_hide = world.time + 1 MINUTES
+	next_hide = world.time + BOT_HIDE_REST
 	hiding_spot = null
 	INVOKE_ASYNC(owner, TYPE_VERB_REF(/mob/living, resist)) //a shut locker opens from the inside
 	return FALSE
@@ -108,6 +118,7 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 	bot_log(bot, "HIDING: [killer] is right there and I'm on my own - into [C]")
 	return bot.assign_goal(G)
 
+/// Whether the hide goes on: it stays in the locker until the danger's over or its time is up (keep_hiding()).
 /datum/bot_duty/hide_from_killer/keep_holding(datum/bot_brain/bot)
 	return bot.keep_hiding()
 
@@ -181,7 +192,7 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 	var/mob/living/carbon/human/killer = bot.massacre_killer()
 	if(!killer || killer == bot.owner)
 		return FALSE
-	bot.next_vigilante_arm = world.time + 2 MINUTES
+	bot.next_vigilante_arm = world.time + BOT_VIGILANTE_REST
 	var/list/weapons = GLOB.bot_vigilante_weapons
 	if(bot.vigilante_pick > length(weapons))
 		bot.vigilante_pick = 1
@@ -201,3 +212,7 @@ GLOBAL_LIST_INIT(bot_vigilante_weapons, list(/obj/item/storage/toolbox, /obj/ite
 #undef BOT_HIDE_MIN
 #undef BOT_HIDE_MAX
 #undef BOT_VIGILANTE_NERVE
+#undef BOT_HIDE_REST
+#undef BOT_VIGILANTE_REST
+#undef BOT_HIDE_SEARCH
+#undef BOT_HIDE_KILLER_DIST

@@ -65,6 +65,9 @@ TRANSIT_PREFIXES = ('/area/hallway', '/area/maintenance', '/area/space', '/area/
 
 MAP_FILES = {}
 _map_cache = {}
+# Map name -> the part of its brig cells that is the holding cell (Meta's: chairs and flashers, a brigdoor named "Holding Cell", no
+# timer): staff wander there for 30 s in wander state, which isn't the same thing as standing in a cell with a prisoner
+HOLDING_TILES = {}
 
 
 def fmt_t(t):
@@ -99,7 +102,7 @@ def load_map(map_name):
     import dmm
     m = dmm.DMM.from_file(path)
     maxy = m.size[1]
-    areas, blocked, brigdoors = {}, set(), []
+    areas, blocked, brigdoors, holding_doors = {}, set(), [], set()
     for (x, y, z), key in m.grid.items():
         atoms = [a.split('{')[0] for a in m.dictionary[key]]
         gy = maxy - y + 1
@@ -112,7 +115,9 @@ def load_map(map_name):
         if any(a.startswith('/obj/machinery/door/window/brigdoor/security/cell') or (a.startswith('/obj/machinery/door/window/brigdoor')
                 and 'Cell' in a) for a in m.dictionary[key]):
             brigdoors.append((x, gy))
-    cells = set()
+            if any('brigdoor/security/holding' in a and 'holding' in a.lower().split('brigdoor/security/holding', 1)[1] for a in m.dictionary[key]):
+                holding_doors.add((x, gy))
+    cells, holding = set(), set()
     for (bx, by) in brigdoors:
         for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             start = (bx + dx, by + dy)
@@ -129,6 +134,9 @@ def load_map(map_name):
                     todo.append(n)
             if len(seen) <= 30:  # the small side of the door is the cell; the brig hall behind it is bigger
                 cells |= seen
+                if (bx, by) in holding_doors:
+                    holding |= seen
+    HOLDING_TILES[map_name] = holding
     _map_cache[map_name] = (areas, cells)
     return _map_cache[map_name]
 
@@ -200,7 +208,7 @@ def place_of(s, areas, station_z):
     return areas.get((s.get('x'), s.get('y')), '?')
 
 
-def find_cell(run, bot, job, ss, cells, station_z, areas):
+def find_cell(run, bot, job, ss, cells, station_z, areas, holding=()):
     out = []
     start = None
     last = None
@@ -214,8 +222,9 @@ def find_cell(run, bot, job, ss, cells, station_z, areas):
             staff = job in SECURITY_JOBS
             if (staff and dur >= 200) or (not staff and dur >= 600 and start.get('st') not in ('arrest',) and start.get('inc') == 0
                                             and start.get('g')):
-                out.append((dur, 'cell', '%s %s (%s) %s in a brig cell %ds at (%s,%s): st=%s g=%s step=%s' % (
-                    os.path.basename(run), bot, job, fmt_t(start['t']), dur / 10, start['x'], start['y'], start.get('st'),
+                out.append((dur, 'cell', '%s %s (%s) %s in %s %ds at (%s,%s): st=%s g=%s step=%s' % (
+                    os.path.basename(run), bot, job, fmt_t(start['t']),
+                    'the holding cell' if (start['x'], start['y']) in holding else 'a brig cell', dur / 10, start['x'], start['y'], start.get('st'),
                     start.get('g') or '-', start.get('step') or '-')))
             start = None
         last = s
@@ -384,7 +393,7 @@ def scan(paths, only):
             job = jobs.get(bot, '?')
             evs = sorted(events.get(bot, []), key=lambda e: e['t'])
             if 'cell' in only and cells:
-                found += find_cell(run, bot, job, ss, cells, station_z, areas)
+                found += find_cell(run, bot, job, ss, cells, station_z, areas, HOLDING_TILES.get(map_name, ()))
             if 'zloop' in only:
                 found += find_zloop(run, bot, job, ss)
             if 'placeloop' in only and areas:

@@ -4,6 +4,8 @@
 // who waits for an empty room (goals/traitor.dm) would otherwise get away with it every time. A scan turns up prints and
 // blood often enough to name somebody, less often when they wore gloves, and a name goes in the records for an officer
 // to pick up, the same as a witnessed crime.
+//
+// Entry points: the detective duty (find_uninvestigated_body()).
 
 #define BOT_DETECTIVE_REACH 90
 /// Chance a scan names who did it, gloves or no gloves.
@@ -20,6 +22,7 @@
 /// Bodies a detective has been over, by REF: a case stays closed however long the body lies there.
 GLOBAL_LIST_EMPTY(bot_closed_cases)
 
+/// The nearest body on the station nobody has scanned yet (GLOB.bot_closed_cases), for the Detective.
 /datum/bot_brain/proc/find_uninvestigated_body()
 	for(var/mob/living/carbon/human/H in GLOB.carbon_list)
 		if(H.stat != DEAD || H == owner || !H.mind?.assigned_role || !isturf(H.loc) || H.z != owner.z || GLOB.bot_closed_cases[REF(H)])

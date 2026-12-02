@@ -10,6 +10,12 @@
 //  - Nobody else decides that anybody dies. Crew put people on the floor and keep them there for Security (hold_for_security,
 //    bot_playstyles.dm). In a fight that's gone bad a hunter or a paranoid bot may mean it, within the cases Space Law allows
 //    (bot_may_use_lethal_force()), and it still stops when they're down.
+//
+// Entry points: bot_sentence_for() and bot_charge_line() (the cell timer, goals/security_patrol.dm), search_prisoner(),
+//   everything_but_clothes() and dress_in_orange() (the process_prisoner step), bot_may_use_lethal_force() and
+//   bot_lawful_execution() (the fight's and the witness hook's rules), bot_open_case() with the capital_cases and carry_out_verdict
+//   duties (a capital charge and the Warden carrying out the ruling), the chain_of_command duty (who is acting captain) and
+//   on_heard_ruling() (Hear(): a player's word).
 
 /// How long whoever's in charge takes to answer for a prisoner.
 #define BOT_CASE_THINKING (20 SECONDS)
@@ -82,6 +88,7 @@ GLOBAL_VAR(bot_in_command)
 	/// Sentenced for good: stays in the Prison Wing.
 	var/bot_life_sentence = FALSE
 
+/// The Space Law code of a charge ("301"), or null for one that isn't in the book (GLOB.bot_space_law).
 /proc/bot_charge_code(crime)
 	var/list/charge = GLOB.bot_space_law[crime]
 	return charge?[1]
@@ -91,6 +98,7 @@ GLOBAL_VAR(bot_in_command)
 	var/code = bot_charge_code(crime)
 	return code ? "[code], [lowertext(crime)]" : lowertext(crime)
 
+/// The cell time for a charge from the book; a charge it doesn't know gets 15 minutes if it's major and 5 if not.
 /proc/bot_sentence_for(crime, severity)
 	var/list/charge = GLOB.bot_space_law[crime]
 	if(charge)
@@ -196,6 +204,7 @@ GLOBAL_VAR(bot_in_command)
 	var/mob/living/carbon/human/escort = H?.pulledby
 	return escort && escort != owner && bot_lawful_escort(escort)
 
+/// The Captain's own card or the spare's, whoever it's on (bot_has_stolen_captains_id() asks about who).
 /proc/bot_is_captains_id(obj/item/card/id/C)
 	return istype(C, /obj/item/card/id/captains_spare) || (istype(C) && C.assignment == "Captain")
 
@@ -384,12 +393,15 @@ GLOBAL_LIST_EMPTY(bot_order_acked)
 	/// Officers who got to the cell and couldn't start taking the prisoner out (weakref -> when they're asked again): the next one's turn
 	var/list/passed_over
 
+/// The prisoner this capital case is about, or null if they're gone.
 /datum/bot_case/proc/prisoner()
 	return prisoner_ref?.resolve()
 
+/// The cell timer they're held in, or null.
 /datum/bot_case/proc/cell()
 	return cell_ref?.resolve()
 
+/// The open capital case against P, or null.
 /proc/bot_case_of(mob/living/carbon/human/P)
 	for(var/datum/bot_case/C as anything in GLOB.bot_cases)
 		if(C.prisoner() == P)
@@ -452,6 +464,7 @@ GLOBAL_LIST_EMPTY(bot_order_acked)
 				return B
 	return null
 
+/// Who sees the verdict done: the executioner (the HoS) for a lethal injection, the Warden for permanent confinement.
 /datum/bot_case/proc/who_carries_out()
 	return verdict == BOT_VERDICT_INJECTION ? bot_executioner() : bot_warden()
 
@@ -459,12 +472,13 @@ GLOBAL_LIST_EMPTY(bot_order_acked)
 /datum/bot_case/proc/pass_over(mob/living/carbon/human/officer, how_long)
 	LAZYSET(passed_over, WEAKREF(officer), world.time + how_long)
 
+/// Whether this officer was passed over for the case a while ago and it's somebody else's for now (pass_over()).
 /datum/bot_case/proc/passed_over_by(mob/living/carbon/human/officer)
 	return LAZYACCESS(passed_over, WEAKREF(officer)) > world.time
 
-/// What a search turns up on somebody being brigged: a charge for whatever they'd rather nobody had seen. It's evidence, so it goes
-/// in the cell locker with the rest of what's taken off them.
-/// What comes off a prisoner going into a cell: all but the jumpsuit and shoes, in the order they come off a person.
+/// What comes off a prisoner going into a cell: all but the jumpsuit and shoes, in the order they come off a person (hands, then the
+/// slots from the suit storage out to the neck), into the cell locker with the rest. Every officer goes through what's on them; only a
+/// thorough one (strictness 0.6 and up), a paranoid one, or one with somebody dangerous in front of it looks up the back as well.
 /datum/bot_brain/proc/everything_but_clothes(mob/living/carbon/human/P)
 	. = list()
 	for(var/obj/item/I in P.held_items)
@@ -530,6 +544,8 @@ GLOBAL_LIST_EMPTY(bot_order_acked)
 		return TRUE
 	return FALSE
 
+/// The thorough search of a prisoner going into a cell: the Captain's ID, contraband and the nuclear disk on them are charged and
+/// taken (or the disk kept by the officer); the step carries the list to take off them (to_confiscate).
 /datum/bot_brain/proc/search_prisoner(mob/living/carbon/human/P, datum/bot_step/process_prisoner/step)
 	for(var/obj/item/I in P.GetAllContents())
 		if(bot_is_captains_id(I) && P.mind?.assigned_role != "Captain" && P != bot_find_in_command())

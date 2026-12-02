@@ -3,6 +3,9 @@
 // doctors walk by the doors their ID opens, and neither the Brig's nor a cell's are among them. Prisoners brought in short of blood
 // after a fight collapsed in their cells and died there of it, with 11 brute on one of them: 5 of the 18 crit deaths (suffocation
 // 80 or more, in good air) in three batches of six shifts were in the Brig. In cuffs in Medbay's lobby, a doctor gets to them.
+//
+// Entry points: start_medevac() and start_brig_care() (start_brig_escort(), goals/security_patrol.dm) and the prisoner_down duty
+//   (somebody collapsed in a cell).
 
 /datum/bot_brain
 	/// Bot Gym: where Medbay is in the arena (the station's is on another level)
@@ -20,6 +23,7 @@
 		return TRUE
 	return H.blood_volume < BLOOD_VOLUME_SAFE && !(NOBLOOD in H.dna?.species?.species_traits)
 
+/// Whether this is somewhere in Medbay.
 /proc/bot_in_medbay(atom/A)
 	return istype(get_area(A), /area/medical)
 
@@ -233,6 +237,8 @@
 			return T
 	return null
 
+/// Starts keeping a dangerous prisoner who needs a doctor in the Brig, by its front door, for Medical to come (the brig_care goal
+/// below). Noted in brig_care_tried so it isn't asked again for five minutes. TRUE if the goal started.
 /datum/bot_brain/proc/start_brig_care(mob/living/carbon/human/P, obj/machinery/door_timer/T)
 	var/datum/bot_goal/brig_prisoner/brig_care/G = new(P, T)
 	if(assign_goal(G))
@@ -466,6 +472,8 @@
 	INVOKE_ASYNC(src, PROC_REF(breathe_for), P, cover)
 	return TRUE
 
+/// One rescue breath into P through whatever covers their mouth (the mask held over it, or a gap), as CPR does: for a prisoner
+/// not breathing on the way to Medbay.
 /datum/bot_brain/proc/breathe_for(mob/living/carbon/human/P, obj/item/clothing/cover)
 	if(QDELETED(owner) || QDELETED(P))
 		return

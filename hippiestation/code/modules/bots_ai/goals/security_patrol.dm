@@ -31,6 +31,22 @@
 // plus a minor/major crime entry), so they show on every sec HUD exactly as if a player
 // officer had filed them - and a wanted entry is also kept in GLOB.bot_security_wanted
 // for people with no record at all (no manifest entry, face hidden and no ID, ...).
+//
+// The file in order, and what starts each part:
+//  - Records: the wanted list and the security records (file_crime(), bot_is_wanted(), bot_is_fair_game()).
+//  - Witnessing: bot_security_witness_combat(), called from every log_combat() in the game (atoms.dm), judges the blow a tick later
+//    (bot_security_judge_combat()): lawful force, self-defence and fair game aren't crimes, the rest is charged (bot_classify_crime()).
+//  - Arrest: begin_arrest() (from the witness hook, a call, a spotted wanted person or the HUD) puts the bot in BOT_STATE_ARREST,
+//    which process() (bot_brain.dm) runs as handle_arrest() each tick: close in, hail, stun if they run, cuff (attempt_cuff()).
+//  - Rounds: try_security_round() is the patrol's look for somebody to arrest or something to restock (cuffs, a HUD).
+//  - Calls: on_heard_security_call() (Hear()) sends the nearest few officers to a cry for help (the respond_to_call goal).
+//  - Brig: start_brig_escort() on a cuffed prisoner starts the brig_prisoner goal: walk them to a free cell, search and strip them into
+//    the cell's locker, dress them in orange, uncuff them, go out and start the timer (door_timer's own ui_act()). Sentences come from
+//    bot_law.dm; a full brig, no ID, a prisoner who needs a doctor and the Prison Wing are goals/security_custody.dm,
+//    security_medevac.dm and bot_law.dm. What the prisoner does after is goals/prisoner.dm, and the order kept in the cells
+//    goals/brig_order.dm.
+//  - Victims calling it in: bot_call_security(), from on_attacked() (bot_brain.dm).
+// Where bots may and may not stand about in the brig (the strolls, bot_security_no_stroll()) is decided here too.
 
 // Sentences go by Space Law (bot_law.dm), fed straight into door_timer/set_timer(), and
 // brigdoors.dm caps those at 15 minutes. A capital charge is held for that long while
@@ -93,14 +109,20 @@ GLOBAL_LIST_INIT(bot_violent_combat_verbs, list(
 /datum/bot_brain
 	/// When it'll next say on the radio that the cells are full
 	var/next_cells_full_shout = 0
+	/// Who it's arresting (BOT_STATE_ARREST), what for and how serious it is: how it goes about it (stun first or hail first) depends on
+	/// the severity
 	var/mob/living/carbon/human/arrest_suspect
 	var/arrest_crime
 	var/arrest_severity = BOT_CRIME_MINOR
+	/// Told them they're under arrest yet, and they've run since (the guide's "non-compliant", which is when a stun is called for)
 	var/arrest_hailed = FALSE
 	var/arrest_resisted = FALSE
+	/// When this arrest began, for BOT_ARREST_MAX_DURATION
 	var/arrest_started = 0
 	/// weakref(suspect) -> when it'll start on them again, after an arrest given up for taking too long
 	var/list/arrest_rests
+	/// When and where the suspect was last in sight (BOT_ARREST_LOST_TIMEOUT ends the chase), and how far off they were last look: a gap
+	/// that grows after a hail is somebody walking away
 	var/arrest_last_seen = 0
 	var/turf/arrest_last_seen_turf
 	var/arrest_last_dist = 0
@@ -109,7 +131,10 @@ GLOBAL_LIST_INIT(bot_violent_combat_verbs, list(
 	/// Why the last begin_arrest()/start_brig_escort() turned somebody down, for whoever wants to say (bot_law.dm take_lifer_on())
 	var/arrest_refusal_note
 	var/arrest_path_failures = 0 //see on_arrest_pursuit_failed()
+	/// The next time it may fire a stun or gun shot (a player's pace, foundation/gunfight.dm shot_interval())
 	var/next_taser_time = 0
+	/// When try_security_round() next looks about for somebody wanted, when it may next answer a call for help
+	/// (on_heard_security_call(), a minute apart), and when it next goes for cuffs and a HUD
 	var/next_security_check_time = 0
 	var/next_security_call_time = 0
 	var/next_security_restock_time = 0
@@ -118,6 +143,8 @@ GLOBAL_LIST_INIT(bot_violent_combat_verbs, list(
 	// mapped to a cooldown - same LAZYSET/world.time pattern as failed_areas.
 	var/list/failed_brig_targets
 
+/// Whether this bot's work role (not its spawn job: a role-hopper working Security counts) is Officer, Warden or Head of
+/// Security. The Detective isn't: its work is goals/detective.dm.
 /datum/bot_brain/proc/is_security_job()
 	var/role = work_role()
 	return role == "Security Officer" || role == "Warden" || role == "Head of Security"
@@ -141,12 +168,18 @@ GLOBAL_LIST_INIT(bot_violent_combat_verbs, list(
 		return null
 	return find_record("name", perpname, GLOB.data_core.security)
 
+/// The /datum/bot_wanted Security has on this person (what they're wanted for and how badly), or null. Keyed by weakref, so it
+/// never holds a mob.
 /proc/bot_get_wanted_entry(mob/living/carbon/human/H)
 	return GLOB.bot_security_wanted[WEAKREF(H)]
 
+/// Takes this person off Security's wanted list: sentenced, let go, or dead. Their security record is a separate thing
+/// (bot_set_criminal_status()).
 /proc/bot_clear_wanted(mob/living/carbon/human/H)
 	GLOB.bot_security_wanted -= WEAKREF(H)
 
+/// Wanted either way a player's Security would see it: an entry here, or "*Arrest*" on their security record (set by a human
+/// officer, a records console or another bot).
 /proc/bot_is_wanted(mob/living/carbon/human/H)
 	if(bot_get_wanted_entry(H))
 		return TRUE
@@ -223,6 +256,9 @@ GLOBAL_LIST_INIT(bot_antag_crimes, list("Murder", "Attempted Murder", "Sabotage"
 
 GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 
+/// Every human death in the round, from the first bot on. The reactions are deferred a tick (a signal handler mustn't sleep, and
+/// the killer's blow has to land first): a death by what was done to somebody already wanted becomes murder, the crew who saw it
+/// remember, the ghosts notice.
 /datum/bot_death_listener/proc/on_death(datum/source, mob/living/M, gibbed)
 	SIGNAL_HANDLER
 	if(ishuman(M))
@@ -307,6 +343,8 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	var/notes = R.fields["notes"]
 	R.fields["notes"] = (!notes || notes == "No notes.") ? line : "[notes]<br>[line]"
 
+/// Sets somebody's status on their security record ("*Arrest*", "Incarcerated", "Discharged") and refreshes the sec HUD icon, as
+/// the records console does. Nothing if they've no record.
 /proc/bot_set_criminal_status(mob/living/carbon/human/H, status)
 	var/datum/data/record/R = bot_find_security_record(H)
 	if(!R || R.fields["criminal"] == status)
@@ -401,9 +439,11 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 /datum/bot_brain/proc/mind_thrown_junk()
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || world.time < next_reaction_time || !prob(60))
 		return
-	next_reaction_time = world.time + 100
+	next_reaction_time = world.time + 10 SECONDS
 	bot_say(owner, pick("Hey, watch it!", "Careful!", "Mind where that's going!", "Ow. Really?"))
 
+/// Notes the first time attacker went for target inside the self-defence window (BOT_SELF_DEFENSE_WINDOW), so a fight's
+/// instigator stays the instigator once the other side hits back. Old entries are swept when the list gets long.
 /proc/bot_record_aggression(mob/living/carbon/human/user, mob/living/carbon/human/target)
 	var/key = "[REF(user)]>[REF(target)]"
 	var/first_hit = GLOB.bot_recent_aggression[key]
@@ -414,6 +454,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 			if(world.time - GLOB.bot_recent_aggression[old_key] > BOT_SELF_DEFENSE_WINDOW)
 				GLOB.bot_recent_aggression -= old_key
 
+/// Whether log_combat()'s what_done counts as violence (bot_violent_combat_verbs): grabs, shoves, disarms and injections don't.
 /proc/bot_is_violent_verb(what_done)
 	if(!istext(what_done))
 		return FALSE
@@ -423,6 +464,9 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 			return TRUE
 	return FALSE
 
+/// What Security makes of one blow, a tick after it's seen: whether it's a crime at all (an officer's force, self-defence, a
+/// confirmed antagonist, a wanted man and a corpse aren't), which crime and how bad (bot_classify_crime()), and then every
+/// officer who saw it responds while one of them files it.
 /proc/bot_security_judge_combat(mob/living/carbon/human/attacker, mob/living/carbon/human/victim, what_done, atom/object)
 	if(QDELETED(attacker) || QDELETED(victim))
 		return
@@ -466,6 +510,9 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 		if(B != reporter)
 			B.begin_arrest(attacker)
 
+/// The charge for a blow: list(crime, severity, details). Murder if the victim died, kidnapping for cuffs, then by what was done
+/// and to whom (an officer, a weapon of force 10+, somebody left down), and plain Assault otherwise. A hunter-style bot's is
+/// Vigilantism.
 /proc/bot_classify_crime(mob/living/carbon/human/attacker, mob/living/carbon/human/victim, what_done, atom/object)
 	var/lower = lowertext(what_done)
 	var/weapon_force = 0
@@ -505,6 +552,8 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 		return list("Vigilantism", BOT_CRIME_MINOR, "[capitalize(what_done)] [victim.real_name] in [where], with nobody having asked them to.")
 	return list("Assault", BOT_CRIME_MINOR, "[capitalize(what_done)] [victim.real_name] in [where].")
 
+/// Whether this bot saw it: on the same level, awake and sighted, and one of the two within its view. Always when it's one of
+/// them.
 /datum/bot_brain/proc/can_witness(mob/living/carbon/human/attacker, mob/living/carbon/human/victim)
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || is_blind(owner))
 		return FALSE
@@ -517,6 +566,8 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	var/list/seen = view(BOT_SEC_VIEW_RANGE, owner)
 	return (attacker in seen) || (victim in seen)
 
+/// The one officer who files a crime it saw: onto the records, the radio ("... in progress"), and the arrest. The others who saw
+/// it just begin_arrest() (bot_security_judge_combat()).
 /datum/bot_brain/proc/on_witnessed_crime(mob/living/carbon/human/attacker, mob/living/carbon/human/victim, crime, severity, details)
 	var/datum/bot_wanted/existing = bot_get_wanted_entry(attacker)
 	var/new_report = !existing || existing.severity < severity
@@ -551,6 +602,9 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 			return TRUE
 	return FALSE
 
+/// Starts arresting H, or says why not in arrest_refusal_note: another officer's prisoner, the Captain on a minor charge, a
+/// nanosuit loose and this can wait, busy with something worse or something that can't be left, given up on lately, no cuffs.
+/// Somebody already cuffed goes straight to start_brig_escort(). TRUE if it's now arresting or escorting them.
 /datum/bot_brain/proc/begin_arrest(mob/living/carbon/human/H)
 	arrest_refusal_note = null
 	if(!istype(H) || QDELETED(H) || H == owner || H.stat == DEAD)
@@ -662,6 +716,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	suspended_step_index = 0
 	state = BOT_STATE_WANDER
 
+/// Stops the arrest (state back to wander) with the weapons put away and hands on help intent. The reason goes in the log.
 /datum/bot_brain/proc/end_arrest(reason)
 	bot_log(src, "ending arrest of [arrest_suspect]: [reason]")
 	stop_pursuit()
@@ -697,6 +752,9 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 		return TRUE
 	return !(C.mobility_flags & MOBILITY_STAND)
 
+/// BOT_STATE_ARREST's one tick, from process() (bot_brain.dm): is the suspect still worth chasing (dead, cuffed, gone, out of
+/// sight too long, taking too long), what to do about a dangerous one (hold off, fire from range, wait for the others), and then
+/// close, hail, stun if they run or it's serious, and cuff (attempt_cuff()).
 /datum/bot_brain/proc/handle_arrest()
 	var/mob/living/carbon/human/S = arrest_suspect
 	if(QDELETED(S))
@@ -907,6 +965,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 /datum/bot_brain
 	var/next_minor_door_ask = 0
 
+/// Tells them they're under arrest and why, once per arrest (arrest_hailed).
 /datum/bot_brain/proc/hail_suspect(mob/living/carbon/human/S)
 	arrest_hailed = TRUE
 	if(arrest_severity >= BOT_CRIME_MAJOR)
@@ -926,6 +985,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 			return B
 	return null
 
+/// Whether this energy gun mode is a stun (electrode or disabler), the only kind an arrest fires.
 /datum/bot_brain/proc/is_nonlethal_shot(obj/item/ammo_casing/energy/shot)
 	return istype(shot, /obj/item/ammo_casing/energy/electrode) || istype(shot, /obj/item/ammo_casing/energy/disabler)
 
@@ -999,6 +1059,8 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 				return TRUE
 	return FALSE
 
+/// A stun shot at S if there's a clear line and a gun with a stun mode and the charge for it: into a free hand, switched to the
+/// electrode if it has one. TRUE if it fired.
 /datum/bot_brain/proc/try_taser(mob/living/carbon/human/S)
 	if(!has_clear_shot(S))
 		return FALSE
@@ -1043,6 +1105,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	owner.UnarmedAttack(S, TRUE)
 	owner.a_intent = INTENT_HELP
 
+/// A pair of handcuffs it's carrying that haven't been used up (a used zipties are no good), or null.
 /datum/bot_brain/proc/find_restraints()
 	for(var/obj/item/restraints/handcuffs/H in owner.GetAllContents())
 		if(istype(H, /obj/item/restraints/handcuffs/cable/zipties/used))
@@ -1113,7 +1176,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	// Out of cuffs (left them on someone, or never had any) - get another pair before
 	// there's a suspect in front of us and nothing to restrain them with.
 	if(!find_restraints() && world.time >= next_security_restock_time)
-		next_security_restock_time = world.time + 1200
+		next_security_restock_time = world.time + 2 MINUTES
 		var/datum/bot_goal/acquire_item_type/sub = new()
 		sub.item_type = /obj/item/restraints/handcuffs
 		// A pair it can walk to by its own doors: the SecTech, a locker, one lying about in the Brig. The nearest as the crow flies was as
@@ -1166,6 +1229,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	var/datum/data/record/R = bot_find_security_record(H)
 	return R && R.fields["criminal"] == "*Arrest*"
 
+/// Whether it has a security HUD on its eyes.
 /datum/bot_brain/proc/is_wearing_sec_hud()
 	return istype(owner.glasses, /obj/item/clothing/glasses/hud/security)
 
@@ -1191,10 +1255,11 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	bot_log(src, "put on [hud]")
 	return TRUE
 
+/// Fetches and puts on a security HUD if it hasn't one, at most once every two minutes. TRUE if it's off to get one.
 /datum/bot_brain/proc/try_gear_up_sec_hud()
 	if(is_wearing_sec_hud() || world.time < next_sec_hud_check_time)
 		return FALSE
-	next_sec_hud_check_time = world.time + 1200 //one try every 2 minutes if the fetch fails
+	next_sec_hud_check_time = world.time + 2 MINUTES //one try every 2 minutes if the fetch fails
 	if(wear_sec_hud())
 		return FALSE //already had one on us - worn now, nothing to go fetch
 	var/datum/bot_goal/acquire_item_type/sec_hud/G = new()
@@ -1209,6 +1274,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 /datum/bot_goal/acquire_item_type/sec_hud
 	item_type = /obj/item/clothing/glasses/hud/security/sunglasses
 
+/// Puts the fetched HUD on and says so.
 /datum/bot_goal/acquire_item_type/sec_hud/on_success(datum/bot_brain/bot)
 	if(bot.wear_sec_hud())
 		bot_say(bot.owner, pick("Much better.", "HUD's on.", "Right, let's see who's been naughty."))
@@ -1260,6 +1326,10 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 		return FALSE
 	return !current_goal?.holds_for_calls && !istype(current_goal, /datum/bot_goal/brig_prisoner) && !istype(current_goal, /datum/bot_goal/respond_to_call)
 
+/// A line heard in person or on the radio (Hear(), bot_brain.dm): if it's somebody other than Security or the AI calling Security
+/// or crying for help (bot_line_calls_security()), and fewer than BOT_CALL_RESPONDERS officers are already on their way
+/// (bot_responders_to()), this officer drops what it can (can_drop_for_call()) and goes to look (respond_to_call), saying so once
+/// on the channel it came over.
 /datum/bot_brain/proc/on_heard_security_call(atom/movable/speaker, raw_message, radio_freq)
 	// (Used to need the bot idle, so an officer off fetching a sec HUD ignored someone screaming for help.)
 	if(!is_security_job() || goal_chain_pending || !can_drop_for_call())
@@ -1295,7 +1365,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	// all five or six of them on a third of them.
 	if(bot_responders_to(L, src, !!radio_freq) >= (bot_text_has_any(lower_line, GLOB.bot_danger_words) ? BOT_CALL_RESPONDERS_DANGER : BOT_CALL_RESPONDERS))
 		return
-	next_security_call_time = world.time + 600
+	next_security_call_time = world.time + 1 MINUTES
 	if(state == BOT_STATE_GOAL)
 		abandon_goals_for_arrest()
 	var/datum/bot_goal/respond_to_call/G = new()
@@ -1399,6 +1469,8 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	var/turf/caller_turf
 	var/caller_name
 
+/// The spot to go to: the caller's, but from outside a cell with a sentence running, and the nearest place it may reach when the
+/// caller's behind a door its ID doesn't open.
 /datum/bot_goal/respond_to_call/resolve_target(datum/bot_brain/bot)
 	target = caller_turf
 	// A call from inside a cell with time running: answered at its door, from outside. The HoS and an officer who walked in to answer
@@ -1425,6 +1497,7 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 		if(near)
 			target = near
 
+/// One strategy, a plain walk there.
 /datum/bot_goal/respond_to_call/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/respond_to_call())
 
@@ -1432,6 +1505,7 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	. = ..()
 	steps = list(new /datum/bot_step/move_to())
 
+/// Always: there's a walk to try.
 /datum/bot_strategy/respond_to_call/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
@@ -1463,6 +1537,13 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	var/obj/machinery/door/window/brigdoor/door = locate() in T.targets
 	if(!door)
 		return null
+	var/list/interior = bot_floor_behind_brigdoor(door)
+	GLOB.bot_brig_cell_interiors[T] = interior
+	return interior
+
+/// The floor behind a brig windoor (the flood fill above): a cell's inside for its timer, or a cell with no timer, like Meta's
+/// holding cell (bot_in_holding_cell()).
+/proc/bot_floor_behind_brigdoor(obj/machinery/door/window/brigdoor/door)
 	var/turf/door_turf = get_turf(door)
 	var/turf/seed = get_step(door_turf, door.dir)
 	var/list/interior = list()
@@ -1483,12 +1564,57 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 		interior += cur
 		for(var/d in GLOB.cardinals)
 			queue += get_step(cur, d)
-	GLOB.bot_brig_cell_interiors[T] = interior
 	return interior
 
+/// REF(door) -> list of turfs inside, for the doors of cells with no timer (bot_in_holding_cell())
+GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
+
+/// Whether T is inside the brig's holding cell (Meta's: chairs, two flashers, a rack, a brigdoor of the holding type named "Holding
+/// Cell" and no timer). The same door type fronts the Armory's racks and Hippie's prisoner chute: only a door with "holding" in its
+/// name counts.
+/// Nobody strolls into it (is_wanderable_turf()): three Wardens and four officers stood about in it for 29-37 s with no goal on
+/// MetaStation (bm5_ev1 runs 2, 4, 6, 10, 12, at (113-116,163)).
+/proc/bot_in_holding_cell(turf/T)
+	return bot_holding_cell_of(T) ? TRUE : FALSE
+
+/// The holding cell's door if T is inside it, else null (bot_in_holding_cell()).
+/proc/bot_holding_cell_of(turf/T)
+	for(var/obj/machinery/door/window/brigdoor/door as anything in bot_instances_of(/obj/machinery/door/window/brigdoor/security/holding))
+		if(QDELETED(door) || door.z != T.z || !findtext(door.name, "holding"))
+			continue
+		if(T in bot_holding_interior(door))
+			return door
+	return null
+
+/// The tiles inside a holding cell's door, worked out once.
+/proc/bot_holding_interior(obj/machinery/door/window/brigdoor/door)
+	var/list/interior = GLOB.bot_holding_cell_interiors[REF(door)]
+	if(!interior)
+		interior = bot_floor_behind_brigdoor(door)
+		GLOB.bot_holding_cell_interiors[REF(door)] = interior
+	return interior
+
+/// Whether T is inside a brig cell with no sentence running in it, or the holding cell: somewhere nobody strolls into with no
+/// reason (is_wanderable_turf()). Cells with a sentence running are active_cell_of()'s. Jordan Blake and Toni Achebe, officers with
+/// no goal, stood 22-24 s in empty cells on the Hippie brig (bm5_ev1 runs 1 and 9).
+/proc/bot_in_idle_cell(turf/T)
+	for(var/obj/machinery/door_timer/D as anything in bot_instances_of(/obj/machinery/door_timer))
+		if(D.timing || D.z != T.z)
+			continue
+		if(T in bot_get_cell_interior(D))
+			return TRUE
+	return bot_in_holding_cell(T)
+
+/// Security's own places that nobody strolls into with nothing to do (is_wanderable_turf()): an empty cell, the holding cell, and
+/// the armory while its shutters are down (bot_in_locked_armory(), goals/warden_armory.dm).
+/proc/bot_security_no_stroll(turf/T)
+	return bot_in_idle_cell(T) || bot_in_locked_armory(T)
+
+/// The brig locker that goes with this cell's timer (confiscated things go in it, and the timer unlocks it at the end).
 /proc/bot_find_cell_locker(obj/machinery/door_timer/T)
 	return locate(/obj/structure/closet/secure_closet/brig) in T.targets
 
+/// Whether M is in a cell with a sentence running: a prisoner, or anybody else in there.
 /datum/bot_brain/proc/is_in_active_cell(atom/M) // a prisoner, or anything else sitting in the cell
 	return active_cell_of(M) ? TRUE : FALSE
 
@@ -1550,6 +1676,8 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	var/list/rec = bot_describe_record_crimes(H)
 	return rec && bot_crime_is_violent(rec[1])
 
+/// No empty cell: one with a single prisoner in it, serving long enough, to put a second in with. Null if the prisoner's in for
+/// violence, or nothing fits. See bot_in_for_violence().
 /datum/bot_brain/proc/find_cell_to_share(mob/living/prisoner)
 	if(bot_in_for_violence(prisoner))
 		bot_log_verbose(src, "sharing a cell: [prisoner] is in for violence")
@@ -1638,6 +1766,10 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 			best_score = score
 	return best
 
+/// A cuffed prisoner and an officer to take them in: refuses (see arrest_refusal_note) for one already tried a moment ago, in
+/// somebody's hands, in air it can't go into, or with no ID (hand_over_prisoner()); lets them go with the evacuation shuttle
+/// called; takes somebody who needs a doctor to Medbay or the Brig's care first (security_medevac.dm); otherwise starts the
+/// brig_prisoner goal. TRUE if it's on its way with them.
 /datum/bot_brain/proc/start_brig_escort(mob/living/carbon/human/H)
 	var/cooldown = LAZYACCESS(failed_brig_targets, H)
 	if(cooldown && world.time < cooldown)
@@ -1648,6 +1780,11 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 		LAZYSET(failed_brig_targets, H, world.time + 30 SECONDS)
 		arrest_refusal_note = "[H.pulledby] has them"
 		return FALSE
+	if(waiting_in_holding(H)) //left in the holding cell till a cell's free (goals/security_custody.dm)
+		arrest_refusal_note = "they're in the holding cell until there's a cell for them"
+		return FALSE
+	if(get_dist(owner, H) > 1 && !can_walk_lawfully_to(H)) //cuffed behind a door this card doesn't open (goals/security_custody.dm)
+		return no_way_to_prisoner(H)
 	// With the shuttle on its way there's no sentence left to serve. Locking somebody up now only leaves them behind: an officer brigged a
 	// man as another stopped that cell's timer, the door was caught half shut, and he was still in there when the shuttle left.
 	var/datum/bot_wanted/W = bot_get_wanted_entry(H)
@@ -1732,12 +1869,23 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	var/let_off_for
 	/// Lost its card on the way in: the prisoner's left cuffed in the cell, and once it's out of it somebody with a card is asked to take over
 	var/handing_over = FALSE
+	/// Every cell's taken: the prisoner's left in their cuffs in the holding cell (deep_turf is the tile) until one comes free
+	/// (goals/security_custody.dm waiting_in_holding())
+	var/holding_cell = FALSE
+	/// A walk with them that has come to nothing twice already: they're put down with the baton before the next try, as a person does with
+	/// somebody who keeps pulling free (goals/security_custody.dm note_escort_failed())
+	var/stun_first = FALSE
 
+/// Picks where they go: the Prison Wing for a permabrig ruling, otherwise a free cell (or one to share) and the tile in it to
+/// take them to. No cell and the charge small enough: a warning and the cuffs off (let_off). No target set means the goal can't
+/// start.
 /datum/bot_goal/brig_prisoner/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(prisoner) || prisoner.stat == DEAD || !prisoner.handcuffed)
 		return
 	if(bot.prisoner_in_lawful_hands(prisoner)) //taken over by the Captain, a head or another officer: theirs now (bot_law.dm)
 		return
+	var/list/failed = LAZYACCESS(bot.escort_failed, REF(prisoner))
+	stun_first = failed && failed[1] >= BOT_ESCORT_STUN_AFTER && world.time < failed[2] + BOT_ESCORT_MEMORY
 	var/datum/bot_case/case = bot_case_of(prisoner)
 	if(case?.verdict == BOT_VERDICT_PERMABRIG)
 		deep_turf = bot_prison_spot()
@@ -1760,6 +1908,15 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 			let_off_for = W.crime
 			target = prisoner
 			return
+		// The Brig has a holding cell (Meta's): somebody with nowhere to go waits in it, cuffed, rather than on a hallway floor with an officer
+		// walking up to them every minute and giving up again (bm5_ev1 run6: 59 "no free brig cell" lines). Fetched when a cell comes free.
+		var/turf/spot = bot_in_holding_cell(get_turf(prisoner)) ? null : bot.find_holding_spot(prisoner)
+		if(spot)
+			bot_log(bot, "no free brig cell for [prisoner] - to the holding cell till there is one")
+			holding_cell = TRUE
+			deep_turf = spot
+			target = prisoner
+			return
 		bot_log(bot, "no free brig cell for [prisoner]")
 		// it tries again every minute: the channel had this 37 times in three shifts. Once for all of Security: three officers said it
 		// in the same second (2026-11-10).
@@ -1767,7 +1924,7 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 			bot.next_cells_full_shout = world.time + 5 MINUTES
 			GLOB.bot_cells_full_shouted = world.time + 1 MINUTES
 			bot_say(bot.owner, ":s All the cells are full, I need somewhere to put [prisoner.name]!")
-		LAZYSET(bot.failed_brig_targets, prisoner, world.time + 600)
+		LAZYSET(bot.failed_brig_targets, prisoner, world.time + 1 MINUTES)
 		return
 	if(!bot.can_work_cell(T)) //its card doesn't open that cell's door or timer (goals/security_custody.dm): not into a cell it can't get out of
 		bot.hand_over_prisoner(prisoner, "can't work [T.name]'s door")
@@ -1780,17 +1937,25 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	deep_turf = D
 	target = prisoner
 
+/// The warning for a let-off, the Prison Wing for life, or a cell.
 /datum/bot_goal/brig_prisoner/get_strategies(datum/bot_brain/bot)
 	if(let_off_for)
 		return list(new /datum/bot_strategy/let_off(src))
 	return list(for_life ? new /datum/bot_strategy/take_to_prison(src) : new /datum/bot_strategy/brig_prisoner(src))
 
+/// Lets go of the prisoner and writes the failure down: the next try is put off longer each time (note_escort_failed()), and a fourth
+/// failure asks another officer to take them in.
 /datum/bot_goal/brig_prisoner/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
-	LAZYSET(bot.failed_brig_targets, prisoner, world.time + 150)
+	if(!QDELETED(prisoner) && bot.note_escort_failed(prisoner) >= BOT_ESCORT_HAND_OVER_AFTER)
+		bot.hand_over_prisoner(prisoner, "keeps getting away from me")
 
+/// Lets go of the prisoner; a prisoner who still needs a doctor goes on to Medbay or the Brig's care in their cuffs
+/// (then_medbay).
 /datum/bot_goal/brig_prisoner/on_success(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
+	if(!QDELETED(prisoner))
+		LAZYREMOVE(bot.escort_failed, REF(prisoner))
 	if(then_medbay && !QDELETED(prisoner) && prisoner.stat != DEAD)
 		if((bot_prisoner_needs_medbay(prisoner) || bot_bleeding_out(prisoner)) && bot_prisoner_dangerous(prisoner))
 			bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_brig_care), prisoner, cell_timer))
@@ -1807,10 +1972,14 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	goal = G
 	var/datum/bot_step/move_to/to_cell = new()
 	to_cell.step_target = G.deep_turf
+	// Somebody who has pulled free before is put down before they're taken anywhere: the baton, and then the grab
+	var/list/to_prisoner = G.stun_first ? list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/subdue_to_drag(G)) : list(new /datum/bot_step/move_to())
+	if(G.holding_cell) //no cell: to the holding cell and left there
+		steps = to_prisoner + list(new /datum/bot_step/grab_patient(), to_cell, new /datum/bot_step/park_in_holding(G))
+		return
 	var/datum/bot_step/move_to/to_timer = new()
 	to_timer.step_target = G.cell_timer
-	steps = list(
-		new /datum/bot_step/move_to(), //to the prisoner
+	steps = to_prisoner + list(
 		new /datum/bot_step/grab_patient(), //shared with escort_to_sleeper (treat_patient.dm) - it's just "pull the goal's target"
 		new /datum/bot_step/move_to/brig_first_aid(G), //security_brig_first_aid.dm: the Brig's kit, for somebody bleeding
 		new /datum/bot_step/take_brig_first_aid(G),
@@ -1822,8 +1991,27 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	if(G.then_medbay) //no sentence yet: Medbay next, in their cuffs
 		steps -= list(to_timer, steps[length(steps)])
 
+/// Needs a cell (or the holding cell's tile) and a prisoner still about.
 /datum/bot_strategy/brig_prisoner/is_feasible(datum/bot_brain/bot)
-	return goal.cell_timer && !QDELETED(goal.cell_timer) && !QDELETED(goal.prisoner)
+	return (goal.holding_cell ? goal.deep_turf : (goal.cell_timer && !QDELETED(goal.cell_timer))) && !QDELETED(goal.prisoner)
+
+/// In the holding cell with the prisoner: lets go of them there, in their cuffs, and tells them why.
+/datum/bot_step/park_in_holding
+	var/datum/bot_goal/brig_prisoner/goal
+
+/datum/bot_step/park_in_holding/New(datum/bot_goal/brig_prisoner/G)
+	. = ..()
+	goal = G
+
+/datum/bot_step/park_in_holding/execute(datum/bot_brain/bot)
+	var/mob/living/carbon/human/P = goal.prisoner
+	if(QDELETED(P) || P.stat == DEAD || !bot.owner.Adjacent(P) || !bot_in_holding_cell(get_turf(P)))
+		return GOAL_STEP_FAIL //lost them on the way, or they're still in the doorway
+	bot.owner.stop_pulling()
+	bot_say(bot.owner, pick("In here, [P.name]. Sit tight until there's a cell.", "Cells are full, [P.name]. You wait in here.", "Holding cell for now, [P.name]. Somebody'll be back for you."))
+	bot_log(bot, "left [P] in the holding cell: no free cell")
+	bot_tally("prisoners held for a cell")
+	return GOAL_STEP_SUCCESS
 
 // Inside the cell: swap to the back, confiscate, uncuff. Paced one action per timer
 // tick (like pickup_tool_from_target's grab_next()) rather than all in one instant.
@@ -1836,6 +2024,9 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	. = ..()
 	goal = G
 
+/// The work in the cell, one action a second (schedule()): phase 0 swap places so they're at the back, 1 search them, 2
+/// everything but their clothes into the locker and the orange on, 3 patch them up and take the cuffs off (or leave them on for a
+/// dangerous one). SUCCESS when the officer can go out to the timer.
 /datum/bot_step/process_prisoner/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.prisoner
 	if(QDELETED(P) || P.stat == DEAD)
@@ -1959,11 +2150,14 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
 
+/// Waits a second, then carries on (continue_processing()): the work in the cell is a person's pace, not one instant. PENDING for
+/// the goal.
 /datum/bot_step/process_prisoner/proc/schedule(datum/bot_brain/bot)
 	bot.owner.changeNext_move(CLICK_CD_MELEE)
 	addtimer(CALLBACK(src, PROC_REF(continue_processing), bot), 10)
 	return GOAL_STEP_PENDING
 
+/// The timer's callback: carries on only if this step's still the one the goal is on.
 /datum/bot_step/process_prisoner/proc/continue_processing(datum/bot_brain/bot)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return //goal moved on while we were waiting - don't act on stale state
@@ -1980,6 +2174,9 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	. = ..()
 	goal = G
 
+/// At the timer outside the cell: sets the time and starts it the way door_timer's ui_act() does (a longer one if there's
+/// somebody in with them already), puts "Incarcerated" on their record and off the wanted list, and says so on the radio. FAIL if
+/// the prisoner got out behind it or the officer has no access to the timer.
 /datum/bot_step/start_sentence/execute(datum/bot_brain/bot)
 	var/obj/machinery/door_timer/T = goal.cell_timer
 	var/mob/living/carbon/human/P = goal.prisoner
@@ -2030,12 +2227,12 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 		T.update_icon()
 		GLOB.bot_brig_sentences[T] = WEAKREF(P)
 	bot_set_criminal_status(P, "Incarcerated")
-	bot_note_on_record(P, "[station_time_timestamp()]: brigged in [T.name] for [sentence / 600] min, [crime], by [bot.owner.real_name].")
+	bot_note_on_record(P, "[station_time_timestamp()]: brigged in [T.name] for [sentence / (1 MINUTES)] min, [crime], by [bot.owner.real_name].")
 	bot_clear_wanted(P)
 	if(P.bot_brain)
 		P.bot_brain.last_charge = crime //what it says it's in for (bot_asks.dm)
-	bot_log(bot, "sentenced [P] to [sentence / 600] minute\s in [T.name] for [crime]")
-	bot_say(bot.owner, ":s [P.name] brigged in [T.name] for [sentence / 600] minute\s, charge: [bot_charge_line(crime)].")
+	bot_log(bot, "sentenced [P] to [sentence / (1 MINUTES)] minute\s in [T.name] for [crime]")
+	bot_say(bot.owner, ":s [P.name] brigged in [T.name] for [sentence / (1 MINUTES)] minute\s, charge: [bot_charge_line(crime)].")
 	if(severity >= BOT_CRIME_MURDER)
 		bot_open_case(P, crime, T, bot) //bot_law.dm
 	return GOAL_STEP_SUCCESS
@@ -2058,11 +2255,16 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	// as a threat, and every officer who saw the player went for them while the traitor stood beside them.
 	if(gone_loud() || bot_is_wanted(owner))
 		return
+	// In Security's hands, an officer's stun or flash is the arrest, not an assault: wanted goes off the record once the sentence
+	// starts, so a prisoner who went for the Warden as the cuffs came off, got flashed, and then called the Warden in for it had the HoS
+	// arrest her and put her in the same cell (bm5_ev1 run6, Corey Ishikawa and Sasha Brennan).
+	if(bot_is_officer(H) && !officer_out_of_line(H, what_done) && (owner.handcuffed || bot_serving_sentence(owner)))
+		return
 	var/we_started = GLOB.bot_recent_aggression["[REF(owner)]>[REF(H)]"]
 	var/they_started = GLOB.bot_recent_aggression["[REF(H)]>[REF(owner)]"]
 	if(we_started && world.time - we_started <= BOT_SELF_DEFENSE_WINDOW && (!they_started || we_started < they_started))
 		return
-	next_assault_report_time = world.time + 600
+	next_assault_report_time = world.time + 1 MINUTES
 	var/where = get_area_name(owner, TRUE)
 	var/who = H.name // their visible name - "Unknown" behind a mask with no ID showing
 	var/identified = who && who != "Unknown"

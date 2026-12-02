@@ -7,6 +7,9 @@
 // Also here: Security remembering a prisoner who went for the officer the moment the cuffs came off, so they're left cuffed in the
 // cell next time (bot_brain.dm on_attacked(), security_patrol.dm process_prisoner). The same play5f prisoner was cuffed, uncuffed,
 // punched the officer, was stunned and cuffed again six times over in one cell before being flashed and left on the floor.
+//
+// Entry points: the collect_confiscated duty, bot_note_confiscated() and bot_note_uncuffed_in_cell() (process_prisoner,
+//   goals/security_patrol.dm) and bot_note_fought_uncuffing() (on_attacked(), bot_brain.dm).
 
 /// How long after the cuffs come off a swing at the officer counts as fighting being processed
 #define BOT_UNCUFF_FIGHT_WINDOW (30 SECONDS)
@@ -17,6 +20,7 @@
 GLOBAL_LIST_EMPTY(bot_uncuffed_at)
 GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 
+/// Notes when somebody was uncuffed in their cell, for bot_note_fought_uncuffing() to compare against if they go for an officer.
 /proc/bot_note_uncuffed_in_cell(mob/living/carbon/human/P)
 	GLOB.bot_uncuffed_at[WEAKREF(P)] = world.time
 
@@ -30,6 +34,7 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 	GLOB.bot_keep_cuffed_until[ref] = world.time + BOT_KEEP_CUFFED_FOR
 	return TRUE
 
+/// Whether this prisoner went for an officer when their cuffs last came off, so they're kept in them now.
 /proc/bot_keep_cuffed(mob/living/carbon/human/P)
 	return GLOB.bot_keep_cuffed_until[WEAKREF(P)] > world.time
 
