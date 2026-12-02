@@ -17,7 +17,8 @@ whole area is the user's: a bot does what a player does with the same tools, at 
   alone for two minutes.
 - **Hands.** Every click comes a beat after the last (`human_pause()`, `hand_beat()`), a tool is drawn into the active hand before it is
   used (`ready_in_hand()`), and between jobs what is in the hands goes back in the bag or on the belt (`tidy_hands()`). Something set
-  down "for a moment" is gone back for, unless it can't be reached. A route search (`can_path_through_space()` and its like) only
+  down "for a moment" is gone back for, unless it can't be reached. Its own ID card, taken out of the PDA for a machine, is put back in the PDA
+  (`card_back_in_pda()`), where a door reads it, not in the bag. A route search (`can_path_through_space()` and its like) only
   looks: whatever it finds is done afterwards, as an input of its own. What it was dragging and lost on the way (a bump in a crowd, a
   swap of places) is gone back for, up to three times a walk, when it lies within three tiles: `go_back_for_load()`.
 - **Hazards and reflexes.** Out of flames, a beam, a tesla's reach, the crystal's radiation; back out of a pool; a push-off in zero-g or a

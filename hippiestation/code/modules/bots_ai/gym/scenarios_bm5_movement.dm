@@ -830,3 +830,51 @@
 /datum/bot_scenario/dragged_thing_comes_loose/on_timeout()
 	fail_reason = "never got to the end with the monkey: it's [bot.pulling == monkey ? "in tow" : "[get_dist(bot, monkey)] tiles off"], the bot [get_dist(bot, first_marker("G"))] tiles from the end"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Its card goes back in the PDA, where doors read it (bot_human.dm card_back_in_pda(); bm5_ev1 run7, Avery Solano: id=none on 147 of 208 walks)
+// ---------------------------------------------------------------------------------------------
+
+/// The ID slot holds the PDA with the card in it. Taking the card out for a machine (card_in_hand()) and tidying it away afterwards put it in
+/// the bag, where no door reads it and no route is planned by it.
+/datum/bot_scenario/card_back_in_the_pda
+	name = "hands: its card, taken out of the PDA and tidied away, goes back in the PDA and not into the bag"
+	desc = "A bot with its PDA in the ID slot and its card in its hand between jobs. It puts the card back in the PDA, so a door still reads it (get_idcard()), rather than in the bag."
+	job = "Assistant"
+	layout = list(
+		"#######",
+		"#B....#",
+		"#######")
+	time_limit = 15 SECONDS
+	var/obj/item/pda/pda
+	var/obj/item/card/id/card
+
+/datum/bot_scenario/card_back_in_the_pda/post_spawn()
+	qdel(bot.wear_id)
+	pda = new(bot)
+	card = new(pda)
+	card.registered_name = bot.real_name
+	card.assignment = "Assistant"
+	card.access = list(ACCESS_MAINT_TUNNELS)
+	pda.id = card
+	bot.equip_to_slot_or_del(pda, ITEM_SLOT_ID)
+	pda.id = null //taken out for a machine, as card_in_hand() does it
+	bot.put_in_hands(card)
+	brain.gym_tidies_hands = TRUE
+
+/datum/bot_scenario/card_back_in_the_pda/make_goal()
+	return null
+
+/datum/bot_scenario/card_back_in_the_pda/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(card in bot.held_items)
+		return BOT_GYM_PENDING //not tidied away yet
+	if(bot.get_idcard(FALSE) != card)
+		fail_reason = "the card is in [card.loc] and no door reads it: it has [bot.get_idcard(FALSE) || "no card"] as its ID"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/card_back_in_the_pda/on_timeout()
+	fail_reason = "the card is still [card in bot.held_items ? "in its hand" : "in [card.loc]"] [world.time - start_time] ds in"
+	return BOT_GYM_FAIL
