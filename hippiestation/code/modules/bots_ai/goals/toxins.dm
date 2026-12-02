@@ -87,7 +87,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	var/stage_failures = 0
 	/// Rounds in a row that the stage has used up its tries without getting done (advance() clears it).
 	var/failed_rounds = 0
-	/// Nobody starts on the lab before this world.time.
 	var/rest_until = 0
 	// The burn chamber: what goes in, what comes out, and what works it
 	var/obj/machinery/atmospherics/components/unary/outlet_injector/injector
@@ -101,13 +100,11 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	var/obj/machinery/atmospherics/components/unary/vent_scrubber/scrubber
 	/// The outlet port: the portable pump goes on it.
 	var/obj/machinery/atmospherics/components/unary/portables_connector/outlet_port
-	/// The valve on the outlet line.
 	var/obj/machinery/atmospherics/components/binary/valve/outlet_valve
 	/// The pump on the outlet line, where the map has one.
 	var/obj/machinery/atmospherics/components/binary/pump/outlet_pump
 	/// The chamber's air alarm, where its scrubber is worked.
 	var/obj/machinery/airalarm/chamber_alarm
-	/// The ignition switch for the burn.
 	var/obj/machinery/button/ignition/ignition
 	/// The button for the blast doors that vent the chamber to space.
 	var/obj/machinery/button/door/vent_button
@@ -115,9 +112,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	var/plasma_in_kpa = 0
 	/// The port at the end of the freezer's pipe: the cold oxygen canister goes on it.
 	var/obj/machinery/atmospherics/components/unary/portables_connector/freezer_port
-	/// The freezer that chills the oxygen.
 	var/obj/machinery/atmospherics/components/unary/thermomachine/freezer/freezer
-	/// The canister of plasma that goes on the inlet port.
 	var/obj/machinery/portable_atmospherics/canister/plasma_can
 	/// The cold one, for the tank, and the one that goes in the chamber
 	var/obj/machinery/portable_atmospherics/canister/oxygen_can
@@ -428,7 +423,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "working in Toxins"
-	/// The shared lab record the goal works from.
 	var/datum/bot_toxins/lab
 
 /datum/bot_goal/toxins/New(datum/bot_toxins/L)
@@ -450,7 +444,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// Base of the steps that work one thing in the lab.
 /datum/bot_step/paced/toxins
 	max_clicks = 400
-	/// The shared lab record the step works on.
 	var/datum/bot_toxins/lab
 	/// When the wait gives up (world.time): start() plus limit.
 	var/ends_at = 0
@@ -509,9 +502,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// A canister or a pump from wherever it is to a port, and wrenched on.
 /datum/bot_goal/toxins/place
-	/// The canister or pump to move.
 	var/obj/machinery/portable_atmospherics/thing
-	/// The port it's going on.
 	var/obj/machinery/atmospherics/components/unary/portables_connector/port
 
 /datum/bot_goal/toxins/place/New(datum/bot_toxins/L, obj/machinery/portable_atmospherics/P, obj/machinery/atmospherics/components/unary/portables_connector/C)
@@ -539,7 +530,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	return list(S)
 
 /datum/bot_step/free_portable
-	/// The canister to unwrench from the port it's on.
 	var/obj/machinery/portable_atmospherics/thing
 
 /datum/bot_step/free_portable/New(obj/machinery/portable_atmospherics/P)
@@ -557,7 +547,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	return thing.connected_port ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
 /datum/bot_step/grab_portable
-	/// The canister to take hold of (pull) once it's free.
 	var/obj/machinery/portable_atmospherics/thing
 
 /datum/bot_step/grab_portable/New(obj/machinery/portable_atmospherics/P)
@@ -574,9 +563,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// It's got to be sat right on the port: a pull leaves it a tile behind, so the last step is out of the way, or the pulled thing's own.
 /datum/bot_step/paced/park_on_port
 	max_clicks = 12
-	/// The canister or pump being pulled onto the port's tile.
 	var/obj/machinery/portable_atmospherics/thing
-	/// The port it has to sit on.
 	var/obj/machinery/atmospherics/components/unary/portables_connector/port
 
 /datum/bot_step/paced/park_on_port/New(obj/machinery/portable_atmospherics/P, obj/machinery/atmospherics/components/unary/portables_connector/C)
@@ -616,7 +603,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /datum/bot_goal/toxins/at_machine
 	/// What it goes to: a machine, an air alarm, a canister.
 	var/atom/machine
-	/// The step that does the job once it's there.
 	var/datum/bot_step/job
 
 /datum/bot_goal/toxins/at_machine/New(datum/bot_toxins/L, atom/M, datum/bot_step/J)
@@ -712,7 +698,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	. = ..(L)
 	src.cold = cold
 
-/// The tank this step is scrubbing.
 /datum/bot_step/paced/toxins/scrub_tank/proc/tank()
 	return cold ? lab.cold_tank : lab.hot_tank
 
@@ -818,7 +803,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// A canister off a port and pulled aside, out of the way of the next
 /datum/bot_goal/toxins/clear_port
-	/// The canister to take off its port and pull aside.
 	var/obj/machinery/portable_atmospherics/thing
 
 /datum/bot_goal/toxins/clear_port/New(datum/bot_toxins/L, obj/machinery/portable_atmospherics/P)
@@ -843,7 +827,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// stood between its inlet and outlet ports, in the way of both
 /datum/bot_step/paced/pull_aside
 	max_clicks = 8
-	/// What's being pulled away from the port.
 	var/obj/machinery/portable_atmospherics/thing
 	/// Where it stood when the pull started: it's taken BOT_TOXINS_PULL_ASIDE tiles from there.
 	var/turf/from
@@ -877,7 +860,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// A tank back in hand before it's wanted, if it was set down: both hands wanted at once, and it was the one put on the floor
 /datum/bot_step/fetch_tank
-	/// The shared lab record.
 	var/datum/bot_toxins/lab
 	/// Which tank to have in hand: the oxygen one (TRUE) or the plasma one.
 	var/cold = FALSE
@@ -901,16 +883,13 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	limit = BOT_TOXINS_BURN_LIMIT
 	/// When the ignition switch was last pressed (world.time).
 	var/pressed_at = 0
-	/// Times it has pressed the switch.
 	var/presses = 0
-	/// When the chamber's heat is next put in the log.
 	var/next_note = 0
 
 /datum/bot_step/paced/toxins/ignite/begin(datum/bot_brain/bot)
 	press(bot)
 	return TRUE
 
-/// One press of the ignition switch, noted.
 /datum/bot_step/paced/toxins/ignite/proc/press(datum/bot_brain/bot)
 	if(QDELETED(lab.ignition) || !bot.owner.Adjacent(lab.ignition))
 		return
@@ -1066,7 +1045,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// A tank that ended up on the floor, with the bot's hands full when it came out of the machine.
 /datum/bot_step/gather_tanks
-	/// The shared lab record.
 	var/datum/bot_toxins/lab
 
 /datum/bot_step/gather_tanks/New(datum/bot_toxins/L)
@@ -1089,7 +1067,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	return GOAL_STEP_SUCCESS
 
 /datum/bot_step/fetch_bomb_parts
-	/// The shared lab record.
 	var/datum/bot_toxins/lab
 	/// Parts it has already gone after once: one it couldn't get isn't tried again this stage.
 	var/list/tried = list()
@@ -1184,7 +1161,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /// The tanks on the valve, then what sets it off. A health sensor on a traitor's bomb is as good as a dead man's switch from here on.
 /datum/bot_step/paced/assemble_valve
 	max_clicks = 6
-	/// The shared lab record.
 	var/datum/bot_toxins/lab
 
 /datum/bot_step/paced/assemble_valve/New(datum/bot_toxins/L)
@@ -1272,7 +1248,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// Back for it if it's been set down: a valve with two tanks on it doesn't go in a bag, and it's first to go when both hands are wanted.
 /datum/bot_step/fetch_valve
-	/// The shared lab record.
 	var/datum/bot_toxins/lab
 
 /datum/bot_step/fetch_valve/New(datum/bot_toxins/L)
@@ -1290,7 +1265,6 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	return GOAL_STEP_FAIL
 
 /datum/bot_step/set_down_bomb
-	/// The shared lab record.
 	var/datum/bot_toxins/lab
 
 /datum/bot_step/set_down_bomb/New(datum/bot_toxins/L)
@@ -1320,9 +1294,7 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /datum/bot_step/paced/press_launch
 	max_clicks = 3
-	/// The shared lab record.
 	var/datum/bot_toxins/lab
-	/// The mass driver's launch button.
 	var/obj/machinery/button/massdriver/button
 
 /datum/bot_step/paced/press_launch/New(datum/bot_toxins/L, obj/machinery/button/massdriver/B)

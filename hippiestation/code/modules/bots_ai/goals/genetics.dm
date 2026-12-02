@@ -66,7 +66,6 @@
 	lawful = TRUE
 	exclusive = TRUE //one at a console: two at once fought over the scanner
 	doing = "working on genes"
-	/// The scanner the console is wired to.
 	var/obj/machinery/dna_scannernew/scanner
 	/// Who's to be worked on: whoever's in the scanner with a gene left, or the nearest monkey.
 	var/mob/living/carbon/subject
@@ -166,13 +165,11 @@
 /// a monkey is made one first, the way geneticists do it: its monkey gene broken, and the scanner opened and shut on what climbs out.
 /datum/bot_step/paced/work_gene
 	max_clicks = 50
-	/// The DNA console it works at.
 	var/obj/machinery/computer/scan_consolenew/console
 	/// The gene it's working out (a mutation path; RACEMUT while it makes a monkey a person).
 	var/mutation
 	/// Pairs with both letters hidden, by the position of their first letter as text -> which of the four it's trying (1 to 4)
 	var/list/guessed
-	/// The gene has come on and been stored.
 	var/stored = FALSE
 
 /datum/bot_step/paced/work_gene/start(datum/bot_brain/bot)
@@ -340,7 +337,6 @@ GLOBAL_LIST_INIT(bot_gene_pairs, list("AT", "TA", "GC", "CG"))
 /datum/bot_step/paced/work_gene/finish(datum/bot_brain/bot)
 	return stored ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
-/// The other letter of a pair: A-T, G-C.
 /proc/bot_gene_complement(letter)
 	switch(letter)
 		if("A")

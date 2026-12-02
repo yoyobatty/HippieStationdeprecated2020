@@ -11,12 +11,9 @@
 // in goals/mining_mech.dm and the research request kind in goals/science.dm.
 
 /datum/bot_brain
-	/// The miner has asked Science for the diamond drill this shift.
 	var/diamond_drill_asked = FALSE
-	/// Not before this world.time.
 	var/next_diamond_ask = 0
 
-/// Whether the Exosuit Diamond Drill design is researched.
 /proc/bot_diamond_drill_researched()
 	return !!SSresearch.science_tech?.researched_designs["mech_diamond_drill"]
 
@@ -84,7 +81,6 @@
 /// The fabricator's goal, a subtype so the Ripley step's helpers (printing, fetching, a click on the mech) all serve
 /datum/bot_goal/build_ripley/diamond_drill
 	doing = "putting a diamond drill on the Ripley"
-	/// The Ripley the drill is for.
 	var/obj/mecha/working/ripley/ripley
 
 /datum/bot_goal/build_ripley/diamond_drill/get_strategies(datum/bot_brain/bot)

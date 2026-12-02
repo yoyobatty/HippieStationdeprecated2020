@@ -24,16 +24,12 @@
 GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nanites", "monitoring_nanites", "regenerative_nanites", "bloodheal_nanites", "purging_nanites", "brainheal_nanites"))
 
 /datum/bot_brain
-	/// Hosts it has put nanites in (shift report).
 	var/nanites_injected = 0
-	/// Programs it has put on the cloud.
 	var/nanite_programs_uploaded = 0
 	/// Not before this does it say another upload's on the cloud
 	var/next_nanite_news = 0
-	/// The nanite duties rest until this world.time after a give-up.
 	var/nanite_blocked_until = 0
 
-/// Whether a mob has nanites in it.
 /proc/bot_has_nanites(mob/living/L)
 	return SEND_SIGNAL(L, COMSIG_HAS_NANITES)
 
@@ -164,7 +160,6 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "running the nanite chamber"
-	/// Who is to get in the chamber.
 	var/mob/living/carbon/human/volunteer
 
 /datum/bot_goal/run_nanite_chamber/New(obj/machinery/computer/nanite_chamber_control/C, mob/living/carbon/human/H)
@@ -190,9 +185,7 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 /// The ask, the wait for them to get in, the injection, and letting them out.
 /datum/bot_step/paced/operate_nanite_chamber
 	max_clicks = 120
-	/// The volunteer has been asked.
 	var/asked = FALSE
-	/// The injection has been started.
 	var/injecting = FALSE
 	/// When the wait for the volunteer to get in ends (world.time).
 	var/give_up_at = 0
@@ -268,7 +261,6 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 /datum/bot_goal/step_into_chamber
 	lawful = TRUE
 	doing = "getting nanites put in"
-	/// Whoever is running the console.
 	var/mob/living/operator
 
 /datum/bot_goal/step_into_chamber/New(obj/machinery/nanite_chamber/N, mob/living/operator)
@@ -287,7 +279,6 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 
 /datum/bot_step/paced/sit_in_chamber
 	max_clicks = 80
-	/// It's in the chamber.
 	var/got_in = FALSE
 
 /datum/bot_step/paced/sit_in_chamber/start(datum/bot_brain/bot)
@@ -329,7 +320,6 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 			return C
 	return null
 
-/// The nanite program hub, if it works.
 /datum/bot_brain/proc/find_nanite_hub()
 	for(var/obj/machinery/nanite_program_hub/H as anything in bot_instances_of(/obj/machinery/nanite_program_hub))
 		if(!QDELETED(H) && H.z == owner.z && !(H.stat & (BROKEN|NOPOWER)) && in_science(H))

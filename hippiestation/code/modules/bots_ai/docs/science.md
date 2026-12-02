@@ -155,4 +155,5 @@ globals and the heavy ones ("an RPED full of old parts", "upgrades: ... bluespac
 2. Slime extracts: the stage order and the grinder's own beaker (was three things in two hands, given up four times in 12 minutes).
 3. RPED rounds: the other hand's item put away (was the RPED on the floor for each machine, 33 pickups in four minutes).
 4. Toxins: a stage that keeps failing rests longer each round and is given up after four (was every five minutes, forever).
-5. Readability: headers, a doc comment on every proc and var, named defines in `toxins.dm`; the robotics assembly steps catch runtimes.
+5. Reach checks: the anomaly, nanite, experimentor and xenobiology duties don't start on something the bot has no way to walk to (each was a give-up loop in the batch).
+6. Readability: entry-point headers, doc comments where the name doesn't say it (units, caps, traps, evidence), named defines in `toxins.dm`, `rnd_bench.dm` and `rped_rounds.dm`; the robotics assembly steps catch runtimes.

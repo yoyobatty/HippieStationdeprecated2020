@@ -205,9 +205,7 @@
 
 /// A tool of a kind on the bot, fetched if it hasn't one.
 /datum/bot_step/take_tool
-	/// The kind of tool to have on it.
 	var/tool_type
-	/// It has already gone for one once.
 	var/tried = FALSE
 
 /datum/bot_step/take_tool/crowbar
@@ -437,7 +435,6 @@
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "printing at the exosuit fabricator"
-	/// What the fabricator is to print.
 	var/datum/design/design
 
 /datum/bot_goal/exofab_print/New(obj/machinery/mecha_part_fabricator/F, datum/design/D)
@@ -458,7 +455,6 @@
 
 /datum/bot_step/paced/exofab_print
 	max_clicks = 120
-	/// The print has been started.
 	var/started = FALSE
 	/// How long it has waited for the print to finish (ds); it gives up after 90 seconds.
 	var/waited = 0
@@ -500,7 +496,6 @@
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "charging a cell"
-	/// The cell to put in the charger.
 	var/obj/item/stock_parts/cell/cell
 
 /datum/bot_goal/charge_cell/New(obj/item/stock_parts/cell/C, obj/machinery/cell_charger/charger)
@@ -707,9 +702,7 @@
 	max_clicks = 30
 	/// It switched maintenance permission on from the seat (and takes it off again).
 	var/permitted_here = FALSE
-	/// A better part went in.
 	var/fitted = FALSE
-	/// The exosuit's cell has been swapped.
 	var/swapped = FALSE
 
 /datum/bot_step/paced/fit_mecha/start(datum/bot_brain/bot)
@@ -883,7 +876,6 @@ GLOBAL_LIST_EMPTY(bot_vendors_low)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "restocking a vending machine"
-	/// The refill canister in hand.
 	var/obj/item/vending_refill/canister
 
 /datum/bot_goal/restock_vendor/New(obj/machinery/vending/V, obj/item/vending_refill/C)
@@ -933,7 +925,6 @@ GLOBAL_LIST_EMPTY(bot_vendors_low)
 /// Screwdriver (service panel open), the canister, screwdriver (shut).
 /datum/bot_step/paced/restock_vendor
 	max_clicks = 8
-	/// A canister has gone into the machine.
 	var/restocked = FALSE
 
 /datum/bot_step/paced/restock_vendor/start(datum/bot_brain/bot)

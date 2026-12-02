@@ -23,7 +23,6 @@
 /datum/bot_brain
 	/// Medibots and cleanbots it has built (BOT_ROBOTICS_PER_SHIFT is the most).
 	var/bots_built = 0
-	/// The robotics duty rests until this world.time after a give-up.
 	var/robotics_blocked_until = 0
 
 /// Whether something is in the robotics lab (in the Bot Gym: in this bot's arena).
@@ -158,7 +157,6 @@
 
 /// Metal for the arm, if the stores are short: a stack from the lab, fetched and fed to the fabricator.
 /datum/bot_step/stock_fabricator
-	/// It has already gone to the metal once.
 	var/fetched = FALSE
 	/// What it's for, if it isn't the medibot's arm (bot_collabs.dm).
 	var/limb_type
@@ -195,7 +193,6 @@
 	return F.check_resources(D) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /datum/bot_step/stock_fabricator
-	/// It has already walked to the fabricator once.
 	var/walked = FALSE
 
 /// Nothing but the walk: up to something, for a step that needs to be stood at it.
@@ -219,7 +216,6 @@
 /// At the fabricator: the Cyborg Left Arm button, and a wait while it prints.
 /datum/bot_step/paced/print_robot_arm
 	max_clicks = 200
-	/// The print has been started.
 	var/started = FALSE
 	/// How long it has waited for the arm (ds).
 	var/waited = 0
@@ -271,7 +267,6 @@
 	fetches++
 	return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(part)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
-/// Runs the step again in a moment: PENDING.
 /datum/bot_step/assemble_medibot/proc/again(datum/bot_brain/bot)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), rand(4, 8))
 	return GOAL_STEP_PENDING
@@ -370,7 +365,6 @@
 /datum/bot_step/assemble_cleanbot
 	/// Parts fetched so far; eight fail the step.
 	var/fetches = 0
-	/// It has already asked on the radio for a bucket.
 	var/asked_bucket = FALSE
 
 /// Goes and takes the part (a sub-goal), and runs the step again after it.
@@ -380,7 +374,6 @@
 	fetches++
 	return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(part)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
-/// Runs the step again in a moment: PENDING.
 /datum/bot_step/assemble_cleanbot/proc/again(datum/bot_brain/bot)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), rand(4, 8))
 	return GOAL_STEP_PENDING
