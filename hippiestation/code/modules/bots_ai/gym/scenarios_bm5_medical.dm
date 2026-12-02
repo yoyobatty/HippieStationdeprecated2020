@@ -490,3 +490,32 @@
 				made += H //a batch of its own, once it has pills: what it does with them after isn't the test
 				break
 	return length(made) >= 2 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Two chemists, no beaker on either, one box of beakers on the table and a techfab with glass: one takes the box, the other prints, and both get their pills.
+/datum/bot_scenario/chem_brew/crowd/no_beakers
+	name = "chem: two chemists with no beaker, a box on the table and a techfab, make sodium fluoride and each gets its pills"
+	desc = "The beakers' sources shared: one chemist takes the box of beakers, the other prints its own at the techfab. Before the review neither source was used and both gave up."
+	layout = list(
+		"###########",
+		"#D...D....#",
+		"#...H....y#",
+		"#..B.k.c..#",
+		"#........M#",
+		"###########")
+	kit_backpack = list(/obj/item/reagent_containers/syringe)
+
+/datum/bot_scenario/chem_brew/crowd/no_beakers/build_tile(turf/T, char)
+	if(char == "y")
+		var/obj/machinery/rnd/production/techfab/department/medical/fab = place(char, new /obj/machinery/rnd/production/techfab/department/medical(T))
+		fab.materials?.mat_container?.insert_amount(10000, MAT_GLASS)
+		return
+	if(char == "k")
+		new /obj/item/storage/box/beakers(T)
+		return
+	return ..()
+
+/datum/bot_scenario/chem_brew/crowd/no_beakers/post_spawn()
+	..()
+	for(var/mob/living/carbon/human/H in crowd)
+		for(var/obj/item/reagent_containers/glass/beaker/B in H.GetAllContents(/obj/item/reagent_containers/glass/beaker))
+			qdel(B)

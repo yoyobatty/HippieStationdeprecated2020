@@ -56,8 +56,10 @@ demanded, what is short in the fridge, what the chemist keeps for itself, then t
 3. `load_beaker_into_dispenser`: somebody else's beaker in the machine is taken out and set down on the side.
 4. `dispense_ingredients` / `pour_units`: the screen is read first, for this stage and every pour after it (`brew_pours_after()`); a dispenser
    too flat for the brew is left to charge and said on the medical channel.
-5. `run_chem_machine` for each heat, cool, press or spin: waits its turn if somebody's beaker is in the machine (90 s at most), steps back up to the machine
-   if it is jostled off, and only counts the stage done if the beaker got where it was set.
+5. `run_chem_machine` for each heat, cool, press or spin: waits its turn if somebody's beaker is in the machine, or somebody has just claimed
+   it (`claim_chem_machine()`, 90 s at most), steps back up to the machine if it is jostled off (also before it switches the machine off and
+   presses eject, which otherwise drops the beaker on the floor: `recover_brew_beaker()` picks it up if that happens), and only counts the stage done
+   if the beaker got where it was set.
 6. `load_beaker_into_master` (waits for somebody else's batch to come out, takes a stale one out after 90 s) and `produce_medicine` (transfer
    to the buffer, the rest down the drain, create pills or patches or a bottle, gather them in the bag).
 7. `store_products`: the bag emptied into the fridge at one click, minus what the chemist keeps (`keeps_for_self()`).
@@ -93,7 +95,8 @@ Files: `gym/scenarios_chem.dm`, `gym/scenarios_bm2_chem.dm` (the planner, reques
   Chemistry `with no loose beaker takes a box of them` (run it alone, with `MAP=hippiestation` or `MAP=metastation`).
 - Waits: `the second batch given up in a row`, `a dispenser found flat for the third time`, `asked for a medicine while its wait after two give-ups is on`.
 - Machines: `somebody else's beaker is in the heater`, `somebody else's batch is in the ChemMaster` (and the stale one), `knocked away from the heater`,
-  `a dispenser with energy for a brew's first pour and not its second`.
+  `a dispenser with energy for a brew's first pour and not its second`, `the beaker with the brew in it lying on the floor`, and `two chemists make
+  sodium fluoride at one heater and one ChemMaster` (a crowd: before the review one of the two lost its batch, 0 of 3 runs; after, 3 of 3).
 - Doctors: `a doctor with nothing on leaves the medicine to the chemist` (and the one with no chemist), `only a beaker of water about for an empty cell`.
 
 ```
