@@ -56,3 +56,11 @@
 	if(pad && !pad.closed)
 		launchpad_typed(pad, action, params["value"])
 	return TRUE
+
+// A launchpad joins every diagnostic HUD in Initialize() (launch_pad.dm) and never left them: a deleted one could only be hard
+// deleted (2026-11-30). Electronic assemblies do the same in their Destroy().
+/obj/machinery/launchpad/Destroy()
+	for(var/hud_key, hud_type in GLOB.huds) // GLOB.huds is keyed: a typed loop over it only ever sees the keys
+		var/datum/atom_hud/data/diagnostic/diag_hud = astype(hud_type, /datum/atom_hud/data/diagnostic)
+		diag_hud?.remove_from_hud(src)
+	return ..()

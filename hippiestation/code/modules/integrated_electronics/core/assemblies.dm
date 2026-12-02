@@ -87,8 +87,9 @@
 
 	//sets up diagnostic hud view
 	prepare_huds()
-	for(var/datum/atom_hud/data/diagnostic/diag_hud in GLOB.huds)
-		diag_hud.add_to_hud(src)
+	for(var/hud_key, hud_type in GLOB.huds) // GLOB.huds is keyed: a typed loop over it only ever saw the keys, so no assembly was ever on the diagnostic HUD (2026-11-30)
+		var/datum/atom_hud/data/diagnostic/diag_hud = astype(hud_type, /datum/atom_hud/data/diagnostic)
+		diag_hud?.add_to_hud(src)
 	diag_hud_set_circuithealth()
 	diag_hud_set_circuitcell()
 	diag_hud_set_circuitstat()
@@ -99,9 +100,12 @@
 /obj/item/electronic_assembly/Destroy()
 	STOP_PROCESSING(SScircuit, src)
 	GLOB.hostile_machines -= src
-	for(var/datum/atom_hud/data/diagnostic/diag_hud in GLOB.huds)
-		diag_hud.remove_from_hud(src)
+	for(var/hud_key, hud_type in GLOB.huds) // GLOB.huds is keyed: a typed loop over it only ever saw the keys (2026-11-30)
+		var/datum/atom_hud/data/diagnostic/diag_hud = astype(hud_type, /datum/atom_hud/data/diagnostic)
+		diag_hud?.remove_from_hud(src)
 	QDEL_NULL(access_card)
+	GLOB.bot_circuit_made -= src // bots_ai/goals/circuits.dm: the circuits bots built, keyed by assembly, pruned only when counted
+	GLOB.bot_circuit_makers -= src
 	return ..()
 
 /obj/item/electronic_assembly/process()

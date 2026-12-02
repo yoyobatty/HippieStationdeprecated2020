@@ -39,6 +39,7 @@
 			D.examine_override = C.examine(user) // Don't actually print anything please
 			D.special_appearance = C.appearance
 			picture.potential_disguises[C.name] = D
+	atomslist = list() // what it photographed, appearance clones included: kept, they could only be hard deleted (2026-11-30)
 	..()
 
 /obj/structure/closet/cardboard/attackby(obj/item/W, mob/user, params)

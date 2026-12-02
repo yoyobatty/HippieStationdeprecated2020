@@ -35,6 +35,11 @@ A 2020 /tg/station fork (upstream HippieStation/HippieStationdeprecated2020) bro
 - `bot_gym/`: `ab_gym.sh` (before/after), `run_bot_gym.sh`, `run_bot_shift.sh`, `run_live_round.sh`, digests and death stories, `turing.py` (how human the bots look next to the logged player: held-out AUC, tells, batch A/B).
 - `lint/`: dreamchecker against a baseline. `gc_hunt/`: hard-delete hunts.
 - `atmos_bench/`, `lighting_bench/`, `speed_bench/`, `boot_bench/`: performance A/B.
+- `machine_cost/`: what SSmachines and each processing list hold, by type (testkit check), and `shift_costs.py`: subsystem
+  and proc costs of Bot Shift batches side by side (`--jsonl` for abkit), `machine_cost_tick_trace()`/`_tick_report()`:
+  how full each tick is and who filled it. `-params machines-quiet=off|shadow` turns the turret and air alarm skips off or
+  counts their misses; `mc-tick-share=off` lets Machines/Processing/Objects fill a whole tick again; `machines-sleep=off`
+  keeps idle machines awake (hippiestation/code/game/machinery/machine_sleep.dm). `quiet_check.py`/`sleep_check.py`: PASS/FAIL.
 - `mob_storm/`: replays a server stall headless (a spawned pile on one tile) and names what ran in each stall. A live freeze is in runtime.log's `MC watchdog alert` lines.
 - `power_check/`, `smooth_check/`, `circuit_check/`, `ban_check/`, `code_sweep/`: headless self-tests.
 - `keybind_check/`: real-client harnesses and screenshots (`shot.ps1`).

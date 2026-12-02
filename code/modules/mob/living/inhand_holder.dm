@@ -31,6 +31,20 @@
 		release(FALSE)
 	return ..()
 
+// hippie start -- the mob it holds deleted inside it (a mouse dying in a bag leaves a dead mouse item and deletes itself): held_mob
+// kept it, a hard delete, and the holder stayed on as a "mouse" nobody could let go of. What it left goes where the holder is.
+/obj/item/clothing/head/mob_holder/handle_atom_del(atom/A)
+	if(A == held_mob)
+		held_mob = null
+		var/atom/drop_to = ismob(loc) ? get_turf(loc) : loc
+		for(var/atom/movable/left in contents)
+			if(left != A && drop_to)
+				left.forceMove(drop_to)
+		if(!destroying)
+			qdel(src)
+	return ..()
+// hippie end
+
 /obj/item/clothing/head/mob_holder/proc/deposit(mob/living/L)
 	if(!istype(L))
 		return FALSE

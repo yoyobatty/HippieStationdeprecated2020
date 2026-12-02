@@ -30,6 +30,7 @@ SUBSYSTEM_DEF(machines)
 	if (!resumed)
 		for(var/datum/powernet/Powernet in powernets)
 			Powernet.reset() //reset the power state.
+		sleepers_run_start() // hippie -- sleeping machines' power, and the ones due to run once (hippiestation/code/game/machinery/machine_sleep.dm)
 		src.currentrun = processing.Copy()
 
 	//cache for sanic speed (lists are references anyways)
@@ -41,9 +42,13 @@ SUBSYSTEM_DEF(machines)
 	while(index)
 		var/obj/machinery/thing = currentrun[index]
 		index--
+		if(thing?.asleep) // processing again with no machine_wake() (START_PROCESSING by other code): off its area's standing power
+			thing.machine_unstand()
 		if(!QDELETED(thing) && thing.process(seconds) != PROCESS_KILL)
 			if(thing.use_power)
 				thing.auto_use_power() //add back the power state
+			if(thing.sleeps_when_idle && thing.idle_for_sleep()) // nothing to do: sleeps until something wakes it (machine_sleep.dm)
+				thing.machine_sleep()
 		else
 			processing -= thing
 			if (!QDELETED(thing))

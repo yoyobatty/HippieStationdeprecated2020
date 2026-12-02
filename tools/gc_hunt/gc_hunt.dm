@@ -92,6 +92,22 @@ GLOBAL_LIST_INIT(gh_skip_vars, list("vars" = TRUE, "verbs" = TRUE, "overlays" = 
 	gh_log("[D.type] at [round(world.time / 10)]s: refcount [references], [length(hits)] found in [(world.timeofday - started) / 10]s[extra][stat_text]")
 	for(var/hit in hits)
 		gh_log("    [hit]")
+	// A component still pointing back (parent) isn't the holder that matters: what holds the component? One level up, once.
+	if(!GLOB.gh_component_depth)
+		GLOB.gh_component_depth = TRUE
+		for(var/datum/component/C)
+			if(C.parent != D)
+				continue
+			gh_log("  component [C.type]: deleted [QDELETED(C) ? "yes" : "no"], refcount [refcount(C)], in its parent's datum_components [D.datum_components && D.datum_components[C.type] == C ? "yes" : "no"]")
+			var/list/comp_hits = list()
+			gh_scan(GLOB, "GLOB", C, comp_hits)
+			for(var/datum/thing in world)
+				gh_scan(thing, gh_label(thing), C, comp_hits)
+			for(var/datum/thing)
+				gh_scan(thing, gh_label(thing), C, comp_hits)
+			for(var/hit in comp_hits)
+				gh_log("      held by [hit]")
+		GLOB.gh_component_depth = FALSE
 
 /// How a slime came to be deleted: they're the commonest failure, and the search can't see a sleeping proc.
 /mob/living/simple_animal/slime/Destroy()
@@ -116,6 +132,7 @@ GLOBAL_LIST_INIT(gh_skip_vars, list("vars" = TRUE, "verbs" = TRUE, "overlays" = 
 	return ..()
 
 GLOBAL_VAR_INIT(gh_deleted_moves, 0)
+GLOBAL_VAR_INIT(gh_component_depth, FALSE)
 
 /// A deleted item put back somewhere - a helmet into its suit, a used-up cable coil into a toolbelt - and what did it.
 /obj/item/Moved(atom/OldLoc, Dir)
@@ -353,4 +370,13 @@ GLOBAL_VAR_INIT(gh_callbacks, 0)
 			chain += "[step.proc]"
 			step = step.caller
 		gh_log("CALLBACK on deleted [gone.type] to [proctocall] at [round(world.time / 10)]s: [jointext(chain, " < ")]")
+	return ..()
+
+GLOBAL_VAR_INIT(gh_late_components, 0)
+
+/// A component added to something already deleted: AddComponent() refuses now, but what tried?
+/datum/AddComponent(new_type, ...)
+	if(QDELETED(src) && GLOB.gh_late_components < 40)
+		GLOB.gh_late_components++
+		gh_log("component [new_type] added to deleted [src] [type] at [round(world.time / 10)]s: [gh_chain(caller)]")
 	return ..()
