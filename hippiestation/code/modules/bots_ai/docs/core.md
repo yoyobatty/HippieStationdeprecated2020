@@ -76,7 +76,8 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
   anywhere), 35% within six tiles. It never goes into maintenance without a maintenance ID or into another department's staff-only room
   (`wander_area_ok()`), nor to a cell, a shuttle, the AI's turret zone, bare plating on space, a beam or a tesla's reach
   (`is_wanderable_turf()`). It stops on arrival for 1-25 s depending on who's about (`wander_dwell_time()`, `bot_human.dm`), and sits if
-  it ended on a chair (40%).
+  it ended on a chair (40%). A spot it can't reach in another room writes that room off for 3-6 minutes (`failed_areas`); one in the room
+  it stands in only means another spot is tried (it used to write the room off too, 15,484 of 39,345 strolls in bm5_ev1).
 - **Signs of life while seated** (`sit_fidget()`, `bot_brain.dm`): a yawn, a sigh, a look, one every 25-70 s of a sit (it was nothing for 2-5 min).
 - **A desk** (`sit_at_desk`, `civilians.dm`): jobs with an office or a post sit there 2-5 minutes (`BOT_DESK_SIT_TIME`), 60% of the
   time its duty looks (every 1.5-4 min, `BOT_DESK_PERCENT`). It gets up for work.
@@ -128,7 +129,7 @@ record counts a sat stretch as sat, the Virologist tells somebody ill once, a me
 armory shutters once as routine, a mutation sends a bot to Medbay once in five minutes, no stroll into an empty cell, a keen bot doesn't
 shut a blast door in a doorway as good practice (`dept: a keen bot`), `take_in_hand()` turns down a locker (`take in hand: a locker`), a seated bot
 yawns now and then (`seated:`), rests grow (`give-ups:`), no shoes for legs that can't wear them (`barefoot:`), no kit for a taken slot or from a
-desk lamp (`stocking up:`). Older groups
+desk lamp (`stocking up:`), a failed stroll spot in the bot's own room doesn't write the room off (`stroll: a spot it can't get to`). Older groups
 that cover this area: `dept:`, `brig:`, `bar:`, `cold room`, `mutation`, `virus`, `warden:`, and the eat and drink ones.
 
 ## Known limits and open items
