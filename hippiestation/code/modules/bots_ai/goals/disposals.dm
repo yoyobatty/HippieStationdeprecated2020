@@ -139,7 +139,6 @@
 	var/shut_in_since = 0
 	/// The bin it climbed into on purpose: it stays in there for the flush (what_holds_me()).
 	var/obj/machinery/disposal/bin/riding_bin
-	/// Not thinking of a bin again before this.
 	var/next_bin_escape = 0
 
 /// A bin within `range` that lands somewhere else: with somewhere beside it in `region` if it's shut in, and further from
@@ -219,7 +218,6 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 				queue += next
 	return FALSE
 
-/// Whether any tile round A is in `region`.
 /proc/bot_beside_in(atom/A, list/region)
 	for(var/d in GLOB.alldirs)
 		if(region[get_step(A, d)])
@@ -332,7 +330,6 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 /// Into the bin, the flush, the pipes, and out on a floor somewhere else.
 /datum/bot_step/paced/ride_disposals
 	max_clicks = 3
-	/// The bin.
 	var/obj/machinery/disposal/bin/bin
 	/// When it started climbing in: it gives that five seconds.
 	var/climbing_since = 0
@@ -417,7 +414,6 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	if(V && V.stat == DEAD)
 		bot.body_to_hide = WEAKREF(V)
 
-/// Whether this brain is a traitor.
 /datum/bot_brain/proc/is_bot_traitor()
 	return !!owner.mind?.has_antag_datum(/datum/antagonist/traitor)
 
@@ -485,7 +481,6 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 /datum/bot_goal/stuff_in_bin
 	exclusive = TRUE
 	doing = "putting somebody in the disposals"
-	/// The bin they're going in.
 	var/obj/machinery/disposal/bin/bin
 
 /datum/bot_goal/stuff_in_bin/New(mob/living/victim, obj/machinery/disposal/bin/B)

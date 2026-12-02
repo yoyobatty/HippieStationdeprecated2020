@@ -33,7 +33,6 @@
 	var/datum/weakref/drone_out
 	/// Drones let go so far: two, then it does it itself.
 	var/drones_sent = 0
-	/// When it next looks for an armed drone in sight.
 	var/next_drone_look = 0
 	/// When it can next shout about one.
 	var/next_drone_shout = 0
@@ -193,7 +192,6 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 // Letting it go
 // ---------------------------------------------------------------------------------------------
 
-/// Lets the drone it's built go after the victim.
 /datum/bot_brain/proc/release_drone(obj/item/electronic_assembly/drone/D, mob/living/carbon/human/V)
 	if(QDELETED(D) || !V || V.stat == DEAD)
 		return
@@ -204,7 +202,6 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 	lawful = TRUE
 	breaks_in = TRUE
 	doing = "taking a package to somebody"
-	/// The drone it's carrying.
 	var/obj/item/electronic_assembly/drone/drone
 	/// Whether the cell's in and the panel shut: it's live, and the goal's done.
 	var/released = FALSE

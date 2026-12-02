@@ -102,7 +102,6 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 	return H.Robotize(FALSE, TRUE)
 
 /datum/bot_silicon
-	/// The body it runs.
 	var/mob/living/silicon/owner
 	/// Requests read this off whoever's taken them.
 	var/next_tick = 0
@@ -134,11 +133,9 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 				log_runtime("BOT SILICON EXCEPTION ([owner]): [e] at [e.file]:[e.line]")
 		sleep(next_look())
 
-/// How long to the next look: every BOT_SILICON_TICK.
 /datum/bot_silicon/proc/next_look()
 	return BOT_SILICON_TICK
 
-/// What it does each look: the AI's and the cyborg's own.
 /datum/bot_silicon/proc/think()
 	return
 
@@ -300,7 +297,6 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 	var/list/called_out
 	/// Weakrefs of the bodies it's told Medical about.
 	var/list/bodies_reported
-	/// Whether it has said its good morning.
 	var/greeted = FALSE
 	/// When it can next recite its laws: once a minute.
 	var/next_law_recital = 0
@@ -430,7 +426,6 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 	if(D.close())
 		D.bolt()
 
-/// The lockdown over: the doors it bolted unbolted.
 /datum/bot_silicon/ai/proc/lift_lockdown(list/doors, area/A)
 	for(var/obj/machinery/door/airlock/D in doors)
 		if(!QDELETED(D) && D.locked)
@@ -872,7 +867,6 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return pick("Query not understood.", "Please rephrase.", "Unable to parse request.")
 	return pick("Acknowledged.", "Noted.")
 
-/// What it's for, in a line.
 /datum/bot_silicon/borg/proc/purpose()
 	var/mob/living/silicon/robot/R = owner
 	switch(R.module.type)
@@ -886,7 +880,6 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 			return "I keep the peace."
 	return "I serve the crew."
 
-/// What it's doing, in a line.
 /datum/bot_silicon/borg/proc/doing()
 	var/mob/living/leader = follow_ref?.resolve()
 	if(leader)
@@ -1109,7 +1102,6 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		B.note("emagged by [user]: serving them now")
 		B.say_it(pick("Yes, master.", "Awaiting orders.", "Understood, [user.name]."))
 
-/// Its body, as a robot.
 /datum/bot_silicon/borg/proc/robot()
 	return owner
 
@@ -1200,7 +1192,6 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return TRUE
 	return FALSE
 
-/// Whether it's been turned down lately (skip()).
 /datum/bot_silicon/borg/proc/skipping(atom/A)
 	return LAZYACCESS(skip_until, REF(A)) > world.time
 

@@ -360,7 +360,6 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 		return null
 	return job
 
-/// The next job, at once, when one's done.
 /datum/bot_brain/proc/continue_supermatter_round()
 	var/datum/bot_duty/supermatter/duty = bot_duty_of(/datum/bot_duty/supermatter)
 	continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), src))

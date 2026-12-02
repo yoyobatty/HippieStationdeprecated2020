@@ -9,7 +9,6 @@
 // isn't on auto tracking and has a tracker on its wiring; mind_the_dark() is called from the brain's reflexes for everybody.
 
 /datum/bot_brain
-	/// How many solar consoles this bot has set to track.
 	var/solar_consoles_set = 0
 	/// REF(console) -> when it can be tried again, after it couldn't be got to or came to nothing (text keys: nothing holds the console)
 	var/list/solar_blocked

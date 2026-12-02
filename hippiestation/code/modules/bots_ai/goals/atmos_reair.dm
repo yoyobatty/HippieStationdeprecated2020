@@ -80,7 +80,6 @@ GLOBAL_LIST_EMPTY(bot_shut_holes)
 	lawful = TRUE
 	braves_bad_air = TRUE //thin, not gone: the hole's shut
 	doing = "airing a room"
-	/// The canister it's bringing.
 	var/obj/machinery/portable_atmospherics/canister/canister
 	/// The shut hole whose room it's airing: where the canister is taken to and the pressure read.
 	var/turf/spot

@@ -48,11 +48,9 @@
 /datum/bot_request_kind/engineer
 	team_call = TRUE
 
-/// Helpers hear a call for engineers.
 /datum/bot_request_kind/engineer/heard_by(datum/bot_brain/bot, named)
 	return ..() || bot_is_helper(bot)
 
-/// Helpers can answer it.
 /datum/bot_request_kind/engineer/answered_by(datum/bot_brain/bot, datum/bot_request/R)
 	return ..() || bot_is_helper(bot)
 
@@ -179,7 +177,6 @@ GLOBAL_LIST_EMPTY(bot_team_stocked)
 
 /// Fetching the stack: one trip, then the goal gives up.
 /datum/bot_step/get_stack_to_bring
-	/// Whether the fetch has been tried.
 	var/tried = FALSE
 
 /datum/bot_step/get_stack_to_bring/execute(datum/bot_brain/bot)

@@ -35,7 +35,6 @@
 	var/patrol_linger_until = 0
 	/// The recharging station it's on the way to or sitting in.
 	var/datum/weakref/charger_ref
-	/// Not looking for a charging station again before this.
 	var/next_charger_look = 0
 	/// Its master's killer, once they're gone.
 	var/datum/weakref/avenge_ref
@@ -166,7 +165,6 @@ GLOBAL_LIST_EMPTY(bot_borg_post_turfs)
 		return FALSE
 	return TRUE
 
-/// The nearest free recharging station that works.
 /datum/bot_silicon/borg/proc/find_charger()
 	var/obj/machinery/recharge_station/best
 	var/best_dist
