@@ -24,6 +24,25 @@ GLOBAL_VAR_INIT(hippie_prof_lib, world.params["prof-lib"] || "hippie_prof.dll")
 		return "error: no [HIPPIE_PROF_DLL]"
 	return isnull(arg) ? call_ext(HIPPIE_PROF_DLL, proc_name)() : call_ext(HIPPIE_PROF_DLL, proc_name)("[arg]")
 
+/// The crash black box (hippie_prof.dll's blackbox, 2026-12-02): when dd.exe crashes, or BYOND stops the world over a fault in one of
+/// our DLLs (it does that quietly: dd.exe stays open and idle), data/crashes/<date>_<time>_<pid>/ gets crash.txt (what faulted, where,
+/// the thread, the DM stack, the last 2 s of procs) and dd.dmp, a minidump; faults in our DLLs also get a line in
+/// data/crashes/native_faults.txt. Armed while the globals are made, before anything else runs, and again by every new world.
+/// What it answered: list("armed" = 1, "stack" = "on" or why not, "last" = the crash before this world nobody's been told of, "summary").
+GLOBAL_LIST_INIT(hippie_blackbox, hippie_blackbox_arm())
+GLOBAL_PROTECT(hippie_blackbox)
+
+/proc/hippie_blackbox_arm()
+	var/lib = world.params["prof-lib"] || "hippie_prof.dll" // not GLOB.hippie_prof_lib: it may not be made yet
+	if(world.system_type != MS_WINDOWS || !fexists(lib))
+		return list("armed" = 0, "stack" = "off: no [lib]")
+	var/list/answer
+	try
+		answer = json_decode(call_ext(lib, "blackbox")("data/crashes"))
+	catch(var/exception/E)
+		return list("armed" = 0, "stack" = "off: [E.name]")
+	return islist(answer) ? answer : list("armed" = 0, "stack" = "off: no answer")
+
 /datum/controller/subsystem/profiler
 	/// "hippie" when hippie_prof.dll does the profiling, "byond" for world.Profile
 	var/engine = "byond"
@@ -40,6 +59,12 @@ GLOBAL_VAR_INIT(hippie_prof_lib, world.params["prof-lib"] || "hippie_prof.dll")
 
 /datum/controller/subsystem/profiler/Initialize()
 	. = ..()
+	var/list/box = GLOB.hippie_blackbox
+	log_world("Black box: [box["armed"] ? "armed, DM stacks [box["stack"]]; crashes go to data/crashes" : "not armed ([box["stack"]])"]")
+	if(box["last"])
+		var/told = "The last run ended in a crash: [box["summary"]] (see [box["last"]]/crash.txt)"
+		log_world("Black box: [told]")
+		log_runtime("Black box: [told]")
 	if(!profiling)
 		return
 	if(!CONFIG_GET(flag/byond_profiler))
