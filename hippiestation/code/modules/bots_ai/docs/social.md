@@ -95,7 +95,7 @@ Defines at the top of each file (all `#undef`ed at the bottom; the three shared 
 
 - Speech: `BOT_SAID_REPEAT` (90 s, a bot's own line), `BOT_RADIO_REPEAT` (20 s, anybody's radio line), `BOT_ECHO_RANGE` (9 tiles, a line aloud),
   `BOT_HEARD_LINES_PER_SECOND` (10), `BOT_IDLE_CHAT_MIN/MAX` (1 to 3 min), `BOT_ANSWER_GAP`, `BOT_REACTION_GAP_MIN/MAX` (shared),
-  `BOT_BUMP_SAY_GAP` (2 min between "sorry"s for being walked into), `BOT_ARGUMENT_GAP` (6 min).
+  `BOT_BUMP_SAY_GAP` (3 min) and `BOT_BUMP_SAY_ODDS` (15%) for a "sorry" at being walked into, `BOT_ARGUMENT_GAP` (6 min).
 - Calls: `BOT_REQUEST_LIFETIME` (3 min), `BOT_REQUEST_REPEAT` (30 s), `BOT_HOLD_PATIENCE` (12 s).
 - Favours and asks: `BOT_FAVOUR_LATER`, `BOT_FAVOUR_STAY`, `BOT_GUIDE_SLACK`, `BOT_TALKING_WITH`, `BOT_WAIT_FOR`, `BOT_ASK_STRICT/EASYGOING`.
 - Collabs: `BOT_CARGO_ASK_GAP` (10 min), `BOT_BACKUP_GAP` (2 min).
