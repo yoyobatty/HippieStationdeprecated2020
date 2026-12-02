@@ -18,6 +18,10 @@
 #define BOT_PANEL_CONTAINMENT "containment"
 /// How old a sighting of somebody dangerous can be and still be a reason to keep the doors shut.
 #define BOT_THREAT_MEMORY (2 MINUTES)
+/// How long doors that were shut for somebody dangerous stay shut after the last sighting of them, before anybody opens them again. Longer
+/// than the memory above, which is what decides whether to shut: a wanted person lost to sight for two minutes and seen again a few seconds
+/// after the doors went up had the Council Chamber's blast doors going up and down for the whole shift (panel_opinion()).
+#define BOT_PANEL_CALM (4 MINUTES)
 /// The longest anybody's kept shut in for Security.
 #define BOT_TRAP_LENGTH (3 MINUTES)
 /// The least time between one working of a set of doors and the next. A captain flapped their office shutters for a quarter of an hour
@@ -265,11 +269,11 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 			. += P
 
 /// Somebody dangerous, seen lately in one of these departments, or anywhere at all for a null list. Null if there's nobody.
-/datum/bot_brain/proc/threat_in(list/departments)
+/datum/bot_brain/proc/threat_in(list/departments, memory = BOT_THREAT_MEMORY)
 	for(var/datum/weakref/ref as anything in GLOB.bot_security_wanted)
 		var/mob/living/carbon/human/H = ref.resolve()
 		var/datum/bot_wanted/W = GLOB.bot_security_wanted[ref]
-		if(!H || H.stat == DEAD || H.handcuffed || W.severity < BOT_CRIME_MAJOR || !W.last_seen || world.time > W.last_seen_at + BOT_THREAT_MEMORY)
+		if(!H || H.stat == DEAD || H.handcuffed || W.severity < BOT_CRIME_MAJOR || !W.last_seen || world.time > W.last_seen_at + memory)
 			continue
 		if(gym_run && get_area(W.last_seen) != get_area(owner))
 			continue //somebody else's arena
@@ -316,7 +320,12 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 	// The armory's a matter of routine, and that's the Warden's.
 	if(P.department == "security" && work_role() == "Warden" && istype(get_area(P.doors[1]), /area/ai_monitored/security/armory))
 		return TRUE
-	return P.shut_for_threat ? FALSE : null
+	// Shut for a threat, they stay shut until it's gone: arrested, dead, or not heard of for BOT_PANEL_CALM. The bots that work a panel each
+	// had their own mind about it: one shut the Council Chamber's blast doors for a wanted person, the next, seeing the sighting two minutes
+	// old, opened them, and the sighting after that shut them again, five seconds apart (bm5_ev1 runs 2, 6, 8, 10 and 12).
+	if(P.shut_for_threat && !threat_in(P.department == "command" ? null : my_departments(), BOT_PANEL_CALM))
+		return FALSE
+	return null
 
 /// Whether it can see an officer: one who'll take over from it, so a trespasser shut in for Security needn't be held any longer.
 /datum/bot_brain/proc/officer_in_sight()
@@ -994,6 +1003,7 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 #undef BOT_PANEL_SHUTTERS
 #undef BOT_PANEL_CONTAINMENT
 #undef BOT_THREAT_MEMORY
+#undef BOT_PANEL_CALM
 #undef BOT_PANEL_REST
 #undef BOT_TRAP_LENGTH
 #undef BOT_ENGINE_WATCH
