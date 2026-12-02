@@ -1494,6 +1494,10 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 			break
 	if(!crate || !ready_in_hand(S))
 		return
+	// shut_my_lockers() (bot_items.dm) shuts a crate it opened two seconds on, and this takes longer than that (a look, a hand emptied):
+	// the rest was then put against a shut crate and stayed in the bot's hand, and all thirty sheets went into the generator, none left
+	// for the next engineer (the gym's "engineer powers an emitter with a generator", half its runs). Held off the crate until it's done.
+	LAZYSET(opened_lockers, WEAKREF(crate), world.time + 4 SECONDS)
 	var/obj/item/other = owner.get_inactive_held_item()
 	if(other)
 		stow_or_drop(other)
