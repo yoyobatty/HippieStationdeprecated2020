@@ -18,6 +18,14 @@
 
 /// Between one press of the accelerator's Add Strength button and the next.
 #define BOT_PA_CLICK_GAP 4
+/// How long a part it couldn't get to is left alone (rand between these), how long an engineer's catching it counts for, and how long an act
+/// it was caught at is given up.
+#define BOT_ENGINE_PART_REST_MIN 600
+#define BOT_ENGINE_PART_REST_MAX 1200
+#define BOT_ENGINE_CAUGHT_FOR (1 MINUTES)
+#define BOT_ENGINE_CAUGHT_GIVE_UP (10 MINUTES)
+/// How long before a loose engine is called in again.
+#define BOT_ENGINE_CALL_GAP (5 MINUTES)
 
 /// The engine let loose: the tesla's emitters off and the accelerator up, or the supermatter's loop switched off.
 /datum/bot_sabotage/engine
@@ -137,7 +145,7 @@
 /// One it couldn't get to is left alone a while: a Box doctor went for the pump between the chamber's doors four times running.
 /datum/bot_goal/sabotage_engine/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + rand(BOT_ENGINE_PART_REST_MIN, BOT_ENGINE_PART_REST_MAX))
 
 /// Counts the act done, if it did at least one part, and lays low.
 /datum/bot_goal/sabotage_engine/on_success(datum/bot_brain/bot)
@@ -177,10 +185,10 @@
 		return FALSE
 	// Caught at it by an engineer (bot_witness_sabotage()): it leaves off and the act's given up a while. A saboteur that had an engineer
 	// going for it switched off the rest of the loop all the same, and the crystal went up at full power.
-	if(bot.caught_at_it && world.time < bot.caught_at_it + 1 MINUTES)
+	if(bot.caught_at_it && world.time < bot.caught_at_it + BOT_ENGINE_CAUGHT_FOR)
 		caught = TRUE
 		bot_log(bot, "SABOTAGE: caught at it - leaving off")
-		LAZYSET(bot.sabotage_given_up, goal.act.id, world.time + 10 MINUTES)
+		LAZYSET(bot.sabotage_given_up, goal.act.id, world.time + BOT_ENGINE_CAUGHT_GIVE_UP)
 		bot.sabotage_underway = null
 		return FALSE
 	if(!bot.sabotage_unwatched(waiting_since))
@@ -282,7 +290,7 @@ GLOBAL_VAR_INIT(bot_engine_loose_called, 0)
 /// a head who hears it calls the shuttle (call_shuttle.dm). A loose tesla wrecked the station with nobody saying a word, and the
 /// shuttle came when the shift was up.
 /proc/bot_notice_loose_engine()
-	if(GLOB.bot_engine_loose_called && world.time < GLOB.bot_engine_loose_called + 5 MINUTES)
+	if(GLOB.bot_engine_loose_called && world.time < GLOB.bot_engine_loose_called + BOT_ENGINE_CALL_GAP)
 		return
 	var/obj/singularity/S = bot_loose_engine()
 	if(!S)
@@ -300,3 +308,8 @@ GLOBAL_VAR_INIT(bot_engine_loose_called, 0)
 		return
 
 #undef BOT_PA_CLICK_GAP
+#undef BOT_ENGINE_PART_REST_MIN
+#undef BOT_ENGINE_PART_REST_MAX
+#undef BOT_ENGINE_CAUGHT_FOR
+#undef BOT_ENGINE_CAUGHT_GIVE_UP
+#undef BOT_ENGINE_CALL_GAP

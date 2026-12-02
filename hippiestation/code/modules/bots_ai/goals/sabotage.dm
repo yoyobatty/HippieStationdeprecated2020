@@ -30,6 +30,15 @@
 /// How many saboteurs a round has at most, by chaos level.
 #define BOT_SABOTEURS_CHAOS_1 1
 #define BOT_SABOTEURS_CHAOS_2 3
+/// When there's nothing it can do just now (no act suits it), how long before the next look.
+#define BOT_SABOTAGE_NOTHING_RETRY (2 MINUTES)
+/// An act that came to nothing three times running is put off this long.
+#define BOT_SABOTAGE_PUT_OFF (10 MINUTES)
+/// After that, and after an act that couldn't start, how long before the next try.
+#define BOT_SABOTAGE_AFTER_PUT_OFF (30 SECONDS)
+#define BOT_SABOTAGE_AFTER_NO_START (1 MINUTES)
+/// How long the plasma has to spread before the lighter goes in.
+#define BOT_PLASMA_SPREAD_WAIT (6 SECONDS)
 
 GLOBAL_VAR_INIT(bot_saboteurs, 0)
 /// Every act of sabotage done this round: "act by Name at Place", for the round report.
@@ -90,7 +99,7 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 		return FALSE
 	var/datum/bot_sabotage/act = pick_sabotage()
 	if(!act)
-		next_sabotage_time = world.time + 2 MINUTES //nothing it can do just now: another look later
+		next_sabotage_time = world.time + BOT_SABOTAGE_NOTHING_RETRY //nothing it can do just now: another look later
 		return FALSE
 	return start_sabotage(act)
 
@@ -100,15 +109,15 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 	// else, for a good while. A chemist stuck on a canister behind a door it couldn't open never got round to its grenade.
 	if(act == sabotage_underway && ++sabotage_tries > 3)
 		bot_log(src, "SABOTAGE: [act.id] isn't working out - something else")
-		LAZYSET(sabotage_given_up, act.id, world.time + 10 MINUTES)
+		LAZYSET(sabotage_given_up, act.id, world.time + BOT_SABOTAGE_PUT_OFF)
 		sabotage_underway = null
 		sabotage_tries = 0
-		next_sabotage_time = world.time + 30 SECONDS
+		next_sabotage_time = world.time + BOT_SABOTAGE_AFTER_PUT_OFF
 		return FALSE
 	if(act != sabotage_underway)
 		sabotage_tries = 1
 	if(!act.start(src))
-		next_sabotage_time = world.time + 1 MINUTES
+		next_sabotage_time = world.time + BOT_SABOTAGE_AFTER_NO_START
 		return FALSE
 	sabotage_underway = act
 	bot_log(src, "SABOTAGE: going for [act.id]")
@@ -459,7 +468,7 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 	var/obj/machinery/portable_atmospherics/canister/C = goal.canister
 	if(thrown || QDELETED(C))
 		return FALSE
-	if(world.time < opened_at + 6 SECONDS)
+	if(world.time < opened_at + BOT_PLASMA_SPREAD_WAIT)
 		wait_for = 10
 		return TRUE
 	var/obj/item/lighter/L = bot.find_carried_tool(/obj/item/lighter)
@@ -537,3 +546,8 @@ GLOBAL_LIST_INIT(bot_sabotage_acts, init_bot_sabotage_acts())
 #undef BOT_SABOTAGE_GAP_MAX
 #undef BOT_SABOTEURS_CHAOS_1
 #undef BOT_SABOTEURS_CHAOS_2
+#undef BOT_SABOTAGE_NOTHING_RETRY
+#undef BOT_SABOTAGE_PUT_OFF
+#undef BOT_SABOTAGE_AFTER_PUT_OFF
+#undef BOT_SABOTAGE_AFTER_NO_START
+#undef BOT_PLASMA_SPREAD_WAIT

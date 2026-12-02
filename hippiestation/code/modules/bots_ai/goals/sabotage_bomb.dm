@@ -16,6 +16,9 @@
 #define BOT_BOMB_TOO_LATE 6
 /// How long a saboteur waits for the lab to come up with one before trying something else.
 #define BOT_MAXCAP_PATIENCE (25 MINUTES)
+/// How often a bot looks for a ticking bomb it can see, and how long before the same one shouts about it again.
+#define BOT_BOMB_LOOK_GAP (2 SECONDS)
+#define BOT_BOMB_SHOUT_GAP (15 SECONDS)
 
 /// Tank bombs with a timer running, lying somewhere: -> TRUE. Fed by the timers themselves (timer process()).
 GLOBAL_LIST_EMPTY(bot_ticking_bombs)
@@ -222,7 +225,7 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 /datum/bot_brain/proc/mind_ticking_bombs()
 	if(!length(GLOB.bot_ticking_bombs) || world.time < next_bomb_look || owner.incapacitated() || state == BOT_STATE_ARREST)
 		return FALSE
-	next_bomb_look = world.time + 2 SECONDS
+	next_bomb_look = world.time + BOT_BOMB_LOOK_GAP
 	for(var/obj/item/transfer_valve/V as anything in GLOB.bot_ticking_bombs)
 		if(!bot_bomb_ticking(V))
 			GLOB.bot_ticking_bombs -= V
@@ -247,7 +250,7 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 		drop_goals("a bomb to defuse")
 		return assign_goal(new /datum/bot_goal/defuse_bomb(V))
 	if(world.time >= world_time_next_grenade_shout)
-		world_time_next_grenade_shout = world.time + 15 SECONDS
+		world_time_next_grenade_shout = world.time + BOT_BOMB_SHOUT_GAP
 		bot_say(owner, pick(";There's a bomb in [get_area_name(V, TRUE)]! It's ticking!", ";BOMB! [get_area_name(V, TRUE)]! Everybody out!", "Bomb! Run!"), TRUE)
 	return run_from(V, "a ticking bomb")
 
@@ -299,3 +302,5 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 #undef BOT_BOMB_FUSE
 #undef BOT_BOMB_TOO_LATE
 #undef BOT_MAXCAP_PATIENCE
+#undef BOT_BOMB_LOOK_GAP
+#undef BOT_BOMB_SHOUT_GAP

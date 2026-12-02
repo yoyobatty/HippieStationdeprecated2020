@@ -95,6 +95,8 @@
 /// Somebody to feed on, that it can walk to: the nearest few, and not Security while there's anybody else.
 /datum/bot_brain/proc/find_prey()
 	var/datum/antagonist/changeling/ling = ling_datum()
+	if(!ling)
+		return null //the datum's been taken off it (an admin's panel): no genome to feed
 	var/list/options = list() //mob -> how far off
 	for(var/mob/living/carbon/human/H in GLOB.carbon_list)
 		if(H == owner || !H.mind || H.stat == DEAD || H.z != owner.z || H.mind.has_antag_datum(/datum/antagonist/changeling))
