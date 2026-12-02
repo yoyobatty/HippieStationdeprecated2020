@@ -14,6 +14,14 @@
 //    tile gets stepped on before the next one is started.
 //  - the machine takes ore off the floor on its input side (ore_redemption/process()), and clicking the machine with a
 //    satchel does nothing, so a miner stands there and empties the satchel at its feet (storage quick_empty()).
+//
+// How a miner comes to do this: the mining duty (/datum/bot_duty/mining, try_start() below) is the Shaft Miner's job, at the station and on
+// Lavaland alike, and every goal of the round ends with continue_mining_round(), which asks it again a tick later. It is also the one place
+// that decides which way the shuttle goes, so the two ends have to agree: whatever sends a miner home from Lavaland (head_back_reason())
+// must be something the station side will not send it straight down again with (tank, health), and a trip that comes to nothing makes it
+// rest up for a while (note_trip_home(), miner_resting()). The shelter_from_storm duty is Lavaland's urgent one. mind_fauna() runs from the
+// brain's process() and shoots the wildlife whatever the miner is doing. The other files of the area hang off try_start(): mining_points.dm
+// (voucher, points, vendor), mining_mech.dm (the Ripley), goliath_plates.dm, megafauna.dm and necropolis.dm (the bold ones).
 
 /// Ore in the satchel at which a miner calls that a load (it holds 50, and a wall can give five at once).
 #define BOT_MINER_LOAD 44
@@ -34,11 +42,38 @@
 #define BOT_MINER_SEAM_REST (5 MINUTES)
 /// Sheets of something in the silo that answer a request for it.
 #define BOT_MINER_ENOUGH_SHEETS 30
+/// Looks at a beast near the rock face that don't come to a shot before the miner goes on digging beside it.
+#define BOT_MINER_BEAST_LOOKS 12
 /// Sand a miner digs at one stop, when somebody is short of glass.
 #define BOT_MINER_SAND_LOAD 20
 /// How far the automatic scanner from the locker reads, and a manual one (the whole screen).
 #define BOT_MINER_SCANNER_RANGE 4
 #define BOT_MINER_MANUAL_SCANNER_RANGE 7
+/// Shots at a beast with its health not moving before a miner leaves it alone, and for how long.
+#define BOT_MINER_FUTILE_SHOTS 12
+#define BOT_MINER_FUTILE_REST (3 MINUTES)
+/// How many looks (a second apart) a miner gives itself to get up and pick its things up after a landing before the round goes on, and how
+/// long a thing it dropped counts as still to be picked up.
+#define BOT_MINER_GET_UP_LOOKS 12
+#define BOT_MINER_GET_UP_MEMORY (30 SECONDS)
+/// How long the round leaves a miner's gear alone after it found none to be had.
+#define BOT_MINER_GEAR_REST (2 MINUTES)
+/// How many looks (a look is two seconds at the console) a miner gives the shuttle in use at the other end before it calls it over anyway, and
+/// how many it holds the shuttle for somebody on their way aboard.
+#define BOT_MINER_WAIT_LOOKS_FAR 30
+#define BOT_MINER_WAIT_LOOKS_BOARDING 15
+/// A miner that's landed on Lavaland stays this long before it goes home for a tank that's under half but not running out. The tank is
+/// seen to before it goes down (the end of the mining duty's try_start()), so this is only for a tank that lost its air on the way.
+#define BOT_MINER_MIN_STAY (2 MINUTES)
+/// A trip home shorter than this, for no reason a miner has up there, was no trip: the shuttle went down and came straight back. Bot Shift
+/// batch bm5_ev1: 64 sends of the shuttle within 3 s of arriving, 50 z-level ping-pongs in 12 shifts, one miner changing z-level 18 times in
+/// 4 minutes (run7 Val Castillo).
+#define BOT_MINER_SHORT_TRIP (2 MINUTES)
+/// head_back_reason()'s answer for a tank under half.
+#define BOT_MINER_TANK_LOW "its tank is under half"
+/// What it rests up at the station after a trip cut short: this, doubled for each short trip in a row, up to the longest.
+#define BOT_MINER_REST_BASE (2 MINUTES)
+#define BOT_MINER_REST_LONGEST (8 MINUTES)
 
 /// Materials somebody at a lathe has said they're short of: material -> when they said so (goals/lathe_work.dm). Miners dig
 /// these first when the scanner shows a choice, and nothing beyond that: ore is where it is.
@@ -57,18 +92,34 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 ))
 
 /datum/bot_brain
+	/// Ore it has dug this shift, for the shift report.
 	var/ores_mined = 0
+	/// Ore it has emptied at the redemption machine, for the shift report.
 	var/ores_delivered = 0
+	/// Rides down to the mine this shift (counted as the shuttle lands).
 	var/ore_trips = 0
 	/// When this miner stepped off the shuttle.
 	var/mining_since = 0
+	/// Why it's on its way up from Lavaland, in words (head_back_reason()), for note_trip_home() to judge the trip by when it lands.
+	var/mining_home_reason
+	/// Trips home in a row that were cut short (note_trip_home()), and until when it stays up after the last one.
+	var/mining_short_trips = 0
+	/// The last trip home was for a tank under half, and how many looks in a row it has found nothing up here to fill it with.
+	var/mining_came_for_air = FALSE
+	var/mining_air_unfilled = 0
+	var/mining_rest_until = 0
 	/// Rock faces it has already scanned from: turf -> TRUE.
 	var/list/mining_scanned
 	/// Seams it couldn't get to: turf -> when it's worth another look.
 	var/list/mining_dead_seams
 	/// The storm it last tried its capsule against.
 	var/datum/weather/capsule_tried_on
+	/// Until when the round leaves the miner's gear alone: nothing to be had for it just now (dress_for_lavaland on_give_up, a locker with none).
 	var/mining_gear_blocked_until = 0
+	/// Beasts (REF) it is shooting: list(their health at the last scratch, shots since, the shot clock at the last look) (watch_fauna_fight()), and
+	/// the ones it has stopped shooting, until when.
+	var/list/fauna_watch
+	var/list/fauna_futile_until
 
 /datum/bot_brain/proc/is_miner()
 	return work_role() == "Shaft Miner"
@@ -135,6 +186,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /datum/bot_duty/mining/next_look(datum/bot_brain/bot)
 	return rand(interval_min, interval_max) //once it has started, the next thing follows straight on, slacker or not
 
+/// The mining round, on either level, the one place that decides what a miner does next and which way the shuttle goes.
+/// On Lavaland: dress, plates, the Ripley, a reason to go home (head_back_reason()), the boss, else dig. At the station: ore to deliver, the Ripley's chores,
+/// points, then the gear, the tank, the rest after a short trip (miner_resting()) and the ride down. Both ends must agree on what is fit to go down
+/// (tank, health): see head_back_reason().
 /datum/bot_duty/mining/try_start(datum/bot_brain/bot)
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
 		return FALSE
@@ -147,12 +202,20 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(!bot.ready_for_lavaland())
 			if(world.time >= bot.mining_gear_blocked_until && bot.assign_goal(new /datum/bot_goal/dress_for_lavaland()))
 				return TRUE
+			bot_log(bot, "heading back up: no mask or tank on me")
+			bot.mining_home_reason = "no mask or tank"
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
 		if(bot.try_goliath_plates()) //goals/goliath_plates.dm: a goliath it killed, its hide onto the Ripley or the suit
 			return TRUE
 		if(bot.mech_mining_on_lavaland()) //goals/mining_mech.dm: the mech miner, in the Ripley
 			return TRUE
-		if(bot.time_to_head_back())
+		var/why_home = bot.head_back_reason()
+		if(why_home)
+			// A tank that's low is filled at the outpost's canister or rack before it's a reason to go up for one
+			if(why_home == BOT_MINER_TANK_LOW && (bot.swap_to_fresh_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser()))
+				return TRUE
+			bot_log(bot, "heading back up: [why_home] ([bot.mining_state_line()])")
+			bot.mining_home_reason = why_home
 			// No path back to the shuttle (out of the Ripley on the far side of rock, or the way shut): dug back, not stood about
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home")) || bot.dig_out_for_air()
 		if(bot.megafauna_hunter() && (bot.try_mining_points() || bot.megafauna_errand())) //goals/megafauna.dm: the outpost's vendor, then the GPS and the hunt
@@ -182,35 +245,99 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		fetch.item_type = needed
 		fetch.lawful = TRUE
 		if(!bot.assign_goal(fetch))
-			bot.mining_gear_blocked_until = world.time + 2 MINUTES
+			bot.mining_gear_blocked_until = world.time + BOT_MINER_GEAR_REST
 			return FALSE
 		return TRUE
 	if(!bot.ready_for_lavaland())
 		return bot.assign_goal(new /datum/bot_goal/dress_for_lavaland())
+	if(bot.miner_resting())
+		return FALSE //up from a trip that came to nothing: not straight back down (note_trip_home())
 	if(bot.mech_take_down()) //goals/mining_mech.dm: the Ripley aboard first, while the shuttle's in
 		return TRUE
-	// Not down on a tank that's running out: Lavaland sends it straight home for that (time_to_head_back(), mech_time_to_head_back()),
-	// and up here it went straight back down. The mech miner, its Ripley left aboard, rode the shuttle there and back every nine seconds
-	// on a near-empty tank (the filmed miner, 2026-11-30): mech_take_down() tops the tank up, but not with the Ripley already aboard.
-	if(bot.tank_running_out())
-		if(bot.mech_top_up_tank() || bot.try_refill_internals_round())
+	// A tank under half is filled before it goes down: head_back_reason() sends a miner home at half, and up here it went down on anything
+	// over a quarter (tank_running_out()), so a tank at 40% rode the shuttle there and back every twenty seconds. The mech miner, its Ripley
+	// left aboard, did it every nine seconds on a near-empty one (the filmed miner, 2026-11-30): mech_take_down() tops the tank up, but not
+	// with the Ripley already aboard.
+	if(!bot.tank_needs_refill())
+		bot.mining_came_for_air = FALSE
+		bot.mining_air_unfilled = 0
+	else
+		// A fuller tank in its bag or hands is put on in place of the worn one first, as anybody would (goals/refill_internals.dm)
+		if(bot.swap_to_fresh_tank() || bot.mech_top_up_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser())
+			bot.mining_air_unfilled = 0
 			return TRUE
-		return FALSE //nowhere to fill it just now: not down there on what's left
+		if(bot.tank_running_out())
+			return FALSE //nowhere to fill it just now: not down there on what's left
+		// Up here for air and none to be had up here either: not straight back down on the same half tank that sent it home (it came and went
+		// every two and a half minutes, the outpost no better than the station). It rests, twice as long each time round, and looks again.
+		if(bot.mining_came_for_air)
+			bot.mining_air_unfilled++
+			bot.mining_rest_until = world.time + min(BOT_MINER_REST_BASE << (bot.mining_air_unfilled - 1), BOT_MINER_REST_LONGEST)
+			bot_log(bot, "came up for air and there's none to be had up here: resting before I try again")
+			return FALSE
+		// Over a quarter, and nowhere up here that it can get to (the dock on Hippie Station has no canister by its own doors): down it goes,
+		// and the outpost's canister is where it fills it, looked at first when Lavaland says the tank is low (try_start(), above)
+		bot.no_refill_canister_until = world.time + 1 MINUTES
 	return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_away"))
+
+/// Up from a trip that came to nothing, and not due back down yet: see note_trip_home().
+/datum/bot_brain/proc/miner_resting()
+	return world.time < mining_rest_until
+
+/// Called as a miner lands at the station from the mine: whether the trip was one. A miner that went down and was back inside two minutes,
+/// for no reason it could have had up there (it's the gear, the tank, nothing at all), has made a trip that shouldn't be repeated at once:
+/// it rests up here, twice as long after each one in a row, and says so. A full satchel, the shift ending and a boss's chest are reasons, and a
+/// trip for one of those is a trip however short. Hurt is not one when the trip was short: patched up at the station (self_heal) and sent
+/// down again at 95%, a miner losing 80 health a ride (the whole crew was dying that shift) came straight back for another patching, fourteen
+/// z-level changes in two minutes, until it died (Bot Shift batch bm5_before_1 run12, Marlow Singh, 37:42-39:55).
+/datum/bot_brain/proc/note_trip_home()
+	megafauna_loot_home = FALSE //home with it: only the hunt duty cleared this, up to a minute on, and it sent the miner down and straight back up in the meantime
+	var/why = mining_home_reason
+	mining_home_reason = null
+	mining_came_for_air = (why == BOT_MINER_TANK_LOW)
+	var/stayed = mining_since ? world.time - mining_since : BOT_MINER_SHORT_TRIP
+	var/static/list/real_reasons = list("a full satchel", "the shift is ending", "a boss's chest to show off", "been down there long enough")
+	if(stayed >= BOT_MINER_SHORT_TRIP || (why in real_reasons))
+		mining_short_trips = 0
+		return
+	mining_short_trips++
+	var/rest = min(BOT_MINER_REST_BASE << (mining_short_trips - 1), BOT_MINER_REST_LONGEST)
+	mining_rest_until = world.time + rest
+	bot_log(src, "back up after [round(stayed / 10)] s down there ([why || "no reason noted"]): resting [round(rest / 600, 0.1)] min before going down again")
+	bot_tally("short mining trips")
 
 /// Whether the emergency shuttle is on its way or here.
 /proc/bot_going_home_soon()
 	var/obj/docking_port/mobile/emergency/E = SSshuttle.emergency
 	return E && (E.mode == SHUTTLE_CALL || E.mode == SHUTTLE_DOCKED || E.mode == SHUTTLE_IGNITING)
 
+/// Where it stands, for the log whenever it turns for home: health, breath, ore, the tank and how long it has been down there. The ride
+/// home had no reason logged, and the ping-pong of Bot Shift batch bm5_ev1 could only be guessed at from outside.
+/datum/bot_brain/proc/mining_state_line()
+	var/obj/item/tank/internals/tank = eva_tank()
+	return "[round(owner.health)] health, oxy [round(owner.getOxyLoss())], [ore_in_satchel()] ore, [tank ? "[round(tank.air_contents.return_pressure())] kPa in [tank]" : "no tank"], [mining_since ? round((world.time - mining_since) / 10) : 0] s down"
+
 /datum/bot_brain/proc/time_to_head_back()
-	if(owner.internal && tank_needs_refill()) //the gauge: back for air with enough left to get there on (goals/refill_internals.dm)
-		return TRUE
-	if(bot_going_home_soon() || ore_in_satchel() >= BOT_MINER_LOAD || megafauna_loot_home) //a boss's chest, to show off (goals/megafauna.dm)
-		return TRUE
+	return !!head_back_reason()
+
+/// Why a miner on Lavaland should go home now, in words for the log, or null. Every reason here has to be one the station side (the end
+/// of the mining duty's try_start()) would not send it straight down again with: they have to agree, or the shuttle goes back and forth.
+/datum/bot_brain/proc/head_back_reason()
+	// The gauge: back for air with enough left to get there on (goals/refill_internals.dm). Not in the first minutes: it was seen to before
+	// it went down, and a tank that's under half now but not running out is no reason to turn the shuttle round at once.
+	if(owner.internal && tank_needs_refill() && (tank_running_out() || !mining_since || world.time >= mining_since + BOT_MINER_MIN_STAY))
+		return BOT_MINER_TANK_LOW
+	if(bot_going_home_soon())
+		return "the shift is ending"
+	if(ore_in_satchel() >= BOT_MINER_LOAD)
+		return "a full satchel"
+	if(megafauna_loot_home) //a boss's chest, to show off (goals/megafauna.dm)
+		return "a boss's chest to show off"
 	if(mining_since && world.time > mining_since + BOT_MINER_TRIP_LIMIT)
-		return TRUE
-	return miner_unfit_for_the_mine()
+		return "been down there long enough"
+	if(miner_unfit_for_the_mine())
+		return "hurt or short of breath"
+	return null
 
 /// Hurt past half its health, or short of breath: back up to the station from Lavaland, and not down again until it's seen to.
 /datum/bot_brain/proc/miner_unfit_for_the_mine()
@@ -231,6 +358,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 				addtimer(CALLBACK(src, PROC_REF(dodge_tentacles)), 3)
 				addtimer(CALLBACK(src, PROC_REF(dodge_tentacles)), 6)
 				break
+		watch_fauna_fight()
 	if(!(is_miner() || pursuit == BOT_PURSUIT_EXPLORE) || !(on_lavaland() || gym_run) || world.time < next_taser_time || state == BOT_STATE_COMBAT || in_mech())
 		return //an explorer down there shoots what comes at it as well (goals/exploring.dm)
 	// Walking on with a beast a few tiles off: stopped and dealt with first (fight_fauna()), not walked up to. A miner's walk to the next rock
@@ -244,8 +372,32 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			fight_fauna(close)
 			return
 	for(var/mob/living/simple_animal/hostile/asteroid/beast in view(BOT_SIGHT_RANGE, owner))
-		if(beast.stat == CONSCIOUS && try_shoot_at(beast))
+		if(beast.stat == CONSCIOUS && !fauna_futile(beast) && try_shoot_at(beast))
 			return
+
+/// Whether it has stopped shooting this beast: a dozen shots and not a scratch on it (bolts into the rock beside it, something that can't be hurt).
+/datum/bot_brain/proc/fauna_futile(mob/living/simple_animal/hostile/asteroid/beast)
+	return LAZYACCESS(fauna_futile_until, REF(beast)) > world.time
+
+/// Once a second, whoever is near a beast: how many shots it has had of the accelerator since it last lost health. A miner stood at one rock
+/// face and shot a goliath over a hundred times, three tiles off, for over three game minutes with its health never moving (Bot Shift batch
+/// bm5_before_1 run2, Harper Nwosu: 20 pacing hits); a player who sees the bar not move stops and does something else.
+/datum/bot_brain/proc/watch_fauna_fight()
+	var/mob/living/simple_animal/hostile/asteroid/beast = fauna_close(5)
+	if(!beast)
+		return
+	var/key = REF(beast)
+	var/list/watch = LAZYACCESS(fauna_watch, key)
+	if(!watch || beast.health < watch[1])
+		LAZYSET(fauna_watch, key, list(beast.health, 0, next_taser_time))
+		return
+	if(next_taser_time != watch[3])
+		watch[3] = next_taser_time
+		watch[2]++
+	if(watch[2] >= BOT_MINER_FUTILE_SHOTS)
+		LAZYSET(fauna_futile_until, key, world.time + BOT_MINER_FUTILE_REST)
+		LAZYREMOVE(fauna_watch, key)
+		bot_log(src, "[beast] isn't taking my shots at all - leaving it be")
 
 /// A goliath that has dug its tentacles under somebody: the tentacle shows on four tiles (the one under them and three beside it) for about
 /// a second before it strikes, and what stands on one is stunned for ten seconds, hurt, and left to the goliath. Five of the miners and
@@ -286,7 +438,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /datum/bot_brain/proc/fauna_close(range)
 	var/mob/living/simple_animal/hostile/asteroid/best
 	for(var/mob/living/simple_animal/hostile/asteroid/beast in view(range, owner))
-		if(beast.stat == CONSCIOUS && (!best || get_dist(owner, beast) < get_dist(owner, best)))
+		if(beast.stat == CONSCIOUS && !fauna_futile(beast) && (!best || get_dist(owner, beast) < get_dist(owner, best)))
 			best = beast
 	return best
 
@@ -297,9 +449,21 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return TRUE
 	return FALSE
 
-/datum/bot_brain/proc/continue_mining_round()
+/// The next look of the mining duty, a tick after a goal of the round succeeds: once the miner is up on its feet with what it was holding.
+/// A landing knocks down whoever isn't buckled and what they hold goes on the floor, and the next look came 16 ms after it: no tank on it, no
+/// hand to put one on with ("can't get the oxygen tank into a hand to put it on"), the gear given up on, and the shuttle sent home. That was
+/// 8 of the 64 quick sends of Bot Shift batch bm5_ev1 (run6 Nico Faulkner, run2 Ollie Strand, run7 Val Castillo).
+/datum/bot_brain/proc/continue_mining_round(tries = 0)
+	if(tries < BOT_MINER_GET_UP_LOOKS && still_getting_up())
+		addtimer(CALLBACK(src, PROC_REF(continue_mining_round), tries + 1), 1 SECONDS)
+		return
 	var/datum/bot_duty/mining/duty = bot_duty_of(/datum/bot_duty/mining)
 	continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), src))
+
+/// Down or stunned, or something it dropped still lying where it fell, which the reflex (try_recover_knocked_item(), bot_reflexes.dm) hasn't
+/// picked up yet.
+/datum/bot_brain/proc/still_getting_up()
+	return owner.incapacitated() || (length(knocked_away) && world.time <= knocked_away_at + BOT_MINER_GET_UP_MEMORY)
 
 // ---------------------------------------------------------------------------------------------
 // Dressing
@@ -313,6 +477,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /datum/bot_goal/dress_for_lavaland
 	braves_bad_air = TRUE //the outpost's EVA room, where the suit is put on, is open to the air outside
 
+/// The target is the miner itself: nothing to walk to.
 /datum/bot_goal/dress_for_lavaland/resolve_target(datum/bot_brain/bot)
 	target = bot.owner
 
@@ -321,8 +486,9 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	S.steps = list(new /datum/bot_step/dress_for_lavaland())
 	return list(S)
 
+/// No mask or tank to be had: the round leaves the gear alone for two minutes (mining_gear_blocked_until).
 /datum/bot_goal/dress_for_lavaland/on_give_up(datum/bot_brain/bot)
-	bot.mining_gear_blocked_until = world.time + 2 MINUTES
+	bot.mining_gear_blocked_until = world.time + BOT_MINER_GEAR_REST
 
 /datum/bot_goal/dress_for_lavaland/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
@@ -334,6 +500,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	/// It's been for a tank on this try
 	var/fetched_tank = FALSE
 
+/// Suit on if it carries one, mask on, then a tank to a place on the body (belt, pocket, suit storage), or carried in a hand valve open if it's big.
+/// SUCCESS when ready_for_lavaland(), FAIL when no mask or tank can be had.
 /datum/bot_step/dress_for_lavaland/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	var/obj/item/clothing/suit/hooded/explorer/suit = bot.find_carried_tool(/obj/item/clothing/suit/hooded/explorer)
@@ -467,6 +635,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	src.destination = destination
 	doing = destination == "mining_away" ? "heading down to the mine" : "heading back to the station"
 
+/// The console to press: the one aboard when the shuttle is in at this end (or the bot is on it), else the one at this level's dock that calls it.
 /datum/bot_goal/ride_mining_shuttle/resolve_target(datum/bot_brain/bot)
 	// The shuttle comes and goes, and a failed search from before it docked says there's no way aboard for twenty seconds after
 	// (region_floods, bot_pathing_permissive.dm): forgotten, as somebody who sees it's in does.
@@ -492,7 +661,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// Stood at a console: sends the shuttle where it's needed, and waits for it. Aboard, that's the ride. At the dock, it's
 /// the wait for the shuttle to come in, and the goal ends there, for the duty to start it again for the walk aboard.
 /datum/bot_step/paced/ride_mining_shuttle
-	max_clicks = 240
+	max_clicks = 240 //a look every two seconds: eight minutes of waiting for the shuttle to come and go at most
 	var/pressed = FALSE
 	/// How many looks it's had at somebody right outside the doors, waiting for them to get on.
 	var/held = 0
@@ -508,15 +677,15 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// Somebody just outside the shuttle's doors, not aboard: on their way on, most likely. Nobody sends a shuttle off in their face (an
 /// assistant behind two others in the dock's doorway walked on to where the floor had been).
 /proc/bot_somebody_boarding(obj/machinery/computer/shuttle/mining/C)
-	for(var/obj/machinery/door/airlock/A in range(7, C))
+	for(var/obj/machinery/door/airlock/A in range(7, C)) //the shuttle's own doors, near its console
 		if(!bot_aboard_mining_shuttle(A))
 			continue
-		for(var/mob/living/carbon/human/P in orange(2, A))
+		for(var/mob/living/carbon/human/P in orange(2, A)) //two tiles of the door: on their way in
 			if(P.stat == CONSCIOUS && !P.handcuffed && !bot_aboard_mining_shuttle(P))
 				return P
 		// Somebody driving an exosuit aboard (goals/mech_pilot.dm) is further off and slower in the doorway: the shuttle went without one,
 		// the Ripley's driver left standing where the floor had been.
-		for(var/obj/mecha/M in orange(5, A))
+		for(var/obj/mecha/M in orange(5, A)) //a Ripley is slower in the doorway: more room
 			if(M.occupant && !bot_aboard_mining_shuttle(M))
 				return M.occupant
 	return null
@@ -540,6 +709,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return TRUE
 	return FALSE
 
+/// One look at the console: out of the Ripley first, a wait while somebody's using the shuttle at the other end or boarding, a word to somebody at the doors,
+/// then the press (moveShuttle, what the console's own Topic does). TRUE while the shuttle is on its way or it waits, FALSE when it's here or can't go.
 /datum/bot_step/paced/ride_mining_shuttle/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/ride_mining_shuttle/G = bot.current_goal
 	var/obj/docking_port/mobile/M = bot_mining_shuttle()
@@ -566,7 +737,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(!istype(C) || QDELETED(C) || !bot.owner.Adjacent(C))
 		return FALSE
 	// Calling it over from the other end: not while somebody there is on it or getting on, for a minute at most
-	if(!aboard && waited < 30 && bot_mining_shuttle_in_use_there(bot))
+	if(!aboard && waited < BOT_MINER_WAIT_LOOKS_FAR && bot_mining_shuttle_in_use_there(bot))
 		if(!waited)
 			bot_log(bot, "the mining shuttle's in use at the other end - waiting for it")
 		waited++
@@ -574,7 +745,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	bot.human_pause(C)
 	if(QDELETED(C) || !bot.owner.Adjacent(C) || M.mode != SHUTTLE_IDLE)
 		return TRUE
-	if(aboard && held < 15)
+	if(aboard && held < BOT_MINER_WAIT_LOOKS_BOARDING)
 		var/mob/living/carbon/human/boarding = bot_somebody_boarding(C)
 		if(boarding)
 			if(!held)
@@ -592,6 +763,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	bot_log(bot, "sent the mining shuttle to [wanted]")
 	return TRUE
 
+/// SUCCESS once the shuttle sits at the wanted dock with the bot aboard (or is at the other end, for a bot that only called it).
+/// On arrival at Lavaland the trip clock starts (mining_since); on arrival home the trip is judged (note_trip_home()).
 /datum/bot_step/paced/ride_mining_shuttle/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/ride_mining_shuttle/G = bot.current_goal
 	if(!istype(G))
@@ -602,6 +775,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			bot.mining_scanned = null
 			bot.ore_trips++
 		else
+			bot.note_trip_home()
 			bot.mining_since = 0
 		bot_log(bot, "arrived at [G.destination]")
 		return GOAL_STEP_SUCCESS
@@ -724,6 +898,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /datum/bot_goal/mine_ore/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
+/// A face it couldn't get to counts as tried, so the next find_rock_face() skips it.
 /datum/bot_goal/mine_ore/on_give_up(datum/bot_brain/bot)
 	if(target) //a spot it couldn't get to, as good as tried
 		LAZYSET(bot.mining_scanned, get_turf(target), TRUE)
@@ -735,6 +910,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/list/seams
 	var/turf/closed/mineral/seam
 	var/sand_taken = 0
+	/// Looks in a row at a beast near the rock face with no shot taken at it, and what the shot clock read at the last one.
+	var/beast_looks = 0
+	var/shot_mark = 0
+	/// A beast it has stopped waiting on (it can't be got a shot at and isn't coming): the digging goes on beside it.
+	var/datum/weakref/beast_let_be
 
 /datum/bot_step/paced/dig_out_ore/start(datum/bot_brain/bot)
 	bot.note_scanned_from(get_turf(bot.owner))
@@ -781,6 +961,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	wait_for = rand(3, 6)
 	return TRUE
 
+/// One look: a reason to go home ends the step; a beast near the face is seen to first (fight_fauna()), a tentacle on the way waited out, then sand if wanted,
+/// then one tile of rock or one step along the tunnel towards the seam. Square on, never on the diagonal (a tunnel has to be walkable back).
 /datum/bot_step/paced/dig_out_ore/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	if(bot.time_to_head_back())
@@ -790,9 +972,18 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// recharges). A miner kept digging with a goliath three tiles off, two shots between swings, and was held and beaten to death with the
 	// seam half dug (tank_disp6 run7, Terry Mwangi; 3 of 17 fauna deaths there were at the rock face).
 	var/mob/living/simple_animal/hostile/asteroid/beast = bot.fauna_close(5)
-	if(beast)
+	if(beast && beast_let_be?.resolve() != beast)
 		if(!bot.fight_fauna(beast))
 			return FALSE
+		// A beast across the glass or the lava, with no clear shot at it and no way to us: fight_fauna() says it's seen to whether or not a
+		// shot was taken, and a miner stood at the rock face for four game minutes watching one (Bot Shift batch bm5_ev1 run1, Lane Sorensen,
+		// 17 pacing hits). A few looks without a shot, and it goes on with the digging, as a player does with one that isn't coming.
+		if(bot.next_taser_time != shot_mark)
+			shot_mark = bot.next_taser_time
+			beast_looks = 0
+		else if(++beast_looks > BOT_MINER_BEAST_LOOKS)
+			bot_log(bot, "[beast] isn't coming and I can't get a shot at it - back to the digging")
+			beast_let_be = WEAKREF(beast)
 		wait_for = 3
 		return TRUE
 	var/obj/item/pickaxe/pick = bot.find_carried_tool(/obj/item/pickaxe)
@@ -902,6 +1093,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// Still running for it when the storm hits: the capsule, if it hasn't been tried.
 	return !istype(bot.current_goal, /datum/bot_goal/shelter_from_storm) || (storm.stage == MAIN_STAGE && storm != bot.capsule_tried_on && bot.find_carried_tool(/obj/item/survivalcapsule))
 
+/// The capsule if there's no roof near, else a walk to the nearest roof (shelter_from_storm).
 /datum/bot_duty/shelter_from_storm/try_start(datum/bot_brain/bot)
 	if(!bot.on_lavaland() || !bot_storm_over(bot.owner.z) || bot.in_mech())
 		return FALSE
@@ -944,6 +1136,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	braves_bad_air = TRUE
 	doing = "getting out of the storm"
 
+/// The nearest roof it can walk to, else a floor of the outpost by the dock.
 /datum/bot_goal/shelter_from_storm/resolve_target(datum/bot_brain/bot)
 	target = bot.nearest_on_foot(TYPE_PROC_REF(/datum/bot_brain, is_under_cover))
 	// The flood looks at 1,500 tiles, and with Lavaland's open caves that's a field's worth around it: a miner forty tiles from the outpost
@@ -1057,3 +1250,16 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 #undef BOT_MINER_SEAM_REST
 #undef BOT_MINER_SCANNER_RANGE
 #undef BOT_MINER_MANUAL_SCANNER_RANGE
+#undef BOT_MINER_FUTILE_SHOTS
+#undef BOT_MINER_FUTILE_REST
+#undef BOT_MINER_GET_UP_LOOKS
+#undef BOT_MINER_GET_UP_MEMORY
+#undef BOT_MINER_GEAR_REST
+#undef BOT_MINER_WAIT_LOOKS_FAR
+#undef BOT_MINER_WAIT_LOOKS_BOARDING
+#undef BOT_MINER_MIN_STAY
+#undef BOT_MINER_SHORT_TRIP
+#undef BOT_MINER_TANK_LOW
+#undef BOT_MINER_REST_BASE
+#undef BOT_MINER_REST_LONGEST
+#undef BOT_MINER_BEAST_LOOKS

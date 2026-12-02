@@ -9,6 +9,10 @@
 //  - the ruins are where the map put them (GLOB.ruin_landmarks), the nearest the base first, and one already seen is left for
 //    somebody else. Inside, it opens what can be opened and takes what's worth taking (bot_ruin_loot()), up to a bagful.
 //  - home, it says what it found. Risk and reward: nobody goes with the shuttle called, or hurt, or without a gun.
+//
+// How a bot comes to do this: a bot whose pursuit is "explore" (bot_pursuits.dm) gets the explore duty (try_start() below); a miner takes
+// it for Lavaland, anybody else is sent to space_ruins.dm. The ride down is goals/mining.dm's ride_mining_shuttle with the exploring subtype,
+// so the same rest after a trip that came to nothing keeps an explorer from going back and forth (miner_resting()).
 
 /// How long it stays down there.
 #define BOT_EXPLORE_TRIP (12 MINUTES)
@@ -16,6 +20,8 @@
 #define BOT_EXPLORE_RANGE 110 //routes stop at 250 steps, and most ruins further out are behind rock nobody digs through yet
 /// Things it brings back before it calls it a haul.
 #define BOT_EXPLORE_HAUL 5
+/// Looks, a second apart, an explorer gives itself to get up after the shuttle lands before the round goes on.
+#define BOT_EXPLORE_GET_UP_LOOKS 12
 
 /// Ruin landmarks somebody's been through already this round.
 GLOBAL_LIST_EMPTY(bot_ruins_explored)
@@ -50,6 +56,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 /datum/bot_duty/explore/next_look(datum/bot_brain/bot)
 	return rand(interval_min, interval_max) //once it's set out, the next thing follows straight on
 
+/// The exploring round. On Lavaland: the explorer suit, then a ruin (or the ride home if there's none or time's up). At the station: spoils to show off and hand in,
+/// then what a trip needs (access, kit, mask and tank, not resting from a trip that came to nothing) and the ride down. Not-miners go for a space ruin (try_space_ruin()).
 /datum/bot_duty/explore/try_start(datum/bot_brain/bot)
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
 		return FALSE
@@ -119,6 +127,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			bot.explore_blocked_until = world.time + 5 MINUTES
 			return FALSE
 		return bot.assign_goal(new /datum/bot_goal/dress_for_lavaland())
+	if(bot.miner_resting()) //up from a trip that came to nothing: not straight back down (goals/mining.dm note_trip_home())
+		bot.explore_blocked_until = world.time + 2 MINUTES
+		return FALSE
 	if(!bot.exploring_since)
 		bot_say(bot.owner, pick(";Heading down to Lavaland, gonna check out a ruin.", "Off exploring. Back in a bit.", ";Anyone want anything from Lavaland?"))
 	return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle/exploring("mining_away"))
@@ -157,6 +168,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	. = ..()
 	target = U
 
+/// No target once the unit has no explorer suit in it.
 /datum/bot_goal/explorer_suit_up/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/suit_storage_unit/U = target
 	if(QDELETED(U) || !istype(U.suit, /obj/item/clothing/suit/hooded/explorer))
@@ -202,12 +214,14 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	bot_log(bot, "put on [suit]")
 	return GOAL_STEP_SUCCESS
 
+/// Whether it can use the mining shuttle and lockers: a miner, or an ID with mining access.
 /datum/bot_brain/proc/has_mining_access()
 	if(is_miner())
 		return TRUE
 	var/obj/item/card/id/card = owner.get_idcard(FALSE)
 	return card && (ACCESS_MINING in card.access)
 
+/// Whether the trip is over: the shuttle called, a bagful, not exploring any more, the trip long enough, or hurt (under 60% health) or short of breath.
 /datum/bot_brain/proc/explore_time_up()
 	if(bot_going_home_soon() || length(spoils) >= BOT_EXPLORE_HAUL || pursuit != BOT_PURSUIT_EXPLORE)
 		return TRUE
@@ -416,11 +430,20 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	bot_tally("finds handed in")
 	return GOAL_STEP_SUCCESS
 
+/// Landed on Lavaland: the trip clock for the explorer (exploring_since) starts; then the next look of the exploring round.
 /datum/bot_goal/ride_mining_shuttle/exploring/on_success(datum/bot_brain/bot)
 	if(destination == "mining_away" && bot.on_lavaland())
 		bot.exploring_since = world.time
+	bot.continue_exploring_round()
+
+/// The next look of the explore duty after the shuttle has landed: once the explorer is up on its feet with what it dropped, as for a miner
+/// (continue_mining_round(), goals/mining.dm): a landing knocks down whoever isn't buckled.
+/datum/bot_brain/proc/continue_exploring_round(tries = 0)
+	if(tries < BOT_EXPLORE_GET_UP_LOOKS && still_getting_up())
+		addtimer(CALLBACK(src, PROC_REF(continue_exploring_round), tries + 1), 1 SECONDS)
+		return
 	var/datum/bot_duty/explore/duty = bot_duty_of(/datum/bot_duty/explore)
-	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+	continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), src))
 
 // ---------------------------------------------------------------------------------------------
 // In a ruin
@@ -444,11 +467,13 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	S.steps = list(new /datum/bot_step/paced/head_for_ruin(), new /datum/bot_step/paced/loot_ruin())
 	return list(S)
 
+/// The ruin is been through: nobody else goes.
 /datum/bot_goal/explore_ruin/on_success(datum/bot_brain/bot)
 	GLOB.bot_ruins_explored[ruin] = TRUE
 	bot_log(bot, "been through [ruin.ruin_template?.name || "a ruin"]")
 	bot_tally("ruins explored")
 
+/// The ruin is counted as been through too: no getting in, or a trip cut short, and nobody tries it again.
 /datum/bot_goal/explore_ruin/on_give_up(datum/bot_brain/bot)
 	GLOB.bot_ruins_explored[ruin] = TRUE
 
@@ -478,6 +503,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/turf/spot = get_turf(bot.current_goal?.target)
 	return spot && bot.owner.z == spot.z
 
+/// One look at the walk: by route if there is one, else as far as the ground goes toward the ruin, then the pick (or the accelerator) through the rock square on, never twice over
+/// the same tile more than twice. Gives up after six looks with no way on.
 /datum/bot_step/paced/head_for_ruin/do_click(datum/bot_brain/bot)
 	var/turf/spot = get_turf(bot.current_goal?.target)
 	var/mob/living/carbon/human/H = bot.owner
@@ -625,6 +652,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	wait_for = 10
 	return TRUE
 
+/// One look: open a closet or crate nearby it hasn't tried, else walk to and take the nearest thing worth having (one of each kind); ends with a bagful, the trip over or nothing left.
 /datum/bot_step/paced/loot_ruin/do_click(datum/bot_brain/bot)
 	if(length(bot.spoils) >= BOT_EXPLORE_HAUL || bot.explore_time_up())
 		return FALSE
@@ -689,6 +717,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/await_transfer/access(add_access, access_names))
 	return list(S)
 
+/// Nothing to fall back to (it isn't a job transfer): it goes without.
 /datum/bot_goal/job_transfer/access/on_give_up(datum/bot_brain/bot)
 	return //no job to fall back on: it goes without
 
@@ -701,6 +730,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	add_access = accesses
 	access_names = names
 
+/// Card down at the HoP's door and the ask on the radio (to the Captain if there's no HoP); three minutes for somebody to come.
 /datum/bot_step/paced/await_transfer/access/start(datum/bot_brain/bot)
 	var/obj/item/card/id/card = bot.card_in_hand()
 	if(!card || !bot.owner.dropItemToGround(card))
@@ -716,6 +746,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	bot_log(bot, "left [card] for the HoP, for [access_names] access")
 	return TRUE
 
+/// The card picked up again; SUCCESS if the access was added.
 /datum/bot_step/paced/await_transfer/access/finish(datum/bot_brain/bot)
 	var/got_it = transfer?.done
 	bot.check_card_back(transfer?.card)
@@ -727,3 +758,4 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 #undef BOT_EXPLORE_TRIP
 #undef BOT_EXPLORE_RANGE
 #undef BOT_EXPLORE_HAUL
+#undef BOT_EXPLORE_GET_UP_LOOKS

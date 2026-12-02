@@ -13,6 +13,11 @@
 //  - Back: with a box worth bringing, or the cell or the armour run down, aboard again, out, and the ride up. At the station the box is
 //    set down on the redemption machine's input, where the machine empties it (ore_redemption/process()); the clamp takes it back up
 //    and the Ripley goes back on its charger.
+//
+// How a bot comes to do this: is_mech_miner() picks the one miner who works the Ripley; the mining duty (goals/mining.dm try_start()) calls
+// mech_mining_on_lavaland() down there, and mech_station_chores() and mech_take_down() at the station, before it sends anybody down. The
+// mech_errand goals are one step each that runs its stages a look at a time with addtimer (again(), carry_on()). The shuttle rides themselves
+// are ride_mining_shuttle's (mining.dm), so the same rest after a trip that came to nothing applies to the pilot.
 
 /// Ore in the box that's a load worth taking up.
 #define BOT_MECH_LOAD 150
@@ -21,7 +26,7 @@
 /// The cell's share at which it heads back, and the share it wants before it goes down again.
 #define BOT_MECH_LOW_CELL 0.35
 #define BOT_MECH_READY_CELL 0.6
-/// A tank this full is full enough for a trip (they come at 1,013 kPa).
+/// A tank this full (kPa) is full enough for a trip (they come at 1,013 kPa).
 #define BOT_MECH_TANK_FULL 900
 /// Ore in the box worth a drive to the redemption machine.
 #define BOT_MECH_WORTH_UNLOADING 10
@@ -35,6 +40,9 @@
 #define BOT_MECH_RETREATS 5
 /// What the Ripley's scanner reads: the whole screen, like the manual one (mecha_equipment/mining_scanner).
 #define BOT_MECH_SCANNER_RANGE 7
+/// How long it leaves a Ripley alone after an errand for it came to nothing (no way to it, a flat cell): this, doubled for each time in a row up to
+/// eight times as long, and the mining goes on foot meanwhile.
+#define BOT_MECH_GIVE_UP_REST (2 MINUTES)
 
 /// The bot miner who works the Ripley.
 GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
@@ -47,7 +55,11 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	/// It's called this trip done: home it goes, whatever a refill at the outpost does for its tank in the meantime. Topped up there with 134
 	/// ore in the box, the pilot set off again, lost the Ripley on the shuttle, and the ore never came up (Bot Shift, 2026-11-12).
 	var/mech_trip_over = FALSE
+	/// Until when the pilot doesn't go for a top-up of its tank again (mech_top_up_tank()).
 	var/mech_refill_tried_until = 0
+	/// Ripleys (REF) it has given up an errand for: how many times in a row, and until when mining_ripley() passes it over.
+	var/list/mech_give_ups
+	var/list/mech_given_up_until
 
 /// Whether this is the miner who works the Ripley: whoever it already is, or this one if that one's gone. In the gym, one per arena.
 /datum/bot_brain/proc/is_mech_miner()
@@ -95,7 +107,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 			continue
 		if(gym_run && get_area(R) != get_area(owner))
 			continue
-		if(taken_by_another(R))
+		if(taken_by_another(R) || LAZYACCESS(mech_given_up_until, REF(R)) > world.time)
 			continue
 		var/dist = get_dist(here, R)
 		if(!best || dist < best_dist)
@@ -135,6 +147,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 			return assign_goal(new /datum/bot_goal/mech_mine(R))
 		if(in_mech())
 			climb_out_of_mech()
+		mining_home_reason = "the Ripley's trip is over"
 		return assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
 	if(!heading_back)
 		return assign_goal(new /datum/bot_goal/mech_mine(R))
@@ -152,6 +165,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 		return near ? assign_goal(new /datum/bot_goal/walk_up_to(near)) : FALSE
 	if(in_mech())
 		climb_out_of_mech()
+	mining_home_reason = "the Ripley's trip is over"
 	return assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
 
 /// At the station, before anything else on the mining round: the box unloaded, a box found, the cell charged. TRUE if it's started on one.
@@ -265,6 +279,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	mech = R
 	target = R
 
+/// No target (the goal gives up) once the Ripley is gone or somebody else is driving it.
 /datum/bot_goal/mech_errand/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(mech) || (mech.occupant && mech.occupant != bot.owner))
 		target = null
@@ -275,7 +290,20 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	return list(S)
 
 /datum/bot_goal/mech_errand/on_success(datum/bot_brain/bot)
+	if(mech)
+		LAZYREMOVE(bot.mech_give_ups, REF(mech))
 	bot.continue_mining_round()
+
+/// A Ripley it can't get to (left a hundred tiles out when its pilot was thrown out, behind rock): the next look found the same one and sent
+/// the miner for it again, for 19 minutes of Bot Shift batch bm5_before_1 run4 (Kit Brannigan, "no path to the volcanic floor") with no mining
+/// done. It's passed over for a while, longer each time, and the miner digs on foot.
+/datum/bot_goal/mech_errand/on_give_up(datum/bot_brain/bot)
+	if(!mech)
+		return
+	var/fails = LAZYACCESS(bot.mech_give_ups, REF(mech)) + 1
+	LAZYSET(bot.mech_give_ups, REF(mech), fails)
+	LAZYSET(bot.mech_given_up_until, REF(mech), world.time + (BOT_MECH_GIVE_UP_REST << min(fails - 1, 3)))
+	bot_log(bot, "MECH: giving up on [mech] for [round((BOT_MECH_GIVE_UP_REST << min(fails - 1, 3)) / 600)] min")
 
 /// The stages, one look each. Each errand fills in what happens once it's aboard (stage "work").
 /datum/bot_step/mech_errand
@@ -299,6 +327,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(result != GOAL_STEP_PENDING)
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
+/// Board the Ripley first (a flat cell is left alone), then hand the rest to the errand's own work().
 /datum/bot_step/mech_errand/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/mech_errand/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.mech) || ++actions > 900)
@@ -554,6 +583,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(!box || !machine)
 		target = null
 
+/// The nearest working ore redemption machine on the same level, or null.
 /proc/bot_nearest_ore_machine(atom/A)
 	var/obj/machinery/mineral/ore_redemption/best
 	for(var/obj/machinery/mineral/ore_redemption/O as anything in bot_instances_of(/obj/machinery/mineral/ore_redemption))
@@ -648,3 +678,4 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 #undef BOT_MECH_RETREAT
 #undef BOT_MECH_RETREATS
 #undef BOT_MECH_SCANNER_RANGE
+#undef BOT_MECH_GIVE_UP_REST

@@ -2,6 +2,9 @@
 // possible"). A goliath killed, its hide cut off it with the survival knife (butchering: harm intent, the knife on the body, a few seconds),
 // and the hide strapped onto the Ripley (armor_plate.dm: up to three, melee 10, bullet and laser 5 each) or, on foot, onto the explorer
 // suit (up to three, melee 10 each). A pilot gets out of the mech for it and back in after, as a player does.
+//
+// How a bot comes to do this: the mining duty on Lavaland (goals/mining.dm try_start()) asks try_goliath_plates() every ten seconds or so,
+// before the mech miner's work and the walk to the next face; it starts the goal when a dead goliath is in sight with its hide on it.
 
 /datum/bot_brain
 	var/next_plates_look = 0
@@ -70,12 +73,14 @@
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Back into the Ripley it got out of, wherever this ended.
 /datum/bot_goal/goliath_plates/on_give_up(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	// Back in the mech it got out of, wherever this ended
 	if(mech && !bot.in_mech() && !QDELETED(mech) && bot.owner.Adjacent(mech))
 		bot.climb_into_mech(mech)
 
+/// One look: out of the Ripley first if it's in one, then cut the hide off, pick it up, strap it on, and back in. Something else coming ends it, leaving the hide.
 /datum/bot_goal/goliath_plates/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	if(H.incapacitated())

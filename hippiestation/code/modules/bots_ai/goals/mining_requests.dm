@@ -2,6 +2,9 @@
 // CE round (2026-11-05) and nobody answered: there was a call for Science and for Cargo, and none for the miners. A miner hears it,
 // says what it'll do (or that the silo has plenty already), and digs that first: the same list the lathes add to when they run short
 // (GLOB.bot_wanted_minerals, goals/mining.dm), which the miners' scanner sorts its seams by.
+//
+// How a bot comes to do this: /datum/bot_request_kind/mining plugs into the request system (bot_requests.dm): a radio or spoken line that
+// matches() reaches every miner within hearing, which says its ack_for() and attends() it. The digging itself is goals/mining.dm's.
 
 /// What people call each material, to the material.
 GLOBAL_LIST_INIT(bot_material_words, list(
@@ -21,6 +24,7 @@ GLOBAL_LIST_INIT(bot_any_material_words, list("materials", "mats", "minerals", "
 	precedence = 9
 	doing = "digging what somebody asked for"
 
+/// A line about materials or ore that names Mining (or is said to a miner by name).
 /datum/bot_request_kind/mining/matches(lower_msg, named, turf/near)
 	if(!bot_text_has_any(lower_msg, GLOB.bot_any_material_words) && !length(bot_materials_named(lower_msg)))
 		return FALSE
@@ -33,12 +37,14 @@ GLOBAL_LIST_INIT(bot_any_material_words, list("materials", "mats", "minerals", "
 		if(bot_text_has_any(lower_msg, list(word)))
 			.[GLOB.bot_material_words[word]] = TRUE
 
+/// The materials asked for (a list, material -> TRUE); a plain "materials" means what the lathes go through first.
 /datum/bot_request_kind/mining/read_details(datum/bot_request/R, lower_msg)
 	var/list/mats = bot_materials_named(lower_msg)
 	if(!length(mats)) //just "materials": what the lathes go through first
 		mats = list(MAT_METAL = TRUE, MAT_GLASS = TRUE, MAT_SILVER = TRUE, MAT_GOLD = TRUE)
 	R.detail = mats
 
+/// What a miner says back: the silo has plenty, or which of them it will dig first (on the rock, or heading down).
 /datum/bot_request_kind/mining/ack_for(datum/bot_brain/bot, datum/bot_request/R)
 	var/list/short = bot.materials_short_in_silo(R.detail)
 	if(!length(short))
@@ -48,6 +54,7 @@ GLOBAL_LIST_INIT(bot_any_material_words, list("materials", "mats", "minerals", "
 		return pick("On it, I'll dig [names] first.", "I'm on the rock, I'll look for [names].", "Got it, [names] next.")
 	return pick("Heading down, I'll get you [names].", "Will do, [names] when I'm down there.", "Sure, I'll bring up [names].")
 
+/// Puts what the silo is short of on the wanted list, which the scanner's seam score looks at (bot_mineral_wanted()).
 /datum/bot_request_kind/mining/attend(datum/bot_brain/bot, datum/bot_request/R)
 	var/list/short = bot.materials_short_in_silo(R.detail)
 	for(var/mat in short)
