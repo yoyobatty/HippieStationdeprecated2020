@@ -12,19 +12,25 @@
 // (engine_alarm, setup_tesla_engine.dm) and put the supermatter's loop back as they find it (the supermatter duty walks its
 // checklist again, setup_supermatter.dm). A loose ball everybody keeps clear of (bot_hazards.dm). Whether the engineers get there
 // in time is the round's business.
+//
+// Entry points: /datum/bot_sabotage/engine (goals/sabotage.dm picks it); bot_notice_loose_engine() is called from the hazards look
+// (bot_hazards.dm).
 
 /// Between one press of the accelerator's Add Strength button and the next.
 #define BOT_PA_CLICK_GAP 4
 
+/// The engine let loose: the tesla's emitters off and the accelerator up, or the supermatter's loop switched off.
 /datum/bot_sabotage/engine
 	id = "engine"
 	name = "the engine let loose"
 
+/// 0 with nothing to switch off; engineers 5, anybody else 1.
 /datum/bot_sabotage/engine/weight(datum/bot_brain/bot)
 	if(!length(bot.engine_sabotage_targets()))
 		return 0
 	return (bot.work_role() in list("Station Engineer", "Chief Engineer", "Atmospheric Technician")) ? 5 : 1
 
+/// The goal for what there is to switch off.
 /datum/bot_sabotage/engine/start(datum/bot_brain/bot)
 	var/list/targets = bot.engine_sabotage_targets()
 	return length(targets) ? bot.assign_goal(new /datum/bot_goal/sabotage_engine(targets, src)) : FALSE
@@ -88,24 +94,31 @@
 			return R
 	return null
 
+/// Walking round the engine's parts one by one and switching each off (or the accelerator up), with nobody watching.
 /datum/bot_goal/sabotage_engine
 	doing = "checking on the engine"
 	breaks_in = TRUE
+	/// The parts to switch off or turn up.
 	var/list/parts
+	/// The act this counts as.
 	var/datum/bot_sabotage/act
+	/// Parts done so far.
 	var/done = 0
 
+/// `targets`: the parts; `A`: the act.
 /datum/bot_goal/sabotage_engine/New(list/targets, datum/bot_sabotage/A)
 	. = ..()
 	parts = targets
 	act = A
 
+/// The first part still there.
 /datum/bot_goal/sabotage_engine/resolve_target(datum/bot_brain/bot)
 	for(var/atom/A as anything in parts)
 		if(!QDELETED(A))
 			target = A
 			return
 
+/// A radiation suit first if any of it is in among the crystal's radiation, then a walk and a switch for each part.
 /datum/bot_goal/sabotage_engine/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = list()
@@ -126,6 +139,7 @@
 	if(target)
 		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
 
+/// Counts the act done, if it did at least one part, and lays low.
 /datum/bot_goal/sabotage_engine/on_success(datum/bot_brain/bot)
 	if(!done)
 		return
@@ -135,21 +149,29 @@
 /// At one of them: nobody looking, and it's off (or the accelerator's up).
 /datum/bot_step/paced/sabotage_switch_off
 	max_clicks = 40
+	/// The goal.
 	var/datum/bot_goal/sabotage_engine/goal
+	/// The part this step is at.
 	var/atom/part
+	/// When it started waiting for nobody to be watching.
 	var/waiting_since = 0
+	/// Whether it's done this one.
 	var/switched = FALSE
+	/// Whether an engineer caught it at it.
 	var/caught = FALSE
 
+/// `G`: the goal; `A`: the part this step switches off.
 /datum/bot_step/paced/sabotage_switch_off/New(datum/bot_goal/sabotage_engine/G, atom/A)
 	. = ..()
 	goal = G
 	part = A
 
+/// Starts the wait for nobody to be watching.
 /datum/bot_step/paced/sabotage_switch_off/start(datum/bot_brain/bot)
 	waiting_since = world.time
 	return TRUE
 
+/// Gives up the act (ten minutes) if an engineer's just caught it at it; waits for nobody watching; then one switch (the accelerator a press a click) and the call-in.
 /datum/bot_step/paced/sabotage_switch_off/do_click(datum/bot_brain/bot)
 	if(switched || QDELETED(part) || !bot.owner.Adjacent(part))
 		return FALSE
@@ -197,6 +219,7 @@
 	bot_witness_sabotage(bot.owner, "is messing with the engine", TRUE)
 	return FALSE
 
+/// FAIL if it was caught; otherwise SUCCESS even if this part couldn't be got at: the next one is still worth trying.
 /datum/bot_step/paced/sabotage_switch_off/finish(datum/bot_brain/bot)
 	if(caught)
 		return GOAL_STEP_FAIL
@@ -204,8 +227,10 @@
 
 /// Into a radiation suit before going in among a running crystal's radiation: fetched from a radiation closet if it hasn't one.
 /datum/bot_step/suit_up_for_rads
+	/// Whether it's been for a suit.
 	var/fetched = FALSE
 
+/// The radiation suit and hood on, from its bag or from one fetched (once). FAIL if it can't get into one.
 /datum/bot_step/suit_up_for_rads/execute(datum/bot_brain/bot)
 	if(bot_rad_suited(bot.owner))
 		return GOAL_STEP_SUCCESS

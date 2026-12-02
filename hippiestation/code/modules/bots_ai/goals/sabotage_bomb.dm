@@ -5,6 +5,9 @@
 // And the crew's side, for anybody's bomb: a tank bomb with its timer running, lying where somebody can see it, isn't left. Somebody
 // with the nerve for it (Security, or an engineer who's steady) goes and takes the timer off, which is what stops one (the valve's
 // "Remove" for the device, transfer_valve.dm); everybody else shouts, calls it in, and gets well away.
+//
+// Entry points: /datum/bot_sabotage/maxcap (goals/sabotage.dm picks it, goals/toxins.dm makes the bomb it asks for); the crew's side is
+// mind_ticking_bombs(), called from the reflexes (bot_reflexes.dm).
 
 /// How long a saboteur's bomb is set for: time to be well clear of a maxcap. In the timer's ticks, two seconds each (assembly/timer.dm
 /// process()): two minutes.
@@ -20,7 +23,9 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 /datum/bot_brain
 	/// A saboteur scientist: the toxins lab's next bomb is for Security.
 	var/wants_maxcap = FALSE
+	/// When it started waiting for the lab's bomb, for BOT_MAXCAP_PATIENCE.
 	var/maxcap_wanted_at = 0
+	/// Not before this: when it next looks for a ticking bomb.
 	var/next_bomb_look = 0
 
 /// The bomb it's carrying with a timer on it, ready.
@@ -32,10 +37,12 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 		return armed_bomb
 	return null
 
+/// A tank bomb with a timer left in Security or on the Bridge: the toxins lab's next one, kept.
 /datum/bot_sabotage/maxcap
 	id = "maxcap"
 	name = "a bomb in Security or on the Bridge"
 
+/// With a timed bomb on it, 10. A scientist whose lab hasn't finished its bomb (or that's waiting for one): 5.
 /datum/bot_sabotage/maxcap/weight(datum/bot_brain/bot)
 	if(bot.carried_timer_bomb())
 		return 10
@@ -47,6 +54,7 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 		return 0
 	return 5
 
+/// With the bomb: the plant goal. Without: it asks the toxins duty for one (wants_maxcap) and waits.
 /datum/bot_sabotage/maxcap/start(datum/bot_brain/bot)
 	var/obj/item/transfer_valve/V = bot.carried_timer_bomb()
 	if(V)
@@ -83,28 +91,36 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 				return T
 	return null
 
+/// Taking the bomb to a spot in Security or on the Bridge, setting its timer and leaving it.
 /datum/bot_goal/sabotage_plant_bomb
 	doing = "dropping something off"
 	breaks_in = TRUE
+	/// The bomb it's taking.
 	var/obj/item/transfer_valve/bomb
+	/// Where it leaves it.
 	var/turf/spot
+	/// The act this counts as.
 	var/datum/bot_sabotage/act
 
+/// `V`: the bomb; `T`: where to leave it; `A`: the act.
 /datum/bot_goal/sabotage_plant_bomb/New(obj/item/transfer_valve/V, turf/T, datum/bot_sabotage/A)
 	. = ..()
 	bomb = V
 	spot = T
 	act = A
 
+/// The spot, while the bomb's still there.
 /datum/bot_goal/sabotage_plant_bomb/resolve_target(datum/bot_brain/bot)
 	if(!QDELETED(bomb) && spot)
 		target = spot
 
+/// Get the bomb into its hands, walk to the spot, set it.
 /datum/bot_goal/sabotage_plant_bomb/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = list(new /datum/bot_step/fetch_bomb(src), new /datum/bot_step/move_to(), new /datum/bot_step/paced/sabotage_set_bomb(src))
 	return list(S)
 
+/// Counts the act done and runs from the blast.
 /datum/bot_goal/sabotage_plant_bomb/on_success(datum/bot_brain/bot)
 	bot.armed_bomb = null //it's meant to be left there now (toxins.dm mind_armed_bomb())
 	bot.wants_maxcap = FALSE
@@ -113,12 +129,15 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 
 /// In its hands, if it's been put down.
 /datum/bot_step/fetch_bomb
+	/// The goal, for its bomb.
 	var/datum/bot_goal/sabotage_plant_bomb/goal
 
+/// `G`: the goal, for the bomb.
 /datum/bot_step/fetch_bomb/New(datum/bot_goal/sabotage_plant_bomb/G)
 	. = ..()
 	goal = G
 
+/// SUCCESS with the bomb carried; with it on the floor, a trip to pick it up.
 /datum/bot_step/fetch_bomb/execute(datum/bot_brain/bot)
 	var/obj/item/transfer_valve/V = goal.bomb
 	if(QDELETED(V))
@@ -132,18 +151,24 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 /// Nobody looking, it goes down and the timer starts.
 /datum/bot_step/paced/sabotage_set_bomb
 	max_clicks = 40
+	/// The goal, for its bomb.
 	var/datum/bot_goal/sabotage_plant_bomb/goal
+	/// When it started waiting for the room to empty.
 	var/waiting_since = 0
+	/// Whether it's set the timer and put it down.
 	var/set_it = FALSE
 
+/// `G`: the goal, for the bomb.
 /datum/bot_step/paced/sabotage_set_bomb/New(datum/bot_goal/sabotage_plant_bomb/G)
 	. = ..()
 	goal = G
 
+/// Starts the wait for the room to thin out.
 /datum/bot_step/paced/sabotage_set_bomb/start(datum/bot_brain/bot)
 	waiting_since = world.time
 	return TRUE
 
+/// Nobody watching (or patience out): the timer secured, set to BOT_BOMB_FUSE and started, the bomb put down, admins told.
 /datum/bot_step/paced/sabotage_set_bomb/do_click(datum/bot_brain/bot)
 	var/obj/item/transfer_valve/V = goal.bomb
 	if(set_it || QDELETED(V) || !bot.is_carried(V))
@@ -170,6 +195,7 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 	bot_witness_sabotage(bot.owner, "left a bomb")
 	return FALSE
 
+/// SUCCESS if the bomb's down with its timer running.
 /datum/bot_step/paced/sabotage_set_bomb/finish(datum/bot_brain/bot)
 	return set_it ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -177,6 +203,7 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 // The crew's side: a ticking bomb
 // ---------------------------------------------------------------------------------------------
 
+/// A timer going inside a tank-bomb valve is noted for the bots (GLOB.bot_ticking_bombs), so the crew can spot it.
 /obj/item/assembly/timer/process()
 	. = ..()
 	if(timing && istype(loc, /obj/item/transfer_valve) && length(GLOB.bot_brains))
@@ -205,6 +232,7 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 		return react_to_bomb(V)
 	return FALSE
 
+/// What the crew do about a ticking bomb they can see: the brave go and pull its timer, the rest shout and run (and for a blob bomb, only keep clear).
 /datum/bot_brain/proc/react_to_bomb(obj/item/transfer_valve/V)
 	if(istype(current_goal, /datum/bot_goal/defuse_bomb) || istype(current_goal, /datum/bot_goal/run_from) || istype(current_goal, /datum/bot_goal/sabotage_plant_bomb))
 		return FALSE
@@ -223,6 +251,7 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 		bot_say(owner, pick(";There's a bomb in [get_area_name(V, TRUE)]! It's ticking!", ";BOMB! [get_area_name(V, TRUE)]! Everybody out!", "Bomb! Run!"), TRUE)
 	return run_from(V, "a ticking bomb")
 
+/// Going to a ticking tank bomb to take its timer off.
 /datum/bot_goal/defuse_bomb
 	doing = "pulling a bomb's timer"
 	exclusive = TRUE
@@ -230,19 +259,23 @@ GLOBAL_LIST_EMPTY(bot_ticking_bombs)
 	braves_bad_air = TRUE
 	breaks_in = TRUE
 
+/// `V`: the bomb.
 /datum/bot_goal/defuse_bomb/New(obj/item/transfer_valve/V)
 	. = ..()
 	target = V
 
+/// The bomb, while it's still ticking.
 /datum/bot_goal/defuse_bomb/resolve_target(datum/bot_brain/bot)
 	if(!bot_bomb_ticking(target))
 		target = null
 
+/// The walk and the timer.
 /datum/bot_goal/defuse_bomb/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/pull_bomb_timer())
 	return list(S)
 
+/// The timer off the valve, as the valve's "Remove" does; the bomb's safe. SUCCESS if it's off (or somebody else got it).
 /datum/bot_step/pull_bomb_timer/execute(datum/bot_brain/bot)
 	var/obj/item/transfer_valve/V = bot.current_goal?.target
 	if(QDELETED(V) || !bot.owner.Adjacent(V))

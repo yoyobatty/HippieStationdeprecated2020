@@ -7,6 +7,9 @@
 //  - Beaten down itself, it goes into Reviving Stasis, plays dead, and gets back up when that's ready.
 //  - Kill objectives go the same way, and steal objectives go through the traitor's goal. Those it has no way of doing yet are
 //    left alone, as with traitors (goals/traitor.dm).
+//
+// Entry points: bot_make_changelings() or the changeling antagonist's on_gain() sets is_changeling; /datum/bot_duty/changeling asks for
+// prey every 30-90 s; mind_stasis() is called from the brain's reflex loop (bot_brain.dm) when it's beaten down.
 
 /// The earliest a changeling starts feeding, after arriving.
 #define BOT_LING_SETTLE_IN (6 MINUTES)
@@ -36,6 +39,7 @@
 		H.bot_brain.become_changeling()
 		. += H
 
+/// Gives it the changeling datum, the kit that comes with it not counting as a tell.
 /datum/bot_brain/proc/become_changeling()
 	being_issued_kit = TRUE
 	owner.mind.add_antag_datum(/datum/antagonist/changeling)
@@ -53,9 +57,11 @@
 	B.traitor_business_after = world.time + BOT_LING_SETTLE_IN + rand(0, 4 MINUTES)
 	bot_log(B, "I'm a changeling: [jointext(B.objective_list(), "; ")]")
 
+/// Its changeling datum, or null.
 /datum/bot_brain/proc/ling_datum()
 	return owner.mind?.has_antag_datum(/datum/antagonist/changeling) || null
 
+/// The purchased power of that type, or null.
 /datum/bot_brain/proc/ling_power(power_type)
 	var/datum/antagonist/changeling/ling = ling_datum()
 	return ling && (locate(power_type) in ling.purchasedpowers)
@@ -77,6 +83,7 @@
 			put_away(owner.get_active_held_item())
 	ling_use(/datum/action/changeling/weapon/arm_blade)
 
+/// The blade back in, if it's out.
 /datum/bot_brain/proc/ling_retract_blade()
 	var/obj/item/melee/arm_blade/blade = locate() in owner.held_items
 	if(!blade)
@@ -111,6 +118,7 @@
 /datum/bot_brain/proc/ling_still_hungry()
 	return is_changeling && absorbed < BOT_LING_APPETITE
 
+/// The hive's business, asked every 30-90 s once the settling-in's over: an absorb or kill objective, a steal goal, then feeding on anybody (up to BOT_LING_APPETITE).
 /datum/bot_duty/changeling
 	name = "the hive's business"
 	tier = BOT_DUTY_URGENT //the work tier never comes round for anybody with a job that's never finished
@@ -118,9 +126,11 @@
 	interval_min = 300
 	interval_max = 900
 
+/// Every bot: a changeling made mid-round is the bot it always was (try_start() checks).
 /datum/bot_duty/changeling/applies_to(datum/bot_brain/bot)
 	return TRUE //a mid-round changeling's the same bot it always was: worked out in try_start()
 
+/// The first objective not parked that has a goal, then prey. FALSE if it isn't a changeling yet.
 /datum/bot_duty/changeling/try_start(datum/bot_brain/bot)
 	if(!bot.is_changeling || world.time < bot.traitor_business_after)
 		return FALSE
@@ -147,21 +157,27 @@
 			return bot.assign_goal(new /datum/bot_goal/traitor_kill/ling(null, prey))
 	return FALSE
 
+/// Going after prey: the blade, the blows until they're down, then the absorb.
 /datum/bot_goal/traitor_kill/ling
+	/// The one it's feeding on.
 	var/mob/living/carbon/human/prey
 
+/// `O`: the objective (null for plain feeding); `H`: the prey.
 /datum/bot_goal/traitor_kill/ling/New(datum/objective/O, mob/living/carbon/human/H)
 	. = ..(O)
 	prey = H
 
+/// The prey.
 /datum/bot_goal/traitor_kill/ling/victim()
 	return prey
 
+/// Stalk, strike (until they're down, not dead), absorb.
 /datum/bot_goal/traitor_kill/ling/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_kill/S = new
 	S.steps = list(new /datum/bot_step/paced/stalk(), new /datum/bot_step/paced/strike/ling(), new /datum/bot_step/paced/ling_absorb())
 	return list(S)
 
+/// Parks the objective (or, with none, the whole business) BOT_LING_PARK; the blade in; lets go.
 /datum/bot_goal/traitor_kill/ling/on_give_up(datum/bot_brain/bot)
 	if(objective)
 		LAZYSET(bot.objectives_parked, objective, world.time + BOT_LING_PARK)
@@ -170,16 +186,19 @@
 	bot.ling_retract_blade()
 	bot.owner.stop_pulling()
 
+/// A BOT_LING_DIGEST wait before the next.
 /datum/bot_goal/traitor_kill/ling/on_success(datum/bot_brain/bot)
 	bot.traitor_business_after = world.time + BOT_LING_DIGEST + rand(0, 3 MINUTES)
 
 /// Until they're down: it wants them in one piece.
 /datum/bot_step/paced/strike/ling
 
+/// The blade grown on a free hand.
 /datum/bot_step/paced/strike/ling/start(datum/bot_brain/bot)
 	bot.ling_grow_blade()
 	return TRUE
 
+/// Blows with the blade until they're down; a chase if they run. FALSE once they're down or got away.
 /datum/bot_step/paced/strike/ling/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/V = G?.victim()
@@ -204,6 +223,7 @@
 	wait_for = CLICK_CD_MELEE
 	return TRUE
 
+/// The blade back in. SUCCESS if they're down.
 /datum/bot_step/paced/strike/ling/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	bot.stop_pursuit()
@@ -217,14 +237,18 @@
 /// A pull, tightened twice to a kill grip a few seconds at a time, and then the proboscis.
 /datum/bot_step/paced/ling_absorb
 	max_clicks = 20
+	/// Whether the absorb itself has begun.
 	var/started = FALSE
+	/// Times it's tightened the grab.
 	var/grips = 0
 
+/// Nothing started yet.
 /datum/bot_step/paced/ling_absorb/start(datum/bot_brain/bot)
 	started = FALSE
 	grips = 0
 	return TRUE
 
+/// A grab tightened to a kill grip (a pause each), then Absorb DNA, and a wait through the fifteen seconds of it.
 /datum/bot_step/paced/ling_absorb/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/V = G?.victim()
@@ -256,6 +280,7 @@
 	wait_for = 1 SECONDS
 	return TRUE
 
+/// Intent back, let go. SUCCESS if they're a husk; counts it.
 /datum/bot_step/paced/ling_absorb/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/V = G?.victim()

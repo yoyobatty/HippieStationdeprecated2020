@@ -2,6 +2,9 @@
 // the face joins, unless they're Command or have a mindshield in them. So a head revolutionary keeps its job for a while, and
 // catches people on their own. Once there's enough of them, or it's been long enough, the whole lot go after the heads of staff,
 // which is what the team's objectives ask for (/datum/objective/mutiny). Everybody else finds out the way anybody does.
+//
+// Entry points: bot_start_revolution() or a head revolutionary's on_gain() starts the clock; /datum/bot_duty/revolution is asked every
+// 10-30 s: recruiting (heads only), then the uprising.
 
 /// The earliest anybody gets flashed, after the revolution starts.
 #define BOT_REV_SETTLE_IN (5 MINUTES)
@@ -89,6 +92,7 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 			return nearest
 	return null
 
+/// The revolution, asked every 10-30 s of a revolutionary: the uprising once there are enough of them (or it's late), and for a head, recruiting.
 /datum/bot_duty/revolution
 	name = "the revolution"
 	tier = BOT_DUTY_URGENT
@@ -96,6 +100,7 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 	interval_min = 100
 	interval_max = 300
 
+/// Uprising against the nearest head of staff it can walk to; otherwise a head revolutionary flashes the nearest recruit it can reach.
 /datum/bot_duty/revolution/try_start(datum/bot_brain/bot)
 	if(world.time < bot.rev_next_work)
 		return FALSE
@@ -116,26 +121,33 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 /// Somebody caught on their own, and a flash in the face.
 /datum/bot_goal/traitor_kill/recruit
 	doing = "looking for somebody"
+	/// Who it's flashing.
 	var/mob/living/carbon/human/mark
 
+/// `H`: who to flash.
 /datum/bot_goal/traitor_kill/recruit/New(mob/living/carbon/human/H)
 	. = ..(null)
 	mark = H
 
+/// The recruit.
 /datum/bot_goal/traitor_kill/recruit/victim()
 	return mark
 
+/// Stalk until there's a moment, then flash.
 /datum/bot_goal/traitor_kill/recruit/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_kill/S = new
 	S.steps = list(new /datum/bot_step/paced/stalk(), new /datum/bot_step/paced/flash_recruit())
 	return list(S)
 
+/// Nothing: the next recruit is rev_next_work's.
 /datum/bot_goal/traitor_kill/recruit/on_give_up(datum/bot_brain/bot)
 	return
 
+/// The flash in the face.
 /datum/bot_step/paced/flash_recruit
 	max_clicks = 4
 
+/// A flash a click, up to four. FALSE once they've turned, or the flash is burnt out or they're out of reach.
 /datum/bot_step/paced/flash_recruit/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/carbon/human/V = G?.victim()
@@ -147,6 +159,7 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 	wait_for = CLICK_CD_MELEE
 	return TRUE
 
+/// SUCCESS if they joined (counted).
 /datum/bot_step/paced/flash_recruit/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/carbon/human/V = G?.victim()
@@ -160,34 +173,44 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 /// In the open, by now. Fists if that's all there is: there's a lot of them.
 /datum/bot_goal/traitor_kill/uprising
 	doing = "going after a head of staff"
+	/// The head of staff it's after.
 	var/mob/living/carbon/human/head
 
+/// `H`: the head of staff.
 /datum/bot_goal/traitor_kill/uprising/New(mob/living/carbon/human/H)
 	. = ..(null)
 	head = H
 
+/// The head.
 /datum/bot_goal/traitor_kill/uprising/victim()
 	return head
 
+/// Go after them, strike.
 /datum/bot_goal/traitor_kill/uprising/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_kill/S = new
 	S.steps = list(new /datum/bot_step/paced/go_after(), new /datum/bot_step/paced/strike())
 	return list(S)
 
+/// A minute before the next try.
 /datum/bot_goal/traitor_kill/uprising/on_give_up(datum/bot_brain/bot)
 	bot.rev_next_work = world.time + 1 MINUTES
 
+/// Counted.
 /datum/bot_goal/traitor_kill/uprising/on_success(datum/bot_brain/bot)
 	bot_tally("heads of staff brought down")
 
+/// Following the victim until it's beside them.
 /datum/bot_step/paced/go_after
 	max_clicks = 100
+	/// Whether it got beside them.
 	var/caught_up = FALSE
 
+/// Not there yet.
 /datum/bot_step/paced/go_after/start(datum/bot_brain/bot)
 	caught_up = FALSE
 	return TRUE
 
+/// A look every two seconds; FALSE once beside them, or with no way (by doors its card opens) or they're gone.
 /datum/bot_step/paced/go_after/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/V = G?.victim()
@@ -204,6 +227,7 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 	wait_for = 20
 	return TRUE
 
+/// SUCCESS if it caught up.
 /datum/bot_step/paced/go_after/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	return caught_up ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
