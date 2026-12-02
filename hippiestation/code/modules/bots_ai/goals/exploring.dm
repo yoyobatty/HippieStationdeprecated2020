@@ -48,11 +48,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	interval_min = 40
 	interval_max = 100
 
-/// Only a bot whose pursuit is exploring, and not Security.
 /datum/bot_duty/explore/applies_to(datum/bot_brain/bot)
 	return bot.pursuit == BOT_PURSUIT_EXPLORE && !bot.is_security_job()
 
-/// Soon: once it's set out the next thing follows straight on.
 /datum/bot_duty/explore/next_look(datum/bot_brain/bot)
 	return rand(interval_min, interval_max) //once it's set out, the next thing follows straight on
 
@@ -164,7 +162,6 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	braves_bad_air = TRUE
 	doing = "getting an explorer suit on"
 
-/// U: the outpost's suit storage unit; it's the goal's target.
 /datum/bot_goal/explorer_suit_up/New(obj/machinery/suit_storage_unit/U)
 	. = ..()
 	target = U
@@ -175,13 +172,11 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	if(QDELETED(U) || !istype(U.suit, /obj/item/clothing/suit/hooded/explorer))
 		target = null
 
-/// Walk to the unit, then the suit out and on.
 /datum/bot_goal/explorer_suit_up/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/robotics/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/explorer_suit_up())
 	return list(S)
 
-/// Suited: the next look of the exploring round.
 /datum/bot_goal/explorer_suit_up/on_success(datum/bot_brain/bot)
 	var/datum/bot_duty/explore/duty = bot_duty_of(/datum/bot_duty/explore)
 	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
@@ -390,19 +385,16 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	doing = "taking something I found where it's wanted"
 	var/datum/weakref/item_ref
 
-/// I: the find; where: the table, the unit or the cargo shuttle's floor it goes to.
 /datum/bot_goal/deliver_spoil/New(obj/item/I, atom/where)
 	. = ..()
 	item_ref = WEAKREF(I)
 	target = where
 
-/// Walk there, then hand it in.
 /datum/bot_goal/deliver_spoil/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/robotics/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/hand_in_spoil())
 	return list(S)
 
-/// Handed in: the next look of the exploring round (the next find).
 /datum/bot_goal/deliver_spoil/on_success(datum/bot_brain/bot)
 	var/datum/bot_duty/explore/duty = bot_duty_of(/datum/bot_duty/explore)
 	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
@@ -453,16 +445,13 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	doing = "exploring a ruin"
 	var/obj/effect/landmark/ruin/ruin
 
-/// R: the ruin to look round.
 /datum/bot_goal/explore_ruin/New(obj/effect/landmark/ruin/R)
 	. = ..()
 	ruin = R
 
-/// Somewhere to stand in the ruin (bot_ruin_spot()); none once the landmark is gone.
 /datum/bot_goal/explore_ruin/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(ruin) ? null : bot_ruin_spot(ruin)
 
-/// The walk to it (head_for_ruin), then a look round and the loot (loot_ruin).
 /datum/bot_goal/explore_ruin/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/explore_ruin/S = new
 	S.steps = list(new /datum/bot_step/paced/head_for_ruin(), new /datum/bot_step/paced/loot_ruin())
@@ -478,7 +467,6 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 /datum/bot_goal/explore_ruin/on_give_up(datum/bot_brain/bot)
 	GLOB.bot_ruins_explored[ruin] = TRUE
 
-/// Feasible while there's somewhere to stand in the ruin.
 /datum/bot_strategy/explore_ruin/is_feasible(datum/bot_brain/bot)
 	return !!bot.current_goal?.target
 
@@ -497,7 +485,6 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	/// Walks tried from close by
 	var/near_tries = 0
 
-/// Clears the walk's counters; false if the ruin's spot is on another level.
 /datum/bot_step/paced/head_for_ruin/start(datum/bot_brain/bot)
 	stuck = 0
 	looked = FALSE
@@ -612,7 +599,6 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 				best_dist = dist
 	return best
 
-/// SUCCESS within six tiles of the ruin's spot.
 /datum/bot_step/paced/head_for_ruin/finish(datum/bot_brain/bot)
 	var/turf/spot = get_turf(bot.current_goal?.target)
 	return (spot && get_dist(bot.owner, spot) <= 6) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
@@ -637,7 +623,6 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/looks = 0
 	var/list/skipped
 
-/// Clears what it has opened and skipped.
 /datum/bot_step/paced/loot_ruin/start(datum/bot_brain/bot)
 	opened = list()
 	skipped = list()
@@ -712,13 +697,11 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/list/add_access
 	var/access_names
 
-/// accesses: what to ask for, names: what it's called aloud.
 /datum/bot_goal/job_transfer/access/New(list/accesses, names)
 	. = ..(null)
 	add_access = accesses
 	access_names = names
 
-/// To the HoP's door, card down, and the wait.
 /datum/bot_goal/job_transfer/access/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/await_transfer/access(add_access, access_names))
@@ -732,7 +715,6 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/list/add_access
 	var/access_names
 
-/// accesses: what to ask for, names: what it's called aloud.
 /datum/bot_step/paced/await_transfer/access/New(list/accesses, names)
 	. = ..(null)
 	add_access = accesses

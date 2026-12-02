@@ -92,7 +92,6 @@
 			x = 1 + TRANSITIONEDGE
 	return locate(x, y, z)
 
-/// Whether its ID opens EVA.
 /datum/bot_brain/proc/has_eva_access()
 	var/obj/item/card/id/C = owner.get_idcard(TRUE)
 	return C && (ACCESS_EVA in C.GetAccess())
@@ -202,12 +201,10 @@
 	exclusive = TRUE
 	doing = "suiting up for an EVA"
 
-/// where: the suit storage unit to take the suit from, or the bot itself when it's already suited (only the jetpack is wanted).
 /datum/bot_goal/space_suit_up/New(atom/where)
 	. = ..()
 	target = where
 
-/// Walk to the unit and put the suit on, if it needs one, then the jetpack on (jetpack_on).
 /datum/bot_goal/space_suit_up/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/robotics/S = new
 	S.steps = list()
@@ -221,7 +218,6 @@
 /datum/bot_goal/space_suit_up/on_give_up(datum/bot_brain/bot)
 	bot.explore_blocked_until = world.time + 10 MINUTES //no suit or no jetpack to be had: another time
 
-/// Suited: the next look of the exploring round.
 /datum/bot_goal/space_suit_up/on_success(datum/bot_brain/bot)
 	var/datum/bot_duty/explore/duty = bot_duty_of(/datum/bot_duty/explore)
 	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
@@ -270,7 +266,6 @@
 	var/next_case_ask = 0
 	var/case_asks = 0
 
-/// Clears the step's counters.
 /datum/bot_step/paced/jetpack_on/start(datum/bot_brain/bot)
 	done = FALSE
 	case_asks = 0
@@ -385,7 +380,6 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 	var/turf/front = get_step(W, W.dir)
 	return (front && can_walk_lawfully_to(front)) ? front : null
 
-/// SUCCESS once the jetpack is on and running.
 /datum/bot_step/paced/jetpack_on/finish(datum/bot_brain/bot)
 	return done ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -412,7 +406,6 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 	set_out_from = set_out_from || get_turf(bot.owner)
 	target = QDELETED(ruin) ? null : bot_ruin_spot(ruin)
 
-/// Fly to the ruin, look round, fly home.
 /datum/bot_goal/explore_ruin/space/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/explore_ruin/S = new
 	S.steps = list(new /datum/bot_step/paced/fly_to_ruin(), new /datum/bot_step/paced/loot_ruin(), new /datum/bot_step/paced/fly_home())
@@ -541,7 +534,6 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 	var/datum/bot_goal/space_return/back = current_goal
 	return istype(back) ? back.home_z : null
 
-/// SUCCESS once it's back aboard on its own level (back_from_space: the jetpack comes off).
 /datum/bot_step/paced/fly_home/finish(datum/bot_brain/bot)
 	var/home_z = bot.space_home_z()
 	if(home_z && bot.owner.z == home_z && !isspaceturf(get_turf(bot.owner)))
@@ -577,11 +569,9 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 	var/turf/set_out_from
 	var/tries = 0
 
-/// Itself: there's no place to walk to, only a way home across space.
 /datum/bot_goal/space_return/resolve_target(datum/bot_brain/bot)
 	target = bot.owner
 
-/// The flight home (fly_home).
 /datum/bot_goal/space_return/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/explore_ruin/S = new
 	S.steps = list(new /datum/bot_step/paced/fly_home())

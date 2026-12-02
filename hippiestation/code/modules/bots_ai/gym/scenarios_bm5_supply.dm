@@ -38,6 +38,8 @@
 	/// Where the weather was allowed to fall, put back when the run ends: an ash storm in the middle of it sends the miner indoors for as long
 	/// as it lasts, and a shelter is not a turn-round.
 	var/list/saved_weather_levels
+	/// A ride that hurts: on each landing at Lavaland it takes three quarters of its health off the miner, and at the station it's patched up again.
+	var/hurt_by_the_ride = FALSE
 
 /datum/bot_scenario/miner_trips/post_spawn()
 	saved_weather_levels = SSweather.eligible_zlevels
@@ -128,6 +130,13 @@
 			if(stayed < limit && bot.health > bot.maxHealth * 0.5)
 				fail_reason = "turned round after [stayed / 10]s at the [was] (landed at the [here] again)"
 				return BOT_GYM_FAIL
+		if(hurt_by_the_ride)
+			if(here == "lavaland")
+				bot.adjustBruteLoss(bot.maxHealth * 0.75)
+			else
+				bot.adjustBruteLoss(-bot.maxHealth)
+				bot.adjustOxyLoss(-bot.maxHealth)
+			log_line("ride damage: health now [bot.health] of [bot.maxHealth]")
 	return world.time > start_time + time_limit - 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 /datum/bot_scenario/miner_trips/low_tank
@@ -225,3 +234,11 @@
 	if(G)
 		qdel(G)
 	. = ..()
+
+/// Bot Shift batch bm5_before_1 run12, Marlow Singh: the ride itself took 80 health a time (the cabin's air), the station patched it up to 95%
+/// and sent it down again, and the mine sent it home hurt: fourteen z-level changes in two minutes. The ride here costs three quarters of its health each time
+/// and the station mends it at once; the first trip home is for being hurt, and the second ride down isn't straight after it.
+/datum/bot_scenario/miner_trips/hurt_by_the_ride
+	name = "supply: miner trips: a ride that hurts, mended at the station"
+	desc = "Each landing on Lavaland takes three quarters of the miner's health, and it is patched up on landing at the station. It goes home for being hurt, and doesn't set off down again within a minute: a ride that hurts it every time is not one to repeat at once."
+	hurt_by_the_ride = TRUE

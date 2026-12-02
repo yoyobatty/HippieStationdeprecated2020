@@ -70,7 +70,6 @@ GLOBAL_LIST_INIT(bot_any_material_words, list("materials", "mats", "minerals", "
 		if(!stores || stores.amount(mat) < 30 * MINERAL_MATERIAL_AMOUNT)
 			. += mat
 
-/// The materials' names, for the miner to say.
 /datum/bot_brain/proc/material_names(list/mats)
 	. = list()
 	for(var/mat in mats)

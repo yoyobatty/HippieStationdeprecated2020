@@ -52,7 +52,6 @@
 		next_mech_step_note = world.time + 5 SECONDS
 		bot_log(src, "MECH: [M] wouldn't step to [bot_coord(next_node)]: [M.can_move >= world.time ? "still moving" : (!M.has_charge(M.step_energy_drain) ? "no charge ([M.get_charge()])" : (M.state ? "maintenance" : "blocked: [next_node.density ? "wall" : "something on it"]"))]")
 
-/// The pedal pressed again once the exosuit is ready for it (a timer from bot_step_towards(): not a sleep).
 /datum/bot_brain/proc/mech_step_later(obj/mecha/M, d)
 	if(QDELETED(M) || owner?.loc != M)
 		return
@@ -203,7 +202,6 @@
 	exclusive = TRUE
 	doing = "taking the Ripley down to the mine"
 
-/// M: the Ripley to drive aboard the mining shuttle; it's the goal's target.
 /datum/bot_goal/take_mech_down/New(obj/mecha/M)
 	. = ..()
 	target = M
@@ -214,7 +212,6 @@
 	if(QDELETED(M) || (M.occupant && M.occupant != bot.owner))
 		target = null
 
-/// Walk to the Ripley, then climb in and drive it aboard (drive_mech_aboard).
 /datum/bot_goal/take_mech_down/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/drive_mech_aboard())
@@ -224,7 +221,6 @@
 /datum/bot_goal/take_mech_down/on_give_up(datum/bot_brain/bot)
 	bot.climb_out_of_mech()
 
-/// Aboard and out of it: tallied, and a word about it now and then.
 /datum/bot_goal/take_mech_down/on_success(datum/bot_brain/bot)
 	bot_tally("ripleys taken down to Lavaland")
 	if(prob(60))
@@ -266,7 +262,6 @@
 			return GOAL_STEP_PENDING
 	return bot.suspend_goal_for(new /datum/bot_goal/walk_up_to(parking)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
-/// The timer's look at the doorway again: runs execute() if the bot is still on this step of this goal.
 /datum/bot_step/drive_mech_aboard/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || !bot.on_this_step(src))
 		return
@@ -287,7 +282,6 @@
 	var/obj/effect/landmark/ruin/ruin
 	var/turf/parked_at
 
-/// M: the Ripley (also the target), R: the ruin it's to be driven to.
 /datum/bot_goal/mech_ruin_trip/New(obj/mecha/M, obj/effect/landmark/ruin/R)
 	. = ..()
 	mech = M
@@ -299,7 +293,6 @@
 	if(QDELETED(mech) || QDELETED(ruin) || (mech.occupant && mech.occupant != bot.owner))
 		target = null
 
-/// Walk to the Ripley, then the trip's stages (mech_ruin_trip).
 /datum/bot_goal/mech_ruin_trip/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/mech_ruin_trip())
@@ -312,7 +305,6 @@
 		return //on its way back in it, a fresh errand will see it home
 	bot.climb_out_of_mech()
 
-/// Parked back by the dock: tallied.
 /datum/bot_goal/mech_ruin_trip/on_success(datum/bot_brain/bot)
 	bot_tally("ruins reached in a mech")
 
@@ -323,12 +315,10 @@
 	var/climb_tries = 0
 	var/datum/bot_step/paced/loot_ruin/looting
 
-/// Another look at the trip after delay deciseconds (the step stays pending meanwhile).
 /datum/bot_step/mech_ruin_trip/proc/again(datum/bot_brain/bot, delay = 5)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay)
 	return GOAL_STEP_PENDING
 
-/// The timer's look: runs execute() (a runtime ends the step as a failure and is logged) while the bot is still on this step of this goal.
 /datum/bot_step/mech_ruin_trip/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || !bot.on_this_step(src))
 		return
@@ -450,12 +440,10 @@
 	braves_bad_air = TRUE
 	doing = "driving out to a ruin"
 
-/// R: the ruin to drive to; it's the goal's target.
 /datum/bot_goal/drive_to_ruin/New(obj/effect/landmark/ruin/R)
 	. = ..()
 	target = R
 
-/// The drive itself (head_for_ruin/mech).
 /datum/bot_goal/drive_to_ruin/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/paced/head_for_ruin/mech())
@@ -523,7 +511,6 @@
 	wait_for = 10
 	return TRUE
 
-/// SUCCESS within six tiles of the ruin's spot.
 /datum/bot_step/paced/head_for_ruin/mech/finish(datum/bot_brain/bot)
 	var/turf/spot = get_turf(bot.current_goal?.target)
 	return (spot && get_dist(get_turf(bot.owner), spot) <= 6) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL

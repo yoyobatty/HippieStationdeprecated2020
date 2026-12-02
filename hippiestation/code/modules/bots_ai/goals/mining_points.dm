@@ -106,7 +106,6 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	lawful = TRUE
 	doing = "cashing in my mining voucher"
 
-/// V: the vendor to take the voucher to; it's the goal's target.
 /datum/bot_goal/redeem_mining_voucher/New(obj/machinery/mineral/equipment_vendor/V)
 	. = ..()
 	target = V
@@ -116,13 +115,11 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	if(QDELETED(target) || !bot.find_carried_tool(/obj/item/mining_voucher))
 		target = null
 
-/// Walk to the vendor, then hand in the voucher.
 /datum/bot_goal/redeem_mining_voucher/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/mining/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/redeem_mining_voucher())
 	return list(S)
 
-/// Done: the next look of the mining round.
 /datum/bot_goal/redeem_mining_voucher/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
@@ -179,7 +176,6 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	exclusive = TRUE
 	doing = "claiming my mining points"
 
-/// O: the redemption machine holding the points; it's the goal's target.
 /datum/bot_goal/claim_mining_points/New(obj/machinery/mineral/ore_redemption/O)
 	. = ..()
 	target = O
@@ -190,13 +186,11 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	if(QDELETED(O) || (O.stat & (BROKEN|NOPOWER)) || O.inserted_id || !bot.owner.get_idcard(FALSE))
 		target = null
 
-/// Walk to the machine, then the three clicks of a claim.
 /datum/bot_goal/claim_mining_points/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/mining/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/claim_mining_points())
 	return list(S)
 
-/// Claimed: the next look of the mining round (it may spend them).
 /datum/bot_goal/claim_mining_points/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
@@ -266,7 +260,6 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	exclusive = TRUE
 	doing = "spending my mining points"
 
-/// V: the vendor to buy from; it's the goal's target.
 /datum/bot_goal/buy_mining_gear/New(obj/machinery/mineral/equipment_vendor/V)
 	. = ..()
 	target = V
@@ -278,13 +271,11 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	if(QDELETED(V) || (V.stat & (BROKEN|NOPOWER)) || V.inserted_id || !card || !bot.next_mining_purchase(V, card))
 		target = null
 
-/// Walk to the vendor, then the card in, the purchase and the card out.
 /datum/bot_goal/buy_mining_gear/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/mining/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/buy_mining_gear())
 	return list(S)
 
-/// Bought: the next look of the mining round (a mod is fitted at once: try_mining_points()).
 /datum/bot_goal/buy_mining_gear/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
