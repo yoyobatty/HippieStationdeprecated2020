@@ -81,8 +81,9 @@
 
 /// An operative who takes the disk off a body reports it to its team, on the team's channel, as the lines in goals/nuke_ops.dm were written to.
 /// A plain bot_say() from somebody gone_loud() (an operative always is) is swapped for a threat, so "Got the disk." was never said by anybody.
-/datum/bot_scenario/nukies/operative_reports
-	name = "nukies: an operative takes the disk off a body and reports it, instead of snarling a threat"
+/// Not a /datum/bot_scenario/nukies (station-wide, which a full gym leaves out and which share the operatives-seen flag): it needs neither.
+/datum/bot_scenario/operative_reports
+	name = "operatives: an operative takes the disk off a body and reports it, instead of snarling a threat"
 	desc = "An operative is beside a dead officer who has the disk on them. It takes the disk off the body and reports it on the team's channel; it doesn't swap the report for a threat."
 	layout = list(
 		"##########",
@@ -90,35 +91,28 @@
 		"##########")
 	time_limit = 20 SECONDS
 	var/mob/living/carbon/human/body
+	var/obj/item/disk/nuclear/disk
 
-/datum/bot_scenario/nukies/operative_reports/post_spawn()
-	..()
+/datum/bot_scenario/operative_reports/post_spawn()
 	body = stand_in(first_marker("K"), "Orrin Officer")
 	body.mind_initialize()
 	body.mind.assigned_role = "Security Officer"
-	make_disk(body)
+	disk = new(get_turf(body))
+	qdel(disk.GetComponent(/datum/component/stationloving)) //it would take itself back to the station, off the gym's z-level
 	body.equip_to_slot_or_del(disk, ITEM_SLOT_LPOCKET)
 	body.death()
+	brain.gym_scripted = TRUE
 	brain.op_team = new /datum/bot_nuke_team
 	brain.current_goal = new /datum/bot_goal/traitor_kill/robust/op_disk(null, body)
 	INVOKE_ASYNC(new /datum/bot_step/op_take_disk, TYPE_PROC_REF(/datum/bot_step, execute), brain)
 
-/datum/bot_scenario/nukies/operative_reports/check()
+/datum/bot_scenario/operative_reports/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	if(brain.threats_made)
 		fail_reason = "snarled a threat where it should have reported the disk"
 		return BOT_GYM_FAIL
 	return brain.find_carried_tool(/obj/item/disk/nuclear) ? BOT_GYM_PASS : BOT_GYM_PENDING
-
-/// An undercover traitor on a doctor's errand is still a doctor, and asks as one does.
-/datum/bot_scenario/no_hacking_security/traitor_undercover
-	name = "traitor doctor on a doctor's errand, nothing yet done, still asks to be let in"
-	desc = "The same casualty behind the same Security door, and the doctor a traitor who hasn't done anything yet. It asks on the radio to be let in, as the doctor it's passing for does."
-
-/datum/bot_scenario/no_hacking_security/traitor_undercover/post_spawn()
-	..()
-	brain.bot_traitor = TRUE
 
 /// goals/revolution.dm go_after(): the uprising followed the head of staff about by their position, wherever they were, a walk straight to
 /// somebody it couldn't see. It goes by what it's seen now (foundation/hunt.dm), like the hit-list traitors.
