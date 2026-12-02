@@ -190,6 +190,10 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	if(!sd)
 		return null
 	for(var/datum/botany_recipe/R as anything in GLOB.bot_botany_recipes + GLOB.bot_botany_generated)
+		// A recipe for a plain species of the kitchen's own crops (an apple, got by mutating a pineapple) can't be told from the ordinary
+		// crop: every apple would be its creation, and none would go to the fridge (is_stockable())
+		if(!length(R.genes) && (R.base in GLOB.bot_botany_crops))
+			continue
 		if(R.is_result(sd) && (length(R.genes) || R.use != "joke"))
 			return R
 	return null
