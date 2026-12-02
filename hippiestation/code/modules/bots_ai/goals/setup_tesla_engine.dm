@@ -640,9 +640,24 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 #undef BOT_ENGINE_REACH
 #undef BOT_ENGINE_LOCAL_REACH
 
+/// Whether this level has a tesla engine to set up: a particle accelerator's console or its parts, or the tesla generator itself.
+/datum/bot_brain/proc/tesla_engine_here()
+	var/z = owner?.z
+	for(var/obj/machinery/particle_accelerator/control_box/CB as anything in bot_instances_of(/obj/machinery/particle_accelerator/control_box))
+		if(CB.z == z)
+			return TRUE
+	for(var/obj/machinery/the_singularitygen/G as anything in bot_instances_of(/obj/machinery/the_singularitygen))
+		if(G.z == z)
+			return TRUE
+	return FALSE
+
 /// The tesla's checklist in order: the goal for the first part that has anything to do. TRUE if one was set going.
 /datum/bot_brain/proc/try_engineering_round()
 	if(!is_engineer_job())
+		return FALSE
+	// No tesla here (MetaStation's engine is a supermatter): the checklist is a dozen goals that each find nothing, every round, every
+	// engineer. 4,000 "couldn't find a target" lines a batch (bm5_before_1: 4,049), the last of them close_engine_shutters.
+	if(!tesla_engine_here())
 		return FALSE
 	// Safety-critical order: clear the stray singularity generator and get every piece
 	// of containment (emitters, field generators, coils, grounding rods) physically
