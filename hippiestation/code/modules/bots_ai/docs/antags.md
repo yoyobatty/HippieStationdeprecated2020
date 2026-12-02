@@ -69,7 +69,7 @@ Every antagonist is a crew bot with the game's own antagonist datum, played the 
 - `traitor_steal`: picks the nearest holder of the thing that it knows of (`bot_steal_holder_workable()` skips what it has no way into), then
   a strategy by holder: loose (grab), a closet (open it, emag the lock, or break it with a fire axe), a display case (smash), a smart fridge or a
   filing cabinet (the machine's own button), a suit storage unit. The thing goes in the bag (`stash_stolen()`). A try that fails parks the
-  objective two minutes.
+  objective two minutes, and two more for each try in a row that has failed, up to ten (`BOT_TRAITOR_PARK_STEPS`).
 - `traitor_kill`: arm (sword off the uplink) then `stalk` (follow until beside them with few enough watching, 150 s at most) then `strike`.
   Every failed wait lets it put up with one more witness, to three. The hit-list version is `traitor_kill/robust` (goals/robust.dm).
 - Sabotage: `sabotage_plasma`, `sabotage_grenade`, `sabotage_superboom`, `sabotage_plant_bomb`, `sabotage_engine`, `sabotage_slimes`,
