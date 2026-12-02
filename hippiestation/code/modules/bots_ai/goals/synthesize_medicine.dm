@@ -13,6 +13,16 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 
 /// Pills and patches in the fridge at which Medbay has enough.
 #define BOT_MEDICINE_STOCK 24
+/// Dirty beakers a brew rinses out (or goes to take up to rinse) looking for a clean one, before it goes further afield.
+#define BOT_BEAKER_RINSES 3
+/// The most beakers it prints in one trip to the techfab.
+#define BOT_BEAKER_PRINT_MAX 3
+/// Seconds it waits at the lathe for a print to turn up before it gives the beaker up.
+#define BOT_BEAKER_PRINT_WAITS 15
+/// A box of beakers this near or nearer is the one it takes, ahead of whatever single beaker is nearest.
+#define BOT_BEAKER_BOX_NEAR 20
+/// How far from the ChemMaster a dirty beaker lying about is still Chemistry's to rinse.
+#define BOT_BEAKER_LAB_REACH 10
 
 /datum/bot_brain/proc/is_chem_producer_job()
 	var/role = work_role()
@@ -84,6 +94,44 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		if((!B.reagents || !B.reagents.total_volume) && bot_counts_as(B.type, /obj/item/reagent_containers/glass/beaker)) //not an empty drinks bottle (bot_knowledge.dm)
 			return B
 	return null
+
+/// Whether a beaker holds something somebody means to use: cryoxadone for the cryo tubes (goals/treat_patient.dm), or the cure a patient is
+/// waiting for (goals/sabotage_virus.dm).
+/datum/bot_brain/proc/beaker_is_kept(obj/item/reagent_containers/B)
+	var/datum/reagents/R = B.reagents
+	if(!R?.total_volume)
+		return FALSE
+	if(R.has_reagent(/datum/reagent/medicine/cryoxadone) || R.has_reagent(/datum/reagent/medicine/clonexadone) || R.has_reagent(/datum/reagent/medicine/pyroxadone))
+		return TRUE
+	return wanted_cure && R.has_reagent(wanted_cure)
+
+/// A beaker with something left in it that it can rinse out for a brew: one it carries (what a batch given up leaves, a doctor's sample),
+/// failing that one set down in the lab (load_beaker_into_dispenser() sets one somebody left in the machine down on the side). Not what this
+/// brew has in the dispenser or on the go, one inside a grenade, or one somebody's keeping (beaker_is_kept()). By the middle of a shift
+/// these were all that was left of Medbay's beakers (bm5_ev1 run12: six medics, one printed beaker, 52 batches given up).
+/datum/bot_brain/proc/beaker_to_rinse(obj/machinery/chem_master/M)
+	glance_at_items()
+	var/datum/bot_goal/synthesize_medicine/brewing = current_goal
+	var/list/in_use = list(brew_beaker_override)
+	if(istype(brewing))
+		in_use += brewing.loaded_beaker
+		for(var/number in brewing.numbered_beakers)
+			in_use += brewing.numbered_beakers[number]
+	for(var/obj/item/reagent_containers/glass/beaker/B in owner.GetAllContents(/obj/item/reagent_containers/glass/beaker))
+		if((B in in_use) || !B.reagents?.total_volume || istype(B.loc, /obj/item/grenade) || beaker_is_kept(B) || !bot_counts_as(B.type, /obj/item/reagent_containers/glass/beaker))
+			continue
+		return B
+	if(!M)
+		return null
+	var/obj/item/reagent_containers/glass/beaker/nearest
+	for(var/obj/item/reagent_containers/glass/beaker/B as anything in bot_instances_of(/obj/item/reagent_containers/glass/beaker))
+		if(QDELETED(B) || !isturf(B.loc) || B.anchored || !B.reagents?.total_volume || B.z != M.z || get_dist(M, B) > BOT_BEAKER_LAB_REACH || !is_medbay_chemistry(B))
+			continue
+		if(beaker_is_kept(B) || !bot_counts_as(B.type, /obj/item/reagent_containers/glass/beaker) || !knows_of(B))
+			continue
+		if(!nearest || get_dist(owner, B) < get_dist(owner, nearest))
+			nearest = B
+	return nearest
 
 // Replicates chem_dispenser's own ui_act("dispense",...) logic (chem_dispenser.dm)
 // directly against the object instead of going through Topic()/params, which needs a
@@ -223,15 +271,29 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 /datum/bot_strategy/synthesize/is_feasible(datum/bot_brain/bot)
 	return dispenser && !QDELETED(dispenser) && master && !QDELETED(master)
 
+/// An empty beaker on it for the brew, whichever way a player gets one. In the order a chemist would: what it carries, a dirty one rinsed out
+/// at the ChemMaster (a gave-up batch's and a leftover somebody set down are all that's left of Medbay's beakers by the middle of a
+/// shift), a loose one or a box of them to take (Chemistry's table has two boxes of seven), then a print at the techfab, as many as
+/// the brew has beaker steps left. Batch bm5_ev1 (2026-12-01): 80 batches given up for "no empty beaker" (52 in one shift: four chemists
+/// making a grenade each, two beakers a time, the techfab out of glass after one print), and a chemist printing one beaker a trip to
+/// the techfab, twenty tiles off, and walking back with it, six times in two minutes (Jude Marlowe, run11).
 /datum/bot_step/ensure_beaker
 	var/tried_fetch = FALSE
 	var/tried_print = FALSE
+	/// Dirty beakers it has gone to rinse (or taken up to rinse): a few, not every one in the lab.
+	var/rinses = 0
 	/// The lathe a beaker's being printed at, and how long it's been waited on.
 	var/obj/machinery/rnd/production/printed_at
 	var/print_waits = 0
+	/// How many it printed there, and how many of those it has taken off the lathe so far.
+	var/prints_wanted = 0
+	var/prints_taken = 0
 
 /datum/bot_step/ensure_beaker/execute(datum/bot_brain/bot)
-	var/obj/item/reagent_containers/glass/beaker/have = bot.find_empty_beaker()
+	var/taking = take_what_printed(bot)
+	if(taking)
+		return taking
+	var/obj/item/reagent_containers/glass/beaker/have = spare_beaker(bot)
 	if(have)
 		// Into the bag, not left in the hand: the next thing the brew picked up (the grenade case, the cable, the box of syringes) had it set
 		// down to free the hand, and it was "no empty beaker on me" back at the dispenser (bag_brew_part(), goals/chem_lab.dm).
@@ -239,37 +301,83 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		if(!bot.on_this_step(src))
 			return GOAL_STEP_PENDING //the bag took a moment, and the brew has gone since
 		return GOAL_STEP_SUCCESS
+	return fetch_one(bot)
+
+/// The empty beaker this step is after, if it has one on it. (use_beaker, goals/chem_lab.dm, wants one that isn't another number's.)
+/datum/bot_step/ensure_beaker/proc/spare_beaker(datum/bot_brain/bot)
+	return bot.find_empty_beaker()
+
+/// What it printed, still on the lathe with the bot stood at it: each one taken, a click apart. A step result when one's being taken,
+/// null when there's none to take. Before this a print of two left the second on the lathe, a trip back for it later.
+/datum/bot_step/ensure_beaker/proc/take_what_printed(datum/bot_brain/bot)
+	if(QDELETED(printed_at) || prints_taken >= prints_wanted)
+		return null
+	for(var/obj/item/reagent_containers/glass/beaker/B in get_turf(printed_at))
+		if(!B.reagents.total_volume)
+			prints_taken++
+			return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(B)) ? GOAL_STEP_PENDING : null
+	return null
+
+/// No empty beaker on it: rinse, fetch or print one. The step result.
+/datum/bot_step/ensure_beaker/proc/fetch_one(datum/bot_brain/bot)
+	var/datum/bot_goal/synthesize_medicine/brewing = bot.current_goal
+	// A dirty one first, with the machine to rinse it at right here: it's seconds' work against a walk across the station.
+	if(istype(brewing) && brewing.master && rinses < BOT_BEAKER_RINSES)
+		var/obj/item/reagent_containers/glass/beaker/dirty = bot.beaker_to_rinse(brewing.master)
+		if(dirty)
+			rinses++
+			var/datum/bot_goal/sub = bot.is_carried_deep(dirty) ? new /datum/bot_goal/rinse_beaker(brewing.master, dirty) : new /datum/bot_goal/take_item/exact(dirty)
+			if(bot.suspend_goal_for(sub))
+				bot_log(bot, "no empty beaker about - [istype(sub, /datum/bot_goal/rinse_beaker) ? "rinsing out" : "taking"] [dirty]")
+				return GOAL_STEP_PENDING
 	if(!tried_fetch)
 		tried_fetch = TRUE
 		bot.bag_brew_part(bot.brew_beaker()) //for a second beaker: the first, with the brew in it, isn't what goes down for it
 		if(!bot.on_this_step(src))
 			return GOAL_STEP_PENDING
-		var/datum/bot_goal/acquire_item_type/sub = new()
-		sub.item_type = /obj/item/reagent_containers/glass/beaker
-		sub.empty_only = TRUE
-		sub.lawful = TRUE //one of Medbay's, or one lying about - not the kitchen's or Robotics'
-		if(bot.suspend_goal_for(sub))
+		if(bot.suspend_goal_for(new /datum/bot_goal/acquire_item_type/beaker()))
 			return GOAL_STEP_PENDING
 	// None to be had: by the middle of a shift every beaker in Chemistry has something in it, and a chemist with none gave the batch up,
 	// 33 times in twelve shifts. A player prints one: Medbay's techfab makes them, out of a little glass.
-	if(!QDELETED(printed_at))
-		for(var/obj/item/reagent_containers/glass/beaker/B in get_turf(printed_at))
-			if(!B.reagents.total_volume)
-				printed_at = null
-				return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(B)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
-		if(++print_waits <= 15) //it takes the lathe a moment
+	if(!QDELETED(printed_at) && !prints_taken)
+		if(++print_waits <= BOT_BEAKER_PRINT_WAITS) //it takes the lathe a moment
 			addtimer(CALLBACK(src, PROC_REF(look_again), bot, bot.current_goal), 1 SECONDS)
 			return GOAL_STEP_PENDING
 	else if(!tried_print)
 		tried_print = TRUE
 		var/datum/design/D = SSresearch.techweb_design_by_id("beaker")
 		var/obj/machinery/rnd/production/L = D && bot.lathe_for(D) //goals/powergame.dm
-		if(L && bot.suspend_goal_for(new /datum/bot_goal/print_design/beaker(L, D, 1)))
-			printed_at = L
-			bot_log(bot, "no empty beaker about - printing one at [L]")
-			return GOAL_STEP_PENDING
+		if(L)
+			// As many as the brew has beaker steps left, glass allowing: a grenade wants two, and a trip to the techfab for each was the walk
+			// Chemistry -> Sleeper -> Chemistry six times in a few minutes (bm5_ev1 run11)
+			var/want = clamp(beakers_still_needed(bot), 1, BOT_BEAKER_PRINT_MAX)
+			var/datum/component/material_container/stores = L.materials?.mat_container
+			while(want > 1 && !stores?.has_materials(D.materials, want))
+				want--
+			if(bot.suspend_goal_for(new /datum/bot_goal/print_design/beaker(L, D, want)))
+				printed_at = L
+				prints_wanted = want
+				bot_log(bot, "no empty beaker about - printing [want == 1 ? "one" : "[want]"] at [L]")
+				return GOAL_STEP_PENDING
 	bot_log(bot, "no empty beaker reachable to synthesize medicine with")
 	return GOAL_STEP_FAIL
+
+/// How many beakers the brew in hand still has steps for, this one included: an "ensure_beaker" for each second beaker, and a
+/// "use_beaker" for each of the numbered ones it hasn't got hold of yet.
+/datum/bot_step/ensure_beaker/proc/beakers_still_needed(datum/bot_brain/bot)
+	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
+	var/list/numbers = list()
+	. = 0
+	for(var/i in max(bot.current_step_index, 1) to length(bot.current_strategy?.steps))
+		var/datum/bot_step/other = bot.current_strategy.steps[i]
+		if(istype(other, /datum/bot_step/use_beaker))
+			var/datum/bot_step/use_beaker/numbered = other
+			if(!numbers[numbered.number] && !LAZYACCESS(G?.numbered_beakers, numbered.number))
+				numbers[numbered.number] = TRUE
+				.++
+		else if(istype(other, /datum/bot_step/ensure_beaker))
+			.++
+	return max(., 1)
 
 /datum/bot_step/ensure_beaker/proc/look_again(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
@@ -288,6 +396,88 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 
 /datum/bot_goal/print_design/beaker/on_give_up(datum/bot_brain/bot)
 	return //not the R&D bench's business
+
+/// A beaker for a brew, from wherever there's one to be had: loose and empty, or out of a box of them. Chemistry's table has two boxes of seven
+/// and Medbay's storage another, and the fetch only ever looked for loose beakers and lockers: a chemist walked the station for single
+/// beakers (30 tiles to Xenobiology's, Jude Marlowe bm5_ev1 run11) and printed one a trip with the boxes in the room. A player takes the box.
+/datum/bot_goal/acquire_item_type/beaker
+	item_type = /obj/item/reagent_containers/glass/beaker
+	empty_only = TRUE
+	lawful = TRUE //one of Medbay's, or one lying about - not the kitchen's or Robotics'
+	doing = "getting a beaker"
+
+/datum/bot_goal/acquire_item_type/beaker/nearest_lawful_source(datum/bot_brain/bot)
+	var/atom/box = nearest_beaker_box(bot)
+	if(box && get_dist(bot.owner, box) <= BOT_BEAKER_BOX_NEAR)
+		return box
+	return ..() || box
+
+/// The nearest box lying about (on a table, a shelf or the floor) with an empty beaker in it that the bot knows of and can walk to.
+/datum/bot_goal/acquire_item_type/beaker/proc/nearest_beaker_box(datum/bot_brain/bot)
+	var/atom/best
+	var/best_dist
+	for(var/obj/item/reagent_containers/glass/beaker/B as anything in bot_instances_of(item_type))
+		var/obj/item/storage/box = B.loc
+		if(!istype(box) || QDELETED(box) || QDELETED(B) || !isturf(box.loc) || box.anchored || box.z != bot.owner.z)
+			continue
+		if(!will_do(B) || !bot.knows_of(B) || !can_stand_at(bot, box) || bot.on_a_shuttle_without_me(box))
+			continue
+		var/dist = get_dist(bot.owner, box)
+		if(best && dist >= best_dist)
+			continue
+		if(!bot.can_walk_lawfully_to(box))
+			continue
+		best = box
+		best_dist = dist
+	return best
+
+/// A dirty beaker down the ChemMaster's drain, the way a player clears one: in, the transfer panel's "destroy", out again.
+/datum/bot_goal/rinse_beaker
+	lawful = TRUE
+	doing = "rinsing out a beaker"
+	var/obj/item/reagent_containers/glass/beaker/dirty
+
+/datum/bot_goal/rinse_beaker/New(obj/machinery/chem_master/M, obj/item/reagent_containers/glass/beaker/B)
+	. = ..()
+	target = M
+	dirty = B
+
+/datum/bot_goal/rinse_beaker/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/rinse/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/rinse_dirty_beaker())
+	return list(S)
+
+/datum/bot_strategy/rinse/is_feasible(datum/bot_brain/bot)
+	var/datum/bot_goal/rinse_beaker/G = bot.current_goal
+	return istype(G) && G.target && !QDELETED(G.target) && G.dirty && !QDELETED(G.dirty)
+
+/// At the ChemMaster with the dirty beaker: in, its leftovers down the drain, out into the hand. A person's beat between the clicks.
+/datum/bot_step/rinse_dirty_beaker/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/rinse_beaker/G = bot.current_goal
+	if(!istype(G))
+		return GOAL_STEP_FAIL
+	var/obj/machinery/chem_master/M = G.target
+	var/obj/item/reagent_containers/glass/beaker/B = G.dirty
+	if(QDELETED(M) || QDELETED(B) || !bot.is_carried_deep(B) || !bot.owner.Adjacent(M))
+		return GOAL_STEP_FAIL
+	if(M.beaker) //somebody's batch is in it: not theirs to pour away
+		bot_log(bot, "[M] has [M.beaker] in it - not rinsing [B] there")
+		return GOAL_STEP_FAIL
+	bot.use_item_on(B, M)
+	if(QDELETED(M) || M.beaker != B)
+		bot_log(bot, "[B] wouldn't go in [M]")
+		return GOAL_STEP_FAIL
+	bot.human_pause(M)
+	if(QDELETED(M) || M.beaker != B || !bot.owner.Adjacent(M))
+		return GOAL_STEP_FAIL
+	bot_log(bot, "rinsing out [B] ([round(B.reagents.total_volume)]u of [B.reagents.get_master_reagent_name()] in it)")
+	bot.empty_master_beaker(M)
+	bot.human_pause(M)
+	if(!QDELETED(M) && M.beaker == B && bot.owner.Adjacent(M))
+		bot.owner.face_atom(M)
+		bot.press(M, "eject") //goals/reaction_planner.dm: replace_beaker(usr), the clean beaker into the hand
+	bot_tally("beakers rinsed")
+	return (!QDELETED(B) && !B.reagents.total_volume) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /datum/bot_step/load_beaker_into_dispenser
 	var/obj/machinery/chem_dispenser/dispenser

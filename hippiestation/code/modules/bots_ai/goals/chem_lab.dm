@@ -762,10 +762,11 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	/// "1", "2"... -> the beaker that number is, for a brew that wants more than one
 	var/list/numbered_beakers
 
-/// Work on beaker N from here on: the one already numbered that, or an empty one it's got, or one fetched.
+/// Work on beaker N from here on: the one already numbered that, or an empty one it's got, or one rinsed, fetched or printed (ensure_beaker,
+/// goals/synthesize_medicine.dm, does the getting).
 /datum/bot_step/use_beaker
+	parent_type = /datum/bot_step/ensure_beaker
 	var/number
-	var/tried_fetch = FALSE
 
 /datum/bot_step/use_beaker/New(N)
 	. = ..()
@@ -779,27 +780,29 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	if(B && !QDELETED(B) && bot.is_carried(B))
 		bot.brew_beaker_override = B
 		return GOAL_STEP_SUCCESS
-	var/list/taken = list()
-	for(var/key in G.numbered_beakers)
-		taken += G.numbered_beakers[key]
-	for(var/obj/item/reagent_containers/glass/beaker/E in bot.owner.GetAllContents(/obj/item/reagent_containers/glass/beaker))
-		if(!E.reagents.total_volume && !(E in taken) && bot_counts_as(E.type, /obj/item/reagent_containers/glass/beaker))
-			B = E
-			break
+	var/taking = take_what_printed(bot)
+	if(taking)
+		return taking
+	B = spare_beaker(bot)
 	if(B)
 		LAZYSET(G.numbered_beakers, number, B)
 		bot.brew_beaker_override = B
 		return GOAL_STEP_SUCCESS
-	if(!tried_fetch)
-		tried_fetch = TRUE
-		var/datum/bot_goal/acquire_item_type/sub = new()
-		sub.item_type = /obj/item/reagent_containers/glass/beaker
-		sub.empty_only = TRUE
-		sub.lawful = TRUE
-		if(bot.suspend_goal_for(sub))
-			return GOAL_STEP_PENDING
-	bot_log(bot, "no beaker [number] to be had")
-	return GOAL_STEP_FAIL
+	var/result = fetch_one(bot)
+	if(result == GOAL_STEP_FAIL)
+		bot_log(bot, "no beaker [number] to be had")
+	return result
+
+/// An empty one on it that isn't another number's.
+/datum/bot_step/use_beaker/spare_beaker(datum/bot_brain/bot)
+	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
+	var/list/taken = list()
+	for(var/key in G?.numbered_beakers)
+		taken += G.numbered_beakers[key]
+	for(var/obj/item/reagent_containers/glass/beaker/E in bot.owner.GetAllContents(/obj/item/reagent_containers/glass/beaker))
+		if(!E.reagents.total_volume && !(E in taken) && bot_counts_as(E.type, /obj/item/reagent_containers/glass/beaker))
+			return E
+	return null
 
 /// One beaker into another, all of it, and the second one's worked on from there.
 /datum/bot_step/pour_beaker
