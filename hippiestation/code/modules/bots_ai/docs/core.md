@@ -73,7 +73,7 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
 ## Between jobs: what the bot does and why
 
 - **A stroll** (`begin_wander_pick()`): 65% to somewhere the job's keywords name (`GLOB.bot_department_keywords`, 75% of those; else
-  anywhere), 35% within six tiles. It never goes into maintenance without a maintenance ID or into another department's staff-only room
+  anywhere; of three such rooms, the nearest half the time, `area_hop()`), 35% within six tiles. It never goes into maintenance without a maintenance ID or into another department's staff-only room
   (`wander_area_ok()`), nor to a cell, a shuttle, the AI's turret zone, bare plating on space, a beam or a tesla's reach
   (`is_wanderable_turf()`). It stops on arrival for 1-25 s depending on who's about (`wander_dwell_time()`, `bot_human.dm`), and sits if
   it ended on a chair (40%). A spot it can't reach in another room writes that room off for 3-6 minutes (`failed_areas`); one in the room
@@ -122,7 +122,7 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
 
 ## Gym scenarios
 
-`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker|seated: a bot sat out|give-ups:|barefoot:|stocking up:" 1`
+`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker|seated: a bot sat out|give-ups:|barefoot:|stocking up:|route: a|dept: doors shut for a threat stay shut|stroll: the rooms it picks" 1`
 
 Strolls (`stroll:` x4: no maintenance without an ID, no other department's rooms, yes for an engineer and with a maintenance ID), the idle
 record counts a sat stretch as sat and names the goal, state and pursuit the bot was in through it (`idle record:` x3; a stretch is written
@@ -130,19 +130,26 @@ when it closes, and the goal that closed it is not what the bot was doing), the 
 armory shutters once as routine, a mutation sends a bot to Medbay once in five minutes, no stroll into an empty cell, a keen bot doesn't
 shut a blast door in a doorway as good practice (`dept: a keen bot`), `take_in_hand()` turns down a locker (`take in hand: a locker`), a seated bot
 yawns now and then (`seated:`), rests grow (`give-ups:`), no shoes for legs that can't wear them (`barefoot:`), no kit for a taken slot or from a
-desk lamp (`stocking up:`), a failed stroll spot in the bot's own room doesn't write the room off (`stroll: a spot it can't get to`). Older groups
+desk lamp (`stocking up:`), a lawful route doesn't go through a windoor stood open or on a stale shut-in look (`route:` x4), blast doors
+shut for a threat stay shut for four minutes without a sighting (`dept: doors shut for a threat stay shut`), strolls lean to the nearer
+rooms (`stroll: the rooms it picks`), a failed stroll spot in the bot's own room doesn't write the room off (`stroll: a spot it can't get to`). Older groups
 that cover this area: `dept:`, `brig:`, `bar:`, `cold room`, `mutation`, `virus`, `warden:`, and the eat and drink ones.
 
 ## Known limits and open items
 
 - Seats are still. A bot sat at a desk for three minutes does nothing a watcher would see (the player does the same, but turns and
   speaks); idle chat is `bot_chatter.dm`'s.
-- Strolls to far areas make long unbroken walks (the Turing judge's top walking tell); a distance bias in `pick_poi_destination()` is
-  the obvious next try, not done.
+- Strolls to rooms are still long: the nearest of three picked rooms is gone to half the time (`BOT_STROLL_NEAR_PERCENT`), which took the
+  mean of a room stroll from 45 to 38 tiles on the real map. Going further (more candidates, a higher share) would pull the Bartender, the Cook
+  and the Chemist, who already stay home, closer still; the Turing judge's walking tell also has the goals' walks in it (`tools/bot_gym/goal_hops.py`:
+  have_meal 22 tiles on the median, job_round 16, sit_at_desk 17).
 - About 40 "can somebody let me out" calls a shift (bm5_ev1: 472 in 12 shifts) remain; the stroll part is fixed here, the rest is lockdowns
   and raids (`bot_departments.dm`, `goals/greytide.dm`) and doors (`bot_doors.dm`).
-- A department's staff opening and shutting a lockdown against each other (the Council Chamber's blast doors, bm5_ev1 runs 2, 6, 8, 10 and 12)
-  most likely follows a wanted person seen, lost for two minutes (`BOT_THREAT_MEMORY`) and seen again (not checked in the trace). Not touched. The Bridge's shutters shut as "good practice" with the staff inside were the larger part of the "let me out"
-  calls, and are fixed (`bot_panel.walkway`).
+- The Bridge's shutters shut as "good practice" with the staff inside were the larger part of the "let me out" calls, and are fixed
+  (`bot_panel.walkway`). The Council Chamber's blast doors going up and down between two heads (bm5_ev1 runs 2, 6, 8, 10 and 12) were a
+  wanted person seen, lost for two minutes (`BOT_THREAT_MEMORY`) and seen again: doors shut for a threat now open only after four minutes
+  without a sighting (`BOT_PANEL_CALM`), or when it's arrested, dead or gone.
 - `bounty: three soaps` (supply) fails on the base build too: "claimed, and the budget's 6980 from 5000".
-- `have_meal` still sends a bot for food in a room its ID doesn't open (the route check passes at the door and fails in front of it).
+- A lawful route (`can_walk_lawfully_to()`, `bot_doors.dm`) used to go through a windoor stood open (the bar's counter gate) and over a
+  shut-in look kept after the bot was let out; both fixed. Refusals that remain are doors that shut while the bot walked to them, for example
+  a department bolted open that somebody put right (`visit_department`: 10 in bm5_ev1).

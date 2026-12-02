@@ -256,3 +256,23 @@
 /datum/testkit/proc/run_check_proc(path, list/state)
 	call(path)()
 	state["returned"] = TRUE
+
+/// {bot, n?, at?}: how far the bot's area strolls (pick_poi_destination(), the 65% of strolls that go to a room; the rest stay within six
+/// tiles) take it. n picks (100) from where it stands, or from each x,y pair of `at` (the bot is moved there first, and left there): the
+/// distance of each pick (get_dist), a list for each spot. For measuring a change to how strolls are chosen against the same starting
+/// points, without a connection for every pick. Possess the bot first so its own brain doesn't walk it off.
+/datum/testkit/proc/cmd_stroll_picks(list/a)
+	var/datum/bot_brain/B = brain_of(a["bot"])
+	var/n = a["n"] || 100
+	var/list/spots = islist(a["at"]) ? a["at"] : list(null)
+	var/list/result = list()
+	for(var/spot in spots)
+		if(spot)
+			B.owner.forceMove(locate(spot[1], spot[2], length(spot) >= 3 ? spot[3] : B.owner.z))
+		var/list/distances = list()
+		for(var/i in 1 to n)
+			var/turf/T = B.pick_poi_destination()
+			if(T)
+				distances += get_dist(B.owner, T)
+		result += list(distances)
+	return result
