@@ -27,6 +27,8 @@
 #define BOT_FACT_FRESH (20 MINUTES)
 /// How long after the last blow somebody's death is put down to whoever struck it, for somebody watching.
 #define BOT_FACT_KILL_WINDOW (15 SECONDS)
+/// From this sociability (0-1) up a bot passes on what it knows; below it only the paranoid and the hunters do (tells_things()).
+#define BOT_TELLS_SOCIABILITY 0.35
 
 /datum/bot_fact
 	var/kind
@@ -210,7 +212,7 @@
 /datum/bot_brain/proc/tells_things()
 	if(playstyle == BOT_STYLE_HUNTER || is_paranoid())
 		return TRUE
-	return sociability >= 0.35
+	return sociability >= BOT_TELLS_SOCIABILITY
 
 /// The freshest thing it knows and hasn't told `company`, worth telling them. Null if nothing.
 /datum/bot_brain/proc/gossip_for(mob/living/carbon/human/company)
@@ -418,3 +420,4 @@
 #undef BOT_FACTS_KEPT
 #undef BOT_FACT_FRESH
 #undef BOT_FACT_KILL_WINDOW
+#undef BOT_TELLS_SOCIABILITY

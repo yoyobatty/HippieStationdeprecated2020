@@ -8,6 +8,9 @@
 // nearest table: the salt and pepper, a spare pair of shoes, an empty glass, a drink past the second, a second of a tool it has one
 // of already. What it would miss stays: its ID and PDA, insulated gloves, one of each tool, a first-aid kit, a mask, its weapons.
 
+/// Not again within this long of the last time it cleared its bag out.
+#define BOT_BAG_CLEAR_REST (10 MINUTES)
+
 /// What it does with something in its bag, if it's clearing it out: put it in the bin, or leave it on a table. Null keeps it.
 #define BOT_BAG_BIN "bin"
 #define BOT_BAG_TABLE "table"
@@ -181,8 +184,9 @@ GLOBAL_LIST_INIT(bot_bag_rubbish, typecacheof(list(/obj/item/trash, /obj/item/ci
 	interval_min = 2 MINUTES
 	interval_max = 4 MINUTES
 
+/// Not within ten minutes of the last time, and only with the bag nearly full; starts the goal if there's anything it would let go.
 /datum/bot_duty/clear_bag/try_start(datum/bot_brain/bot)
-	if((bot.bag_cleared_at && world.time < bot.bag_cleared_at + 10 MINUTES) || !bot.bag_nearly_full())
+	if((bot.bag_cleared_at && world.time < bot.bag_cleared_at + BOT_BAG_CLEAR_REST) || !bot.bag_nearly_full())
 		return FALSE
 	var/datum/bot_goal/clear_bag/G = bot.clear_bag_goal()
 	return G && bot.assign_goal(G)
@@ -251,6 +255,7 @@ GLOBAL_LIST_INIT(bot_bag_rubbish, typecacheof(list(/obj/item/trash, /obj/item/ci
 /datum/bot_step/paced/empty_into/start(datum/bot_brain/bot)
 	return !QDELETED(into) && bot.owner.Adjacent(into)
 
+/// One thing out of the bag and on to the table or into the bin per click, a beat after the last; FALSE once the list is done.
 /datum/bot_step/paced/empty_into/do_click(datum/bot_brain/bot)
 	while(length(things))
 		var/obj/item/I = things[1]
@@ -287,5 +292,6 @@ GLOBAL_LIST_INIT(bot_bag_rubbish, typecacheof(list(/obj/item/trash, /obj/item/ci
 		bot_log(bot, "cleared [done] thing\s out of my bag into [into]")
 	return GOAL_STEP_SUCCESS
 
+#undef BOT_BAG_CLEAR_REST
 #undef BOT_BAG_BIN
 #undef BOT_BAG_TABLE

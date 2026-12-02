@@ -32,6 +32,14 @@
 /// The box's widest side
 #define CW_MAX_SIDE 29
 
+/// How many states the plan's search may open, by skill (clear_way_budget()), and the pace it starts at: a moment to look first, in deciseconds.
+#define CW_BUDGET_APEX 15000
+#define CW_BUDGET_MID 4000
+#define CW_BUDGET_LOW 400
+/// A blocker it found no way past isn't tried again for this long, and the radio call about it comes no oftener than the other.
+#define CW_FAILED_REST (30 SECONDS)
+#define CW_STUCK_CALL_REST (5 MINUTES)
+
 #define CW_ACT_WALK 1
 #define CW_ACT_PUSH 2
 #define CW_ACT_PULL 3
@@ -116,7 +124,7 @@
 		return
 	if(LAZYLEN(clear_way_failed) > 20)
 		clear_way_failed.Cut()
-	LAZYSET(clear_way_failed, first, world.time + 30 SECONDS)
+	LAZYSET(clear_way_failed, first, world.time + CW_FAILED_REST)
 	if(!plan)
 		say_stuck_behind(first)
 
@@ -124,7 +132,7 @@
 /datum/bot_brain/proc/say_stuck_behind(obj/first)
 	if(world.time < next_stuck_call || gone_loud())
 		return
-	next_stuck_call = world.time + 5 MINUTES
+	next_stuck_call = world.time + CW_STUCK_CALL_REST
 	bot_log(src, "stuck behind [first] with no way past it I can see - saying so")
 	bot_tally("stuck behind things in the way")
 	bot_say(owner, pick(";Can't get through [get_area_name(owner, TRUE)], there's [first.name] in the way.", \
@@ -134,8 +142,8 @@
 /// How many states the search may open, by skill
 /datum/bot_brain/proc/clear_way_budget()
 	if(is_apex())
-		return 15000
-	return skill_at_least(BOT_SKILL_MID) ? 4000 : 400
+		return CW_BUDGET_APEX
+	return skill_at_least(BOT_SKILL_MID) ? CW_BUDGET_MID : CW_BUDGET_LOW
 
 /// The moves past the blockade starting at `first` (on the route's next tile): a list of list(action, dir, movable), or null.
 /datum/bot_brain/proc/plan_clear_way(obj/first)
@@ -513,6 +521,11 @@
 #undef CW_WINDOW
 #undef CW_PAD
 #undef CW_MAX_SIDE
+#undef CW_BUDGET_APEX
+#undef CW_BUDGET_MID
+#undef CW_BUDGET_LOW
+#undef CW_FAILED_REST
+#undef CW_STUCK_CALL_REST
 #undef CW_ACT_WALK
 #undef CW_ACT_PUSH
 #undef CW_ACT_PULL
