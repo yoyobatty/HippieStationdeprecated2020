@@ -275,6 +275,8 @@
 
 /datum/bot_scenario/bm5sec/full_brig/setup()
 	..()
+	if(!first_marker("h"))
+		return //a Brig with no holding cell (no_holding_cell below)
 	var/obj/machinery/door/window/brigdoor/security/holding/door = new(first_marker("h"))
 	door.dir = SOUTH
 	door.name = "Holding Cell" //as MetaStation's is called
@@ -307,7 +309,7 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	if(!stage)
-		if(!bot_in_holding_cell(get_turf(prisoner)))
+		if(!waiting_room(get_turf(prisoner)))
 			return BOT_GYM_PENDING
 		if(!prisoner.handcuffed || bot.pulling == prisoner)
 			return BOT_GYM_PENDING
@@ -700,3 +702,53 @@
 	return BOT_GYM_PENDING
 
 // END block1
+
+
+/// Where this scenario's prisoner is to wait for a cell: the holding cell
+/datum/bot_scenario/bm5sec/full_brig/proc/waiting_room(turf/T)
+	return bot_in_holding_cell(T)
+
+/// The review's open item: Hippie Station's Brig has no holding cell, so with every cell taken a prisoner was left cuffed where they were
+/// caught, and an officer walked up every minute and gave up again. A Brig with no holding cell has its processing room, behind Security's
+/// own doors: the prisoner's sat down in its chair, and fetched to the cell when it comes free.
+/datum/bot_scenario/bm5sec/full_brig/no_holding_cell
+	name = "brig: every cell taken and no holding cell (Hippie Station), the prisoner waits in the processing room and is taken to the cell when it comes free"
+	desc = "As the holding cell scenario, with no holding cell: a processing room with a chair in its place. The officer sits the prisoner down in it, cuffed, says so, and goes back for them once the cell's free."
+	layout = list(
+		"################",
+		"#BC..i..........#",
+		"####d###Q#######",
+		"###O..#QQQ######",
+		"###..l#QKQ######",
+		"################")
+
+/datum/bot_scenario/bm5sec/full_brig/no_holding_cell/setup()
+	..()
+	var/area/security/processing/room = new
+	for(var/char in list("Q", "K"))
+		for(var/turf/T as anything in markers[char])
+			var/area/old_area = T.loc
+			old_area.contents -= T
+			room.contents += T
+			T.change_area(old_area, room)
+	for(var/turf/T in markers["K"])
+		place("K", new /obj/structure/chair(T))
+
+/datum/bot_scenario/bm5sec/full_brig/no_holding_cell/post_spawn()
+	..()
+	LAZYADD(brain.my_prisoners, WEAKREF(prisoner)) //it cuffed them, as the officer who brings somebody in has: it remembers them (my_prisoners_left())
+
+/datum/bot_scenario/bm5sec/full_brig/no_holding_cell/waiting_room(turf/T)
+	return istype(get_area(T), /area/security/processing)
+
+/// Once the cell's free the officer is walked out to the hall outside, as one that left a prisoner waiting goes about its business: the Bot
+/// Gym keeps a brain to its own arena's area (find_free_brig_cell()), and the processing room here is an area of its own.
+/datum/bot_scenario/bm5sec/full_brig/no_holding_cell/check()
+	. = ..()
+	if(stage == 1 && istype(get_area(bot), /area/security/processing))
+		var/turf/B = first_marker("B")
+		bot.forceMove(locate(B.x + 7, B.y, B.z)) //the hall outside the room's opening: it can see them from there
+
+/datum/bot_scenario/bm5sec/full_brig/no_holding_cell/on_timeout()
+	fail_reason = stage ? "left in the processing room after the cell came free" : "never taken to the processing room to wait ([goal_attempts] goes at it)"
+	return BOT_GYM_FAIL

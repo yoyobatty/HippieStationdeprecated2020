@@ -48,7 +48,7 @@
 		return FALSE //put there for a cell: nothing to go back for until there's one
 	if(bot_in_medbay(P) && bot_prisoner_needs_medbay(P))
 		return FALSE //with the doctors
-	if(gym_run && get_area(P) != get_area(owner))
+	if(gym_run && get_area(P) != get_area(owner) && !bot_in_brig_waiting_room(get_turf(P))) //an arena's processing room is an area of its own
 		return FALSE
 	return TRUE
 
@@ -231,13 +231,48 @@ GLOBAL_LIST_EMPTY(bot_cell_waiting)
 				best_dist = get_dist(I, door)
 		if(best)
 			return best
-	return null
+	return find_processing_spot(prisoner)
+
+/// No holding cell in this Brig (Hippie Station): a tile of its processing room to leave the prisoner on (bot_in_brig_waiting_room()),
+/// the chair's tile if it's free (somewhere to sit), else open floor not beside a door; BOT_HOLDING_CAPACITY waiting there at most, and one this card can walk to.
+/datum/bot_brain/proc/find_processing_spot(mob/living/prisoner)
+	var/turf/here = get_turf(owner)
+	if(!here)
+		return null
+	var/list/room = list()
+	if(gym_run) //a Bot Gym arena's room was made at runtime, so it isn't in the sorted areas get_area_turfs() reads; and only this arena's
+		for(var/turf/T in range(15, here))
+			if(istype(T.loc, /area/security/processing))
+				room += T
+	else
+		room = get_area_turfs(/area/security/processing, here.z, TRUE)
+	var/held = 0
+	for(var/turf/T as anything in room)
+		for(var/mob/living/carbon/C in T)
+			if(C != prisoner && C != owner && C.stat != DEAD && C.handcuffed)
+				held++
+	if(held >= BOT_HOLDING_CAPACITY)
+		return null
+	var/turf/best
+	var/best_score
+	for(var/turf/T as anything in room)
+		if(T.density || is_blocked_turf(T, TRUE) || (locate(/mob/living) in T) || bot_turf_is_deadly(T) || (locate(/obj/machinery/door) in range(1, T)))
+			continue
+		var/obj/structure/chair/C = locate() in T
+		var/score = get_dist(T, here) - ((C && !C.has_buckled_mobs()) ? 20 : 0)
+		if(best && score >= best_score)
+			continue
+		if(!can_walk_lawfully_to(T))
+			continue
+		best = T
+		best_score = score
+	return best
 
 /// Whether P is cuffed in the holding cell for a cell and there's still none for them: no cell free (or to share), and not waited long
 /// enough for a small charge to be let off (lets_off_for_room()). Asking keeps their place in the line (bot_cell_wait_start()). False
 /// once there's something to do about them, which is what makes an officer go back (left_lying()).
 /datum/bot_brain/proc/waiting_in_holding(mob/living/carbon/human/P)
-	if(!P.handcuffed || !bot_in_holding_cell(get_turf(P)))
+	if(!P.handcuffed || !bot_in_brig_waiting_room(get_turf(P)))
 		return FALSE
 	var/waited = bot_cell_wait_start(P)
 	if(find_free_brig_cell(P)) //a cell of its own, or one to share
