@@ -38,6 +38,8 @@
 	/// Where the weather was allowed to fall, put back when the run ends: an ash storm in the middle of it sends the miner indoors for as long
 	/// as it lasts, and a shelter is not a turn-round.
 	var/list/saved_weather_levels
+	/// It has to have gone down at least once by the end (a miner that stays up for ever turns round no shuttle).
+	var/must_go_down = FALSE
 	/// A ride that hurts: on each landing at Lavaland it takes three quarters of its health off the miner, and at the station it's patched up again.
 	var/hurt_by_the_ride = FALSE
 
@@ -137,7 +139,12 @@
 				bot.adjustBruteLoss(-bot.maxHealth)
 				bot.adjustOxyLoss(-bot.maxHealth)
 			log_line("ride damage: health now [bot.health] of [bot.maxHealth]")
-	return world.time > start_time + time_limit - 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+	if(world.time > start_time + time_limit - 5 SECONDS)
+		if(must_go_down && !length(landings))
+			fail_reason = "never set off"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
 
 /datum/bot_scenario/miner_trips/low_tank
 	name = "supply: miner trips: a tank at 40%"
@@ -243,3 +250,19 @@
 	name = "supply: miner trips: a ride that hurts, mended at the station"
 	desc = "Each landing on Lavaland takes three quarters of the miner's health, and it is patched up on landing at the station. It goes home for being hurt, and doesn't set off down again within a minute: a ride that hurts it every time is not one to repeat at once."
 	hurt_by_the_ride = TRUE
+
+/// A nearly empty emergency tank on the belt and a full one in the bag: eva_tank() only looks at what's on the body, so the gauge read the belt
+/// tank (15%) and the miner stayed up for the shift with a full tank in its bag. A player swaps them.
+/datum/bot_scenario/miner_trips/full_tank_in_the_bag
+	name = "supply: miner trips: a nearly empty tank on the belt and a full one in the bag"
+	desc = "The tank on its belt is at 15%, and there's a full one in its bag. It puts the full one on and rides down, instead of staying up for want of air it is carrying."
+	tank_fill = 0.15
+	must_go_down = TRUE
+
+/datum/bot_scenario/miner_trips/full_tank_in_the_bag/give_tank()
+	..()
+	var/obj/item/storage/backpack/pack = bot.back
+	var/obj/item/tank/internals/emergency_oxygen/engi/spare = new(bot)
+	if(!SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, spare, bot, TRUE))
+		setup_problem = "setup: no room in the bag for the spare tank"
+	log_line("spare [spare] at [round(spare.air_contents.return_pressure())] kPa in the bag")

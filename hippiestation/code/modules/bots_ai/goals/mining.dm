@@ -202,7 +202,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		var/why_home = bot.head_back_reason()
 		if(why_home)
 			// A tank that's low is filled at the outpost's canister or rack before it's a reason to go up for one
-			if(why_home == BOT_MINER_TANK_LOW && (bot.try_refill_internals_round() || bot.try_tank_dispenser()))
+			if(why_home == BOT_MINER_TANK_LOW && (bot.swap_to_fresh_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser()))
 				return TRUE
 			bot_log(bot, "heading back up: [why_home] ([bot.mining_state_line()])")
 			bot.mining_home_reason = why_home
@@ -249,7 +249,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// left aboard, did it every nine seconds on a near-empty one (the filmed miner, 2026-11-30): mech_take_down() tops the tank up, but not
 	// with the Ripley already aboard.
 	if(bot.tank_needs_refill())
-		if(bot.mech_top_up_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser())
+		// A fuller tank in its bag or hands is put on in place of the worn one first, as anybody would (goals/refill_internals.dm)
+		if(bot.swap_to_fresh_tank() || bot.mech_top_up_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser())
 			return TRUE
 		if(bot.tank_running_out())
 			return FALSE //nowhere to fill it just now: not down there on what's left

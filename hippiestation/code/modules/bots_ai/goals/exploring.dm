@@ -20,6 +20,8 @@
 #define BOT_EXPLORE_RANGE 110 //routes stop at 250 steps, and most ruins further out are behind rock nobody digs through yet
 /// Things it brings back before it calls it a haul.
 #define BOT_EXPLORE_HAUL 5
+/// Looks, a second apart, an explorer gives itself to get up after the shuttle lands before the round goes on.
+#define BOT_EXPLORE_GET_UP_LOOKS 12
 
 /// Ruin landmarks somebody's been through already this round.
 GLOBAL_LIST_EMPTY(bot_ruins_explored)
@@ -432,8 +434,16 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 /datum/bot_goal/ride_mining_shuttle/exploring/on_success(datum/bot_brain/bot)
 	if(destination == "mining_away" && bot.on_lavaland())
 		bot.exploring_since = world.time
+	bot.continue_exploring_round()
+
+/// The next look of the explore duty after the shuttle has landed: once the explorer is up on its feet with what it dropped, as for a miner
+/// (continue_mining_round(), goals/mining.dm): a landing knocks down whoever isn't buckled.
+/datum/bot_brain/proc/continue_exploring_round(tries = 0)
+	if(tries < BOT_EXPLORE_GET_UP_LOOKS && still_getting_up())
+		addtimer(CALLBACK(src, PROC_REF(continue_exploring_round), tries + 1), 1 SECONDS)
+		return
 	var/datum/bot_duty/explore/duty = bot_duty_of(/datum/bot_duty/explore)
-	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
+	continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), src))
 
 // ---------------------------------------------------------------------------------------------
 // In a ruin
@@ -748,3 +758,4 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 #undef BOT_EXPLORE_TRIP
 #undef BOT_EXPLORE_RANGE
 #undef BOT_EXPLORE_HAUL
+#undef BOT_EXPLORE_GET_UP_LOOKS
