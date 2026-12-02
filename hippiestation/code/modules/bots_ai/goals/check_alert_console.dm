@@ -67,6 +67,7 @@
 		return LAZYLEN(A.priority_alarms)
 	return FALSE
 
+/// Whether this station or atmos alert console is showing an alarm (its "alert" overlay).
 /datum/bot_brain/proc/console_is_alerting(atom/C)
 	if(QDELETED(C))
 		return FALSE
@@ -77,12 +78,14 @@
 		return FALSE
 	return console_reports_fire(C) || console_reports_atmos(C)
 
+/// Whether an alerting console is in view, which is how an engineer notices one from across a room.
 /datum/bot_brain/proc/can_see_alerted_console()
 	for(var/obj/machinery/computer/C in view(7, owner))
 		if(console_is_alerting(C))
 			return TRUE
 	return FALSE
 
+/// The nearest alerting console it can get to, or null.
 /datum/bot_brain/proc/find_alerted_console()
 	var/turf/bot_turf = get_turf(owner)
 	var/obj/machinery/computer/best
@@ -104,6 +107,8 @@
 	/// screen, and the bot beside it read it again every tick for the rest of the round: 1,900 times, one engineer.
 	var/next_console_read_time = 0
 
+/// Walks up to read a console that's alerting, if it's one of the jobs that answers fires and contamination. TRUE if the goal
+/// started.
 /datum/bot_brain/proc/try_check_alert_console_round()
 	if(!is_fire_response_job()) //same three jobs fire/contamination response use - the names differ but the role check is identical
 		return FALSE
@@ -119,12 +124,16 @@
 	var/saw_fire
 	var/saw_atmos
 
+/// Works out what "check alert console" is going to, each time it starts or is tried again; a goal left with no target is
+/// refused.
 /datum/bot_goal/check_alert_console/resolve_target(datum/bot_brain/bot)
 	target = bot.find_alerted_console()
 
+/// The ways of going about "check alert console", tried in order (bot_goals.dm); built from: check_alert_console.
 /datum/bot_goal/check_alert_console/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/check_alert_console())
 
+/// Runs when "check alert console" is done.
 /datum/bot_goal/check_alert_console/on_success(datum/bot_brain/bot)
 	if(saw_fire)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, try_fire_response_round)))
@@ -135,9 +144,11 @@
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/read_alert_console())
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/check_alert_console/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
+/// The step's one go: GOAL_STEP_SUCCESS, GOAL_STEP_FAIL, or GOAL_STEP_PENDING while it waits to be called back.
 /datum/bot_step/read_alert_console/execute(datum/bot_brain/bot)
 	var/obj/machinery/computer/C = bot.current_goal?.target
 	if(!C || QDELETED(C))

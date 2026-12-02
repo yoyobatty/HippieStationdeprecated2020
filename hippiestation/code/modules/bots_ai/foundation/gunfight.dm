@@ -33,6 +33,9 @@
 	firing_how = how
 	addtimer(CALLBACK(src, PROC_REF(fire_tick), ++fire_chain), max(1, next_taser_time - world.time))
 
+/// One shot of a gunfight, at a gunfighter's pace: fires the way keep_firing_on() was asked to (combat, taser or range) if it
+/// can, then queues the next for when next_taser_time comes round. The chain id stops an old chain when a new fight starts, and
+/// the chain ends when still_firing_on() says the fight's over.
 /datum/bot_brain/proc/fire_tick(chain)
 	if(QDELETED(src) || QDELETED(owner) || chain != fire_chain)
 		return

@@ -20,6 +20,7 @@
 		return TRUE
 	return H.blood_volume < BLOOD_VOLUME_SAFE && !(NOBLOOD in H.dna?.species?.species_traits)
 
+/// Whether this is somewhere in Medbay.
 /proc/bot_in_medbay(atom/A)
 	return istype(get_area(A), /area/medical)
 
@@ -73,6 +74,8 @@
 	prisoner = P
 	cell_timer = T
 
+/// Works out what "taking a prisoner to Medbay" is going to, each time it starts or is tried again; a goal left with no target is
+/// refused.
 /datum/bot_goal/brig_prisoner/medevac/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = target
 	if(QDELETED(P) || P.stat == DEAD)
@@ -83,6 +86,7 @@
 		bot_log(bot, "no way to Medbay by doors I can open for [P]")
 		target = null
 
+/// The ways of going about "taking a prisoner to Medbay", tried in order (bot_goals.dm); built from: open_cell_for_medic.
 /datum/bot_goal/brig_prisoner/medevac/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/medevac/S = new
 	var/datum/bot_step/move_to/to_medbay = new
@@ -96,11 +100,13 @@
 	S.steps += list(to_medbay, new /datum/bot_step/leave_at_medbay(src), new /datum/bot_step/paced/guard_in_medbay(src))
 	return list(S)
 
+/// Runs when "taking a prisoner to Medbay" is given up on, to clean up after it.
 /datum/bot_goal/brig_prisoner/medevac/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	if(target)
 		LAZYSET(bot.failed_brig_targets, target, world.time + 1 MINUTES)
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/medevac/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -112,6 +118,7 @@
 	. = ..()
 	goal = G
 
+/// The step's one go: GOAL_STEP_SUCCESS, GOAL_STEP_FAIL, or GOAL_STEP_PENDING while it waits to be called back.
 /datum/bot_step/open_cell_for_medic/execute(datum/bot_brain/bot)
 	var/obj/machinery/door_timer/T = goal.cell_timer
 	if(!istype(T) || QDELETED(T) || !bot.owner.Adjacent(T))
@@ -135,6 +142,7 @@
 	. = ..()
 	goal = G
 
+/// The step's one go: GOAL_STEP_SUCCESS, GOAL_STEP_FAIL, or GOAL_STEP_PENDING while it waits to be called back.
 /datum/bot_step/leave_at_medbay/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.target
 	var/brought = bot.owner.pulling == P
@@ -158,10 +166,12 @@
 	. = ..()
 	goal = G
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/guard_in_medbay/start(datum/bot_brain/bot)
 	until = world.time + 4 MINUTES
 	return TRUE
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/guard_in_medbay/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.target
 	if(!istype(P) || QDELETED(P) || P.stat == DEAD || world.time > until)
@@ -174,6 +184,7 @@
 	wait_for = 30
 	return TRUE
 
+/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/guard_in_medbay/finish(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.target
 	if(!istype(P) || QDELETED(P))
@@ -233,6 +244,8 @@
 			return T
 	return null
 
+/// Starts keeping a dangerous prisoner who needs a doctor in the Brig, by its front door, for Medical to come (the brig_care goal
+/// below). Noted in brig_care_tried so it isn't asked again for five minutes. TRUE if the goal started.
 /datum/bot_brain/proc/start_brig_care(mob/living/carbon/human/P, obj/machinery/door_timer/T)
 	var/datum/bot_goal/brig_prisoner/brig_care/G = new(P, T)
 	if(assign_goal(G))
@@ -252,6 +265,8 @@
 	prisoner = P
 	cell_timer = T
 
+/// Works out what "keeping a hurt prisoner in the Brig for a doctor" is going to, each time it starts or is tried again; a goal
+/// left with no target is refused.
 /datum/bot_goal/brig_prisoner/brig_care/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = target
 	if(QDELETED(P) || P.stat == DEAD)
@@ -264,6 +279,8 @@
 		bot_log(bot, "nowhere in Security to keep [P] for a doctor")
 		target = null
 
+/// The ways of going about "keeping a hurt prisoner in the Brig for a doctor", tried in order (bot_goals.dm):
+/// open_cell_for_medic.
 /datum/bot_goal/brig_prisoner/brig_care/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/medevac/S = new
 	var/datum/bot_step/move_to/to_spot = new
@@ -276,6 +293,7 @@
 	S.steps += list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_patient(), to_spot, new /datum/bot_step/paced/brig_care_wait(src))
 	return list(S)
 
+/// Runs when "keeping a hurt prisoner in the Brig for a doctor" is done.
 /datum/bot_goal/brig_prisoner/brig_care/on_success(datum/bot_brain/bot)
 	..()
 	if(!QDELETED(prisoner) && prisoner.stat != DEAD && prisoner.handcuffed)
@@ -292,6 +310,7 @@
 	. = ..()
 	goal = G
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/brig_care_wait/start(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.target
 	if(!istype(P) || QDELETED(P))
@@ -315,6 +334,7 @@
 	bot_tally("prisoners kept in the Brig for a doctor")
 	return TRUE
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/brig_care_wait/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.target
 	if(!istype(P) || QDELETED(P) || P.stat == DEAD || world.time > until)
@@ -403,6 +423,8 @@
 	interval_min = 50
 	interval_max = 100
 
+/// The duty "seeing to a prisoner who's collapsed" (bot_duties.dm): asked while the bot is idle, every 5 s to 10 s. Starts the
+/// goal when there is something to do and returns TRUE if it did.
 /datum/bot_duty/prisoner_down/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER)
 		return FALSE
@@ -466,6 +488,8 @@
 	INVOKE_ASYNC(src, PROC_REF(breathe_for), P, cover)
 	return TRUE
 
+/// One rescue breath into P through whatever covers their mouth (the mask held over it, or a gap), as CPR does: for a prisoner
+/// not breathing on the way to Medbay.
 /datum/bot_brain/proc/breathe_for(mob/living/carbon/human/P, obj/item/clothing/cover)
 	if(QDELETED(owner) || QDELETED(P))
 		return

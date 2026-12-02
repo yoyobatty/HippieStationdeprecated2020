@@ -140,6 +140,7 @@
 	. = ..()
 	bot_add_tank_opener(.)
 
+/// The ways of going about "robust", tried in order (bot_goals.dm).
 /datum/bot_goal/traitor_kill/robust/get_strategies(datum/bot_brain/bot)
 	. = ..()
 	bot_add_tank_opener(.)
@@ -197,10 +198,12 @@
 	var/ambush = FALSE
 	var/turf/park
 
+/// Who the tank shot is for: the victim of the kill goal it belongs to.
 /datum/bot_step/paced/tank_opener/proc/mark(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	return istype(G) ? G.victim() : null
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/tank_opener/start(datum/bot_brain/bot)
 	var/mob/living/V = mark(bot)
 	if(!bot.is_apex() || !V || V.stat == DEAD || !isturf(V.loc) || !bot.tank_gun())
@@ -228,6 +231,7 @@
 	bot_log(bot, "TACTIC: leaving the tank ([why])")
 	return FALSE
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/tank_opener/do_click(datum/bot_brain/bot)
 	var/mob/living/V = mark(bot)
 	if(stage == "done")
@@ -312,6 +316,7 @@
 				wait_for = 10
 	return TRUE
 
+/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/tank_opener/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	if(!QDELETED(tank) && bot.owner.pulling == tank)
@@ -334,6 +339,8 @@
 	var/door_passed_at = 0
 	var/welded_behind_at = 0
 
+/// Remembers the airlock it has just gone through and when (door_passed), and whether it was running away (fled_through), so it
+/// can weld or barricade it behind it (weld_shut_behind(), try_barricade()).
 /datum/bot_brain/proc/note_door_passed(turf/T)
 	if(T && (locate(/obj/machinery/door/airlock) in T))
 		door_passed = T
@@ -401,6 +408,7 @@
 	var/turf/fled_through
 	var/fled_through_at = 0
 
+/// Runs when "run from" is done.
 /datum/bot_goal/run_from/on_success(datum/bot_brain/bot)
 	. = ..()
 	if(!istype(src, /datum/bot_goal/run_from/gas))
@@ -454,11 +462,14 @@
 	inner = in_turf
 	behind = behind_turf
 
+/// The ways of going about "barricading a door", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/barricade/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// The work of "barricading a door", a stage (step.stage) a call: returns step.again() to come back in a moment,
+/// GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/barricade/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/obj/structure/S = target
 	var/mob/living/carbon/human/H = bot.owner

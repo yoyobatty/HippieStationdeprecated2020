@@ -106,6 +106,8 @@ GLOBAL_LIST_EMPTY(bot_lethal_said)
 	interval_min = 150
 	interval_max = 300
 
+/// The duty "charging a gun" (bot_duties.dm): asked while the bot is idle, every 15 s to 30 s. Starts the goal when there is
+/// something to do and returns TRUE if it did.
 /datum/bot_duty/recharge_gun/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.dangerous_suspect_in_sight())
 		return FALSE
@@ -128,11 +130,13 @@ GLOBAL_LIST_EMPTY(bot_lethal_said)
 	target = R
 	gun = G
 
+/// The ways of going about "charging my gun", tried in order (bot_goals.dm); built from: move_to, paced/recharge_gun.
 /datum/bot_goal/recharge_gun/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/recharge_gun/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/recharge_gun())
 	return list(S)
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/recharge_gun/is_feasible(datum/bot_brain/bot)
 	var/datum/bot_goal/recharge_gun/G = bot.current_goal
 	return istype(G) && !QDELETED(G.target) && !QDELETED(G.gun)
@@ -143,12 +147,14 @@ GLOBAL_LIST_EMPTY(bot_lethal_said)
 	var/inserted = FALSE
 	var/until = 0
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/recharge_gun/start(datum/bot_brain/bot)
 	var/datum/bot_goal/recharge_gun/G = bot.current_goal
 	inserted = FALSE
 	until = world.time + 90 SECONDS
 	return istype(G) && !QDELETED(G.target) && !QDELETED(G.gun) && bot.owner.Adjacent(G.target)
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/recharge_gun/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/recharge_gun/G = bot.current_goal
 	var/obj/machinery/recharger/R = G?.target
@@ -169,6 +175,7 @@ GLOBAL_LIST_EMPTY(bot_lethal_said)
 		return TRUE
 	return FALSE
 
+/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/recharge_gun/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/recharge_gun/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.gun))

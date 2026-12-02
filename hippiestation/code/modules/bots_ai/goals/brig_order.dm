@@ -62,6 +62,8 @@ GLOBAL_LIST_EMPTY(bot_rowdy_prisoners)
 	interval_min = 20
 	interval_max = 40
 
+/// The duty "settling a prisoner" (bot_duties.dm): asked while the bot is idle, every 2 s to 4 s. Starts the goal when there is
+/// something to do and returns TRUE if it did.
 /datum/bot_duty/cell_order/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.is_bot_traitor() || bot.owner.incapacitated() || bot.my_cell_timer())
 		return FALSE
@@ -86,14 +88,18 @@ GLOBAL_LIST_EMPTY(bot_rowdy_prisoners)
 	timer = T
 	target = P
 
+/// The ways of going about "seeing to a prisoner", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/cell_order/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Runs when "seeing to a prisoner" is given up on, to clean up after it.
 /datum/bot_goal/cell_order/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 
+/// The work of "seeing to a prisoner", a stage (step.stage) a call - start, in, cuff, bed: returns step.again() to come back in a
+/// moment, GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/cell_order/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	if(QDELETED(prisoner) || prisoner.stat == DEAD || QDELETED(timer))
@@ -167,6 +173,8 @@ GLOBAL_LIST_EMPTY(bot_rowdy_prisoners)
 			return finish(bot)
 	return GOAL_STEP_FAIL
 
+/// The end of settling a prisoner: the officer lets go, the rowdy mark is cleared and the result is logged (cuffed and buckled,
+/// or not). SUCCESS only if they're cuffed.
 /datum/bot_goal/cell_order/proc/finish(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	GLOB.bot_rowdy_prisoners -= WEAKREF(prisoner)

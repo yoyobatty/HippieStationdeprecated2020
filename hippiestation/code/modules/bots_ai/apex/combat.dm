@@ -138,6 +138,8 @@
 	strafe_tick(++strafe_chain) //a new foe: the old loop sees it's not the live one and stops
 	return TRUE
 
+/// Whether a sidestep across a gunman's line is worth it now: an apex bot fighting somebody with a gun, on open floor, not firing
+/// from the dark.
 /datum/bot_brain/proc/strafe_worth_it(mob/living/foe)
 	if(dark_spot && world.time < dark_until && get_turf(owner) == dark_spot)
 		return FALSE //firing from the dark (foundation/gunfight.dm): a step across their line is a step into the light
@@ -155,6 +157,7 @@
 		strafe_step(foe)
 	addtimer(CALLBACK(src, PROC_REF(strafe_tick), chain), max(owner.movement_delay(), rand(3, 5)))
 
+/// One step across the line of fire, switching side after two in a row the same way.
 /datum/bot_brain/proc/strafe_step(mob/living/foe)
 	var/toward = get_dir(owner, foe)
 	var/turf/here = get_turf(owner)

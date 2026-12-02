@@ -17,6 +17,7 @@
 GLOBAL_LIST_EMPTY(bot_uncuffed_at)
 GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 
+/// Notes when somebody was uncuffed in their cell, for bot_note_fought_uncuffing() to compare against if they go for an officer.
 /proc/bot_note_uncuffed_in_cell(mob/living/carbon/human/P)
 	GLOB.bot_uncuffed_at[WEAKREF(P)] = world.time
 
@@ -30,6 +31,7 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 	GLOB.bot_keep_cuffed_until[ref] = world.time + BOT_KEEP_CUFFED_FOR
 	return TRUE
 
+/// Whether this prisoner went for an officer when their cuffs last came off, so they're kept in them now.
 /proc/bot_keep_cuffed(mob/living/carbon/human/P)
 	return GLOB.bot_keep_cuffed_until[WEAKREF(P)] > world.time
 
@@ -94,6 +96,8 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 	interval_min = 10
 	interval_max = 30
 
+/// The duty "getting my things back from the cell locker" (bot_duties.dm): asked while the bot is idle, every 1 s to 3 s. Starts
+/// the goal when there is something to do and returns TRUE if it did.
 /datum/bot_duty/collect_confiscated/try_start(datum/bot_brain/bot)
 	if(!length(bot.confiscated) || bot.owner.handcuffed || bot.owner.bot_life_sentence || bot.is_in_active_cell(bot.owner))
 		return FALSE
@@ -118,24 +122,30 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 	. = ..()
 	target = L
 
+/// Works out what "getting my things back" is going to, each time it starts or is tried again; a goal left with no target is
+/// refused.
 /datum/bot_goal/collect_confiscated/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
 
+/// The ways of going about "getting my things back", tried in order (bot_goals.dm); built from: move_to, paced/take_confiscated_back.
 /datum/bot_goal/collect_confiscated/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/collect_confiscated/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/take_confiscated_back())
 	return list(S)
 
+/// Runs when "getting my things back" is done.
 /datum/bot_goal/collect_confiscated/on_success(datum/bot_brain/bot)
 	bot_log(bot, "got my things back from [target]")
 	bot.confiscated = null
 	bot.confiscated_locker = null
 
+/// Runs when "getting my things back" is given up on, to clean up after it.
 /datum/bot_goal/collect_confiscated/on_give_up(datum/bot_brain/bot)
 	bot.confiscated = null //no going round for ever: whatever's left, it does without
 	bot.confiscated_locker = null
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/collect_confiscated/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -143,10 +153,12 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 /datum/bot_step/paced/take_confiscated_back
 	max_clicks = 20
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/take_confiscated_back/start(datum/bot_brain/bot)
 	var/obj/structure/closet/L = bot.current_goal?.target
 	return istype(L) && bot.owner.Adjacent(L)
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/take_confiscated_back/do_click(datum/bot_brain/bot)
 	var/obj/structure/closet/L = bot.current_goal?.target
 	if(!istype(L) || QDELETED(L) || !bot.owner.Adjacent(L))

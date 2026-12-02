@@ -109,15 +109,19 @@
 	target = W
 	tool = I
 
+/// Works out what "trying the cell window" is going to, each time it starts or is tried again; a goal left with no target is
+/// refused.
 /datum/bot_goal/break_out/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target) || QDELETED(tool))
 		target = null
 
+/// The ways of going about "trying the cell window", tried in order (bot_goals.dm); built from: move_to, paced/break_out.
 /datum/bot_goal/break_out/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/break_out/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/break_out())
 	return list(S)
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/break_out/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -127,10 +131,12 @@
 	/// Blows struck: a window that doesn't give (a shuttle's) is given up on.
 	var/hits = 0
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/break_out/start(datum/bot_brain/bot)
 	hits = 0
 	return TRUE
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/break_out/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/break_out/G = bot.current_goal
 	var/obj/structure/window/W = G?.target
@@ -148,6 +154,7 @@
 	wait_for = CLICK_CD_MELEE
 	return TRUE
 
+/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/break_out/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/break_out/G = bot.current_goal
 	bot.owner.a_intent = INTENT_HELP

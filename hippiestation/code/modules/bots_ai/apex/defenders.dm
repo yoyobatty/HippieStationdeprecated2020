@@ -19,6 +19,8 @@ GLOBAL_LIST_EMPTY(bot_canister_drag_called)
 	/// A Bot Gym arena standing in for one of the station's crowd rooms (above)
 	var/crowd_room = FALSE
 
+/// Whether a room is one with a crowd in it (the bar, the cafeteria, the primary halls), where nobody sets off a bomb. A gym
+/// arena says by its own flag.
 /proc/bot_is_crowd_room(area/A)
 	var/area/bot_gym/arena = A
 	if(istype(arena))
@@ -126,6 +128,8 @@ GLOBAL_LIST_EMPTY(bot_canister_drag_called)
 	interval_min = 50
 	interval_max = 100
 
+/// The duty "booking a killer from the bodies" (bot_duties.dm): asked while the bot is idle, every 5 s to 10 s. Starts the goal
+/// when there is something to do and returns TRUE if it did.
 /datum/bot_duty/book_the_killer/try_start(datum/bot_brain/bot)
 	if(!bot.skill_at_least(BOT_SKILL_MID) || bot.owner.handcuffed || bot.state == BOT_STATE_COMBAT)
 		return FALSE

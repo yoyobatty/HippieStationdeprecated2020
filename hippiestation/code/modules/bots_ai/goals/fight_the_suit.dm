@@ -151,10 +151,12 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 /datum/bot_goal/craft/for_suit
 	var/mob/living/carbon/human/suit
 
+/// Runs when "for suit" is done.
 /datum/bot_goal/craft/for_suit/on_success(datum/bot_brain/bot)
 	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= 12)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, step_in_against), suit), TRUE)
 
+/// Runs when "for suit" is given up on, to clean up after it.
 /datum/bot_goal/craft/for_suit/on_give_up(datum/bot_brain/bot)
 	..()
 	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= 12)
@@ -198,15 +200,18 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 /datum/bot_goal/tide/arm_up/for_suit
 	var/mob/living/carbon/human/suit
 
+/// Works out what "for suit" is going to, each time it starts or is tried again; a goal left with no target is refused.
 /datum/bot_goal/tide/arm_up/for_suit/resolve_target(datum/bot_brain/bot)
 	..()
 	if(target && get_dist(bot.owner, target) > BOT_SUIT_ARM_UP_RANGE)
 		target = null //nothing close: bare hands it is (take_on_the_suit() goes straight in)
 
+/// Runs when "for suit" is done.
 /datum/bot_goal/tide/arm_up/for_suit/on_success(datum/bot_brain/bot)
 	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= 12)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, step_in_against), suit), TRUE)
 
+/// Runs when "for suit" is given up on, to clean up after it.
 /datum/bot_goal/tide/arm_up/for_suit/on_give_up(datum/bot_brain/bot)
 	if(bot_suit_to_fight(suit) && get_dist(bot.owner, suit) <= 12)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, step_in_against), suit), TRUE)
@@ -223,9 +228,12 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 	interval_min = 30
 	interval_max = 60
 
+/// Whether the duty "going after the nanosuit" is this bot's to do at all.
 /datum/bot_duty/hunt_suit/applies_to(datum/bot_brain/bot)
 	return !bot.is_security_job()
 
+/// The duty "going after the nanosuit" (bot_duties.dm): asked while the bot is idle, every 3 s to 6 s. Starts the goal when there
+/// is something to do and returns TRUE if it did.
 /datum/bot_duty/hunt_suit/try_start(datum/bot_brain/bot)
 	if(!length(GLOB.bot_security_wanted) || bot.badly_hurt()) //bot_fighting.dm: not out looking for one in that state
 		return FALSE
@@ -266,9 +274,12 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 	interval_min = 2 MINUTES
 	interval_max = 5 MINUTES
 
+/// Whether the duty "making something for the bag, just in case" is this bot's to do at all.
 /datum/bot_duty/make_kit/applies_to(datum/bot_brain/bot)
 	return !bot.is_security_job()
 
+/// The duty "making something for the bag, just in case" (bot_duties.dm): asked while the bot is idle, every 2 min to 5 min.
+/// Starts the goal when there is something to do and returns TRUE if it did.
 /datum/bot_duty/make_kit/try_start(datum/bot_brain/bot)
 	if(bot.made_kit || bot.owner.mind?.has_antag_datum(/datum/antagonist/traitor) || bot.find_carried_tool(/obj/item/restraints/legcuffs/bola))
 		return FALSE

@@ -36,6 +36,8 @@ GLOBAL_LIST_EMPTY(bot_xeno_nest_called)
 	interval_min = 20
 	interval_max = 50
 
+/// The duty "clearing a xeno nest" (bot_duties.dm): asked while the bot is idle, every 2 s to 5 s. Starts the goal when there is
+/// something to do and returns TRUE if it did.
 /datum/bot_duty/clear_xeno_nest/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.gone_loud() || bot.is_bot_traitor())
 		return FALSE
@@ -66,11 +68,14 @@ GLOBAL_LIST_EMPTY(bot_xeno_nest_called)
 	. = ..()
 	target = S
 
+/// The ways of going about "clearing a xeno nest", tried in order (bot_goals.dm); built from: staged.
 /datum/bot_goal/clear_xeno_nest/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// The work of "clearing a xeno nest", a stage (step.stage) a call: returns step.again() to come back in a moment,
+/// GOAL_STEP_SUCCESS or GOAL_STEP_FAIL.
 /datum/bot_goal/clear_xeno_nest/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	if(H.incapacitated())

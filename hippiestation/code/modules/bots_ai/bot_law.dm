@@ -82,6 +82,7 @@ GLOBAL_VAR(bot_in_command)
 	/// Sentenced for good: stays in the Prison Wing.
 	var/bot_life_sentence = FALSE
 
+/// The Space Law code of a charge ("301"), or null for one that isn't in the book (GLOB.bot_space_law).
 /proc/bot_charge_code(crime)
 	var/list/charge = GLOB.bot_space_law[crime]
 	return charge?[1]
@@ -91,6 +92,7 @@ GLOBAL_VAR(bot_in_command)
 	var/code = bot_charge_code(crime)
 	return code ? "[code], [lowertext(crime)]" : lowertext(crime)
 
+/// The cell time for a charge from the book; a charge it doesn't know gets 15 minutes if it's major and 5 if not.
 /proc/bot_sentence_for(crime, severity)
 	var/list/charge = GLOB.bot_space_law[crime]
 	if(charge)
@@ -134,9 +136,12 @@ GLOBAL_VAR(bot_in_command)
 	interval_min = 200
 	interval_max = 400
 
+/// Whether the duty "seeing who's in charge" is this bot's to do at all.
 /datum/bot_duty/chain_of_command/applies_to(datum/bot_brain/bot)
 	return bot.work_role() in GLOB.bot_chain_of_command
 
+/// The duty "seeing who's in charge" (bot_duties.dm): asked while the bot is idle, every 20 s to 40 s. Starts the goal when there
+/// is something to do and returns TRUE if it did.
 /datum/bot_duty/chain_of_command/try_start(datum/bot_brain/bot)
 	var/mob/living/carbon/human/boss = bot_find_in_command(bot.owner)
 	var/datum/weakref/last_ref = GLOB.bot_in_command
@@ -196,6 +201,7 @@ GLOBAL_VAR(bot_in_command)
 	var/mob/living/carbon/human/escort = H?.pulledby
 	return escort && escort != owner && bot_lawful_escort(escort)
 
+/// The Captain's own card or the spare's, whoever it's on (bot_has_stolen_captains_id() asks about who).
 /proc/bot_is_captains_id(obj/item/card/id/C)
 	return istype(C, /obj/item/card/id/captains_spare) || (istype(C) && C.assignment == "Captain")
 
@@ -384,12 +390,15 @@ GLOBAL_LIST_EMPTY(bot_order_acked)
 	/// Officers who got to the cell and couldn't start taking the prisoner out (weakref -> when they're asked again): the next one's turn
 	var/list/passed_over
 
+/// The prisoner this capital case is about, or null if they're gone.
 /datum/bot_case/proc/prisoner()
 	return prisoner_ref?.resolve()
 
+/// The cell timer they're held in, or null.
 /datum/bot_case/proc/cell()
 	return cell_ref?.resolve()
 
+/// The open capital case against P, or null.
 /proc/bot_case_of(mob/living/carbon/human/P)
 	for(var/datum/bot_case/C as anything in GLOB.bot_cases)
 		if(C.prisoner() == P)
@@ -452,6 +461,7 @@ GLOBAL_LIST_EMPTY(bot_order_acked)
 				return B
 	return null
 
+/// Who sees the verdict done: the executioner (the HoS) for a lethal injection, the Warden for permanent confinement.
 /datum/bot_case/proc/who_carries_out()
 	return verdict == BOT_VERDICT_INJECTION ? bot_executioner() : bot_warden()
 
@@ -459,6 +469,7 @@ GLOBAL_LIST_EMPTY(bot_order_acked)
 /datum/bot_case/proc/pass_over(mob/living/carbon/human/officer, how_long)
 	LAZYSET(passed_over, WEAKREF(officer), world.time + how_long)
 
+/// Whether this officer was passed over for the case a while ago and it's somebody else's for now (pass_over()).
 /datum/bot_case/proc/passed_over_by(mob/living/carbon/human/officer)
 	return LAZYACCESS(passed_over, WEAKREF(officer)) > world.time
 
@@ -530,6 +541,8 @@ GLOBAL_LIST_EMPTY(bot_order_acked)
 		return TRUE
 	return FALSE
 
+/// The thorough search of a prisoner going into a cell: the Captain's ID, contraband and the nuclear disk on them are charged and
+/// taken (or the disk kept by the officer); the step carries the list to take off them (to_confiscate).
 /datum/bot_brain/proc/search_prisoner(mob/living/carbon/human/P, datum/bot_step/process_prisoner/step)
 	for(var/obj/item/I in P.GetAllContents())
 		if(bot_is_captains_id(I) && P.mind?.assigned_role != "Captain" && P != bot_find_in_command())
@@ -601,9 +614,12 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	interval_min = 60
 	interval_max = 150
 
+/// Whether the duty "ruling on a prisoner" is this bot's to do at all.
 /datum/bot_duty/capital_cases/applies_to(datum/bot_brain/bot)
 	return (bot.work_role() in GLOB.bot_chain_of_command) || bot.is_security_job()
 
+/// The duty "ruling on a prisoner" (bot_duties.dm): asked while the bot is idle, every 6 s to 15 s. Starts the goal when there is
+/// something to do and returns TRUE if it did.
 /datum/bot_duty/capital_cases/try_start(datum/bot_brain/bot)
 	for(var/datum/bot_case/C as anything in GLOB.bot_cases)
 		if(C.closed || C.verdict || world.time < C.opened_at + BOT_CASE_THINKING || C.who_rules() != bot)
@@ -619,9 +635,12 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	interval_min = 50
 	interval_max = 120
 
+/// Whether the duty "carrying out a sentence" is this bot's to do at all.
 /datum/bot_duty/carry_out_verdict/applies_to(datum/bot_brain/bot)
 	return (bot.work_role() in GLOB.bot_chain_of_command) || bot.is_security_job()
 
+/// The duty "carrying out a sentence" (bot_duties.dm): asked while the bot is idle, every 5 s to 12 s. Starts the goal when there
+/// is something to do and returns TRUE if it did.
 /datum/bot_duty/carry_out_verdict/try_start(datum/bot_brain/bot)
 	for(var/datum/bot_case/C as anything in GLOB.bot_cases)
 		if(C.closed || !C.verdict)
@@ -656,6 +675,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	. = ..()
 	case = C
 
+/// The step's one go: GOAL_STEP_SUCCESS, GOAL_STEP_FAIL, or GOAL_STEP_PENDING while it waits to be called back.
 /datum/bot_step/stop_timer/execute(datum/bot_brain/bot)
 	var/obj/machinery/door_timer/T = case.cell()
 	if(QDELETED(T) || !T.timing || !bot.owner.Adjacent(T) || !T.allowed(bot.owner))
@@ -676,6 +696,8 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	. = ..()
 	case = C
 
+/// Works out what "taking somebody to the Prison Wing" is going to, each time it starts or is tried again; a goal left with no
+/// target is refused.
 /datum/bot_goal/collect_prisoner/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = case.prisoner()
 	// Already in another officer's hands: theirs to take on. The Warden walked to an empty Cell 2 eleven times in a minute while Perry had
@@ -686,14 +708,17 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	var/obj/machinery/door_timer/T = case.cell()
 	target = (T && (get_turf(P) in bot_get_cell_interior(T))) ? T : P
 
+/// The ways of going about "taking somebody to the Prison Wing", tried in order (bot_goals.dm); built from: move_to.
 /datum/bot_goal/collect_prisoner/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to())
 	return list(S)
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/case_work/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
+/// Runs when "taking somebody to the Prison Wing" is done.
 /datum/bot_goal/collect_prisoner/on_success(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = case.prisoner()
 	if(P)
@@ -721,6 +746,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 			W.severity = min(W.severity, BOT_CRIME_MAJOR)
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, take_lifer_on), P, case))
 
+/// Runs when "taking somebody to the Prison Wing" is given up on, to clean up after it.
 /datum/bot_goal/collect_prisoner/on_give_up(datum/bot_brain/bot)
 	case.officer_ref = null
 
@@ -783,6 +809,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	steps += to_room
 	steps += new /datum/bot_step/paced/leave_in_prison(G)
 
+/// Whether this strategy can be tried at all just now; if not, the goal moves to its next one or gives up.
 /datum/bot_strategy/take_to_prison/is_feasible(datum/bot_brain/bot)
 	return !QDELETED(goal.prisoner) && goal.deep_turf
 
@@ -797,6 +824,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	. = ..()
 	goal = G
 
+/// Once, as the step begins; FALSE skips the step (it can't be done from here).
 /datum/bot_step/paced/strip_prisoner/start(datum/bot_brain/bot)
 	var/obj/structure/closet/locker = goal.prison_locker
 	if(QDELETED(locker) || !bot.owner.Adjacent(locker))
@@ -809,6 +837,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	to_take -= goal.prisoner.handcuffed
 	return TRUE
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/strip_prisoner/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.prisoner
 	var/obj/structure/closet/locker = goal.prison_locker
@@ -821,6 +850,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	wait_for = 8
 	return TRUE
 
+/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/strip_prisoner/finish(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.prisoner
 	var/obj/structure/closet/locker = goal.prison_locker
@@ -844,6 +874,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	. = ..()
 	goal = G
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/leave_in_prison/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.prisoner
 	if(QDELETED(P))
@@ -857,6 +888,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 			bot.try_pickup_target(cuffs)
 	return FALSE
 
+/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/leave_in_prison/finish(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.prisoner
 	if(QDELETED(P))
@@ -885,6 +917,8 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	. = ..()
 	case = C
 
+/// Works out what "seeing to a prisoner" is going to, each time it starts or is tried again; a goal left with no target is
+/// refused.
 /datum/bot_goal/lethal_injection/resolve_target(datum/bot_brain/bot)
 	if(bot.find_carried_tool(/obj/item/reagent_containers/syringe/lethal/execution))
 		target = case.prisoner()
@@ -894,6 +928,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 			target = L
 			return
 
+/// The ways of going about "seeing to a prisoner", tried in order (bot_goals.dm); built from: move_to, interact, pickup_from_target.
 /datum/bot_goal/lethal_injection/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list()
@@ -911,6 +946,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	S.steps += new /datum/bot_step/stop_timer(case)
 	return list(S)
 
+/// Runs when "seeing to a prisoner" is given up on, to clean up after it.
 /datum/bot_goal/lethal_injection/on_give_up(datum/bot_brain/bot)
 	case.officer_ref = null
 	bot_log(bot, "couldn't carry out the injection on [case.prisoner()]")
@@ -925,6 +961,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	. = ..()
 	case = C
 
+/// The step's action, repeated every wait_for ticks until it returns FALSE.
 /datum/bot_step/paced/inject_prisoner/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = case.prisoner()
 	var/obj/item/reagent_containers/syringe/lethal/execution/syringe = bot.find_carried_tool(/obj/item/reagent_containers/syringe/lethal/execution)
@@ -950,6 +987,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	injected = TRUE
 	return FALSE
 
+/// Once, when the clicks are over: GOAL_STEP_SUCCESS if the step's work is done, GOAL_STEP_FAIL if not.
 /datum/bot_step/paced/inject_prisoner/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	if(!injected)
