@@ -536,7 +536,9 @@
 		qdel(src)
 
 /obj/structure/spacevine/should_atmos_process(datum/gas_mixture/air, exposed_temperature)
-	return TRUE
+	// hippie start -- heat only: every vine was deleted the first time its tile's air was processed, at any temperature, so the Spacevine event grew nothing
+	return exposed_temperature > FIRE_MINIMUM_TEMPERATURE_TO_EXIST
+	// hippie end
 
 /obj/structure/spacevine/atmos_expose(datum/gas_mixture/air, exposed_temperature)
 	var/volume = air.return_volume()

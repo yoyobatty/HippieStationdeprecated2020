@@ -361,3 +361,4 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/cargo/order.dm (a manifest losing an item from its crate never picks itself)
 ## code/datums/components/_component.dm (AddComponent() on a deleted datum adds nothing)
 ## code/modules/detectivework/detective_work.dm (prints, fibers and hidden prints on a deleted atom do nothing)
+## code/modules/events/spacevine.dm (a vine is deleted by heat only: it died at any temperature the first time its tile's air was processed)
