@@ -9,6 +9,10 @@
 //    defibrillator, and Robotics prints cyborg limbs for it. Chemistry keeps its fridge full (goals/synthesize_medicine.dm).
 //  - Security comes when it's called (on_heard_security_call(), goals/security_patrol.dm), and says what it found. Staff with somebody
 //    dangerous on the loose in their department and no officer in sight ask for one.
+//
+// Entry points: ask_cargo_for() from the goals that run short of something (the department files); the duties collect_delivery, poppy_run,
+// limbs_for_medbay, defib_for_medbay and call_backup run in each bot's duty rounds (bot_duties.dm); crate_to_deliver() and free_mule() are used by
+// Cargo's round (goals/cargo.dm); order_materials_for() is called from on_heard_speech() (bot_chatter.dm).
 
 /// Between one request for the same thing and the next.
 #define BOT_CARGO_ASK_GAP (10 MINUTES)
@@ -26,20 +30,12 @@ GLOBAL_LIST_EMPTY(bot_chem_orders)
 /// When Chemistry last asked for poppies.
 GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 
-/// Where a department's parcels are left, by department.
-GLOBAL_LIST_INIT(bot_drop_off_areas, list(
-	"medical" = /area/medical,
-	"science" = /area/science,
-	"engineering" = /area/engine,
-	"botany" = /area/hydroponics,
-	"chemistry" = /area/medical/chemistry,
-))
-
 /datum/bot_brain
 	/// When it next calls for backup.
 	var/next_backup_call = 0
 	/// Medbay has had what Robotics can do for it, and how many limbs that's been.
 	var/medbay_supplied = FALSE
+	/// How many of the limbs it has taken to Medbay.
 	var/limbs_sent = 0
 
 // ---------------------------------------------------------------------------------------------
@@ -113,6 +109,8 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	target = C
 	pack_type = bot_crate_delivery(C)
 
+/// The crate stays the target; the doorstep to leave it at is the corridor outside the department that asked (the Cook's food crate goes to the
+/// kitchen).
 /datum/bot_goal/deliver_crate/resolve_target(datum/bot_brain/bot)
 	var/list/delivery = GLOB.bot_cargo_deliveries[pack_type]
 	if(QDELETED(target) || !delivery)
@@ -129,6 +127,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_crate(), to_door, new /datum/bot_step/let_go_of_crate())
 	return list(S)
 
+/// Writes the crate down as delivered, for somebody there to collect, and says so on the radio.
 /datum/bot_goal/deliver_crate/on_success(datum/bot_brain/bot)
 	var/list/delivery = GLOB.bot_cargo_deliveries[pack_type]
 	if(delivery)
@@ -138,6 +137,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 		bot_say(bot.owner, ";[capitalize(delivery[1])], your crate's at your door.")
 	bot.continue_cargo_round()
 
+/// Lets go, and leaves the crate alone for two minutes (cargo_blocked).
 /datum/bot_goal/deliver_crate/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	if(target)
@@ -150,6 +150,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	interval_min = 100
 	interval_max = 300
 
+/// A crate delivered to this department's door, at rest on a floor and not under a MULE, and one it can walk to: takes it on.
 /datum/bot_duty/collect_delivery/try_start(datum/bot_brain/bot)
 	if(!length(GLOB.bot_delivered_crates))
 		return FALSE
@@ -162,9 +163,24 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 		// Not while it's still riding the MULE: a scientist went for the silver on its way, lost it, and the crate was forgotten
 		if(!isturf(C.loc) || LAZYACCESS(bot.unpack_blocked, REF(C)) > world.time)
 			continue
+		// Nor while the MULE that set it down is still stood on it: the crate won't open under it, and three engineers and doctors tried the glass
+		// sheets crate at Medbay's beacon four times each in ten minutes (batch bm5_ev1, run2 and run8, 12 give-ups). Whoever sees the MULE there waits.
+		if(bot_crate_pinned_down(C))
+			continue
 		if(!(delivery[1] in mine) || bot.taken_by_another(C) || !bot.can_walk_lawfully_to(C))
 			continue
 		if(bot.assign_goal(new /datum/bot_goal/unpack_crate(C, delivery[2])))
+			return TRUE
+	return FALSE
+
+/// Whether something's stood on a crate that stops it opening (closets.dm can_open()): a MULE sets its load down on its own tile and sits there
+/// till it's driven off, and anybody stood on a crate is as much in the way. Nothing a bot can do about but come back.
+/proc/bot_crate_pinned_down(obj/structure/closet/crate/C)
+	var/turf/T = get_turf(C)
+	if(!T || C.opened)
+		return FALSE
+	for(var/mob/living/L in T)
+		if(L.anchored || (C.horizontal && L.density && L.mob_size > MOB_SIZE_TINY))
 			return TRUE
 	return FALSE
 
@@ -172,6 +188,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "getting something out of a crate"
+	/// What they want out of it (an item type), or null for anything.
 	var/wanted
 
 /datum/bot_goal/unpack_crate/New(obj/structure/closet/crate/C, what)
@@ -188,6 +205,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/interact(), new /datum/bot_step/pickup_from_target(wanted))
 	return list(S)
 
+/// Done: the crate comes off the list of delivered ones.
 /datum/bot_goal/unpack_crate/on_success(datum/bot_brain/bot)
 	GLOB.bot_delivered_crates -= target
 	bot_tally("crates collected")
@@ -202,7 +220,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 		GLOB.bot_delivered_crates -= C
 		bot_log(bot, "[C]'s been emptied already - nothing to collect")
 		return
-	LAZYSET(bot.unpack_blocked, REF(C), world.time + 2 MINUTES)
+	LAZYSET(bot.unpack_blocked, REF(C), world.time + (istype(C) && bot_crate_pinned_down(C) ? 20 SECONDS : 2 MINUTES))
 
 /// Anything of `wanted` (any item, if null) still in the crate or on its tile
 /proc/bot_crate_has_left(obj/structure/closet/crate/C, wanted)
@@ -267,6 +285,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	area_type = where
 	for_whom = who
 
+/// The counter to leave it on (find_drop_off()).
 /datum/bot_goal/drop_off/resolve_target(datum/bot_brain/bot)
 	if(!QDELETED(parcel))
 		target = bot.find_drop_off(area_type)
@@ -276,6 +295,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/leave_parcel())
 	return list(S)
 
+/// Puts the parcel down on the counter and says where it is on the radio.
 /datum/bot_step/leave_parcel/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/drop_off/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.parcel) || !bot.owner.Adjacent(G.target))
@@ -348,6 +368,8 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	interval_min = 200
 	interval_max = 500
 
+/// A poppy on it: takes it to Chemistry. Chemistry's asked and there are none growing and none carried: a packet of seeds from the vendor (the trays
+/// do the rest).
 /datum/bot_duty/poppy_run/try_start(datum/bot_brain/bot)
 	var/obj/item/reagent_containers/food/snacks/grown/poppy/P = bot.find_carried_tool(/obj/item/reagent_containers/food/snacks/grown/poppy)
 	if(P)
@@ -361,6 +383,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 /datum/bot_goal/botany_supply/seeds/resolve_target(datum/bot_brain/bot)
 	target = bot.find_botany_vendor(/obj/machinery/vending/hydroseeds, list(item_type))
 
+/// Whether any tray on this level has a poppy growing in it.
 /datum/bot_brain/proc/poppies_growing()
 	for(var/obj/machinery/hydroponics/H as anything in bot_instances_of(/obj/machinery/hydroponics))
 		if(H.z == owner.z && istype(H.myseed, /obj/item/seeds/poppy) && !H.dead)
@@ -383,6 +406,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 			return brew
 	return null
 
+/// Picks up a poppy Chemistry has been left (find_poppy()), as a goal of its own, if it isn't carrying one.
 /datum/bot_step/fetch_poppy/execute(datum/bot_brain/bot)
 	if(bot.find_carried_tool(/obj/item/reagent_containers/food/snacks/grown/poppy))
 		return GOAL_STEP_SUCCESS
@@ -403,6 +427,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	ground = FALSE
 	return !QDELETED(grinder) && bot.owner.Adjacent(grinder) && !grinder.operating
 
+/// A beaker in the grinder, the poppy in, then grind, and a wait while it runs.
 /datum/bot_step/paced/grind_poppy/do_click(datum/bot_brain/bot)
 	if(grinder.operating)
 		wait_for = 5
@@ -426,6 +451,7 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	wait_for = 5
 	return TRUE
 
+/// Takes the beaker back out, and says it worked if it ground.
 /datum/bot_step/paced/grind_poppy/finish(datum/bot_brain/bot)
 	if(!QDELETED(grinder) && grinder.beaker)
 		grinder.replace_beaker(bot.owner)
@@ -445,6 +471,7 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	interval_min = 900
 	interval_max = 1800
 
+/// A spare limb on it: takes it to Medbay. Otherwise prints the next one.
 /datum/bot_duty/limbs_for_medbay/try_start(datum/bot_brain/bot)
 	if(bot.medbay_supplied || world.time < bot.robotics_blocked_until)
 		return FALSE
@@ -471,11 +498,13 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	target = F
 	limb_type = what
 
+/// The fabricator, unless it's busy printing something else.
 /datum/bot_goal/print_limb/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/mecha_part_fabricator/F = target
 	if(QDELETED(F) || F.being_built)
 		target = null
 
+/// Stocks the fabricator with what it needs, goes there, presses the button and waits.
 /datum/bot_goal/print_limb/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/robotics/S = new
 	var/datum/bot_step/stock_fabricator/stock = new
@@ -483,6 +512,7 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	S.steps = list(stock, new /datum/bot_step/move_to(), new /datum/bot_step/paced/print_limb(limb_type))
 	return list(S)
 
+/// Leaves printing alone for five minutes.
 /datum/bot_goal/print_limb/on_give_up(datum/bot_brain/bot)
 	bot.robotics_blocked_until = world.time + 5 MINUTES
 
@@ -499,6 +529,7 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	started = FALSE
 	return TRUE
 
+/// Presses the build button (once), then waits, then picks the limb up when it comes out.
 /datum/bot_step/paced/print_limb/do_click(datum/bot_brain/bot)
 	var/obj/machinery/mecha_part_fabricator/F = bot.current_goal?.target
 	if(!istype(F) || QDELETED(F) || (F.stat & (BROKEN|NOPOWER)))
@@ -544,6 +575,7 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	interval_min = 900
 	interval_max = 1800
 
+/// A defibrillator on it: takes it to Medbay. Otherwise prints one, if it's researched, and only the one for the station.
 /datum/bot_duty/defib_for_medbay/try_start(datum/bot_brain/bot)
 	var/obj/item/defibrillator/D = bot.find_carried_tool(/obj/item/defibrillator)
 	if(D)
@@ -557,6 +589,7 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	GLOB.bot_medbay_defib_printed = TRUE
 	return bot.print_or_ask(L, design, 1)
 
+/// A defibrillator has been printed for Medbay: once for the station.
 GLOBAL_VAR_INIT(bot_medbay_defib_printed, FALSE)
 
 // ---------------------------------------------------------------------------------------------
@@ -574,6 +607,8 @@ GLOBAL_VAR_INIT(bot_medbay_defib_printed, FALSE)
 /datum/bot_duty/call_backup/applies_to(datum/bot_brain/bot)
 	return !bot.is_security_job()
 
+/// Somebody wanted for a major crime in its department, and no officer in sight: says so on the radio, at most every two minutes. Never a goal, so
+/// it's FALSE.
 /datum/bot_duty/call_backup/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_backup_call || !length(GLOB.bot_security_wanted))
 		return FALSE
@@ -640,6 +675,7 @@ GLOBAL_VAR_INIT(bot_medbay_defib_printed, FALSE)
 	mule = M
 	beacon_tag = beacon
 
+/// The crate, unless it's gone, nobody wants it any more, or the MULE isn't free.
 /datum/bot_goal/deliver_crate/by_mule/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target) || !GLOB.bot_cargo_deliveries[pack_type] || !beacon_tag || (!bot_mule_free(mule) && mule?.load != target))
 		target = null
@@ -651,6 +687,7 @@ GLOBAL_VAR_INIT(bot_medbay_defib_printed, FALSE)
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_crate(), to_mule, new /datum/bot_step/load_mule(), new /datum/bot_step/send_mule())
 	return list(S)
 
+/// Writes the crate down as sent, for somebody to collect where it lands, and says so on the radio.
 /datum/bot_goal/deliver_crate/by_mule/on_success(datum/bot_brain/bot)
 	var/list/delivery = GLOB.bot_cargo_deliveries[pack_type]
 	if(delivery)
@@ -660,6 +697,7 @@ GLOBAL_VAR_INIT(bot_medbay_defib_printed, FALSE)
 		bot_say(bot.owner, ";[capitalize(delivery[1])], your [lowertext(target.name)]'s on its way on [mule]. It'll be at your delivery point.")
 	bot.continue_cargo_round()
 
+/// Lets go, and leaves that MULE alone for three minutes: the crate goes by hand next time.
 /datum/bot_goal/deliver_crate/by_mule/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	if(mule)
@@ -740,6 +778,7 @@ GLOBAL_LIST_EMPTY(bot_materials_answered)
 /datum/bot_brain
 	/// Asked what material they need: who, and until when the answer's taken as one
 	var/datum/weakref/materials_asker
+	/// Until when what materials_asker says next is the answer to what it asked.
 	var/materials_ask_until = 0
 
 /// The material a line asks for, by its word

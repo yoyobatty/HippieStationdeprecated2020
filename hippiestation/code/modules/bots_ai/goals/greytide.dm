@@ -8,6 +8,9 @@
 //
 // There's a line: it keeps away from the engine, the air and the AI, and it doesn't put a hole in the hull. A griefing
 // player has a whole round to answer for; a bot doing that would end every shift the same way.
+//
+// Entry points: the greytide duty (bot_duties.dm) calls plan_mischief() for a bot rolled as a greytider; bot_chaos.dm calls bot_call_riot() and
+// starts the pickpocket; bot_witness.dm's on_saw_vandalism() has other tiders join in; the clown's banana is the prank duty at the end of the file.
 
 /// How long after the round starts before anybody starts anything.
 #define BOT_TIDE_SETTLE_IN (5 MINUTES)
@@ -86,6 +89,7 @@ GLOBAL_LIST_INIT(bot_tide_loot, typecacheof(list(
 	/obj/item/card/id,
 )))
 
+/// What a tider says at the start of a spree, now and then.
 GLOBAL_LIST_INIT(bot_tide_lines, list(
 	"Haha, get wrecked!",
 	"Whoops!",
@@ -96,6 +100,7 @@ GLOBAL_LIST_INIT(bot_tide_lines, list(
 	"Come at me, shitcurity!",
 ))
 
+/// What a tider calls on the radio to bring the rest in (bot_call_riot()); the room's name follows.
 GLOBAL_LIST_INIT(bot_tide_rally_lines, list(
 	"GREYTIDE WORLDWIDE! EVERYONE TO",
 	"TIDE'S IN! MEET AT",
@@ -103,6 +108,7 @@ GLOBAL_LIST_INIT(bot_tide_rally_lines, list(
 	"WE RIOT AT DAWN! BY WHICH I MEAN NOW! GET TO",
 ))
 
+/// What a tider says to somebody it's about to shove.
 GLOBAL_LIST_INIT(bot_tide_insults, list(
 	"Nice uniform. Did your mum pick it?",
 	"What are you looking at?",
@@ -119,15 +125,18 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 	var/trouble_until = 0
 	/// Where a riot's been called, and until when that's where it means to go.
 	var/area/riot_room
+	/// Until when that's where it means to go.
 	var/riot_until = 0
 	/// Things it's smashed, and things it's pocketed, for the Bot Shift report.
 	var/things_smashed = 0
+	/// Things it has pocketed this round, for the Bot Shift report.
 	var/things_looted = 0
 
 /// Base of the goals that are trouble, for up_to_no_good() (bot_reflexes.dm).
 /datum/bot_goal/tide
 	doing = "just looking around"
 
+/// Whoever saw it can stay after it for BOT_TIDE_HEAT.
 /datum/bot_goal/tide/on_give_up(datum/bot_brain/bot)
 	bot.trouble_until = world.time + BOT_TIDE_HEAT
 
@@ -197,6 +206,8 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 /datum/bot_duty/greytide/next_look(datum/bot_brain/bot)
 	return rand(interval_min, interval_max)
 
+/// A tider that's rested, past the settle-in, free (not cuffed or in a cell), and not one too many out at once (two a chaos level, unless it's a
+/// riot): plan_mischief().
 /datum/bot_duty/greytide/try_start(datum/bot_brain/bot)
 	if(!bot.greytider || !bot_mischief_allowed() || world.time < bot.next_mischief_time)
 		return FALSE
@@ -208,11 +219,13 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 		return FALSE //no more than a couple at a time, unless it's a riot or a really bad shift
 	return bot.plan_mischief()
 
+/// Whether the crew makes trouble at all this round: chaos 1 or 2, or the gym.
 /proc/bot_mischief_allowed()
 	return GLOB.bot_chaos_level >= 1 || GLOB.bot_gym_running
 
-/// Sets it off on something. TRUE if it's now up to no good.
-/datum/bot_brain/proc/plan_mischief()
+/// Sets it off on something. TRUE if it's now up to no good. `armed_for_it` is the plan straight after arming up (arm_up/on_success()): it went
+/// for the weapon to use it, so it's a spree or somebody to shove, not words on the radio.
+/datum/bot_brain/proc/plan_mischief(armed_for_it = FALSE)
 	next_mischief_time = world.time + (BOT_TIDE_REST + rand(0, 3 MINUTES)) / max(GLOB.bot_chaos_level, 1)
 	if(!mischief_weapon())
 		var/datum/bot_goal/tide/arm_up/kit = new
@@ -225,7 +238,7 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 		next_mischief_time = world.time + 1 MINUTES //nothing to swing and nothing to be had: a word on the radio instead, and another look shortly
 		mouth_off()
 		return FALSE
-	var/plan = pickweight(list("smash" = 6, "harass" = 3, "mouth off" = 2))
+	var/plan = pickweight(armed_for_it ? list("smash" = 6, "harass" = 3) : list("smash" = 6, "harass" = 3, "mouth off" = 2))
 	if(plan == "mouth off")
 		mouth_off()
 		next_mischief_time = world.time + 1 MINUTES
@@ -239,6 +252,7 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 /datum/bot_brain/proc/mouth_off()
 	bot_say(owner, ";[pick(GLOB.bot_radio_mouthing)]")
 
+/// What a tider radios to get somebody's back up (mouth_off()).
 GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	"HoP give me all access or I'm opening every door on this station",
 	"Captain is a comdom",
@@ -262,6 +276,7 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 /datum/bot_goal/tide/arm_up
 	lawful = TRUE
 
+/// A toolbox lying about that it knows of, or an extinguisher in a cabinet (six tiles dearer: it only just does the job), the nearest it can walk to.
 /datum/bot_goal/tide/arm_up/resolve_target(datum/bot_brain/bot)
 	var/list/sources = list() //source -> how far off
 	bot.glance_at_items()
@@ -290,8 +305,18 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 /datum/bot_goal/tide/arm_up/on_give_up(datum/bot_brain/bot)
 	return //nothing's happened that anybody would hold against it
 
+/// Straight on to what it armed for. The duty looks again only 30 to 90 seconds on, and in that time the toolbox was put away or left on a table
+/// (tidy_hands(), bot_human.dm: "no room for the emergency toolbox - leaving it here"), so the next look found it unarmed and sent it for another
+/// one: in batch bm5_ev1 only 23 of 98 arm-ups were followed by a spree, a shove or a pickpocket within 90 seconds, and one assistant armed up
+/// eleven times in a shift (Perry Nakata, run8). Chained on as the engineers' work is (continue_goal_chain(), bot_brain.dm).
 /datum/bot_goal/tide/arm_up/on_success(datum/bot_brain/bot)
-	return
+	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, mischief_now_armed)))
+
+/// What a tider armed itself for, now it has something to swing: the plan it would have made on the duty's next look, if it's still free for it.
+/datum/bot_brain/proc/mischief_now_armed()
+	if(QDELETED(owner) || owner.stat != CONSCIOUS || owner.incapacitated() || owner.handcuffed || state != BOT_STATE_WANDER || current_goal || is_in_active_cell(owner) || !mischief_weapon())
+		return
+	plan_mischief(TRUE)
 
 // ---------------------------------------------------------------------------------------------
 // Smashing
@@ -299,6 +324,7 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 
 /// Off to a department, and everything in it that'll break. A way in by whatever door it opens, or the window if none do.
 /datum/bot_goal/tide/smash
+	/// The room it's out to wreck: null until it picks the first thing to break.
 	var/area/place
 	/// What it's going for first: something in the room, or the window that's in the way.
 	var/obj/first_target
@@ -373,13 +399,19 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	var/ends_at = 0
 	var/obj/mark
 	var/announced = FALSE
+	/// What the brain's count of things smashed was when the spree began: the spree is a success if it's gone up.
+	var/smashed_before = 0
 
+/// Starts the clock (BOT_TIDE_SPREE) and counts what's been smashed so far; only armed.
 /datum/bot_step/paced/smash_spree/start(datum/bot_brain/bot)
 	ends_at = world.time + BOT_TIDE_SPREE
 	mark = null
 	announced = FALSE
+	smashed_before = bot.things_smashed
 	return !!bot.mischief_weapon()
 
+/// One swing a second at the best thing in reach (a word at the first, a pocket for something worth having now and then), walking on to the next.
+/// Ends when the time's up, it's laid out, or it has nothing left to swing at.
 /datum/bot_step/paced/smash_spree/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	if(world.time > ends_at || H.incapacitated())
@@ -425,6 +457,7 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	wait_for = CLICK_CD_MELEE
 	return TRUE
 
+/// The best thing in reach: what it's worth to break (tide_value()) over how far off it is.
 /datum/bot_step/paced/smash_spree/proc/pick_mark(datum/bot_brain/bot, obj/item/W)
 	var/obj/best
 	var/best_score = 0
@@ -438,10 +471,11 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 			best_score = score
 	return best
 
+/// A spree that broke something is a success, one that broke nothing a give-up.
 /datum/bot_step/paced/smash_spree/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	mark = null
-	return bot.things_smashed ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	return bot.things_smashed > smashed_before ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// Something worth having within reach, on the floor or on a table: into a pocket with it.
 /datum/bot_brain/proc/pocket_something()
@@ -500,6 +534,7 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	max_clicks = 10
 	var/turns = 0
 
+/// Picks how many goes (2 to 5 unless the goal says), and says something to them.
 /datum/bot_step/paced/harass/start(datum/bot_brain/bot)
 	var/datum/bot_goal/tide/harass/G = bot.current_goal
 	turns = G?.shoves || rand(2, 5)
@@ -507,6 +542,7 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	bot_say(bot.owner, pick(GLOB.bot_tide_insults))
 	return TRUE
 
+/// One shove or grab, a second or two apart, at the mark; gets up and back to it if it's put down. Ends when the goes are used up or they're gone.
 /datum/bot_step/paced/harass/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/mark = bot.current_goal?.target
 	if(turns-- <= 0 || QDELETED(mark) || mark.stat != CONSCIOUS || !bot.owner.Adjacent(mark))

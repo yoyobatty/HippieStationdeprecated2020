@@ -1,6 +1,8 @@
 // Banter: what somebody says to a bot for the fun of it, answered in kind. The user's ruling (2026-11-12): jokes, insults,
 // compliments, flirting and arguing answered in kind instead of stock replies. Insults and compliments were already handled
 // (bot_conversation.dm, bot_chatter.dm); this is the rest, by mood and by what it thinks of whoever's talking (bot_social.dm).
+//
+// Entry point: answer_for() (bot_chatter.dm) calls banter_answer() before the ordinary answers.
 
 /datum/bot_brain
 	/// A joke's punchline it's waiting to deliver
