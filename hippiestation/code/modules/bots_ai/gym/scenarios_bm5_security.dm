@@ -801,3 +801,58 @@
 	qdel(suspect)
 	suspect = null
 	. = ..()
+
+// ---------------------------------------------------------------------------------------------
+// An officer that can't reach a suspect doesn't start the same arrest over at once (goals/security_patrol.dm on_arrest_pursuit_failed())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5sec_no_path_rest
+	name = "security: an officer with no way to a suspect behind glass doesn't start the same arrest over at once"
+	desc = "Bot Shift 2026-12-02 (round-03.11.32): Riley Osei found no way to Glenn Asker, wanted for trespassing behind the Cargo desk five tiles off, ended the arrest (\"no path to suspect\") and started it again the same second, every 3 s for 3m 49s, stood still in the Cargo Office. Here the suspect stands boxed in by windows, in plain sight: the officer gives up once and leaves them be."
+	job = "Security Officer"
+	kit_backpack = list(/obj/item/restraints/handcuffs)
+	time_limit = 45 SECONDS
+	layout = list(
+		"###########",
+		"#.........#",
+		"#.B....WWW#",
+		"#......WKW#",
+		"#......WWW#",
+		"#.........#",
+		"###########")
+	var/mob/living/carbon/human/suspect
+	var/gave_up_at = 0
+
+/datum/bot_scenario/bm5sec_no_path_rest/post_spawn()
+	suspect = stand_in(first_marker("K"), "Wes Walledin")
+	var/datum/bot_wanted/W = new
+	W.severity = BOT_CRIME_MINOR
+	W.crime = "Trespassing"
+	W.last_seen = get_turf(suspect)
+	W.last_seen_at = world.time
+	GLOB.bot_security_wanted[WEAKREF(suspect)] = W
+	brain.gym_scripted = FALSE //on patrol between arrests, eyes open (try_spot_wanted()), as in a round
+	brain.begin_arrest(suspect)
+
+/datum/bot_scenario/bm5sec_no_path_rest/make_goal()
+	return null //the arrest is the job
+
+/datum/bot_scenario/bm5sec_no_path_rest/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/arrests = 0
+	for(var/line in transcript)
+		if(findtext(line, "moving to arrest"))
+			arrests++
+		if(!gave_up_at && findtext(line, "no path to suspect"))
+			gave_up_at = world.time
+	if(arrests > 1)
+		fail_reason = "started the same arrest again after finding no way to them ([arrests] times)"
+		return BOT_GYM_FAIL
+	return (gave_up_at && world.time > gave_up_at + 25 SECONDS) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec_no_path_rest/release_run()
+	GLOB.bot_security_wanted -= WEAKREF(suspect)
+	qdel(suspect)
+	suspect = null
+	. = ..()

@@ -62,6 +62,10 @@
 #define BOT_ARREST_MAX_DURATION 3000
 // After giving one up for taking too long, before it starts on the same suspect again (unless they come at it).
 #define BOT_ARREST_RETRY_REST (3 MINUTES)
+/// How long an officer that found no way to a suspect leaves them be before trying again: they may come out from behind the counter
+/// or the windoor by then. Without it the officer started the same arrest every 3 s, stood still for 3m 49s in the Cargo Office with
+/// the suspect five tiles away behind the desk (Bot Shift 2026-12-02 round-03.11.32, Riley Osei).
+#define BOT_ARREST_NO_PATH_REST (1 MINUTES)
 // Retaliating against someone who hit you within this window is self-defense, not a crime.
 #define BOT_SELF_DEFENSE_WINDOW 300
 
@@ -745,6 +749,8 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	arrest_path_turf = null
 	if(arrest_path_failures >= 5)
 		bot_say(owner, ":s Can't reach [arrest_suspect?.name], they're in [get_area_name(arrest_suspect, TRUE)]. Need someone with access there.")
+		if(arrest_suspect)
+			LAZYSET(arrest_rests, WEAKREF(arrest_suspect), world.time + BOT_ARREST_NO_PATH_REST)
 		end_arrest("no path to suspect")
 
 // Paralyzed/knocked down/stamcritted/unconscious - anything that means cuffs can go on
@@ -2311,4 +2317,5 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 #undef BOT_ARREST_LOST_TIMEOUT
 #undef BOT_ARREST_MAX_DURATION
 #undef BOT_ARREST_RETRY_REST
+#undef BOT_ARREST_NO_PATH_REST
 #undef BOT_SELF_DEFENSE_WINDOW
