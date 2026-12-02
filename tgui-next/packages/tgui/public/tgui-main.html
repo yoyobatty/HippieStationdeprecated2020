@@ -75,19 +75,160 @@ if (!window.__pool__) {
 }
 </script>
 
-<!-- Styles -->
-<link rel="stylesheet" type="text/css" href="tgui.bundle.css">
+<!-- Styles and scripts -->
+<script type="text/javascript">
+// hippie -- the page's own files, fetched here. On BYOND 516 a file the page
+// asks for while it's still arriving from the server can go unanswered for
+// good under its address, while the same file asked for as name?r=1 comes
+// back at once (the chat's loaders found it: tgui6/public/hippie-loader.js).
+// Here it was tgui.bundle.css: a style sheet that never loads holds back the
+// scripts after it, so the window stayed blank, and every join sends the files
+// again, so a Reconnect could hit it again (2026-12-02: 2 of 5 joins in a row,
+// tools/keybind_check/tgui_rejoin_check.dm). So each file is asked for again
+// under a new address until it comes, and they go into the page in order. This
+// sits before the head html below: a stuck sheet there would hold it back too.
+(function () {
+  var RETRY_MS = 1500;
+  var TRIES = 200;
+  var started = Date.now();
+  var log = window.tguiLoadLog = [];
+  var here = document.currentScript;
+  function note(text) {
+    log.push(text + ' ' + (Date.now() - started) + 'ms');
+  }
+  function again(url, attempt) {
+    if (!attempt) {
+      return url;
+    }
+    return url + (url.indexOf('?') < 0 ? '?' : '&') + 'r=' + attempt;
+  }
+  function fetchText(url, attempt, done) {
+    var xhr = new XMLHttpRequest();
+    var settled = false;
+    var timer;
+    function wait() {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        if (!settled && attempt < TRIES) {
+          settled = true;
+          note(url + ' again');
+          xhr.abort();
+          fetchText(url, attempt + 1, done);
+        }
+      }, RETRY_MS);
+    }
+    // A file that's coming in, if slowly, isn't asked for again
+    xhr.onprogress = wait;
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4 || settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      note(again(url, attempt) + ' ' + xhr.status);
+      if (xhr.status < 200 || xhr.status >= 400 || !xhr.responseText) {
+        if (attempt < TRIES) {
+          setTimeout(function () {
+            fetchText(url, attempt + 1, done);
+          }, RETRY_MS);
+        }
+        return;
+      }
+      done(xhr.responseText);
+    };
+    xhr.open('GET', again(url, attempt), true);
+    xhr.send(null);
+    wait();
+  }
+  // In this order, as the old tags were. The bundle's two carry its md5
+  // (hippiestation/code/controllers/subsystem/tgui.dm).
+  var files = ['tgui.bundle.css', 'shim-html5shiv.js', 'shim-ie8.js',
+    'shim-dom4.js', 'shim-css-om.js', 'tgui.bundle.js'];
+  var texts = [];
+  var next = 0;
+  function put() {
+    while (next < files.length && texts[next] !== undefined) {
+      var name = files[next].split('?')[0];
+      if (/\.css$/.test(name)) {
+        // where its link was: before the head html, whose sheets win over it
+        var style = document.createElement('style');
+        style.textContent = texts[next];
+        here.parentNode.insertBefore(style, here);
+      }
+      else {
+        var script = document.createElement('script');
+        script.text = texts[next] + '\n//# sourceURL=' + name;
+        document.body.appendChild(script);
+      }
+      texts[next] = null;
+      next++;
+      note(name + ' in');
+    }
+  }
+  function whenParsed(fn) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', fn);
+    }
+    else {
+      fn();
+    }
+  }
+  files.forEach(function (url, i) {
+    fetchText(url, 0, function (text) {
+      texts[i] = text;
+      whenParsed(put);
+    });
+  });
+  // Any other style sheet (an object's sprite sheet in the head html below,
+  // font-awesome.css from the bundle, a pooled window's next UI's sheets): one
+  // that hasn't loaded in a second and a half is asked for again the same way.
+  function watchSheet(link, base, attempt) {
+    link.__tguiWatched = true;
+    setTimeout(function () {
+      if (link.sheet || !link.parentNode || attempt >= TRIES) {
+        return;
+      }
+      note(base + ' again');
+      var fresh = link.cloneNode(false);
+      fresh.href = again(base, attempt + 1);
+      // loadCSS (the bundle's font-awesome.css) holds a sheet at media
+      // "only x" until its own load handler, which the copy hasn't got
+      if (fresh.media === 'only x') {
+        fresh.media = 'all';
+      }
+      watchSheet(fresh, base, attempt + 1);
+      link.parentNode.insertBefore(fresh, link);
+      link.parentNode.removeChild(link);
+    }, RETRY_MS);
+  }
+  function watchIn(node) {
+    if (node.nodeType !== 1) {
+      return;
+    }
+    var links = node.tagName === 'LINK' ? [node]
+      : node.querySelectorAll('link[rel="stylesheet"]');
+    for (var i = 0; i < links.length; i++) {
+      var link = links[i];
+      if (!link.__tguiWatched && link.rel === 'stylesheet'
+        && link.getAttribute('href')) {
+        watchSheet(link, link.getAttribute('href'), 0);
+      }
+    }
+  }
+  new MutationObserver(function (changes) {
+    for (var i = 0; i < changes.length; i++) {
+      var added = changes[i].addedNodes;
+      for (var j = 0; j < added.length; j++) {
+        watchIn(added[j]);
+      }
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true });
+})();
+</script>
 
 <!-- This is processed in byond, so interfaces can override the
   html head if needed, for custom sheets of style etc. -->
 <!--customheadhtml-->
-
-<!-- Scripts -->
-<script type="text/javascript" defer src="shim-html5shiv.js"></script>
-<script type="text/javascript" defer src="shim-ie8.js"></script>
-<script type="text/javascript" defer src="shim-dom4.js"></script>
-<script type="text/javascript" defer src="shim-css-om.js"></script>
-<script type="text/javascript" defer src="tgui.bundle.js"></script>
 
 </head>
 <body>
