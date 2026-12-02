@@ -725,10 +725,49 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			doors += D
 	R.detail = doors
 
-/// The door of the caller's room this bot would open: one its ID opens, that it can walk up to.
+/// How many open tiles there have to be beyond a door, on the side away from whoever's calling, for it to be a way out and not a cupboard.
+#define BOT_ROOM_BEYOND_TILES 4
+
+/// Whether there's somewhere to go on the far side of this door from `who`: four tiles of open floor, not a one-tile alcove behind a windoor
+/// (the Cargo Bay's "Firefighting equipment", which a colleague opened to let the HoS out of the room, bm5_after_1 run11: the walk out went
+/// into the alcove). The room's own door is in the list a call carries.
+/proc/bot_room_beyond(obj/machinery/door/D, atom/who)
+	var/turf/at = get_turf(D)
+	if(!at || !who)
+		return TRUE
+	var/turf/far
+	var/far_dist = -1
+	for(var/d in GLOB.cardinals)
+		var/turf/T = get_step(at, d)
+		if(!T || T.density || !isopenturf(T))
+			continue
+		var/dist = get_dist(T, who)
+		if(dist > far_dist)
+			far_dist = dist
+			far = T
+	if(!far)
+		return FALSE
+	var/list/queue = list(far)
+	var/list/seen = list()
+	seen[far] = TRUE
+	var/next_up = 1
+	while(next_up <= length(queue) && length(queue) < BOT_ROOM_BEYOND_TILES)
+		var/turf/T = queue[next_up++]
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(T, d)
+			if(!next || next == at || seen[next] || next.density || !isopenturf(next))
+				continue
+			seen[next] = TRUE
+			queue += next
+	return length(queue) >= BOT_ROOM_BEYOND_TILES
+
+/// The door of the caller's room this bot would open: one its ID opens, that it can walk up to, and that leads somewhere (bot_room_beyond()).
 /datum/bot_request_kind/let_out/proc/door_for(datum/bot_brain/bot, datum/bot_request/R)
+	var/mob/living/who = R.caller_ref?.resolve()
 	for(var/obj/machinery/door/D as anything in R.detail)
 		if(QDELETED(D) || !D.hasPower() || !D.allowed(bot.owner))
+			continue
+		if(!bot_room_beyond(D, who))
 			continue
 		var/obj/machinery/door/airlock/A = D
 		if(istype(A) && (A.locked || A.welded))
@@ -1100,3 +1139,4 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 
 #undef BOT_REQUEST_LIFETIME
 #undef BOT_REQUEST_REPEAT
+#undef BOT_ROOM_BEYOND_TILES
