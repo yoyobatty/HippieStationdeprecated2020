@@ -48,9 +48,11 @@
 	/// Whoever it's told about this already (bot brains and players, weakrefs).
 	var/list/told
 
+/// What makes two facts the same one (kind, who, whom, detail): a fact it's already got isn't taken in twice.
 /datum/bot_fact/proc/fact_key()
 	return "[kind]|[actor_name]|[victim_name]|[detail]"
 
+/// A copy of this fact as `teller` would pass it on: one more hop away from whoever saw it.
 /datum/bot_fact/proc/copy_for(datum/bot_brain/teller)
 	var/datum/bot_fact/F = new
 	F.kind = kind

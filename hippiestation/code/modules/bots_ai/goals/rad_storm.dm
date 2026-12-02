@@ -13,6 +13,7 @@
 			return W
 	return null
 
+/// Whether it's standing somewhere the storm W reaches (outside the areas it protects).
 /datum/bot_brain/proc/out_in_rads(datum/weather/rad_storm/W)
 	return !is_type_in_list(get_area(owner), W.protected_areas)
 

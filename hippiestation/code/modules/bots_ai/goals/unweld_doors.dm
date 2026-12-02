@@ -17,6 +17,7 @@ GLOBAL_LIST_EMPTY(bot_welds_seen)
 	GLOB.bot_welds_seen -= src
 	return ..()
 
+/// At round start, which airlocks are welded: those were welded by the map and are left alone; ones welded since are somebody's and may be cut open.
 /proc/bot_note_roundstart_welds()
 	for(var/obj/machinery/door/airlock/A as anything in bot_instances_of(/obj/machinery/door/airlock))
 		if(!QDELETED(A) && A.welded)

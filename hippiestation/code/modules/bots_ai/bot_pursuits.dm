@@ -60,6 +60,7 @@ GLOBAL_VAR_INIT(bot_explorers_made, 0)
 		W[pursuit] = W[pursuit] / 3 //bored of it
 	set_pursuit(pickweight(W), rand(15 MINUTES, 30 MINUTES), reason)
 
+/// Changes what it's after for `how_long` (BOT_PURSUIT_*): powergaming borrows the powergamer playstyle and gives it back, and it may say so (mention_pursuit()).
 /datum/bot_brain/proc/set_pursuit(what, how_long, reason)
 	var/was = pursuit
 	pursuit = what
@@ -90,6 +91,7 @@ GLOBAL_LIST_INIT(bot_pursuit_lines, list(
 	BOT_PURSUIT_CAREFUL = list("This shift is cursed.", "I'm staying out of trouble today.", "Not going anywhere alone, not after that.", "Keep your eyes open, people."),
 ))
 
+/// Says a line about what it's up to, at most once every 6-14 minutes, and not in a fight or an arrest.
 /datum/bot_brain/proc/mention_pursuit()
 	// With the bodies piling up nobody's asking who's up for arcade: a CE asked where the killer was last, and forty seconds later
 	// "Bored. Anyone up for some arcade?" (2026-11-10)

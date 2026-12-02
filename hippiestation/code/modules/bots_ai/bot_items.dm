@@ -1,3 +1,25 @@
+// What a bot does with its hands and with what's in its way: clicks, carrying, tools, and getting past doors and the like.
+//
+// The player pathway: a person reaches for a thing (a click, after a beat), takes it up in a free hand, puts it away on the belt or in the
+// bag when the hands are wanted, and at a door that won't open tries the card, the button, the crowbar, the wires (screwdriver and
+// multitool), and only then a weapon, if the trouble's real. Pace and hand rules are bot_human.dm's (human_pause(), hand_beat(), ready_in_hand()).
+//
+// In the order of the file:
+//  - clicking and carrying: use_atom(), stow_item(), make_room_for_item(), set_down() and go_back_for_set_down(), is_useful_item() and the
+//    stroll's pick-ups (find_item_goal(), try_pickup_target()), use_item_on(), free_hand_for(), lockers (try_open_locker(), shut_my_lockers());
+//  - clear_one_blocker(): the one thing in the way of the walk, whatever it is. Doors first (the exit button, the access button, the card
+//    in the other hand, an emag, unwelding, then prying, hacking, smashing for the walks that may force things: pursuit_is_lawful()
+//    (bot_movement.dm) says which), then crates (foundation/clear_way.dm), tables (climbed), windows and the rest (bot_breach.dm);
+//  - the door tools: try_pry_door(), try_safety_release(), medical_kept_out_of() (Medical asks Security to open up, never hacks it),
+//    try_hack_door(), strip_airlock_security(), try_smash_door(), equip_insulated_gloves(), equip_welding_eye_protection();
+//  - tools: find_carried_tool(), find_or_transform_tool(), can_eventually_provide_tool(), grab_passing_tools(), find_tool_goal() and
+//    seek_tool_for_obstacle() (suspend the goal, fetch the tool, resume it: suspend_goal_for());
+//  - close_airlock_behind(): a person lets a door shut behind them, some of the time;
+//  - try_clear_obstruction(): what step_next_node() (bot_movement.dm) calls before every step. handle_blocker_failure() counts a thing
+//    that won't be got past, and past the third try puts it in failed_blockers so the next route keeps clear of it; real_move_blocker()
+//    asks the game's own movement code what is in the way, so this can't disagree with what a step would do.
+// Called from: bot_movement.dm (every step), the goals' steps (use_item_on(), try_pickup_target()), process() in bot_brain.dm (the hand upkeep).
+
 // /obj/item/clothing/gloves/color/yellow specifically (not its fyellow "budget" sibling
 // - that one's siemens_coefficient is randomized at Initialize() and often isn't
 // actually 0, so it can't be trusted to reliably stop a shock) - see
@@ -30,6 +52,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	/obj/item/multitool,
 )))
 
+/// A bare-hand click on A, as a player does it: a pause for the reaction, turn to face it, then attack_hand(). FALSE if it isn't within reach.
 /datum/bot_brain/proc/use_atom(atom/A)
 	if(!A || QDELETED(A) || !owner.Adjacent(A))
 		return FALSE
@@ -97,6 +120,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /proc/bot_stows_by_wearing(obj/item/I)
 	return !istype(I, /obj/item/reagent_containers/glass/bucket)
 
+/// Puts I away the way a person does: picked up if it's lying here, worn if it's clothing, else into the belt, the bag or a pocket. TRUE if it's carried afterwards. Picking up clothing puts it on: why wear() and ready_in_hand() exist.
 /datum/bot_brain/proc/stow_item(obj/item/I)
 	if(!I || QDELETED(I))
 		return FALSE
@@ -273,6 +297,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	UNSETEMPTY(set_down_items)
 	return FALSE
 
+/// Whether a stroll picks I up off the floor: only what its kind is worth carrying and would use (would_take_on_a_stroll()), not what it has a copy of, and not what it left behind lately.
 /datum/bot_brain/proc/is_useful_item(obj/item/I)
 	if(istype(I) && !I.anchored && wants_slip(I)) //foundation/slips.dm: one kept about it, by the sort to use one
 		return TRUE
@@ -321,6 +346,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			return C
 	return null
 
+/// Picks I up as a player does (a click on it, a free hand made first), one that's wanted displacing what's in the hands. TRUE if it's carried afterwards.
 /datum/bot_brain/proc/try_pickup_target(obj/item/I, wanted = FALSE)
 	if(!I || QDELETED(I))
 		bot_log_verbose(src, "try_pickup_target: [I] is null or deleted")
@@ -486,6 +512,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		owner.dropItemToGround(I)
 		LAZYADD(set_down_items, I)
 
+/// Opens a locker with a look and a click (open_closet()) and logs it.
 /datum/bot_brain/proc/try_open_locker(obj/structure/closet/C)
 	if(QDELETED(C))
 		return
@@ -591,6 +618,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	var/datum/bot_goal/acquire_tool/AT = current_goal
 	return istype(AT) && AT.needed_tool_type && can_eventually_provide_tool(AT.needed_tool_type)
 
+/// Gets past one thing in the way of the walk, the way a person would, easiest first: a door (its button, the card in the other hand, an emag, prying, hacking, smashing - the lawful walks stop short of forcing),
+/// a crate or locker (opened, moved: foundation/clear_way.dm), a table (climbed), anything else only in real danger (bot_breach.dm). TRUE if the way is open or on its way to be; FALSE hands the failure to handle_blocker_failure().
 /datum/bot_brain/proc/clear_one_blocker(obj/O)
 	// A containment field (containment_field.dm) is resistance_flags = INDESTRUCTIBLE -
 	// no weapon this bot could ever carry does anything to it, so falling through to the
@@ -969,6 +998,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		say_after_typing(pick(";AI, could you open the door to [beyond.name]? Doctor here, I've a patient in there.", ";Security, doctor at your door, [beyond.name]. Let me in?"))
 	return TRUE
 
+/// Wire-hacks a locked airlock the way a player does: gloves on, the panel open with a screwdriver, a multitool pulsed at the wires (bolts then open), the door held open by dropping its bolts. FALSE with no tools or on a welded door; leaves its tools put away.
 /datum/bot_brain/proc/try_hack_door(obj/machinery/door/D)
 	if(up_to_no_good())
 		owner.bot_broke_in_at = world.time //bot_departments.dm
@@ -1396,6 +1426,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	addtimer(CALLBACK(src, PROC_REF(wear_pda_in_id_slot), pda), CLICK_CD_MELEE)
 	return TRUE
 
+/// Puts a PDA with an ID in it on the ID slot, out of the hand it was in (consolidate_id_into_pda()).
 /datum/bot_brain/proc/wear_pda_in_id_slot(obj/item/pda/pda)
 	if(QDELETED(pda) || QDELETED(owner) || !pda.id)
 		return //something changed its mind in the meantime (id got pulled back out, etc)
@@ -1576,6 +1607,7 @@ GLOBAL_LIST_INIT(bot_tool_transform_pairs, list(
 			return TRUE
 	return FALSE
 
+/// A tool a job reaches for, or a toolbox (what may hold one).
 /datum/bot_brain/proc/is_tool_or_toolbox(obj/item/I)
 	return istype(I) && !I.anchored && (istype(I, /obj/item/storage/toolbox) || is_type_in_typecache(I, GLOB.bot_tool_items))
 
@@ -1595,6 +1627,7 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	/obj/item/clothing/gloves/color/yellow,
 ))
 
+/// Whether I is a kind of tool it has one of already or can come by (GLOB.bot_single_copy_tools): not picked up a second time.
 /datum/bot_brain/proc/already_carries_matching_tool(obj/item/I)
 	for(var/tool_type in GLOB.bot_single_copy_tools)
 		if(istype(I, tool_type))
@@ -1711,6 +1744,7 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	/// What the last door it came through joined (door_close_chance()), for the tallies
 	var/last_door_sides
 
+/// Shuts the airlock it came through (close_airlock_behind()) a moment after, if it's still near and nothing's holding it.
 /datum/bot_brain/proc/close_airlock_later(obj/machinery/door/airlock/A)
 	if(QDELETED(src) || QDELETED(owner) || QDELETED(A) || A.density || A.operating || A.welded || owner.pulling)
 		return
@@ -2086,6 +2120,7 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	last_failed_blocker = D
 	failed_blocker_count = max(failed_blocker_count, 2)
 
+/// Counts a failure to get past `blocker`. The third on the same one ends the walk and puts it in failed_blockers for 3-6 minutes (the route searches keep clear); sooner, a tool it lacks may be fetched (seek_tool_for_obstacle()). TRUE once the walk has ended.
 /datum/bot_brain/proc/handle_blocker_failure(atom/blocker)
 	// This used to try seek_tool_for_obstacle() FIRST, unconditionally, and only track
 	// failed_blocker_count/give up once THAT also failed - but seek_tool_for_obstacle()

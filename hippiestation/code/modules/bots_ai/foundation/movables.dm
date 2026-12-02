@@ -27,9 +27,11 @@ GLOBAL_LIST_INIT(bot_never_movable_types, typecacheof(list(/obj/structure/window
 		return FALSE
 	return bot_can_push(O, user) || bot_can_pull(O, user)
 
+/// Whether `user` could shove O along by walking into it: not fixed down, and strong enough for its weight.
 /proc/bot_can_push(obj/O, mob/living/user)
 	return !O.anchored && (user ? user.move_force : MOVE_FORCE_DEFAULT) >= O.move_resist * MOVE_FORCE_PUSH_RATIO
 
+/// Whether `user` could take hold of O and drag it.
 /proc/bot_can_pull(obj/O, mob/living/user)
 	return O.can_be_pulled(user, GRAB_PASSIVE, user ? user.pull_force : MOVE_FORCE_DEFAULT)
 

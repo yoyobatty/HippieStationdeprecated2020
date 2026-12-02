@@ -115,6 +115,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	var/turf/T = get_turf(A)
 	return T && GLOB.bot_hazard_turfs[T] == BOT_HAZARD_RADS
 
+/// Redraws GLOB.bot_hazard_turfs (turf -> BOT_HAZARD_*) from what's live now: emitter beams, tesla balls and their reach, singularities, a running crystal's radiation, wormholes, fires, broken glass, slimes' reach, goliaths. Every BOT_HAZARD_REFRESH.
 /proc/bot_refresh_hazards()
 	GLOB.bot_hazards_refresh_at = world.time + BOT_HAZARD_REFRESH
 	var/list/hazards = list()
@@ -515,6 +516,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	var/drift_called_for_help = 0
 	var/drift_back_at = -INFINITY
 
+/// Adrift in space with no gravity and nothing to push off: switches a jetpack on, or throws the least useful thing it carries away from the nearest ground to drift back, or calls for help with nothing to throw.
 /datum/bot_brain/proc/try_drift_back()
 	var/turf/here = get_turf(owner)
 	if(drift_called_for_help && here && !isspaceturf(here))

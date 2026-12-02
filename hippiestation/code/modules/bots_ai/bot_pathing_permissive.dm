@@ -1,3 +1,17 @@
+// What a bot's route may go through: the rules every path search asks of each tile (bot_path_engine.dm asks the same natively; these are the
+// DM versions, and the ones its answers are checked against).
+//
+// The player pathway: a person walks over floor and through doors they can open, goes round what they can't (a live containment field, a door
+// their ID doesn't open, a window), and only when there's no way round does somebody in a real fix force something. Two rules, one per pass of
+// repath() (bot_movement.dm):
+//  - bot_reachable_strict(): open floor, and doors the bot's ID opens (bot_doors.dm adds the exit buttons, the vacuum doors and the doors it has
+//    just failed at). Never through a live field, a hazard (bot_hazards.dm), deadly turf, somebody seated or a parked MULE.
+//  - bot_reachable_permissive(): the same, plus what the bot could force with what it carries or could fetch: a bolted unwelded airlock, a
+//    welded one with a welder, a window it may break (bot_breach.dm), furniture it may climb, a crate it may shove (foundation/clear_way.dm).
+//    bot_turf_penalty() puts a price on each (a window costs 60 tiles of walking), so the cheapest way through is the one chosen.
+//  - begin_reach_scope()/end_reach_scope() and reach_rules(): the floods kept for one decision. A search that failed from here under some
+//    rules answers every other destination under them without searching again. reach_rules() keys them: any new pathing flag goes in it.
+
 // An active containment field (containment_field.dm) or field generator with live
 // fields is density=FALSE BY DESIGN - a real player crosses one deliberately, eyes
 // open, knowing it'll shock them. The default engine obstruction check
@@ -25,6 +39,7 @@ GLOBAL_LIST_EMPTY(bot_field_turfs)
 /// Turf -> how many field generators are on it. They can be unwrenched and dragged about, so they're kept track of as they move.
 GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 
+/// Adds `change` to how many field generators or fields cover T, and drops T from the count at zero (bot_turf_has_active_field()).
 /proc/bot_count_field_turf(list/counts, turf/T, change)
 	if(!isturf(T))
 		return
@@ -86,6 +101,7 @@ GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 	var/bot_pushoff = FALSE
 	var/bot_pushoff_until = 0
 
+/// Whether there's something at T to push off from in zero-g: a wall, a lattice, anything dense and fixed beside it. The live look; the kept one is bot_turf_has_pushoff_backup().
 /proc/bot_turf_has_pushoff_backup_now(turf/T)
 	// The walls round it first: beside the hull that's the answer nearly every time, in eight reads. This is asked for every space tile a
 	// suited bot's route search looks at, and it used to step through everything on the tiles round it (pipes, cables, items) to find out.
@@ -100,6 +116,7 @@ GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 			return TRUE
 	return FALSE
 
+/// Whether `caller` may plan a route across the open space tile T: only a bot dressed for space (is_space_protected_without_boots()) and with something to push off.
 /proc/bot_turf_crossable_without_boots(turf/T, caller)
 	var/mob/living/carbon/human/H = caller
 	if(!istype(H) || !H.bot_brain || !H.bot_brain.is_space_protected_without_boots())
@@ -169,6 +186,8 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 /proc/bot_parked_mule(mob/living/simple_animal/bot/mulebot/M)
 	return istype(M) && M.density && (!M.on || M.mode == BOT_IDLE)
 
+/// The ordinary route rule, for get_path_to()'s `adjacent` argument: can `caller` with this ID step from this tile to T? No locked door it can't pass, no window,
+/// no live field, no deadly or hazardous tile, nobody seated. simulated_only keeps routes off open space.
 /turf/proc/bot_reachable_strict(caller, turf/T, ID, simulated_only)
 	if(!T || T.density)
 		return FALSE
@@ -232,6 +251,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 		return FALSE
 	return !bot_turf_has_active_field(T) && !bot_link_blocked_permissive(T, caller, ID)
 
+/// The permissive pass's version of bot_link_blocked_strict(): the same, except that what the bot could force with what it carries or could fetch isn't a block (bot_can_astar_pass_permissive()).
 /turf/proc/bot_link_blocked_permissive(turf/T, caller, ID)
 	var/adir = get_dir(src, T)
 	var/rdir = ((adir & MASK_ODD)<<1)|((adir & MASK_EVEN)>>1)
@@ -438,6 +458,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	/// dest turf -> list(adjacency proc -> until when) bot_sealed_pocket() has already said dest isn't shut in anywhere small.
 	var/list/pockets_ruled_out
 
+/// Closes the scope begin_reach_scope() opened (they nest); the floods it kept are thrown away with the outermost one.
 /datum/bot_brain/proc/end_reach_scope()
 	if(reach_scope_depth > 0 && !--reach_scope_depth)
 		reach_floods = null
@@ -465,6 +486,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	/// reach_rules() -> list(every turf a failed search reached, until when it's trusted)
 	var/list/region_floods
 
+/// Whether a failed search under these rules, a few seconds ago, has already shown that nothing outside the region it covered can be reached from `start`, and `dest` is outside it.
 /datum/bot_brain/proc/outside_known_region(turf/start, turf/dest, rules)
 	var/list/known = LAZYACCESS(region_floods, rules)
 	if(!known || world.time > known[2])
@@ -473,6 +495,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	var/region = known[1]
 	return path_region_has(region, start) == 1 && path_region_has(region, dest) == 0
 
+/// Keeps what a failed search reached under `rules` for BOT_REGION_FLOOD_TTL (outside_known_region()), at most nine regions.
 /datum/bot_brain/proc/remember_region(reached, rules)
 	if(LAZYLEN(region_floods) > 8)
 		region_floods.Cut()
@@ -561,6 +584,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 			return dm
 	return bot_flood_reachable_dm(caller, start, adjacent, id, simulated_only)
 
+/// Every tile within BOT_PATH_FLOOD_STEPS of `start` that the rule `adjacent` lets `caller` reach, in DM; null if the flood would be too big to be worth it. The path engine does the same natively.
 /proc/bot_flood_reachable_dm(caller, turf/start, adjacent, id, simulated_only, yields = TRUE)
 	var/list/reached = list()
 	reached[start] = TRUE
@@ -611,6 +635,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 			return dm
 	return bot_sealed_pocket_dm(caller, start, dest, adjacent, id, simulated_only)
 
+/// If `dest` lies in a small sealed-off pocket (fewer than a few dozen tiles, no hallway in it) that `start` can't reach, the pocket's tiles; null if it isn't. Lets a decision skip every other tile in the pocket too.
 /proc/bot_sealed_pocket_dm(caller, turf/start, turf/dest, adjacent, id, simulated_only)
 	// A hallway reached from dest settles it: dest isn't shut in anywhere small. Most destinations are a room or two off one, and
 	// without this every one of them flooded the whole 300 turfs before saying so - 1.2 ms a route, 6% of a bot round's server time.

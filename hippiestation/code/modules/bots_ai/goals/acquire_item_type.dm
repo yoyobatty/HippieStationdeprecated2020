@@ -162,6 +162,7 @@ GLOBAL_LIST_INIT(bot_personal_objective_lines, list(
 	list(/obj/item/extinguisher, "I should grab a fire extinguisher, just in case.", "Got a fire extinguisher."),
 ))
 
+/// Sets it a small thing of its own to get (GLOB.bot_personal_objective_lines): a toolbox, a hat, a drink. The same walk and pick-up as any errand.
 /datum/bot_brain/proc/try_personal_objective()
 	var/list/line = pick(GLOB.bot_personal_objective_lines)
 	var/datum/bot_goal/acquire_item_type/goal = new()
