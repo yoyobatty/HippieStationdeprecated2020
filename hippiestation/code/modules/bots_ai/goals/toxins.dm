@@ -43,6 +43,12 @@
 #define BOT_TOXINS_FUSE 20
 /// How many times one stage can fail before the lab's left alone for a while.
 #define BOT_TOXINS_TRIES 3
+/// How long the lab is left alone after a stage has used up its tries. Doubled for each round of failures the stage has had in a row.
+#define BOT_TOXINS_REST (5 MINUTES)
+/// Rounds of failed tries in a row on one stage, after which Toxins is given up for the shift: a canister that can't be got onto its
+/// port, or a part there's no way to, isn't going to be any easier at the next try (bm5_ev1: one scientist failed stage 10 nine times in
+/// three rounds in run1, a traitor scientist stage 1 twelve times in four rounds in run2, every round the same walk to the same dead end).
+#define BOT_TOXINS_ROUNDS 4
 
 GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
@@ -54,8 +60,13 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 
 /// The bomb in progress: all of it is out on the lab floor, so whichever scientist comes along picks up where the last one left off.
 /datum/bot_toxins
+	/// The step the bomb is at (next_goal() has the list).
 	var/stage = 1
+	/// Failed tries at this stage in the current round, out of BOT_TOXINS_TRIES.
 	var/stage_failures = 0
+	/// Rounds in a row that the stage has used up its tries without getting done (advance() clears it).
+	var/failed_rounds = 0
+	/// Nobody starts on the lab before this world.time.
 	var/rest_until = 0
 	// The burn chamber: what goes in, what comes out, and what works it
 	var/obj/machinery/atmospherics/components/unary/outlet_injector/injector
@@ -248,17 +259,29 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	var/turf/T = get_turf(injector)
 	return T?.return_air()
 
+/// The stage's done: on to the next, with its failures forgotten.
 /datum/bot_toxins/proc/advance(datum/bot_brain/bot)
 	bot_log(bot, "TOXINS: stage [stage] done")
 	stage++
 	stage_failures = 0
+	failed_rounds = 0
 
+/// A try at the stage failed. Three in a round leave the lab alone for a while, a longer while each round that goes by with the stage
+/// still stuck (5, 10, 20 minutes), and the fourth round gives Toxins up for the shift, as somebody who has been to the same dead end
+/// four times would.
 /datum/bot_toxins/proc/failed(datum/bot_brain/bot)
 	stage_failures++
 	bot_log(bot, "TOXINS: stage [stage] failed ([stage_failures]/[BOT_TOXINS_TRIES])")
-	if(stage_failures >= BOT_TOXINS_TRIES)
-		stage_failures = 0
-		rest_until = world.time + 5 MINUTES
+	if(stage_failures < BOT_TOXINS_TRIES)
+		return
+	stage_failures = 0
+	failed_rounds++
+	if(failed_rounds >= BOT_TOXINS_ROUNDS)
+		finished = TRUE
+		bot_log(bot, "TOXINS: stage [stage] won't go: leaving the lab alone for the shift")
+		log_game("BOT TOXINS: gave up at stage [stage] after [failed_rounds] rounds of failures")
+		return
+	rest_until = world.time + BOT_TOXINS_REST * (2 ** (failed_rounds - 1))
 
 /// The next thing that wants doing, as a goal, or null if there's nothing to do but wait.
 /datum/bot_toxins/proc/next_goal(datum/bot_brain/bot)
@@ -1249,3 +1272,5 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 #undef BOT_TOXINS_COLD_ENOUGH
 #undef BOT_TOXINS_FUSE
 #undef BOT_TOXINS_TRIES
+#undef BOT_TOXINS_REST
+#undef BOT_TOXINS_ROUNDS
