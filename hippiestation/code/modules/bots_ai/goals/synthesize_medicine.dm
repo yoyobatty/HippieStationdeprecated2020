@@ -130,6 +130,14 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		return TRUE
 	return wanted_cure && R.has_reagent(wanted_cure)
 
+/// Whether some other bot set this down for a moment (a hand wanted for something else, make_hand_free()): a brew of theirs part way through,
+/// and not for anybody to pour away.
+/datum/bot_brain/proc/beaker_set_down_by_another(obj/item/B)
+	for(var/datum/bot_brain/other as anything in GLOB.bot_brains)
+		if(other != src && !QDELETED(other) && (B in other.set_down_items))
+			return TRUE
+	return FALSE
+
 /// A beaker with something left in it that it can rinse out for a brew: one it carries (what a batch given up leaves, a doctor's sample),
 /// failing that one set down in the lab (load_beaker_into_dispenser() sets one somebody left in the machine down on the side). Not what this
 /// brew has in the dispenser or on the go, one inside a grenade, or one somebody's keeping (beaker_is_kept()). By the middle of a shift
@@ -152,7 +160,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	for(var/obj/item/reagent_containers/glass/beaker/B as anything in bot_instances_of(/obj/item/reagent_containers/glass/beaker))
 		if(QDELETED(B) || !isturf(B.loc) || B.anchored || !B.reagents?.total_volume || B.z != M.z || get_dist(M, B) > BOT_BEAKER_LAB_REACH || !is_medbay_chemistry(B))
 			continue
-		if(beaker_is_kept(B) || !bot_counts_as(B.type, /obj/item/reagent_containers/glass/beaker) || !knows_of(B))
+		if(beaker_is_kept(B) || !bot_counts_as(B.type, /obj/item/reagent_containers/glass/beaker) || !knows_of(B) || beaker_set_down_by_another(B))
 			continue
 		if(!nearest || get_dist(owner, B) < get_dist(owner, nearest))
 			nearest = B
