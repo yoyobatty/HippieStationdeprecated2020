@@ -574,4 +574,27 @@
 				D.try_start(brain) //a scripted bot doesn't look for its own duties
 	return BOT_GYM_PENDING
 
+// ---------------------------------------------------------------------------------------------
+// A transcript line that carries the scenario's own name (scenarios_law.dm contraband)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/griefed/contraband/asks_for_id
+	name = "law: syndicate gear in the open isn't called in, even with a bot that's asking the HoP for an ID by name"
+	desc = "Every gym bot is called 'Gym <the scenario's name> #n', and a bot with no ID asks the HoP for one with its name in the line (security_custody.dm new_id_from_hop). The law scenario's name has 'called in' in it, and its check for 'called in' took that line for a call to Security: it failed the full gym on base and on the merge (the ask came at 10.7 s, the check at 12 s) and passed alone. The ask is made at the start here so it's there every time; the scenario passes when the sword is noticed and Security is not called."
+
+/datum/bot_scenario/griefed/contraband/asks_for_id/post_spawn()
+	..()
+	// A Head of Personnel alive to hear the ask: call_for() says nothing with nobody to hear it, which is why it only came in the full gym
+	// (another scenario's HoP was alive then) and never alone
+	var/mob/living/carbon/human/hop = second_bot(get_step(first_marker("C"), WEST), "Head Hopper")
+	hop.mind.assigned_role = "Head of Personnel"
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/new_id_from_hop)
+	D?.try_start(brain)
+
+/datum/bot_scenario/griefed/contraband/asks_for_id/check()
+	if(!bot_transcript_said("called for a new ID") && world.time - start_time > 3 SECONDS)
+		fail_reason = "SETUP: it never asked for an ID, so the name isn't in the transcript and this proves nothing"
+		return BOT_GYM_FAIL
+	return ..()
+
 // END block1
