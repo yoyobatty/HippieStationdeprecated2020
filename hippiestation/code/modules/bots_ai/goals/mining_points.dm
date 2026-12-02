@@ -9,6 +9,11 @@
 //    screen first (the locker's reads four tiles), then a first-aid kit for the bites.
 //
 // The miners dug all shift and never went near either screen: the points sat in the machine and the vouchers in their bags.
+//
+// How a bot comes to do this: try_mining_points() is asked by the mining duty (goals/mining.dm try_start()) at the station after the ore is
+// delivered, and on Lavaland by a miner out for a boss (goals/megafauna.dm). It starts the goals below, one at a time: fit a mod already
+// bought (goals/megafauna.dm), cash a voucher, claim points, buy the first thing on the shopping list it can pay for. A try that comes to nothing
+// rests both screens for BOT_MINER_POINTS_REST.
 
 /// Points sitting in the redemption machine that are worth the walk round to its screen.
 #define BOT_MINER_CLAIM_AT 100
@@ -105,6 +110,7 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	. = ..()
 	target = V
 
+/// No target once the vendor is gone or the voucher isn't on the bot any more.
 /datum/bot_goal/redeem_mining_voucher/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target) || !bot.find_carried_tool(/obj/item/mining_voucher))
 		target = null
@@ -117,6 +123,7 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 /datum/bot_goal/redeem_mining_voucher/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
+/// The round leaves both screens alone for BOT_MINER_POINTS_REST.
 /datum/bot_goal/redeem_mining_voucher/on_give_up(datum/bot_brain/bot)
 	bot.mining_points_blocked_until = world.time + BOT_MINER_POINTS_REST
 
@@ -173,6 +180,7 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	. = ..()
 	target = O
 
+/// No target once the machine is broken, unpowered or has somebody's card in it, or the bot has no ID to claim to.
 /datum/bot_goal/claim_mining_points/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/mineral/ore_redemption/O = target
 	if(QDELETED(O) || (O.stat & (BROKEN|NOPOWER)) || O.inserted_id || !bot.owner.get_idcard(FALSE))
@@ -186,6 +194,7 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 /datum/bot_goal/claim_mining_points/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
+/// Rests the screens for BOT_MINER_POINTS_REST and takes its own card back out of the machine if the step left it there.
 /datum/bot_goal/claim_mining_points/on_give_up(datum/bot_brain/bot)
 	bot.mining_points_blocked_until = world.time + BOT_MINER_POINTS_REST
 	bot.take_card_back(target)
@@ -255,6 +264,7 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	. = ..()
 	target = V
 
+/// No target once the vendor is gone, busy, or there's nothing on the shopping list the card can pay for.
 /datum/bot_goal/buy_mining_gear/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/mineral/equipment_vendor/V = target
 	var/obj/item/card/id/card = bot.owner.get_idcard(FALSE)
@@ -269,6 +279,7 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 /datum/bot_goal/buy_mining_gear/on_success(datum/bot_brain/bot)
 	bot.continue_mining_round()
 
+/// Rests the screens for BOT_MINER_POINTS_REST and takes its own card back out of the vendor if the step left it there.
 /datum/bot_goal/buy_mining_gear/on_give_up(datum/bot_brain/bot)
 	bot.mining_points_blocked_until = world.time + BOT_MINER_POINTS_REST
 	bot.take_card_back(target)

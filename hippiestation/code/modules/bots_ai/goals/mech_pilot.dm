@@ -7,6 +7,11 @@
 //    mining shuttle while it's in, and gets out; then rides down with it the usual way (goals/exploring.dm).
 //  - Out there: in again, driven to the ruin, out to look round it (hands are wanted for that), back in, and driven back to park it by
 //    the dock, for next time. Its armour takes what the goliaths and the watchers have for somebody on foot.
+//
+// How a bot comes to do this: the explore duty (goals/exploring.dm) asks mech_trip_step() first for a quiet-shift explorer (the override of
+// its try_start() here); the mining duty's Ripley (goals/mining_mech.dm) borrows climb_into_mech(), climb_out_of_mech(), the drill and the
+// parking helpers. This file also overrides three brain procs for a pilot: bot_step_towards() (a step is the pedal), mind_air_supply() (an
+// open cockpit has no tank of its own) and fight_in_reach() (the drill, not the hands).
 
 /// How far from the dock a parked exosuit still counts as the one down here to use.
 #define BOT_MECH_PARK_RANGE 20
@@ -18,6 +23,8 @@
 	var/obj/mecha/M = owner.loc
 	return istype(M) ? M : null
 
+/// One step of a walk, from inside an exosuit: the pedal (relaymove) instead of legs. A step pressed before the last one is done waits a moment instead of counting as stuck.
+/// A flat cell gets the pilot out, to go on foot.
 /datum/bot_brain/bot_step_towards(turf/next_node)
 	var/obj/mecha/M = in_mech()
 	if(!M)
@@ -65,6 +72,7 @@
 	bot_log(src, "MECH: in [M]")
 	return TRUE
 
+/// Out of the exosuit it's in (the eject button). TRUE once it's out, or if it wasn't in one.
 /datum/bot_brain/proc/climb_out_of_mech()
 	var/obj/mecha/M = in_mech()
 	if(!M)
@@ -116,6 +124,7 @@
 				return T
 	return null
 
+/// On a quiet shift an explorer who isn't a miner may take the Ripley down (mech_trip_step()) before the ordinary exploring duty (goals/exploring.dm) gets its look.
 /datum/bot_duty/explore/try_start(datum/bot_brain/bot)
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
 		return ..()
@@ -197,6 +206,7 @@
 	. = ..()
 	target = M
 
+/// No target (the goal gives up) once the Ripley is gone or somebody else is in it.
 /datum/bot_goal/take_mech_down/resolve_target(datum/bot_brain/bot)
 	var/obj/mecha/M = target
 	if(QDELETED(M) || (M.occupant && M.occupant != bot.owner))
@@ -207,6 +217,7 @@
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/drive_mech_aboard())
 	return list(S)
 
+/// Out of the Ripley wherever it stopped: not left sitting in it.
 /datum/bot_goal/take_mech_down/on_give_up(datum/bot_brain/bot)
 	bot.climb_out_of_mech()
 
@@ -220,6 +231,8 @@
 	var/turf/parking
 	var/tries = 0
 
+/// In, along to the shuttle while it's in, onto a free tile aboard, and out. A look at a time: the walk to the spot is a nested goal, somebody in the doorway is
+/// spoken to and given three seconds, and three tries are all it gets.
 /datum/bot_step/drive_mech_aboard/execute(datum/bot_brain/bot)
 	var/obj/mecha/M = bot.current_goal?.target
 	if(!istype(M) || QDELETED(M))
@@ -275,6 +288,7 @@
 	ruin = R
 	target = M
 
+/// No target once the Ripley or the ruin is gone, or somebody else is in the Ripley.
 /datum/bot_goal/mech_ruin_trip/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(mech) || QDELETED(ruin) || (mech.occupant && mech.occupant != bot.owner))
 		target = null
@@ -284,6 +298,7 @@
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/mech_ruin_trip())
 	return list(S)
 
+/// The ruin counts as been through (nobody else tries it); still in the Ripley out on Lavaland, a fresh errand sees it home, else it climbs out.
 /datum/bot_goal/mech_ruin_trip/on_give_up(datum/bot_brain/bot)
 	GLOB.bot_ruins_explored[ruin] = TRUE
 	if(bot.in_mech() && bot.on_lavaland())
@@ -316,6 +331,7 @@
 	if(result != GOAL_STEP_PENDING)
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
+/// One look per stage: board, out (at the ruin), loot, back_in, home, park. A low cell or a storm sends it home at the "out" stage instead of getting out.
 /datum/bot_step/mech_ruin_trip/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/mech_ruin_trip/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.mech) || QDELETED(G.ruin) || ++actions > 60)
@@ -442,6 +458,7 @@
 	var/turf/here = get_turf(bot.owner)
 	return spot && here && here.z == spot.z
 
+/// One look at the drive: straight at the ruin, the drill through rock, round lava and over what's open; a quarter of the cell left turns it back.
 /datum/bot_step/paced/head_for_ruin/mech/do_click(datum/bot_brain/bot)
 	var/obj/mecha/M = bot.in_mech()
 	if(!M)
