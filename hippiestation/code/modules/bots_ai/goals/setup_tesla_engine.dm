@@ -880,6 +880,10 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 		return GOAL_STEP_FAIL
 	if(!bot.owner.Adjacent(E))
 		return GOAL_STEP_FAIL
+	bot.human_pause(E) //a look at it, and the switch: not in the tick it got there (sm_work() does the same for the supermatter's)
+	if(QDELETED(E) || !bot.owner.Adjacent(E))
+		return GOAL_STEP_FAIL
+	bot.telemetry_ui_action(E, "switch on")
 	E.anchored = TRUE
 	E.state = 2 //EMITTER_WELDED
 	E.connect_to_network()
