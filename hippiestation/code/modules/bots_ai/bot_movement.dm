@@ -142,6 +142,11 @@
 	stop_pursuit()
 	give_up_goal()
 
+/// Whether it's on a walk and moving along it, not told to stand still: somebody who'll be out of the way in a moment, or swaps places with whoever
+/// walks into it.
+/datum/bot_brain/proc/is_walking_on()
+	return pursuing_kind && length(current_path) && world.time >= stand_still_until
+
 /// Whether the walk in progress keeps to where the bot is allowed to go: a stroll, keeping up with someone it's
 /// tagging along with (bot_chatter.dm), or everyday work (bot_goal.lawful).
 /datum/bot_brain/proc/pursuit_is_lawful()
