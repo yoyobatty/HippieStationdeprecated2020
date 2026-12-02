@@ -21,6 +21,8 @@
 #define BOT_CHEM_MACHINE_LIMIT (2 MINUTES)
 /// Between one needle and the next.
 #define BOT_NEEDLE_REST (6 SECONDS)
+/// Times a bot jostled away from the machine it's working steps back up to it before it gives the batch up.
+#define BOT_CHEM_STEP_BACKS 4
 
 /// Amounts are for a 100u beaker and scale to whatever beaker there is. A stage is list("add", amounts), list("heat" or "cool", kelvin),
 /// list("press", pressure), or list("spin"). `serious` is for the chemist who's really into it (pick_brew()).
@@ -403,6 +405,8 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	var/queue_until = 0
 	/// Whether its own beaker is in the machine: finish() leaves the machine alone otherwise, as what's in it is somebody else's.
 	var/loaded = FALSE
+	/// Times it has stepped back up to the machine after being jostled off its spot (the lab's small and its chemists many).
+	var/step_backs = 0
 
 /datum/bot_step/paced/run_chem_machine/New(obj/machinery/M, stage, amount, set_exact = null)
 	. = ..()
@@ -481,8 +485,21 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		wait_for = 1
 		return TRUE
 	var/obj/item/reagent_containers/B = machine_beaker()
-	if(!B || world.time > ends_at || !bot.owner.Adjacent(machine))
+	if(!B || world.time > ends_at)
 		return FALSE
+	// Jostled off its spot by a colleague (the lab's small, and chemists swap places in it): the heat was called done from there at whatever
+	// the beaker had got to, 445 K of 470, and the batch was "the mix didn't yield any" (bm5_ev1, run7 Blake Ferreira: its last click on the
+	// heater was from two tiles off). A person steps back up to the machine, and then it's done when the screen says so.
+	if(!bot.owner.Adjacent(machine))
+		if(step_backs >= BOT_CHEM_STEP_BACKS || get_dist(bot.owner, machine) > 3)
+			bot_log(bot, "can't get back up to [machine] - giving this stage up")
+			return FALSE
+		if(!(bot.pursuing_kind == "follow" && bot.pursue_target == machine && bot.current_path))
+			step_backs++
+			bot_log(bot, "knocked away from [machine] - stepping back up to it")
+			bot.pursue(machine, "follow")
+		wait_for = 5
+		return TRUE
 	var/datum/reagents/R = B.reagents
 	switch(job)
 		if("heat")
@@ -527,10 +544,14 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		parts += "[R.name] [round(R.volume, 0.1)]"
 	bot_log_verbose(bot, "[job] [value] done: [round(out.reagents.chem_temp)] K, [out.reagents.chem_pressure] kPa: [jointext(parts, ", ")]")
 	var/timed_out = world.time > ends_at
+	// Called done short of what it was set to (it couldn't get back up to the machine, say): the batch can't come out right, so it isn't passed on
+	var/short = (job == "heat" && out.reagents.chem_temp < value - 2) || (job == "cool" && out.reagents.chem_temp > value + 2)
+	if(short && !timed_out)
+		bot_log(bot, "[job] [value] stopped at [round(out.reagents.chem_temp)] K - giving this batch up")
 	if(!in_one_breath)
 		bot.human_pause(machine)
 	bot.press(machine, "eject") //the window's eject button: the beaker comes out into this hand
-	return timed_out ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
+	return (timed_out || short) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
 /// A box of syringes, if it hasn't got any empty ones.
 /datum/bot_step/ensure_syringes
@@ -785,6 +806,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 #undef BOT_CHEM_SUIT
 #undef BOT_CHEM_MACHINE_LIMIT
 #undef BOT_NEEDLE_REST
+#undef BOT_CHEM_STEP_BACKS
 
 // ---------------------------------------------------------------------------------------------
 // More than one beaker on the go
