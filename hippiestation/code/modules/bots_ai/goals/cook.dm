@@ -126,7 +126,10 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /// 82 times, often within a second of setting them out, so the crew couldn't have them and the counter count fell and it cooked again
 /// for its own pockets; the kitchen's milk, condiments and drinks went the same way another hundred times. A hungry cook still eats
 /// there (have_meal).
+/// A botanist's version of it is the bay's crops lying about (is_botany_stock()).
 /datum/bot_brain/proc/is_kitchen_stock(obj/item/I)
+	if(is_botanist_job())
+		return is_botany_stock(I)
 	return is_cook_job() && istype(I, /obj/item/reagent_containers/food) && in_kitchen(I)
 
 // ---------------------------------------------------------------------------------------------

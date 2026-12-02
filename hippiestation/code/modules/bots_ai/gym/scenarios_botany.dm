@@ -150,7 +150,7 @@
 
 /datum/bot_scenario/botany/harvest_replant_stock
 	name = "botanist harvests, replants and stocks the fridge"
-	desc = "Ripe wheat. Get a plant bag, harvest into it, put a piece through the seed extractor, replant the tray with the seeds, and put the rest in the smartfridge."
+	desc = "Ripe wheat. Get a plant bag, harvest into it, put a piece through the seed extractor, replant the tray with the seeds, and put the rest in the smartfridge. The bag goes into the fridge whole (bm5 review, 2026-12-01), spare seed packets with it, and the botanist takes one back out to replant with."
 	layout = list(
 		"###########",
 		"#B...N..Z.#",
@@ -168,11 +168,12 @@
 /datum/bot_scenario/botany/harvest_replant_stock/botany_check()
 	var/obj/machinery/hydroponics/H = first_placed("H")
 	var/obj/machinery/smartfridge/F = first_placed("R")
-	if(locate(/obj/item/seeds) in F)
-		fail_reason = "put its seed packets in the fridge along with the produce"
-		return BOT_GYM_FAIL
+	// Seed packets in the bag go into the fridge with the crops (the bag is emptied whole, as a player does); it takes one back out. What
+	// mustn't happen is the fridge having the seeds and the botanist none to replant with, so a bay with a free tray stays empty.
 	if(!H.myseed || H.harvest || !(locate(/obj/item/reagent_containers/food/snacks/grown) in F))
 		return BOT_GYM_PENDING
+	if((locate(/obj/item/seeds) in F) && !length(brain.carried_seeds()))
+		return world.time - start_time > 100 SECONDS ? BOT_GYM_FAIL : BOT_GYM_PENDING
 	return BOT_GYM_PASS
 
 /// A mid-shift botanist's backpack, full of the empty nutrient bottles it fetched a new one for each time the last ran dry (batch bm3_openB,
