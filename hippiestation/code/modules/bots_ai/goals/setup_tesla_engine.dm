@@ -827,7 +827,9 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	target = bot.find_incomplete_tesla_emitter()
 
 /datum/bot_goal/activate_tesla_emitter/get_strategies(datum/bot_brain/bot)
-	return list(new /datum/bot_strategy/activate_emitter())
+	var/datum/bot_strategy/activate_emitter/S = new
+	S.steps = bot.emitter_approach_steps(target, lawful) + new /datum/bot_step/activate_emitter()
+	return list(S)
 
 /datum/bot_goal/activate_tesla_emitter/on_success(datum/bot_brain/bot)
 	bot.continue_engineering_round()
@@ -847,6 +849,9 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/stand_clear_of_emitter(), new /datum/bot_step/activate_emitter())
 
+/// The longest walk, in steps, from the muzzle round to the side of an emitter before it's switched on: a step or two aside, not a lap of the room.
+#define BOT_EMITTER_SIDESTEP_MAX 6
+
 /// Off the tile in front of it before it's switched on: an emitter fires straight out of its muzzle into whoever is
 /// there. A Chief Engineer switched one on from that tile, took four beams walking away and died of them.
 /// Only to a side the bot can walk to: on Meta the third supermatter emitter's far side is only reachable across the other two
@@ -863,7 +868,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	var/turf/muzzle = get_step(E, E.dir)
 	if(get_turf(bot.owner) != muzzle)
 		return GOAL_STEP_SUCCESS
-	var/turf/side = bot.emitter_side_to_stand(E, muzzle)
+	var/turf/side = bot.emitter_side_to_stand(E, muzzle, bot.current_goal?.lawful, BOT_EMITTER_SIDESTEP_MAX)
 	if(side)
 		bot.pursue(side, "goal", force = TRUE)
 		return GOAL_STEP_PENDING
@@ -883,20 +888,37 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 			return TRUE
 	return FALSE
 
-/// A tile beside the emitter, off its muzzle, that this bot has a route to from where it stands. Null if there is none.
-/datum/bot_brain/proc/emitter_side_to_stand(obj/machinery/power/emitter/E, turf/muzzle)
+/// The tile beside the emitter or behind it (anywhere but its muzzle, where its beam goes first) that's the shortest walk from where this bot
+/// stands, off the lines of fire up now. Null if there is none, or none within `max_steps` (0: any distance). `lawful`: whether the walk keeps to
+/// the everyday rules (to be kept off live beams, as the goal's own route will be: a goal's get_strategies() runs before it's the current goal).
+/datum/bot_brain/proc/emitter_side_to_stand(obj/machinery/power/emitter/E, turf/muzzle, lawful, max_steps = 0)
 	var/obj/item/card/id/id_card = owner.get_idcard(TRUE)
+	var/best_steps
 	begin_reach_scope() //the routes to each side share one flood (bot_path_to(), bot_pathing_permissive.dm)
 	for(var/turf/open/beside in get_adjacent_open_turfs(E))
-		if(beside == muzzle || is_blocked_turf(beside, TRUE))
+		if(beside == muzzle || is_blocked_turf(beside, TRUE) || GLOB.bot_hazard_turfs[beside])
 			continue
-		pathing_no_tailgating = current_goal?.lawful && !is_shut_in() //the rules the walk itself will follow (try_path_to_no_climb())
-		var/list/path = bot_path_to(beside, /turf/proc/Distance_cardinal, /turf/proc/bot_reachable_strict, id_card, !can_path_through_space())
-		pathing_no_tailgating = FALSE
-		if(length(path))
+		var/steps = 0
+		if(beside != get_turf(owner))
+			pathing_no_tailgating = lawful && !is_shut_in() //the rules the walk itself will follow (try_path_to_no_climb())
+			var/list/path = bot_path_to(beside, /turf/proc/Distance_cardinal, /turf/proc/bot_reachable_strict, id_card, !can_path_through_space())
+			pathing_no_tailgating = FALSE
+			steps = length(path)
+			if(!steps || (max_steps && steps > max_steps))
+				continue
+		if(isnull(best_steps) || steps < best_steps)
+			best_steps = steps
 			. = beside
-			break
 	end_reach_scope()
+
+/// How it goes to an emitter to switch it on or off: to the tile beside it or behind it that it can walk to (emitter_side_to_stand()), not to
+/// the nearest tile of the lot, which is the muzzle on the side it comes from. On Meta the engineers went in to the third emitter's muzzle with
+/// the other two already firing, and the two beams shut it in (bm5_ev1 run10); behind it is outside the room's beams. Then off the muzzle if it
+/// ends up on it.
+/datum/bot_brain/proc/emitter_approach_steps(obj/machinery/power/emitter/E, lawful)
+	var/datum/bot_step/move_to/walk = new
+	walk.step_target = emitter_side_to_stand(E, get_step(E, E.dir), lawful) //null: the nearest tile, as before
+	return list(walk, new /datum/bot_step/stand_clear_of_emitter())
 
 /datum/bot_strategy/activate_emitter/is_feasible(datum/bot_brain/bot)
 	return TRUE
@@ -1602,3 +1624,4 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 #undef BOT_CONTAINMENT_REACH
 #undef BOT_CONTAINMENT_STEADY_TIME
 #undef BOT_CONTAINMENT_MIN_CHARGE
+#undef BOT_EMITTER_SIDESTEP_MAX
