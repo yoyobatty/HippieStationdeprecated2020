@@ -24,21 +24,23 @@
 	done = TRUE
 
 /datum/bot_scenario/emitter_from_the_muzzle
-	name = "emitter: with no side to stand on but its muzzle, it's switched on from there"
-	desc = "An emitter in a one-tile alcove: the only way to it is the tile in front of it, and the tile behind is shut off. Standing in front of it, the engineer set off for a side it had no way to, gave the emitter up, and was never let back (Meta's third supermatter emitter, bm5_ev1 run10: three engineers, 28 give-ups in 71 minutes)."
+	name = "emitter: with no side to stand on but its muzzle, it's switched on from there and the bot steps out of the line"
+	desc = "An emitter with a tile behind it nobody can get to, and the tile in front of it, in a room, the only way up to it. Standing in front of it, the engineer set off for the far side, found no way, and gave the emitter up with its hand a tile from the switch (Meta's third supermatter emitter, bm5_ev1 run10: three engineers, 28 give-ups in 71 minutes). It switches it on from the muzzle and steps off the line of fire."
 	layout = list(
-		"#####",
-		"#.B.#",
-		"##.##",
-		"##e##",
-		"##.##",
-		"#####")
+		"#######",
+		"#B.....#",
+		"#......#",
+		"###e###",
+		"###.###",
+		"#######")
 	job = "Station Engineer"
 	time_limit = 20 SECONDS
 	max_goal_attempts = 1
 	forbidden_tells = list()
 	var/obj/machinery/power/emitter/emitter
 	var/datum/bot_goal/gym_light_emitter/lighting
+	/// When the goal said it was done.
+	var/lit_at = 0
 
 /datum/bot_scenario/emitter_from_the_muzzle/setup()
 	emitter = place("e", new /obj/machinery/power/emitter/anchored(first_marker("e")))
@@ -54,6 +56,13 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	if(lighting?.done)
+		if(!lit_at)
+			lit_at = world.time
+		if(world.time < lit_at + 4 SECONDS)
+			return BOT_GYM_PENDING
+		if(bot.x == emitter.x && bot.y > emitter.y)
+			fail_reason = "still on the emitter's line of fire four seconds after switching it on"
+			return BOT_GYM_FAIL
 		return BOT_GYM_PASS
 	if(!brain.current_goal && world.time > start_time + 3 SECONDS)
 		fail_reason = "gave the emitter up"
@@ -65,6 +74,27 @@
 		emitter.active = FALSE
 	bot_refresh_hazards()
 	return ..()
+
+/// A one-tile alcove: nothing beside the muzzle to step to but along the beam. Switching it on there, the bot would be walking away down
+/// the line of fire (a Chief Engineer did that, took four beams and died), so it's left alone.
+/datum/bot_scenario/emitter_from_the_muzzle/alcove
+	name = "emitter: in a one-tile alcove with nowhere to step off the line, it's left switched off"
+	desc = "An emitter whose muzzle is in a corridor one tile wide: whoever switched it on would be walking away along its beam. It isn't switched on."
+	layout = list(
+		"#####",
+		"#.B.#",
+		"##.##",
+		"##e##",
+		"##.##",
+		"#####")
+
+/datum/bot_scenario/emitter_from_the_muzzle/alcove/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(lighting?.done || emitter.active)
+		fail_reason = "switched an emitter on with nowhere to go but along its beam"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 // ---------------------------------------------------------------------------------------------
 // Atmospherics pumps, a click each (setup_atmospherics.dm)
