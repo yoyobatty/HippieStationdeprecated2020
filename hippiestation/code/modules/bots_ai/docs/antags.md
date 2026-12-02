@@ -16,8 +16,9 @@ Every antagonist is a crew bot with the game's own antagonist datum, played the 
   waits for the room to thin out and is called in by whoever sees it.
 - **Nuclear operatives** shop at the base, suit up, fly in once the leader says, take the disk off whoever has it, arm the nuke and hold it.
   **Wizards** buy a loadout, teleport to the crowd and fight with spells. **Cultists** convert and sacrifice and finally draw Nar'Sie's rune.
-  **Changelings** feed on people on their own. **Revolutionaries** flash recruits, then go for the heads. **The blob** is an overmind that
-  builds and spreads once a second.
+  **Changelings** feed on people on their own. **Revolutionaries** flash recruits, then go for the heads (by what they've seen of them, or a
+  search from the head's office: the uprising used to follow a head's position through walls). **The blob** is an overmind that builds and
+  spreads once a second.
 - **The crew's side** is here too: answers to a loose slime, a ticking bomb, a loose engine, a virus, a rune, a cult, operatives about, a
   massacre ("who's killing everyone?", sticking together), and the blob (fighting it, emitters, the rally, bombs).
 - **Powergamers** (a playstyle, not an antagonist) climb a ladder: more access from the HoP, powers from Genetics, a virus, heals, nanites, a gun.
@@ -93,7 +94,7 @@ Every antagonist is a crew bot with the game's own antagonist datum, played the 
 Added by this review (`gym/scenarios_bm5_antags.dm`):
 
 ```
-NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "filing cabinet|traitor doctor at a Security door|nearest man in view is behind glass|operative takes the disk" 3
+NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "filing cabinet|traitor doctor|nearest man in view is behind glass|operative takes the disk|uprising doesn't walk straight|card that opens the door" 3
 ```
 
 The older ones: `scenarios_traitor.dm` (steal from every kind of holder, kill, witnesses), `scenarios_sabotage.dm` (every act and the crew's
@@ -102,12 +103,16 @@ answers), `scenarios_robust.dm`, `scenarios_kill_plan.dm`, `scenarios_bm_antags.
 
 ## Known limits and open items
 
-- **A traitor shut in a room with a door that won't open** (bm5_ev1 run9, Wren Gallagher, 14 minutes in the Head of Security's office; run12,
-  Robin Castellanos, a MULEbot in a corridor): the hit-list chase (`close_in`/`strike/robust`, goals/robust.dm, not this area's file) sets off
-  for the same spot again the moment each walk ends, five times a second, and `follow` walks never force a door (`pursuit_is_lawful()`). The
-  doctor-courtesy half of it (91 tool fetches in 3 s) is fixed (`medical_kept_out_of()` skips traitors). The rest needs a guard in `close_in` (the
-  same walk ended within a second five times running: give the mark up) and a look at why the planner takes a door the walk can't open.
-  A gym scenario for it didn't reproduce: the planner declined every blocker tried (dead door, firelock, MULEbot).
+- **A traitor refused at a door its card "opens"** (bm5_ev1 run9, Wren Gallagher: fourteen minutes in the Head of Security's office, 14 log
+  lines a second). Cause, found with a gym scenario: it held the Captain's card, taken off a body, in its *other* hand. The route planner
+  counts a card in either hand (`route_card()`, bot_hopping.dm); a door reads only the active hand and the worn card (`allowed()`,
+  access.dm). So the walk planned through the door and was refused at it, and the chase set off again at once, and again. Fixed in
+  `clear_one_blocker()` (`card_to_active_hand_for()`, bot_items.dm): a person puts the card in the hand that counts. The doctor-courtesy half
+  of it (91 tool fetches in 3 s, `medical_kept_out_of()`) is fixed too: a traitor out on its crime isn't kept out by manners.
+- **The chase's re-walk loop in general** (goals/robust.dm `close_in`, the Security area's file): when a walk ends at once at something it can't
+  get past (Robin Castellanos, run12: a MULEbot in a corridor, "giving up - can't get past", 3 minutes) the step sets off for the same spot
+  again. No gym scenario made it happen (the planner declined every dynamic blocker tried); a guard (the same walk ended within a second five
+  times running: give the mark up) is for whoever owns that file.
 - `acquire_captains_id` is retried every one to two minutes after each give-up for the rest of the shift (bot_brain.dm, `goal_giveup_time`).
 - Cuffed traitors in the brig "wander" in their cell after the arrest; they struggle at the cuffs (bot_reflexes.dm) and nothing here runs.
 - No gym scenario shows the accelerator's one-press-a-click (needs a built accelerator), the cult scribe throttle, the operatives' and
