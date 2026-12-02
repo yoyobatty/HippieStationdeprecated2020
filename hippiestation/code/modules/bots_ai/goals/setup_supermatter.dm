@@ -381,7 +381,7 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 /datum/bot_goal/setup_supermatter/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/setup_supermatter/S = new
 	if(istype(target, /obj/machinery/power/emitter))
-		S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/stand_clear_of_emitter(), new /datum/bot_step/sm_work())
+		S.steps = bot.emitter_approach_steps(target, lawful) + new /datum/bot_step/sm_work()
 	else if(istype(target, /obj/machinery/portable_atmospherics/canister) && !(locate(/obj/machinery/atmospherics/components/unary/portables_connector) in target.loc))
 		var/obj/machinery/power/supermatter_crystal/crystal = bot.station_crystal()
 		var/obj/machinery/atmospherics/components/unary/portables_connector/port = crystal ? bot.sm_free_port(crystal) : null

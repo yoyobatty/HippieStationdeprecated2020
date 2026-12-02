@@ -96,6 +96,112 @@
 		return BOT_GYM_FAIL
 	return world.time > start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// The real laser room on MetaStation (MAP=metastation, by name only). A station-wide scenario: the bot is put in the room with an ID that
+/// opens it and the other two emitters already firing, and is given the one emitter left.
+/datum/bot_goal/activate_tesla_emitter/gym_meta
+	lawful = TRUE //as the supermatter's goal is for an emitter that isn't on: the routes keep off the beams
+	var/obj/machinery/power/emitter/emitter
+	var/done = FALSE
+
+/datum/bot_goal/activate_tesla_emitter/gym_meta/resolve_target(datum/bot_brain/bot)
+	target = emitter
+
+/datum/bot_goal/activate_tesla_emitter/gym_meta/on_success(datum/bot_brain/bot)
+	done = TRUE
+
+/datum/bot_scenario/meta_emitter_from_behind
+	name = "emitter: in MetaStation's laser room with two emitters firing, the third is switched on from behind it, not from the muzzle (MAP=metastation)"
+	desc = "No arena. The engine's emitters stand in a narrow room whose beams turn at reflectors; the two on the north side are firing, and the third's muzzle is a pocket the beams of the first two shut in (bm5_ev1 run10: three engineers went in to it and gave it up 28 times). The bot is put at the north door with an ID that opens the room and goes to the third emitter: round to the tile behind it, which the beams don't cross, and switches it on from there. Not hurt."
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	job = "Station Engineer"
+	station_wide = TRUE
+	time_limit = 120 SECONDS
+	max_goal_attempts = 1
+	forbidden_tells = list()
+	var/obj/machinery/power/emitter/last_emitter
+	var/list/firing = list()
+	var/datum/bot_goal/activate_tesla_emitter/gym_meta/lighting
+	var/skipped = FALSE
+
+/datum/bot_scenario/meta_emitter_from_behind/post_spawn()
+	..()
+	var/obj/machinery/power/supermatter_crystal/crystal = GLOB.main_supermatter_engine
+	var/list/emitters = list()
+	if(!QDELETED(crystal))
+		for(var/obj/machinery/power/emitter/anchored/E as anything in bot_instances_of(/obj/machinery/power/emitter/anchored))
+			if(E.z == crystal.z && get_dist(crystal, E) <= 22)
+				emitters += E
+	if(length(emitters) != 3)
+		skipped = TRUE
+		log_line("skipped: [length(emitters)] emitters by the crystal (run it with MAP=metastation)")
+		return
+	// The last of the three to light: of the two that face north (it's side by side with the other), the one furthest east
+	for(var/obj/machinery/power/emitter/anchored/E as anything in emitters)
+		if(E.dir == NORTH && (!last_emitter || E.x > last_emitter.x))
+			last_emitter = E
+	var/obj/machinery/power/emitter/north_side
+	for(var/obj/machinery/power/emitter/anchored/E as anything in emitters)
+		if(E != last_emitter)
+			firing += E
+		if(E.dir == SOUTH)
+			north_side = E //the one at the top of the room, firing south
+	give_job_id(get_all_accesses())
+	var/turf/start = north_side ? locate(north_side.x - 1, north_side.y, north_side.z) : get_turf(last_emitter)
+	bot.forceMove(start)
+	log_line("[last_emitter] to light at [bot_coord(get_turf(last_emitter))] facing [dir2text(last_emitter.dir)]; the bot starts at [bot_coord(start)]")
+	// The other two come on a second in, as they did when two engineers lit them while the third was on its way: the route to the third's muzzle
+	// was planned with no beam up, and was shut when the bot got there
+	addtimer(CALLBACK(src, PROC_REF(light_the_others)), 1 SECONDS)
+
+/// The other two emitters on, firing.
+/datum/bot_scenario/meta_emitter_from_behind/proc/light_the_others()
+	for(var/obj/machinery/power/emitter/E as anything in firing)
+		if(QDELETED(E))
+			continue
+		E.anchored = TRUE
+		E.state = 2 //EMITTER_WELDED
+		E.locked = FALSE
+		E.active = TRUE
+		E.active_power_usage = 0 //it keeps firing without a wire
+		E.shot_number = 0
+		E.fire_delay = E.maximum_fire_delay
+		E.update_icon()
+	bot_refresh_hazards()
+	log_line("the other emitters are firing")
+
+/datum/bot_scenario/meta_emitter_from_behind/make_goal()
+	if(skipped)
+		return null
+	lighting = new
+	lighting.emitter = last_emitter
+	return lighting
+
+/datum/bot_scenario/meta_emitter_from_behind/check()
+	if(skipped)
+		return BOT_GYM_PASS
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(lighting?.done)
+		if(bot.health < 70)
+			fail_reason = "switched it on, and was hurt doing it (health [round(bot.health)])"
+			return BOT_GYM_FAIL
+		log_line("switched on from [bot_coord(get_turf(bot))]")
+		return BOT_GYM_PASS
+	if(!brain.current_goal && world.time > start_time + 8 SECONDS)
+		fail_reason = "gave the emitter up"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/meta_emitter_from_behind/release_run()
+	for(var/obj/machinery/power/emitter/E in firing + last_emitter)
+		if(!QDELETED(E))
+			E.active = FALSE
+	bot_refresh_hazards()
+	return ..()
+
 // ---------------------------------------------------------------------------------------------
 // Atmospherics pumps, a click each (setup_atmospherics.dm)
 // ---------------------------------------------------------------------------------------------
