@@ -16,7 +16,7 @@
 // makes a pill of it at the dispenser, or takes an antiviral syringe out of the virus fridge for spaceacillin, and doses them. Nobody
 // in the bot crew did anything about a disease but say they'd noticed it.
 //
-// Entry points: /datum/bot_sabotage/virus (goals/sabotage.dm picks it); the crew's side is five duties (sample_the_sick, cure_the_sick,
+// Entry points: /datum/bot_sabotage/virus (goals/sabotage.dm picks it); the crew's side is three duties (sample_the_sick, cure_the_sick,
 // feeling_ill, and the goals they start) that any bot with the right job or symptoms is offered.
 
 /// Symptoms a saboteur is after: they kill.
