@@ -1,0 +1,116 @@
+# Medbay: patients, surgery, cloning, blood, limbs and chemistry
+
+Reviewed 2026-12-01 (bm5, branch `bm5/medical`). Plain English first, the code names after.
+
+## What it looks like in play
+
+- **Doctors** (Medical Doctor, CMO) go round Medbay: they let out whoever a sleeper or cryo tube has finished with, shock the freshly dead with
+  the wall defibrillator (the body is dragged to the mount, the paddles never leave it), drag the badly hurt to a sleeper (epinephrine and
+  dressings first), keep somebody in crit alive where they lie, bandage the walking wounded, put the pale on an IV drip, clone what the paddles
+  couldn't save, and in the quiet set up the cryo tubes. A doctor with a hurt patient the sleepers can't take uses the operating table.
+- **The Chemist** makes the medicine for Medbay's smart fridge, what a doctor or a crew member asked for, a few things for itself (heals,
+  and by playstyle knockouts, lethals and grenades), and whatever Botany or a saboteur's plan calls for. A doctor only does that when there is no chemist aboard.
+- **A chemist works the way a player does:** an empty beaker (from its bag, a box on the table, the techfab, or a dirty one rinsed out at the
+  ChemMaster), the ingredients poured with the dispenser's own buttons at the energy the screen shows, the heater, pressure chamber and centrifuge
+  worked from their windows, the ChemMaster's transfer panel and create button, the pills gathered in a chemistry bag and put in the fridge.
+  Where a machine is in use it waits its turn. When the dispenser is flat it goes and does something else for a while.
+- **Virologists** breed one healing virus per shift (`capstone_virus.dm`). **Anybody who loses an arm** lies on an operating table and
+  calls for a doctor or roboticist (`limb_replacement.dm`). **Anybody cloned** goes back for its things and into a cryo tube for the cloning
+  damage (`cloning.dm`).
+
+## Files (`hippiestation/code/modules/bots_ai/goals/`)
+
+| File | What is in it |
+|---|---|
+| `treat_patient.dm` | The medical round (`try_medical_round()`), treating patients, defibrillator, escort to a sleeper or cryo cell, cryo setup, first aid in crit |
+| `medical_rounds.dm` | Letting out of sleepers and cryo cells whoever is dead or patched up; what the sleeper doses |
+| `surgery.dm` | Tending wounds on an operating table; the tools and putting them back |
+| `cloning.dm` | The scanner, console and pod; the clone's recovery in cryo and going back for its things |
+| `give_blood.dm` | Blood pack, IV drip, putting a patient on it and taking them off |
+| `limb_replacement.dm` | Lying on the table for a new arm; the prosthetic operation; Robotics printing a robot arm |
+| `synthesize_medicine.dm` | The chemist's goal: what to make, the beakers (rinse, box, print), the hand-written three medicines, the ChemMaster, the fridge, the chemistry bag |
+| `chem_lab.dm` | Brews in stages, the heater, pressure chamber and centrifuge, syringes, grenades, needles, what a chemist keeps for itself |
+| `reaction_planner.dm` | Works out how to make any medicine from the game's own reactions; the dispenser's energy; requests; what Medbay is short of; a doctor taking pills from the fridge; the bar's drink planner |
+| `capstone_virus.dm` | The Virologist's healing strain |
+
+## How a bot comes to do this
+
+- **Doctors and chemists:** `try_medical_round()` (treat_patient.dm) is asked from the wander loop every 5 to 15 seconds and chained from
+  each goal's `on_success()` (`continue_medical_round()`). Its order is the triage order above. A Chemist goes straight to
+  `synthesize_medicine`; a doctor falls through to it only with no chemist aboard (`bot_on_duty(list("Chemist"))`).
+- **Crew requests:** "chemist, can I get some charcoal?" is the `chem_order` request kind (reaction_planner.dm). `attend()` notes the order in
+  `GLOB.bot_chem_wants` and starts a batch; `retry_chem_request()` looks again every ten seconds for two minutes. An open order
+  overrides the give-up wait (after the first two minutes) and a full fridge.
+- **Demand:** a doctor who finds nothing in the fridge, or a cryo cell with no cryoxadone, calls `bot_note_chem_demand()`; the chemist makes that next.
+- **Duties and requests elsewhere:** `new_limb` and `limb` request (limb_replacement.dm), `clone_recovery` and `reclaim_belongings` (cloning.dm), `healing_strain` (capstone_virus.dm), `await_doctor` (treat_patient.dm).
+
+## The chemist's batch, step by step
+
+`/datum/bot_goal/synthesize_medicine` (`resolve_target()` picks the recipe: a saboteur's or a cure's, an order, a request, what was
+demanded, what is short in the fridge, what the chemist keeps for itself, then the three hand-written ones).
+
+1. `ensure_chem_bag`: the ChemDrobe's chemistry bag, once a shift.
+2. `ensure_beaker` (and `use_beaker` for a brew's numbered beakers), in a player's order: a clean one it carries; **a dirty one rinsed** at the
+   ChemMaster (a gave-up batch's leftovers, or one set down in the lab: `rinse_beaker`); **a loose one, or a box of them**, taken
+   (`acquire_item_type/beaker`); **a print at the techfab**, as many as the brew has beaker steps left (up to 3) and all taken in one trip.
+3. `load_beaker_into_dispenser`: somebody else's beaker in the machine is taken out and set down on the side.
+4. `dispense_ingredients` / `pour_units`: the screen is read first, for this stage and every pour after it (`brew_pours_after()`); a dispenser
+   too flat for the brew is left to charge and said on the medical channel.
+5. `run_chem_machine` for each heat, cool, press or spin: waits its turn if somebody's beaker is in the machine (90 s at most), steps back up to the machine
+   if it is jostled off, and only counts the stage done if the beaker got where it was set.
+6. `load_beaker_into_master` (waits for somebody else's batch to come out, takes a stale one out after 90 s) and `produce_medicine` (transfer
+   to the buffer, the rest down the drain, create pills or patches or a bottle, gather them in the bag).
+7. `store_products`: the bag emptied into the fridge at one click, minus what the chemist keeps (`keeps_for_self()`).
+
+Give-ups: each batch given up with none made since doubles the wait before the next (2, 4, 8, 10 minutes; `chemistry_giveups`). A dispenser
+found flat again waits 2, 4, 8, 15 minutes (`dispenser_flat_finds`). Nobody asks for the goal while a wait is on (`chemistry_open_to_work()`).
+
+## Knobs
+
+| Where | What |
+|---|---|
+| `BOT_MEDICINE_STOCK` 24 (synthesize_medicine.dm) | Pills and patches in the fridge at which Medbay has enough (five-minute wait) |
+| `BOT_CHEM_RETRY_FIRST` 2 min, `BOT_CHEM_RETRY_LAST` 10 min | The wait after a give-up, and its ceiling |
+| `BOT_BEAKER_RINSES` 3, `BOT_BEAKER_PRINT_MAX` 3, `BOT_BEAKER_PRINT_WAITS` 15, `BOT_BEAKER_BOX_NEAR` 20, `BOT_BEAKER_LAB_REACH` 10 | Beaker supply (synthesize_medicine.dm) |
+| `BOT_CHEM_QUEUE_WAIT` 90 s (`code/__DEFINES/~hippie_defines/bots_ai.dm`, "// bm5 medical") | How long a chemist waits its turn at a machine |
+| `BOT_CHEM_MACHINE_LIMIT` 2 min, `BOT_CHEM_STEP_BACKS` 4 (chem_lab.dm) | The longest a machine gets, and steps back up to it |
+| `BOT_FLAT_WAIT_FIRST` 2 min, `BOT_FLAT_WAIT_LAST` 15 min, `BOT_DISPENSER_RECHARGE_DS` 100 (reaction_planner.dm) | The flat dispenser's wait and the machine's real recharge interval |
+| `BOT_PLAN_*` (reaction_planner.dm) | The planner's sizes and time slices |
+| `BOT_TREAT_RANGE` 40, `BOT_DOWNED_RANGE` 60, `BOT_DEFIB_RANGE` 30, `BOT_TREAT_USELESS` 3, `BOT_TREAT_CHASES` 3 (treat_patient.dm) | How far a doctor goes; when it stops |
+| `BOT_CRYO_BEAKER_LOOK` 2 min (treat_patient.dm) | How long it leaves the cryo tubes alone after finding no cryoxadone |
+| `BOT_SURGERY_*`, `BOT_CLONE_*`, `BOT_RECLAIM_*`, `BOT_LIMB_*`, `BOT_BLOOD_WAIT`, `BOT_SLEEPER_DONE`, `BOT_STRAIN_*` | Their own files |
+| config `revival_cloning` | Whether the console will clone at all |
+
+## Gym scenarios
+
+Files: `gym/scenarios_chem.dm`, `gym/scenarios_bm2_chem.dm` (the planner, requests, the station lab on the real maps), `gym/scenarios_medical.dm`,
+`gym/scenarios_bm5_medical.dm` (this review's). The review's scenarios, by what they prove:
+
+- Beakers: `only dirty beakers about`, `a box of beakers on the table`, `a grenade wants two beakers ... prints both`, and on the real
+  Chemistry `with no loose beaker takes a box of them` (run it alone, with `MAP=hippiestation` or `MAP=metastation`).
+- Waits: `the second batch given up in a row`, `a dispenser found flat for the third time`, `asked for a medicine while its wait after two give-ups is on`.
+- Machines: `somebody else's beaker is in the heater`, `somebody else's batch is in the ChemMaster` (and the stale one), `knocked away from the heater`,
+  `a dispenser with energy for a brew's first pour and not its second`.
+- Doctors: `a doctor with nothing on leaves the medicine to the chemist` (and the one with no chemist), `only a beaker of water about for an empty cell`.
+
+```
+NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "chem:|chem planned|chem picks|collab:|cryo|doctor|clone|surgery|blood|limb" 1
+tools/bot_gym/ab_gym.sh "<filter>" 2 hippiestation/code/modules/bots_ai/goals/synthesize_medicine.dm hippiestation/code/modules/bots_ai/goals/chem_lab.dm
+```
+
+(`chem: superboom ...` fails about one run in three, "bot died": a known flake. Scenarios that blow things up set fire to the arena beside them.)
+
+## Known limits and open items
+
+- **Medbay's dispenser makes about six units of energy a minute** at stock parts (every fifth 2 s tick gives 10 charge, ten charge a unit),
+  against a thousand-unit cell: the shift-start burst of batches uses it up in the first ten minutes and then the chemists wait.
+  Nothing swaps the cell, upgrades the parts or asks Science for them yet.
+- A box of beakers is taken whole (it goes in the bag), not a few beakers out of it.
+- `move_to` counts a corner of a machine as arrived when the route ends there, and the game's `Adjacent()` sometimes says no across a table.
+  `run_chem_machine` now steps back up; the other steps (`load_beaker_into_dispenser`, `produce_medicine`) still log "can't reach" and fail. That is
+  in `bot_goals.dm`/`bot_movement.dm`.
+- Two `produced 0x ... pill` give-ups in bm5_ev1 are unexplained (the ChemMaster's buffer is shared when two chemists use it; the new wait for
+  its beaker should cover most of it).
+- A batch's idle time at the heater (a stood-still minute) is a player's wait for the temperature, but the batch scanner flags it.
+- `hollow_goals.py` flags a batch every 13 game seconds at a timewarp of 12.5: that's a chemist at shift start filling the fridge, not a loop.
+- The planner (`reaction_planner.dm`) is covered by the sweeps in `scenarios_bm2_chem.dm` (`tools/bot_gym/chem_sweep.sh`), not by this review.
