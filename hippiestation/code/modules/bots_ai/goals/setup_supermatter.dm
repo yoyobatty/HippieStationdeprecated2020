@@ -420,6 +420,15 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 		var/fails = LAZYACCESS(bot.sm_part_fails, REF(target)) + 1
 		LAZYSET(bot.sm_part_fails, REF(target), fails)
 		LAZYSET(bot.failed_engine_parts, target, world.time + rand(BOT_SM_RETRY_MIN, BOT_SM_RETRY_MAX) * min(fails, BOT_SM_RETRY_STEPS))
+		// What stood in the way, said once per part: in some MetaStation shifts the last emitter was "no path" from anywhere (74 give-ups in
+		// bm6_after_1, most in two shifts), and none of radiation, the siphoned chamber or the beams kept it out in the gym. The next batch says why.
+		if(fails == 1 && istype(target, /obj/machinery/power/emitter))
+			var/list/why = list()
+			for(var/turf/T in orange(1, target))
+				var/hazard = GLOB.bot_hazard_turfs[T]
+				var/obj/machinery/door/D = locate() in T
+				why += "[T.x],[T.y]: [T.density ? "wall" : (is_blocked_turf(T, TRUE) ? "blocked" : "open")][hazard ? " hazard [hazard]" : ""][D ? " door [D.name] [D.density ? "shut" : "open"][D.locked ? " bolted" : ""][D.welded ? " welded" : ""]" : ""][bot.in_bad_air(T) ? " bad air" : ""]"
+			bot_log(bot, "SM: no way to [target] at [bot_coord(get_turf(target))]: [english_list(why)]")
 
 /datum/bot_strategy/setup_supermatter/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
