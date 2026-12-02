@@ -231,6 +231,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 		"u" = urgency_override >= 0 ? urgency_override : urgency_known,
 		"hp" = owner.health,
 		"inc" = incapacitated ? 1 : 0,
+		"cuf" = owner.handcuffed ? 1 : 0, // tools/bot_gym/oddities.py tells prisoners from staff by it
 		"int" = owner.a_intent,
 	)
 	record += telemetry_hands()
