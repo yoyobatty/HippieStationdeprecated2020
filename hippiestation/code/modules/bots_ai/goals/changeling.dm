@@ -165,6 +165,8 @@
 /datum/bot_goal/traitor_kill/ling/on_give_up(datum/bot_brain/bot)
 	if(objective)
 		LAZYSET(bot.objectives_parked, objective, world.time + BOT_LING_PARK)
+	else
+		bot.traitor_business_after = world.time + BOT_LING_PARK //feeding on nobody in particular: not the next look, with the same prey
 	bot.ling_retract_blade()
 	bot.owner.stop_pulling()
 

@@ -31,3 +31,81 @@
 		fail_reason = "went for a fire axe to break a filing cabinet"
 		return BOT_GYM_FAIL
 	return (locate(/obj/item/documents) in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// bm5_ev1 run9, Wren Gallagher: a Medical Doctor traitor shut in the Head of Security's office after killing him asked the AI "I've a patient in
+/// there" at every door out, 91 tool-fetch goals in three seconds. Medical's courtesy at Security's doors (no_hacking_security) is for a doctor
+/// on a call: a traitor goes through like anybody who's up to no good.
+/datum/bot_scenario/no_hacking_security/traitor
+	name = "traitor doctor at a Security door does not ask to be let in like a doctor on a call"
+	desc = "The same casualty behind the same Security door and an officer about, but the doctor is a traitor. It doesn't ask the radio to be let in with a doctor's line: it goes at the door the way anybody breaking in does."
+
+/datum/bot_scenario/no_hacking_security/traitor/post_spawn()
+	..()
+	brain.bot_traitor = TRUE //the antagonist datum isn't the point: what a traitor does at a door is (bot_items.dm medical_kept_out_of())
+
+/datum/bot_scenario/no_hacking_security/traitor/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("asking to be let in"))
+		fail_reason = "asked to be let in, as a doctor on a call does"
+		return BOT_GYM_FAIL
+	return bot_transcript_said("trying to hack it") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// A wizard whose nearest man in view is behind glass it can't get through: it picks the next one instead of the same man every few seconds
+/// (goals/wizard.dm on_give_up(): wizard_business() "decides again", and the nearest was the same man each time).
+/datum/bot_scenario/wizard_kit/next_target
+	name = "wizard: the nearest man in view is behind glass, so it goes for the next"
+	desc = "A man behind a window is the nearest the wizard can see, and nobody can get to him. Another stands further off on its own side. After the first goal fails it takes the other."
+	layout = list(
+		"###########",
+		"#C...B.wA.#",
+		"###########")
+	var/mob/living/carbon/human/behind_glass
+	var/mob/living/carbon/human/reachable
+
+/datum/bot_scenario/wizard_kit/next_target/post_spawn()
+	..()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/wizrobe(bot), ITEM_SLOT_OCLOTHING)
+	behind_glass = stand_in(first_marker("A"), "Glen Glass")
+	reachable = stand_in(first_marker("C"), "Rae Reachable")
+
+/datum/bot_scenario/wizard_kit/next_target/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!brain.current_goal)
+		brain.wizard_business()
+	else if(brain.current_goal.target == reachable)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// An operative who takes the disk off a body reports it to its team, on the team's channel, as the lines in goals/nuke_ops.dm were written to.
+/// A plain bot_say() from somebody gone_loud() (an operative always is) is swapped for a threat, so "Got the disk." was never said by anybody.
+/datum/bot_scenario/nukies/operative_reports
+	name = "nukies: an operative takes the disk off a body and reports it, instead of snarling a threat"
+	desc = "An operative is beside a dead officer who has the disk on them. It takes the disk off the body and reports it on the team's channel; it doesn't swap the report for a threat."
+	layout = list(
+		"##########",
+		"#BK......#",
+		"##########")
+	time_limit = 20 SECONDS
+	var/mob/living/carbon/human/body
+
+/datum/bot_scenario/nukies/operative_reports/post_spawn()
+	..()
+	body = stand_in(first_marker("K"), "Orrin Officer")
+	body.mind_initialize()
+	body.mind.assigned_role = "Security Officer"
+	make_disk(body)
+	body.equip_to_slot_or_del(disk, ITEM_SLOT_LPOCKET)
+	body.death()
+	brain.op_team = new /datum/bot_nuke_team
+	brain.current_goal = new /datum/bot_goal/traitor_kill/robust/op_disk(null, body)
+	INVOKE_ASYNC(new /datum/bot_step/op_take_disk, TYPE_PROC_REF(/datum/bot_step, execute), brain)
+
+/datum/bot_scenario/nukies/operative_reports/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.threats_made)
+		fail_reason = "snarled a threat where it should have reported the disk"
+		return BOT_GYM_FAIL
+	return brain.find_carried_tool(/obj/item/disk/nuclear) ? BOT_GYM_PASS : BOT_GYM_PENDING
