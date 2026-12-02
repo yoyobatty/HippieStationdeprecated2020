@@ -641,7 +641,7 @@
 
 /datum/bot_scenario/duty/id_check_quiet
 	name = "id check: an officer at its post with nobody passing doesn't stand frozen for the whole watch"
-	desc = "bm5_after_1: 198 stretches of 8 s or more standing still on the id_check goal, 10,173 s in all, up to 173 s: an officer held its post for 90-180 s and never moved. With nobody to ask it now moves to another tile within two of the post every 6-12 s (not one of its last three) and turns its head every 2-5 s between. Here nobody comes, and over 36 s it must not stand still (no step and no turn) for 8 s together, must take at least two steps, and must not pace: fewer than 8 steps in any 20 s (tools/bot_gym/pacing_scan.py)."
+	desc = "bm5_after_1: 198 stretches of 8 s or more standing still on the id_check goal, 10,173 s in all, up to 173 s: an officer held its post for 90-180 s and never moved. With nobody to ask it now moves to another tile within two of the post every 6-12 s (not one of its last three) and turns its head every 6-12 s between. Here nobody comes, and over 36 s it must not stand still (no step and no turn) for 13 s together, must take at least two steps, and must not pace: fewer than 8 steps in any 20 s (tools/bot_gym/pacing_scan.py)."
 	job = "Security Officer"
 	time_limit = 45 SECONDS
 	layout = list(
@@ -682,7 +682,7 @@
 		moved_at = world.time //a turn of the head is something
 	if(!istype(brain.current_goal, text2path("/datum/bot_goal/id_check")))
 		return BOT_GYM_PENDING //not at its post yet
-	if(world.time - moved_at > 8 SECONDS)
+	if(world.time - moved_at > 13 SECONDS) //a few seconds' standing at a post is a person's; 2-5 s turns read as a bot (the Turing judge)
 		fail_reason = "stood still for [round((world.time - moved_at) / 10)] s at its post with nobody to ask"
 		return BOT_GYM_FAIL
 	var/in_window = 0

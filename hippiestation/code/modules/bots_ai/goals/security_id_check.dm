@@ -15,14 +15,15 @@
 /// post and how far from the post that may be (tiles); how many of its last spots it won't pick again; and how often it turns its head
 /// to look up or down the hall in between. A person at a post mostly stands. It stood still for the whole 90-180 s it held the post
 /// (bm5_after_1's idle_scan: 198 stretches of 8 s or more on this goal, 10,173 s of them, up to 173 s), and a step off and back every
-/// few seconds read as pacing (tools/bot_gym/pacing_scan.py: 8 steps in 20 s on two or three tiles).
+/// few seconds read as pacing (tools/bot_gym/pacing_scan.py: 8 steps in 20 s on two or three tiles). Turning every 2-5 s was a tell of its own:
+/// the Turing judge scored id_check windows 0.538 standing and 0.361 turning on the spot (turing.py, bm5_after_2 against bm5_before_1).
 #define BOT_ID_CHECK_QUIET (60 SECONDS)
 #define BOT_ID_FIDGET_MIN (6 SECONDS)
 #define BOT_ID_FIDGET_MAX (12 SECONDS)
 #define BOT_ID_PACE 2
 #define BOT_ID_RECENT 3
-#define BOT_ID_TURN_MIN (2 SECONDS)
-#define BOT_ID_TURN_MAX (5 SECONDS)
+#define BOT_ID_TURN_MIN (6 SECONDS)
+#define BOT_ID_TURN_MAX (12 SECONDS)
 
 /// person (REF) -> when they may be asked again
 GLOBAL_LIST_EMPTY(bot_id_checked)
