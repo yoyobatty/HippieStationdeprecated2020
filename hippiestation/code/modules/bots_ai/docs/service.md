@@ -97,7 +97,7 @@ tools/bot_gym/ab_gym.sh "bm5 botany" 2 hippiestation/code/modules/bots_ai/goals/
 ```
 
 The review's scenarios: `bm5 botany: keeps the bucket and the nutrient in its hands`, `...empties a plant bag...into the fridge in one go`,
-`...takes a breather after a round of the bay`, `...gathers the crops lying at its feet at a tray into the plant bag`; `bm5 bar: a bartender with no ID doesn't keep starting drinks it has no way to pour`;
+`...takes a breather after a round of the bay`, `...gathers the crops lying at its feet at a tray into the plant bag`, `...gathering what lies at its feet doesn't harvest a ripe tray that's another botanist's`; `bm5 bar: a bartender with no ID doesn't keep starting drinks it has no way to pour`;
 `bm5 kitchen: the cook works the counter from the kitchen's side`, `...an order the cook has just given up waits a minute`; `bm5 hands: a thing it set down that it has no way to walk to isn't gone for again and again`; `bm5 kitchen: the only bowl is on the prep table, and the soup is made with it`.
 
 ## Known limits and open items
