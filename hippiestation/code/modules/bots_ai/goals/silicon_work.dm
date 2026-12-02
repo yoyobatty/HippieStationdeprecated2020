@@ -27,6 +27,18 @@
 #define BORG_WORK_RANGE 40
 /// /obj/machinery/light status (lighting.dm undefines its own)
 #define BORG_LIGHT_OK 0
+/// How long a cyborg stands looking about where it's patrolled to (8-25 s), and the least and most it'll walk to its next spot.
+#define BOT_BORG_LINGER rand(8 SECONDS, 25 SECONDS)
+#define BOT_BORG_PATROL_MIN 4
+#define BOT_BORG_PATROL_MAX 70
+/// How often it looks for work on its way to somewhere, and for a charging station when it found none.
+#define BOT_BORG_JOB_LOOK (2 SECONDS)
+#define BOT_BORG_CHARGER_LOOK (1 MINUTES)
+/// How recent a hit on its master must be for the hitter to be the one it goes for.
+#define BOT_BORG_MASTER_WINDOW (20 SECONDS)
+/// The brute damage another cyborg needs to be worth its welder, and how far from a fire its extinguisher is used from.
+#define BOT_BORG_DENT_MIN 15
+#define BOT_BORG_FIRE_RANGE 4
 
 /datum/bot_silicon/borg
 	/// Where it's patrolling to, and how long it stays there once it is.
@@ -88,7 +100,7 @@ GLOBAL_LIST_EMPTY(bot_borg_post_turfs)
 /datum/bot_silicon/borg/proc/patrol()
 	if(patrol_spot && get_dist(owner, patrol_spot) <= 1)
 		patrol_spot = null
-		patrol_linger_until = world.time + rand(8, 25) SECONDS
+		patrol_linger_until = world.time + BOT_BORG_LINGER
 		owner.setDir(pick(GLOB.cardinals))
 		return TRUE
 	if(world.time < patrol_linger_until)
@@ -105,12 +117,12 @@ GLOBAL_LIST_EMPTY(bot_borg_post_turfs)
 			var/turf/T = pick(turfs)
 			if(!best || get_dist(owner, T) < get_dist(owner, best))
 				best = T
-		if(get_dist(owner, best) > 70 || get_dist(owner, best) < 4)
+		if(get_dist(owner, best) > BOT_BORG_PATROL_MAX || get_dist(owner, best) < BOT_BORG_PATROL_MIN)
 			continue
 		if(go_to(best, 0))
 			patrol_spot = best
 			wandering = TRUE //looks for work on the way
-			next_job_look = world.time + 2 SECONDS
+			next_job_look = world.time + BOT_BORG_JOB_LOOK
 			return TRUE
 	return FALSE
 
@@ -142,7 +154,7 @@ GLOBAL_LIST_EMPTY(bot_borg_post_turfs)
 	if(!S || S.occupant || (S.stat & (NOPOWER|BROKEN)) || S.z != owner.z)
 		S = find_charger()
 		if(!S)
-			next_charger_look = world.time + 1 MINUTES
+			next_charger_look = world.time + BOT_BORG_CHARGER_LOOK
 			charger_ref = null
 			return FALSE
 		charger_ref = WEAKREF(S)
@@ -161,7 +173,7 @@ GLOBAL_LIST_EMPTY(bot_borg_post_turfs)
 		return TRUE
 	if(!go_to(S, 1))
 		charger_ref = null
-		next_charger_look = world.time + 1 MINUTES
+		next_charger_look = world.time + BOT_BORG_CHARGER_LOOK
 		return FALSE
 	return TRUE
 
@@ -290,7 +302,7 @@ GLOBAL_LIST_EMPTY(bot_window_gaps)
 	var/atom/target = best || burning
 	if(!target)
 		return FALSE
-	if(get_dist(owner, target) > 4)
+	if(get_dist(owner, target) > BOT_BORG_FIRE_RANGE)
 		return go_to(target, 3)
 	if(E.safety)
 		E.attack_self(owner)
@@ -303,7 +315,7 @@ GLOBAL_LIST_EMPTY(bot_window_gaps)
 	if(!welder || welder.get_fuel() < 2)
 		return FALSE
 	for(var/mob/living/silicon/robot/other in view(BORG_WORK_SIGHT, owner))
-		if(other == owner || other.stat == DEAD || other.getBruteLoss() < 15 || skipping(other))
+		if(other == owner || other.stat == DEAD || other.getBruteLoss() < BOT_BORG_DENT_MIN || skipping(other))
 			continue
 		if(!owner.Adjacent(other))
 			return go_to(other)
@@ -400,7 +412,7 @@ GLOBAL_LIST_EMPTY(bot_window_gaps)
 	var/latest_at = 0
 	for(var/key in GLOB.bot_recent_aggression)
 		var/at = GLOB.bot_recent_aggression[key]
-		if(world.time - at > 20 SECONDS || at <= latest_at || !findtext(key, key_end))
+		if(world.time - at > BOT_BORG_MASTER_WINDOW || at <= latest_at || !findtext(key, key_end))
 			continue
 		var/mob/living/L = locate(copytext(key, 1, findtext(key, ">")))
 		if(!istype(L) || L == owner || L.stat == DEAD || L.z != owner.z)
@@ -485,3 +497,11 @@ GLOBAL_LIST_EMPTY(bot_window_gaps)
 #undef BORG_WORK_SIGHT
 #undef BORG_WORK_RANGE
 #undef BORG_LIGHT_OK
+#undef BOT_BORG_LINGER
+#undef BOT_BORG_PATROL_MIN
+#undef BOT_BORG_PATROL_MAX
+#undef BOT_BORG_JOB_LOOK
+#undef BOT_BORG_CHARGER_LOOK
+#undef BOT_BORG_MASTER_WINDOW
+#undef BOT_BORG_DENT_MIN
+#undef BOT_BORG_FIRE_RANGE

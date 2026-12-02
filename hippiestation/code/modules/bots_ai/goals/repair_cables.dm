@@ -13,6 +13,15 @@
 // Breaks are written down by bot_note_cable_gone() (a cable deleted anywhere on the station) and by notice_cable_gaps() (a bit of cable seen
 // lying where a cable should be). A repair with no route rests 15 minutes, one given up 3.
 
+/// How far an engineer sees a break for itself, and a bit of cable lying where a cable should be.
+#define BOT_CABLE_SIGHT 7
+#define BOT_CABLE_PIECE_SIGHT 6
+/// How long a break with no route to it is let be, and one the engineer set off for and gave up on.
+#define BOT_CABLE_NO_ROUTE_REST (15 MINUTES)
+#define BOT_CABLE_GIVE_UP_REST (3 MINUTES)
+/// Between two calls on the engineering channel that the emitters are down.
+#define BOT_EMITTERS_DOWN_GAP (1 MINUTES)
+
 #define BOT_CABLE_NOTICE_DELAY_MIN 300 //30s-90s after a break before an engineer "hears" about it
 #define BOT_CABLE_NOTICE_DELAY_MAX 900
 #define BOT_CABLE_CLAIM_TIME 1200 //one engineer per break
@@ -59,7 +68,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 		return
 	for(var/turf/T in GLOB.bot_cable_breaks)
 		GLOB.bot_cable_breaks[T]["notice"] = 0
-	if(!GLOB.bot_emitters_down_called || world.time > GLOB.bot_emitters_down_called + 1 MINUTES)
+	if(!GLOB.bot_emitters_down_called || world.time > GLOB.bot_emitters_down_called + BOT_EMITTERS_DOWN_GAP)
 		GLOB.bot_emitters_down_called = world.time
 		bot_say(owner, ":e Emitters are down! Find the break and get them back on, the field won't last!")
 		bot_log(src, "the emitters are down")
@@ -85,7 +94,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 		var/datum/bot_brain/claimant = info["claim"]
 		if(claimant && claimant != src && !QDELETED(claimant) && world.time < info["claim_time"] + BOT_CABLE_CLAIM_TIME)
 			continue //another engineer is already on it
-		if(world.time < info["time"] + info["notice"] && !(T in view(7, owner)))
+		if(world.time < info["time"] + info["notice"] && !(T in view(BOT_CABLE_SIGHT, owner)))
 			continue //hasn't come up on the alarms yet, and not in sight
 		by_dist[T] = get_dist(owner, T)
 	for(var/turf/T in stale)
@@ -99,7 +108,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 		if(can_walk_lawfully_to(T))
 			best = T
 			break
-		LAZYSET(failed_cable_repairs, T, world.time + 15 MINUTES)
+		LAZYSET(failed_cable_repairs, T, world.time + BOT_CABLE_NO_ROUTE_REST)
 		if(++tries >= 3)
 			break
 	if(!best)
@@ -117,7 +126,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 	if(world.time < next_cable_look_time)
 		return
 	next_cable_look_time = world.time + 30
-	for(var/obj/item/stack/cable_coil/piece in view(6, owner))
+	for(var/obj/item/stack/cable_coil/piece in view(BOT_CABLE_PIECE_SIGHT, owner))
 		var/turf/T = piece.loc
 		if(!isturf(T) || T.intact || (T in GLOB.bot_cable_breaks) || (locate(/obj/structure/cable) in T))
 			continue
@@ -159,7 +168,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 	GLOB.bot_cable_breaks -= break_turf
 
 /datum/bot_goal/repair_cable/on_give_up(datum/bot_brain/bot)
-	LAZYSET(bot.failed_cable_repairs, break_turf, world.time + 3 MINUTES)
+	LAZYSET(bot.failed_cable_repairs, break_turf, world.time + BOT_CABLE_GIVE_UP_REST)
 	var/list/info = GLOB.bot_cable_breaks[break_turf]
 	if(info)
 		info["claim"] = null
@@ -233,3 +242,8 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 	coil.target_type = cable_type
 	coil.color = initial(layer.color)
 	telemetry_event("radial", list("item" = "[coil]", "choice" = "[initial(layer.color)] layer"))
+#undef BOT_CABLE_SIGHT
+#undef BOT_CABLE_PIECE_SIGHT
+#undef BOT_CABLE_NO_ROUTE_REST
+#undef BOT_CABLE_GIVE_UP_REST
+#undef BOT_EMITTERS_DOWN_GAP

@@ -20,6 +20,19 @@
 // its checklist that has anything to do, and every goal's on_success() chains the next with continue_engineering_round(). /datum/bot_duty/engine_alarm (urgent,
 // interrupts) answers emitters down on a running engine. The SMES set-up and containment_steady() (the accelerator waits for the field) are the end of the file.
 
+/// How long an emitter-down call on the engineering channel is still heard of.
+#define BOT_EMITTERS_DOWN_HEARD (3 MINUTES)
+/// How long an engine part an engineer couldn't get at is let be before it's tried again (1-2 minutes).
+#define BOT_ENGINE_PART_REST rand(1 MINUTES, 2 MINUTES)
+/// How far from its console the accelerator's parts lie.
+#define BOT_PA_RANGE 4
+/// How near the tesla's cage a ball counts as caged.
+#define BOT_TESLA_CAGE_RANGE 10
+/// How far an engineer sees for itself that an emitter's off.
+#define BOT_EMITTER_SIGHT 7
+/// How far from the crystal a rad collector counts as the engine's own grid.
+#define BOT_SM_GRID_RANGE 8
+
 /// Station Engineer or Chief Engineer (the same test as is_power_engineer_job(), engineer_gear.dm).
 /datum/bot_brain/proc/is_engineer_job()
 	var/role = work_role()
@@ -111,7 +124,7 @@ GLOBAL_VAR(bot_tesla_site)
 	if(!site)
 		return null
 	for(var/obj/singularity/energy_ball/ball in GLOB.singularities)
-		if(!QDELETED(ball) && ball.z == site.z && get_dist(ball, site) <= 10)
+		if(!QDELETED(ball) && ball.z == site.z && get_dist(ball, site) <= BOT_TESLA_CAGE_RANGE)
 			return site
 	return null
 
@@ -128,7 +141,7 @@ GLOBAL_VAR(bot_tesla_site)
 	var/turf/site = bot_caged_tesla_site()
 	if(!site)
 		return FALSE
-	var/heard = GLOB.bot_emitters_down_called && world.time < GLOB.bot_emitters_down_called + 3 MINUTES
+	var/heard = GLOB.bot_emitters_down_called && world.time < GLOB.bot_emitters_down_called + BOT_EMITTERS_DOWN_HEARD
 	for(var/obj/machinery/power/emitter/anchored/E as anything in bot_instances_of(/obj/machinery/power/emitter/anchored))
 		if(E.z != site.z || E.state != 2 || get_dist(site, E) > BOT_ENGINE_LOCAL_REACH) //EMITTER_WELDED
 			continue
@@ -136,7 +149,7 @@ GLOBAL_VAR(bot_tesla_site)
 			return TRUE
 		if(E.active)
 			continue
-		if(!bot || heard || (bot.owner.z == E.z && get_dist(bot.owner, E) <= 7 && (E in view(7, bot.owner))))
+		if(!bot || heard || (bot.owner.z == E.z && get_dist(bot.owner, E) <= BOT_EMITTER_SIGHT && (E in view(BOT_EMITTER_SIGHT, bot.owner))))
 			return TRUE
 	return FALSE
 
@@ -192,7 +205,7 @@ GLOBAL_VAR(bot_tesla_site)
 		return null
 	if(CB.construction_state < 3)
 		return CB
-	for(var/obj/structure/particle_accelerator/P in range(4, CB))
+	for(var/obj/structure/particle_accelerator/P in range(BOT_PA_RANGE, CB))
 		if(P.construction_state < 3)
 			return P
 	return null
@@ -215,7 +228,7 @@ GLOBAL_VAR(bot_tesla_site)
 	if(CB.construction_state < 3)
 		bot_log_verbose(src, "find_ready_pa_console: [CB] construction_state=[CB.construction_state], not complete")
 		return null
-	for(var/obj/structure/particle_accelerator/P in range(4, CB))
+	for(var/obj/structure/particle_accelerator/P in range(BOT_PA_RANGE, CB))
 		if(P.construction_state < 3)
 			bot_log_verbose(src, "find_ready_pa_console: [P] construction_state=[P.construction_state], not complete")
 			return null
@@ -843,7 +856,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // field generators/coils/rods behind it in the checklist.
 /datum/bot_goal/activate_tesla_emitter/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /datum/bot_strategy/activate_emitter/New()
 	. = ..()
@@ -990,7 +1003,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // See activate_tesla_emitter/on_give_up() above - same fix, same reason.
 /datum/bot_goal/activate_field_generator/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /datum/bot_strategy/activate_field_gen/New()
 	. = ..()
@@ -1035,7 +1048,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // See activate_tesla_emitter/on_give_up() (above) - same fix, same reason.
 /datum/bot_goal/wrench_tesla_coil/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /// A part that isn't on a floor, and the tile of floor beside it to get it onto, or null if it's fine where it is. A wrench won't
 /// secure anything to lattice ("needs to be on the floor to be secured!"), and these get shoved off the plating: every wrench on
@@ -1151,7 +1164,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // See activate_tesla_emitter/on_give_up() (above) - same fix, same reason.
 /datum/bot_goal/wrench_grounding_rod/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /datum/bot_strategy/wrench_rod/New()
 	. = ..()
@@ -1256,7 +1269,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 /datum/bot_goal/remove_singularity_generator/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /// The route: the doors opened and the generator taken, in as many phases as the doors need.
 /datum/bot_strategy/remove_singgen
@@ -1450,7 +1463,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // with no genuine route to it shouldn't be retried every single cycle either.
 /datum/bot_goal/close_engine_shutters/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /datum/bot_strategy/close_shutters/New()
 	. = ..()
@@ -1501,7 +1514,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	var/obj/machinery/power/supermatter_crystal/crystal = station_crystal()
 	if(!crystal)
 		return null
-	for(var/obj/machinery/power/rad_collector/C in orange(8, crystal))
+	for(var/obj/machinery/power/rad_collector/C in orange(BOT_SM_GRID_RANGE, crystal))
 		if(C.anchored && C.powernet)
 			return C.powernet
 	return null
@@ -1558,7 +1571,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 
 /datum/bot_goal/configure_smes/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /datum/bot_strategy/configure_smes/is_feasible(datum/bot_brain/bot)
 	return TRUE
@@ -1625,3 +1638,9 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 #undef BOT_CONTAINMENT_STEADY_TIME
 #undef BOT_CONTAINMENT_MIN_CHARGE
 #undef BOT_EMITTER_SIDESTEP_MAX
+#undef BOT_EMITTERS_DOWN_HEARD
+#undef BOT_ENGINE_PART_REST
+#undef BOT_PA_RANGE
+#undef BOT_TESLA_CAGE_RANGE
+#undef BOT_EMITTER_SIGHT
+#undef BOT_SM_GRID_RANGE

@@ -15,6 +15,10 @@
 #define BOT_HELPER_TRAIT 0.5
 /// Helpers sent with the engineers on a call.
 #define BOT_TEAM_HELPERS 2
+/// How long metal or glass brought to a place is enough for it.
+#define BOT_TEAM_STOCK_GAP (5 MINUTES)
+/// How far off an engineer's work a helper goes to fetch for it.
+#define BOT_TEAM_FETCH_REACH 40
 
 /// Whether this brain is one of the Assistants that pitch in with the engineers: not a greytider, and sociable and diligent enough (BOT_HELPER_TRAIT).
 /proc/bot_is_helper(datum/bot_brain/B)
@@ -138,10 +142,10 @@ GLOBAL_LIST_EMPTY(bot_team_stocked)
 		if(!site || site.z != bot.owner.z || (bot.gym_run && get_area(site) != get_area(bot.owner)))
 			continue
 		var/stocked_at = GLOB.bot_team_stocked[REF(site)]
-		if((stocked_at && world.time < stocked_at + 5 MINUTES) || (locate(stack_type) in range(2, site)))
+		if((stocked_at && world.time < stocked_at + BOT_TEAM_STOCK_GAP) || (locate(stack_type) in range(2, site)))
 			continue
 		var/dist = get_dist(bot.owner, site)
-		if(dist > 40)
+		if(dist > BOT_TEAM_FETCH_REACH)
 			continue
 		if(!best || dist < best_dist)
 			best = site
@@ -225,3 +229,5 @@ GLOBAL_LIST_EMPTY(bot_team_stocked)
 
 #undef BOT_HELPER_TRAIT
 #undef BOT_TEAM_HELPERS
+#undef BOT_TEAM_STOCK_GAP
+#undef BOT_TEAM_FETCH_REACH

@@ -37,6 +37,9 @@
 // Entry points: try_atmos_round() (bot_brain.dm's idle check, every 5-15 s, for an Atmospheric Technician) assigns
 // /datum/bot_goal/activate_atmos_pump for the nearest pump in Atmospherics that's in the wrong state (GLOB.bot_atmos_pump_actions), and
 // continue_atmos_round() chains the next one. Each pump is a walk, a look (human_pause()) and one switch.
+
+/// How long a pump a technician couldn't get at is let be (1-2 minutes).
+#define BOT_ATMOS_PART_REST rand(1 MINUTES, 2 MINUTES)
 #define ATMOS_ACTION_ON_MAXED "on_maxed"
 #define ATMOS_ACTION_OFF "off"
 
@@ -121,7 +124,7 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 // shouldn't be picked again on the very next cycle.
 /datum/bot_goal/activate_atmos_pump/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_atmos_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_atmos_parts, target, world.time + BOT_ATMOS_PART_REST)
 
 /datum/bot_strategy/activate_atmos_pump/New()
 	. = ..()
@@ -160,3 +163,4 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 
 #undef ATMOS_ACTION_ON_MAXED
 #undef ATMOS_ACTION_OFF
+#undef BOT_ATMOS_PART_REST

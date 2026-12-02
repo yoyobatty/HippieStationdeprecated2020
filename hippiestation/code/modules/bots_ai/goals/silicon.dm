@@ -53,6 +53,32 @@
 #define BOT_BORG_FOLLOW_TIME (3 MINUTES)
 /// How long somebody who asked to be healed stays the one it's for.
 #define BOT_BORG_PATIENT_TIME (2 MINUTES)
+/// How far round somebody an AI's lockdown or unbolting reaches for doors.
+#define BOT_AI_BOLT_RANGE 12
+/// How long a room it locked down isn't locked down again, how long before it tells Security about the same refused person again, and how
+/// long what it asked a door was for is waited on.
+#define BOT_AI_LOCKDOWN_REST (3 MINUTES)
+#define BOT_AI_INFORM_GAP (2 MINUTES)
+#define BOT_AI_WHY_TIME (1 MINUTES)
+/// How recent a blow on somebody must be for it to be "being attacked", and for a fight to count as theirs (security_patrol.dm's self-defense window).
+#define BOT_AI_ATTACK_WINDOW (20 SECONDS)
+#define BOT_AGGRESSION_WINDOW (30 SECONDS)
+/// How long a cyborg gives a walk before it gives it up: following somebody, going to a place, carrying somebody to Medbay.
+#define BOT_BORG_FOLLOW_WALK (30 SECONDS)
+#define BOT_BORG_WALK_TIME (1 MINUTES)
+#define BOT_BORG_CARRY_WALK (2 MINUTES)
+/// How long it gives the tube before it gives that up, and how long before it thinks of the tube again.
+#define BOT_BORG_TUBE_TIME (2 MINUTES)
+#define BOT_BORG_TUBE_REST (2 MINUTES)
+/// How far from itself it looks for a tube station.
+#define BOT_BORG_TUBE_REACH 30
+/// How long a carry is given altogether, and not tried again after one that came to nothing.
+#define BOT_BORG_CARRY_TIME (3 MINUTES)
+#define BOT_BORG_CARRY_REST (2 MINUTES)
+/// The paddles leave anybody with this much damage dead again within the second: a body for the cloner. And the time they're brought in
+/// over what the walk takes, before the body's gone too far.
+#define BOT_BORG_REVIVE_DAMAGE 170
+#define BOT_BORG_REVIVE_MARGIN (8 SECONDS)
 
 GLOBAL_LIST_EMPTY(bot_silicons)
 /// The order a crew gets its cyborgs in.
@@ -398,7 +424,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		if(other != H && other.stat != DEAD && other.mind?.assigned_role && !bot_get_wanted_entry(other))
 			return
 	var/list/bolted = list()
-	for(var/obj/machinery/door/airlock/D in range(12, get_turf(H)))
+	for(var/obj/machinery/door/airlock/D in range(BOT_AI_BOLT_RANGE, get_turf(H)))
 		if(D.locked || !D.canAIControl(owner))
 			continue
 		var/on_the_edge = get_area(D) == A
@@ -416,7 +442,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		bolted += D
 	if(!length(bolted))
 		return
-	LAZYSET(GLOB.bot_ai_lockdown_rest, A, world.time + 3 MINUTES)
+	LAZYSET(GLOB.bot_ai_lockdown_rest, A, world.time + BOT_AI_LOCKDOWN_REST)
 	note("bolted [length(bolted)] doors round [H] in [A]")
 	say_it(";[A.name] is locked down. [H.name] is inside in a Syndicate suit. Everybody keep away.")
 	addtimer(CALLBACK(src, PROC_REF(lift_lockdown), bolted, A), BOT_AI_LOCKDOWN_TIME)
@@ -538,7 +564,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	return bot_armed_and_dangerous(H) && (W || bot_attacked_lately(H))
 
 /// Somebody who's hit somebody else in the last little while (GLOB.bot_recent_aggression keys are "attacker>victim").
-/proc/bot_attacked_lately(mob/living/carbon/human/H, window = 30 SECONDS)
+/proc/bot_attacked_lately(mob/living/carbon/human/H, window = BOT_AGGRESSION_WINDOW)
 	var/key_start = "[REF(H)]>"
 	for(var/key in GLOB.bot_recent_aggression)
 		if(findtext(key, key_start) == 1 && world.time - GLOB.bot_recent_aggression[key] < window)
@@ -580,7 +606,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		reply(pick("Request denied.", "Denied, [H.name]. Security has been informed."))
 		var/turf/T = get_turf(H)
 		if(T && world.time >= GLOB.bot_ai_informed_security[WEAKREF(H)])
-			GLOB.bot_ai_informed_security[WEAKREF(H)] = world.time + 2 MINUTES
+			GLOB.bot_ai_informed_security[WEAKREF(H)] = world.time + BOT_AI_INFORM_GAP
 			say_it(":s [H.name] asking me for doors, [get_area_name(T, TRUE)]. Refused.")
 			bot_dispatch_security(T, H.name)
 		return
@@ -614,7 +640,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	var/reason = answering || (istype(H) && (H.mind?.assigned_role in GLOB.command_positions)) || bot_text_has_any(lower_msg, list("need", "for", "because", "work", "fix", "clone", "patient", "job", "get my", "my stuff", "trapped", "stuck", "please"))
 	if(!reason && strictness >= 0.5)
 		asked_why = WEAKREF(talker)
-		asked_why_until = world.time + 1 MINUTES
+		asked_why_until = world.time + BOT_AI_WHY_TIME
 		reply(pick("What for?", "Reason for access?", "State your reason, [talker.name]."))
 		return
 	var/was_bolted = D.locked
@@ -642,7 +668,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	. = 0
 	var/area/here = get_area(talker)
 	var/command = (talker.mind?.assigned_role in GLOB.command_positions)
-	for(var/obj/machinery/door/airlock/D in range(12, get_turf(talker)))
+	for(var/obj/machinery/door/airlock/D in range(BOT_AI_BOLT_RANGE, get_turf(talker)))
 		if(!D.locked || !D.canAIControl(owner))
 			continue
 		var/on_the_edge = get_area(D) == here
@@ -690,7 +716,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 /proc/bot_being_attacked(mob/living/carbon/human/H)
 	var/key_end = ">[REF(H)]"
 	for(var/key in GLOB.bot_recent_aggression)
-		if(findtext(key, key_end) && world.time - GLOB.bot_recent_aggression[key] < 20 SECONDS)
+		if(findtext(key, key_end) && world.time - GLOB.bot_recent_aggression[key] < BOT_AI_ATTACK_WINDOW)
 			return TRUE
 	return FALSE
 
@@ -1008,7 +1034,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return TRUE
 	route = get_path_to(owner, get_turf(leader), /turf/proc/Distance_cardinal, 0, 80, 1, adjacent = /turf/proc/bot_borg_reachable, id = route_card)
 	heading_for = leader
-	give_up_at = world.time + 30 SECONDS
+	give_up_at = world.time + BOT_BORG_FOLLOW_WALK
 	if(length(route))
 		keep_walking()
 	return TRUE
@@ -1018,7 +1044,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 /datum/bot_silicon/borg/proc/board_tube()
 	var/obj/structure/transit_tube/station/best
 	var/best_dist
-	for(var/obj/structure/transit_tube/station/S in range(30, owner))
+	for(var/obj/structure/transit_tube/station/S in range(BOT_BORG_TUBE_REACH, owner))
 		var/dist = get_dist(owner, S)
 		if(best && dist >= best_dist)
 			continue
@@ -1030,7 +1056,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return FALSE
 	tube_ref = WEAKREF(best)
 	tube_stage = 1
-	tube_give_up = world.time + 2 MINUTES
+	tube_give_up = world.time + BOT_BORG_TUBE_TIME
 	route = null
 	heading_for = null
 	wandering = FALSE
@@ -1066,7 +1092,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		else if(!keep_walking())
 			route = get_path_to(owner, platform, /turf/proc/Distance_cardinal, 0, 120, 0, adjacent = /turf/proc/bot_borg_reachable, id = route_card)
 			heading_for = platform
-			give_up_at = world.time + 1 MINUTES
+			give_up_at = world.time + BOT_BORG_WALK_TIME
 			if(!length(route))
 				end_tube_ride("no way to the tube")
 		return
@@ -1085,7 +1111,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	tube_ref = null
 	route = null
 	heading_for = null
-	tube_next_ride = world.time + 2 MINUTES
+	tube_next_ride = world.time + BOT_BORG_TUBE_REST
 
 /// Emagged: whoever did it is its master now (robot_defense.dm says so to the cyborg once its new laws load).
 /mob/living/silicon/robot/emag_act(mob/user)
@@ -1151,7 +1177,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		skip(A)
 		return FALSE
 	heading_for = A
-	give_up_at = world.time + 1 MINUTES
+	give_up_at = world.time + BOT_BORG_WALK_TIME
 	note("heading for [A] ([get_area_name(A, TRUE)]): [length(route)] steps from [AREACOORD(owner)]")
 	return TRUE
 
@@ -1323,7 +1349,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	var/prefix = "[REF(H)]>"
 	var/prefix_len = length(prefix)
 	for(var/key in GLOB.bot_recent_aggression)
-		if(copytext(key, 1, prefix_len + 1) != prefix || world.time - GLOB.bot_recent_aggression[key] > 30 SECONDS) //security_patrol.dm's self-defense window
+		if(copytext(key, 1, prefix_len + 1) != prefix || world.time - GLOB.bot_recent_aggression[key] > BOT_AGGRESSION_WINDOW) //security_patrol.dm's self-defense window
 			continue
 		var/victim_ref = copytext(key, prefix_len + 1)
 		var/mob/living/carbon/human/V = locate(victim_ref)
@@ -1443,9 +1469,9 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 			continue //it'd bleed out again in seconds: a body for the cloner
 		// The paddles take the suffocation off and nothing else: past this they're shocked back and dead again within the second,
 		// as one was three times over in a live round (2026-11-10). A body for the doctors' kits or the cloner.
-		if(H.getBruteLoss() + H.getFireLoss() + H.getToxLoss() + H.getCloneLoss() >= 170)
+		if(H.getBruteLoss() + H.getFireLoss() + H.getToxLoss() + H.getCloneLoss() >= BOT_BORG_REVIVE_DAMAGE)
 			continue
-		if(world.time - H.timeofdeath + dist * BOT_BORG_STEP + 8 SECONDS > paddles.tlimit)
+		if(world.time - H.timeofdeath + dist * BOT_BORG_STEP + BOT_BORG_REVIVE_MARGIN > paddles.tlimit)
 			continue
 		. = H
 		best_dist = dist
@@ -1556,11 +1582,11 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return FALSE
 	var/turf/spot = medbay_spot()
 	if(!spot)
-		next_carry = world.time + 2 MINUTES
+		next_carry = world.time + BOT_BORG_CARRY_REST
 		return FALSE
 	carry_ref = WEAKREF(H)
 	carry_to = spot
-	carry_until = world.time + 3 MINUTES
+	carry_until = world.time + BOT_BORG_CARRY_TIME
 	owner.start_pulling(H)
 	note("taking [H] to Medbay from [get_area_name(H, TRUE)]")
 	return TRUE
@@ -1572,7 +1598,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		owner.stop_pulling()
 	if(why)
 		note("not taking [H || "them"] any further: [why]")
-		next_carry = world.time + 2 MINUTES
+		next_carry = world.time + BOT_BORG_CARRY_REST
 	carry_ref = null
 	carry_to = null
 	route = null
@@ -1616,7 +1642,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	if(!length(route))
 		return stop_carrying("no way to Medbay from here")
 	heading_for = carry_to
-	give_up_at = world.time + 2 MINUTES
+	give_up_at = world.time + BOT_BORG_CARRY_WALK
 	keep_walking()
 	return TRUE
 
@@ -1748,3 +1774,19 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 #undef BOT_BORG_FLEE_TIME
 #undef BOT_BORG_FOLLOW_TIME
 #undef BOT_BORG_PATIENT_TIME
+#undef BOT_AI_BOLT_RANGE
+#undef BOT_AI_LOCKDOWN_REST
+#undef BOT_AI_INFORM_GAP
+#undef BOT_AI_WHY_TIME
+#undef BOT_AI_ATTACK_WINDOW
+#undef BOT_AGGRESSION_WINDOW
+#undef BOT_BORG_FOLLOW_WALK
+#undef BOT_BORG_WALK_TIME
+#undef BOT_BORG_CARRY_WALK
+#undef BOT_BORG_TUBE_TIME
+#undef BOT_BORG_TUBE_REST
+#undef BOT_BORG_TUBE_REACH
+#undef BOT_BORG_CARRY_TIME
+#undef BOT_BORG_CARRY_REST
+#undef BOT_BORG_REVIVE_DAMAGE
+#undef BOT_BORG_REVIVE_MARGIN

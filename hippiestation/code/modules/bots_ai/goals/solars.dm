@@ -8,6 +8,11 @@
 // Entry points: /datum/bot_duty/solars (a Station Engineer or the Chief Engineer, every minute or two) takes the nearest solar console that
 // isn't on auto tracking and has a tracker on its wiring; mind_the_dark() is called from the brain's reflexes for everybody.
 
+/// How long a solar console it couldn't get to, or that came to nothing, is let be.
+#define BOT_SOLAR_REST (10 MINUTES)
+/// Between two looks at how dark it is (3-5 seconds).
+#define BOT_DARK_CHECK_GAP rand(3 SECONDS, 5 SECONDS)
+
 /datum/bot_brain
 	var/solar_consoles_set = 0
 	/// REF(console) -> when it can be tried again, after it couldn't be got to or came to nothing (text keys: nothing holds the console)
@@ -46,7 +51,7 @@
 		consoles -= nearest
 		if(can_walk_lawfully_to(nearest))
 			return nearest
-		LAZYSET(solar_blocked, REF(nearest), world.time + 10 MINUTES)
+		LAZYSET(solar_blocked, REF(nearest), world.time + BOT_SOLAR_REST)
 	return null
 
 /// The duty: sets the nearest solar console that can be set (bot_solar_console_is_wired()) tracking the sun.
@@ -81,7 +86,7 @@
 
 /datum/bot_goal/set_up_solars/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.solar_blocked, REF(target), world.time + 10 MINUTES)
+		LAZYSET(bot.solar_blocked, REF(target), world.time + BOT_SOLAR_REST)
 
 /datum/bot_strategy/solars/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -171,7 +176,7 @@
 /datum/bot_brain/proc/mind_the_dark()
 	if(world.time < next_light_check)
 		return
-	next_light_check = world.time + rand(30, 50)
+	next_light_check = world.time + BOT_DARK_CHECK_GAP
 	if(gym_scripted && !gym_minds_the_dark)
 		return
 	var/obj/item/pda/P = handy_pda()
@@ -195,3 +200,5 @@
 	var/gym_minds_the_dark = FALSE
 
 #undef BOT_DARK_LUMCOUNT
+#undef BOT_SOLAR_REST
+#undef BOT_DARK_CHECK_GAP
