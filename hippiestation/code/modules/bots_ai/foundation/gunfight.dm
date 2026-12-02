@@ -9,6 +9,9 @@
 //    gun and a line to it fires back into it; Security goes that way. Anybody else with nothing to shoot back with gets out of the line.
 //    Casey Nakamura, an officer arresting the user, stood on the spot she'd last seen them and took seven laser shots in three seconds
 //    from five tiles off without moving or firing, her taser in her hand.
+//
+// Entry points: keep_firing_on() (after try_shoot_at(), try_taser() and shoot_at_range()), note_shot() and react_to_shot() (being
+//   shot at), and fight_from_the_dark().
 
 /datum/bot_brain
 	/// Who it's keeping on firing at between decisions, how ("combat", "taser", "range"), and which loop is the live one

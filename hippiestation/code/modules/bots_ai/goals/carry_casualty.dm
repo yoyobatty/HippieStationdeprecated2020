@@ -9,6 +9,8 @@
 //
 // Only somebody a doctor has said it can't reach, and only once they're past walking there themselves: the walking wounded take
 // themselves (seek_medbay_healing), and anybody a doctor can get to is the doctor's.
+//
+// Entry points: the bring_casualty_out duty, heard_cry_for_help() and bot_note_stranded() (a doctor's "I can't get to you").
 
 /// How long after a doctor says it can't get to somebody they're still looked out for.
 #define BOT_STRANDED_FOR (10 MINUTES)

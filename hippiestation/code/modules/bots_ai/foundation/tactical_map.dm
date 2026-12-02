@@ -9,6 +9,9 @@
 //    goes through, the airlock lobby, a maintenance junction.
 // Hiding spots (tactical_hiding_spots()) are looked up when they're wanted, since lockers move about.
 // Rooms are areas: the station's maintenance is a few big areas joined up, so a maintenance "room" is a stretch of it.
+//
+// Entry points: tactical_maps_at_roundstart() builds them, tactical_map(z) returns a level's, and foundation/hunt.dm and
+//   tactics.dm read the links, dead ends and chokepoints.
 
 GLOBAL_LIST_EMPTY(tactical_maps)
 

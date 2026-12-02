@@ -4,6 +4,9 @@
 // air, one after calling for a janitor about the blood: 4 of the 5 deaths in the Brig in one batch of six shifts, and most of the 9
 // in the batch before. Every map here keeps a first aid kit in the Brig. An officer with nothing to patch with takes it on the way
 // in, still dragging the prisoner, and treats them in the cell before the cuffs come off; with no kit to be had it tells Medical.
+//
+// Entry points: brig_first_aid_wanted() (a step of the brig_prisoner goal, goals/security_patrol.dm) and patch_up_prisoner()
+//   (process_prisoner).
 
 /// How fast they're losing blood, as blood.dm works it out: a little for each limb with 20 brute or more and for what's stuck in
 /// them. Past what eating brings back (half a unit a tick, fed) it only goes one way.

@@ -4,6 +4,8 @@
 // who waits for an empty room (goals/traitor.dm) would otherwise get away with it every time. A scan turns up prints and
 // blood often enough to name somebody, less often when they wore gloves, and a name goes in the records for an officer
 // to pick up, the same as a witnessed crime.
+//
+// Entry points: the detective duty (find_uninvestigated_body()).
 
 #define BOT_DETECTIVE_REACH 90
 /// Chance a scan names who did it, gloves or no gloves.

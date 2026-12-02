@@ -6,6 +6,9 @@
 //  - writes the change down, one line each, in the paper's window with the pen in hand (paper ui_act "write")
 //  - stamps it with the HoP's stamp, if the office has one
 //  - files it in the filing cabinet, or leaves it on the desk if there's none, and puts the pen and stamp back where they were
+//
+// Entry points: the hop_paperwork duty, and note_paperwork() (called from bot_hopping.dm when the HoP transfers or re-ranks
+//   somebody at the ID console).
 
 /datum/bot_brain
 	/// Lines for the next filing, from the HoP's console (bot_hopping.dm)

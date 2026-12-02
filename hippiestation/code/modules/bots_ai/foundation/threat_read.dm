@@ -6,6 +6,9 @@
 //    the tank. A shot into one is a blast on the tiles beside it (foundation/tactics.dm), and a bot stood there was a free kill.
 //  - A plasma canister let go in the room: it gets out before the air goes (below).
 //  - A gun on it and nothing to shoot back with: out of the line of fire, round a corner, and it waits for them there (below).
+//
+// Entry points: notices_threat() (the skill dial) with mind_the_tank(), notice_open_canister() and mind_the_gun(); run_from/gas is
+//   the goal that gets it out of a gas leak.
 
 /datum/bot_brain
 	var/next_tank_look = 0

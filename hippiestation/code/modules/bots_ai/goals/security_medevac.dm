@@ -3,6 +3,9 @@
 // doctors walk by the doors their ID opens, and neither the Brig's nor a cell's are among them. Prisoners brought in short of blood
 // after a fight collapsed in their cells and died there of it, with 11 brute on one of them: 5 of the 18 crit deaths (suffocation
 // 80 or more, in good air) in three batches of six shifts were in the Brig. In cuffs in Medbay's lobby, a doctor gets to them.
+//
+// Entry points: start_medevac() and start_brig_care() (start_brig_escort(), goals/security_patrol.dm) and the prisoner_down duty
+//   (somebody collapsed in a cell).
 
 /datum/bot_brain
 	/// Bot Gym: where Medbay is in the arena (the station's is on another level)

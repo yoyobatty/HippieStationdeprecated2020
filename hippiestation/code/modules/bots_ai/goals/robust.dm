@@ -19,6 +19,9 @@
 // for itself, some fall into a truce and stay out of each other's way, and now and then the code words really do make a team of two.
 //
 // What the crew does about all of this is at the end of this file.
+//
+// Entry points: pick_traitor_plan() (at spawn), robust_business() (the traitor duty's next thing), the traitor_kill/robust goal
+//   with its close_in and strike steps, and the threats and pacts between traitors.
 
 // nanosuit.dm's own defines are further down the .dme
 #define BOT_SUIT_STRENGTH "strength"

@@ -7,6 +7,9 @@
 // Also here: Security remembering a prisoner who went for the officer the moment the cuffs came off, so they're left cuffed in the
 // cell next time (bot_brain.dm on_attacked(), security_patrol.dm process_prisoner). The same play5f prisoner was cuffed, uncuffed,
 // punched the officer, was stunned and cuffed again six times over in one cell before being flashed and left on the floor.
+//
+// Entry points: the collect_confiscated duty, bot_note_confiscated() and bot_note_uncuffed_in_cell() (process_prisoner,
+//   goals/security_patrol.dm) and bot_note_fought_uncuffing() (on_attacked(), bot_brain.dm).
 
 /// How long after the cuffs come off a swing at the officer counts as fighting being processed
 #define BOT_UNCUFF_FIGHT_WINDOW (30 SECONDS)

@@ -29,6 +29,8 @@
 // flood the bot can't currently see or hasn't been pushed yet (it only just started
 // reading severe, or the bot was mid-goal when the push went out), so this catches
 // those too, on the same "reacts to what's actually observable" philosophy.
+//
+// Entry points: try_check_alert_console_round() and console_is_alerting().
 
 /datum/bot_brain/proc/console_reports_fire(atom/C)
 	if(istype(C, /obj/machinery/computer/station_alert))

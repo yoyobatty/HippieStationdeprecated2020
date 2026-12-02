@@ -6,6 +6,12 @@
 //  - an energy gun on the rack that's run down goes in a recharger, and back on its rack once it's full
 //
 // Only what's in sight on the racks and tables: the lockers stay shut.
+//
+// Also here: the armory as a place to stroll to. The Warden's routine keeps its shutters shut (panel_opinion(), bot_departments.dm), so
+// with them down, and neither red alert nor an order having the armory open for Security, no stroll picks a tile in it
+// (bot_in_locked_armory()): a way in is a purpose, like the round above.
+//
+// Entry points: the armory_round duty, and bot_in_locked_armory() (the stroll guard, is_wanderable_turf() in bot_brain.dm).
 
 /// Armory area (or the gym's) -> list(gun type -> count) of the shift's first count
 GLOBAL_LIST_EMPTY(bot_armory_counts)
