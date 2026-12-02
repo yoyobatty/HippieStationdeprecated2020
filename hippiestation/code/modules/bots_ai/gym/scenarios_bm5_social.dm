@@ -149,3 +149,28 @@
 /datum/bot_scenario/duty/greytide/armed_then_straight_on/on_timeout()
 	fail_reason = brain.mischief_weapon() ? "armed up and then stood about with it until the duty's next look" : "never got a weapon"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Holding a door for somebody who isn't coming (bot_requests.dm hold_door)
+// ---------------------------------------------------------------------------------------------
+
+/// Batch bm5_ev1: 167 of 366 door holds went the whole 45 seconds. The one let out had a thief's errand of its own and wandered off.
+/datum/bot_scenario/fixes1112/hold_door/not_coming
+	name = "social: holds a door open for somebody shut in who doesn't come, and lets it go after a few seconds"
+	desc = "The bot has opened a door and holds it from the south for somebody shut in, who stays where they are. It waits a few seconds, as anybody would, and then lets the door go. It used to stand there the whole 45 seconds."
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/fixes1112/hold_door/not_coming/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time <= start_time + 3 SECONDS)
+		return BOT_GYM_PENDING
+	if(!istype(brain.current_goal, /datum/bot_goal/hold_door))
+		if(world.time <= start_time + 8 SECONDS)
+			fail_reason = "let the door go inside eight seconds: it didn't give them a chance to come"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	if(world.time > start_time + 22 SECONDS)
+		fail_reason = "still holding the door, 22 seconds on, with nobody coming"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
