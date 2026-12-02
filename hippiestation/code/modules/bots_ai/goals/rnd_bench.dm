@@ -46,6 +46,8 @@
 #define BOT_RND_PANEL_REST (10 MINUTES)
 /// How long it watches a print come out (ds) before giving up on it.
 #define BOT_RND_PRINT_WAIT (60 SECONDS)
+/// How long (ds) a step waits for the analyzer to be free, or walks to get a machine in sight, before giving up on it.
+#define BOT_RND_WAIT_LIMIT (60 SECONDS)
 /// The smallest stack of sheets lying in the lab worth taking to the lathe.
 #define BOT_RND_MIN_STACK 10
 /// A cell whose capacity is under this (the basic and the high-capacity of the first tier) is junk once something better is researched.
@@ -821,9 +823,13 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /datum/bot_step/paced/fit_from_range
 	max_clicks = 120
 	var/fitted = FALSE
+	/// Deciseconds spent walking to get the machine in range and in sight (BOT_RND_WAIT_LIMIT): waits aren't counted by max_clicks, and
+	/// a machine behind glass or a counter is in range and never in sight.
+	var/walked = 0
 
 /datum/bot_step/paced/fit_from_range/start(datum/bot_brain/bot)
 	fitted = FALSE
+	walked = 0
 	return TRUE
 
 /datum/bot_step/paced/fit_from_range/do_click(datum/bot_brain/bot)
@@ -835,7 +841,8 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		if(!bot.pursuing_kind)
 			bot.pursue(M, "follow", force = TRUE) //not "goal": that one's arrival would end the step
 		wait_for = 5
-		return TRUE
+		walked += wait_for
+		return walked < BOT_RND_WAIT_LIMIT
 	bot.stop_pursuit()
 	bot.human_pause(M)
 	if(QDELETED(M) || QDELETED(rped))
@@ -1118,6 +1125,13 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /datum/bot_step/paced/scrap_spare_parts
 	max_clicks = 80
 	optional = TRUE
+	/// Deciseconds spent waiting for the analyzer to be free (BOT_RND_WAIT_LIMIT): max_clicks doesn't count waits, and somebody's
+	/// item left in the analyzer never leaves.
+	var/waited = 0
+
+/datum/bot_step/paced/scrap_spare_parts/start(datum/bot_brain/bot)
+	waited = 0
+	return TRUE
 
 /datum/bot_step/paced/scrap_spare_parts/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/put_rped_back/G = bot.current_goal
@@ -1126,7 +1140,8 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		return FALSE
 	if(D.busy || D.loaded_item)
 		wait_for = 10
-		return TRUE
+		waited += wait_for
+		return waited < BOT_RND_WAIT_LIMIT
 	var/list/junk = bot_rped_junk(G.rped)
 	if(!length(junk))
 		return FALSE
@@ -1385,5 +1400,6 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 #undef BOT_RND_UNREACHABLE_REST
 #undef BOT_RND_PANEL_REST
 #undef BOT_RND_PRINT_WAIT
+#undef BOT_RND_WAIT_LIMIT
 #undef BOT_RND_MIN_STACK
 #undef BOT_RPED_BASIC_CELL
