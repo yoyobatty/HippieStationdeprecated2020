@@ -236,17 +236,23 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	if(!freezer_port)
 		log_game("BOT TOXINS: no freezer with a port in the lab")
 		return FALSE
+	// The canisters nearest the ports they go on, not the first the registry lists: one in Toxins Storage, thirty tiles and two doors from the
+	// inlet port, was hauled the whole way (bm5_ev1 run1: the walk back with it in tow found no route, nine failures at stage 10), where
+	// the canisters stood in the lab itself were all the other runs ever used.
+	var/list/plasma_cans = list()
+	var/list/oxygen_cans = list()
 	for(var/obj/machinery/portable_atmospherics/canister/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister))
 		if(!istype(get_area(C), /area/science) || C.connected_port || C.stat & BROKEN)
 			continue
-		var/pressure = C.air_contents.return_pressure()
-		if(!plasma_can && istype(C, /obj/machinery/portable_atmospherics/canister/toxins) && pressure > BOT_TOXINS_FULL_CAN_KPA && bot.can_walk_lawfully_to(C))
-			plasma_can = C
-		else if(istype(C, /obj/machinery/portable_atmospherics/canister/oxygen) && pressure > BOT_TOXINS_FULL_CAN_KPA && bot.can_walk_lawfully_to(C))
-			if(!oxygen_can)
-				oxygen_can = C
-			else if(!burn_oxygen_can)
-				burn_oxygen_can = C
+		if(C.air_contents.return_pressure() <= BOT_TOXINS_FULL_CAN_KPA || !bot.can_walk_lawfully_to(C))
+			continue
+		if(istype(C, /obj/machinery/portable_atmospherics/canister/toxins))
+			plasma_cans += C
+		else if(istype(C, /obj/machinery/portable_atmospherics/canister/oxygen))
+			oxygen_cans += C
+	plasma_can = nearest_to(plasma_cans, inlet_port)
+	oxygen_can = nearest_to(oxygen_cans, freezer_port)
+	burn_oxygen_can = nearest_to(oxygen_cans - oxygen_can, inlet_port)
 	for(var/obj/machinery/portable_atmospherics/P as anything in bot_instances_of(/obj/machinery/portable_atmospherics))
 		if(!istype(get_area(P), /area/science/mixing) || P.connected_port || !bot.can_walk_lawfully_to(P))
 			continue
@@ -259,6 +265,17 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	log_game("BOT TOXINS: the lab has no [english_list(list(plasma_can ? null : "plasma canister", oxygen_can ? null : "oxygen canister", burn_oxygen_can ? null : "second oxygen canister", pump ? null : "portable pump", tank_scrubber ? null : "portable scrubber") - null)] [bot.owner.real_name] can get to now")
 	unreachable = TRUE //the lab's there: another time, or somebody else
 	return FALSE
+
+/// The one of these nearest to a port, or null if there are none.
+/datum/bot_toxins/proc/nearest_to(list/candidates, atom/port)
+	var/atom/best
+	var/best_dist
+	for(var/atom/A as anything in candidates)
+		var/dist = get_dist(A, port)
+		if(!best || dist < best_dist)
+			best = A
+			best_dist = dist
+	return best
 
 /// Somebody else taking over: the tanks are where the last one left them, and if that's on them (down, cuffed, gone), this one starts again
 /// from fresh tanks, with full canisters for any that were spent and the chamber vented. Picking up after somebody used to fail the cold
@@ -1037,9 +1054,16 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 /datum/bot_goal/botany_supply/toximate/resolve_target(datum/bot_brain/bot)
 	target = bot.find_botany_vendor(/obj/machinery/vending/plasmaresearch, list(item_type))
 
+/datum/bot_brain
+	/// A traitor who couldn't get a health sensor by doors its own ID opens builds the bomb on a timer, as anybody in the lab would
+	/// (bm5_ev1 run2: a traitor scientist failed stage 1 twelve times in four rounds for the one sensor, in Medbay, and never got near it).
+	var/bomb_timer_instead = FALSE
+
 /// What goes on the valve: a health sensor, for a traitor who's taking it with them. A timer for the range.
 /datum/bot_brain/proc/bomb_trigger_type()
 	if(saboteur && wants_maxcap) //goals/sabotage_bomb.dm: a timer, for leaving it in Security
+		return /obj/item/assembly/timer
+	if(bomb_timer_instead)
 		return /obj/item/assembly/timer
 	return owner.mind?.has_antag_datum(/datum/antagonist/traitor) ? /obj/item/assembly/health : /obj/item/assembly/timer
 
@@ -1125,6 +1149,10 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 		if(isturf(I.loc) && I.z == bot.owner.z && get_dist(I, bot.owner) < 12)
 			near += "[I.x],[I.y] [bot.can_walk_lawfully_to(I) ? "reachable" : "not reachable"]"
 	bot_log(bot, "TOXINS: no valve or no trigger to be had (valve [!!bot.find_carried_tool(/obj/item/transfer_valve)]; nearby: [english_list(near, "none")])")
+	// Everything tried and no health sensor: a player settles for the timer and the range. The next try is for that.
+	if(bot.bomb_trigger_type() == /obj/item/assembly/health)
+		bot.bomb_timer_instead = TRUE
+		bot_log(bot, "TOXINS: no health sensor it can get to: a timer on the valve instead")
 	return GOAL_STEP_FAIL
 
 /// A part of the bomb it set down for a hand (make_hand_free(), goals/take_item.dm) and hasn't picked up again: the item, or null.
