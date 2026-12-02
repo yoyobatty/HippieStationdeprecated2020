@@ -300,3 +300,56 @@
 		fail_reason = "put [C.beaker] in the cryo cell with no cryoxadone in it"
 		return BOT_GYM_FAIL
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Who makes the medicine
+// ---------------------------------------------------------------------------------------------
+
+/// A doctor in the lab with nothing else on, and a chemist aboard: the doctor leaves the medicine to it. (Batch bm5_ev1: doctors were 55% of the
+/// batches started, three or four of them and the chemists crowding one dispenser and one heater.)
+/datum/bot_scenario/chem_brew/doctor_leaves_it
+	name = "chem: a doctor with nothing on leaves the medicine to the chemist who's aboard"
+	desc = "Its round has nothing in it, and it's not asked: with a chemist on duty a doctor doesn't start a batch."
+	job = "Medical Doctor"
+	time_limit = 12 SECONDS
+	/// The chemist about.
+	var/mob/living/carbon/human/chemist
+	var/asked = FALSE
+
+/datum/bot_scenario/chem_brew/doctor_leaves_it/make_goal()
+	return null
+
+/datum/bot_scenario/chem_brew/doctor_leaves_it/post_spawn()
+	..()
+	chemist = second_bot(get_step(first_marker("."), EAST), "Casey Chemist")
+	chemist.mind.assigned_role = "Chemist"
+
+/datum/bot_scenario/chem_brew/doctor_leaves_it/check()
+	if(!asked && world.time >= start_time + 3 SECONDS)
+		asked = TRUE
+		brain.try_medical_round()
+	if(istype(brain.current_goal, /datum/bot_goal/synthesize_medicine))
+		fail_reason = "started a batch with a chemist on duty"
+		return BOT_GYM_FAIL
+	return asked && world.time >= start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// The same, with no chemist: the doctor makes it.
+/datum/bot_scenario/chem_brew/doctor_leaves_it/no_chemist
+	name = "chem: a doctor with nothing on makes the medicine when there's no chemist aboard"
+	desc = "The same lab and the same empty round, and nobody else aboard: the doctor starts a batch."
+
+/datum/bot_scenario/chem_brew/doctor_leaves_it/no_chemist/post_spawn()
+	..()
+	if(!QDELETED(chemist))
+		qdel(chemist)
+
+/datum/bot_scenario/chem_brew/doctor_leaves_it/no_chemist/check()
+	if(!asked && world.time >= start_time + 3 SECONDS)
+		asked = TRUE
+		brain.try_medical_round()
+	if(istype(brain.current_goal, /datum/bot_goal/synthesize_medicine))
+		return BOT_GYM_PASS
+	if(world.time >= start_time + 8 SECONDS)
+		fail_reason = "a doctor on its own, with a lab to hand, didn't start a batch"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
