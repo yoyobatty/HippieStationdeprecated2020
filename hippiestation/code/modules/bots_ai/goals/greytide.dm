@@ -22,6 +22,10 @@
 #define BOT_TIDE_HEAT (90 SECONDS)
 /// How far from the bot it looks for the next thing to smash.
 #define BOT_TIDE_REACH 7
+/// How long after a raid or a spree it counts as having broken in where it is: shut in then, it breaks out and doesn't ask to be let out.
+#define BOT_TIDE_GETAWAY (10 MINUTES)
+/// Between one try at breaking out and the next, when it had no way through.
+#define BOT_TIDE_GETAWAY_RETRY (2 MINUTES)
 
 /// Where a tider goes to make trouble, and how much they like it: rooms with something in them, and nothing that ends the round.
 GLOBAL_LIST_INIT(bot_mischief_areas, list(
@@ -135,16 +139,76 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 /// Base of the goals that are trouble, for up_to_no_good() (bot_reflexes.dm).
 /datum/bot_goal/tide
 	doing = "just looking around"
+	/// A way into somewhere it has no business: a raid for gloves, a spree through a window. However it ends, it's a break-in for BOT_TIDE_GETAWAY.
+	var/is_break_in = FALSE
+
+/datum/bot_goal/tide/raid
+	is_break_in = TRUE
+
+/datum/bot_goal/tide/smash
+	is_break_in = TRUE
 
 /// Whoever saw it can stay after it for BOT_TIDE_HEAT.
 /datum/bot_goal/tide/on_give_up(datum/bot_brain/bot)
 	bot.trouble_until = world.time + BOT_TIDE_HEAT
+	if(is_break_in)
+		bot.broke_in_until = world.time + BOT_TIDE_GETAWAY
 
 /datum/bot_goal/tide/on_success(datum/bot_brain/bot)
 	bot.trouble_until = world.time + BOT_TIDE_HEAT
+	if(is_break_in)
+		bot.broke_in_until = world.time + BOT_TIDE_GETAWAY
 
 /datum/bot_strategy/tide/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/datum/bot_brain
+	/// Until when it broke in where it is (a raid or a spree has just ended): shut in there, it breaks out (break_out_the_way_it_came()) and doesn't ask to be let out.
+	var/broke_in_until = 0
+	/// When it may next try to break out.
+	var/next_break_out = 0
+
+/// Whether it broke into where it is: a raid or a spree has just ended (broke_in_until), or one is under way.
+/datum/bot_brain/proc/broke_in_lately()
+	var/datum/bot_goal/tide/G = current_goal
+	return world.time < broke_in_until || (istype(G) && G.is_break_in)
+
+/// Shut in where it broke in: out again the way it came, as a goal of its own (not lawful, so a door its ID won't open is hacked or forced, as getting in was),
+/// and not a call on the radio, which is owning up (maybe_ask_to_be_let_out(), bot_requests.dm: a bartender raiding Engineering for gloves stood 306 s in
+/// Port Engineering calling for somebody to open up; 133 of the 473 calls in batch bm5_ev1 were from bots that had begun a raid in the ten minutes before).
+/// With no tools and no way through it's quiet for BOT_TIDE_GETAWAY_RETRY and tries again. TRUE if it's set off.
+/datum/bot_brain/proc/break_out_the_way_it_came(list/doors)
+	if(world.time < next_break_out || state != BOT_STATE_WANDER || current_goal)
+		return FALSE
+	var/turf/spot
+	var/best
+	for(var/obj/machinery/door/D as anything in doors)
+		for(var/d in GLOB.cardinals)
+			var/turf/out = get_step(D, d)
+			if(!out || !isopenturf(out) || out.density || LAZYACCESS(shut_in_region, out) || is_blocked_turf(out, TRUE))
+				continue
+			if(!spot || get_dist(owner, out) < best)
+				spot = out
+				best = get_dist(owner, out)
+	if(!spot)
+		return FALSE
+	next_break_out = world.time + BOT_TIDE_GETAWAY_RETRY
+	bot_log(src, "shut in where it broke in: breaking out to [bot_coord(spot)]")
+	bot_tally("raiders broke out")
+	return assign_goal(new /datum/bot_goal/tide/break_out(spot))
+
+/// Out through the door it's shut in by, to the other side of it.
+/datum/bot_goal/tide/break_out
+	doing = "getting out"
+
+/datum/bot_goal/tide/break_out/New(turf/outside)
+	. = ..()
+	target = outside
+
+/datum/bot_goal/tide/break_out/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/tide/S = new
+	S.steps = list(new /datum/bot_step/ensure_raid_tools(), new /datum/bot_step/move_to())
+	return list(S)
 
 /// Greytiders out and about right now.
 /proc/bot_tiders_out()
@@ -659,3 +723,5 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 #undef BOT_TIDE_SPREE
 #undef BOT_TIDE_HEAT
 #undef BOT_TIDE_REACH
+#undef BOT_TIDE_GETAWAY
+#undef BOT_TIDE_GETAWAY_RETRY

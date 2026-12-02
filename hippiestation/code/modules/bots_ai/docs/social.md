@@ -119,6 +119,7 @@ Names start with `chat:`, `speech:`, `asks:`, `call:`, `favours`, `griefing:`, `
 - `social: a conversation whose first line is kept back as a repeat ends there, and isn't answered`
 - `social: shut in behind a blast door with its button in the room, it presses the button instead of calling for somebody to come`
 - `social: a medal to give and the medal box in a locker, it takes the box out of the locker and doesn't try to pick the locker up`
+- `social: a raider shut in where it broke in hacks its way out, and doesn't radio for somebody to open up`
 
 A Bot Gym arena isn't a station level, so a gym bot never asks to be let out by itself; a scenario about being shut in sets `gym_asks_out`, and
 `maybe_ask_to_be_let_out()` then runs for real. Scenarios that count on a global list (the news, "somebody's dead", the shut-in calls) are one-run
@@ -144,6 +145,9 @@ To look at a batch: `python tools/bot_gym/speech_report.py <batch>` (volume, rep
 - A line `bot_say()` kept back was still logged as said, answered by the other bot, and carried a conversation on. Not any more.
 - A bot shut in behind a blast door with its button in the room radioed for somebody to come and then walked to the button. It presses the button
   first now, and only calls if there's none (or it has pressed it four times to no effect).
+- A bot that broke in (a raid or a spree, `tide/` goals marked `is_break_in`) and is shut in within 10 minutes (`broke_in_until`) sets off through the door
+  on a goal of its own (`tide/break_out`, not lawful, so it hacks or forces the door) and doesn't radio to be let out: 133 of the 473 calls came from
+  bots that had just begun a raid. With no way through it stays quiet and tries again in 2 minutes.
 - `find_lawful_item()` returned the locker an item was in, and give_medal and the virus work tried to pick the locker up: two BOT AI EXCEPTIONs in
   12 shifts. It returns the item, with the locker as its loc.
 - `bot_news()` threw the second news item with the same words away before anybody learned it: a second bomb on the test range was never known to
