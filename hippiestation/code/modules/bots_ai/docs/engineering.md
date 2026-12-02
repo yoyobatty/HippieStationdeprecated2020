@@ -101,11 +101,12 @@ in a live round).
 
 ## The knobs
 
-Defines at the top of each file (all `#undef`'d at the bottom). The ones worth knowing:
+Defines at the top of each file (all `#undef`'d at the bottom): the timings, ranges, counts and thresholds are named there, each with a line on what it is. The ones worth knowing:
 
 | Define | File | What |
 | --- | --- | --- |
 | `BOT_SM_REACH`, `BOT_SM_EMITTERS_NEEDED`, `BOT_SM_COLLECTORS_NEEDED`, `BOT_SM_CANISTERS_WANTED` | `setup_supermatter.dm` | How far from the crystal its parts are, and how many are wanted |
+| `BOT_EMITTER_SIDESTEP_MAX` | `setup_tesla_engine.dm` | The longest walk from an emitter's muzzle round to its side (6 steps) |
 | `BOT_SM_RETRY_MIN/MAX/STEPS` | `setup_supermatter.dm` | The wait after a give-up on a part (1-2 minutes, times the number of give-ups, up to four) |
 | `BOT_SM_EMERGENCY_REACH`, `BOT_SM_PURGE_REST`, `BOT_SM_PURGE_FROM_K` | `setup_supermatter.dm` | How far a failing crystal calls an engineer, and when the chamber is cycled |
 | `BOT_CAGE_PATIENCE` | `code/__DEFINES/~hippie_defines/bots_ai.dm` | How long the accelerator waits for a loose coil or rod (5 minutes) |
@@ -132,17 +133,23 @@ NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "cyborg:|supermatter|tesla|emitter|atmo
 
 About 260 scenarios, under a minute. A fix is proved with `tools/bot_gym/ab_gym.sh "<name>" N <the fix's files>` (before from HEAD,
 or `REV=<commit>`). The scenarios the 2026-12-01 review added (`scenarios_bm5_engineering.dm`): an emitter whose only open side is its
-muzzle is switched on from there, two pumps side by side are switched a click apart, and a dented cyborg waiting in Robotics gives
-up the wait (run that one alone: Robotics' tiles are one list for the whole level).
+muzzle is switched on from there with a way off the line (and left alone in a one-tile alcove), two pumps side by side are switched a
+click apart, a dented cyborg waiting in Robotics gives up the wait (run that one alone: Robotics' tiles are one list for the whole
+level), and, on the real map, the third of MetaStation's emitters is switched on from behind it with the other two firing:
+`MAP=metastation tools/bot_gym/ab_gym.sh "third is switched on from behind it" 1 <the goals files>` (station-wide: by name only, and
+recompile before any `NOCOMPILE=1` run of the testbench scenarios afterwards).
 
 ## Known limits and open items
 
 - **Silicons have no shift evidence.** The Bot Shift batches run none, so the AI and the cyborgs are covered by the gym and by
   reading only. A live round with `BOT_CREW_SILICONS` is the way to see them.
-- **The supermatter's third emitter** (Meta, `bm5_ev1` run 10): the engineers light the first two in parallel, and their beams shut the
-  way to the far side of the third. An engineer standing at its muzzle now switches it on from there and steps off the line if
-  there's a free tile beside the muzzle (`muzzle_has_a_way_off()`); with none (a one-tile alcove) it leaves the emitter, and waits
-  longer after each try. The crystal runs on two. Picking the order (the hard-to-reach one first) would need the real map to prove.
+- **The supermatter's third emitter** (Meta, `bm5_ev1` run 10): the laser room is narrow (x 175-178, y 148-160) and its beams turn at
+  reflectors, so an emitter's muzzle can become a pocket the other emitters' beams shut in. An engineer now plans where it will stand
+  before it sets off (`emitter_approach_steps()`): the tile beside or behind the emitter, not the muzzle, off the lines of fire up now.
+  At a muzzle with no side to go to it lights the emitter from there only with a free tile beside the muzzle to step to; with none (a
+  one-tile alcove) it leaves the emitter, and waits longer after each try. Proved on the real Meta (`MAP=metastation`, scenario
+  "emitter: in MetaStation's laser room with two emitters firing..."). The goals pick their own order: nobody makes the engineers leave
+  the room before the first emitter goes on, so an engineer already inside when the others fire is still on its own.
 - **Per-bot memory.** Failures are remembered per engineer (`failed_engine_parts`, `machine_blocked`, ...), so three engineers each try
   a thing that can't be done. The wait grows for the supermatter's parts only.
 - **Wreck lists are global and only grow.** `GLOB.bot_wreck_alarms` and the cable and hull lists key by REF or turf, which is cheap,
@@ -156,7 +163,8 @@ up the wait (run that one alone: Robotics' tiles are one list for the whole leve
   waiting for somebody in the way (`waiting_on_somebody_in_the_way()`, `bot_movement.dm`, guard in `try_clear_obstruction()`,
   `bot_items.dm`), and one taking plasma for a blob emitter's generator is no longer left with all thirty sheets because the crate
   shut behind it (`take_what_fuel_is_needed()`, `goals/blob.dm`).
-- **Seen in the batch, cause not checked:** an engineer in `bm5_ev1` run 8 picked up the part replacer 33 times in five minutes
-  under `fit_upgrades` (`rnd_bench.dm`, Science's file), and engineers configured the same SMES units two and three times over a
-  few minutes (`configure_smes`, runs 7 and 11). The second may be right (an upgraded SMES has a higher maximum, so it's set again);
-  it was not confirmed.
+- **Seen in the batch:** engineers configured the same SMES two or three times over a few minutes (`configure_smes`, runs 7 and 11).
+  That is real re-tuning, not a loop: a Science `fit_upgrades` goal (`rnd_bench.dm`) upgraded those very SMES units with the part
+  exchanger a few seconds before each second configure (run 7: Parker Osei at 08:06.97 and 08:20.84, Riley Osei's `input to max` at
+  08:07.83 and 08:21.97), and an upgraded SMES has a higher maximum, so it is set again. The part-replacer churn itself (an engineer
+  picked it up 33 times in five minutes in run 8) is the science agent's.
