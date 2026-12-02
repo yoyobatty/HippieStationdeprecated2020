@@ -13,6 +13,9 @@
 // The crew: anybody with a gun and the nerve, Security above all, shoots an armed drone on sight (a disabler does nothing to an
 // assembly; it takes something lethal, or a club). Everybody else gets away from one that's near, and its target from it when it hears
 // its name (mind_armed_drones()).
+//
+// Entry points: drone_goal_for_victim() (the traitor's kill objective, goals/traitor.dm, for a Scientist or the Research Director) gives the next
+// goal: a print at the lathe, circuits.dm's build_circuit, and release_drone. mind_armed_drones() is the crew's side, once a second from bot_reflexes.dm.
 
 /// How long a traitor keeps at a drone before it gives up on the idea and fetches the sword.
 #define BOT_DRONE_PLAN_TIME (15 MINUTES)
@@ -22,13 +25,17 @@
 /datum/bot_brain
 	/// The kind of drone it's going to send after its target ("delivery_drone" or "hunter_drone"), and since when.
 	var/drone_plan
+	/// When it settled on the plan: the old way (the sword) after BOT_DRONE_PLAN_TIME.
 	var/drone_plan_since = 0
 	/// Took too long or couldn't be done: the old way, then.
 	var/drone_plan_dropped = FALSE
 	/// The one it's sent, while it's out there, and how many it's sent: two, and then it does it itself.
 	var/datum/weakref/drone_out
+	/// Drones let go so far: two, then it does it itself.
 	var/drones_sent = 0
+	/// When it next looks for an armed drone in sight.
 	var/next_drone_look = 0
+	/// When it can next shout about one.
 	var/next_drone_shout = 0
 
 GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hold still to receive your delivery.", "This delivery does not require a signature.",
@@ -37,6 +44,7 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 	"Your package has been dispatched. So have you.", "We tried to deliver your package. We will try again. And again.",
 	"No refunds.", "Please be home to receive your delivery.", "Smile! This delivery is being recorded for quality assurance."))
 
+/// A drone that finds its target by name and goes off beside them, saying polite things all the while.
 /datum/bot_circuit_design/delivery_drone
 	id = "delivery_drone"
 	name = "special delivery"
@@ -70,6 +78,7 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 		list(8, "A", 2, 14, "A", 1),
 		list(8, "A", 2, 15, "A", 1))
 
+/// A drone with a gun in a firing mechanism and an examiner that tells it where the target is.
 /datum/bot_circuit_design/hunter_drone
 	id = "hunter_drone"
 	name = "hunter drone"
@@ -137,6 +146,7 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 		return FALSE
 	return drone_goal_for_victim(V)
 
+/// The next goal for a drone after this victim: waiting (null), given up (FALSE), the release, or the build of one.
 /datum/bot_brain/proc/drone_goal_for_victim(mob/living/carbon/human/V)
 	// One's on its way: see how it does. (A traitor bought a second bomb two seconds after letting the first go.)
 	var/obj/item/electronic_assembly/out = drone_out?.resolve()
@@ -183,16 +193,20 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 // Letting it go
 // ---------------------------------------------------------------------------------------------
 
+/// Lets the drone it's built go after the victim.
 /datum/bot_brain/proc/release_drone(obj/item/electronic_assembly/drone/D, mob/living/carbon/human/V)
 	if(QDELETED(D) || !V || V.stat == DEAD)
 		return
 	assign_goal(new /datum/bot_goal/release_drone(D, V))
 
+/// The goal: walk after the victim until they're in sight and a few steps off, put the drone down, put its cell in, shut it.
 /datum/bot_goal/release_drone
 	lawful = TRUE
 	breaks_in = TRUE
 	doing = "taking a package to somebody"
+	/// The drone it's carrying.
 	var/obj/item/electronic_assembly/drone/drone
+	/// Whether the cell's in and the panel shut: it's live, and the goal's done.
 	var/released = FALSE
 
 /datum/bot_goal/release_drone/New(obj/item/electronic_assembly/drone/D, mob/living/carbon/human/V)
@@ -312,6 +326,7 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 	INVOKE_ASYNC(G, TYPE_PROC_REF(/obj/item/gun, afterattack), A, owner, FALSE, null)
 	return TRUE
 
+/// What to do about an armed drone in sight: shoot it (Security, and anybody with the nerve), or get away from it.
 /datum/bot_brain/proc/react_to_armed_drone(obj/item/electronic_assembly/A)
 	var/dist = get_dist(owner, A)
 	var/after_me = (bot_drone_target_name(A) == owner.real_name)

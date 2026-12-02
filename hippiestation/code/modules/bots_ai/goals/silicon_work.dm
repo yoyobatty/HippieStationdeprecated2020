@@ -16,6 +16,10 @@
 //    security laser, the engineering stun arm, the hacked hypospray, the lube spray.
 //  - Its master dead, it goes after whoever killed them.
 //  - A law naming somebody as not human, or to be killed or harmed, has it go for them the way an order would.
+//
+// Entry points: /datum/bot_silicon/borg/think() (silicon.dm, every look) calls see_to_charge() first, then seek_repairs() (robot_repairs.dm), then the
+// module's job() (silicon.dm), then patrol(). The jobs here (patch_breach(), glaze_grilles(), put_out_fire(), fix_cyborg(), replace_lights(), pick_up_litter())
+// click with the module's tools through use_on() and walk with go_to() and keep_walking().
 
 #define BORG_CHARGE_LOW 0.2
 #define BORG_CHARGE_FULL 0.95
@@ -27,9 +31,11 @@
 /datum/bot_silicon/borg
 	/// Where it's patrolling to, and how long it stays there once it is.
 	var/turf/patrol_spot
+	/// How long it stays where it's patrolled to before setting off for the next.
 	var/patrol_linger_until = 0
 	/// The recharging station it's on the way to or sitting in.
 	var/datum/weakref/charger_ref
+	/// Not looking for a charging station again before this.
 	var/next_charger_look = 0
 	/// Its master's killer, once they're gone.
 	var/datum/weakref/avenge_ref
@@ -63,6 +69,7 @@
 /// Area type -> floor turfs, for picking a spot to walk to. Built once a type is first asked for.
 GLOBAL_LIST_EMPTY(bot_borg_post_turfs)
 
+/// The floor tiles of an area type on a level, worked out once: the posts a module patrols.
 /proc/bot_borg_post_turfs(area_type, z)
 	var/key = "[area_type]|[z]"
 	var/list/turfs = GLOB.bot_borg_post_turfs[key]
@@ -112,6 +119,7 @@ GLOBAL_LIST_EMPTY(bot_borg_post_turfs)
 // Charge
 // ---------------------------------------------------------------------------------------------
 
+/// The cell's charge as a fraction of its maximum (1 if it has none).
 /datum/bot_silicon/borg/proc/charge_fraction()
 	var/mob/living/silicon/robot/R = owner
 	if(!R.cell || !R.cell.maxcharge)
@@ -158,6 +166,7 @@ GLOBAL_LIST_EMPTY(bot_borg_post_turfs)
 		return FALSE
 	return TRUE
 
+/// The nearest free recharging station that works.
 /datum/bot_silicon/borg/proc/find_charger()
 	var/obj/machinery/recharge_station/best
 	var/best_dist
@@ -363,6 +372,7 @@ GLOBAL_LIST_EMPTY(bot_window_gaps)
 		skip(best) //picked up a moment later by the bag's do_after, or wouldn't go in at all: not stood over
 	return TRUE
 
+/// A full trash bag: to the nearest disposal bin and emptied into it.
 /datum/bot_silicon/borg/proc/empty_bag(obj/item/storage/bag/trash/bag)
 	var/obj/machinery/disposal/bin/best
 	var/best_dist

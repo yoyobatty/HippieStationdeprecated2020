@@ -4,12 +4,18 @@
 //    lit welder to it: thirty off its dents a go (robot/attackby()). Its burns aren't done: the wires only come out from under the cover
 //    with its cell out (wiresexposed), which shuts it down, and a player does that only for a borg that's gone quiet anyway.
 //  - An exosuit left in Robotics, or anywhere its doors let it reach, gets the welder too: ten a go (mecha/attackby()).
+//
+// Entry points: /datum/bot_duty/repair_robots (a Roboticist or the Research Director, urgent tier, every 10-30 s) takes a dented cyborg that's
+// come into Robotics or is nearby, or an empty exosuit under 80% in Robotics. The cyborg's side is seek_repairs(), which silicon.dm's think()
+// calls ahead of its jobs.
 
 /// Dents in a cyborg worth a roboticist's welder.
 #define BOT_BORG_DENTED 20
 
 /datum/bot_brain
+	/// How many cyborgs and exosuits this roboticist has welded up.
 	var/robots_repaired = 0
+	/// No new repair before this, after a goal gave up.
 	var/robot_repair_rest_until = 0
 
 /// Something of Robotics' to weld: a dented cyborg that's come in or is nearby, or a damaged exosuit nobody's in.
@@ -30,6 +36,7 @@
 			return M
 	return null
 
+/// The duty: welds the first dented cyborg or damaged exosuit it can walk to.
 /datum/bot_duty/repair_robots
 	name = "repairing cyborgs and exosuits"
 	jobs = list("Roboticist", "Research Director")
@@ -44,6 +51,7 @@
 	var/atom/A = bot.robot_needing_repair()
 	return A ? bot.assign_goal(new /datum/bot_goal/repair_robot(A)) : FALSE
 
+/// The goal: a lit welder over the cyborg or exosuit until it's mended.
 /datum/bot_goal/repair_robot
 	lawful = TRUE
 	exclusive = TRUE
@@ -61,6 +69,7 @@
 /datum/bot_goal/repair_robot/on_give_up(datum/bot_brain/bot)
 	bot.robot_repair_rest_until = world.time + 2 MINUTES
 
+/// Whether there's still damage to weld: brute on a cyborg, lost integrity on an exosuit.
 /datum/bot_goal/repair_robot/proc/still_damaged()
 	var/mob/living/silicon/robot/R = target
 	if(istype(R))
@@ -123,7 +132,9 @@
 #define BOT_BORG_REPAIR_REST (10 MINUTES)
 
 /datum/bot_silicon/borg
+	/// When it last called Robotics on the radio.
 	var/next_repair_call = 0
+	/// The tile in Robotics it's gone to wait on.
 	var/turf/repair_spot
 	/// When it got to Robotics and began waiting for a welder: 0 when it isn't waiting.
 	var/repair_wait_since = 0

@@ -3,6 +3,10 @@
 // technician who's about doesn't wait. The player's way: an air canister out of Atmospherics (unwrenched from its port if it's on one),
 // dragged to the room, its release pressure set to one atmosphere on its window (canister ui_act "pressure"), the valve opened ("valve"),
 // a wait while the room fills, and the valve shut again when it's up, the canister left there.
+//
+// Entry points: /datum/bot_duty/reair_room (an Atmospheric Technician or the Chief Engineer, every 20-50 s while nobody's on a goal) takes
+// the newest shut hole still thin on air from GLOB.bot_shut_holes, which repair_hull.dm fills when a breach is patched
+// (bot_note_hole_shut()). The goal then carries a canister to the room (reair_room, a staged case_work goal).
 
 /// A hole shut this recently is worth a look at its room's air.
 #define BOT_REAIR_WINDOW (10 MINUTES)
@@ -14,9 +18,11 @@
 /// Hole (turf) -> when it was shut, for the re-airing (goals/repair_hull.dm notes it)
 GLOBAL_LIST_EMPTY(bot_shut_holes)
 
+/// Writes down that the hole at T was just shut, so a technician looks at the room's air.
 /proc/bot_note_hole_shut(turf/T)
 	GLOB.bot_shut_holes[T] = world.time
 
+/// The air pressure on a turf, in kPa; 0 when there's none.
 /proc/bot_turf_pressure(turf/T)
 	var/datum/gas_mixture/G = T?.return_air()
 	return G ? G.return_pressure() : 0
@@ -44,6 +50,7 @@ GLOBAL_LIST_EMPTY(bot_shut_holes)
 		best_dist = dist
 	return best && can_walk_lawfully_to(best) ? best : null
 
+/// The duty: one technician takes a shut hole whose room is still thin, and fetches a canister for it.
 /datum/bot_duty/reair_room
 	name = "airing a room after a breach"
 	jobs = list("Atmospheric Technician", "Chief Engineer")
@@ -68,11 +75,14 @@ GLOBAL_LIST_EMPTY(bot_shut_holes)
 		return bot.assign_goal(new /datum/bot_goal/reair_room(C, T))
 	return FALSE
 
+/// The goal: unwrench the canister, drag it to the room, open it at one atmosphere, wait until the room's up to BOT_REAIR_UP_TO, shut it.
 /datum/bot_goal/reair_room
 	lawful = TRUE
 	braves_bad_air = TRUE //thin, not gone: the hole's shut
 	doing = "airing a room"
+	/// The canister it's bringing.
 	var/obj/machinery/portable_atmospherics/canister/canister
+	/// The shut hole whose room it's airing: where the canister is taken to and the pressure read.
 	var/turf/spot
 
 /datum/bot_goal/reair_room/New(obj/machinery/portable_atmospherics/canister/C, turf/T)

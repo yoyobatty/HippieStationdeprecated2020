@@ -12,6 +12,10 @@
 //  - Somebody into the bin. A traitor with a body on its hands and nobody looking, or a greytider who's knocked somebody flat,
 //    drags them to the nearest bin, stuffs them in and pulls the handle. Anybody stuffed in who can still move climbs out
 //    (mind_being_held(), bot_reflexes.dm); in the pipes there's nothing to do but wait.
+//
+// Entry points: try_bin_out_of_shut_in() (called from maybe_ask_to_be_let_out(), bot_doors.dm) and try_run_for_it() (bot_fighting.dm) assign
+// /datum/bot_goal/flush_self; /datum/bot_duty/stuff_in_bin (urgent, every 5-10 s) assigns /datum/bot_goal/stuff_in_bin for a traitor with a body, a greytider
+// with somebody it's beaten, and the death trap. what_holds_me() and mind_air_supply() are the brain's hooks that let a rider stay put in the bin.
 
 /// How long it's been shut in, asking to be let out, before it tries the bin.
 #define BOT_SHUT_IN_BIN_AFTER (3 MINUTES)
@@ -117,6 +121,7 @@
 		thrown_to = next
 	return at
 
+/// Whether somebody could land on this tile: open floor that isn't space, lava, a chasm, a mass driver or a live recycler.
 /proc/bot_disposal_safe_floor(turf/T)
 	if(!isopenturf(T) || isspaceturf(T) || islava(T) || ischasm(T) || istype(T, /turf/open/openspace))
 		return FALSE
@@ -134,6 +139,7 @@
 	var/shut_in_since = 0
 	/// The bin it climbed into on purpose: it stays in there for the flush (what_holds_me()).
 	var/obj/machinery/disposal/bin/riding_bin
+	/// Not thinking of a bin again before this.
 	var/next_bin_escape = 0
 
 /// A bin within `range` that lands somewhere else: with somewhere beside it in `region` if it's shut in, and further from
@@ -213,12 +219,14 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 				queue += next
 	return FALSE
 
+/// Whether any tile round A is in `region`.
 /proc/bot_beside_in(atom/A, list/region)
 	for(var/d in GLOB.alldirs)
 		if(region[get_step(A, d)])
 			return TRUE
 	return FALSE
 
+/// After it's asked to be let out for a while, tries the bin as well (try_bin_out_of_shut_in()).
 /datum/bot_brain/maybe_ask_to_be_let_out()
 	. = ..()
 	try_bin_out_of_shut_in()
@@ -271,6 +279,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	if(owner.loc == riding_bin && istype(current_goal, /datum/bot_goal/flush_self))
 		return null
 
+/// Whether it's in a bin it climbed into, or in the pipes.
 /datum/bot_brain/proc/riding_disposals()
 	return istype(owner.loc, /obj/structure/disposalholder) || (riding_bin && owner.loc == riding_bin)
 
@@ -281,6 +290,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 		return
 	return ..()
 
+/// The goal: out of somewhere by the disposal bin, into it and flushed.
 /datum/bot_goal/flush_self
 	lawful = TRUE
 	exclusive = TRUE
@@ -289,7 +299,9 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	/// turned down the bin beside it 14 times as "somewhere I can't breathe", the room it was stood in.
 	braves_bad_air = TRUE
 	doing = "getting out by the disposal bin"
+	/// The bin it's getting into.
 	var/obj/machinery/disposal/bin/bin
+	/// Why, for the log and the telemetry ("shut in Chemistry", "running from Max").
 	var/why
 
 /datum/bot_goal/flush_self/New(obj/machinery/disposal/bin/B, reason)
@@ -320,8 +332,11 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 /// Into the bin, the flush, the pipes, and out on a floor somewhere else.
 /datum/bot_step/paced/ride_disposals
 	max_clicks = 3
+	/// The bin.
 	var/obj/machinery/disposal/bin/bin
+	/// When it started climbing in: it gives that five seconds.
 	var/climbing_since = 0
+	/// When it was in: it waits up to BOT_BIN_RIDE_WAIT for the flush.
 	var/in_since = 0
 
 /datum/bot_step/paced/ride_disposals/start(datum/bot_brain/bot)
@@ -384,10 +399,12 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 /datum/bot_brain
 	/// Who it beat last, as a weakref, and when: a greytider may yet put them in the bin.
 	var/datum/weakref/beaten_foe
+	/// When it beat that foe (after_the_fight()).
 	var/beaten_foe_at = 0
 	/// A body it's made, as a weakref: a traitor gets it out of sight.
 	var/datum/weakref/body_to_hide
 
+/// Remembers who it's just beaten and when: a greytider may yet put them in a bin (someone_to_bin()).
 /datum/bot_brain/after_the_fight(mob/living/foe)
 	. = ..()
 	if(ishuman(foe) && foe.stat != DEAD)
@@ -400,6 +417,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	if(V && V.stat == DEAD)
 		bot.body_to_hide = WEAKREF(V)
 
+/// Whether this brain is a traitor.
 /datum/bot_brain/proc/is_bot_traitor()
 	return !!owner.mind?.has_antag_datum(/datum/antagonist/traitor)
 
@@ -463,9 +481,11 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	bot.beaten_foe = null
 	return bot.assign_goal(new /datum/bot_goal/stuff_in_bin(victim, B))
 
+/// The goal: drag a body or somebody out cold to a bin, stuff them in, pull the handle.
 /datum/bot_goal/stuff_in_bin
 	exclusive = TRUE
 	doing = "putting somebody in the disposals"
+	/// The bin they're going in.
 	var/obj/machinery/disposal/bin/bin
 
 /datum/bot_goal/stuff_in_bin/New(mob/living/victim, obj/machinery/disposal/bin/B)
@@ -499,6 +519,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 /// Beside the bin with them in tow: in they go, and the handle down.
 /datum/bot_step/paced/stuff_in_bin
 	max_clicks = 4
+	/// When it started stuffing them in: four seconds, then it gives up.
 	var/stuffing_since = 0
 
 /datum/bot_step/paced/stuff_in_bin/start(datum/bot_brain/bot)
