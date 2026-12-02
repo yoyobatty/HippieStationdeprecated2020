@@ -870,3 +870,87 @@
 			phase = 2
 			return BOT_GYM_PENDING
 	return !D.density && !D.operating ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// How far a stroll goes (bot_brain.dm pick_poi_destination())
+// ---------------------------------------------------------------------------------------------
+
+/// One of a row of rooms to stroll between
+/area/bm5_core_room
+	name = "Bot Gym room"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/datum/bot_scenario/bm5core/stroll_far
+	name = "stroll: the rooms it picks to stroll to are the nearer ones more often, and the far ones still come up"
+	desc = "The Turing judge's top walking tell is the length of a bot's walks (a bot's moves run 4.25 s on the median, the player's 2.5 s), and the area strolls were as far as the room picked at random: 49 tiles on the median once out of the room, 44% of them over 50 tiles (batch bm5_ev1, 18,672). Seven rooms in a row, the bot in the first, and pick_poi_destination() asked 600 times: the average distance of the picks against the average of the rooms (what picking a room at random gives), with the farthest room still picked now and then and the bot's own never most of the time. On the real map, from the same twelve places for four jobs (tk.py stroll_picks), the area strolls' mean went from 44.9 tiles to 38.0, the median from 43 to 35 and the share over 50 tiles from 40% to 28%."
+	job = "Assistant"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####################################",
+		"#B....hhhhhpppppbbbbbiiiiijjjjjkkkkk#",
+		"#####################################")
+	var/list/rooms
+
+/datum/bot_scenario/bm5core/stroll_far/setup()
+	rooms = list()
+	for(var/char in list("h", "p", "b", "i", "j", "k"))
+		var/area/bm5_core_room/room = move_into(new /area/bm5_core_room, list(char))
+		room.name = "Bot Gym room [char]"
+		rooms += room
+
+/datum/bot_scenario/bm5core/stroll_far/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/stroll_far/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/rooms_here = list(arena_area) + rooms
+	var/uniform = 0
+	for(var/area/room as anything in rooms_here)
+		var/sum = 0
+		var/tiles = 0
+		for(var/turf/T in room)
+			if(!brain.is_wanderable_turf(T)) //its own room has the arena's walls in it
+				continue
+			sum += get_dist(bot, T)
+			tiles++
+		uniform += sum / max(1, tiles)
+	uniform /= length(rooms_here)
+	var/list/picked = list()
+	var/total = 0
+	var/picks = 0
+	// The strolls pick among these seven and no others: the testbench station's rooms, and other scenarios' (they run side by side), are in the
+	// list the pick draws from. It's swapped for the picks only, which don't sleep, so nothing else sees it.
+	var/list/saved_locs = GLOB.teleportlocs
+	var/list/mine = list()
+	for(var/area/room as anything in rooms_here)
+		mine[room.name] = room
+	GLOB.teleportlocs = mine
+	for(var/i in 1 to 600)
+		var/turf/T = brain.pick_poi_destination()
+		if(!T)
+			continue
+		var/area/where = get_area(T)
+		picked[where] = (picked[where] || 0) + 1
+		total += get_dist(bot, T)
+		picks++
+	GLOB.teleportlocs = saved_locs
+	if(picks < 500)
+		fail_reason = "only [picks] of 600 picks found a turf"
+		return BOT_GYM_FAIL
+	var/mean = total / picks
+	log_line("[picks] picks average [round(mean, 0.1)] tiles from the bot against [round(uniform, 0.1)] for rooms picked at random; farthest room [picked[rooms[length(rooms)]] || 0], own room [picked[arena_area] || 0]")
+	if(mean > uniform * 0.9)
+		fail_reason = "the picks average [round(mean, 0.1)] tiles from the bot against [round(uniform, 0.1)] for rooms picked at random: no lean to the nearer ones"
+		return BOT_GYM_FAIL
+	var/far = picked[rooms[length(rooms)]] || 0
+	if(far < picks * 0.04)
+		fail_reason = "the farthest room was picked [far] times in [picks]: never going there"
+		return BOT_GYM_FAIL
+	var/own = picked[arena_area] || 0
+	if(own > picks * 0.5)
+		fail_reason = "its own room was picked [own] times in [picks]: staying where it is"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
