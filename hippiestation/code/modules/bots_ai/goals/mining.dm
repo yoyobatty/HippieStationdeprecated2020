@@ -39,6 +39,18 @@
 /// How far the automatic scanner from the locker reads, and a manual one (the whole screen).
 #define BOT_MINER_SCANNER_RANGE 4
 #define BOT_MINER_MANUAL_SCANNER_RANGE 7
+/// A miner that's landed on Lavaland stays this long before it goes home for a tank that's under half but not running out. The tank is
+/// seen to before it goes down (the end of the mining duty's try_start()), so this is only for a tank that lost its air on the way.
+#define BOT_MINER_MIN_STAY (2 MINUTES)
+/// A trip home shorter than this, for no reason a miner has up there, was no trip: the shuttle went down and came straight back. Bot Shift
+/// batch bm5_ev1: 64 sends of the shuttle within 3 s of arriving, 50 z-level ping-pongs in 12 shifts, one miner changing z-level 18 times in
+/// 4 minutes (run7 Val Castillo).
+#define BOT_MINER_SHORT_TRIP (2 MINUTES)
+/// head_back_reason()'s answer for a tank under half.
+#define BOT_MINER_TANK_LOW "its tank is under half"
+/// What it rests up at the station after a trip cut short: this, doubled for each short trip in a row, up to the longest.
+#define BOT_MINER_REST_BASE (2 MINUTES)
+#define BOT_MINER_REST_LONGEST (8 MINUTES)
 
 /// Materials somebody at a lathe has said they're short of: material -> when they said so (goals/lathe_work.dm). Miners dig
 /// these first when the scanner shows a choice, and nothing beyond that: ore is where it is.
@@ -62,6 +74,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/ore_trips = 0
 	/// When this miner stepped off the shuttle.
 	var/mining_since = 0
+	/// Why it's on its way up from Lavaland, in words (head_back_reason()), for note_trip_home() to judge the trip by when it lands.
+	var/mining_home_reason
+	/// Trips home in a row that were cut short (note_trip_home()), and until when it stays up after the last one.
+	var/mining_short_trips = 0
+	var/mining_rest_until = 0
 	/// Rock faces it has already scanned from: turf -> TRUE.
 	var/list/mining_scanned
 	/// Seams it couldn't get to: turf -> when it's worth another look.
@@ -147,12 +164,20 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(!bot.ready_for_lavaland())
 			if(world.time >= bot.mining_gear_blocked_until && bot.assign_goal(new /datum/bot_goal/dress_for_lavaland()))
 				return TRUE
+			bot_log(bot, "heading back up: no mask or tank on me")
+			bot.mining_home_reason = "no mask or tank"
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
 		if(bot.try_goliath_plates()) //goals/goliath_plates.dm: a goliath it killed, its hide onto the Ripley or the suit
 			return TRUE
 		if(bot.mech_mining_on_lavaland()) //goals/mining_mech.dm: the mech miner, in the Ripley
 			return TRUE
-		if(bot.time_to_head_back())
+		var/why_home = bot.head_back_reason()
+		if(why_home)
+			// A tank that's low is filled at the outpost's canister or rack before it's a reason to go up for one
+			if(why_home == BOT_MINER_TANK_LOW && (bot.try_refill_internals_round() || bot.try_tank_dispenser()))
+				return TRUE
+			bot_log(bot, "heading back up: [why_home]")
+			bot.mining_home_reason = why_home
 			// No path back to the shuttle (out of the Ripley on the far side of rock, or the way shut): dug back, not stood about
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home")) || bot.dig_out_for_air()
 		if(bot.megafauna_hunter() && (bot.try_mining_points() || bot.megafauna_errand())) //goals/megafauna.dm: the outpost's vendor, then the GPS and the hunt
@@ -187,16 +212,46 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		return TRUE
 	if(!bot.ready_for_lavaland())
 		return bot.assign_goal(new /datum/bot_goal/dress_for_lavaland())
+	if(bot.miner_resting())
+		return FALSE //up from a trip that came to nothing: not straight back down (note_trip_home())
 	if(bot.mech_take_down()) //goals/mining_mech.dm: the Ripley aboard first, while the shuttle's in
 		return TRUE
-	// Not down on a tank that's running out: Lavaland sends it straight home for that (time_to_head_back(), mech_time_to_head_back()),
-	// and up here it went straight back down. The mech miner, its Ripley left aboard, rode the shuttle there and back every nine seconds
-	// on a near-empty tank (the filmed miner, 2026-11-30): mech_take_down() tops the tank up, but not with the Ripley already aboard.
-	if(bot.tank_running_out())
-		if(bot.mech_top_up_tank() || bot.try_refill_internals_round())
+	// A tank under half is filled before it goes down: head_back_reason() sends a miner home at half, and up here it went down on anything
+	// over a quarter (tank_running_out()), so a tank at 40% rode the shuttle there and back every twenty seconds. The mech miner, its Ripley
+	// left aboard, did it every nine seconds on a near-empty one (the filmed miner, 2026-11-30): mech_take_down() tops the tank up, but not
+	// with the Ripley already aboard.
+	if(bot.tank_needs_refill())
+		if(bot.mech_top_up_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser())
 			return TRUE
-		return FALSE //nowhere to fill it just now: not down there on what's left
+		if(bot.tank_running_out())
+			return FALSE //nowhere to fill it just now: not down there on what's left
+		// Over a quarter, and nowhere up here that it can get to (the dock on Hippie Station has no canister by its own doors): down it goes,
+		// and the outpost's canister is where it fills it, looked at first when Lavaland says the tank is low (try_start(), above)
+		bot.no_refill_canister_until = world.time + 1 MINUTES
 	return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_away"))
+
+/// Up from a trip that came to nothing, and not due back down yet: see note_trip_home().
+/datum/bot_brain/proc/miner_resting()
+	return world.time < mining_rest_until
+
+/// Called as a miner lands at the station from the mine: whether the trip was one. A miner that went down and was back inside two minutes,
+/// for no reason it could have had up there (it's the gear, the tank, nothing at all), has made a trip that shouldn't be repeated at once:
+/// it rests up here, twice as long after each one in a row, and says so. Hurt, a full satchel, the shift ending and a boss's chest are
+/// reasons, and a trip for one of those is a trip however short.
+/datum/bot_brain/proc/note_trip_home()
+	megafauna_loot_home = FALSE //home with it: only the hunt duty cleared this, up to a minute on, and it sent the miner down and straight back up in the meantime
+	var/why = mining_home_reason
+	mining_home_reason = null
+	var/stayed = mining_since ? world.time - mining_since : BOT_MINER_SHORT_TRIP
+	var/static/list/real_reasons = list("hurt or short of breath", "a full satchel", "the shift is ending", "a boss's chest to show off", "been down there long enough")
+	if(stayed >= BOT_MINER_SHORT_TRIP || (why in real_reasons) || miner_unfit_for_the_mine())
+		mining_short_trips = 0
+		return
+	mining_short_trips++
+	var/rest = min(BOT_MINER_REST_BASE << (mining_short_trips - 1), BOT_MINER_REST_LONGEST)
+	mining_rest_until = world.time + rest
+	bot_log(src, "back up after [round(stayed / 10)] s down there ([why || "no reason noted"]): resting [round(rest / 600, 0.1)] min before going down again")
+	bot_tally("short mining trips")
 
 /// Whether the emergency shuttle is on its way or here.
 /proc/bot_going_home_soon()
@@ -204,13 +259,26 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	return E && (E.mode == SHUTTLE_CALL || E.mode == SHUTTLE_DOCKED || E.mode == SHUTTLE_IGNITING)
 
 /datum/bot_brain/proc/time_to_head_back()
-	if(owner.internal && tank_needs_refill()) //the gauge: back for air with enough left to get there on (goals/refill_internals.dm)
-		return TRUE
-	if(bot_going_home_soon() || ore_in_satchel() >= BOT_MINER_LOAD || megafauna_loot_home) //a boss's chest, to show off (goals/megafauna.dm)
-		return TRUE
+	return !!head_back_reason()
+
+/// Why a miner on Lavaland should go home now, in words for the log, or null. Every reason here has to be one the station side (the end
+/// of the mining duty's try_start()) would not send it straight down again with: they have to agree, or the shuttle goes back and forth.
+/datum/bot_brain/proc/head_back_reason()
+	// The gauge: back for air with enough left to get there on (goals/refill_internals.dm). Not in the first minutes: it was seen to before
+	// it went down, and a tank that's under half now but not running out is no reason to turn the shuttle round at once.
+	if(owner.internal && tank_needs_refill() && (tank_running_out() || !mining_since || world.time >= mining_since + BOT_MINER_MIN_STAY))
+		return BOT_MINER_TANK_LOW
+	if(bot_going_home_soon())
+		return "the shift is ending"
+	if(ore_in_satchel() >= BOT_MINER_LOAD)
+		return "a full satchel"
+	if(megafauna_loot_home) //a boss's chest, to show off (goals/megafauna.dm)
+		return "a boss's chest to show off"
 	if(mining_since && world.time > mining_since + BOT_MINER_TRIP_LIMIT)
-		return TRUE
-	return miner_unfit_for_the_mine()
+		return "been down there long enough"
+	if(miner_unfit_for_the_mine())
+		return "hurt or short of breath"
+	return null
 
 /// Hurt past half its health, or short of breath: back up to the station from Lavaland, and not down again until it's seen to.
 /datum/bot_brain/proc/miner_unfit_for_the_mine()
@@ -602,6 +670,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			bot.mining_scanned = null
 			bot.ore_trips++
 		else
+			bot.note_trip_home()
 			bot.mining_since = 0
 		bot_log(bot, "arrived at [G.destination]")
 		return GOAL_STEP_SUCCESS

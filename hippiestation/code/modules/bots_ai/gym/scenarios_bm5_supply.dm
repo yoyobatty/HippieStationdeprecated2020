@@ -2,3 +2,187 @@
 //
 // Each scenario here proves one behaviour fix of the review: it fails on the code before the fix and passes after
 // (tools/bot_gym/ab_gym.sh). Anything only the fix adds is reached by name (text2path(), GLOB.vars[]) so the "before" build compiles.
+
+// ---------------------------------------------------------------------------------------------
+// The mining shuttle: a miner rides it down once, works, and comes back for a reason
+// ---------------------------------------------------------------------------------------------
+
+/// Shortest stays the check allows before it calls a turn-round a loop: a miner that lands and is back in the air before it could have
+/// done anything is the ping-pong of Bot Shift batch bm5_ev1 (64 sends of the shuttle within 3 s of arriving, 50 z-level ping-pongs, one
+/// miner 18 z-level changes in 4 minutes: run7 Val Castillo).
+#define BM5_MINER_STAY_DOWN (90 SECONDS)
+#define BM5_MINER_STAY_UP (60 SECONDS)
+
+/// Each leg of the ride is one landing, and the check judges the gaps between them. The station's mining dock and Lavaland, so by name,
+/// on bot-map=hippiestation: MAP=hippiestation tools/bot_gym/run_bot_gym.sh "supply: miner trips" 1
+/// Subtypes set the miner up the way the loops found it (what's in its hands, how full its tank is).
+/datum/bot_scenario/miner_trips
+	name = "supply: miner trips: ordinary kit"
+	desc = "A Shaft Miner with its kit at the mining dock, the mining round looked at every few seconds like the duty does. It rides down and stays to work: it isn't back in the air within a minute and a half of landing, and it isn't sent down again within a minute of coming up."
+	job = "Shaft Miner"
+	time_limit = 6 MINUTES
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	/// The tank on its belt: 1 is full, 0.4 well down, as tank_running_out()/tank_needs_refill() read it.
+	var/tank_fill = 1
+	/// Each landing: list(place, time)
+	var/list/landings = list()
+	var/place_of_last = "station"
+	var/next_look = 0
+	var/last_started
+	var/not_applicable
+	var/setup_problem
+	/// Where the weather was allowed to fall, put back when the run ends: an ash storm in the middle of it sends the miner indoors for as long
+	/// as it lasts, and a shelter is not a turn-round.
+	var/list/saved_weather_levels
+
+/datum/bot_scenario/miner_trips/post_spawn()
+	saved_weather_levels = SSweather.eligible_zlevels
+	SSweather.eligible_zlevels = list()
+	for(var/datum/weather/W in SSweather.processing.Copy())
+		W.end()
+	give_job_id(list(ACCESS_MAINT_TUNNELS, ACCESS_MINING, ACCESS_MINING_STATION, ACCESS_CARGO, ACCESS_MAILSORTING))
+	var/area/dock_area = GLOB.areas_by_type[/area/quartermaster/miningdock]
+	if(!dock_area || !SSshuttle.getDock("mining_home") || !bot_mining_shuttle())
+		not_applicable = TRUE
+		return
+	var/turf/open/start
+	for(var/turf/open/floor/T in dock_area)
+		if(!is_blocked_turf(T, TRUE) && !(locate(/obj/docking_port) in T))
+			start = T
+			break
+	if(!start)
+		setup_problem = "setup: no floor in the mining dock"
+		return
+	bot.forceMove(start)
+	brain.bot_traitor = TRUE //only so that it isn't taken for the mech miner (is_mech_miner()): this is the miner on foot
+	// Everything for the trip down (miner_missing_gear()), the mask on and the tank on the belt, as a miner leaves the lockers
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/storage/backpack/explorer(bot), ITEM_SLOT_BACK)
+	bot.put_in_hands(new /obj/item/pickaxe(bot))
+	bot.put_in_hands(new /obj/item/gun/energy/kinetic_accelerator(bot))
+	bot.equip_to_slot_or_del(new /obj/item/t_scanner/adv_mining_scanner(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/survivalcapsule(bot), ITEM_SLOT_RPOCKET)
+	give_tank()
+	log_line("at [bot_coord(bot)], ready [brain.ready_for_lavaland()], missing [brain.miner_missing_gear()]")
+
+/// The tank, on the belt, as full as tank_fill says.
+/datum/bot_scenario/miner_trips/proc/give_tank()
+	var/obj/item/tank/internals/tank = new /obj/item/tank/internals/emergency_oxygen/engi(bot)
+	bot.equip_to_slot_or_del(tank, ITEM_SLOT_BELT)
+	if(tank_fill < 1)
+		// the gauge read full when it was handed out (tank_needs_refill()), and it's down to tank_fill of that now
+		brain.last_seen_internals_tank = tank
+		brain.internals_tank_max_pressure_seen = tank.air_contents.return_pressure()
+		tank.air_contents.parse_gas_string("o2=[round(tank_fill * brain.internals_tank_max_pressure_seen * tank.volume / (R_IDEAL_GAS_EQUATION * T20C), 0.01)];TEMP=293.15")
+	log_line("tank [tank] at [round(tank.air_contents.return_pressure())] kPa")
+
+/datum/bot_scenario/miner_trips/make_goal()
+	return null
+
+/datum/bot_scenario/miner_trips/release_run()
+	if(!isnull(saved_weather_levels))
+		SSweather.eligible_zlevels = saved_weather_levels
+		saved_weather_levels = null
+	. = ..()
+
+/// Where a thing is, for the landings: the station, Lavaland, or between.
+/datum/bot_scenario/miner_trips/proc/place_of(atom/A)
+	if(is_station_level(A.z))
+		return "station"
+	if(is_mining_level(A.z))
+		return "lavaland"
+	return "between"
+
+/datum/bot_scenario/miner_trips/check()
+	if(not_applicable)
+		log_line("not applicable: this map has no mining dock")
+		return BOT_GYM_PASS
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// The mining duty's look, as it comes round for a miner with nothing on (goals/mining.dm)
+	if(world.time >= next_look && brain.state != BOT_STATE_GOAL && !brain.current_goal && !brain.goal_chain_pending)
+		next_look = world.time + 3 SECONDS
+		var/datum/bot_duty/mining/duty = bot_duty_of(/datum/bot_duty/mining)
+		var/started = duty.try_start(brain)
+		if(started != last_started)
+			last_started = started
+			log_line("the mining round's look: [started ? "started [brain.current_goal?.type]" : "nothing"] (storm [bot_storm_over(bot.z) ? "yes" : "no"], paralysed [bot.incapacitated() ? "yes" : "no"])")
+	var/here = place_of(bot)
+	if(here != "between" && here != place_of_last)
+		landings += list(list(here, world.time))
+		var/was = place_of_last
+		place_of_last = here
+		log_line("landed at the [here]")
+		var/n = length(landings)
+		if(n >= 2)
+			var/list/before = landings[n - 1]
+			var/stayed = world.time - before[2]
+			var/limit = here == "station" ? BM5_MINER_STAY_DOWN : BM5_MINER_STAY_UP
+			if(stayed < limit && bot.health > bot.maxHealth * 0.5)
+				fail_reason = "turned round after [stayed / 10]s at the [was] (landed at the [here] again)"
+				return BOT_GYM_FAIL
+	return world.time > start_time + time_limit - 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/miner_trips/low_tank
+	name = "supply: miner trips: a tank at 40%"
+	desc = "As the ordinary kit, but the tank's down to 40%: between the station's 'running out' (a quarter) and Lavaland's 'time to go back' (half). It fills the tank, or stays up; it doesn't ride down and straight back."
+	tank_fill = 0.4
+
+/datum/bot_scenario/miner_trips/big_tank
+	name = "supply: miner trips: a big tank carried in a hand"
+	desc = "The dispenser's full-size oxygen tank, which no pocket or belt takes, carried in a hand with the valve shut, the pickaxe and the accelerator in the bag: the way the miners of Bot Shift batch bm5_ev1 went down (runs 6 and 7). It breathes from it down there and stays to work."
+	var/obj/item/tank/internals/oxygen/big
+
+/datum/bot_scenario/miner_trips/big_tank/give_tank()
+	big = new(bot)
+	var/obj/item/storage/backpack/pack = bot.back
+	for(var/obj/item/I in bot.held_items)
+		SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, I, bot, TRUE)
+	bot.put_in_hands(big)
+	log_line("carrying [big] at [round(big.air_contents.return_pressure())] kPa, hands: [english_list(bot.held_items, "empty")]")
+
+/// A miner just up from a trip that came to nothing (down twenty seconds, home for a tank that was under half) rests up before it goes
+/// down again: whatever sent it home hasn't been seen to, and the same shuttle ride would end the same way. By name, so that the build
+/// from before the fix, which has no rest, runs it too and sets off at once.
+/datum/bot_scenario/miner_trips/rests_after_a_short_trip
+	name = "supply: miner trips: up from a trip of twenty seconds, it rests"
+	desc = "A Shaft Miner with all its kit at the mining dock that has just come up from twenty seconds on Lavaland for its tank. The mining round's looks over the next minute and a half don't send it down again."
+	time_limit = 100 SECONDS
+	var/set_down = FALSE
+
+/datum/bot_scenario/miner_trips/rests_after_a_short_trip/post_spawn()
+	. = ..()
+	if(not_applicable || setup_problem)
+		return
+	brain.mining_since = world.time - 20 SECONDS
+	if("mining_home_reason" in brain.vars)
+		brain.vars["mining_home_reason"] = "its tank is under half"
+	if(hascall(brain, "note_trip_home"))
+		call(brain, "note_trip_home")()
+	brain.mining_since = 0
+	log_line("rest until [("mining_rest_until" in brain.vars) ? brain.vars["mining_rest_until"] : "(no such thing)"]")
+
+/datum/bot_scenario/miner_trips/rests_after_a_short_trip/check()
+	if(not_applicable)
+		return BOT_GYM_PASS
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time >= next_look && brain.state != BOT_STATE_GOAL && !brain.current_goal && !brain.goal_chain_pending)
+		next_look = world.time + 3 SECONDS
+		var/datum/bot_duty/mining/duty = bot_duty_of(/datum/bot_duty/mining)
+		duty.try_start(brain)
+	var/datum/bot_goal/ride_mining_shuttle/ride = brain.current_goal
+	if(istype(ride) && ride.destination == "mining_away")
+		fail_reason = "set off for the mine again [(world.time - start_time) / 10] s after a trip of twenty seconds"
+		return BOT_GYM_FAIL
+	return world.time > start_time + time_limit - 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
