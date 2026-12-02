@@ -930,7 +930,7 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 				for(var/path in MF.req_components)
 					if(MF.req_components[path] > 0)
 						var/list/loose = bot_loose_parts(site, path)
-						var/obj/item/part = length(loose) ? loose[1] : find_carried_tool(path)
+						var/obj/item/part = find_carried_tool(path) || (length(loose) ? loose[1] : null) //what's in hand first: a bot holding one and going for another off the floor swapped the two for ever when its hands were full (bm5_after_1 run10, 430 pickups of one empty high-capacity cell)
 						return part ? list("put part in", MF, part) : null
 				return list("screw it shut", MF, /obj/item/screwdriver)
 	return null
