@@ -261,7 +261,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 /// machine in use) hasn't gone in two minutes, so each give-up with no batch made in between doubles the wait, up to ten minutes
 /// (bm5_ev1: one chemist gave it up 14 times in 30 minutes, every two).
 /datum/bot_goal/synthesize_medicine/on_give_up(datum/bot_brain/bot)
-	bot.release_chem_machine(master) //the machines it had claimed (the heater's own step lets go of its)
+	bot.release_chem_machines() //the heater and ChemMaster it had claimed
 	bot.chemistry_giveups++
 	bot.chemistry_gave_up_at = world.time
 	bot.chemistry_blocked_until = world.time + min(BOT_CHEM_RETRY_FIRST * (2 ** (bot.chemistry_giveups - 1)), BOT_CHEM_RETRY_LAST)
@@ -298,6 +298,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 
 /// A batch made resets the give-up count; an order is noted as filled, a beaker for somebody is carried over to them, and it's on to the next thing in the medical round.
 /datum/bot_goal/synthesize_medicine/on_success(datum/bot_brain/bot)
+	bot.release_chem_machines()
 	bot.chemistry_giveups = 0
 	bot.brew_beaker_override = null //goals/chem_lab.dm
 	if(recipe["request"])

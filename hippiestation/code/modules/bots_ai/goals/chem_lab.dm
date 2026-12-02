@@ -426,6 +426,14 @@ GLOBAL_LIST_EMPTY(bot_chem_machine_claims)
 /datum/bot_brain/proc/claim_chem_machine(obj/machinery/M)
 	GLOB.bot_chem_machine_claims[WEAKREF(M)] = list(WEAKREF(src), world.time + BOT_CHEM_MACHINE_LIMIT + 10 SECONDS)
 
+/// Done with every machine it holds a claim on (a batch that's over, made or given up: a syringe brew never goes through produce_medicine).
+/datum/bot_brain/proc/release_chem_machines()
+	for(var/datum/weakref/machine_ref in GLOB.bot_chem_machine_claims.Copy())
+		var/list/claim = GLOB.bot_chem_machine_claims[machine_ref]
+		var/datum/weakref/who_ref = claim[1]
+		if(!machine_ref.resolve() || !who_ref.resolve() || who_ref.resolve() == src)
+			GLOB.bot_chem_machine_claims -= machine_ref
+
 /// Done with the machine: the claim goes.
 /datum/bot_brain/proc/release_chem_machine(obj/machinery/M)
 	var/datum/weakref/machine_ref = WEAKREF(M)
