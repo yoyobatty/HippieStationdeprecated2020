@@ -1437,7 +1437,6 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	bot_say(owner, ";Chemistry, could Hydroponics get a beaker of [L.stat == "yield" ? "diethylamine" : "saltpetre"][L.stat == "bigger" ? " and one of diethylamine" : ""]? It's for breeding the [L.plantname].")
 
 // ---------------------------------------------------------------------------------------------
-// ---------------------------------------------------------------------------------------------
 // A mutant that bears nothing
 // ---------------------------------------------------------------------------------------------
 //
