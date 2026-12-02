@@ -174,3 +174,63 @@
 		fail_reason = "still holding the door, 22 seconds on, with nobody coming"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A conversation whose line is kept back (bot_threads.dm say_line(), bot_chatter.dm make_small_talk())
+// ---------------------------------------------------------------------------------------------
+
+/// bot_say() keeps back a line the bot has said lately (worth_saying()), and the conversation went on regardless: "Go on." and the punchline came
+/// after a setup nobody had heard, and the game log said "said" for all of it.
+/datum/bot_scenario/conversation_kept_back
+	name = "social: a conversation whose first line is kept back as a repeat ends there, and isn't answered"
+	desc = "Two crew stand together and one starts on a joke it has told lately (every one of them is in its said-lately list). That line is kept back, so nothing was said and the other one has nothing to answer: no \"Go on.\", no punchline, and no conversation left."
+	layout = list(
+		"#######",
+		"#B.b..#",
+		"#######")
+	time_limit = 14 SECONDS
+	var/mob/living/carbon/human/other
+	var/says = 0
+	var/started = FALSE
+
+/datum/bot_scenario/conversation_kept_back/issue_goal()
+	return
+
+/datum/bot_scenario/conversation_kept_back/post_spawn()
+	other = second_bot(first_marker("b"), "Ray Listener")
+	for(var/mob/living/carbon/human/H in list(bot, other))
+		if("speech_rules_in_gym" in H.bot_brain.vars)
+			H.bot_brain.vars["speech_rules_in_gym"] = TRUE
+	brain.threads_in_gym = TRUE
+	brain.thread_topic_wanted = "joke"
+	// Every way it can open any of them: said a moment ago
+	for(var/list/J in GLOB.bot_jokes)
+		for(var/lead in list("Heard a good one. ", "Okay, okay. ", ""))
+			LAZYSET(brain.said_lately, "[lead][J[1]]", world.time + 90 SECONDS)
+	RegisterSignal(other, COMSIG_MOB_SAY, PROC_REF(count_say))
+	addtimer(CALLBACK(src, PROC_REF(begin)), 2 SECONDS)
+
+/datum/bot_scenario/conversation_kept_back/proc/count_say(datum/source, list/speech_args)
+	SIGNAL_HANDLER
+	says++
+
+/datum/bot_scenario/conversation_kept_back/proc/begin()
+	if(result != BOT_GYM_PENDING || QDELETED(bot) || QDELETED(other))
+		return
+	started = brain.start_thread(other)
+
+/datum/bot_scenario/conversation_kept_back/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!started)
+		return BOT_GYM_PENDING
+	if(says)
+		fail_reason = "the other one answered a line nobody had said ([says] lines)"
+		return BOT_GYM_FAIL
+	if(brain.thread)
+		return BOT_GYM_PENDING //still waiting to find out it's been kept back
+	return world.time > start_time + 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/conversation_kept_back/on_timeout()
+	fail_reason = started ? "the conversation was still going with nothing said" : "never started a conversation"
+	return BOT_GYM_FAIL
