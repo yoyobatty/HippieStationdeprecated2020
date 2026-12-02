@@ -232,7 +232,7 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 	for(var/mob/living/simple_animal/S in GLOB.alive_mob_list)
 		if(!bot_loose_creature(S) || S.z != bot.owner.z || GLOB.bot_loose_slime_reports[get_area(S)] < world.time - 5 MINUTES || bot.taken_by_another(S))
 			continue
-		if(LAZYACCESS(bot.unreachable_creatures, S) > world.time) //tried, and there was no way to it from here
+		if(LAZYACCESS(bot.unreachable_creatures, WEAKREF(S)) > world.time) //tried, and there was no way to it from here
 			continue
 		var/dist = get_dist(bot.owner, S)
 		if(dist <= 60 && (!best || dist < best_dist))
@@ -241,7 +241,7 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 	return best ? bot.assign_goal(new /datum/bot_goal/put_down_slime(best)) : FALSE
 
 /datum/bot_brain
-	/// Loose creatures it tried for and found no way to: creature -> world.time it'll try again (loose_slimes duty)
+	/// Loose creatures it tried for and found no way to: weakref of the creature -> world.time it'll try again (loose_slimes duty)
 	var/list/unreachable_creatures
 
 /datum/bot_goal/put_down_slime
@@ -298,7 +298,7 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 		return TRUE
 	if(++no_route < 2)
 		return TRUE
-	LAZYSET(bot.unreachable_creatures, S, world.time + 3 MINUTES)
+	LAZYSET(bot.unreachable_creatures, WEAKREF(S), world.time + 3 MINUTES)
 	bot_log(bot, "no way to [S] from here - leaving it for one that can be got to")
 	return FALSE
 
@@ -369,7 +369,8 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 	return TRUE
 
 /datum/bot_step/paced/shoot_slime/finish(datum/bot_brain/bot)
-	var/mob/living/simple_animal/slime/S = bot.current_goal?.target
+	// Any creature, not only a slime: a carp it found no way to (go_after()) isn't "put down", and counted as done it was picked again at once.
+	var/mob/living/simple_animal/S = bot.current_goal?.target
 	return (!istype(S) || QDELETED(S) || S.stat == DEAD) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 #undef BOT_SLIMES_LET_OUT

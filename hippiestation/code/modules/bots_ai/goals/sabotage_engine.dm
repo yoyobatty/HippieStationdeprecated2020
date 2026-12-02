@@ -13,6 +13,9 @@
 // checklist again, setup_supermatter.dm). A loose ball everybody keeps clear of (bot_hazards.dm). Whether the engineers get there
 // in time is the round's business.
 
+/// Between one press of the accelerator's Add Strength button and the next.
+#define BOT_PA_CLICK_GAP 4
+
 /datum/bot_sabotage/engine
 	id = "engine"
 	name = "the engine let loose"
@@ -169,8 +172,14 @@
 		E.update_icon()
 	else if(istype(part, /obj/machinery/particle_accelerator/control_box))
 		var/obj/machinery/particle_accelerator/control_box/CB = part
-		while(CB.strength < CB.strength_upper_limit)
+		// A press of its Add Strength button each time round, a beat apart, as a player clicks it up. It was a while() loop of add_strength(), which
+		// does nothing once the box isn't assembled (a part wrenched off since it looked): the server never came back out of it.
+		if(CB.assembled && CB.strength < CB.strength_upper_limit)
+			usr = bot.owner
 			CB.add_strength()
+			if(CB.strength < CB.strength_upper_limit)
+				wait_for = BOT_PA_CLICK_GAP
+				return TRUE
 	else if(istype(part, /obj/machinery/atmospherics/components/binary/pump))
 		var/obj/machinery/atmospherics/components/binary/pump/P = part
 		P.on = FALSE
@@ -264,3 +273,5 @@ GLOBAL_VAR_INIT(bot_engine_loose_called, 0)
 		bot_log(B, "called in the loose [what] in [get_area_name(S, TRUE)]")
 		log_game("BOT ENGINE: [key_name(H)] called in the loose [what] at [AREACOORD(S)]")
 		return
+
+#undef BOT_PA_CLICK_GAP
