@@ -122,7 +122,7 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
 
 ## Gym scenarios
 
-`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker|seated: a bot sat out|give-ups:|barefoot:|stocking up:|route: a|dept: doors shut for a threat stay shut|stroll: the rooms it picks|dept: shut in a room too big" 1`
+`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker|seated: a bot sat out|give-ups:|barefoot:|stocking up:|route: a|dept: doors shut for a threat stay shut|stroll: the rooms it picks|dept: shut in a room too big|dept: asked to let somebody out" 1`
 
 Strolls (`stroll:` x4: no maintenance without an ID, no other department's rooms, yes for an engineer and with a maintenance ID), the idle
 record counts a sat stretch as sat and names the goal, state and pursuit the bot was in through it (`idle record:` x3; a stretch is written
@@ -152,8 +152,9 @@ that cover this area: `dept:`, `brig:`, `bar:`, `cold room`, `mutation`, `virus`
 - Bots stood about in another department's rooms for minutes (oddities.py "dept", bm5_after_1: 71) are almost all shut in: raiders and
   traitors who broke in and can't break out, errands that ended in a room that shut behind them, and prisoners in the Brig. A strolling bot
   past `wander_area_ok()` was none of the five worst. The walk out after a let out gave up at once for 27% of them; `let_out/attend()` now sends
-  it as an errand with the door as its way (`dept: shut in a room too big`). Still open: a let out that opens a windoor of an alcove
-  ("Firefighting equipment", Cargo) and not the door; raiders without a screwdriver and multitool stay in (`goals/greytide.dm`).
+  it as an errand with the door as its way (`dept: shut in a room too big`), and a let out no longer opens a windoor with a one-tile alcove
+  behind it (Cargo's "Firefighting equipment") for the room's door (`bot_room_beyond()`, `dept: asked to let somebody out`). Still open:
+  raiders without a screwdriver and multitool stay in (`goals/greytide.dm`).
 - Bots stand still more than the player: 39.9% of bot time in stills of 8 s or more against the player's 28.7% (bm5_after_1; 36.8% in bm5_ev1).
   Seated stills went from 8.3% to 14.8% of bot time and standing ones from 28.5% to 25.1%, the rest of the seated rise a relabel (the idle
   record counts the whole stretch). From the logs the desk sits are as many as before (955, 958) and 17% longer, the stroll sits 15% more
