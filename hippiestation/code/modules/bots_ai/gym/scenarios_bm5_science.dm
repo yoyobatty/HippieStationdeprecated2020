@@ -325,3 +325,68 @@
 	if(was_in && isturf(bot.loc))
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Limbs for Medbay (bot_collabs.dm, the roboticist's duty)
+// ---------------------------------------------------------------------------------------------
+
+/// Medbay already has the set, loose: the roboticist doesn't print another (bm5_ev1: every roboticist printed its own three, 62 prints,
+/// 35 of them given up). In a gym arena the arena is Medbay. Letters: R the fabricator, e metal, u a robotic right arm, y a left leg,
+/// z a right leg.
+/datum/bot_scenario/duty/robotics/limbs_there
+	name = "robotics: Medbay already has the limbs lying there, so the roboticist doesn't print its own set"
+	desc = "A fabricator with metal to hand and a robotic right arm, left leg and right leg already on the floor of the department's room. The roboticist leaves the limbs duty alone: no print."
+	duty_type = /datum/bot_duty/limbs_for_medbay
+	time_limit = 15 SECONDS
+	layout = list(
+		"##########",
+		"#B.R..uyz#",
+		"#........#",
+		"#e.......#",
+		"##########")
+
+/datum/bot_scenario/duty/robotics/limbs_there/setup()
+	..()
+	for(var/turf/T in markers["u"])
+		place("u", new /obj/item/bodypart/r_arm/robot(T))
+	for(var/turf/T in markers["y"])
+		place("y", new /obj/item/bodypart/l_leg/robot(T))
+	for(var/turf/T in markers["z"])
+		place("z", new /obj/item/bodypart/r_leg/robot(T))
+
+/datum/bot_scenario/duty/robotics/limbs_there/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(istype(brain.current_goal, /datum/bot_goal/print_limb) || istype(brain.current_goal, /datum/bot_goal/drop_off))
+		fail_reason = "went to print (or carry) limbs Medbay already had"
+		return BOT_GYM_FAIL
+	return world.time - start_time > 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Another roboticist has claimed the whole set: it isn't printed again. The claim is put in by name so the build before the fix compiles. (It
+/// isn't cleared at the end: runs share the list, and it runs out by itself.)
+/datum/bot_scenario/duty/robotics/limbs_claimed
+	name = "robotics: another roboticist is already printing Medbay's limbs, so this one doesn't print its own"
+	desc = "A fabricator with metal to hand, and the three Medbay limbs claimed by another roboticist. The roboticist leaves the limbs duty alone: no print."
+	duty_type = /datum/bot_duty/limbs_for_medbay
+	time_limit = 15 SECONDS
+	layout = list(
+		"##########",
+		"#B.R.....#",
+		"#........#",
+		"#e.......#",
+		"##########")
+
+/datum/bot_scenario/duty/robotics/limbs_claimed/setup()
+	..()
+	var/list/claims = GLOB.vars["bot_medbay_limbs_claimed"]
+	if(islist(claims))
+		for(var/limb_type in GLOB.bot_medbay_limbs)
+			claims[limb_type] = world.time + 5 MINUTES
+
+/datum/bot_scenario/duty/robotics/limbs_claimed/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(istype(brain.current_goal, /datum/bot_goal/print_limb))
+		fail_reason = "printed limbs another roboticist was already printing"
+		return BOT_GYM_FAIL
+	return world.time - start_time > 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
