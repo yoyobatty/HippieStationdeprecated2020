@@ -69,11 +69,14 @@ A miner rode the shuttle back and forth up to 18 times in 4 minutes (Bot Shift b
 5. A tank under half is first swapped for a fuller one the miner carries (`swap_to_fresh_tank()`), then filled (canister, dispenser): `eva_tank()` only looks
    at what is on the body, so a full tank in the bag read as "no air".
 6. An explorer after a landing gets up first too (`continue_exploring_round()`).
+7. A miner who came home for a tank under half and finds nothing up here to fill it with (no spare, canister or dispenser) doesn't go back down on the same
+   tank: it rests 2, 4, 8 minutes and looks again (`mining_came_for_air`, `mining_air_unfilled`).
 
 Related loops fixed in this review: the mech miner kept going for a Ripley it had no path to (`mech_errand` gives up -> `mining_ripley()` passes that Ripley over
 for 2, 4, 8, 16 minutes); a space explorer set out across space with its jetpack off nine times and crossed nine ruins off (`try_space_ruin()` now sends it back
 through the suit-up, whose last step switches the jetpack on); a cargo technician retried a crate it couldn't reach every minute (now 1, 2, 4, 8 minutes); a miner
-stood at a rock face for four game minutes watching a beast it couldn't shoot (`BOT_MINER_BEAST_LOOKS`).
+stood at a rock face for four game minutes watching a beast it couldn't shoot (`BOT_MINER_BEAST_LOOKS`), and another shot a goliath over a hundred times with its
+health never moving (`watch_fauna_fight()`: a dozen shots without a scratch and it leaves the beast be for three minutes).
 
 Legit loops that look like ping-pong in the scanners: the Ripley's pilot comes up with 150 ore, unloads, parks and goes down again
 (one trip is about 3 game minutes).

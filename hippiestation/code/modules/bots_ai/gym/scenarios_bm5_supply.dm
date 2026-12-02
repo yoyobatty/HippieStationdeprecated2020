@@ -87,6 +87,10 @@
 /datum/bot_scenario/miner_trips/make_goal()
 	return null
 
+/// Whether there's no air to be had anywhere (no canister, no dispenser): kept so every second, as the brain's own backoffs run out.
+/datum/bot_scenario/miner_trips
+	var/no_air_anywhere = FALSE
+
 /datum/bot_scenario/miner_trips/release_run()
 	if(!isnull(saved_weather_levels))
 		SSweather.eligible_zlevels = saved_weather_levels
@@ -111,6 +115,9 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	// The mining duty's look, as it comes round for a miner with nothing on (goals/mining.dm)
+	if(no_air_anywhere)
+		brain.no_refill_canister_until = world.time + 5 MINUTES
+		brain.next_dispenser_try = world.time + 5 MINUTES
 	if(world.time >= next_look && brain.state != BOT_STATE_GOAL && !brain.current_goal && !brain.goal_chain_pending)
 		next_look = world.time + 3 SECONDS
 		var/datum/bot_duty/mining/duty = bot_duty_of(/datum/bot_duty/mining)
@@ -421,3 +428,11 @@
 	if(G)
 		qdel(G)
 	. = ..()
+
+/// A tank under half that sent a miner home, and no canister or dispenser up here or at the outpost: it came and went every two and a half
+/// minutes, down on the half tank that had sent it home. Now it rests up here and tries to fill it again.
+/datum/bot_scenario/miner_trips/no_air_anywhere
+	name = "supply: miner trips: a tank that runs down below half down there and no air to be had anywhere"
+	desc = "A tank at 70% that is under half by the time it has been down a while, with every canister and dispenser out of reach. It goes down once, comes home when the half tank calls for it, and doesn't set off down on the same tank again."
+	tank_fill = 0.7
+	no_air_anywhere = TRUE

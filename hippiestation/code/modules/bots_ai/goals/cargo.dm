@@ -376,6 +376,9 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 			return TRUE
 		if(bot.assign_goal(new /datum/bot_goal/deliver_crate(parcel)))
 			return TRUE
+		// No way to their door just now (nowhere to walk to there, or no door found): the same crate was asked about at every look, a failed
+		// try and a log line each time (Bot Shift batch bm5_ev1 run5, Taylor Huang). It's left for a minute.
+		LAZYSET(bot.cargo_blocked, parcel, world.time + BOT_CARGO_CRATE_REST)
 	// Docked with nothing left to come off: the empty crates that came in on it back aboard first, a few a trip
 	if(bot_supply_shuttle_docked() && !bot_supply_shuttle_crates() && length(GLOB.bot_cargo_going_back) < 6)
 		var/obj/structure/closet/crate/empty = bot.empty_crate_to_return()
