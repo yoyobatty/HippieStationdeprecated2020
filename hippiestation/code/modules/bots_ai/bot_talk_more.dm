@@ -1,7 +1,12 @@
 // Things said to a bot's face that got nothing back, or a shrug: the user's own lines from three played rounds, said to a bot one at a
 // time (a local probe, 2026-11-07). "She's dead!", "truce", "don't kill me" and "you need healing" got nothing; "give me back my pda"
 // got "Mm.". Each now has an answer, from what the bot can actually see and has on it (answer_for(), bot_chatter.dm).
+//
+// Entry points: answer_for() (bot_chatter.dm) calls death_news(), peace_offered(), healing_offered(), give_back_theirs() and time_greeting();
+// bot_listen_for_booms() is called from the first bot's New() (bot_chatter.dm) and hooks COMSIG_GLOB_EXPLOSION; repair_hull.dm calls
+// bot_crew_noticed_breach().
 
+/// When a bot last took up somebody saying somebody's dead (bot_is_death_news()): one of a crowd does, not every one of them.
 GLOBAL_VAR_INIT(bot_death_news_taken, -100)
 
 /// "She's dead!", "there's a body"
@@ -64,6 +69,7 @@ GLOBAL_VAR_INIT(bot_death_news_taken, -100)
 			break
 	return pick("I haven't got [what].", "Not me, I haven't got [what].", "I don't have [what], sorry.")
 
+/// Whether `I` is on `H`: in a hand, or worn, or in one thing they're carrying or wearing.
 /proc/bot_is_carried(mob/living/carbon/human/H, obj/item/I)
 	return I && (I.loc == H || I.loc?.loc == H)
 
@@ -78,11 +84,14 @@ GLOBAL_VAR_INIT(bot_death_news_taken, -100)
 /// How near one has to be for it to be "that was close"
 #define BOT_BOOM_CLOSE 12
 
+/// Hears the explosions, set up with the first bot (bot_listen_for_booms()).
 GLOBAL_DATUM(bot_boom_listener, /datum/bot_boom_listener)
 /// When somebody last said something about one, so a string of them isn't a string of lines
 GLOBAL_VAR_INIT(bot_boom_said_at, -1000)
 
+/// What it says to an explosion near by.
 GLOBAL_LIST_INIT(bot_boom_close_lines, list("WHAT WAS THAT?!", "Whoa! That was close!", "What the hell was that?!", "Everyone okay?!", "Okay, that was too close."))
+/// What it says to one further off.
 GLOBAL_LIST_INIT(bot_boom_far_lines, list("What was that?", "Anyone else feel that?", "Was that an explosion?", "That sounded big.", "Somebody blew something up again."))
 
 /datum/bot_brain
@@ -96,6 +105,7 @@ GLOBAL_LIST_INIT(bot_boom_far_lines, list("What was that?", "Anyone else feel th
 	GLOB.bot_boom_listener = new
 	GLOB.bot_boom_listener.RegisterSignal(SSdcs, COMSIG_GLOB_EXPLOSION, TYPE_PROC_REF(/datum/bot_boom_listener, on_explosion))
 
+/// From COMSIG_GLOB_EXPLOSION: a moment on, whoever's nearest says what it was (bot_crew_heard_explosion()).
 /datum/bot_boom_listener/proc/on_explosion(datum/source, turf/epicenter, devastation_range, heavy_impact_range, light_impact_range)
 	SIGNAL_HANDLER
 	if(!epicenter || (devastation_range + heavy_impact_range + light_impact_range) < 1)
@@ -137,6 +147,7 @@ GLOBAL_LIST_INIT(bot_boom_far_lines, list("What was that?", "Anyone else feel th
 		if(second)
 			addtimer(CALLBACK(second, TYPE_PROC_REF(/datum/bot_brain, say_about_boom), heard[second]), rand(15, 40))
 
+/// Says one of the lines for how far off it was (within BOT_BOOM_CLOSE tiles is "close"), if it's still up to it.
 /datum/bot_brain/proc/say_about_boom(dist)
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || logged_off)
 		return
@@ -174,9 +185,12 @@ GLOBAL_LIST_INIT(bot_boom_far_lines, list("What was that?", "Anyone else feel th
 /// Area -> until when somebody's said there's a hole in it
 GLOBAL_LIST_EMPTY(bot_breach_called)
 
+/// A hole in the hull has opened at `T`: in a couple of seconds, whoever's nearest and can see it says so (bot_say_about_breach()).
 /proc/bot_crew_noticed_breach(turf/T)
 	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_say_about_breach), T), rand(20, 50))
 
+/// If `T` is still open to space, the nearest bot that can see it says where on the radio: once for the area in 90 seconds, and not every time (three
+/// in four).
 /proc/bot_say_about_breach(turf/T)
 	if(QDELETED(T) || !istype(T, /turf/open/space))
 		return //patched since

@@ -6,6 +6,8 @@
 // in_own_words() (bot_chatter.dm) runs every line a bot says through here. Not lines said in character (code words: a traitor
 // player listening has to recognise them), and not in the gym, whose scenarios read lines back word for word, unless a scenario
 // asks for it (typing_in_gym).
+//
+// Entry point: in_own_words() (bot_chatter.dm) calls type_out() on every line a bot says, from bot_say_now() (bot_chat.dm).
 
 /// What a casual typist writes for what a careful one would. Whole words or phrases, matched in lower case. Each bot uses some of
 /// them (typing_shortcuts): the sloppy ones most, the casual ones a few.
@@ -192,6 +194,7 @@ GLOBAL_LIST_INIT(bot_typing_neighbours, list(
 				return copytext(word, 1, at) + copytext(near, n, n + 1) + copytext(word, at + 1)
 	return null
 
+/// Whether the word is nothing but lower-case letters (a slip is only put in one of those).
 /proc/bot_typing_all_letters(word)
 	var/static/regex/letters = regex(@"^[a-z]+$")
 	return letters.Find(word)

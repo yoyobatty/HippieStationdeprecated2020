@@ -10,6 +10,9 @@
 //    takes in whoever's on its tile), a wait for somebody to walk past, and out with a honk (relaymove() from inside opens it).
 //
 // None of it while the station's in trouble: they're pastimes (bot_duties.dm station_in_trouble()).
+//
+// Entry points: three duties for the Clown, all pastimes (so never while the station's in trouble): clown_pie, clown_crayon and clown_ambush. Each
+// one's goal is a single staged job (staged_work()).
 
 /// Between one prank and the next, for one clown.
 #define BOT_PRANK_GAP (4 MINUTES)
@@ -24,6 +27,7 @@
 GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Security", "Chief Engineer", "Research Director", "Chief Medical Officer", "Quartermaster"))
 
 /datum/bot_brain
+	/// When it may start the next pie, drawing or ambush (BOT_PRANK_GAP).
 	var/next_prank = 0
 	/// When it last asked the kitchen for a pie.
 	var/pie_asked_at = -INFINITY
@@ -98,6 +102,8 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	interval_min = 300
 	interval_max = 900
 
+/// A mark in sight, and a pie to throw (carried, lying about, or asked of the Cook, once every 15 minutes): sets off. BOT_PRANK_GAP between one prank
+/// and the next.
 /datum/bot_duty/clown_pie/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_prank)
 		return FALSE
@@ -117,22 +123,28 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 /datum/bot_goal/clown_pie
 	lawful = TRUE
 	doing = "getting somebody with a cream pie"
+	/// Who it's after.
 	var/datum/weakref/mark_ref
 
+/// Getting `mark` with a pie.
 /datum/bot_goal/clown_pie/New(mob/living/carbon/human/mark)
 	. = ..()
 	mark_ref = WEAKREF(mark)
 	target = mark
 
+/// The mark, while they're still a fair one.
 /datum/bot_goal/clown_pie/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/mark = mark_ref?.resolve()
 	target = bot.fair_prank_mark(mark) ? mark : null
 
+/// One staged job (staged_work()).
 /datum/bot_goal/clown_pie/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Gets a pie if it has none, walks up to within BOT_PIE_RANGE with a clear shot, draws it, aims for a beat, throws, honks, and runs off (stage
+/// "thrown"; success once it's away).
 /datum/bot_goal/clown_pie/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/mob/living/carbon/human/mark = mark_ref?.resolve()
@@ -187,6 +199,7 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	interval_min = 600
 	interval_max = 1500
 
+/// A crayon about, and a clear bit of floor in a hallway or the bar: goes and draws something.
 /datum/bot_duty/clown_crayon/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_prank)
 		return FALSE
@@ -215,15 +228,18 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	lawful = TRUE
 	doing = "drawing on the floor"
 
+/// Drawing on `T`.
 /datum/bot_goal/crayon_art/New(turf/T)
 	. = ..()
 	target = T
 
+/// One staged job (staged_work()).
 /datum/bot_goal/crayon_art/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Gets a crayon if it has none, goes up to the spot, picks a drawing on the crayon's window, and draws it.
 /datum/bot_goal/crayon_art/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/turf/open/floor/F = target
@@ -271,6 +287,7 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	interval_min = 900
 	interval_max = 2400
 
+/// A locker in a hallway to hide in: takes it on.
 /datum/bot_duty/clown_ambush/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_prank)
 		return FALSE
@@ -304,22 +321,28 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "hiding in a locker"
+	/// When it shut the door on itself.
 	var/hid_at
 
+/// Hiding in `C`.
 /datum/bot_goal/locker_ambush/New(obj/structure/closet/C)
 	. = ..()
 	target = C
 
+/// One staged job (staged_work()).
 /datum/bot_goal/locker_ambush/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Never left shut in: opens up if it's inside.
 /datum/bot_goal/locker_ambush/on_give_up(datum/bot_brain/bot)
 	var/obj/structure/closet/C = target
 	if(istype(C) && bot.owner.loc == C)
 		C.open(bot.owner) //never left shut in
 
+/// "start": goes to the locker, opens it, steps in and shuts it behind it. "hiding": waits up to BOT_AMBUSH_WAIT for somebody fair to come within a
+/// tile of it, then out with a honk; nobody coming, out again.
 /datum/bot_goal/locker_ambush/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/obj/structure/closet/C = target

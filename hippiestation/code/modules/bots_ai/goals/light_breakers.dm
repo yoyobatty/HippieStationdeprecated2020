@@ -6,6 +6,9 @@
 // What it knows is what a player would: the shift notes name the department (everyone gets them as the round starts), and a
 // station room it's standing in with its lighting switched off is a room it can see is dark. It doesn't go looking at every
 // APC on the station.
+//
+// Entry points: the light_breakers duty for engineers, with find_tripped_apc() as its selector; the shift notes (station_looks/looks_wiring.dm) name
+// the department whose lighting is tripped.
 
 /datum/bot_brain
 	/// Station areas this bot has stood in with their lighting switched off, area -> TRUE
@@ -14,6 +17,7 @@
 	var/list/breaker_blocked
 	/// find_tripped_apc()'s door to ask the AI at for the APC it found, list(floor, door), for the goal it's handed to straight after
 	var/list/breaker_plan
+	/// How many it has put right, for the report.
 	var/breakers_reset = 0
 
 /// An APC with its lighting switched off at the panel: what an engineer can put right with a click. Off for want of power
@@ -124,6 +128,7 @@
 	interval_max = 900
 	priority = 5
 
+/// An APC it knows of with its lighting off (find_tripped_apc()): goes to put it back.
 /datum/bot_duty/light_breakers/try_start(datum/bot_brain/bot)
 	var/obj/machinery/power/apc/A = bot.find_tripped_apc()
 	var/list/plan = bot.breaker_plan
@@ -136,8 +141,10 @@
 	doing = "putting the lights back on"
 	/// Where to stand to ask the AI to open up, and the door: null if there's no asking to be done
 	var/turf/door_step
+	/// The door it's to ask the AI to open.
 	var/datum/weakref/door_ref
 
+/// Resetting `A`'s lighting. `plan` is where to ask the AI to open up, if its own ID won't.
 /datum/bot_goal/reset_light_breaker/New(obj/machinery/power/apc/A, list/plan)
 	. = ..()
 	target = A
@@ -145,10 +152,12 @@
 		door_step = plan[1]
 		door_ref = WEAKREF(plan[2])
 
+/// The APC, unless it's gone.
 /datum/bot_goal/reset_light_breaker/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
 
+/// Straight there, if its ID opens the way; or to the door, ask the AI, then in.
 /datum/bot_goal/reset_light_breaker/get_strategies(datum/bot_brain/bot)
 	. = list()
 	// Straight there, if its ID opens the way
@@ -169,10 +178,14 @@
 /// little apart, then it gives the job up for now.
 /datum/bot_step/paced/ask_ai_to_open
 	max_clicks = 4
+	/// When it stops waiting at the door.
 	var/until = 0
+	/// When it last asked.
 	var/asked_at = -INFINITY
+	/// How many times it has asked.
 	var/asks = 0
 
+/// Gives itself 70 seconds, nothing asked yet.
 /datum/bot_step/paced/ask_ai_to_open/start(datum/bot_brain/bot)
 	until = world.time + 70 SECONDS
 	asked_at = -INFINITY
@@ -184,6 +197,7 @@
 	var/datum/bot_goal/reset_light_breaker/G = bot.current_goal
 	return istype(G) ? G.door_ref?.resolve() : null
 
+/// Asks on the radio (twice at most, 30 seconds apart) and waits for the door to open.
 /datum/bot_step/paced/ask_ai_to_open/do_click(datum/bot_brain/bot)
 	var/obj/machinery/door/airlock/D = door(bot)
 	if(world.time > until || !D || QDELETED(D) || !D.density)
@@ -199,6 +213,7 @@
 	wait_for = 10
 	return TRUE
 
+/// The door's open: in. Otherwise it gives the job up for now.
 /datum/bot_step/paced/ask_ai_to_open/finish(datum/bot_brain/bot)
 	var/obj/machinery/door/airlock/D = door(bot)
 	if(D && !QDELETED(D) && !D.density)
@@ -207,14 +222,17 @@
 	bot_log(bot, "asked the AI to open [D || "the door"] for [bot.current_goal?.target] and nobody did")
 	return GOAL_STEP_FAIL
 
+/// On to the next in the same department while it's here.
 /datum/bot_goal/reset_light_breaker/on_success(datum/bot_brain/bot)
 	// The department has more than one APC as a rule: on to the next while it's here
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/light_breakers), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
+/// Leaves that APC alone for ten minutes.
 /datum/bot_goal/reset_light_breaker/on_give_up(datum/bot_brain/bot)
 	if(target)
 		LAZYSET(bot.breaker_blocked, REF(target), world.time + 10 MINUTES)
 
+/// It has an APC to go to.
 /datum/bot_strategy/light_breaker/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -223,13 +241,16 @@
 	max_clicks = 4
 	/// It was locked when the bot got there, so it's locked again after
 	var/unlocked_it = FALSE
+	/// The lighting's been set (or somebody else got there first): only the lock is left.
 	var/set_it = FALSE
 
+/// It has to be beside the APC.
 /datum/bot_step/paced/reset_light_breaker/start(datum/bot_brain/bot)
 	unlocked_it = FALSE
 	set_it = FALSE
 	return bot.owner.Adjacent(bot.current_goal?.target)
 
+/// A beat each: ID swipe to unlock the panel, Lighting to Auto, ID swipe to lock it again. An APC that was open is left as it was found.
 /datum/bot_step/paced/reset_light_breaker/do_click(datum/bot_brain/bot)
 	var/obj/machinery/power/apc/A = bot.current_goal?.target
 	if(!istype(A) || QDELETED(A) || !bot.owner.Adjacent(A))
@@ -261,6 +282,7 @@
 		A.togglelock(bot.owner)
 	return FALSE
 
+/// A success if the lighting's back on auto.
 /datum/bot_step/paced/reset_light_breaker/finish(datum/bot_brain/bot)
 	var/obj/machinery/power/apc/A = bot.current_goal?.target
 	if(!istype(A) || QDELETED(A) || A.lighting < 2)

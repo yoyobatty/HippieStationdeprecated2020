@@ -98,3 +98,10 @@
 #define BLOB_TACTIC_SPRAY (1<<2)
 /// Shrugs off explosions: no bomb on it
 #define BLOB_TACTIC_NO_BOMB (1<<3)
+
+// bm5 social
+/// Between one answer and the next from a bot to somebody talking to it: about as long as it takes to read what they said and start typing (bot_chatter.dm, bot_conversation.dm)
+#define BOT_ANSWER_GAP (2.5 SECONDS)
+/// How long a bot that has just reacted to something it overheard (not said to it) waits before reacting to another, 8 to 20 seconds (bot_chatter.dm, bot_conversation.dm)
+#define BOT_REACTION_GAP_MIN (8 SECONDS)
+#define BOT_REACTION_GAP_MAX (20 SECONDS)

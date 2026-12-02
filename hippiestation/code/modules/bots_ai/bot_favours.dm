@@ -6,6 +6,9 @@
 // Whether it does it (will_do_for()): a friend gets a yes, somebody it can't stand or doesn't trust a no, its boss an order. Everyone
 // else: how sociable it is, how much bother it is, and what it's in the middle of. Busy with work, it says "after this" and comes
 // when it's done, within a few minutes. The bigger the favour, the more it takes.
+//
+// Entry points: answer_for() (bot_chatter.dm) calls favour_asked() for what's said to the bot face to face or by name; handle_wander()
+// (bot_brain.dm) calls do_favour_later() once it's free for one it put off. Each favour is a goal of its own (guide, stay, deliver, fetch).
 
 /// How much bother a favour is (will_do_for())
 #define BOT_FAVOUR_SMALL 1
@@ -19,13 +22,21 @@
 #define BOT_GUIDE_SLACK 4
 
 /datum/bot_favour
+	/// What was asked: "guide", "stay" or "fetch".
 	var/kind
+	/// Who asked.
 	var/datum/weakref/asker
+	/// Their first name, for what it says.
 	var/asker_name
+	/// Where it's to take them (guide).
 	var/turf/place
+	/// What that place is called.
 	var/place_name
+	/// What it's to fetch (fetch).
 	var/item_type
+	/// What that's called.
 	var/item_name
+	/// When they asked: a favour put off is only done within BOT_FAVOUR_LATER of this.
 	var/asked_at
 
 /datum/bot_brain
@@ -103,10 +114,15 @@
 // Hearing one
 // ---------------------------------------------------------------------------------------------
 
+/// What asks to be shown the way somewhere ("take me to").
 GLOBAL_LIST_INIT(bot_favour_guide_words, list("take me to", "show me the way to", "show me where", "lead me to", "walk me to", "can you take me", "could you take me", "show me to", "guide me to"))
+/// What asks for something to be brought ("bring me").
 GLOBAL_LIST_INIT(bot_favour_bring_words, list("bring me", "get me", "fetch me", "grab me", "bring us", "get us", "can you get", "could you get", "can you bring", "could you bring", "bring a", "bring some", "bring the"))
+/// What asks it to stay where it is.
 GLOBAL_LIST_INIT(bot_favour_stay_words, list("wait here", "stay here", "stay put", "don't move", "dont move", "stay there", "wait there", "hold on here", "wait for me", "hold position"))
+/// What lets it go again.
 GLOBAL_LIST_INIT(bot_favour_release_words, list("you can go", "you can leave", "ok go", "okay go", "at ease", "dismissed", "carry on", "that's all", "thats all", "you're free", "youre free", "go on then"))
+/// What asks it to call somebody on the radio ("call security").
 GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "call sec", "get sec", "call the cops", "call an engineer", "get an engineer", "call engineering", "get engineering", "call a janitor", "get a janitor", "call the janitor", "get the janitor",
 	"tell security", "tell sec", "let security know", "alert security", "inform security", "call the doctor", "call a doctor", "get a doctor", "get the doctor", "call a medic", "get a medic", "call medbay", "tell medbay", "tell the doctor"))
 
@@ -271,17 +287,22 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 
 /datum/bot_goal/favour
 	lawful = TRUE
+	/// The favour it's doing.
 	var/datum/bot_favour/favour
+	/// Who asked it (the favour's own).
 	var/datum/weakref/asker
 
+/// Doing `F` for the one who asked.
 /datum/bot_goal/favour/New(datum/bot_favour/F)
 	. = ..()
 	favour = F
 	asker = F?.asker
 
+/// Where it goes: the place they named, or them.
 /datum/bot_goal/favour/resolve_target(datum/bot_brain/bot)
 	target = favour?.place || asker?.resolve()
 
+/// Always: what's asked was checked when it said yes.
 /datum/bot_strategy/favour/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
@@ -290,20 +311,27 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	. = ..()
 	doing = "showing [F.asker_name] the way to [F.place_name]"
 
+/// One paced step: walk there, a few tiles ahead of them.
 /datum/bot_goal/favour/guide/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new
 	S.steps = list(new /datum/bot_step/paced/guide())
 	return list(S)
 
 /datum/bot_step/paced/guide
+	/// How many looks it has stood waiting for them to catch up (120 and it gives them up).
 	var/waited = 0
+	/// When it next calls them on.
 	var/next_hurry = 0
+	/// It got to where it was taking them.
 	var/arrived = FALSE
 
+/// Six seconds' grace before it first calls them on.
 /datum/bot_step/paced/guide/start(datum/bot_brain/bot)
 	next_hurry = world.time + 6 SECONDS //a moment to get going before it calls them on
 	return TRUE
 
+/// A look every half second: stops for them when they fall more than BOT_GUIDE_SLACK behind (and calls them on every 15 seconds), goes on when
+/// they've caught up, and ends there, or if they're lost (20 tiles, another level, a minute of waiting).
 /datum/bot_step/paced/guide/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/favour/G = bot.current_goal
 	var/mob/living/asker = G?.asker?.resolve()
@@ -331,6 +359,7 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 		bot.pursue(dest, "follow", force = TRUE)
 	return TRUE
 
+/// Says it's there, if it got there with them.
 /datum/bot_step/paced/guide/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	var/datum/bot_goal/favour/G = bot.current_goal
@@ -340,27 +369,34 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 
 /// "Wait here": it stays put a couple of minutes, or until it's told it can go.
 /datum/bot_goal/favour/stay
+	/// Told it can go.
 	var/dismissed = FALSE
 
+/// Waiting where it stands for `F`'s asker.
 /datum/bot_goal/favour/stay/New(datum/bot_favour/F)
 	. = ..()
 	doing = "waiting here for [F.asker_name]"
 
+/// Where it stands.
 /datum/bot_goal/favour/stay/resolve_target(datum/bot_brain/bot)
 	target = get_turf(bot.owner)
 
+/// One paced step: stay put.
 /datum/bot_goal/favour/stay/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new
 	S.steps = list(new /datum/bot_step/paced/stay_put())
 	return list(S)
 
 /datum/bot_step/paced/stay_put
+	/// When it stops waiting.
 	var/until = 0
 
+/// Starts the clock: BOT_FAVOUR_STAY.
 /datum/bot_step/paced/stay_put/start(datum/bot_brain/bot)
 	until = world.time + BOT_FAVOUR_STAY
 	return TRUE
 
+/// Stays, a look every two seconds, until it's told it can go or the time's up.
 /datum/bot_step/paced/stay_put/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/favour/stay/G = bot.current_goal
 	if(!istype(G) || G.dismissed || world.time >= until)
@@ -373,18 +409,24 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	. = ..()
 	doing = "taking [F.asker_name] \a [F.item_name]"
 
+/// Where it goes: the one it's bringing it to.
 /datum/bot_goal/favour/deliver/resolve_target(datum/bot_brain/bot)
 	target = asker?.resolve()
 
+/// One paced step: hand it over.
 /datum/bot_goal/favour/deliver/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new
 	S.steps = list(new /datum/bot_step/paced/hand_over())
 	return list(S)
 
 /datum/bot_step/paced/hand_over
+	/// It put it down for them.
 	var/given = FALSE
+	/// Looks spent getting to them (90 and it gives up).
 	var/tries = 0
 
+/// Walks up to them and sets what they asked for down at their feet (hands are all the game has for passing something over). Gives up if they're gone
+/// or it's tried 90 times.
 /datum/bot_step/paced/hand_over/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/favour/deliver/G = bot.current_goal
 	var/mob/living/asker = G?.asker?.resolve()
@@ -404,6 +446,7 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	given = TRUE
 	return FALSE
 
+/// Says it, and logs it, if it was handed over.
 /datum/bot_step/paced/hand_over/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	var/datum/bot_goal/favour/deliver/G = bot.current_goal
@@ -414,13 +457,16 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 
 /// Fetching something for somebody: once it's got it, it takes it to them.
 /datum/bot_goal/acquire_item_type/for_someone
+	/// The favour it's fetching for.
 	var/datum/bot_favour/favour
 
+/// Got it: takes it to them (deliver_favour()).
 /datum/bot_goal/acquire_item_type/for_someone/on_success(datum/bot_brain/bot)
 	. = ..()
 	var/datum/bot_favour/F = favour
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, deliver_favour), F))
 
+/// Carries what it fetched to whoever asked for it, if they're still about and it still has it.
 /datum/bot_brain/proc/deliver_favour(datum/bot_favour/F)
 	if(!F?.asker?.resolve() || !find_carried_tool(F.item_type))
 		return
