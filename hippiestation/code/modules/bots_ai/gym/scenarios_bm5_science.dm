@@ -193,7 +193,7 @@
 	var/mob/living/carbon/human/volunteer
 
 /datum/bot_scenario/duty/nanites_unreachable/setup()
-	var/obj/machinery/nanite_chamber/chamber = place("N", new /obj/machinery/nanite_chamber(first_marker("N")))
+	place("N", new /obj/machinery/nanite_chamber(first_marker("N")))
 	var/obj/machinery/computer/nanite_chamber_control/K = place("K", new /obj/machinery/computer/nanite_chamber_control(first_marker("K")))
 	K.find_chamber()
 	SSresearch.science_tech.research_node_id("nanite_base", TRUE)
@@ -233,5 +233,31 @@
 		return BOT_GYM_FAIL
 	if(brain.experiment_blocked_until) //set only when a sitting is given up
 		fail_reason = "went for a part it couldn't reach and gave the goal up"
+		return BOT_GYM_FAIL
+	return world.time - start_time > 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Xenobiology (goals/xenobiology.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// The slime console behind a wall with no door, the cubes on the bot's side: no fetch of the box, no walk, no give-up (bm5_ev1 run12: the
+/// processor given up four times, "no path to the floor (Xenobiology Lab)"). Letters as the other slime scenarios: X the console, y a slime
+/// behind glass, k the cubes, n the camera.
+/datum/bot_scenario/duty/slimes/walled_off
+	name = "xenobiology: a slime console it has no way to isn't gone for, with the cubes in reach"
+	desc = "The cubes on the bot's side, the console and the pen behind a wall with no door. The scientist leaves the lab alone: no goal is started and given up."
+	time_limit = 12 SECONDS
+	layout = list(
+		"###########",
+		"#B.k#..X..#",
+		"#...#wwwww#",
+		"#...#y...n#",
+		"###########")
+
+/datum/bot_scenario/duty/slimes/walled_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.xeno_blocked_until) //set when an errand in the lab is given up
+		fail_reason = "went for a console it couldn't reach and gave the goal up"
 		return BOT_GYM_FAIL
 	return world.time - start_time > 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
