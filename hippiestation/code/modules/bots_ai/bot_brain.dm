@@ -50,6 +50,8 @@
 #define BOT_STROLL_POI_PERCENT 65
 #define BOT_STROLL_CANDIDATES 3
 #define BOT_STROLL_NEAR_PERCENT 50
+/// A room it strolled to isn't strolled to again for this long while there are others to go to (pick_poi_destination(), recent_strolls).
+#define BOT_STROLL_AGAIN (4 MINUTES)
 /// Out of a hundred: with nothing else to do, it goes for an item or a locker it can see (find_item_goal()) before strolling.
 #define BOT_STROLL_ITEM_PERCENT 25
 /// Out of a hundred: with a vending machine a couple of steps off, it goes and buys something before strolling (try_vend_snack()).
@@ -1372,12 +1374,20 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 	if(!length(GLOB.teleportlocs))
 		return null
 	var/list/options = list()
+	var/list/been_lately = list()
 	for(var/tries in 1 to BOT_WANDER_AREA_TRIES + BOT_STROLL_CANDIDATES) // a stroll somewhere it has no business is put back for another pick, not turned into a short one
 		var/area/candidate = pick_department_biased_area()
-		if(candidate && wander_area_ok(candidate) && !(candidate in options))
+		if(candidate && wander_area_ok(candidate) && !(candidate in options) && !(candidate in been_lately))
+			// Not the room it strolled to a minute or two ago while there's another: with the nearer rooms favoured, a bartender went bar,
+			// kitchen, bar, kitchen, seven times in seven minutes (Bot Shift batch bm5_after_2 run7, Harper Nwosu; "placeloop" in oddities.py)
+			if(LAZYACCESS(recent_strolls, candidate) > world.time)
+				been_lately += candidate
+				continue
 			options += candidate
 			if(length(options) >= BOT_STROLL_CANDIDATES)
 				break
+	if(!length(options))
+		options = been_lately //nowhere else it may go: the same room again, then
 	if(!length(options))
 		return null
 	var/area/AR = options[1]
@@ -1401,9 +1411,20 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 			if(locate(/obj/structure/chair) in T)
 				chair_turfs += T
 		. = random_wanderable_turf(chair_turfs, AR)
-		if(.)
-			return
-	return random_wanderable_turf(turfs.Copy(), AR)
+	if(!.)
+		. = random_wanderable_turf(turfs.Copy(), AR)
+	if(.)
+		note_stroll_to(AR)
+
+/// The rooms strolled to lately -> until when a stroll passes them over (pick_poi_destination()). A handful at most: old ones are dropped.
+/datum/bot_brain/var/list/recent_strolls
+
+/// Remembers a room a stroll set off for, and forgets the ones it's free to go back to.
+/datum/bot_brain/proc/note_stroll_to(area/AR)
+	for(var/area/old as anything in recent_strolls)
+		if(recent_strolls[old] <= world.time)
+			recent_strolls -= old
+	LAZYSET(recent_strolls, AR, world.time + BOT_STROLL_AGAIN)
 
 /// A random turf from the list that's in the area and fine to wander to, or null if none is. Takes apart the list it's given.
 /datum/bot_brain/proc/random_wanderable_turf(list/turfs, area/inside)
@@ -1641,6 +1662,7 @@ GLOBAL_LIST_INIT(bot_snack_vendors, typecacheof(list(
 #undef BOT_STROLL_SIT_TIME
 #undef BOT_STROLL_POI_PERCENT
 #undef BOT_STROLL_CANDIDATES
+#undef BOT_STROLL_AGAIN
 #undef BOT_STROLL_NEAR_PERCENT
 #undef BOT_STROLL_ITEM_PERCENT
 #undef BOT_STROLL_SNACK_PERCENT
