@@ -266,8 +266,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// for no reason it could have had up there (it's the gear, the tank, nothing at all), has made a trip that shouldn't be repeated at once:
 /// it rests up here, twice as long after each one in a row, and says so. A full satchel, the shift ending and a boss's chest are reasons, and a
 /// trip for one of those is a trip however short. Hurt is not one when the trip was short: patched up at the station (self_heal) and sent
-/// down again at 95%, a miner lost 80 health on each ride aboard the shuttle and came straight back for another patching, fourteen z-level
-/// changes in two minutes, until it died in the cabin (Bot Shift batch bm5_before_1 run12, Marlow Singh, 37:42-39:55).
+/// down again at 95%, a miner losing 80 health a ride (the whole crew was dying that shift) came straight back for another patching, fourteen
+/// z-level changes in two minutes, until it died (Bot Shift batch bm5_before_1 run12, Marlow Singh, 37:42-39:55).
 /datum/bot_brain/proc/note_trip_home()
 	megafauna_loot_home = FALSE //home with it: only the hunt duty cleared this, up to a minute on, and it sent the miner down and straight back up in the meantime
 	var/why = mining_home_reason

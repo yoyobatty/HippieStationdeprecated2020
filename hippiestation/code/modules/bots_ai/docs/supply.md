@@ -114,8 +114,9 @@ Defines at the top of each file (named `BOT_MINER_*`, `BOT_MECH_*`, `BOT_TENDRIL
 
 - Why a miner turned for home was not logged before this review: the next shift batch will show it (`heading back up:` lines). If a ping-pong
   is still seen, `tools/bot_gym/shuttle_pingpong.py` and those lines say which reason sent it.
-- The mining shuttle cabin hurt miners badly in bm5_before_1 run12 (Marlow Singh lost 80 health a ride, 14 z-level changes in 2 minutes, died aboard). Cause not found:
-  the cabin's air or the parked Ripley. The guards above bound the loop; the cabin itself is Atmos' and the shuttle code's to look at.
+- bm5_before_1 run12, Marlow Singh: 14 z-level changes in 2 minutes at the end of a shift in which the crew was dying (a medibot: "Everyone's dropping like flies";
+  Marlow lost about 2 health a second wherever he was, shuttle, station or mine, and nothing in the attack log). He was patched up to 95%, sent down, sent home hurt, again. What was killing
+  the crew was not found (not the shuttle's air: in the gym a bot landing on it breathes 101 kPa). The rest after a short trip bounds the loop; a hurt miner still comes home when it's hurt.
 - A miner carrying two tanks (a nearly empty one in a pocket, a full one in a hand) breathes from whichever the valve code picked at the moment: the gauge
   (`tank_needs_refill()`, refill_internals.dm) reads that tank only.
 - The miner's rest after a short trip is a fixed ladder; nothing says "the reason is gone, go now".
