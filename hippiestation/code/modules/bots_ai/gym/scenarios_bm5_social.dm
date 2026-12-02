@@ -60,3 +60,58 @@
 /datum/bot_scenario/chat/bump_apologies/on_timeout()
 	fail_reason = bumps ? "timed out" : "never got bumped"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// A delivered crate under its MULE (bot_collabs.dm collect_delivery)
+// ---------------------------------------------------------------------------------------------
+
+/// Batch bm5_ev1, runs 2 and 8: the MULE sets a crate down on its own tile and sits there a while; the crate won't open with it stood on it (closets.dm
+/// can_open()). Three crew went for the glass sheets crate at Medbay's beacon four times each in ten minutes, each time "interact" failed.
+/datum/bot_scenario/duty/collect_under_mule
+	name = "social: a delivered crate with the MULE still stood on it is left, then unpacked once it's gone"
+	desc = "Silver for Science is on the floor under the MULE that set it down. The scientist leaves it be while the MULE's there (no goal on it, nothing given up for two minutes), and opens it and takes the silver out once the MULE has driven off."
+	duty_type = /datum/bot_duty/collect_delivery
+	job = "Scientist"
+	time_limit = 60 SECONDS
+	layout = list(
+		"##########",
+		"#B....Q..#",
+		"##########")
+	var/obj/structure/closet/crate/crate
+	var/mob/living/simple_animal/bot/mulebot/mule
+	var/leaves_at
+
+/datum/bot_scenario/duty/collect_under_mule/setup()
+	arena_area.department = "science"
+	mule = new(first_marker("Q"))
+	mule.auto_return = FALSE
+	mule.home_destination = null
+	crate = new(get_turf(mule))
+	crate.name = "silver sheets crate"
+	new /obj/item/stack/sheet/mineral/silver(crate, 20)
+	GLOB.bot_delivered_crates[crate] = list("science", null)
+
+/datum/bot_scenario/duty/collect_under_mule/post_spawn()
+	leaves_at = world.time + 12 SECONDS
+
+/datum/bot_scenario/duty/collect_under_mule/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(get_turf(mule) == get_turf(crate))
+		if(istype(brain.current_goal, /datum/bot_goal/unpack_crate) || LAZYACCESS(brain.unpack_blocked, REF(crate)))
+			fail_reason = "went for the crate with the MULE stood on it, and it wouldn't open"
+			return BOT_GYM_FAIL
+		if(world.time >= leaves_at)
+			mule.forceMove(get_step(mule, EAST)) //driven off
+		return BOT_GYM_PENDING
+	if(!(crate in GLOB.bot_delivered_crates) && crate.opened)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/collect_under_mule/on_timeout()
+	fail_reason = crate.opened ? "opened it but left it on the list" : "never opened the crate once the MULE had gone"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/collect_under_mule/release_run()
+	GLOB.bot_delivered_crates -= crate
+	return ..()
