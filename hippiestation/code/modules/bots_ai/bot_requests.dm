@@ -159,9 +159,7 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 
 /// One call: who wants whom, and where.
 /datum/bot_request
-	/// What it's a call for.
 	var/datum/bot_request_kind/kind
-	/// Who's calling.
 	var/datum/weakref/caller_ref
 	/// Put out on the radio and never got out (bot_radio.dm bot_offer_if_heard()): nobody knows of it to take it up. Kept till it lapses,
 	/// so the caller doesn't make it again and again.
@@ -592,10 +590,8 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 
 /datum/bot_goal/answer_call
 	lawful = TRUE
-	/// The call it's answering.
 	var/datum/bot_request/request
 
-/// Answering `R`: its kind says what it's doing.
 /datum/bot_goal/answer_call/New(datum/bot_request/R)
 	. = ..()
 	request = R
@@ -651,7 +647,6 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	/// When it last asked on the radio.
 	var/asked_at = -INFINITY
 
-/// Gives itself 75 seconds to be let in.
 /datum/bot_step/paced/ask_let_in/start(datum/bot_brain/bot)
 	until = world.time + 75 SECONDS
 	return TRUE
@@ -701,7 +696,6 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			return
 		bot.say_after_typing(bot_radio_prefix(request.radio_freq) + pick("I can't get to you.", "Can't get in there, sorry.", "No way through to you from here."))
 
-/// It has somewhere to go.
 /datum/bot_strategy/answer_call/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -789,7 +783,6 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return FALSE
 	return !!door_for(bot, R)
 
-/// The door itself.
 /datum/bot_request_kind/let_out/where_to_go(datum/bot_brain/bot, datum/bot_request/R)
 	return door_for(bot, R)
 
@@ -879,21 +872,17 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 /datum/bot_goal/hold_door
 	lawful = TRUE
 	doing = "holding a door for somebody"
-	/// Who the door's held for.
 	var/datum/weakref/for_ref
 
-/// Holding `D` open for `who`.
 /datum/bot_goal/hold_door/New(obj/machinery/door/airlock/D, mob/living/who)
 	. = ..()
 	target = D
 	for_ref = WEAKREF(who)
 
-/// The door, unless it's gone.
 /datum/bot_goal/hold_door/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
 
-/// The one paced step.
 /datum/bot_goal/hold_door/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/robotics/S = new
 	S.steps = list(new /datum/bot_step/paced/hold_door())

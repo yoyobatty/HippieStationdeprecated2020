@@ -101,12 +101,9 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "taking a crate round"
-	/// The supply pack the crate is of.
 	var/pack_type
-	/// Where it's to leave it, outside the department's door.
 	var/turf/doorstep
 
-/// Delivering `C`: what it holds is a supply pack some department's waiting for.
 /datum/bot_goal/deliver_crate/New(obj/structure/closet/crate/C)
 	. = ..()
 	target = C
@@ -123,7 +120,6 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 	if(!doorstep || !bot.can_walk_lawfully_to(doorstep))
 		target = null
 
-/// To the crate, take hold of it, pull it to the department's door, let go.
 /datum/bot_goal/deliver_crate/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cargo/S = new
 	var/datum/bot_step/move_to/to_door = new
@@ -195,18 +191,15 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 	/// What they want out of it (an item type), or null for anything.
 	var/wanted
 
-/// Opening `C` and taking `what` out of it (any item if null).
 /datum/bot_goal/unpack_crate/New(obj/structure/closet/crate/C, what)
 	. = ..()
 	target = C
 	wanted = what
 
-/// The crate, if it's still there.
 /datum/bot_goal/unpack_crate/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
 
-/// Walk up, open it, pick what it wants out.
 /datum/bot_goal/unpack_crate/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/interact(), new /datum/bot_step/pickup_from_target(wanted))
@@ -282,14 +275,10 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 /datum/bot_goal/drop_off
 	lawful = TRUE
 	doing = "dropping something off"
-	/// What it's taking.
 	var/obj/item/parcel
-	/// Whose counter: the department's area type.
 	var/area_type
-	/// What to call them on the radio.
 	var/for_whom
 
-/// Taking `I` to the counter of a department (`where`, an area type) for `who`, to be named on the radio.
 /datum/bot_goal/drop_off/New(obj/item/I, where, who)
 	. = ..()
 	parcel = I
@@ -301,7 +290,6 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 	if(!QDELETED(parcel))
 		target = bot.find_drop_off(area_type)
 
-/// Walk up and leave it on the table.
 /datum/bot_goal/drop_off/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/leave_parcel())
@@ -428,17 +416,13 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 /// Into the grinder with a poppy, a beaker under it, and what comes out is in the beaker. ChemMaster next, the same as anything else.
 /datum/bot_step/paced/grind_poppy
 	max_clicks = 6
-	/// The grinder it's using.
 	var/obj/machinery/reagentgrinder/grinder
-	/// It has pressed grind.
 	var/ground = FALSE
 
-/// Grinding at `G`.
 /datum/bot_step/paced/grind_poppy/New(obj/machinery/reagentgrinder/G)
 	. = ..()
 	grinder = G
 
-/// It's beside the grinder, and the grinder's free.
 /datum/bot_step/paced/grind_poppy/start(datum/bot_brain/bot)
 	ground = FALSE
 	return !QDELETED(grinder) && bot.owner.Adjacent(grinder) && !grinder.operating
@@ -507,10 +491,8 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "printing a limb"
-	/// What the goal prints.
 	var/limb_type
 
-/// Printing `what` at fabricator `F`.
 /datum/bot_goal/print_limb/New(obj/machinery/mecha_part_fabricator/F, what)
 	. = ..()
 	target = F
@@ -536,17 +518,13 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 
 /datum/bot_step/paced/print_limb
 	max_clicks = 120
-	/// What the step prints.
 	var/limb_type
-	/// It has pressed the build button.
 	var/started = FALSE
 
-/// Printing `what`.
 /datum/bot_step/paced/print_limb/New(what)
 	. = ..()
 	limb_type = what
 
-/// Nothing started yet.
 /datum/bot_step/paced/print_limb/start(datum/bot_brain/bot)
 	started = FALSE
 	return TRUE
@@ -578,7 +556,6 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	wait_for = 10
 	return TRUE
 
-/// Succeeds if it's carrying the limb.
 /datum/bot_step/paced/print_limb/finish(datum/bot_brain/bot)
 	return bot.find_carried_tool(limb_type) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -627,7 +604,6 @@ GLOBAL_VAR_INIT(bot_medbay_defib_printed, FALSE)
 	interval_min = 100
 	interval_max = 200
 
-/// Everybody but Security.
 /datum/bot_duty/call_backup/applies_to(datum/bot_brain/bot)
 	return !bot.is_security_job()
 
@@ -691,12 +667,9 @@ GLOBAL_VAR_INIT(bot_medbay_defib_printed, FALSE)
 
 /datum/bot_goal/deliver_crate/by_mule
 	doing = "sending a crate out on a MULE"
-	/// The MULE it's loading.
 	var/mob/living/simple_animal/bot/mulebot/mule
-	/// The delivery beacon it sends it to.
 	var/beacon_tag
 
-/// Sending `C` out on MULE `M` to the delivery beacon `beacon`.
 /datum/bot_goal/deliver_crate/by_mule/New(obj/structure/closet/crate/C, mob/living/simple_animal/bot/mulebot/M, beacon)
 	. = ..(C)
 	mule = M
@@ -707,7 +680,6 @@ GLOBAL_VAR_INIT(bot_medbay_defib_printed, FALSE)
 	if(QDELETED(target) || !GLOB.bot_cargo_deliveries[pack_type] || !beacon_tag || (!bot_mule_free(mule) && mule?.load != target))
 		target = null
 
-/// To the crate, take hold of it, up to the MULE, load it, open the controls and send it.
 /datum/bot_goal/deliver_crate/by_mule/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cargo/S = new
 	var/datum/bot_step/move_to/to_mule = new

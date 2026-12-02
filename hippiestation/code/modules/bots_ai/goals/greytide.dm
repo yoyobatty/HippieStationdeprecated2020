@@ -140,11 +140,9 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 /datum/bot_goal/tide/on_give_up(datum/bot_brain/bot)
 	bot.trouble_until = world.time + BOT_TIDE_HEAT
 
-/// Same.
 /datum/bot_goal/tide/on_success(datum/bot_brain/bot)
 	bot.trouble_until = world.time + BOT_TIDE_HEAT
 
-/// It has something to go for.
 /datum/bot_strategy/tide/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -202,11 +200,9 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 	interval_min = 300
 	interval_max = 900
 
-/// Greytiders only (and whoever a gym scenario tests).
 /datum/bot_duty/greytide/applies_to(datum/bot_brain/bot)
 	return bot.greytider || bot.gym_run
 
-/// A look every 30 to 90 seconds.
 /datum/bot_duty/greytide/next_look(datum/bot_brain/bot)
 	return rand(interval_min, interval_max)
 
@@ -301,13 +297,11 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 			target = nearest
 			return
 
-/// An extinguisher cabinet is opened; a toolbox is picked up.
 /datum/bot_goal/tide/arm_up/get_strategies(datum/bot_brain/bot)
 	if(istype(target, /obj/structure/extinguisher_cabinet))
 		return list(new /datum/bot_strategy/grab_from_extinguisher_cabinet())
 	return list(new /datum/bot_strategy/grab_item())
 
-/// Nothing's happened that anybody would hold against it.
 /datum/bot_goal/tide/arm_up/on_give_up(datum/bot_brain/bot)
 	return //nothing's happened that anybody would hold against it
 
@@ -335,7 +329,6 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	/// What it's going for first: something in the room, or the window that's in the way.
 	var/obj/first_target
 
-/// A spree in `where` (an area), or in the room the first thing it finds to break is in.
 /datum/bot_goal/tide/smash/New(area/where)
 	. = ..()
 	place = where
@@ -381,18 +374,15 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 			return nearest
 	return null
 
-/// Walk to the first thing to break, then the spree.
 /datum/bot_goal/tide/smash/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/tide/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/smash_spree())
 	return list(S)
 
-/// Puts the weapon away.
 /datum/bot_goal/tide/smash/on_success(datum/bot_brain/bot)
 	..()
 	bot.get_clear_of_the_scene()
 
-/// Puts the weapon away.
 /datum/bot_goal/tide/smash/on_give_up(datum/bot_brain/bot)
 	..()
 	bot.get_clear_of_the_scene()
@@ -406,11 +396,8 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 /// One swing a second at the best thing in reach, walking from one to the next, until the time's up or there's nothing left.
 /datum/bot_step/paced/smash_spree
 	max_clicks = 200
-	/// When the spree is over, whatever's left.
 	var/ends_at = 0
-	/// What it's swinging at now.
 	var/obj/mark
-	/// It has said its piece for this spree.
 	var/announced = FALSE
 	/// What the brain's count of things smashed was when the spree began: the spree is a success if it's gone up.
 	var/smashed_before = 0
@@ -529,17 +516,14 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	/// How many goes it has at them. Picked when it starts if this is left alone.
 	var/shoves = 0
 
-/// Shoving `mark`.
 /datum/bot_goal/tide/harass/New(mob/living/carbon/human/mark)
 	. = ..()
 	target = mark
 
-/// The mark, unless they're gone.
 /datum/bot_goal/tide/harass/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
 
-/// Walk up, then the shoves.
 /datum/bot_goal/tide/harass/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/tide/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/harass())
@@ -548,7 +532,6 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 /// A few shoves and a word or two. It's for them to take it further.
 /datum/bot_step/paced/harass
 	max_clicks = 10
-	/// How many shoves it has left.
 	var/turns = 0
 
 /// Picks how many goes (2 to 5 unless the goal says), and says something to them.
@@ -592,7 +575,6 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	interval_min = 1800
 	interval_max = 3600
 
-/// A banana or a peel on it and a door in sight: leaves a skin by the door.
 /datum/bot_duty/prank/try_start(datum/bot_brain/bot)
 	if(!bot_mischief_allowed())
 		return FALSE
@@ -609,12 +591,10 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 				return T
 	return null
 
-/// Leaving a skin on `spot`.
 /datum/bot_goal/tide/banana_skin/New(turf/spot)
 	. = ..()
 	target = spot
 
-/// Eats the banana if it has one, walks there, drops the skin.
 /datum/bot_goal/tide/banana_skin/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/tide/S = new
 	S.steps = list(new /datum/bot_step/paced/eat_the_banana(), new /datum/bot_step/move_to(), new /datum/bot_step/leave_the_skin())
@@ -625,7 +605,6 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	max_clicks = 10
 	optional = TRUE
 
-/// A bite at a time, one a second and a half, till only the skin's left.
 /datum/bot_step/paced/eat_the_banana/do_click(datum/bot_brain/bot)
 	var/obj/item/reagent_containers/food/snacks/grown/banana/B = bot.find_carried_tool(/obj/item/reagent_containers/food/snacks/grown/banana)
 	if(!B || !bot.use_item_on(B, bot.owner))
@@ -633,7 +612,6 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	wait_for = 15
 	return TRUE
 
-/// Drops the peel and, half the time, says something.
 /datum/bot_step/leave_the_skin/execute(datum/bot_brain/bot)
 	var/obj/item/grown/bananapeel/peel = bot.find_carried_tool(/obj/item/grown/bananapeel)
 	if(!peel || !bot.ready_in_hand(peel))

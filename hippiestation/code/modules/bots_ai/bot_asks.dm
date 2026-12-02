@@ -27,7 +27,6 @@
 /datum/bot_brain
 	/// Who it's talking with, and until when what they say is to it.
 	var/datum/weakref/talking_with
-	/// Until when talking_with's next lines are to it.
 	var/talking_until = 0
 	/// Stood still to listen to somebody who said "wait", until then.
 	var/talk_pause_until = 0
@@ -35,17 +34,14 @@
 	var/datum/weakref/talk_pause_for
 	/// A body somebody asked this doctor to clone (goals/cloning.dm), and until when.
 	var/datum/weakref/clone_wanted
-	/// Until when clone_wanted is the body to see to first.
 	var/clone_wanted_until = 0
 	/// Somewhere somebody asked this scientist to upgrade first (goals/rnd_bench.dm), and until when.
 	var/area/upgrade_wanted_in
-	/// Until when upgrade_wanted_in is where the upgrades start.
 	var/upgrade_wanted_until = 0
 	/// The last charge it was brigged on: what it says it's in for.
 	var/last_charge
 	/// A HoP that's asked somebody what they want access for: who, and until when the answer's to that.
 	var/datum/weakref/access_asker
-	/// Until when what access_asker says next is the answer to what it asked.
 	var/access_asked_until = 0
 
 /// Kind name -> when somebody last said there's nobody on it, so a radio full of crew doesn't all say it.
@@ -342,11 +338,9 @@ GLOBAL_LIST_INIT(bot_access_refused, list("armory", "armoury", "captain", "capta
 	needs_place = FALSE
 	doing = "seeing to somebody's access"
 
-/// Keeps what was said: consider_access_request() reads it for what the access is for.
 /datum/bot_request_kind/access/read_details(datum/bot_request/R, lower_msg)
 	R.detail = lower_msg
 
-/// The HoP weighs the request (consider_access_request()).
 /datum/bot_request_kind/access/attend(datum/bot_brain/bot, datum/bot_request/R)
 	bot.consider_access_request(R.caller_ref?.resolve(), R.detail, R.radio_freq)
 

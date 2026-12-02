@@ -49,7 +49,6 @@
 	SIGNAL_HANDLER
 	owner = null
 
-/// Lets go of the new_player and the preferences.
 /datum/bot_identity/Destroy()
 	owner = null
 	QDEL_NULL(fake_prefs)

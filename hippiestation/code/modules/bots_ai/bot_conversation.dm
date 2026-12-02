@@ -414,21 +414,17 @@ GLOBAL_LIST_EMPTY(bot_status_answered)
 	doing = "going to have a look at something"
 	/// Where it was sent to look.
 	var/turf/spot
-	/// Where it answers: the frequency of the question, or null for one asked to its face.
 	var/radio_freq
 
-/// Going to `T` to look at a department for somebody who asked, and answer on `freq` (null: aloud).
 /datum/bot_goal/check_on/New(turf/T, freq)
 	. = ..()
 	spot = T
 	target = T
 	radio_freq = freq
 
-/// The spot it was sent to.
 /datum/bot_goal/check_on/resolve_target(datum/bot_brain/bot)
 	target = spot
 
-/// Walk there like answering a call (/datum/bot_strategy/respond_to_call).
 /datum/bot_goal/check_on/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/respond_to_call())
 

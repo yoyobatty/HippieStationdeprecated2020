@@ -26,15 +26,12 @@
 	var/kind
 	/// Who asked.
 	var/datum/weakref/asker
-	/// Their first name, for what it says.
 	var/asker_name
 	/// Where it's to take them (guide).
 	var/turf/place
-	/// What that place is called.
 	var/place_name
 	/// What it's to fetch (fetch).
 	var/item_type
-	/// What that's called.
 	var/item_name
 	/// When they asked: a favour put off is only done within BOT_FAVOUR_LATER of this.
 	var/asked_at
@@ -292,13 +289,11 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	/// Who asked it (the favour's own).
 	var/datum/weakref/asker
 
-/// Doing `F` for the one who asked.
 /datum/bot_goal/favour/New(datum/bot_favour/F)
 	. = ..()
 	favour = F
 	asker = F?.asker
 
-/// Where it goes: the place they named, or them.
 /datum/bot_goal/favour/resolve_target(datum/bot_brain/bot)
 	target = favour?.place || asker?.resolve()
 
@@ -311,7 +306,6 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	. = ..()
 	doing = "showing [F.asker_name] the way to [F.place_name]"
 
-/// One paced step: walk there, a few tiles ahead of them.
 /datum/bot_goal/favour/guide/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new
 	S.steps = list(new /datum/bot_step/paced/guide())
@@ -322,10 +316,8 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	var/waited = 0
 	/// When it next calls them on.
 	var/next_hurry = 0
-	/// It got to where it was taking them.
 	var/arrived = FALSE
 
-/// Six seconds' grace before it first calls them on.
 /datum/bot_step/paced/guide/start(datum/bot_brain/bot)
 	next_hurry = world.time + 6 SECONDS //a moment to get going before it calls them on
 	return TRUE
@@ -359,7 +351,6 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 		bot.pursue(dest, "follow", force = TRUE)
 	return TRUE
 
-/// Says it's there, if it got there with them.
 /datum/bot_step/paced/guide/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	var/datum/bot_goal/favour/G = bot.current_goal
@@ -369,34 +360,27 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 
 /// "Wait here": it stays put a couple of minutes, or until it's told it can go.
 /datum/bot_goal/favour/stay
-	/// Told it can go.
 	var/dismissed = FALSE
 
-/// Waiting where it stands for `F`'s asker.
 /datum/bot_goal/favour/stay/New(datum/bot_favour/F)
 	. = ..()
 	doing = "waiting here for [F.asker_name]"
 
-/// Where it stands.
 /datum/bot_goal/favour/stay/resolve_target(datum/bot_brain/bot)
 	target = get_turf(bot.owner)
 
-/// One paced step: stay put.
 /datum/bot_goal/favour/stay/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new
 	S.steps = list(new /datum/bot_step/paced/stay_put())
 	return list(S)
 
 /datum/bot_step/paced/stay_put
-	/// When it stops waiting.
 	var/until = 0
 
-/// Starts the clock: BOT_FAVOUR_STAY.
 /datum/bot_step/paced/stay_put/start(datum/bot_brain/bot)
 	until = world.time + BOT_FAVOUR_STAY
 	return TRUE
 
-/// Stays, a look every two seconds, until it's told it can go or the time's up.
 /datum/bot_step/paced/stay_put/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/favour/stay/G = bot.current_goal
 	if(!istype(G) || G.dismissed || world.time >= until)
@@ -409,18 +393,15 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	. = ..()
 	doing = "taking [F.asker_name] \a [F.item_name]"
 
-/// Where it goes: the one it's bringing it to.
 /datum/bot_goal/favour/deliver/resolve_target(datum/bot_brain/bot)
 	target = asker?.resolve()
 
-/// One paced step: hand it over.
 /datum/bot_goal/favour/deliver/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new
 	S.steps = list(new /datum/bot_step/paced/hand_over())
 	return list(S)
 
 /datum/bot_step/paced/hand_over
-	/// It put it down for them.
 	var/given = FALSE
 	/// Looks spent getting to them (90 and it gives up).
 	var/tries = 0
@@ -446,7 +427,6 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	given = TRUE
 	return FALSE
 
-/// Says it, and logs it, if it was handed over.
 /datum/bot_step/paced/hand_over/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	var/datum/bot_goal/favour/deliver/G = bot.current_goal
