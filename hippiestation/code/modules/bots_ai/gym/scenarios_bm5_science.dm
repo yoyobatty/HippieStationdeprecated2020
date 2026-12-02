@@ -51,3 +51,49 @@
 		fail_reason = "went to the machine [length(sittings)] times for three parts"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Slime extracts (goals/xeno_extracts.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Hands full and the bag full, an extract lying about, and the beaker, plasma and dropper to find: it needs the beaker and the plasma
+/// through the grinder first, then the dropper, and only then the extract. Done in the old order (extract, beaker, plasma, dropper) it
+/// needed three things in two hands, set one down to take the next, and went back for it until the stage ran out of tries (bm5_ev1 run8,
+/// Toni Achebe: the purple extract given up four times in eleven minutes). Letters: e the metal extract on the floor, G a grinder,
+/// h a sheet of plasma, b an empty beaker, d a dropper, N a protolathe.
+/datum/bot_scenario/duty/xeno_extract_metal/hands_full
+	name = "xenobiology: hands and bag full, it still sets off the extract without setting things down and going back for them"
+	desc = "A spare extract and a flashlight in its hands, a bag with no room, a metal extract on the floor, a grinder, plasma, a beaker and a dropper. The extract is set off in one go: no stage given up, no extract or sheet left on the floor to go back for."
+	time_limit = 150 SECONDS
+	kit_hands = list(/obj/item/slime_extract/green, /obj/item/flashlight)
+	kit_backpack = list(/obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/pen)
+	layout = list(
+		"###########",
+		"#B..e..G..#",
+		"#..h.b.d..#",
+		"#........N#",
+		"###########")
+
+/datum/bot_scenario/duty/xeno_extract_metal/hands_full/setup()
+	for(var/turf/T in markers["e"])
+		place("e", new /obj/item/slime_extract/metal(T))
+	for(var/turf/T in markers["G"])
+		place("G", new /obj/machinery/reagentgrinder(T))
+	for(var/turf/T in markers["h"])
+		place("h", new /obj/item/stack/sheet/mineral/plasma(T, 3))
+	for(var/turf/T in markers["b"])
+		place("b", new /obj/item/reagent_containers/glass/beaker(T))
+	for(var/turf/T in markers["d"])
+		place("d", new /obj/item/reagent_containers/dropper(T))
+	for(var/turf/T in markers["N"])
+		lathe = new(T)
+		place("N", lathe)
+
+/datum/bot_scenario/duty/xeno_extract_metal/hands_full/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.xeno_extract_rest_until) //set only when an errand with the extracts is given up
+		fail_reason = "gave up on the extract"
+		return BOT_GYM_FAIL
+	var/datum/component/material_container/stores = lathe?.materials?.mat_container
+	return stores?.amount(MAT_METAL) ? BOT_GYM_PASS : BOT_GYM_PENDING
