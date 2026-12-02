@@ -53,6 +53,9 @@ GLOBAL_LIST_INIT(bot_duties, init_bot_duties())
 	/// A way of passing the time, neither work nor a need: a smoke, the arcade, a stroll round somebody else's department. Left alone
 	/// while the station's in trouble (station_in_trouble()).
 	var/pastime = FALSE
+	/// Its try_start() keeps the bot under a roof while an ash storm's on (bot_storm_over()), so it's asked while the bot waits one out:
+	/// what can be done indoors gets done meanwhile (shelter_from_storm's while_holding(), goals/mining.dm).
+	var/storm_aware = FALSE
 
 /// Whether this duty is this bot's: the jobs it names (null for everybody) against what the bot does for a living (work_role(), which a role-hopper's changes).
 /datum/bot_duty/proc/applies_to(datum/bot_brain/bot)
@@ -69,6 +72,10 @@ GLOBAL_LIST_INIT(bot_duties, init_bot_duties())
 /// Whether a bot this duty has waiting somewhere (bot_brain.holding_duty) should carry on waiting. Asked every tick.
 /datum/bot_duty/proc/keep_holding(datum/bot_brain/bot)
 	return FALSE
+
+/// A tick of the wait, while keep_holding() says it goes on: a look round now and then (idle_fidget(), bot_human.dm).
+/datum/bot_duty/proc/while_holding(datum/bot_brain/bot)
+	bot.idle_fidget()
 
 /// How long before this bot looks again. A slacker gets round to its work less often than a keen one.
 /datum/bot_duty/proc/next_look(datum/bot_brain/bot)

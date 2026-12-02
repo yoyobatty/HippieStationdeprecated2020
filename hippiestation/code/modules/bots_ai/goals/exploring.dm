@@ -49,6 +49,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	priority = 5
 	interval_min = 40
 	interval_max = 100
+	storm_aware = TRUE
 
 /datum/bot_duty/explore/applies_to(datum/bot_brain/bot)
 	return bot.pursuit == BOT_PURSUIT_EXPLORE && !bot.is_security_job()
@@ -68,7 +69,10 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	if((bot.work_role() in GLOB.medical_positions) && bot_casualty_waiting(bot.owner, bot.gym_run))
 		return FALSE
 	if(bot.on_lavaland())
-		if(bot_storm_over(bot.owner.z))
+		// An ash storm on, or on its way: out in it, the shelter duty has it. Under the outpost's roof, the suit goes on while it waits
+		// (shelter_from_storm/while_holding(), goals/mining.dm), and out it goes once the storm's passed.
+		var/storm = bot_storm_over(bot.owner.z)
+		if(storm && bot.out_in_the_open())
 			return FALSE
 		// The explorer suit out of the outpost's suit storage before going out, as a miner goes: armour against what's out there.
 		// Explorers walked out in their jumpsuits, and a watcher or a goliath had one in about the time it takes to read this.
@@ -77,10 +81,13 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			if(carried)
 				return bot.assign_goal(new /datum/bot_goal/dress_for_lavaland())
 			if(world.time >= bot.explorer_suit_tried_until)
-				bot.explorer_suit_tried_until = world.time + 10 MINUTES
 				var/obj/machinery/suit_storage_unit/unit = bot.explorer_suit_storage()
-				if(unit && bot.assign_goal(new /datum/bot_goal/explorer_suit_up(unit)))
-					return TRUE
+				if(!storm || (unit && bot.under_the_same_roof(unit))) //in a capsule out on the rock it waits for the storm to pass
+					bot.explorer_suit_tried_until = world.time + 10 MINUTES
+					if(unit && bot.assign_goal(new /datum/bot_goal/explorer_suit_up(unit)))
+						return TRUE
+		if(storm)
+			return FALSE //suited, it waits for the storm to pass
 		var/obj/effect/landmark/ruin/R = bot.explore_time_up() ? null : bot.ruin_to_explore()
 		if(!R)
 			if(!bot.explore_time_up())
@@ -127,6 +134,14 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			bot.explore_blocked_until = world.time + 5 MINUTES
 			return FALSE
 		return bot.assign_goal(new /datum/bot_goal/dress_for_lavaland())
+	// A tank under half is filled before it goes down, as the mining round has it (goals/mining.dm). The Ripley's pilot, out exploring, came
+	// up on 183 kPa, this sent it straight back down on that, and it suffocated aboard the shuttle at Lavaland (Bot Shift batch storm_after_1
+	// run1, Elliot Mbeki).
+	if(bot.tank_needs_refill())
+		if(bot.swap_to_fresh_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser())
+			return TRUE
+		bot.explore_blocked_until = world.time + 2 MINUTES //nowhere to fill it just now: not down there on what's left
+		return FALSE
 	if(bot.miner_resting()) //up from a trip that came to nothing: not straight back down (goals/mining.dm note_trip_home())
 		bot.explore_blocked_until = world.time + 2 MINUTES
 		return FALSE

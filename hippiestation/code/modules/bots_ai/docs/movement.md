@@ -76,7 +76,9 @@ whole area is the user's: a bot does what a player does with the same tools, at 
   (climb into a sleeper, dose itself until 80 health).
   "Hurt and nothing reachable to restock medical supplies with" is that step handing over to Medbay, not a loop.
 - `refill_internals`: canister, tank dispenser, or the stranded tank it left; fills to the target pressure; with none to be had it goes
-  to air.
+  to air. The once-a-second air check (`mind_air_supply()`) pauses the goal in hand for it once the tank's under half, but not a
+  shuttle ride, a Ripley errand, a run from something (`run_from`), the walk in out of a storm or a dig away through the rock: those
+  finish first unless the tank's running out (under a quarter).
 - `gear_up_for_eva`: the job's hardsuit, mask, boots, tank, jetpack in the order a person puts them on.
 - `fight_fire` / `clean_contamination` / `shelter_from_storm`: extinguisher or foam in hand and spray from outside the flames; the alarm's
   contaminated mode switched on, and off when the room reads clear (an alarm it can't reach is put by for five minutes); the nearest

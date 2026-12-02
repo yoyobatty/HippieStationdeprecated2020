@@ -36,6 +36,8 @@
 #define BOT_MINER_HURT 0.5
 /// A roof this near is run for, not sheltered from with a capsule.
 #define BOT_MINER_NEAR_COVER 8
+/// How far across the outpost, under its roof, somebody waiting out an ash storm walks for something (the suit storage, the Ripley).
+#define BOT_STORM_INDOOR_WALK 16
 /// Suffocation damage at which it does the same: something's wrong with the tank or the mask, and the base has air.
 #define BOT_MINER_SHORT_OF_BREATH 20
 /// How long a seam stays crossed off once a miner has found it can't be got at.
@@ -185,6 +187,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	jobs = list("Shaft Miner")
 	interval_min = 20
 	interval_max = 60
+	storm_aware = TRUE
 
 /datum/bot_duty/mining/next_look(datum/bot_brain/bot)
 	return rand(interval_min, interval_max) //once it has started, the next thing follows straight on, slacker or not
@@ -197,7 +200,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(bot.state == BOT_STATE_GOAL && bot.current_goal)
 		return FALSE
 	if(bot.on_lavaland())
-		if(bot_storm_over(bot.my_z()) && !bot.in_mech()) //nothing to a pilot (goals/mining_mech.dm)
+		// An ash storm on, or on its way: nothing to a pilot (goals/mining_mech.dm). Out in it, the shelter duty has it. Under a roof, it
+		// waits the storm out (shelter_from_storm below) and only what can be done indoors is done meanwhile: dressed, and the Ripley's
+		// pilot into the Ripley.
+		var/storm = !bot.in_mech() && bot_storm_over(bot.my_z())
+		if(storm && bot.out_in_the_open())
 			return FALSE
 		// Not on its feet yet (the landing knocks down whoever isn't buckled, and what they hold goes on the floor): nothing is decided from the
 		// floor. A look that fell in those seconds sent it to dress with no hands to do it with ("can't get the oxygen tank into a hand to put it
@@ -210,11 +217,17 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(!bot.ready_for_lavaland())
 			if(world.time >= bot.mining_gear_blocked_until && bot.assign_goal(new /datum/bot_goal/dress_for_lavaland()))
 				return TRUE
+			if(storm)
+				return FALSE //the ride up for them waits for the storm to pass, like the rest
 			if(bot.mining_home_said != "no mask or tank")
 				bot_log(bot, "heading back up: no mask or tank on me")
 				bot.mining_home_said = "no mask or tank"
 			bot.mining_home_reason = "no mask or tank"
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
+		// The pilot landed in a storm with the Ripley aboard: Charlie Vasquez stood on the shuttle beside it for the whole storm, held by the
+		// shelter duty (the user's round, 2026-12-02). In it, the ash is nothing (ash_storm/is_ash_immune()), and out it goes.
+		if(storm)
+			return bot.storm_proof_ride() && bot.mech_mining_on_lavaland()
 		if(bot.try_goliath_plates()) //goals/goliath_plates.dm: a goliath it killed, its hide onto the Ripley or the suit
 			return TRUE
 		if(bot.mech_mining_on_lavaland()) //goals/mining_mech.dm: the mech miner, in the Ripley
@@ -1144,6 +1157,60 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /datum/bot_duty/shelter_from_storm/keep_holding(datum/bot_brain/bot)
 	return bot.on_lavaland() && !bot.out_in_the_open() && bot_storm_over(bot.owner.z)
 
+/// Waiting out the storm under a roof. Every miner and explorer who landed in the round's first storm (Lavaland's weather starts with
+/// the round) stood on the shuttle's floor where it set down, for 30 s to almost two minutes, in nearly every shift of the batches
+/// bm5_after_2 and bm6_after_1, and the Ripley's pilot beside its Ripley (the user's round, 2026-12-02). Anybody waiting it out gets
+/// off the shuttle into the outpost, and gets on with what can be done indoors: dressed, the explorer suit on, the pilot into its
+/// Ripley (the storm_aware duties' own looks, on their own beat).
+/datum/bot_duty/shelter_from_storm/while_holding(datum/bot_brain/bot)
+	if(bot.pursuing_kind)
+		// A stroll picked in the second or two before the duty saw the storm (its looks come 1-2 s apart): not on out into it. A gym bot
+		// set off for the Lavaland Wastes with the storm coming, and the hold had left it walking.
+		if(bot.pursuing_kind == "wander" && !bot.is_under_cover(get_turf(bot.pursue_target)))
+			bot.stop_pursuit()
+		return //on its way in
+	var/loud = bot.gone_loud()
+	for(var/datum/bot_duty/D as anything in bot.my_duties(BOT_DUTY_WORK))
+		if(!D.storm_aware || world.time < bot.duty_next_check[D] || (loud && !is_type_in_typecache(D, GLOB.bot_duties_when_loud)))
+			continue
+		bot.duty_next_check[D] = world.time + D.next_look(bot)
+		if(D.try_start(bot))
+			return
+	if(bot_aboard_mining_shuttle(bot.owner) && world.time >= bot.storm_walk_in_at)
+		bot.storm_walk_in_at = world.time + 20 SECONDS
+		var/turf/spot = bot.storm_waiting_spot()
+		if(spot)
+			bot_log(bot, "waiting out the storm in the outpost, off the shuttle")
+			bot.pursue(spot, "wander")
+			return
+	bot.idle_fidget()
+
+/datum/bot_brain
+	/// When it next looks for somewhere in the outpost to wait out a storm, off the shuttle (shelter_from_storm/while_holding())
+	var/storm_walk_in_at = 0
+
+/// A floor of the outpost to wait out a storm on, off the shuttle: under the roof, near the dock, not a doorway, a few steps from the
+/// bot. One of the nearer ones at random, so two who landed together don't stand on the same tile.
+/datum/bot_brain/proc/storm_waiting_spot()
+	var/obj/docking_port/stationary/dock = bot_mining_dock(owner.z)
+	if(!dock)
+		return null
+	var/list/spots = list()
+	for(var/turf/open/floor/T in range(10, dock))
+		if(!is_under_cover(T) || bot_aboard_mining_shuttle(T) || get_dist(T, owner) < 3 || get_dist(T, owner) > 8 || is_blocked_turf(T, TRUE) || (locate(/obj/machinery/door) in T))
+			continue
+		spots += T
+	while(length(spots))
+		var/turf/T = pick_n_take(spots)
+		if(can_walk_lawfully_to(T))
+			return T
+	return null
+
+/// Whether `A` is across the outpost from the bot, both under its roof: somewhere to walk to in a storm without going out in it.
+/datum/bot_brain/proc/under_the_same_roof(atom/A)
+	var/turf/T = get_turf(A)
+	return T && T.z == owner.z && !out_in_the_open() && is_under_cover(T) && get_dist(owner, T) <= BOT_STORM_INDOOR_WALK
+
 /datum/bot_goal/shelter_from_storm
 	lawful = TRUE
 	never_rests = TRUE
@@ -1261,6 +1328,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 #undef BOT_MINER_HURT
 #undef BOT_MINER_SHORT_OF_BREATH
 #undef BOT_MINER_NEAR_COVER
+#undef BOT_STORM_INDOOR_WALK
 #undef BOT_MINER_SEAM_REST
 #undef BOT_MINER_SCANNER_RANGE
 #undef BOT_MINER_MANUAL_SCANNER_RANGE

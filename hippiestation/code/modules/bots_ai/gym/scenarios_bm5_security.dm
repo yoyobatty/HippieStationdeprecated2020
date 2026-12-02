@@ -752,3 +752,52 @@
 /datum/bot_scenario/bm5sec/full_brig/no_holding_cell/on_timeout()
 	fail_reason = stage ? "left in the processing room after the cell came free" : "never taken to the processing room to wait ([goal_attempts] goes at it)"
 	return BOT_GYM_FAIL
+
+/// Bot Shift batch storm_after_2 run7: an officer suffocating in a maintenance tunnel a fire had burned down to 19 kPa dropped its walk
+/// to air for an arrest, and died where it stood (Terry Mwangi). begin_arrest() is asked once, as a sighting would ask it, while the officer
+/// is making for air.
+/datum/bot_scenario/bm5sec_air_before_arrest
+	name = "security: making for air it can breathe, an officer doesn't drop that to arrest somebody"
+	desc = "An officer on its way out of air it can't breathe, cuffs in its bag, somebody wanted for murder across the room. The arrest waits: it gets to air first."
+	job = "Security Officer"
+	time_limit = 10 SECONDS
+	kit_backpack = list(/obj/item/restraints/handcuffs)
+	layout = list(
+		"#######",
+		"#B...C#",
+		"#######")
+	var/asked = FALSE
+	var/mob/living/carbon/human/suspect
+
+/datum/bot_scenario/bm5sec_air_before_arrest/post_spawn()
+	suspect = stand_in(first_marker("C"), "Wanted Suspect")
+	brain.file_crime(suspect, "Murder", "Killed somebody in the bar.", BOT_CRIME_MURDER)
+
+/datum/bot_scenario/bm5sec_air_before_arrest/make_goal()
+	return null
+
+/datum/bot_scenario/bm5sec_air_before_arrest/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(asked)
+		return BOT_GYM_PENDING
+	asked = TRUE
+	var/datum/bot_goal/seek_air/out = new
+	brain.current_goal = out
+	brain.state = BOT_STATE_GOAL
+	var/arresting = brain.begin_arrest(suspect)
+	var/datum/bot_goal/now = brain.current_goal
+	log_line("arrest started [arresting ? "yes" : "no"] ([brain.arrest_refusal_note]); goal now [now ? now.type : "nothing"]")
+	if(arresting)
+		brain.end_arrest("the scenario's seen it")
+	brain.drop_goals("the scenario's seen what it chose")
+	brain.state = BOT_STATE_WANDER
+	if(arresting || now != out)
+		fail_reason = "dropped getting to air for the arrest"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bm5sec_air_before_arrest/release_run()
+	qdel(suspect)
+	suspect = null
+	. = ..()

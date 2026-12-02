@@ -632,6 +632,11 @@
 	// off its ride down for a canister in Engineering lost the ride with it and stopped going down at all (Bot Shift, 2026-11-12)
 	if(!tank_running_out() && (istype(current_goal, /datum/bot_goal/ride_mining_shuttle) || istype(current_goal, /datum/bot_goal/mech_errand) || istype(current_goal, /datum/bot_goal/take_mech_down)))
 		return
+	// Nor off getting away from something, in out of a storm, or digging off through the rock, for a tank that's only half gone: away first.
+	// Miners a watcher had hurt broke off their run for a canister fifty tiles off with the watcher still at them, three times in Bot Shift
+	// batch storm_after_1 (Corey Ishikawa and Sam Delacroix killed by it, Elliot Mbeki burned walking on into an ash storm).
+	if(!tank_running_out() && (istype(current_goal, /datum/bot_goal/run_from) || istype(current_goal, /datum/bot_goal/shelter_from_storm) || istype(current_goal, /datum/bot_goal/trek_to)))
+		return
 	if(telemetry_action || world.time < mid_click_until)
 		return //mid-click on something - a second from now will do
 	next_air_trip_time = world.time + 10 SECONDS

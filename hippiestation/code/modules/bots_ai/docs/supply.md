@@ -36,6 +36,13 @@ For a casual reader and the next maintainer. Written for the 2026-12-01 bot revi
   `cargo` for Cargo, `explore` for an explorer. Every goal of the miner's and the technician's round ends by asking the duty
   again (`continue_mining_round()`, `continue_cargo_round()`), so a round chains from one thing to the next.
 - Other duties: `shelter_from_storm` (urgent, on Lavaland), `megafauna_hunt` and `tendril_raid` (miners, between jobs).
+- Ash storms: out in one, `shelter_from_storm` walks the bot under a roof (or pops a capsule). Under a roof it holds the bot there
+  until the storm passes (`holding_duty`), and its `while_holding()` gets a bot that landed in it off the shuttle into the outpost
+  and asks the `storm_aware` duties (`mining`, `explore`) for what can be done indoors meanwhile: dressing, the explorer suit from
+  the outpost's suit storage, and the Ripley's pilot into the Ripley (`storm_proof_ride()`: the ash is nothing to a Ripley). Both
+  duties keep everyone else in until it's over. Lavaland's first storm starts with the round, so the first miners down land in it.
+- Air before going down: the mining and exploring duties both fill a tank that's under half (a fresh one in the bag, a canister, the
+  tank dispenser) before the ride down, and an explorer with nowhere to fill it waits two minutes rather than go down on what's left.
 - Reflexes: `mind_fauna()` shoots wildlife and steps off goliath tentacles whatever the miner is doing (called from the brain's
   per-second reflexes).
 - Requests: `/datum/bot_request_kind/mining` (a radio line about materials) and the cargo request list (`bot_next_cargo_request()`).
