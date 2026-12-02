@@ -580,3 +580,55 @@
 			fail_reason = "[path] doesn't count as a flashlight"
 			return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Kit for a slot that's taken (bot_playstyles.dm kit_slot_taken())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/stock_up
+	name = "stocking up: a powergamer wearing a mask and a belt doesn't go for a gas mask or a toolbelt"
+	desc = "Batch bm5_ev1: 'no room for the gas mask' 55 times and 'the toolbelt' 42, the kit's fetch of something that would be worn, for a slot that was taken, left on the floor by tidy_hands() and fetched again after the kit rest. The powergamer's kit is gloves, a utility belt, a crowbar, a flashlight, a gas mask, a first-aid kit and a flash: it carries everything but the belt and the mask, and wears a security belt and a breath mask. A toolbelt and a gas mask are on the floor."
+	time_limit = 6 SECONDS
+	layout = list(
+		"#######",
+		"#B.tg.#",
+		"#######")
+	/// The kit is put on the bot by the scenario, which is what the equip tells are about
+	forbidden_tells = list()
+	/// Whether the slots are taken: the control has them empty, and goes for the belt.
+	var/slots_taken = TRUE
+
+/datum/bot_scenario/bm5core/stock_up/setup()
+	new /obj/item/storage/belt/utility(first_marker("t"))
+	new /obj/item/clothing/mask/gas(first_marker("g"))
+
+/datum/bot_scenario/bm5core/stock_up/post_spawn()
+	brain.set_playstyle(BOT_STYLE_POWERGAMER)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/gloves/color/yellow, ITEM_SLOT_GLOVES)
+	for(var/path in list(/obj/item/crowbar, /obj/item/flashlight, /obj/item/storage/firstaid/regular, /obj/item/assembly/flash/handheld))
+		new path(bot.back)
+	if(slots_taken)
+		bot.equip_to_slot_or_del(new /obj/item/storage/belt/security, ITEM_SLOT_BELT)
+		bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath, ITEM_SLOT_MASK)
+
+/datum/bot_scenario/bm5core/stock_up/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/stock_up/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_duty/duty = bot_duty_of(/datum/bot_duty/stock_up)
+	var/started = duty.try_start(brain)
+	if(slots_taken)
+		if(started)
+			fail_reason = "set off after kit for a slot that's taken ([brain.current_goal?.type])"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	if(!started)
+		fail_reason = "stocking up didn't start with the slots free"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bm5core/stock_up/slots_free
+	name = "stocking up: the same powergamer with no belt and no mask on goes for the toolbelt"
+	slots_taken = FALSE

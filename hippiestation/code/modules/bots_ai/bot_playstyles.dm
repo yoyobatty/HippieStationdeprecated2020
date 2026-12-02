@@ -441,10 +441,22 @@ GLOBAL_LIST_EMPTY(bot_bodies_reported)
 /datum/bot_duty/stock_up/applies_to(datum/bot_brain/bot)
 	return !bot.is_security_job()
 
+/// Whether a piece of kit that would be worn has nowhere to go: a mask, a belt or gloves for a slot that's taken. Fetched anyway it was picked up,
+/// couldn't go on, was left on the floor by tidy_hands() when the bag had no room ("no room for the gas mask": 55, "the toolbelt": 42, in 12
+/// shifts of bm5_ev1) and fetched again after the kit rest. A person wearing a mask or a belt doesn't go for another.
+/datum/bot_brain/proc/kit_slot_taken(item_type)
+	if(ispath(item_type, /obj/item/clothing/mask))
+		return !!owner.wear_mask
+	if(ispath(item_type, /obj/item/storage/belt))
+		return !!owner.belt
+	if(ispath(item_type, /obj/item/clothing/gloves))
+		return !!owner.gloves
+	return FALSE
+
 /datum/bot_duty/stock_up/try_start(datum/bot_brain/bot)
 	var/list/kit = bot.my_kit()
 	for(var/item_type in kit)
-		if(bot.find_carried_tool(item_type) || LAZYACCESS(bot.kit_rests, item_type) > world.time)
+		if(bot.find_carried_tool(item_type) || LAZYACCESS(bot.kit_rests, item_type) > world.time || bot.kit_slot_taken(item_type))
 			continue
 		LAZYSET(bot.kit_rests, item_type, world.time + BOT_KIT_REST)
 		var/datum/bot_goal/acquire_item_type/goal = new()
