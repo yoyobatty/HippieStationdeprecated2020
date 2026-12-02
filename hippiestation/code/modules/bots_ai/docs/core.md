@@ -77,6 +77,7 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
   (`wander_area_ok()`), nor to a cell, a shuttle, the AI's turret zone, bare plating on space, a beam or a tesla's reach
   (`is_wanderable_turf()`). It stops on arrival for 1-25 s depending on who's about (`wander_dwell_time()`, `bot_human.dm`), and sits if
   it ended on a chair (40%).
+- **Signs of life while seated** (`sit_fidget()`, `bot_brain.dm`): a yawn, a sigh, a look, one every 25-70 s of a sit (it was nothing for 2-5 min).
 - **A desk** (`sit_at_desk`, `civilians.dm`): jobs with an office or a post sit there 2-5 minutes (`BOT_DESK_SIT_TIME`), 60% of the
   time its duty looks (every 1.5-4 min, `BOT_DESK_PERCENT`). It gets up for work.
 - **A break** (`take_a_break`): 2-6 minutes (`BOT_BREAK_*`) at the bar, kitchen or dorms, with a friend if one's about, a drink ordered out loud.
@@ -84,6 +85,9 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
   (`bot_station_in_trouble()`). Hunger is not paused.
 - **Meals and drinks** (`eat_and_drink.dm`): peckish below 240-320 nutrition, hungry below 200, which stops work chaining. Raw
   ingredients are never a meal (`GLOB.bot_inedible_food`).
+- **Kit** (`stock_up`, `bot_playstyles.dm`): the playstyles' gear (a flashlight, a gas mask, a utility belt, a crowbar...) fetched once in
+  five minutes; not a mask, a belt or gloves for a slot already filled (`kit_slot_taken()`), and a desk lamp or a flare isn't a flashlight
+  (`GLOB.bot_kinds_in_name_only`, `bot_knowledge.dm`). Shoes (`own_upkeep.dm`): only for a body that can wear them (`can_wear_shoes()`).
 - **Rounds** (`job_round`): every 5-15 min (diligence) a walk past two or three of what matters in the department.
 - **Hopping** (`bot_hopping.dm`): a role-hopper covers a job nobody's on, after asking the HoP by leaving its ID at the door.
 
@@ -108,17 +112,23 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
 - Config: `BOT_CREW_TARGET`, `_LATE_MIN/_MAX`, `_TRAITORS`, `_CHANGELINGS`, `_REVOLUTIONARIES`, `_SILICONS`, `BOT_TELEMETRY`, `PLAYER_LOG_CKEY`.
 - Defines in `bot_brain.dm`: `BOT_ROUND_LOOK_GAP`, `BOT_STROLL_SPACING`, `_AREA_AVOID`, `_SIT_TIME`, `_POI_PERCENT`, `_ITEM_PERCENT`,
   `_SNACK_PERCENT`, `BOT_SNACK_GAP`, `BOT_WANDER_AREA_TRIES`. Personality: `diligence`, `sociability`, `nerve`, `temper`.
+- Rests that grow: `grown_rest(key, base)` (`bot_goals.dm`): a goal that fails four times running on one target rests 5, 10, 20 and then 30
+  minutes (`BOT_GIVE_UP_REST_CAP`); the captain's-ID retry (`goal_giveup_time`) 1-2 min then doubles. A success forgets both. Other
+  rests that could ask it instead of keeping their own: `failed_tool_targets`, `failed_engine_parts`, `failed_atmos_parts`, `desk_blocked`,
+  `morgue_blocked`, `vendor_blocked`, `kit_rests`, `contraband_rests`, `raid_unreachable`, `next_door_work`, `next_mutadone_fetch`.
 - Elsewhere: `BOT_NUTRITION_HUNGRY/ENOUGH`, `BOT_PANEL_REST`, `BOT_ARMORY_ROUTINE_REST`, `BOT_HOP_*`, `BOT_LOGOFF_CHANCE`,
   `BOT_CREW_*`, `BOT_SERVICE_*`, `BOT_CRAWL_*`.
 
 ## Gym scenarios
 
-`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker" 1`
+`NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "stroll:|idle record|virologist: somebody ill|meal: nobody sets off|armory's shutters once|mutation: a bad mutation and no pill|brig: an officer on a stroll|dept: a keen bot|take in hand: a locker|seated: a bot sat out|give-ups:|barefoot:|stocking up:" 1`
 
 Strolls (`stroll:` x4: no maintenance without an ID, no other department's rooms, yes for an engineer and with a maintenance ID), the idle
 record counts a sat stretch as sat, the Virologist tells somebody ill once, a meal isn't raw pastry or butter, the Warden shuts the
 armory shutters once as routine, a mutation sends a bot to Medbay once in five minutes, no stroll into an empty cell, a keen bot doesn't
-shut a blast door in a doorway as good practice (`dept: a keen bot`), `take_in_hand()` turns down a locker (`take in hand: a locker`). Older groups
+shut a blast door in a doorway as good practice (`dept: a keen bot`), `take_in_hand()` turns down a locker (`take in hand: a locker`), a seated bot
+yawns now and then (`seated:`), rests grow (`give-ups:`), no shoes for legs that can't wear them (`barefoot:`), no kit for a taken slot or from a
+desk lamp (`stocking up:`). Older groups
 that cover this area: `dept:`, `brig:`, `bar:`, `cold room`, `mutation`, `virus`, `warden:`, and the eat and drink ones.
 
 ## Known limits and open items
