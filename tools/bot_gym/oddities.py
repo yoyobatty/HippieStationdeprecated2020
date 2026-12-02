@@ -5,7 +5,7 @@ ride the mining shuttle Lavaland-station-Lavaland over and over. Neither is a gi
 (hollow_goals.py), pacing on two tiles (pacing_scan.py) or a freeze (idle_scan.py, stuck_walks.py): the bot is busy and moving,
 just doing something no person would. This looks at where bots are and what they repeat, over whole batches:
 
-  cell       Security staff (and anybody else not cuffed there) standing in a brig cell: the cells are found on the map by
+  cell       Security staff standing in a brig cell or the holding cell (prisoners serve uncuffed, so only staff count): cells are found by
              flood-filling from each cell door (/obj/machinery/door/window/brigdoor) into the small room behind it.
   zloop      A bot changing z-level four or more times inside five game minutes (shuttle and Lavaland back-and-forth).
   placeloop  A bot going between the same two rooms (areas) three or more times round inside ten game minutes, with no more than
@@ -219,9 +219,9 @@ def find_cell(run, bot, job, ss, cells, station_z, areas, holding=()):
             start = s
         if not inside and start is not None:
             dur = last['t'] - start['t']
-            staff = job in SECURITY_JOBS
-            if (staff and dur >= 200) or (not staff and dur >= 600 and start.get('st') not in ('arrest',) and start.get('inc') == 0
-                                            and start.get('g')):
+            # Only Security staff count: everybody else in a cell is a prisoner, and prisoners serve their time uncuffed, so neither
+            # the "cuf" field nor a goal tells them from a visitor (batch bm5_before_1: 84 finds, all prisoners but the staff).
+            if job in SECURITY_JOBS and dur >= 200:
                 out.append((dur, 'cell', '%s %s (%s) %s in %s %ds at (%s,%s): st=%s g=%s step=%s' % (
                     os.path.basename(run), bot, job, fmt_t(start['t']),
                     'the holding cell' if (start['x'], start['y']) in holding else 'a brig cell', dur / 10, start['x'], start['y'], start.get('st'),
@@ -362,9 +362,9 @@ def find_dept(run, bot, job, ss, areas, station_z):
         if (s is not None and s.get('z') == station_z and s.get('st') == 'wander' and not s.get('g') and not s.get('cuf')
                 and not s.get('inc') and (s.get('hp') or 0) > 0):
             area = areas.get((s.get('x'), s.get('y')), '')
-            # A bot standing about in the Brig or the permabrig with no goal is nearly always serving a sentence; telemetry
-            # from before the "cuf" field can't tell, so those rooms are only counted when the sample says it isn't cuffed.
-            if 'cuf' in s or not area.startswith(('/area/security/brig', '/area/security/prison')):
+            # A bot standing about in the Brig or the permabrig with no goal is serving a sentence (uncuffed once it's in), so
+            # those rooms don't count; staff loitering in cells is the "cell" finder's.
+            if not area.startswith(('/area/security/brig', '/area/security/prison')):
                 dept = area_dept(area)
         off = dept is not None and dept not in mine
         if off and start is not None and area_dept(areas.get((start['x'], start['y']), '')) != dept:
