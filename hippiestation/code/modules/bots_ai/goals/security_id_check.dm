@@ -166,7 +166,7 @@ GLOBAL_LIST_INIT(bot_head_jobs, list("Captain", "Head of Personnel", "Head of Se
 	if(world.time >= next_fidget)
 		var/list/open = list()
 		for(var/turf/T in range(BOT_ID_PACE, post))
-			if(T == here || T in recent_spots)
+			if(T == here || (T in recent_spots))
 				continue
 			if(!T.density && !is_blocked_turf(T, TRUE) && !bot_turf_is_deadly(T) && get_dist(T, here) <= BOT_ID_PACE)
 				open += T
