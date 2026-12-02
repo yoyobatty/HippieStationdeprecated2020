@@ -134,14 +134,12 @@ GLOBAL_VAR_INIT(bot_open_departments_at, 0)
 	/// When these doors last moved.
 	var/last_worked = -BOT_PANEL_REST
 
-/// Whether the first of its doors still standing is shut.
 /datum/bot_panel/proc/is_shut()
 	for(var/obj/machinery/door/poddoor/D as anything in doors)
 		if(!QDELETED(D))
 			return D.density
 	return FALSE
 
-/// Whether any of its doors is mid-way through opening or closing.
 /datum/bot_panel/proc/moving()
 	for(var/obj/machinery/door/poddoor/D as anything in doors)
 		if(!QDELETED(D) && D.operating)

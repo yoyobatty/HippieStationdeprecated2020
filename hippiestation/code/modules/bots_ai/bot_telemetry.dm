@@ -117,7 +117,6 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 			break
 	known[path] = .
 
-/// One JSON line to bot_telemetry.jsonl, stamped with the game time and the bot's name.
 /datum/bot_brain/proc/telemetry_write(list/record)
 	if(!GLOB.bot_telemetry_log)
 		return
@@ -184,7 +183,6 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 		telemetry_flag("not_facing_target")
 	return list("tx" = TT.x, "ty" = TT.y, "d" = owner.dir, "facing" = facing, "seated" = seated)
 
-/// What's in the active and inactive hand, by name.
 /datum/bot_brain/proc/telemetry_hands()
 	var/obj/item/A = owner.get_active_held_item()
 	var/obj/item/B = owner.get_inactive_held_item()

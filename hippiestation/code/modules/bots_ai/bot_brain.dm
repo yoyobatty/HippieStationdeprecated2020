@@ -767,7 +767,6 @@
 	goal_chain_pending = TRUE
 	addtimer(CALLBACK(src, PROC_REF(run_goal_chain_link), cb), 1)
 
-/// The timer callback of continue_goal_chain(): clears the flag and runs the link.
 /datum/bot_brain/proc/run_goal_chain_link(datum/callback/cb)
 	goal_chain_pending = FALSE
 	cb.Invoke()
