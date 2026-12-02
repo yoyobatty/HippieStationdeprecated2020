@@ -436,3 +436,140 @@
 	desc = "A tank at 70% that is under half by the time it has been down a while, with every canister and dispenser out of reach. It goes down once, comes home when the half tank calls for it, and doesn't set off down on the same tank again."
 	tank_fill = 0.7
 	no_air_anywhere = TRUE
+
+// ---------------------------------------------------------------------------------------------
+// Set down in a window
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift batch bm5_after_1 run7, Devon Whitfield: a swarmer teleported him onto the tile of a window in the Mining Station's Port Wing
+/// (30,21,5), and the route search read the pane as shut from both sides, so no route led from where he stood: the walk back to the outpost
+/// gave up twenty-four times in thirty-four minutes. A person steps off it. The miner here stands in a window with open floor beside it, and a
+/// walk across Lavaland to the far end of the room to start from.
+/datum/bot_scenario/mining/stranded_in_a_window
+	name = "supply: a miner set down in a window steps out of it and walks on"
+	desc = "In the tile of a full window with open floor on one side, and a walk out to the far end of the room. Every route from a window's tile is shut, so the walk found no way on and gave up; it steps off the pane first."
+	job = "Shaft Miner"
+	time_limit = 60 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"###############",
+		"#B.......Y....#",
+		"###############")
+	var/turf/dest
+
+/datum/bot_scenario/mining/stranded_in_a_window/setup()
+	..()
+	for(var/turf/T in markers["Y"])
+		dest = T
+
+/datum/bot_scenario/mining/stranded_in_a_window/post_spawn()
+	new /obj/structure/window/reinforced/fulltile(get_turf(bot))
+
+/datum/bot_scenario/mining/stranded_in_a_window/make_goal()
+	return new /datum/bot_goal/trek_to(dest)
+
+/datum/bot_scenario/mining/stranded_in_a_window/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(get_dist(bot, dest) <= 2)
+		return BOT_GYM_PASS
+	if(!brain.current_goal && world.time > start_time + 4 SECONDS)
+		fail_reason = "gave the walk up at [get_dist(bot, dest)] tiles from the far end, in the window's tile"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/stranded_in_a_window/release_run()
+	for(var/obj/structure/window/W in get_turf(bot))
+		qdel(W)
+	. = ..()
+
+/// The same bot shut in for good, with no window to step off: a walk out that finds no way on, again and again from the one spot. It calls for help
+/// once, on the third walk it gave up, and not at every one after.
+/datum/bot_scenario/mining/stranded_calls_for_help_once
+	name = "supply: a miner with no way out of a room calls for help once"
+	desc = "A room with a wall across it and an errand to the far side, handed to it five times over. Each walk gives up with no way on; from the third it has called for help on the radio, once, with where it is."
+	job = "Shaft Miner"
+	time_limit = 120 SECONDS
+	max_goal_attempts = 5
+	layout = list(
+		"#####################",
+		"#B..#.........Y....#",
+		"#####################")
+	var/turf/dest
+
+/datum/bot_scenario/mining/stranded_calls_for_help_once/setup()
+	..()
+	for(var/turf/T in markers["Y"])
+		dest = T
+
+/datum/bot_scenario/mining/stranded_calls_for_help_once/make_goal()
+	return new /datum/bot_goal/trek_to(dest)
+
+/datum/bot_scenario/mining/stranded_calls_for_help_once/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(goal_attempts < max_goal_attempts || brain.current_goal)
+		return BOT_GYM_PENDING
+	var/calls = 0
+	var/gave_up = 0
+	for(var/line in transcript)
+		if(findtext(line, "called for help"))
+			calls++
+		if(findtext(line, "no way on to the ruin"))
+			gave_up++
+	if(calls != 1)
+		fail_reason = "called for help [calls] times in [gave_up] walks given up"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Bot Shift batch bm5_after_1 run7, Devon Whitfield: "heading back up: ..." was written at every look of the mining round for the one trip home
+/// he couldn't make, 256 lines. A miner shut in on Lavaland with a full satchel (a wall round it, no way to the shuttle and none out through
+/// the rock) says it once.
+/datum/bot_scenario/miner_trips/walled_in_with_a_full_satchel
+	name = "supply: miner trips: a full satchel and no way to the shuttle says it is heading up once"
+	desc = "A miner on Lavaland with 45 ore in its satchel, walled in on all sides. The mining round sends it home for the satchel at every look, and every look finds no way to the shuttle: the line about it is in the log once, not at each look."
+	time_limit = 90 SECONDS
+	/// What the walls round it were, put back at the end
+	var/list/walled = list()
+
+/datum/bot_scenario/miner_trips/walled_in_with_a_full_satchel/post_spawn()
+	..()
+	if(not_applicable || setup_problem)
+		return
+	var/lava_z = SSmapping.levels_by_trait(ZTRAIT_MINING)?[1]
+	var/obj/docking_port/stationary/dock = lava_z ? bot_mining_dock(lava_z) : null
+	if(!dock)
+		not_applicable = TRUE
+		return
+	var/turf/spot = get_turf(dock)
+	for(var/turf/T in orange(1, spot))
+		walled[T] = T.type
+		T.ChangeTurf(/turf/closed/indestructible/riveted)
+	bot.forceMove(spot)
+	var/obj/item/storage/bag/ore/bag = new(bot)
+	if(!SEND_SIGNAL(bot.back, COMSIG_TRY_STORAGE_INSERT, bag, bot, TRUE))
+		setup_problem = "setup: no room in the bag for the satchel"
+		return
+	new /obj/item/stack/ore/iron(bag, 45)
+	log_line("walled in at [bot_coord(bot)], [brain.ore_in_satchel()] ore in the satchel, ready [brain.ready_for_lavaland()]")
+
+/datum/bot_scenario/miner_trips/walled_in_with_a_full_satchel/check()
+	. = ..()
+	if(. == BOT_GYM_FAIL || not_applicable || setup_problem)
+		return
+	var/said = 0
+	for(var/line in transcript)
+		if(findtext(line, "heading back up: a full satchel"))
+			said++
+	if(said > 1)
+		fail_reason = "said it was heading back up for the full satchel [said] times"
+		return BOT_GYM_FAIL
+	if(. == BOT_GYM_PASS && !said)
+		fail_reason = "never sent itself home for the full satchel: nothing here to judge"
+		return BOT_GYM_FAIL
+
+/datum/bot_scenario/miner_trips/walled_in_with_a_full_satchel/release_run()
+	for(var/turf/T as anything in walled)
+		T.ChangeTurf(walled[T])
+	walled.Cut()
+	. = ..()

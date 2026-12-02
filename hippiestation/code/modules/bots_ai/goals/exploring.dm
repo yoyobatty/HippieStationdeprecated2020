@@ -516,6 +516,11 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	if(bot.pursuing_kind)
 		wait_for = 10 //walking it, by route
 		return TRUE
+	// Set down in a window (a swarmer's teleport puts its prey on any floor, and a window's tile is plating under the pane): a person steps off it
+	if(bot.step_out_of_window(spot))
+		wait_for = rand(2, 4)
+		looked = FALSE
+		return TRUE
 	// Close, by route: twice, and then the pick. With rock between and no way round, the walk failed every second and it stood at the rock
 	// face until the step ran out, the pick in its bag (the dig_out_for_air gym, 2026-11-29)
 	if(get_dist(here, spot) <= 6 && near_tries++ < 2 && bot.pursue(spot, "follow", force = TRUE))
@@ -581,6 +586,37 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		bot_log(bot, "no way on to the ruin from [bot_coord(here)]")
 		return FALSE
 	wait_for = 10
+	return TRUE
+
+/// Standing in the tile of a full window, set down there (a swarmer put a miner in one in the Mining Station's Port Wing, and it was stranded
+/// thirty-four minutes: Bot Shift batch bm5_after_1 run7): the route search reads the pane as shut from both sides, going and coming, so
+/// from that tile there is no route to anywhere, and every errand of its gave up. A pane doesn't hold somebody inside it from stepping off
+/// it (CheckExit() only minds the corner it faces), so a person steps off, to the open tile beside it that's nearest `toward`.
+/// Returns whether it stood in one and took the step.
+/datum/bot_brain/proc/step_out_of_window(turf/toward)
+	var/turf/here = get_turf(owner)
+	if(!here)
+		return FALSE
+	var/in_a_pane = FALSE
+	for(var/obj/structure/window/W in here)
+		if(W.density && W.dir == FULLTILE_WINDOW_DIR)
+			in_a_pane = TRUE
+			break
+	if(!in_a_pane)
+		return FALSE
+	var/turf/best
+	var/best_dist
+	for(var/direction in GLOB.cardinals)
+		var/turf/next = get_step(here, direction)
+		if(!next || next.density || bot_turf_is_deadly(next) || is_blocked_turf(next, TRUE))
+			continue
+		var/dist = toward ? get_dist(next, toward) : 0
+		if(!best || dist < best_dist)
+			best = next
+			best_dist = dist
+	if(!best || !bot_step_towards(best))
+		return FALSE
+	bot_log(src, "stepped out of the window at [bot_coord(here)]")
 	return TRUE
 
 /// The tile it can walk to by an ordinary route that's nearest `spot`, from a flood of the ground round about.

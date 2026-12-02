@@ -102,6 +102,9 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/mining_since = 0
 	/// Why it's on its way up from Lavaland, in words (head_back_reason()), for note_trip_home() to judge the trip by when it lands.
 	var/mining_home_reason
+	/// The reason "heading back up" was last said for, so it's said once a trip home and not at every look while the miner waits for the ride
+	/// (one miner wrote 256 lines of it in a shift: Bot Shift batch bm5_after_1 run7).
+	var/mining_home_said
 	/// Trips home in a row that were cut short (note_trip_home()), and until when it stays up after the last one.
 	var/mining_short_trips = 0
 	/// The last trip home was for a tank under half, and how many looks in a row it has found nothing up here to fill it with.
@@ -196,13 +199,20 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(bot.on_lavaland())
 		if(bot_storm_over(bot.my_z()) && !bot.in_mech()) //nothing to a pilot (goals/mining_mech.dm)
 			return FALSE
+		// Not on its feet yet (the landing knocks down whoever isn't buckled, and what they hold goes on the floor): nothing is decided from the
+		// floor. A look that fell in those seconds sent it to dress with no hands to do it with ("can't get the oxygen tank into a hand to put it
+		// on"), left the gear alone for two minutes, and sent the shuttle home 17 s after it landed (the miner trips gym, one run in four).
+		if(bot.still_getting_up())
+			return FALSE
 		// Down here with no mask on or no tank on it: on with them, out of its bag, or back up for them. Nothing out on the rock is taken on in
 		// this air without them (assign_goal()), and the miner whose tank was knocked out of its hand on the shuttle asked for the next rock
 		// face 63 times from the outpost, turned down every time (bugs1112a run7).
 		if(!bot.ready_for_lavaland())
 			if(world.time >= bot.mining_gear_blocked_until && bot.assign_goal(new /datum/bot_goal/dress_for_lavaland()))
 				return TRUE
-			bot_log(bot, "heading back up: no mask or tank on me")
+			if(bot.mining_home_said != "no mask or tank")
+				bot_log(bot, "heading back up: no mask or tank on me")
+				bot.mining_home_said = "no mask or tank"
 			bot.mining_home_reason = "no mask or tank"
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
 		if(bot.try_goliath_plates()) //goals/goliath_plates.dm: a goliath it killed, its hide onto the Ripley or the suit
@@ -214,10 +224,13 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			// A tank that's low is filled at the outpost's canister or rack before it's a reason to go up for one
 			if(why_home == BOT_MINER_TANK_LOW && (bot.swap_to_fresh_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser()))
 				return TRUE
-			bot_log(bot, "heading back up: [why_home] ([bot.mining_state_line()])")
+			if(bot.mining_home_said != why_home)
+				bot_log(bot, "heading back up: [why_home] ([bot.mining_state_line()])")
+				bot.mining_home_said = why_home
 			bot.mining_home_reason = why_home
 			// No path back to the shuttle (out of the Ripley on the far side of rock, or the way shut): dug back, not stood about
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home")) || bot.dig_out_for_air()
+		bot.mining_home_said = null //nothing sends it up now: the next reason is a new trip home, and said
 		if(bot.megafauna_hunter() && (bot.try_mining_points() || bot.megafauna_errand())) //goals/megafauna.dm: the outpost's vendor, then the GPS and the hunt
 			return TRUE
 		return bot.assign_goal(new /datum/bot_goal/mine_ore())
@@ -294,6 +307,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	megafauna_loot_home = FALSE //home with it: only the hunt duty cleared this, up to a minute on, and it sent the miner down and straight back up in the meantime
 	var/why = mining_home_reason
 	mining_home_reason = null
+	mining_home_said = null
 	mining_came_for_air = (why == BOT_MINER_TANK_LOW)
 	var/stayed = mining_since ? world.time - mining_since : BOT_MINER_SHORT_TRIP
 	var/static/list/real_reasons = list("a full satchel", "the shift is ending", "a boss's chest to show off", "been down there long enough")
