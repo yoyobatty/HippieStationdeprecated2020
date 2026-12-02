@@ -1463,6 +1463,13 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	var/obj/machinery/door/window/brigdoor/door = locate() in T.targets
 	if(!door)
 		return null
+	var/list/interior = bot_floor_behind_brigdoor(door)
+	GLOB.bot_brig_cell_interiors[T] = interior
+	return interior
+
+/// The floor behind a brig windoor (the flood fill above): a cell's inside for its timer, or a cell with no timer, like Meta's
+/// holding cell (bot_in_holding_cell()).
+/proc/bot_floor_behind_brigdoor(obj/machinery/door/window/brigdoor/door)
 	var/turf/door_turf = get_turf(door)
 	var/turf/seed = get_step(door_turf, door.dir)
 	var/list/interior = list()
@@ -1483,8 +1490,37 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 		interior += cur
 		for(var/d in GLOB.cardinals)
 			queue += get_step(cur, d)
-	GLOB.bot_brig_cell_interiors[T] = interior
 	return interior
+
+/// REF(door) -> list of turfs inside, for the doors of cells with no timer (bot_in_holding_cell())
+GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
+
+/// Whether T is inside the brig's holding cell (Meta's: chairs, two flashers, a rack, a brigdoor of the holding type and no timer).
+/// The same door type fronts the Armory's racks and Hippie's prisoner chute: only the one still called "holding cell door" counts.
+/// Nobody strolls into it (is_wanderable_turf()): three Wardens and four officers stood about in it for 29-37 s with no goal on
+/// MetaStation (bm5_ev1 runs 2, 4, 6, 10, 12, at (113-116,163)).
+/proc/bot_in_holding_cell(turf/T)
+	for(var/obj/machinery/door/window/brigdoor/door as anything in bot_instances_of(/obj/machinery/door/window/brigdoor/security/holding))
+		if(QDELETED(door) || door.z != T.z || door.name != "holding cell door")
+			continue
+		var/list/interior = GLOB.bot_holding_cell_interiors[REF(door)]
+		if(!interior)
+			interior = bot_floor_behind_brigdoor(door)
+			GLOB.bot_holding_cell_interiors[REF(door)] = interior
+		if(T in interior)
+			return TRUE
+	return FALSE
+
+/// Whether T is inside a brig cell with no sentence running in it, or the holding cell: somewhere nobody strolls into with no
+/// reason (is_wanderable_turf()). Cells with a sentence running are active_cell_of()'s. Jordan Blake and Toni Achebe, officers with
+/// no goal, stood 22-24 s in empty cells on the Hippie brig (bm5_ev1 runs 1 and 9).
+/proc/bot_in_idle_cell(turf/T)
+	for(var/obj/machinery/door_timer/D as anything in bot_instances_of(/obj/machinery/door_timer))
+		if(D.timing || D.z != T.z)
+			continue
+		if(T in bot_get_cell_interior(D))
+			return TRUE
+	return bot_in_holding_cell(T)
 
 /proc/bot_find_cell_locker(obj/machinery/door_timer/T)
 	return locate(/obj/structure/closet/secure_closet/brig) in T.targets
@@ -2057,6 +2093,11 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	// reported a player for assault this way, the crime went on the player's record though the traitor's radio call came out
 	// as a threat, and every officer who saw the player went for them while the traitor stood beside them.
 	if(gone_loud() || bot_is_wanted(owner))
+		return
+	// In Security's hands, an officer's stun or flash is the arrest, not an assault: wanted goes off the record once the sentence
+	// starts, so a prisoner who went for the Warden as the cuffs came off, got flashed, and then called the Warden in for it had the HoS
+	// arrest her and put her in the same cell (bm5_ev1 run6, Corey Ishikawa and Sasha Brennan).
+	if(bot_is_officer(H) && !officer_out_of_line(H, what_done) && (owner.handcuffed || bot_serving_sentence(owner)))
 		return
 	var/we_started = GLOB.bot_recent_aggression["[REF(owner)]>[REF(H)]"]
 	var/they_started = GLOB.bot_recent_aggression["[REF(H)]>[REF(owner)]"]
