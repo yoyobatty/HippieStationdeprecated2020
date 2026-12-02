@@ -535,7 +535,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	// Chemists have no patient/cryo duties at all, and reach straight here - Doctors/
 	// CMOs fall through to this too once medbay's fully caught up, using downtime to
 	// keep the medicine supply stocked (goals/synthesize_medicine.dm).
-	if(is_chem_producer_job() && world.time >= chemistry_blocked_until) //not while a give-up's wait is on (goals/synthesize_medicine.dm): each look was a log line and a route check
+	if(is_chem_producer_job() && chemistry_open_to_work()) //not while a give-up's wait is on (goals/synthesize_medicine.dm): each look was a log line and a route check
 		return assign_goal(new /datum/bot_goal/synthesize_medicine())
 	return FALSE
 

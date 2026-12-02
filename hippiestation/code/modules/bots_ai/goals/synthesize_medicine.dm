@@ -172,7 +172,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	var/for_self = FALSE
 
 /datum/bot_goal/synthesize_medicine/resolve_target(datum/bot_brain/bot)
-	if(world.time < bot.chemistry_blocked_until)
+	if(!bot.chemistry_open_to_work())
 		return //just tried, and it came to nothing (no beaker to be had, the machine in use): not again straight away
 	var/obj/machinery/chem_dispenser/D = bot.find_reachable_chem_dispenser()
 	if(!D)
@@ -222,6 +222,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 /// (bm5_ev1: one chemist gave it up 14 times in 30 minutes, every two).
 /datum/bot_goal/synthesize_medicine/on_give_up(datum/bot_brain/bot)
 	bot.chemistry_giveups++
+	bot.chemistry_gave_up_at = world.time
 	bot.chemistry_blocked_until = world.time + min(BOT_CHEM_RETRY_FIRST * (2 ** (bot.chemistry_giveups - 1)), BOT_CHEM_RETRY_LAST)
 	bot.brew_beaker_override = null //goals/chem_lab.dm
 	// Its beaker back out of the machine. Left in, the next chemist was handed it, half full of this batch: the dispenser
@@ -236,6 +237,16 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	var/chemistry_blocked_until = 0
 	/// Batches given up since it last made one.
 	var/chemistry_giveups = 0
+	/// When it last gave one up.
+	var/chemistry_gave_up_at = 0
+
+/// Whether it'll start a batch now: not while a give-up's wait (or a full fridge's) is on. Somebody's asked for a medicine and a batch is wanted
+/// regardless of a full fridge, and after a give-up it's tried again once the first wait is over, whatever the doubled one says: the
+/// asker doesn't wait ten minutes because a beaker was missing the first time.
+/datum/bot_brain/proc/chemistry_open_to_work()
+	if(world.time >= chemistry_blocked_until)
+		return TRUE
+	return length(GLOB.bot_chem_wants) && world.time >= chemistry_gave_up_at + BOT_CHEM_RETRY_FIRST
 
 /datum/bot_goal/synthesize_medicine/on_success(datum/bot_brain/bot)
 	bot.chemistry_giveups = 0

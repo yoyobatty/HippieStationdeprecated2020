@@ -268,3 +268,15 @@
 		fail_reason = "ended the heat short, from where it had been pushed to"
 		return BOT_GYM_FAIL
 	return ..()
+
+/// The chemist's wait after two batches given up is on, and somebody asks it for a medicine: once the first wait's over it makes it.
+/datum/bot_scenario/chem_planned/picks/asked/after_give_ups
+	name = "chem picks: asked for a medicine while its wait after two give-ups is on, the chemist makes it"
+	desc = "Its wait (8 minutes after the second batch it gave up on, the last of them three minutes ago) is on. Whoever asks it for perfluorodecalin shouldn't have to wait it out: after the first two minutes of it the order's taken."
+	time_limit = 240 SECONDS
+
+/datum/bot_scenario/chem_planned/picks/asked/after_give_ups/post_spawn()
+	..()
+	brain.chemistry_blocked_until = world.time + 8 MINUTES
+	if("chemistry_gave_up_at" in brain.vars)
+		brain.vars["chemistry_gave_up_at"] = world.time - 3 MINUTES
