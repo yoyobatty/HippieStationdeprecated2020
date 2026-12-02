@@ -733,3 +733,106 @@
 		fail_reason = "didn't write off another room it couldn't get to"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Routes through doors the ID doesn't open (bot_doors.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/windoor_open
+	name = "route: a windoor stood open that the bot's ID doesn't open is no way through for a lawful errand"
+	desc = "The bar's counter gate is open for a few seconds each time somebody goes through it, and a route planned in one of them went through it: the walk ended at the door, shut by then, with 'won't open for me' (batch bm5_ev1: ten refusals on drinks and meals at the gate, named after the bar's sign). An airlock stood open has had that rule for a long time (pathing_no_tailgating); a windoor hadn't. The check is can_walk_lawfully_to(), which every everyday errand asks first. The big room on the bot's side keeps it from counting as shut in."
+	job = "Assistant"
+	time_limit = 15 SECONDS
+	layout = list(
+		"###############",
+		"#B.........#..#",
+		"#..........#..#",
+		"#..........#..#",
+		"#..........o.G#",
+		"#..........#..#",
+		"#..........#..#",
+		"#..........#..#",
+		"###############")
+	/// Whether the windoor wants an access the bot hasn't got, and whether it's stood open or shut.
+	var/needs_access = TRUE
+	var/stood_open = TRUE
+	/// What the check should say about a way to the far side.
+	var/expect_way = FALSE
+	var/obj/machinery/door/window/windoor
+
+/datum/bot_scenario/bm5core/windoor_open/setup()
+	windoor = new(first_marker("o"))
+	windoor.setDir(WEST) //faces the bot: stepping on to its tile crosses the glass
+	if(needs_access)
+		windoor.req_access = list(ACCESS_CAPTAIN)
+	place("o", windoor)
+
+/datum/bot_scenario/bm5core/windoor_open/post_spawn()
+	if(stood_open)
+		INVOKE_ASYNC(windoor, TYPE_PROC_REF(/obj/machinery/door, open))
+
+/// Nothing to do: the check asks the route question by hand.
+/datum/bot_scenario/bm5core/windoor_open/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/windoor_open/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 3 SECONDS)
+		return BOT_GYM_PENDING
+	if(stood_open && windoor.density)
+		fail_reason = "the windoor never opened, so the scenario didn't test anything"
+		return BOT_GYM_FAIL
+	if(brain.is_shut_in())
+		fail_reason = "the bot counts as shut in, where an open door is a way out whoever's it is"
+		return BOT_GYM_FAIL
+	var/way = !!brain.can_walk_lawfully_to(first_marker("G"))
+	if(way != expect_way)
+		fail_reason = "[stood_open ? "stood open" : "shut"], [needs_access ? "an access it hasn't got" : "no access wanted"]: a lawful way to the far side is [way ? "found" : "not found"], should be [expect_way ? "found" : "not found"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bm5core/windoor_open/its_own_access
+	name = "route: a windoor stood open that wants no access at all is a way through"
+	needs_access = FALSE
+	expect_way = TRUE
+
+/datum/bot_scenario/bm5core/windoor_open/shut
+	name = "route: a windoor shut that the bot's ID doesn't open is no way through"
+	stood_open = FALSE
+
+/datum/bot_scenario/bm5core/let_out
+	name = "route: a bot let out of where it was shut in is no longer counted as shut in"
+	desc = "A wide look at whether a bot is shut in is kept for 70 seconds, and it was kept after the bot had been let out: run12 of batch bm5_ev1, Wren Gallagher, called to be let out of Port Maintenance, was let out, set off for a snack at once, and her route went through a door the theatre staff had left open ('Theatre Stage won't open for me' at the door). The look says where it was measured; out of those tiles it says nothing."
+	time_limit = 15 SECONDS
+	layout = list(
+		"##############",
+		"#B.#.........#",
+		"####.........#",
+		"#............#",
+		"#............#",
+		"#...........G#",
+		"#............#",
+		"#............#",
+		"##############")
+	var/stage = 0
+
+/datum/bot_scenario/bm5core/let_out/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/let_out/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 2 SECONDS)
+		return BOT_GYM_PENDING
+	if(!stage)
+		if(!brain.is_shut_in(TRUE))
+			fail_reason = "a bot sealed in two tiles isn't counted as shut in, so the scenario didn't test anything"
+			return BOT_GYM_FAIL
+		bot.forceMove(first_marker("G")) //let out
+		stage = 1
+		return BOT_GYM_PENDING
+	if(brain.is_shut_in())
+		fail_reason = "let out into a big room, and still counted as shut in"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
