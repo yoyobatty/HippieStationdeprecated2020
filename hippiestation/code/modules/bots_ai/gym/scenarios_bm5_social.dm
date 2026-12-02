@@ -115,3 +115,37 @@
 /datum/bot_scenario/duty/collect_under_mule/release_run()
 	GLOB.bot_delivered_crates -= crate
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Greytide: armed, then on with it (goals/greytide.dm arm_up/on_success())
+// ---------------------------------------------------------------------------------------------
+
+/// Batch bm5_ev1: 98 arm-ups, 23 followed by a spree, a shove or a pickpocket within 90 seconds. The duty looks again 30-90 s on, by which time
+/// the toolbox had been put away or left on a table, and the next look sent it for another one.
+/datum/bot_scenario/duty/greytide/armed_then_straight_on
+	name = "social: a tider that's just armed itself goes straight on to smashing, it isn't left holding a toolbox for the duty's next look"
+	desc = "An assistant out for trouble with nothing on it, and a toolbox on the table. The duty is asked once, as a real one looks only every 30 to 90 seconds. It fetches the toolbox and on its own goes on to the room, where it used to stand about with the toolbox until the next look."
+	layout = list(
+		"############",
+		"#B.T...www.#",
+		"#......www.#",
+		"#........V.#",
+		"############")
+	time_limit = 25 SECONDS
+	var/duty_asked = FALSE
+
+/// Once: the duty's next look is a minute off, not the harness's next second.
+/datum/bot_scenario/duty/greytide/armed_then_straight_on/issue_goal()
+	if(duty_asked)
+		return
+	duty_asked = TRUE
+	..()
+
+/datum/bot_scenario/duty/greytide/armed_then_straight_on/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return brain.things_smashed >= 1 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/greytide/armed_then_straight_on/on_timeout()
+	fail_reason = brain.mischief_weapon() ? "armed up and then stood about with it until the duty's next look" : "never got a weapon"
+	return BOT_GYM_FAIL

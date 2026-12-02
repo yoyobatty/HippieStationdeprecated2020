@@ -211,8 +211,9 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 /proc/bot_mischief_allowed()
 	return GLOB.bot_chaos_level >= 1 || GLOB.bot_gym_running
 
-/// Sets it off on something. TRUE if it's now up to no good.
-/datum/bot_brain/proc/plan_mischief()
+/// Sets it off on something. TRUE if it's now up to no good. `armed_for_it` is the plan straight after arming up (arm_up/on_success()): it went
+/// for the weapon to use it, so it's a spree or somebody to shove, not words on the radio.
+/datum/bot_brain/proc/plan_mischief(armed_for_it = FALSE)
 	next_mischief_time = world.time + (BOT_TIDE_REST + rand(0, 3 MINUTES)) / max(GLOB.bot_chaos_level, 1)
 	if(!mischief_weapon())
 		var/datum/bot_goal/tide/arm_up/kit = new
@@ -225,7 +226,7 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 		next_mischief_time = world.time + 1 MINUTES //nothing to swing and nothing to be had: a word on the radio instead, and another look shortly
 		mouth_off()
 		return FALSE
-	var/plan = pickweight(list("smash" = 6, "harass" = 3, "mouth off" = 2))
+	var/plan = pickweight(armed_for_it ? list("smash" = 6, "harass" = 3) : list("smash" = 6, "harass" = 3, "mouth off" = 2))
 	if(plan == "mouth off")
 		mouth_off()
 		next_mischief_time = world.time + 1 MINUTES
@@ -290,8 +291,18 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 /datum/bot_goal/tide/arm_up/on_give_up(datum/bot_brain/bot)
 	return //nothing's happened that anybody would hold against it
 
+/// Straight on to what it armed for. The duty looks again only 30 to 90 seconds on, and in that time the toolbox was put away or left on a table
+/// (tidy_hands(), bot_human.dm: "no room for the emergency toolbox - leaving it here"), so the next look found it unarmed and sent it for another
+/// one: in batch bm5_ev1 only 23 of 98 arm-ups were followed by a spree, a shove or a pickpocket within 90 seconds, and one assistant armed up
+/// eleven times in a shift (Perry Nakata, run8). Chained on as the engineers' work is (continue_goal_chain(), bot_brain.dm).
 /datum/bot_goal/tide/arm_up/on_success(datum/bot_brain/bot)
-	return
+	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, mischief_now_armed)))
+
+/// What a tider armed itself for, now it has something to swing: the plan it would have made on the duty's next look, if it's still free for it.
+/datum/bot_brain/proc/mischief_now_armed()
+	if(QDELETED(owner) || owner.stat != CONSCIOUS || owner.incapacitated() || owner.handcuffed || state != BOT_STATE_WANDER || current_goal || is_in_active_cell(owner) || !mischief_weapon())
+		return
+	plan_mischief(TRUE)
 
 // ---------------------------------------------------------------------------------------------
 // Smashing
