@@ -152,6 +152,10 @@ GLOBAL_LIST_INIT(bot_kinds_in_name_only, list(
 	/obj/item/reagent_containers/glass/beaker = list(/obj/item/reagent_containers/glass/beaker/waterbottle),
 	// The Warden went to the armory for "something heavier" with three nanosuits loose and came back with a practice laser (2026-11-10)
 	/obj/item/gun/energy/laser = list(/obj/item/gun/energy/laser/practice, /obj/item/gun/energy/laser/bluetag, /obj/item/gun/energy/laser/redtag),
+	// A desk lamp is a flashlight to the game, and stocking up for one (bot_playstyles.dm) went for the nearest: 159 desk lamps picked up in 12 shifts
+	// (batch bm5_ev1), 104 left on the floor again as "no room for the desk lamp" (tidy_hands(), which doesn't carry one) and the bot was
+	// short of a flashlight still. Nor a flare, a penlight, a lantern, a slime's glow or an EMP light.
+	/obj/item/flashlight = list(/obj/item/flashlight/lamp, /obj/item/flashlight/flare, /obj/item/flashlight/pen, /obj/item/flashlight/lantern, /obj/item/flashlight/slime, /obj/item/flashlight/emp),
 ))
 
 /// Something of `type` it's carrying that counts as one (bot_counts_as()): a practice laser isn't a laser

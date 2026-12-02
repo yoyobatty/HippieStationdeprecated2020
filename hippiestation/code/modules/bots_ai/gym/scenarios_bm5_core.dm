@@ -551,3 +551,32 @@
 	if(bot.shoes)
 		return world.time > start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// What counts as a flashlight (bot_knowledge.dm bot_counts_as())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/flashlight_kinds
+	name = "stocking up: a desk lamp or a flare isn't the flashlight a bot goes for, a flashlight and a seclite are"
+	desc = "Batch bm5_ev1: stocking up for a flashlight (powergamers, hunters, the paranoid) went for the nearest thing the game files under /obj/item/flashlight, a desk lamp: 159 picked up in 12 shifts and 104 'no room for the desk lamp - leaving it here' (tidy_hands() doesn't carry one), the kit still short."
+	time_limit = 5 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/bm5core/flashlight_kinds/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/flashlight_kinds/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/path in list(/obj/item/flashlight/lamp, /obj/item/flashlight/lamp/green, /obj/item/flashlight/flare, /obj/item/flashlight/pen))
+		if(bot_counts_as(path, /obj/item/flashlight))
+			fail_reason = "[path] counts as a flashlight"
+			return BOT_GYM_FAIL
+	for(var/path in list(/obj/item/flashlight, /obj/item/flashlight/seclite))
+		if(!bot_counts_as(path, /obj/item/flashlight))
+			fail_reason = "[path] doesn't count as a flashlight"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PASS
