@@ -33,6 +33,13 @@
 // "Mix to Distro" specifically is the critical choke point - as long as IT stays off,
 // nothing upstream in the mix tank can ever reach the station's air, however it got
 // contaminated.
+//
+// Entry points: try_atmos_round() (bot_brain.dm's idle check, every 5-15 s, for an Atmospheric Technician) assigns
+// /datum/bot_goal/activate_atmos_pump for the nearest pump in Atmospherics that's in the wrong state (GLOB.bot_atmos_pump_actions), and
+// continue_atmos_round() chains the next one. Each pump is a walk, a look (human_pause()) and one switch.
+
+/// How long a pump a technician couldn't get at is let be (1-2 minutes).
+#define BOT_ATMOS_PART_REST rand(1 MINUTES, 2 MINUTES)
 #define ATMOS_ACTION_ON_MAXED "on_maxed"
 #define ATMOS_ACTION_OFF "off"
 
@@ -56,6 +63,7 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 	var/role = work_role()
 	return role == "Atmospheric Technician"
 
+/// Whether this pump is in the wrong state for the room's air loop: one the table says is to be on and maxed that isn't, or one that is to be off and is on. FALSE for a pump the table doesn't name.
 /datum/bot_brain/proc/atmos_pump_needs_action(obj/machinery/atmospherics/components/binary/pump/P)
 	var/action = GLOB.bot_atmos_pump_actions[P.name]
 	if(!action)
@@ -87,6 +95,7 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 			best_dist = dist
 	return best
 
+/// Assigns the pump goal if any pump in Atmospherics needs switching. TRUE if it did.
 /datum/bot_brain/proc/try_atmos_round()
 	if(!is_atmos_job())
 		return FALSE
@@ -97,6 +106,7 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 /datum/bot_brain/proc/continue_atmos_round()
 	continue_goal_chain(CALLBACK(src, PROC_REF(try_atmos_round)))
 
+/// Switching one Atmospherics pump the way GLOB.bot_atmos_pump_actions says.
 /datum/bot_goal/activate_atmos_pump
 
 /datum/bot_goal/activate_atmos_pump/resolve_target(datum/bot_brain/bot)
@@ -114,7 +124,7 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 // shouldn't be picked again on the very next cycle.
 /datum/bot_goal/activate_atmos_pump/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_atmos_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_atmos_parts, target, world.time + BOT_ATMOS_PART_REST)
 
 /datum/bot_strategy/activate_atmos_pump/New()
 	. = ..()
@@ -132,10 +142,19 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 	var/action = GLOB.bot_atmos_pump_actions[P.name]
 	if(!bot.atmos_pump_needs_action(P)) //already fixed up by someone else since this step was queued
 		return GOAL_STEP_SUCCESS
+	// A look at it and a click, as a player's: the pumps stand side by side, and a technician used to go down the row flipping one a
+	// tick (the same as sm_work() does for the supermatter's, goals/setup_supermatter.dm)
+	bot.human_pause(P)
+	if(QDELETED(P) || !bot.owner.Adjacent(P))
+		return GOAL_STEP_FAIL
+	if(!bot.atmos_pump_needs_action(P))
+		return GOAL_STEP_SUCCESS
 	if(action == ATMOS_ACTION_OFF)
+		bot.telemetry_ui_action(P, "off")
 		P.on = FALSE
 		bot_log(bot, "shut off [P]")
 	else //ATMOS_ACTION_ON_MAXED
+		bot.telemetry_ui_action(P, "on and maxed")
 		P.on = TRUE
 		P.target_pressure = MAX_OUTPUT_PRESSURE
 		bot_log(bot, "maxed out [P]")
@@ -144,3 +163,4 @@ GLOBAL_LIST_INIT(bot_atmos_pump_actions, list(
 
 #undef ATMOS_ACTION_ON_MAXED
 #undef ATMOS_ACTION_OFF
+#undef BOT_ATMOS_PART_REST

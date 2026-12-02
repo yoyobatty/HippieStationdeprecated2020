@@ -5,9 +5,35 @@
 //    clicked on the grille. Rods and glass come out of whatever locker or crate has them.
 //  - A head of staff who hears the place is going to pieces goes to a communications console and puts the station on
 //    blue alert.
+//
+// Entry points: /datum/bot_duty/repair_windows and rebuild_walls (Station Engineers, the Chief Engineer, and helpers, every 30-90 s) take the nearest
+// window or wall in GLOB.bot_wrecks / bot_lost_walls (written down by obj_destruction() and ChangeTurf()) that they can get to, and reinforce a wall put
+// back plain. repair_doorstep() / ask_ai_for_door is the way into a room the ID doesn't open (shared by the other repairs), /datum/bot_duty/raise_alert
+// is the heads' blue alert, and /datum/bot_duty/gravity (urgent, interrupts) is the generator going off.
 
 /// Major crimes going unanswered before somebody in command raises the alert.
 #define BOT_ALERT_MAJOR_CRIMES 2
+/// How long a window, wall or hole it couldn't get at, or had no materials for, is let be.
+#define BOT_REPAIR_REST (5 MINUTES)
+/// How long a wall that wouldn't take reinforcing is let be.
+#define BOT_REINFORCE_REST (10 MINUTES)
+/// How far round a lost wall a hole in the hull still holds the wall back (the bomb's crater is across the way to it).
+#define BOT_WALL_BREACH_RANGE 2
+/// How far off a lost wall is still gone for.
+#define BOT_WALL_REACH 80
+/// How far from a repair a door into its room is looked for.
+#define BOT_DOORSTEP_REACH 30
+/// Asking to be let in: how long altogether, how long on the radio before somebody with access is called as well, how long that call is
+/// waited on, how long after the first radio ask the door's own request is pressed, between two radio asks, and how long the door that opens
+/// is its way in.
+#define BOT_DOOR_ASK_PATIENCE (70 SECONDS)
+#define BOT_DOOR_AI_WAIT (35 SECONDS)
+#define BOT_DOOR_CALL_PATIENCE (90 SECONDS)
+#define BOT_DOOR_PRESS_AFTER (12 SECONDS)
+#define BOT_DOOR_ASK_GAP (30 SECONDS)
+#define BOT_DOOR_LET_IN_TIME (20 SECONDS)
+/// How long the gravity generator is let be after a try came to nothing.
+#define BOT_GRAVITY_REST (4 MINUTES)
 
 /// Something smashed that hasn't been put back.
 /datum/bot_wreck
@@ -60,9 +86,10 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 		wrecks -= nearest
 		if(can_walk_lawfully_to(nearest.where))
 			return nearest
-		LAZYSET(wrecks_blocked, nearest, world.time + 5 MINUTES)
+		LAZYSET(wrecks_blocked, nearest, world.time + BOT_REPAIR_REST)
 	return null
 
+/// The duty: the nearest smashed window it can get to.
 /datum/bot_duty/repair_windows
 	name = "fixing the windows"
 	jobs = list("Station Engineer", "Chief Engineer")
@@ -75,6 +102,7 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	var/datum/bot_wreck/wreck = bot.pick_wreck()
 	return wreck ? bot.assign_goal(new /datum/bot_goal/repair_window(wreck)) : FALSE
 
+/// The goal: rods for the grille if that went too, then glass on the grille, from beside it.
 /datum/bot_goal/repair_window
 	lawful = TRUE
 	exclusive = TRUE
@@ -95,7 +123,7 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	return list(S)
 
 /datum/bot_goal/repair_window/on_give_up(datum/bot_brain/bot)
-	LAZYSET(bot.wrecks_blocked, wreck, world.time + 5 MINUTES)
+	LAZYSET(bot.wrecks_blocked, wreck, world.time + BOT_REPAIR_REST)
 
 /datum/bot_goal/repair_window/on_success(datum/bot_brain/bot)
 	GLOB.bot_wrecks -= wreck
@@ -112,7 +140,9 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 
 /// Rods if it'll need them, and glass. One trip each at most, and if there's none to be had that's the end of it.
 /datum/bot_step/get_window_materials
+	/// Whether rods have been fetched: one trip.
 	var/tried_rods = FALSE
+	/// Whether glass has been fetched: one trip.
 	var/tried_glass = FALSE
 
 /datum/bot_step/get_window_materials/execute(datum/bot_brain/bot)
@@ -130,6 +160,7 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 		return fetch(bot, /obj/item/stack/sheet/glass)
 	return GOAL_STEP_SUCCESS
 
+/// One fetch for the stack: TRUE if the goal waits for it.
 /datum/bot_step/get_window_materials/proc/fetch(datum/bot_brain/bot, stack_type)
 	var/datum/bot_goal/acquire_item_type/get = new
 	get.item_type = stack_type
@@ -137,6 +168,7 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	get.doing = "getting supplies for a repair"
 	return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
+/// The clicks: rods for the grille, glass on it, from beside it (not stood on the tile).
 /datum/bot_step/paced/rebuild_window
 	max_clicks = 8
 
@@ -201,6 +233,7 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 
 GLOBAL_LIST_EMPTY(bot_lost_walls)
 
+/// Every tile change: a wall that's gone is written down (bot_note_lost_wall()).
 /turf/ChangeTurf(path, list/new_baseturfs, flags)
 	var/was = istype(src, /turf/closed/wall) ? type : null
 	. = ..()
@@ -242,7 +275,7 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 /// and there was no way to the wall till the holes were patched (wallsboom3, 2026-11-13). Two tiles round, not just beside it: with the
 /// hole beside the wall patched, the two beyond it still cut the wall off from the door (wallsboom4).
 /proc/bot_beside_breach(turf/T)
-	for(var/turf/open/space/S in range(2, T))
+	for(var/turf/open/space/S in range(BOT_WALL_BREACH_RANGE, T))
 		if(S in GLOB.bot_hull_breaches)
 			return TRUE
 	return FALSE
@@ -266,7 +299,7 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 			continue
 		if(!isfloorturf(T) || T.z != owner.z || LAZYACCESS(lost_walls_blocked, W) > world.time || (gym_run && !gym_run.in_arena(T))) //its own arena, rooms and all
 			continue
-		if(taken_by_another(T) || get_dist(owner, T) > 80 || bot_beside_breach(T))
+		if(taken_by_another(T) || get_dist(owner, T) > BOT_WALL_REACH || bot_beside_breach(T))
 			continue
 		walls[W] = get_dist(owner, T)
 	var/tries = 0
@@ -281,9 +314,10 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 		repair_door_plan = repair_doorstep(nearest.where)
 		if(repair_door_plan)
 			return nearest
-		LAZYSET(lost_walls_blocked, nearest, world.time + 5 MINUTES)
+		LAZYSET(lost_walls_blocked, nearest, world.time + BOT_REPAIR_REST)
 	return null
 
+/// The duty: the nearest lost wall, or a wall put back plain that now wants reinforcing.
 /datum/bot_duty/rebuild_walls
 	name = "rebuilding the walls"
 	jobs = list("Station Engineer", "Chief Engineer")
@@ -304,6 +338,7 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 			return bot.assign_goal(new /datum/bot_goal/reinforce_wall(T))
 	return FALSE
 
+/// The goal: a girder from metal, stood on the tile, then sheets on the girder from beside it.
 /datum/bot_goal/rebuild_wall
 	lawful = TRUE
 	exclusive = TRUE
@@ -334,7 +369,7 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 	return "put a wall back"
 
 /datum/bot_goal/rebuild_wall/on_give_up(datum/bot_brain/bot)
-	LAZYSET(bot.lost_walls_blocked, lost, world.time + 5 MINUTES)
+	LAZYSET(bot.lost_walls_blocked, lost, world.time + BOT_REPAIR_REST)
 
 /datum/bot_goal/rebuild_wall/on_success(datum/bot_brain/bot)
 	GLOB.bot_lost_walls -= lost
@@ -379,6 +414,7 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 
 /// Into a suit first if the air at the tile's gone, as for any work in vacuum (goals/gear_up_eva.dm). One try.
 /datum/bot_step/ensure_suit_for_wall
+	/// Whether a suit has been tried for: one try.
 	var/tried = FALSE
 
 /datum/bot_step/ensure_suit_for_wall/execute(datum/bot_brain/bot)
@@ -387,13 +423,14 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 		return GOAL_STEP_SUCCESS
 	if(tried)
 		bot_log(bot, "no suit to be had for the wall at [bot_coord(T)] - leaving it")
-		bot.wall_work_blocked_until = world.time + 5 MINUTES
+		bot.wall_work_blocked_until = world.time + BOT_REPAIR_REST
 		return GOAL_STEP_FAIL
 	tried = TRUE
 	return bot.suspend_goal_for(new /datum/bot_goal/gear_up_for_eva()) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
 /// The sheets it takes, fetched once each: metal, and plasteel for a reinforced wall. None to be had is the end of it for a while.
 /datum/bot_step/get_wall_materials
+	/// The sheet types it has gone for already: once each.
 	var/list/tried
 
 /datum/bot_step/get_wall_materials/execute(datum/bot_brain/bot)
@@ -412,7 +449,7 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 				return execute(bot) //what a plain wall takes
 			var/obj/item/stack/sheet/S = sheet_type
 			bot_log(bot, "not enough [initial(S.name)] to be had for the wall at [bot_coord(G.lost.where)]")
-			bot.wall_work_blocked_until = world.time + 5 MINUTES
+			bot.wall_work_blocked_until = world.time + BOT_REPAIR_REST
 			return GOAL_STEP_FAIL
 		LAZYADD(tried, sheet_type)
 		var/datum/bot_goal/acquire_item_type/get = new
@@ -519,15 +556,16 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 		if(!istype(T, /turf/closed/wall) || istype(T, /turf/closed/wall/r_wall))
 			GLOB.bot_walls_to_reinforce -= T //reinforced, or gone again (a lost wall again: bot_note_lost_wall())
 			continue
-		if(T.z != owner.z || (gym_run && !gym_run.in_arena(T)) || LAZYACCESS(reinforce_blocked, T) > world.time || taken_by_another(T) || bot_wall_on_hull(T) || get_dist(owner, T) > 80)
+		if(T.z != owner.z || (gym_run && !gym_run.in_arena(T)) || LAZYACCESS(reinforce_blocked, T) > world.time || taken_by_another(T) || bot_wall_on_hull(T) || get_dist(owner, T) > BOT_WALL_REACH)
 			continue
 		if(!best || get_dist(owner, T) < get_dist(owner, best))
 			best = T
 	if(best && !can_walk_lawfully_to(best))
-		LAZYSET(reinforce_blocked, best, world.time + 5 MINUTES)
+		LAZYSET(reinforce_blocked, best, world.time + BOT_REPAIR_REST)
 		return null
 	return best
 
+/// The goal: a plain wall put back for want of plasteel, cut down to its girder and reinforced.
 /datum/bot_goal/reinforce_wall
 	lawful = TRUE
 	exclusive = TRUE
@@ -550,7 +588,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	if(!istype(T, /turf/closed/wall))
 		bot_note_lost_wall(T, /turf/closed/wall/r_wall) //left at its girder: a reinforced wall lost, for whoever's next
 	else
-		LAZYSET(bot.reinforce_blocked, T, world.time + 10 MINUTES)
+		LAZYSET(bot.reinforce_blocked, T, world.time + BOT_REINFORCE_REST)
 
 /datum/bot_goal/reinforce_wall/on_success(datum/bot_brain/bot)
 	GLOB.bot_reinforcing -= target
@@ -560,6 +598,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 
 /// Two plasteel sheets and a welder, fetched once each. None to be had is the end of reinforcing for a while.
 /datum/bot_step/get_reinforce_materials
+	/// Plasteel and the welder: fetched once each.
 	var/list/tried
 
 /datum/bot_step/get_reinforce_materials/execute(datum/bot_brain/bot)
@@ -569,7 +608,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 			continue
 		if(LAZYFIND(tried, thing))
 			bot_log(bot, "nothing to reinforce the wall at [bot_coord(bot.current_goal?.target)] with: no [thing == /obj/item/weldingtool ? "welder" : "plasteel"] to be had")
-			bot.reinforce_blocked_until = world.time + 10 MINUTES
+			bot.reinforce_blocked_until = world.time + BOT_REINFORCE_REST
 			return GOAL_STEP_FAIL
 		LAZYADD(tried, thing)
 		var/datum/bot_goal/acquire_item_type/get = new
@@ -631,6 +670,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 /datum/bot_goal
 	/// Where it asks the AI for a door from, for a repair in a room its ID doesn't open; null when it can walk there
 	var/turf/ask_door_step
+	/// The door it's to be let in by, as a weakref.
 	var/datum/weakref/ask_door_ref
 
 /datum/bot_brain
@@ -672,7 +712,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	var/area/room = get_area(site)
 	var/list/spots = list() //floor outside -> list(door, how far it is from the repair)
 	for(var/obj/machinery/door/airlock/D as anything in bot_instances_of(/obj/machinery/door/airlock))
-		if(QDELETED(D) || D.z != site.z || get_dist(D, site) > 30 || istype(D, /obj/machinery/door/airlock/external) || D.welded || !D.hasPower())
+		if(QDELETED(D) || D.z != site.z || get_dist(D, site) > BOT_DOORSTEP_REACH || istype(D, /obj/machinery/door/airlock/external) || D.welded || !D.hasPower())
 			continue
 		for(var/direction in GLOB.cardinals)
 			var/turf/inside = get_step(D, direction)
@@ -701,15 +741,19 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 /// opens the door comes over and opens it.
 /datum/bot_step/paced/ask_ai_for_door
 	max_clicks = 4
+	/// When it gives up waiting for the door.
 	var/until = 0
 	var/started = 0
+	/// When it last asked on the radio.
 	var/asked_at = -INFINITY
+	/// How many times it has asked on the radio (two at the most).
 	var/asks = 0
 	var/pressed = FALSE
+	/// Whether it has called for somebody with access instead.
 	var/called = FALSE
 
 /datum/bot_step/paced/ask_ai_for_door/start(datum/bot_brain/bot)
-	until = world.time + 70 SECONDS
+	until = world.time + BOT_DOOR_ASK_PATIENCE
 	started = world.time
 	asked_at = -INFINITY
 	asks = 0
@@ -724,9 +768,9 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	var/area/room = get_area(bot.current_goal.target)
 	var/what = bot.current_goal.door_reason()
 	var/ai_will = bot_ai_can_open_doors() && (!bot_ai_restricted_area(room) || (bot.owner.mind?.assigned_role in GLOB.command_positions))
-	if(!called && (!ai_will || world.time > started + 35 SECONDS))
+	if(!called && (!ai_will || world.time > started + BOT_DOOR_AI_WAIT))
 		called = TRUE
-		until = max(until, world.time + 90 SECONDS) //somebody walking over from wherever they are
+		until = max(until, world.time + BOT_DOOR_CALL_PATIENCE) //somebody walking over from wherever they are
 		bot.call_for(/datum/bot_request_kind/let_out, pick(
 			"Can somebody with access let me into [room?.name || "here"]? I need to [what] in there.",
 			"Anyone with access to [room?.name || "this room"]? Could you let me into it, I need to [what] in there.",
@@ -737,12 +781,12 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 		wait_for = 10
 		return TRUE
 	var/radio = bot.radio_works()
-	if(!pressed && (asks || !radio) && world.time > asked_at + 12 SECONDS)
+	if(!pressed && (asks || !radio) && world.time > asked_at + BOT_DOOR_PRESS_AFTER)
 		pressed = TRUE
 		bot.press_door_request()
 		wait_for = 10
 		return TRUE
-	if(radio && asks < 2 && world.time > asked_at + 30 SECONDS)
+	if(radio && asks < 2 && world.time > asked_at + BOT_DOOR_ASK_GAP)
 		asked_at = world.time
 		asks++
 		bot.say_after_typing(pick(
@@ -756,7 +800,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	var/obj/machinery/door/airlock/D = bot.current_goal?.ask_door_ref?.resolve()
 	if(D && !QDELETED(D) && !D.density)
 		bot.let_in_door = REF(D)
-		bot.let_in_until = world.time + 20 SECONDS
+		bot.let_in_until = world.time + BOT_DOOR_LET_IN_TIME
 		bot_log(bot, "[D] opened for it: in to [bot.current_goal?.target]")
 		return GOAL_STEP_SUCCESS
 	bot_log(bot, "asked to be let in at [D || "the door"] for [bot.current_goal?.target] and nobody did")
@@ -775,6 +819,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 		if(M && M.stat != DEAD && W.severity >= BOT_CRIME_MAJOR)
 			.++
 
+/// The duty: the heads blue the alert when major crimes go unanswered.
 /datum/bot_duty/raise_alert
 	name = "raising the alert"
 	jobs = list("Captain", "Head of Security", "Head of Personnel")
@@ -787,6 +832,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 		return FALSE
 	return bot.find_comms_console() ? bot.assign_goal(new /datum/bot_goal/raise_alert()) : FALSE
 
+/// The goal: to a communications console, and the alert level.
 /datum/bot_goal/raise_alert
 	lawful = TRUE
 	doing = "on my way to put us on alert"
@@ -856,6 +902,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	/// A look at the gravity generator that came to nothing: not again before this
 	var/gravity_blocked_until = 0
 
+/// The duty: the gravity generator's off or broken.
 /datum/bot_duty/gravity
 	name = "the gravity's off"
 	jobs = list("Station Engineer", "Chief Engineer")
@@ -885,6 +932,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/restore_gravity(G))
 
+/// The goal: the generator's framework and breaker, a click at a time.
 /datum/bot_goal/restore_gravity
 	lawful = TRUE
 	exclusive = TRUE
@@ -905,7 +953,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	return list(S)
 
 /datum/bot_goal/restore_gravity/on_give_up(datum/bot_brain/bot)
-	bot.gravity_blocked_until = world.time + 4 MINUTES
+	bot.gravity_blocked_until = world.time + BOT_GRAVITY_REST
 
 /datum/bot_goal/restore_gravity/on_success(datum/bot_brain/bot)
 	bot_tally("gravity generators brought back")
@@ -919,6 +967,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 /// For a generator that's broken: a screwdriver, a welder, ten plasteel and a wrench, fetched once each. A bot with none to be had leaves it
 /// for a few minutes. Nothing for the breaker.
 /datum/bot_step/get_gravity_tools
+	/// The tools and plasteel it has gone for already: once each.
 	var/list/tried
 
 /datum/bot_step/get_gravity_tools/execute(datum/bot_brain/bot)
@@ -994,6 +1043,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	toggle_breaker(bot, G)
 	return TRUE
 
+/// The breaker: a look, a click, and the generator's own log.
 /datum/bot_step/paced/restore_gravity/proc/toggle_breaker(datum/bot_brain/bot, obj/machinery/gravity_generator/main/G)
 	bot.human_pause(G)
 	if(QDELETED(G) || !bot.owner.Adjacent(G))
@@ -1010,3 +1060,15 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	if(!istype(G) || QDELETED(G) || (G.stat & BROKEN) || !G.breaker)
 		return GOAL_STEP_FAIL
 	return (G.on || G.charging_state) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+#undef BOT_REPAIR_REST
+#undef BOT_REINFORCE_REST
+#undef BOT_WALL_BREACH_RANGE
+#undef BOT_WALL_REACH
+#undef BOT_DOORSTEP_REACH
+#undef BOT_DOOR_ASK_PATIENCE
+#undef BOT_DOOR_AI_WAIT
+#undef BOT_DOOR_CALL_PATIENCE
+#undef BOT_DOOR_PRESS_AFTER
+#undef BOT_DOOR_ASK_GAP
+#undef BOT_DOOR_LET_IN_TIME
+#undef BOT_GRAVITY_REST

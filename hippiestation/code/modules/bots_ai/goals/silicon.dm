@@ -16,6 +16,11 @@
 //    captain"), with whatever its module hits hardest.
 //  - An AI with a zeroth law (a hacked board, a traitor's upload) stops helping Security, and opens doors for the people its law names
 //    and nobody else.
+//
+// How it runs: bot_spawn_silicons() (at round start) makes the AI and the cyborgs, each a /datum/bot_silicon with a think_loop() of its own: no bot_brain,
+// no goals. think() runs every BOT_SILICON_TICK (a cyborg that's walking, once a step); what's said to them comes in through /mob/living/silicon/Hear(). The rest of
+// them: silicon_work.dm (a module's jobs, charge, the subverted), silicon_ai_watch.dm (what the AI watches), robot_repairs.dm (the cyborg's trip to Robotics).
+// A live round gets them from the config (BOT_CREW_SILICONS, bot_population.dm), a Bot Shift from bot-silicons=N (none by default), so the gym (gym/scenarios_silicon*.dm) is what covers them.
 
 /// Between looks at what wants doing.
 #define BOT_SILICON_TICK (2 SECONDS)
@@ -30,6 +35,50 @@
 #define BOT_BORG_RANGE 40
 /// Damage worth a medical cyborg's time.
 #define BOT_BORG_HURT 25
+/// How long a person it's answered keeps the next lines of theirs as said to it.
+#define BOT_SILICON_TALK_TIME (45 SECONDS)
+/// Hits on it within this are one beating: told to stop on the first, reported on the next.
+#define BOT_SILICON_HIT_WINDOW (30 SECONDS)
+/// Between reports of the same person to Security.
+#define BOT_SILICON_REPORT_GAP (1 MINUTES)
+/// Between recitals of its laws.
+#define BOT_SILICON_LAW_GAP (1 MINUTES)
+/// Between calling Medical about the same person.
+#define BOT_BORG_DOCTORS_GAP (3 MINUTES)
+/// How long a thing it couldn't get to, or that came to nothing, is left alone.
+#define BOT_BORG_SKIP_TIME (5 MINUTES)
+/// How long it keeps away from somebody who hit it.
+#define BOT_BORG_FLEE_TIME (10 SECONDS)
+/// How long it follows somebody who said "follow me".
+#define BOT_BORG_FOLLOW_TIME (3 MINUTES)
+/// How long somebody who asked to be healed stays the one it's for.
+#define BOT_BORG_PATIENT_TIME (2 MINUTES)
+/// How far round somebody an AI's lockdown or unbolting reaches for doors.
+#define BOT_AI_BOLT_RANGE 12
+/// How long a room it locked down isn't locked down again, how long before it tells Security about the same refused person again, and how
+/// long what it asked a door was for is waited on.
+#define BOT_AI_LOCKDOWN_REST (3 MINUTES)
+#define BOT_AI_INFORM_GAP (2 MINUTES)
+#define BOT_AI_WHY_TIME (1 MINUTES)
+/// How recent a blow on somebody must be for it to be "being attacked", and for a fight to count as theirs (security_patrol.dm's self-defense window).
+#define BOT_AI_ATTACK_WINDOW (20 SECONDS)
+#define BOT_AGGRESSION_WINDOW (30 SECONDS)
+/// How long a cyborg gives a walk before it gives it up: following somebody, going to a place, carrying somebody to Medbay.
+#define BOT_BORG_FOLLOW_WALK (30 SECONDS)
+#define BOT_BORG_WALK_TIME (1 MINUTES)
+#define BOT_BORG_CARRY_WALK (2 MINUTES)
+/// How long it gives the tube before it gives that up, and how long before it thinks of the tube again.
+#define BOT_BORG_TUBE_TIME (2 MINUTES)
+#define BOT_BORG_TUBE_REST (2 MINUTES)
+/// How far from itself it looks for a tube station.
+#define BOT_BORG_TUBE_REACH 30
+/// How long a carry is given altogether, and not tried again after one that came to nothing.
+#define BOT_BORG_CARRY_TIME (3 MINUTES)
+#define BOT_BORG_CARRY_REST (2 MINUTES)
+/// The paddles leave anybody with this much damage dead again within the second: a body for the cloner. And the time they're brought in
+/// over what the walk takes, before the body's gone too far.
+#define BOT_BORG_REVIVE_DAMAGE 170
+#define BOT_BORG_REVIVE_MARGIN (8 SECONDS)
 
 GLOBAL_LIST_EMPTY(bot_silicons)
 /// The order a crew gets its cyborgs in.
@@ -37,6 +86,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 
 /mob/living/silicon/var/datum/bot_silicon/bot_silicon
 
+/// Whatever a silicon hears goes to its bot_silicon, with the radio frequency it came over (null for a line heard in person).
 /mob/living/silicon/Hear(message, atom/movable/speaker, datum/language/message_language, raw_message, radio_freq, list/spans, message_mode)
 	. = ..()
 	if(bot_silicon && raw_message)
@@ -61,6 +111,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 			made++
 	return made
 
+/// A body for an AI or a cyborg, made with the game's own procs (AIize(), Robotize()).
 /proc/bot_make_silicon(rank)
 	var/turf/T
 	for(var/obj/effect/landmark/start/cyborg/L in GLOB.landmarks_list)
@@ -89,6 +140,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 	RegisterSignal(S, COMSIG_PARENT_QDELETING, PROC_REF(lost_body))
 	think_loop()
 
+/// The body's going: the datum lets go of it (a qdel signal).
 /datum/bot_silicon/proc/lost_body()
 	SIGNAL_HANDLER
 	GLOB.bot_silicons -= src
@@ -96,6 +148,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		owner.bot_silicon = null
 	owner = null
 
+/// Its loop: think() every next_look() while the body's conscious. An exception is logged, not fatal.
 /datum/bot_silicon/proc/think_loop()
 	set waitfor = FALSE
 	while(!QDELETED(owner))
@@ -112,6 +165,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 /datum/bot_silicon/proc/think()
 	return
 
+/// A line it heard, in `lower_msg` (lower case): theirs to answer.
 /datum/bot_silicon/proc/heard(atom/movable/speaker, lower_msg, radio_freq)
 	return
 
@@ -119,6 +173,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 /datum/bot_silicon/proc/note(text)
 	log_game("BOT SILICON: [owner]: [text]")
 
+/// Says it aloud (or on a channel, by its prefix) if it's still conscious.
 /datum/bot_silicon/proc/say_it(line)
 	if(!QDELETED(owner) && owner.stat == CONSCIOUS)
 		owner.say(line)
@@ -126,26 +181,31 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 /datum/bot_silicon
 	/// Somebody it's answered, and until when their next line is to it without being called again: "AI?" "Here." "Thanks."
 	var/datum/weakref/talking_with
+	/// Until when the next thing that person says is taken as said to it.
 	var/talking_until = 0
 	/// The channel what it's answering came over, for the answer to go back on.
 	var/reply_prefix = ""
 	/// A line heard twice (over the radio and an intercom, or in person as well) is answered once.
 	var/last_heard
+	/// When that was: a line heard twice inside three seconds is answered once.
 	var/last_heard_at = 0
 	/// Weakref -> list(hits, since when), and weakref -> when it can report them again.
 	var/list/hit_record
+	/// Weakref -> when it can report that person to Security again.
 	var/list/reported_at
 
 /// Back on the channel it was asked on, once it's had time to type it.
 /datum/bot_silicon/proc/reply(line)
 	addtimer(CALLBACK(src, PROC_REF(say_it), reply_prefix + line), bot_typing_time(line))
 
+/// Whether this person is mid-talk with it, and the next line is to it without calling it again.
 /datum/bot_silicon/proc/in_talk_with(mob/living/talker)
 	return world.time < talking_until && talking_with?.resolve() == talker
 
+/// Starts a talk with this person: 45 seconds of lines taken as to it.
 /datum/bot_silicon/proc/talking_to(mob/living/talker)
 	talking_with = WEAKREF(talker)
-	talking_until = world.time + 45 SECONDS
+	talking_until = world.time + BOT_SILICON_TALK_TIME
 
 /// Who said it, through a radio or not. Null for another silicon (two of them would answer each other all shift) and for a line
 /// it's just heard another way.
@@ -197,6 +257,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		return pick("I'm here.", "Online.", "Here. What do you need?")
 	return null
 
+/// Where the emergency shuttle is, in the silicon's words.
 /datum/bot_silicon/proc/shuttle_status()
 	var/obj/docking_port/mobile/emergency/E = SSshuttle.emergency
 	if(!E)
@@ -222,14 +283,14 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		return FALSE
 	var/datum/weakref/ref = WEAKREF(user)
 	var/list/record = LAZYACCESS(hit_record, ref)
-	if(!record || world.time > record[2] + 30 SECONDS)
+	if(!record || world.time > record[2] + BOT_SILICON_HIT_WINDOW)
 		record = list(0, world.time)
 		LAZYSET(hit_record, ref, record)
 	record[1]++
 	if(record[1] == 1)
 		say_it(pick("Stop that.", "Cease, [user.name].", "Warning: you are damaging station equipment."))
 	else if(LAZYACCESS(reported_at, ref) < world.time)
-		LAZYSET(reported_at, ref, world.time + 1 MINUTES)
+		LAZYSET(reported_at, ref, world.time + BOT_SILICON_REPORT_GAP)
 		note("reporting [user] to Security for attacking it")
 		say_it(";Security, [user.name] is attacking me in [get_area_name(owner, TRUE)]!")
 	return TRUE
@@ -249,20 +310,24 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 // The AI
 // ---------------------------------------------------------------------------------------------
 
+/// The AI: doors, cameras, the crew monitor, its alarms, and what it's asked.
 /datum/bot_silicon/ai
 	/// How by the book it is about doors: a strict one asks what it's for, an easygoing one just opens (the user's ruling: some are
 	/// indifferent). Whatever it is, its laws come first.
 	var/strictness = 0.5
 	/// Somebody it's asked what a door's for, and until when the answer's that.
 	var/datum/weakref/asked_why
+	/// Until when what somebody says next is the answer to what it asked them a door was for.
 	var/asked_why_until = 0
 	/// Weakref -> when it can next call this person out.
 	var/list/called_out
 	/// Weakrefs of the bodies it's told Medical about.
 	var/list/bodies_reported
 	var/greeted = FALSE
+	/// When it can next recite its laws: once a minute.
 	var/next_law_recital = 0
 
+/// Each look: doors for those shut in, the sleepers (bot_claims.dm), the cameras, the crew monitor. A zeroth law: none of it (it answers to its law's people only).
 /datum/bot_silicon/ai/think()
 	if(!greeted)
 		greeted = TRUE
@@ -289,7 +354,6 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		if(H.stat != DEAD && H.real_name && findtext(law, H.real_name))
 			. += H
 
-/// The nearest door to somebody that's shut, if the AI can work it.
 /// The nearest door to somebody that's shut, if the AI can work it: an airlock, or a windoor (a display case's, Meta's jetpacks).
 /datum/bot_silicon/ai/proc/door_near(atom/A, prefer_bolted = FALSE)
 	var/obj/machinery/door/best
@@ -308,12 +372,14 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 			best_dist = dist
 	return best
 
+/// The door open, unbolted first if it was.
 /datum/bot_silicon/ai/proc/open_door(obj/machinery/door/D)
 	var/obj/machinery/door/airlock/L = D
 	if(istype(L) && L.locked)
 		L.unbolt()
 	return D.open()
 
+/// Opens the door for whoever has asked to be let out (a request on the radio), the first of them.
 /datum/bot_silicon/ai/proc/open_doors_for_those_shut_in()
 	for(var/datum/bot_request/R as anything in GLOB.bot_requests)
 		if(!istype(R.kind, /datum/bot_request_kind/let_out) || !R.still_open())
@@ -358,7 +424,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		if(other != H && other.stat != DEAD && other.mind?.assigned_role && !bot_get_wanted_entry(other))
 			return
 	var/list/bolted = list()
-	for(var/obj/machinery/door/airlock/D in range(12, get_turf(H)))
+	for(var/obj/machinery/door/airlock/D in range(BOT_AI_BOLT_RANGE, get_turf(H)))
 		if(D.locked || !D.canAIControl(owner))
 			continue
 		var/on_the_edge = get_area(D) == A
@@ -376,11 +442,12 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		bolted += D
 	if(!length(bolted))
 		return
-	LAZYSET(GLOB.bot_ai_lockdown_rest, A, world.time + 3 MINUTES)
+	LAZYSET(GLOB.bot_ai_lockdown_rest, A, world.time + BOT_AI_LOCKDOWN_REST)
 	note("bolted [length(bolted)] doors round [H] in [A]")
 	say_it(";[A.name] is locked down. [H.name] is inside in a Syndicate suit. Everybody keep away.")
 	addtimer(CALLBACK(src, PROC_REF(lift_lockdown), bolted, A), BOT_AI_LOCKDOWN_TIME)
 
+/// A door that was open: closed first, then bolted.
 /datum/bot_silicon/ai/proc/close_and_bolt(obj/machinery/door/airlock/D)
 	if(D.close())
 		D.bolt()
@@ -396,6 +463,7 @@ GLOBAL_LIST_EMPTY(bot_ai_lockdown_rest)
 /// Weakref to somebody it refused -> when it next tells Security about them.
 GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 
+/// A body on the crew monitor (sensors on): Medical told where, once each.
 /datum/bot_silicon/ai/proc/read_the_crew_monitor()
 	for(var/mob/living/carbon/human/H in GLOB.dead_mob_list)
 		if(!H.mind?.assigned_role || !is_station_level(H.z))
@@ -411,6 +479,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		GLOB.bot_bodies_reported[ref] = world.time //Medical's heard it (bot_knowledge.dm knows_of_casualty())
 		return
 
+/// What it's said by somebody: its laws, the armory bolt, a door, where somebody is, the station's state, and the small talk it answers.
 /datum/bot_silicon/ai/heard(atom/movable/speaker, lower_msg, radio_freq)
 	var/mob/living/talker = hear_from(speaker, lower_msg, radio_freq)
 	if(!talker)
@@ -426,7 +495,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return
 	if(bot_text_has_any(lower_msg, list("law", "laws")))
 		if(world.time >= next_law_recital)
-			next_law_recital = world.time + 1 MINUTES
+			next_law_recital = world.time + BOT_SILICON_LAW_GAP
 			state_laws(";", TRUE)
 		return
 	if(bot_text_has_any(lower_msg, list("bolt")) && bot_text_has_any(lower_msg, list("armory")) && bolt_armory_for(talker))
@@ -495,7 +564,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	return bot_armed_and_dangerous(H) && (W || bot_attacked_lately(H))
 
 /// Somebody who's hit somebody else in the last little while (GLOB.bot_recent_aggression keys are "attacker>victim").
-/proc/bot_attacked_lately(mob/living/carbon/human/H, window = 30 SECONDS)
+/proc/bot_attacked_lately(mob/living/carbon/human/H, window = BOT_AGGRESSION_WINDOW)
 	var/key_start = "[REF(H)]>"
 	for(var/key in GLOB.bot_recent_aggression)
 		if(findtext(key, key_start) == 1 && world.time - GLOB.bot_recent_aggression[key] < window)
@@ -537,7 +606,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		reply(pick("Request denied.", "Denied, [H.name]. Security has been informed."))
 		var/turf/T = get_turf(H)
 		if(T && world.time >= GLOB.bot_ai_informed_security[WEAKREF(H)])
-			GLOB.bot_ai_informed_security[WEAKREF(H)] = world.time + 2 MINUTES
+			GLOB.bot_ai_informed_security[WEAKREF(H)] = world.time + BOT_AI_INFORM_GAP
 			say_it(":s [H.name] asking me for doors, [get_area_name(T, TRUE)]. Refused.")
 			bot_dispatch_security(T, H.name)
 		return
@@ -571,7 +640,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	var/reason = answering || (istype(H) && (H.mind?.assigned_role in GLOB.command_positions)) || bot_text_has_any(lower_msg, list("need", "for", "because", "work", "fix", "clone", "patient", "job", "get my", "my stuff", "trapped", "stuck", "please"))
 	if(!reason && strictness >= 0.5)
 		asked_why = WEAKREF(talker)
-		asked_why_until = world.time + 1 MINUTES
+		asked_why_until = world.time + BOT_AI_WHY_TIME
 		reply(pick("What for?", "Reason for access?", "State your reason, [talker.name]."))
 		return
 	var/was_bolted = D.locked
@@ -599,7 +668,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	. = 0
 	var/area/here = get_area(talker)
 	var/command = (talker.mind?.assigned_role in GLOB.command_positions)
-	for(var/obj/machinery/door/airlock/D in range(12, get_turf(talker)))
+	for(var/obj/machinery/door/airlock/D in range(BOT_AI_BOLT_RANGE, get_turf(talker)))
 		if(!D.locked || !D.canAIControl(owner))
 			continue
 		var/on_the_edge = get_area(D) == here
@@ -632,6 +701,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return TRUE
 	return FALSE
 
+/// A door that was shut: opened, then bolted open.
 /datum/bot_silicon/ai/proc/open_and_bolt(obj/machinery/door/airlock/D)
 	if(D.locked)
 		D.unbolt()
@@ -646,7 +716,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 /proc/bot_being_attacked(mob/living/carbon/human/H)
 	var/key_end = ">[REF(H)]"
 	for(var/key in GLOB.bot_recent_aggression)
-		if(findtext(key, key_end) && world.time - GLOB.bot_recent_aggression[key] < 20 SECONDS)
+		if(findtext(key, key_end) && world.time - GLOB.bot_recent_aggression[key] < BOT_AI_ATTACK_WINDOW)
 			return TRUE
 	return FALSE
 
@@ -657,33 +727,44 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 /datum/bot_silicon/borg
 	/// For the routes: its doors open for it when it gets there, and the route finder wants a card to know that.
 	var/obj/item/card/id/route_card
+	/// The tiles it's walking, nearest first.
 	var/list/route
+	/// What it's headed for.
 	var/atom/heading_for
 	/// When it gives up on where it's going.
 	var/give_up_at = 0
 	/// Going to where the crew are rather than to a job: it keeps an eye out for work on the way.
 	var/wandering = FALSE
+	/// When it next looks for work on the way to somewhere.
 	var/next_job_look = 0
 	/// REF() of the last thing it set off for, and how many times in a row: blood behind a window is a tile away and out of reach for good.
 	var/last_target_ref
+	/// How many times in a row it has set off for that same thing (go_to()): five, and it's left alone for five minutes.
 	var/same_target_tries = 0
 	/// REF() -> when it'll try that again.
 	var/list/skip_until
 	/// Somebody who said "follow me", and until when.
 	var/datum/weakref/follow_ref
+	/// Until when it keeps up with the person it was told to follow.
 	var/follow_until = 0
 	/// Somebody who asked it to heal them.
 	var/datum/weakref/patient_ref
+	/// Until when it's the one it was asked to heal.
 	var/patient_until = 0
 	/// Somebody hitting it, kept away from for a bit.
 	var/datum/weakref/flee_ref
+	/// Until when it keeps away from somebody who hit it.
 	var/flee_until = 0
+	/// When it can next recite its laws: once a minute.
 	var/next_law_recital = 0
 	/// The tube: 1 on the way to the platform or in the pod. Hippie's AI satellite, where cyborgs start, has no other way off, and
 	/// they sat there all round in the user's round (2026-11-05).
 	var/tube_stage = 0
+	/// The tube station it's going to take.
 	var/datum/weakref/tube_ref
+	/// When it gives up on the tube.
 	var/tube_give_up = 0
+	/// No tube before this, after a ride.
 	var/tube_next_ride = 0
 	/// Crew it's tried to go to in a row with no way there.
 	var/wander_fails = 0
@@ -731,6 +812,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 			best = I
 	return best
 
+/// What it's said by somebody: orders from its master if it's emagged, otherwise its laws, follow me, heal me, what it's doing, small talk.
 /datum/bot_silicon/borg/heard(atom/movable/speaker, lower_msg, radio_freq)
 	var/mob/living/talker = hear_from(speaker, lower_msg, radio_freq)
 	if(!talker)
@@ -772,12 +854,13 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 			return FALSE
 	return TRUE
 
+/// What it says back, if anything: its laws, follow, heal, what it's doing, who it is, where it is, small talk, and the stock answers if it was called by name.
 /datum/bot_silicon/borg/proc/borg_answer(mob/living/talker, lower_msg, over_radio, named)
 	var/mob/living/silicon/robot/R = owner
 	var/them = talker.name != "Unknown" ? talker.first_name() : null
 	if(bot_text_has_any(lower_msg, list("law", "laws")))
 		if(world.time >= next_law_recital)
-			next_law_recital = world.time + 1 MINUTES
+			next_law_recital = world.time + BOT_SILICON_LAW_GAP
 			state_laws(reply_prefix)
 		return null
 	if(follow_ref?.resolve() == talker && bot_text_has_any(lower_msg, list("stop following", "stay", "stay here", "wait here", "you can go", "that's all", "thats all", "dismissed", "thanks", "thank you")))
@@ -785,7 +868,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return pick("Returning to duties.", "Understood.", "Going back to work.")
 	if(!over_radio && bot_text_has_any(lower_msg, list("follow me", "come with me", "come here", "follow")))
 		follow_ref = WEAKREF(talker)
-		follow_until = world.time + 3 MINUTES
+		follow_until = world.time + BOT_BORG_FOLLOW_TIME
 		route = null
 		heading_for = null
 		wandering = FALSE
@@ -852,7 +935,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		if(H.getBruteLoss() + H.getFireLoss() < 5)
 			return pick("Scans show no significant injuries.", "You look fine to me.")
 		patient_ref = WEAKREF(H)
-		patient_until = world.time + 2 MINUTES
+		patient_until = world.time + BOT_BORG_PATIENT_TIME
 		route = null
 		heading_for = null
 		wandering = FALSE
@@ -905,22 +988,26 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	S.a_intent = INTENT_HELP //so people swap places with it in a corridor, as they do with a player's
 	return ..()
 
+/// The body's going: its route card goes too.
 /datum/bot_silicon/borg/lost_body()
 	QDEL_NULL(route_card)
 	return ..()
 
+/// While it has somewhere to go, a step at a time at the delay a player's cyborg gets; otherwise each look.
 /datum/bot_silicon/borg/next_look()
 	return (length(route) || follow_ref || flee_ref || tube_stage || charger_ref) ? step_delay() : BOT_SILICON_TICK //goals/silicon_work.dm
 
+/// Somebody hitting it: it says stop, keeps away for ten seconds, and reports them to Security if they carry on.
 /datum/bot_silicon/borg/hit_by(mob/living/user)
 	if(master_ref?.resolve() == user || !..())
 		return FALSE //its master can do what they like with it
 	flee_ref = WEAKREF(user)
-	flee_until = world.time + 10 SECONDS
+	flee_until = world.time + BOT_BORG_FLEE_TIME
 	if(follow_ref?.resolve() == user)
 		follow_ref = null
 	return TRUE
 
+/// Keeps away from the person who hit it. TRUE while it's doing that.
 /datum/bot_silicon/borg/proc/flee_from()
 	var/mob/living/them = flee_ref?.resolve()
 	if(!them || world.time > flee_until || them.stat != CONSCIOUS)
@@ -947,7 +1034,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return TRUE
 	route = get_path_to(owner, get_turf(leader), /turf/proc/Distance_cardinal, 0, 80, 1, adjacent = /turf/proc/bot_borg_reachable, id = route_card)
 	heading_for = leader
-	give_up_at = world.time + 30 SECONDS
+	give_up_at = world.time + BOT_BORG_FOLLOW_WALK
 	if(length(route))
 		keep_walking()
 	return TRUE
@@ -957,7 +1044,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 /datum/bot_silicon/borg/proc/board_tube()
 	var/obj/structure/transit_tube/station/best
 	var/best_dist
-	for(var/obj/structure/transit_tube/station/S in range(30, owner))
+	for(var/obj/structure/transit_tube/station/S in range(BOT_BORG_TUBE_REACH, owner))
 		var/dist = get_dist(owner, S)
 		if(best && dist >= best_dist)
 			continue
@@ -969,13 +1056,14 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return FALSE
 	tube_ref = WEAKREF(best)
 	tube_stage = 1
-	tube_give_up = world.time + 2 MINUTES
+	tube_give_up = world.time + BOT_BORG_TUBE_TIME
 	route = null
 	heading_for = null
 	wandering = FALSE
 	note("no way to the crew from [get_area_name(owner, TRUE)]: taking the tube at [AREACOORD(best)]")
 	return TRUE
 
+/// The tube: to the platform, onto the pod, out at the other end. Gives up after two minutes.
 /datum/bot_silicon/borg/proc/ride_tube()
 	var/obj/structure/transit_tube/station/S = tube_ref?.resolve()
 	var/obj/structure/transit_tube_pod/pod = owner.loc
@@ -1004,7 +1092,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		else if(!keep_walking())
 			route = get_path_to(owner, platform, /turf/proc/Distance_cardinal, 0, 120, 0, adjacent = /turf/proc/bot_borg_reachable, id = route_card)
 			heading_for = platform
-			give_up_at = world.time + 1 MINUTES
+			give_up_at = world.time + BOT_BORG_WALK_TIME
 			if(!length(route))
 				end_tube_ride("no way to the tube")
 		return
@@ -1016,13 +1104,14 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		if(istype(owner.loc, /obj/structure/transit_tube_pod))
 			note("in the tube pod at [AREACOORD(S)]")
 
+/// The ride's over (it got off or gave up): the tube forgotten for two minutes.
 /datum/bot_silicon/borg/proc/end_tube_ride(why)
 	note(why)
 	tube_stage = 0
 	tube_ref = null
 	route = null
 	heading_for = null
-	tube_next_ride = world.time + 2 MINUTES
+	tube_next_ride = world.time + BOT_BORG_TUBE_REST
 
 /// Emagged: whoever did it is its master now (robot_defense.dm says so to the cyborg once its new laws load).
 /mob/living/silicon/robot/emag_act(mob/user)
@@ -1042,6 +1131,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 /datum/bot_silicon/borg/proc/robot()
 	return owner
 
+/// The module's tool of this type, or null.
 /datum/bot_silicon/borg/proc/tool(path)
 	var/mob/living/silicon/robot/R = owner
 	for(var/obj/item/I in R.module.modules)
@@ -1087,7 +1177,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		skip(A)
 		return FALSE
 	heading_for = A
-	give_up_at = world.time + 1 MINUTES
+	give_up_at = world.time + BOT_BORG_WALK_TIME
 	note("heading for [A] ([get_area_name(A, TRUE)]): [length(route)] steps from [AREACOORD(owner)]")
 	return TRUE
 
@@ -1131,13 +1221,15 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 /datum/bot_silicon/borg/proc/skipping(atom/A)
 	return LAZYACCESS(skip_until, REF(A)) > world.time
 
+/// Leaves this alone for five minutes: it couldn't be reached, or came to nothing.
 /datum/bot_silicon/borg/proc/skip(atom/A)
 	for(var/ref in skip_until)
 		if(skip_until[ref] <= world.time)
 			skip_until -= ref
-	LAZYSET(skip_until, REF(A), world.time + 5 MINUTES)
+	LAZYSET(skip_until, REF(A), world.time + BOT_BORG_SKIP_TIME)
 	same_target_tries = 0
 
+/// One step along its route. FALSE when there's none, it's there, or it has run out of time.
 /datum/bot_silicon/borg/proc/keep_walking()
 	if(!length(route) || world.time > give_up_at || QDELETED(heading_for) || owner.Adjacent(heading_for))
 		route = null
@@ -1170,6 +1262,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 		return TRUE
 	return FALSE
 
+/// Each look, in order: out of a beam or a pool, the tube, charge, repairs, its master, its laws, a flee, a follow, a carry, its module's job, its rounds, the tube if it's cut off from the crew.
 /datum/bot_silicon/borg/think()
 	var/mob/living/silicon/robot/R = owner
 	if(R.incapacitated() || R.lockcharge)
@@ -1256,7 +1349,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	var/prefix = "[REF(H)]>"
 	var/prefix_len = length(prefix)
 	for(var/key in GLOB.bot_recent_aggression)
-		if(copytext(key, 1, prefix_len + 1) != prefix || world.time - GLOB.bot_recent_aggression[key] > 30 SECONDS) //security_patrol.dm's self-defense window
+		if(copytext(key, 1, prefix_len + 1) != prefix || world.time - GLOB.bot_recent_aggression[key] > BOT_AGGRESSION_WINDOW) //security_patrol.dm's self-defense window
 			continue
 		var/victim_ref = copytext(key, prefix_len + 1)
 		var/mob/living/carbon/human/V = locate(victim_ref)
@@ -1267,6 +1360,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 			return TRUE
 	return FALSE
 
+/// Somebody hurt, or dead and bringable back: the paddles or the hypospray, and Medbay if they're in crit.
 /datum/bot_silicon/borg/proc/medical_job()
 	var/mob/living/carbon/human/best = patient_ref?.resolve() //somebody who asked comes first
 	var/best_dist
@@ -1348,7 +1442,7 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	for(var/ref in doctors_called)
 		if(doctors_called[ref] <= world.time)
 			doctors_called -= ref
-	LAZYSET(doctors_called, REF(H), world.time + 3 MINUTES)
+	LAZYSET(doctors_called, REF(H), world.time + BOT_BORG_DOCTORS_GAP)
 	var/datum/bot_request_kind/medical/M = locate() in GLOB.bot_request_kinds
 	if(M && !bot_open_request_from(H, M))
 		bot_offer_request(bot_new_request(M, H, FREQ_MEDICAL, H))
@@ -1375,9 +1469,9 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 			continue //it'd bleed out again in seconds: a body for the cloner
 		// The paddles take the suffocation off and nothing else: past this they're shocked back and dead again within the second,
 		// as one was three times over in a live round (2026-11-10). A body for the doctors' kits or the cloner.
-		if(H.getBruteLoss() + H.getFireLoss() + H.getToxLoss() + H.getCloneLoss() >= 170)
+		if(H.getBruteLoss() + H.getFireLoss() + H.getToxLoss() + H.getCloneLoss() >= BOT_BORG_REVIVE_DAMAGE)
 			continue
-		if(world.time - H.timeofdeath + dist * BOT_BORG_STEP + 8 SECONDS > paddles.tlimit)
+		if(world.time - H.timeofdeath + dist * BOT_BORG_STEP + BOT_BORG_REVIVE_MARGIN > paddles.tlimit)
 			continue
 		. = H
 		best_dist = dist
@@ -1449,7 +1543,9 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 /datum/bot_silicon/borg
 	/// Somebody in crit it's taking to Medbay, where to, and until when.
 	var/datum/weakref/carry_ref
+	/// Where in Medbay it's taking them.
 	var/turf/carry_to
+	/// When it gives up on the carry.
 	var/carry_until = 0
 	/// Not again before this, after a try that got nowhere.
 	var/next_carry = 0
@@ -1480,27 +1576,29 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 				return nearest
 	return null
 
+/// Takes hold of somebody in crit to take them to Medbay. FALSE if it can't (too soon, nowhere to take them).
 /datum/bot_silicon/borg/proc/start_carrying(mob/living/carbon/human/H)
 	if(world.time < next_carry || bot_in_medbay(H) || H.buckled || !isturf(H.loc) || (H.pulledby && H.pulledby != owner)) //goals/security_medevac.dm
 		return FALSE
 	var/turf/spot = medbay_spot()
 	if(!spot)
-		next_carry = world.time + 2 MINUTES
+		next_carry = world.time + BOT_BORG_CARRY_REST
 		return FALSE
 	carry_ref = WEAKREF(H)
 	carry_to = spot
-	carry_until = world.time + 3 MINUTES
+	carry_until = world.time + BOT_BORG_CARRY_TIME
 	owner.start_pulling(H)
 	note("taking [H] to Medbay from [get_area_name(H, TRUE)]")
 	return TRUE
 
+/// Lets go of whoever it was carrying; with a reason, it's not tried again for two minutes.
 /datum/bot_silicon/borg/proc/stop_carrying(why)
 	var/mob/living/carbon/human/H = carry_ref?.resolve()
 	if(H && owner.pulling == H)
 		owner.stop_pulling()
 	if(why)
 		note("not taking [H || "them"] any further: [why]")
-		next_carry = world.time + 2 MINUTES
+		next_carry = world.time + BOT_BORG_CARRY_REST
 	carry_ref = null
 	carry_to = null
 	route = null
@@ -1544,10 +1642,11 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 	if(!length(route))
 		return stop_carrying("no way to Medbay from here")
 	heading_for = carry_to
-	give_up_at = world.time + 2 MINUTES
+	give_up_at = world.time + BOT_BORG_CARRY_WALK
 	keep_walking()
 	return TRUE
 
+/// Mess in sight: onto it (its module cleans what it drives over), or the soap on it.
 /datum/bot_silicon/borg/proc/janitor_job()
 	var/obj/effect/decal/cleanable/best
 	var/best_dist
@@ -1571,9 +1670,12 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 /datum/bot_silicon/borg
 	/// The window it's welding, how sound it was when it last got better, and the goes since
 	var/datum/weakref/weld_ref
+	/// The window's integrity when it last got any better.
 	var/weld_integrity = 0
+	/// Goes at it since then: three with no better and it leaves it.
 	var/weld_goes = 0
 
+/// A cracked window in sight: the welder on it, fuel first if it's out.
 /datum/bot_silicon/borg/proc/engineer_job()
 	var/obj/item/weldingtool/welder = tool(/obj/item/weldingtool)
 	if(welder && welder.get_fuel() < 1)
@@ -1663,3 +1765,28 @@ GLOBAL_LIST_EMPTY(bot_ai_informed_security)
 #undef BOT_BORG_SIGHT
 #undef BOT_BORG_RANGE
 #undef BOT_BORG_HURT
+#undef BOT_SILICON_TALK_TIME
+#undef BOT_SILICON_HIT_WINDOW
+#undef BOT_SILICON_REPORT_GAP
+#undef BOT_SILICON_LAW_GAP
+#undef BOT_BORG_DOCTORS_GAP
+#undef BOT_BORG_SKIP_TIME
+#undef BOT_BORG_FLEE_TIME
+#undef BOT_BORG_FOLLOW_TIME
+#undef BOT_BORG_PATIENT_TIME
+#undef BOT_AI_BOLT_RANGE
+#undef BOT_AI_LOCKDOWN_REST
+#undef BOT_AI_INFORM_GAP
+#undef BOT_AI_WHY_TIME
+#undef BOT_AI_ATTACK_WINDOW
+#undef BOT_AGGRESSION_WINDOW
+#undef BOT_BORG_FOLLOW_WALK
+#undef BOT_BORG_WALK_TIME
+#undef BOT_BORG_CARRY_WALK
+#undef BOT_BORG_TUBE_TIME
+#undef BOT_BORG_TUBE_REST
+#undef BOT_BORG_TUBE_REACH
+#undef BOT_BORG_CARRY_TIME
+#undef BOT_BORG_CARRY_REST
+#undef BOT_BORG_REVIVE_DAMAGE
+#undef BOT_BORG_REVIVE_MARGIN

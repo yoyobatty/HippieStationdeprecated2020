@@ -4,9 +4,18 @@
 // where they were built and only catch the sun for part of its round.
 //
 // And, for everybody: a PDA light switched on when it's dark, and off again when it isn't.
+//
+// Entry points: /datum/bot_duty/solars (a Station Engineer or the Chief Engineer, every minute or two) takes the nearest solar console that
+// isn't on auto tracking and has a tracker on its wiring; mind_the_dark() is called from the brain's reflexes for everybody.
+
+/// How long a solar console it couldn't get to, or that came to nothing, is let be.
+#define BOT_SOLAR_REST (10 MINUTES)
+/// Between two looks at how dark it is (3-5 seconds).
+#define BOT_DARK_CHECK_GAP rand(3 SECONDS, 5 SECONDS)
 
 /datum/bot_brain
 	var/solar_consoles_set = 0
+	/// REF(console) -> when it can be tried again, after it couldn't be got to or came to nothing (text keys: nothing holds the console)
 	var/list/solar_blocked
 
 /// Whether a solar console has a tracker on its circuit to follow the sun with - what its screen shows as
@@ -30,7 +39,7 @@
 			continue
 		if(gym_run && get_area(C) != get_area(owner))
 			continue
-		if(LAZYACCESS(solar_blocked, C) > world.time || taken_by_another(C))
+		if(LAZYACCESS(solar_blocked, REF(C)) > world.time || taken_by_another(C))
 			continue
 		consoles[C] = get_dist(owner, C)
 	var/tries = 0
@@ -42,9 +51,10 @@
 		consoles -= nearest
 		if(can_walk_lawfully_to(nearest))
 			return nearest
-		LAZYSET(solar_blocked, nearest, world.time + 10 MINUTES)
+		LAZYSET(solar_blocked, REF(nearest), world.time + BOT_SOLAR_REST)
 	return null
 
+/// The duty: sets the nearest solar console that can be set (bot_solar_console_is_wired()) tracking the sun.
 /datum/bot_duty/solars
 	name = "the solars"
 	jobs = list("Station Engineer", "Chief Engineer")
@@ -55,6 +65,7 @@
 	var/obj/machinery/power/solar_control/C = bot.find_unset_solar_console()
 	return C ? bot.assign_goal(new /datum/bot_goal/set_up_solars(C)) : FALSE
 
+/// The goal: walk to a solar console and press Refresh, then Auto.
 /datum/bot_goal/set_up_solars
 	lawful = TRUE
 	exclusive = TRUE
@@ -75,7 +86,7 @@
 
 /datum/bot_goal/set_up_solars/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.solar_blocked, target, world.time + 10 MINUTES)
+		LAZYSET(bot.solar_blocked, REF(target), world.time + BOT_SOLAR_REST)
 
 /datum/bot_strategy/solars/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -83,6 +94,7 @@
 /// At the console: Refresh, then Auto - a button a turn.
 /datum/bot_step/paced/work_solar_console
 	max_clicks = 3
+	/// Whether Refresh has been pressed yet: Auto is the second click.
 	var/refreshed = FALSE
 
 /datum/bot_step/paced/work_solar_console/start(datum/bot_brain/bot)
@@ -126,6 +138,7 @@
 #define BOT_DARK_LUMCOUNT 0.2
 
 /datum/bot_brain
+	/// When it next looks at how dark it is round it (mind_the_dark()).
 	var/next_light_check = 0
 	/// Looks in a row that came back dark (or, with the light on, lit): it takes a couple before the light is touched.
 	var/light_votes = 0
@@ -163,7 +176,7 @@
 /datum/bot_brain/proc/mind_the_dark()
 	if(world.time < next_light_check)
 		return
-	next_light_check = world.time + rand(30, 50)
+	next_light_check = world.time + BOT_DARK_CHECK_GAP
 	if(gym_scripted && !gym_minds_the_dark)
 		return
 	var/obj/item/pda/P = handy_pda()
@@ -187,3 +200,5 @@
 	var/gym_minds_the_dark = FALSE
 
 #undef BOT_DARK_LUMCOUNT
+#undef BOT_SOLAR_REST
+#undef BOT_DARK_CHECK_GAP

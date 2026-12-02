@@ -6,11 +6,21 @@
 // on the space tile for a lattice and a floor tile on the lattice for plating. Each one is noted as it happens (ChangeTurf
 // to space, in the station's rooms, beside a floor), and whoever's free takes the nearest. The air comes back from the
 // vents once it's shut.
+//
+// Entry points: /datum/bot_duty/patch_hull (Station Engineers, the Chief Engineer, Atmospheric Technicians, and helpers, every 30-90 s)
+// takes the nearest breach in GLOB.bot_hull_breaches, which ChangeTurf() fills the moment a station tile becomes space
+// (bot_note_breach()). It suits up if the air's gone, gets metal for rods and tiles, and lays a lattice rod and a tile from the floor beside.
+
+/// How far off a hole is still gone for.
+#define BOT_HULL_REACH 80
+/// How long a hole it couldn't get at, or had nothing to patch with, is let be.
+#define BOT_HULL_REST (5 MINUTES)
 
 GLOBAL_LIST_EMPTY(bot_hull_breaches)
 /// Hole -> when it opened: how long holes stay open, for tools/bot_gym/repair_report.py (the "BREACH:" lines in game.log)
 GLOBAL_LIST_EMPTY(bot_breach_opened)
 
+/// Every tile change: a station tile that turns to space is a breach (bot_note_breach()), one that's patched is noted as shut for the re-air (bot_note_hole_shut(), atmos_reair.dm).
 /turf/ChangeTurf(path, list/new_baseturfs, flags)
 	. = ..()
 	// What it became, not what was asked for: a floor scraped away asks for /turf/baseturf_bottom, made space in there.
@@ -64,7 +74,7 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 			continue
 		if(T.z != owner.z || LAZYACCESS(breaches_blocked, T) > world.time || (gym_run && get_area(T) != get_area(owner)))
 			continue
-		if(taken_by_another(T) || get_dist(owner, T) > 80)
+		if(taken_by_another(T) || get_dist(owner, T) > BOT_HULL_REACH)
 			continue
 		holes[T] = get_dist(owner, T)
 	var/tries = 0
@@ -83,9 +93,10 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 			repair_door_plan = repair_doorstep(spot)
 			if(repair_door_plan)
 				return nearest
-		LAZYSET(breaches_blocked, nearest, world.time + 5 MINUTES)
+		LAZYSET(breaches_blocked, nearest, world.time + BOT_HULL_REST)
 	return null
 
+/// The duty: whoever's free takes the nearest hole it can get to.
 /datum/bot_duty/patch_hull
 	name = "patching the hull"
 	jobs = list("Station Engineer", "Chief Engineer", "Atmospheric Technician")
@@ -98,11 +109,13 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 	var/turf/hole = bot.pick_breach()
 	return hole ? bot.assign_goal(new /datum/bot_goal/patch_hull(hole, bot.repair_door_plan)) : FALSE
 
+/// The goal: patch one hole from the floor beside it.
 /datum/bot_goal/patch_hull
 	lawful = TRUE
 	exclusive = TRUE
 	braves_bad_air = TRUE //the room round a hole has usually lost its air: it suits up first (ensure_suit_for_hull)
 	doing = "patching a hole in the hull"
+	/// The floor beside the hole it works from.
 	var/turf/standing_spot
 
 /datum/bot_goal/patch_hull/New(turf/hole, list/door_plan)
@@ -130,7 +143,7 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 
 /datum/bot_goal/patch_hull/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.breaches_blocked, target, world.time + 5 MINUTES)
+		LAZYSET(bot.breaches_blocked, target, world.time + BOT_HULL_REST)
 
 /datum/bot_goal/patch_hull/on_success(datum/bot_brain/bot)
 	GLOB.bot_hull_breaches -= target
@@ -143,6 +156,7 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 
 /// Into a suit first if the air by the hole has gone, as for any work in vacuum (goals/gear_up_eva.dm). One try.
 /datum/bot_step/ensure_suit_for_hull
+	/// Whether a suit has been tried for yet: one try, then the hole is left for five minutes.
 	var/tried = FALSE
 
 /datum/bot_step/ensure_suit_for_hull/execute(datum/bot_brain/bot)
@@ -151,7 +165,7 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 		return GOAL_STEP_SUCCESS
 	if(tried)
 		bot_log(bot, "no suit to be had for the hole at [bot_coord(G?.target)] - leaving it")
-		bot.hull_work_blocked_until = world.time + 5 MINUTES
+		bot.hull_work_blocked_until = world.time + BOT_HULL_REST
 		return GOAL_STEP_FAIL
 	tried = TRUE
 	return bot.suspend_goal_for(new /datum/bot_goal/gear_up_for_eva()) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
@@ -160,6 +174,7 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 /// sheets fetched if it has none; ready-made rods and tiles only if there's no metal to be had. Ready-made ones are rare
 /// on a station: looking only for those, 109 of 133 tries in two meteor shifts found none and gave up.
 /datum/bot_step/get_hull_materials
+	/// Whether metal, rods and tiles have each been fetched: one trip each.
 	var/tried_metal = FALSE
 	var/tried_rods = FALSE
 	var/tried_tiles = FALSE
@@ -188,7 +203,7 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 		if(fetch(bot, /obj/item/stack/tile/plasteel))
 			return GOAL_STEP_PENDING
 	bot_log(bot, "nothing to patch the hull with: no metal, rods or floor tiles to be had")
-	bot.hull_work_blocked_until = world.time + 5 MINUTES
+	bot.hull_work_blocked_until = world.time + BOT_HULL_REST
 	return GOAL_STEP_FAIL
 
 /// One lot of `result_type` (rods, floor tiles) from a metal sheet in hand, through the stack's own menu (stack/Topic
@@ -196,6 +211,7 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 /datum/bot_brain/proc/make_from_metal(result_type)
 	return make_from_stack(/obj/item/stack/sheet/metal, result_type) //goals/crafting.dm
 
+/// One fetch for the materials: TRUE if the goal waits for it.
 /datum/bot_step/get_hull_materials/proc/fetch(datum/bot_brain/bot, stack_type)
 	var/datum/bot_goal/acquire_item_type/get = new
 	get.item_type = stack_type
@@ -230,3 +246,5 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 /datum/bot_step/paced/patch_hull/finish(datum/bot_brain/bot)
 	var/turf/T = bot.current_goal?.target
 	return (T && !istype(T, /turf/open/space)) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+#undef BOT_HULL_REACH
+#undef BOT_HULL_REST
