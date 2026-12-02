@@ -659,6 +659,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			return TRUE //the Warden's holding it: in a moment (goals/security_tactics.dm)
 		if(D.locked && press_access_button(D)) //bot_doors.dm: a bolted airlock with an access button beside it (Hippie's Virology)
 			return TRUE
+		if(!door_opens_for_me(D) && swap_card_into_hand_for(D)) //the key's in the other hand (bot_doors.dm)
+			return TRUE
 		if(!door_opens_for_me(D) && swipe_door(D)) //a traitor's card (bot_doors.dm)
 			return TRUE
 		// A welded door no longer has to be smashed or given up on: unweld it first (4s with a
@@ -937,6 +939,10 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /// both doors bolted open behind it.
 /datum/bot_brain/proc/medical_kept_out_of(obj/machinery/door/D)
 	if(!(work_role() in GLOB.medical_positions))
+		return FALSE
+	// A traitor on a doctor's job isn't a doctor at the door with a patient: it had just killed the Head of Security in his office and stood
+	// inside it radioing "doctor at your door, let me in" (bm5_ev1 run9, Wren Gallagher)
+	if(up_to_no_good() || resists_arrest())
 		return FALSE
 	var/area/beyond = get_area(get_step(D, get_dir(owner, D))) || get_area(D)
 	var/list/needs = list()
