@@ -31,6 +31,17 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	/obj/item/reagent_containers/food/snacks/monkeycube,
 	/obj/item/reagent_containers/food/snacks/deadmouse,
 	/obj/item/reagent_containers/food/snacks/badrecipe,
+	// What the kitchen cooks with, left on the counter: the same batch (bm5_ev1) had bots walk over to eat 18 raw pastry bases, a stick of
+	// butter, raw bacon, carp that hasn't been near a pan and spider eggs as their meal.
+	/obj/item/reagent_containers/food/snacks/rawpastrybase,
+	/obj/item/reagent_containers/food/snacks/pastrybase,
+	/obj/item/reagent_containers/food/snacks/piedough,
+	/obj/item/reagent_containers/food/snacks/cakebatter,
+	/obj/item/reagent_containers/food/snacks/butter,
+	/obj/item/reagent_containers/food/snacks/rawkhinkali,
+	/obj/item/reagent_containers/food/snacks/meat/rawbacon,
+	/obj/item/reagent_containers/food/snacks/carpmeat,
+	/obj/item/reagent_containers/food/snacks/spidereggs,
 )))
 
 /datum/bot_brain

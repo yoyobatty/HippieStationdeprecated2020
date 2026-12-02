@@ -231,3 +231,42 @@
 		fail_reason = "shut the armory's shutters again [round((world.time - reopened_at) / 10)] s after the first routine shut"
 		return BOT_GYM_FAIL
 	return world.time > reopened_at + 150 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// What's a meal (goals/eat_and_drink.dm is_edible_now())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/meal_choice
+	name = "meal: nobody sets off to eat raw pastry, butter or raw bacon off the counter, and a steak and a bag of chips are food"
+	desc = "Batch bm5_ev1: 18 raw pastry bases, a stick of butter, raw bacon, raw carp and spider eggs were walked over to and eaten as a bot's meal, off the kitchen's counters, where the cook leaves what it's cooking with. The judgement is asked of the brain directly."
+	time_limit = 6 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/bm5core/meal_choice/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/meal_choice/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/here = get_turf(bot)
+	var/list/raw = list(/obj/item/reagent_containers/food/snacks/rawpastrybase, /obj/item/reagent_containers/food/snacks/butter,
+		/obj/item/reagent_containers/food/snacks/meat/rawbacon, /obj/item/reagent_containers/food/snacks/carpmeat,
+		/obj/item/reagent_containers/food/snacks/spidereggs, /obj/item/reagent_containers/food/snacks/cakebatter)
+	for(var/path in raw)
+		var/obj/item/reagent_containers/food/snacks/F = new path(here)
+		var/edible = brain.is_edible_now(F)
+		qdel(F)
+		if(edible)
+			fail_reason = "[path] counts as a meal"
+			return BOT_GYM_FAIL
+	for(var/path in list(/obj/item/reagent_containers/food/snacks/meat/steak/plain, /obj/item/reagent_containers/food/snacks/chips, /obj/item/reagent_containers/food/snacks/cheesewedge))
+		var/obj/item/reagent_containers/food/snacks/F = new path(here)
+		var/edible = brain.is_edible_now(F)
+		qdel(F)
+		if(!edible)
+			fail_reason = "[path] doesn't count as a meal"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PASS
