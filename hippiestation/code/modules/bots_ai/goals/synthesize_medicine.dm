@@ -13,6 +13,9 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 
 /// Pills and patches in the fridge at which Medbay has enough.
 #define BOT_MEDICINE_STOCK 24
+/// The wait after a batch is given up, the first time and the longest it grows to.
+#define BOT_CHEM_RETRY_FIRST (2 MINUTES)
+#define BOT_CHEM_RETRY_LAST (10 MINUTES)
 /// Dirty beakers a brew rinses out (or goes to take up to rinse) looking for a clean one, before it goes further afield.
 #define BOT_BEAKER_RINSES 3
 /// The most beakers it prints in one trip to the techfab.
@@ -214,9 +217,12 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	return list(new /datum/bot_strategy/synthesize(dispenser, master, fridge))
 
 /// A doctor and a chemist with no beaker between them used to start on this, find there was none, and start again
-/// a second later - a few hundred times a shift.
+/// a second later - a few hundred times a shift. And two minutes on, the same again: what stopped a batch (no beakers, a flat dispenser, a
+/// machine in use) hasn't gone in two minutes, so each give-up with no batch made in between doubles the wait, up to ten minutes
+/// (bm5_ev1: one chemist gave it up 14 times in 30 minutes, every two).
 /datum/bot_goal/synthesize_medicine/on_give_up(datum/bot_brain/bot)
-	bot.chemistry_blocked_until = world.time + 2 MINUTES
+	bot.chemistry_giveups++
+	bot.chemistry_blocked_until = world.time + min(BOT_CHEM_RETRY_FIRST * (2 ** (bot.chemistry_giveups - 1)), BOT_CHEM_RETRY_LAST)
 	bot.brew_beaker_override = null //goals/chem_lab.dm
 	// Its beaker back out of the machine. Left in, the next chemist was handed it, half full of this batch: the dispenser
 	// had no room for their recipe, they gave up too and left it there in turn (40 batches given up in a three-shift batch,
@@ -226,9 +232,13 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	loaded_beaker = null
 
 /datum/bot_brain
+	/// Until when it doesn't start on a batch again (a give-up, a full fridge, a plan still being worked out).
 	var/chemistry_blocked_until = 0
+	/// Batches given up since it last made one.
+	var/chemistry_giveups = 0
 
 /datum/bot_goal/synthesize_medicine/on_success(datum/bot_brain/bot)
+	bot.chemistry_giveups = 0
 	bot.brew_beaker_override = null //goals/chem_lab.dm
 	if(recipe["request"])
 		bot.note_request_filled(recipe["request"], recipe) //goals/reaction_planner.dm
@@ -769,6 +779,13 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
 #undef BOT_MEDICINE_STOCK
+#undef BOT_CHEM_RETRY_FIRST
+#undef BOT_CHEM_RETRY_LAST
+#undef BOT_BEAKER_RINSES
+#undef BOT_BEAKER_PRINT_MAX
+#undef BOT_BEAKER_PRINT_WAITS
+#undef BOT_BEAKER_BOX_NEAR
+#undef BOT_BEAKER_LAB_REACH
 
 // ---------------------------------------------------------------------------------------------
 // The chemistry bag
