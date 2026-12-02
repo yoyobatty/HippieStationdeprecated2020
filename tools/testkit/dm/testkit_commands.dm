@@ -39,6 +39,7 @@ GLOBAL_LIST_INIT(testkit_help, list(
 	"gym_run" = "{name, runs?} runs scenarios on this server, each in its own arena -> a job with each verdict and transcript",
 	"bots" = "every bot: name, job, state, goal, step, health, where",
 	"bot_why" = "{bot, question?} the brain laid bare: state, goal, step, what it's waiting on, last lines, last give-up, path failure",
+	"stroll_picks" = "{bot, n?, at?} n stroll destinations (pick_poi_destination(): the area strolls) for the bot where it stands, or from each x,y pair in at, moved there first: their distances (get_dist), one list a spot",
 	"bot_watch" = "{bot, on?} a bot.watch event every second with its brain (off with on=0)",
 	"possess" = "{bot} the bot's brain stops: commands drive the body",
 	"release" = "{bot} the brain thinks again",
