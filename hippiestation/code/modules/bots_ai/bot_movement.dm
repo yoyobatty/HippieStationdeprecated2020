@@ -216,6 +216,11 @@
 	stop_pursuit()
 	if(!target)
 		return FALSE
+	// Stood in a window's tile (set down there by a swarmer's teleport, find_safe_turf()): the route search reads a full window as shut from
+	// every side, so no route starts from it and the errand gives up on its first look. A pane doesn't hold anyone in: off it first, toward
+	// where it's going (goals/exploring.dm). Bot Shift batch bm5_after_1 run7: 24 give-ups in 34 minutes from one window tile.
+	if(step_out_of_window(target_turf))
+		owner_turf = get_turf(owner)
 	pursuing_kind = kind
 	pursue_target = target
 	haul_load = state == BOT_STATE_GOAL ? owner.pulling : null

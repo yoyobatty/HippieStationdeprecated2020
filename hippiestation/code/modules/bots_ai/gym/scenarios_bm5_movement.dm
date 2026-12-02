@@ -878,3 +878,42 @@
 /datum/bot_scenario/card_back_in_the_pda/on_timeout()
 	fail_reason = "the card is still [card in bot.held_items ? "in its hand" : "in [card.loc]"] [world.time - start_time] ds in"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Set down in a window (coordinator, after the second review batch)
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift batch bm5_after_1 run7, Devon Whitfield: a swarmer's teleport (find_safe_turf()) set him down in a window's tile, and the route
+/// search reads a full window as shut from every side, so no route led anywhere from there: 24 give-ups in 34 minutes. The supply review
+/// stepped a stranded explorer off the pane; the brain now does it for any errand (bot_brain.dm process(), step_out_of_window()).
+/datum/bot_scenario/bm5_set_down_in_a_window
+	name = "movement: a crewman set down in a window's tile steps off it and goes about its errand"
+	desc = "In the tile of a full window with open floor beside it, and a walk to the far end of the room. Every route from a window's tile is shut, so the walk found no way on and was given up; it steps off the pane first, whatever the errand."
+	job = "Assistant"
+	time_limit = 30 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"#############",
+		"#B.........G#",
+		"#############")
+
+/datum/bot_scenario/bm5_set_down_in_a_window/post_spawn()
+	new /obj/structure/window/reinforced/fulltile(get_turf(bot))
+
+/datum/bot_scenario/bm5_set_down_in_a_window/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("G"))
+
+/datum/bot_scenario/bm5_set_down_in_a_window/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("G")) <= 1)
+		return BOT_GYM_PASS
+	if(!brain.current_goal && world.time > start_time + 4 SECONDS)
+		fail_reason = "gave the walk up [get_dist(bot, first_marker("G"))] tiles short, still in the window's tile: [locate(/obj/structure/window) in get_turf(bot) ? "yes" : "no"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5_set_down_in_a_window/release_run()
+	for(var/obj/structure/window/W in get_turf(bot))
+		qdel(W)
+	. = ..()
