@@ -641,9 +641,9 @@
 
 /datum/bot_scenario/duty/id_check_quiet
 	name = "id check: an officer at its post with nobody passing doesn't stand frozen for the whole watch"
-	desc = "bm5_after_1: 198 stretches of 8 s or more standing still on the id_check goal, 10,173 s in all, up to 173 s: an officer held its post for 90-180 s and never moved. With nobody to ask it now shifts about every few seconds: a step off the post and back, or a turn of the head. Here nobody comes; it must not stand still for 8 s together, and must have taken at least two steps by 26 s."
+	desc = "bm5_after_1: 198 stretches of 8 s or more standing still on the id_check goal, 10,173 s in all, up to 173 s: an officer held its post for 90-180 s and never moved. With nobody to ask it now moves to another tile within two of the post every 6-12 s (not one of its last three) and turns its head every 2-5 s between. Here nobody comes, and over 36 s it must not stand still (no step and no turn) for 8 s together, must take at least two steps, and must not pace: fewer than 8 steps in any 20 s (tools/bot_gym/pacing_scan.py)."
 	job = "Security Officer"
-	time_limit = 30 SECONDS
+	time_limit = 45 SECONDS
 	layout = list(
 		"#########",
 		"#.......#",
@@ -651,8 +651,11 @@
 		"#.......#",
 		"#########")
 	var/turf/last_at
+	var/last_dir
 	var/moved_at = 0
 	var/steps = 0
+	/// When each step was taken, for the busiest 20 s
+	var/list/step_times = list()
 
 /datum/bot_scenario/duty/id_check_quiet/New()
 	. = ..()
@@ -662,6 +665,7 @@
 	..()
 	brain.register_security()
 	last_at = get_turf(bot)
+	last_dir = bot.dir
 	moved_at = world.time
 
 /datum/bot_scenario/duty/id_check_quiet/check()
@@ -670,16 +674,27 @@
 	var/turf/here = get_turf(bot)
 	if(here != last_at)
 		last_at = here
-		moved_at = world.time
 		steps++
+		step_times += world.time
+		moved_at = world.time
+	if(bot.dir != last_dir)
+		last_dir = bot.dir
+		moved_at = world.time //a turn of the head is something
 	if(!istype(brain.current_goal, text2path("/datum/bot_goal/id_check")))
 		return BOT_GYM_PENDING //not at its post yet
 	if(world.time - moved_at > 8 SECONDS)
 		fail_reason = "stood still for [round((world.time - moved_at) / 10)] s at its post with nobody to ask"
 		return BOT_GYM_FAIL
-	if(world.time - start_time >= 26 SECONDS)
+	var/in_window = 0
+	for(var/t in step_times)
+		if(world.time - t <= 20 SECONDS)
+			in_window++
+	if(in_window >= 8)
+		fail_reason = "[in_window] steps in 20 s on a few tiles at its post: pacing"
+		return BOT_GYM_FAIL
+	if(world.time - start_time >= 36 SECONDS) //the goal holds the post for 40 s in a gym
 		if(steps < 2)
-			fail_reason = "only [steps] step\s in 26 s at its post"
+			fail_reason = "only [steps] step\s in 36 s at its post"
 			return BOT_GYM_FAIL
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
