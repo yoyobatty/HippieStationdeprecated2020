@@ -64,6 +64,8 @@ demanded, what is short in the fridge, what the chemist keeps for itself, then t
 
 Give-ups: each batch given up with none made since doubles the wait before the next (2, 4, 8, 10 minutes; `chemistry_giveups`). A dispenser
 found flat again waits 2, 4, 8, 15 minutes (`dispenser_flat_finds`). Nobody asks for the goal while a wait is on (`chemistry_open_to_work()`).
+The last 30% of the dispenser's energy (as the screen read the last time that chemist was at the machine, up to ten minutes ago) is kept for
+orders, what a doctor went without and the chemist's own kit: no more stock for the fridge below it (`chemistry_reserve_only()`).
 
 ## Knobs
 
@@ -71,6 +73,7 @@ found flat again waits 2, 4, 8, 15 minutes (`dispenser_flat_finds`). Nobody asks
 |---|---|
 | `BOT_MEDICINE_STOCK` 24 (synthesize_medicine.dm) | Pills and patches in the fridge at which Medbay has enough (five-minute wait) |
 | `BOT_CHEM_RETRY_FIRST` 2 min, `BOT_CHEM_RETRY_LAST` 10 min | The wait after a give-up, and its ceiling |
+| `BOT_CHEM_RESERVE` 0.3, `BOT_CHEM_SCREEN_MEMORY` 10 min | The share of the dispenser's energy kept for orders, and how long a look at the screen is trusted |
 | `BOT_BEAKER_RINSES` 3, `BOT_BEAKER_PRINT_MAX` 3, `BOT_BEAKER_PRINT_WAITS` 15, `BOT_BEAKER_BOX_NEAR` 20, `BOT_BEAKER_LAB_REACH` 10 | Beaker supply (synthesize_medicine.dm) |
 | `BOT_CHEM_QUEUE_WAIT` 90 s (`code/__DEFINES/~hippie_defines/bots_ai.dm`, "// bm5 medical") | How long a chemist waits its turn at a machine |
 | `BOT_CHEM_MACHINE_LIMIT` 2 min, `BOT_CHEM_STEP_BACKS` 4 (chem_lab.dm) | The longest a machine gets, and steps back up to it |
@@ -109,8 +112,10 @@ tools/bot_gym/ab_gym.sh "<filter>" 2 hippiestation/code/modules/bots_ai/goals/sy
 - `move_to` counts a corner of a machine as arrived when the route ends there, and the game's `Adjacent()` sometimes says no across a table.
   `run_chem_machine` now steps back up; the other steps (`load_beaker_into_dispenser`, `produce_medicine`) still log "can't reach" and fail. That is
   in `bot_goals.dm`/`bot_movement.dm`.
-- Two `produced 0x ... pill` give-ups in bm5_ev1 are unexplained (the ChemMaster's buffer is shared when two chemists use it; the new wait for
-  its beaker should cover most of it).
+- Two `produced 0x ... pill` give-ups in bm5_ev1 are most likely a chemist jostled a tile off the ChemMaster between its first look and the create
+  button (the machine's own `canUseTopic()` refuses from there). `produce_medicine` checks it's adjacent once, at the start, and doesn't step back.
+- The ChemMaster's buffer is the machine's, not the beaker's: what doesn't make a whole pill stays in it and is mixed into the next batch (by
+  whoever makes it). Left as it is; a player empties the buffer, and a chemist could.
 - A batch's idle time at the heater (a stood-still minute) is a player's wait for the temperature, but the batch scanner flags it.
 - `hollow_goals.py` flags a batch every 13 game seconds at a timewarp of 12.5: that's a chemist at shift start filling the fridge, not a loop.
 - The planner (`reaction_planner.dm`) is covered by the sweeps in `scenarios_bm2_chem.dm` (`tools/bot_gym/chem_sweep.sh`), not by this review.
