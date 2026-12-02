@@ -35,6 +35,11 @@
 #define BOT_SEC_WAIT_AWAY 7
 /// Between one warning to the crew to keep clear and the next, from anybody.
 #define BOT_KEEP_CLEAR_GAP (60 SECONDS)
+/// An EMP grenade at a suit: from this near to this far (tiles), with nobody who means well within the blast, and this long between throws.
+#define BOT_SUIT_GRENADE_MIN 3
+#define BOT_SUIT_GRENADE_MAX 6
+#define BOT_SUIT_GRENADE_BLAST 2
+#define BOT_SUIT_GRENADE_GAP (6 SECONDS)
 
 /datum/bot_brain
 	var/next_dispatch_call = 0
@@ -400,17 +405,17 @@ GLOBAL_VAR_INIT(bot_next_keep_clear, 0)
 
 /// An EMP grenade at somebody in a nanosuit, with the others here and none of them next to it: it drains the suit.
 /datum/bot_brain/proc/try_suit_grenade(mob/living/carbon/human/S, dist)
-	if(world.time < next_needle_time || dist < 3 || dist > 6 || !bot_in_nanosuit(S) || short_of_the_others(S) || !has_clear_shot(S))
+	if(world.time < next_needle_time || dist < BOT_SUIT_GRENADE_MIN || dist > BOT_SUIT_GRENADE_MAX || !bot_in_nanosuit(S) || short_of_the_others(S) || !has_clear_shot(S))
 		return FALSE
 	var/obj/item/grenade/G = carried_grenade(/obj/item/grenade/empgrenade)
 	if(!G)
 		return FALSE
-	for(var/mob/living/carbon/human/H in range(2, S))
+	for(var/mob/living/carbon/human/H in range(BOT_SUIT_GRENADE_BLAST, S))
 		if(H != S && H.stat == CONSCIOUS && bot_means_well(H))
 			return FALSE
 	if(!ready_in_hand(G))
 		return FALSE
-	next_needle_time = world.time + 6 SECONDS
+	next_needle_time = world.time + BOT_SUIT_GRENADE_GAP
 	bot_log(src, "throwing [G] at [S] (dist [dist])")
 	bot_tally("grenades at a suit")
 	owner.face_atom(S)
@@ -629,3 +634,7 @@ GLOBAL_VAR_INIT(bot_armory_ordered_until, 0)
 #undef BOT_SEC_GROUP_RANGE
 #undef BOT_SEC_WAIT_AWAY
 #undef BOT_KEEP_CLEAR_GAP
+#undef BOT_SUIT_GRENADE_MIN
+#undef BOT_SUIT_GRENADE_MAX
+#undef BOT_SUIT_GRENADE_BLAST
+#undef BOT_SUIT_GRENADE_GAP

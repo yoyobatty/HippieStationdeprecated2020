@@ -9,7 +9,7 @@
 // Entry points: the clear_xeno_nest duty and the call-in that goes before it.
 
 GLOBAL_LIST_INIT(bot_xeno_nest_types, typecacheof(list(/obj/structure/alien/egg, /obj/structure/alien/weeds/node, /obj/structure/alien/resin)))
-/// Nest piece (REF) -> when the nest it's part of was last called in
+/// Area name -> until when a nest seen there is not called in again (3 minutes after each call, from anybody)
 GLOBAL_LIST_EMPTY(bot_xeno_nest_called)
 
 /// How much clearing this first: eggs, then nodes, then resin.

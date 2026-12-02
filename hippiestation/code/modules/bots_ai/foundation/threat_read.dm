@@ -10,12 +10,29 @@
 // Entry points: notices_threat() (the skill dial) with mind_the_tank(), notice_open_canister() and mind_the_gun(); run_from/gas is
 //   the goal that gets it out of a gas leak.
 
+/// Out of a fuel tank's blast: how long it takes getting away (the rest of the fight waits), and the gap between looks, on top of its reaction time
+#define BOT_TANK_DODGE_TIME (2 SECONDS)
+#define BOT_TANK_LOOK_GAP (2 SECONDS)
+/// A tank counts as dragged up to it from this far off (tiles), and a gun-holder's tank as beside it within this
+#define BOT_TANK_DRAG_DIST 4
+#define BOT_TANK_BESIDE_DIST 2
+/// A canister let go: how often it looks, how far off (tiles) it minds one, and how many tiles of floor it will search for a way out
+#define BOT_CANISTER_LOOK_GAP (3 SECONDS)
+#define BOT_CANISTER_RANGE 6
+#define BOT_GAS_ESCAPE_TILES 400
+/// Cover from a gun: how long it waits there, how long before it takes another wait against the same fight, how many steps it will look
+/// for cover (a tile to go to), and the nearest a gunman can be before it takes cover (nearer, it rushes)
+#define BOT_GUN_COVER_HOLD (15 SECONDS)
+#define BOT_GUN_COVER_REST (10 SECONDS)
+#define BOT_COVER_STEPS 5
+#define BOT_COVER_MIN_DIST 3
+
 /datum/bot_brain
 	var/next_tank_look = 0
 	/// Getting away from a tank until then: the rest of the fight waits
 	var/tank_dodge_until = 0
 
-/// Whether it notices this time (above)
+/// Whether it notices this time (above): apex always, mid skill seven times in ten, the rest three in ten
 /datum/bot_brain/proc/notices_threat()
 	return prob(is_apex() ? 100 : (skill_at_least(BOT_SKILL_MID) ? 70 : 30))
 
@@ -33,12 +50,12 @@
 		return FALSE
 	// The one it's fighting dragging a tank up to it (foundation/tactics.dm's opener, from the other side), or holding a gun with it stood by one
 	var/obj/structure/reagent_dispensers/fueltank/tank = foe.pulling
-	var/dragged = istype(tank) && get_dist(owner, tank) <= 4
+	var/dragged = istype(tank) && get_dist(owner, tank) <= BOT_TANK_DRAG_DIST
 	if(!dragged)
-		tank = bot_holds_gun(foe) ? bot_fuel_tank_near(owner, 2) : null
+		tank = bot_holds_gun(foe) ? bot_fuel_tank_near(owner, BOT_TANK_BESIDE_DIST) : null
 	if(!tank)
 		return FALSE
-	next_tank_look = world.time + perception_delay() + 2 SECONDS
+	next_tank_look = world.time + perception_delay() + BOT_TANK_LOOK_GAP
 	if(!notices_threat())
 		return FALSE
 	var/turf/away = furthest_open_floor_from(tank, dragged ? bot_tank_clear(tank) : max(bot_tank_clear(tank) - 2, 4))
@@ -46,7 +63,7 @@
 		return FALSE
 	bot_log(src, "THREAT: [dragged ? "[foe] is dragging [tank] up to me" : "stood by [tank] with [foe] holding a gun"] - getting away from it")
 	bot_tally("got away from a fuel tank")
-	tank_dodge_until = world.time + 2 SECONDS
+	tank_dodge_until = world.time + BOT_TANK_DODGE_TIME
 	combat_chase(away)
 	return TRUE
 
@@ -68,12 +85,12 @@
 	// scenarios had their saboteurs run from what they'd just opened.
 	if(istype(current_goal, /datum/bot_goal/sabotage_plasma) || istype(suspended_goal, /datum/bot_goal/sabotage_plasma))
 		return FALSE
-	next_canister_look = world.time + 3 SECONDS
+	next_canister_look = world.time + BOT_CANISTER_LOOK_GAP
 	var/turf/here = get_turf(owner)
 	if(!here)
 		return FALSE
 	for(var/obj/machinery/portable_atmospherics/canister/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister))
-		if(QDELETED(C) || !C.valve_open || C.holding || C.z != here.z || get_dist(C, here) > 6 || !bot_movable_volatile(C))
+		if(QDELETED(C) || !C.valve_open || C.holding || C.z != here.z || get_dist(C, here) > BOT_CANISTER_RANGE || !bot_movable_volatile(C))
 			continue
 		if(!(C in view(BOT_SIGHT_RANGE, owner)) || !notices_threat())
 			continue
@@ -108,7 +125,7 @@
 	var/at = 1
 	var/turf/best
 	var/best_dist = get_dist(start, from)
-	while(at <= length(queue) && length(queue) < 400)
+	while(at <= length(queue) && length(queue) < BOT_GAS_ESCAPE_TILES)
 		var/turf/T = queue[at++]
 		for(var/d in GLOB.cardinals)
 			var/turf/next = get_step(T, d)
@@ -157,7 +174,7 @@
 		// corner, and a tile diagonally off a corridor's mouth read as cover while the shots kept coming down the corridor into it
 		if(T != start && !bot_clear_line(T, shooter, owner) && !bot_clear_line(them, T, owner) && get_dist(T, them) <= limit)
 			return T
-		if(steps >= 5)
+		if(steps >= BOT_COVER_STEPS)
 			continue
 		for(var/d in GLOB.cardinals)
 			var/turf/next = get_step(T, d)
@@ -181,9 +198,9 @@
 			stop_pursuit()
 			owner.face_atom(foe)
 		return TRUE
-	if(!skill_at_least(BOT_SKILL_MID) || !bot_holds_gun(foe) || find_usable_gun() || get_dist(owner, foe) < 3)
+	if(!skill_at_least(BOT_SKILL_MID) || !bot_holds_gun(foe) || find_usable_gun() || get_dist(owner, foe) < BOT_COVER_MIN_DIST)
 		return FALSE
-	if(!bot_clear_line(get_turf(owner), foe) || (cover_until && world.time < cover_until + 10 SECONDS))
+	if(!bot_clear_line(get_turf(owner), foe) || (cover_until && world.time < cover_until + BOT_GUN_COVER_REST))
 		return FALSE //out of their line already, or it's had its wait in cover
 	if(!notices_threat())
 		return FALSE
@@ -194,6 +211,18 @@
 	bot_tally("took cover from a gun")
 	cover_spot = spot
 	cover_from_ref = WEAKREF(foe)
-	cover_until = world.time + 15 SECONDS
+	cover_until = world.time + BOT_GUN_COVER_HOLD
 	combat_chase(spot)
 	return TRUE
+
+#undef BOT_TANK_DODGE_TIME
+#undef BOT_TANK_LOOK_GAP
+#undef BOT_TANK_DRAG_DIST
+#undef BOT_TANK_BESIDE_DIST
+#undef BOT_CANISTER_LOOK_GAP
+#undef BOT_CANISTER_RANGE
+#undef BOT_GAS_ESCAPE_TILES
+#undef BOT_GUN_COVER_HOLD
+#undef BOT_GUN_COVER_REST
+#undef BOT_COVER_STEPS
+#undef BOT_COVER_MIN_DIST

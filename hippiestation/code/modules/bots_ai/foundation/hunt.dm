@@ -87,7 +87,9 @@
 	if(why == "arrest" || why == "arrest_minor")
 		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, begin_arrest), Q), 1)
 
-/// Its skill's patience (skill.dm): how long, and how many places it opens
+/// Its skill's patience (skill.dm): how long, and how many places it opens. Apex: two and a half minutes and 30 places (a minute and 6
+/// for a minor charge); mid skill: a minute and a half and 12 (40 s and 4); anybody else 40 s and 3 (20 s and 1). Also sets the belief
+/// going: the room it was last seen in is certain, and the rooms of where somebody running would go start a little likelier.
 /datum/bot_goal/search_for/proc/start_looking(datum/bot_brain/bot)
 	var/minor = why == "arrest_minor"
 	if(bot.is_apex())
@@ -208,6 +210,7 @@
 		var/turf/centre = M.centre_of(A)
 		if(centre && get_dist(centre, last_seen) <= 40)
 			belief[A] += 0.3
+
 /// Where a search spreads out from: the clue it has, or else where they were last seen.
 /datum/bot_goal/search_for/proc/search_centre()
 	return clue || last_seen
