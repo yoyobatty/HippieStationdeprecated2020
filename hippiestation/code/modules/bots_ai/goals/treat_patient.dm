@@ -576,8 +576,10 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			return TRUE
 	// Chemists have no patient/cryo duties at all, and reach straight here - Doctors/
 	// CMOs fall through to this too once medbay's fully caught up, using downtime to
-	// keep the medicine supply stocked (goals/synthesize_medicine.dm).
-	if(is_chem_producer_job() && chemistry_open_to_work()) //not while a give-up's wait is on (goals/synthesize_medicine.dm): each look was a log line and a route check
+	// keep the medicine supply stocked (goals/synthesize_medicine.dm), when there's no chemist aboard to do it: a doctor doesn't crowd
+	// the chemist's lab. Doctors were 55% of the batches started and 218 of the 386 given up in batch bm5_ev1 (2026-12-01), three or
+	// four of them and the chemists at one dispenser and one heater at once.
+	if(is_chem_producer_job() && chemistry_open_to_work() && (work_role() == "Chemist" || !bot_on_duty(list("Chemist"), owner))) //not while a give-up's wait is on (goals/synthesize_medicine.dm): each look was a log line and a route check
 		return assign_goal(new /datum/bot_goal/synthesize_medicine())
 	return FALSE
 
