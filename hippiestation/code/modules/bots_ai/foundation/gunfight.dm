@@ -9,6 +9,12 @@
 //    gun and a line to it fires back into it; Security goes that way. Anybody else with nothing to shoot back with gets out of the line.
 //    Casey Nakamura, an officer arresting the user, stood on the spot she'd last seen them and took seven laser shots in three seconds
 //    from five tiles off without moving or firing, her taser in her hand.
+//
+// Entry points: keep_firing_on() (after try_shoot_at(), try_taser() and shoot_at_range()), note_shot() and react_to_shot() (being
+//   shot at), and fight_from_the_dark().
+
+/// How long it holds the cover it took from a shooter it can't see (answer_unseen_fire())
+#define BOT_COVER_HOLD (10 SECONDS)
 
 /datum/bot_brain
 	/// Who it's keeping on firing at between decisions, how ("combat", "taser", "range"), and which loop is the live one
@@ -20,7 +26,8 @@
 	var/datum/weakref/shot_by
 	var/shot_at = 0
 
-/// Between one shot and the next: a quick player's clicks, a steady one's, or a new one's, and never faster than the gun fires.
+/// Between one shot and the next, in deciseconds: a quick player's clicks (apex, 3-5: two or three a second), a steady one's (mid skill, 4-6)
+/// or a new one's (6-10), and never faster than the gun fires.
 /datum/bot_brain/proc/shot_interval(obj/item/gun/G)
 	var/pace = is_apex() ? rand(3, 5) : (skill_at_least(BOT_SKILL_MID) ? rand(4, 6) : rand(6, 10))
 	return max(pace, CLICK_CD_RANGE, G?.fire_delay)
@@ -33,6 +40,9 @@
 	firing_how = how
 	addtimer(CALLBACK(src, PROC_REF(fire_tick), ++fire_chain), max(1, next_taser_time - world.time))
 
+/// One shot of a gunfight, at a gunfighter's pace: fires the way keep_firing_on() was asked to (combat, taser or range) if it
+/// can, then queues the next for when next_taser_time comes round. The chain id stops an old chain when a new fight starts, and
+/// the chain ends when still_firing_on() says the fight's over.
 /datum/bot_brain/proc/fire_tick(chain)
 	if(QDELETED(src) || QDELETED(owner) || chain != fire_chain)
 		return
@@ -143,7 +153,7 @@
 	bot_tally("took cover from an unseen shooter")
 	cover_spot = spot
 	cover_from_ref = WEAKREF(foe)
-	cover_until = world.time + 10 SECONDS
+	cover_until = world.time + BOT_COVER_HOLD
 	combat_chase(spot)
 	return TRUE
 
@@ -196,7 +206,10 @@
 // more tiles from them and within its own sight of them. It goes there and fires from it, and holds it a while.
 
 /// Lit enough to be seen by: under this, a tile's dark to anybody more than see_in_dark off (BOT_DARK_LUMCOUNT, goals/solars.dm)
+/// A tile at or under this much light counts as dark; how long it holds a dark tile it went to fire from, and the gap between its looks for one
 #define BOT_SHADOW_LUM 0.2
+#define BOT_DARK_HOLD (20 SECONDS)
+#define BOT_DARK_LOOK_GAP (5 SECONDS)
 
 /datum/bot_brain
 	/// The dark tile it's firing from, who from, and until when it holds it
@@ -224,7 +237,7 @@
 		return TRUE
 	if(world.time < next_dark_look || !skill_at_least(BOT_SKILL_MID) || !find_usable_gun() || owner.incapacitated())
 		return FALSE
-	next_dark_look = world.time + 5 SECONDS
+	next_dark_look = world.time + BOT_DARK_LOOK_GAP
 	var/turf/here = get_turf(owner)
 	var/turf/them = get_turf(foe)
 	if(!here || !them || bot_tile_dark(here) || bot_tile_dark(them) || get_dist(here, them) > BOT_SIGHT_RANGE)
@@ -236,7 +249,7 @@
 	bot_tally("fought from the dark")
 	dark_spot = spot
 	dark_from_ref = WEAKREF(foe)
-	dark_until = world.time + 20 SECONDS
+	dark_until = world.time + BOT_DARK_HOLD
 	combat_chase(spot)
 	return TRUE
 
@@ -267,3 +280,6 @@
 	return null
 
 #undef BOT_SHADOW_LUM
+#undef BOT_DARK_HOLD
+#undef BOT_DARK_LOOK_GAP
+#undef BOT_COVER_HOLD

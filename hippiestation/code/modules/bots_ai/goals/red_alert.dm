@@ -4,6 +4,8 @@
 // pressing "Red Alert" and the other swiping within two seconds of it (keycard_authentication.dm). So it's a plan between two of them:
 // the one who calls it picks the nearest other head, says so on the radio, and each goes to a device; once both are stood at one, the
 // press and the swipe. A traitor in a nanosuit killed twenty of a crew in seven minutes with Security firing disablers at it.
+//
+// Entry points: the red_alert duty and the plan it carries (bot_red_alert_plan).
 
 /// When the plan gives up: neither of them got there.
 #define BOT_RED_ALERT_PLAN_TIME (3 MINUTES)

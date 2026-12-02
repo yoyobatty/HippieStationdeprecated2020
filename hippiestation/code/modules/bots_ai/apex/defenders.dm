@@ -7,6 +7,9 @@
 //    business with one, a plasma canister dragged into where people are. Seen, it's called in and put on the record, and Security goes
 //    for them; a bomb sends the crew out of the room.
 // The surviving half is in apex/survivors.dm.
+//
+// Entry points: armory_threat() (the armory for any killer, goals/security_tactics.dm), look_out_for_canister_drags() and
+//   report_bomb_carrier() (what Security reads), and the book_the_killer duty.
 
 /// Where people gather: what a strike is aimed at (goals/sabotage.dm sabotage_crowd_spot() picks from the same rooms)
 GLOBAL_LIST_INIT(bot_crowd_rooms, list(/area/crew_quarters/bar, /area/crew_quarters/cafeteria, /area/hallway/primary, /area/crew_quarters/fitness, /area/hallway/secondary/exit/departure_lounge, /area/shuttle/escape)) //the shuttle: a hijacker's plasma (goals/hijack_plasma.dm)
@@ -19,6 +22,8 @@ GLOBAL_LIST_EMPTY(bot_canister_drag_called)
 	/// A Bot Gym arena standing in for one of the station's crowd rooms (above)
 	var/crowd_room = FALSE
 
+/// Whether a room is one with a crowd in it (the bar, the cafeteria, the primary halls), where nobody sets off a bomb. A gym
+/// arena says by its own flag.
 /proc/bot_is_crowd_room(area/A)
 	var/area/bot_gym/arena = A
 	if(istype(arena))
@@ -87,7 +92,9 @@ GLOBAL_LIST_EMPTY(bot_canister_drag_called)
 	return FALSE
 
 /// From keep_an_eye_out() (bot_witness.dm): somebody hauling plasma into the Bar is somebody about to set the Bar on fire. Called in once
-/// a minute between everybody, on the record for Security, and an officer who sees it goes to stop them. TRUE if it's acted.
+/// a minute between everybody, on the record for Security, and an officer who sees it goes to stop them. TRUE if it's acted: it called
+/// them in this time, or an officer went for them. Seeing one it already called in is not acting: that bot's look round the room
+/// (keep_an_eye_out(), bot_witness.dm) goes on, where it used to be cut short every look for as long as the dragger was in sight.
 /datum/bot_brain/proc/look_out_for_canister_drags()
 	if(!bot_any_canister_dragger())
 		return FALSE
@@ -96,7 +103,9 @@ GLOBAL_LIST_EMPTY(bot_canister_drag_called)
 			continue
 		if(!notices_threat()) //foundation/threat_read.dm: a low-skill bot may not think anything of it
 			return FALSE
+		var/called_in = FALSE
 		if(GLOB.bot_canister_drag_called[REF(H)] <= world.time)
+			called_in = TRUE
 			GLOB.bot_canister_drag_called[REF(H)] = world.time + 1 MINUTES
 			bot_log(src, "DEFENCE: [H] is dragging plasma into [get_area_name(H, TRUE)]")
 			bot_tally("plasma drags called in")
@@ -107,7 +116,7 @@ GLOBAL_LIST_EMPTY(bot_canister_drag_called)
 				call_it_in(H, "Attempted sabotage", "is dragging a plasma canister", BOT_CRIME_MINOR)
 		if(is_security_job() && state != BOT_STATE_ARREST && begin_arrest(H))
 			return TRUE
-		return TRUE
+		return called_in
 	return FALSE
 
 // ---------------------------------------------------------------------------------------------

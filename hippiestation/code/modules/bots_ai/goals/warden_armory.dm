@@ -6,6 +6,12 @@
 //  - an energy gun on the rack that's run down goes in a recharger, and back on its rack once it's full
 //
 // Only what's in sight on the racks and tables: the lockers stay shut.
+//
+// Also here: the armory as a place to stroll to. The Warden's routine keeps its shutters shut (panel_opinion(), bot_departments.dm), so
+// with them down, and neither red alert nor an order having the armory open for Security, no stroll picks a tile in it
+// (bot_in_locked_armory()): a way in is a purpose, like the round above.
+//
+// Entry points: the armory_round duty, and bot_in_locked_armory() (the stroll guard, is_wanderable_turf() in bot_brain.dm).
 
 /// Armory area (or the gym's) -> list(gun type -> count) of the shift's first count
 GLOBAL_LIST_EMPTY(bot_armory_counts)
@@ -33,6 +39,25 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 			if(G.can_charge && G.cell && G.cell.charge < G.cell.maxcharge * 0.6)
 				return G
 	return null
+
+/// A gym arena that stands for the armory (the real one's an /area/ai_monitored/security/armory, which an arena can't be)
+/area/var/bot_armory_stand_in = FALSE
+
+/proc/bot_is_armory_area(area/A)
+	return istype(A, /area/ai_monitored/security/armory) || A?.bot_armory_stand_in
+
+/// Whether T is in the armory while it's locked down: the Warden's routine shuts its shutters (bot_departments.dm panel_opinion()),
+/// so a stroll into it is a trip to open them again, and a Warden and an officer did that every 90 s of their first ten minutes,
+/// shut, open, shut, open (bm5_ev1 runs 3, 5, 7, 9, 11: "work_panel on Door Shutters" 5-6 times in 9 minutes). Open for red alert or
+/// an order, or with its shutters up, it's an ordinary room again. The armory round (below) opens them for a reason of its own.
+/proc/bot_in_locked_armory(turf/T)
+	var/area/A = get_area(T)
+	if(!bot_is_armory_area(A) || bot_armory_authorised() || bot_armory_open_for_security())
+		return FALSE
+	for(var/obj/machinery/door/poddoor/D as anything in bot_instances_of(/obj/machinery/door/poddoor))
+		if(!QDELETED(D) && D.density && get_area(D) == A)
+			return TRUE
+	return FALSE
 
 /datum/bot_duty/armory_round
 	name = "checking the armory"
@@ -191,6 +216,7 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
 
+/// The armory's count of guns as a sentence ("3 laser guns and 2 riot shotguns"), for the log and the round's first count.
 /proc/bot_armory_summary(list/tally)
 	var/list/parts = list()
 	for(var/path in tally)

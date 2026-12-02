@@ -6,6 +6,9 @@
 //  - writes the change down, one line each, in the paper's window with the pen in hand (paper ui_act "write")
 //  - stamps it with the HoP's stamp, if the office has one
 //  - files it in the filing cabinet, or leaves it on the desk if there's none, and puts the pen and stamp back where they were
+//
+// Entry points: the hop_paperwork duty, and note_paperwork() (called from bot_hopping.dm when the HoP transfers or re-ranks
+//   somebody at the ID console).
 
 /datum/bot_brain
 	/// Lines for the next filing, from the HoP's console (bot_hopping.dm)
@@ -13,6 +16,7 @@
 	/// When the first of them was done
 	var/paperwork_since = 0
 
+/// Adds a line to the HoP's pile of paperwork to file once enough time's gone by (hop_paperwork.dm).
 /datum/bot_brain/proc/note_paperwork(line)
 	if(!LAZYLEN(paperwork_due))
 		paperwork_since = world.time
@@ -85,6 +89,7 @@
 	return list(S)
 
 /datum/bot_goal/hop_paperwork/on_give_up(datum/bot_brain/bot)
+	bot.paperwork_since = world.time //a go that fell through waits the same three minutes as a first one, not the duty's half a minute (each go takes a sheet)
 	put_things_back(bot)
 	if(!QDELETED(sheet) && (sheet in bot.owner.held_items))
 		bot.set_down(sheet)

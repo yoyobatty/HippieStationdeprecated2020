@@ -29,6 +29,8 @@
 // flood the bot can't currently see or hasn't been pushed yet (it only just started
 // reading severe, or the bot was mid-goal when the push went out), so this catches
 // those too, on the same "reacts to what's actually observable" philosophy.
+//
+// Entry points: try_check_alert_console_round() and console_is_alerting().
 
 /datum/bot_brain/proc/console_reports_fire(atom/C)
 	if(istype(C, /obj/machinery/computer/station_alert))
@@ -67,6 +69,7 @@
 		return LAZYLEN(A.priority_alarms)
 	return FALSE
 
+/// Whether this station or atmos alert console is showing an alarm (its "alert" overlay).
 /datum/bot_brain/proc/console_is_alerting(atom/C)
 	if(QDELETED(C))
 		return FALSE
@@ -77,12 +80,14 @@
 		return FALSE
 	return console_reports_fire(C) || console_reports_atmos(C)
 
+/// Whether an alerting console is in view, which is how an engineer notices one from across a room.
 /datum/bot_brain/proc/can_see_alerted_console()
 	for(var/obj/machinery/computer/C in view(7, owner))
 		if(console_is_alerting(C))
 			return TRUE
 	return FALSE
 
+/// The nearest alerting console it can get to, or null.
 /datum/bot_brain/proc/find_alerted_console()
 	var/turf/bot_turf = get_turf(owner)
 	var/obj/machinery/computer/best
@@ -104,6 +109,12 @@
 	/// screen, and the bot beside it read it again every tick for the rest of the round: 1,900 times, one engineer.
 	var/next_console_read_time = 0
 
+/// How long after reading a console (read_alert_console) before it's worth reading again: a minute to two.
+#define BOT_CONSOLE_REREAD_MIN (60 SECONDS)
+#define BOT_CONSOLE_REREAD_MAX (120 SECONDS)
+
+/// Walks up to read a console that's alerting, if it's one of the jobs that answers fires and contamination. TRUE if the goal
+/// started.
 /datum/bot_brain/proc/try_check_alert_console_round()
 	if(!is_fire_response_job()) //same three jobs fire/contamination response use - the names differ but the role check is identical
 		return FALSE
@@ -145,7 +156,7 @@
 	if(!bot.owner.Adjacent(C))
 		return GOAL_STEP_FAIL
 	var/datum/bot_goal/check_alert_console/goal = bot.current_goal
-	bot.next_console_read_time = world.time + rand(600, 1200)
+	bot.next_console_read_time = world.time + rand(BOT_CONSOLE_REREAD_MIN, BOT_CONSOLE_REREAD_MAX)
 	bot.settle_cold_false_alarms(C)
 	goal.saw_fire = bot.console_reports_fire(C)
 	goal.saw_atmos = bot.console_reports_atmos(C)
@@ -192,3 +203,6 @@ GLOBAL_LIST_INIT(bot_cold_by_design_areas, typecacheof(list(/area/crew_quarters/
 		bot_tally("cold fire alarms settled at the console")
 		bot_say(owner, ":e [pick("Fire alarm in", "The alarm in")] [area_name]'s just the cold. Turned its cold trip down and cleared it.")
 		.++
+
+#undef BOT_CONSOLE_REREAD_MIN
+#undef BOT_CONSOLE_REREAD_MAX

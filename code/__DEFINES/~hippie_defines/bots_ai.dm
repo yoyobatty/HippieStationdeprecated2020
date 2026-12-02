@@ -109,3 +109,11 @@
 /// How long a wizard or an operative leaves somebody it couldn't get to alone before it picks them again (robust_rested, goals/wizard.dm,
 /// goals/nuke_ops.dm): the nearest man in view behind a door it won't force was picked again the moment the goal was dropped
 #define BOT_ANTAG_TARGET_REST (30 SECONDS)
+// bm5 security
+/// How long a walk with a prisoner that came to nothing is remembered (goals/security_custody.dm note_escort_failed()), the longest wait
+/// before the next go (it doubles from 15 s), the failures before the baton goes in first, and the failures before another officer is asked
+/// to take them in. Used by goals/security_patrol.dm and security_custody.dm.
+#define BOT_ESCORT_MEMORY (10 MINUTES)
+#define BOT_ESCORT_REST_MAX (2 MINUTES)
+#define BOT_ESCORT_STUN_AFTER 2
+#define BOT_ESCORT_HAND_OVER_AFTER 4

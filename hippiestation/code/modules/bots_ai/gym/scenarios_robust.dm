@@ -78,12 +78,12 @@
 
 /datum/bot_scenario/duty/traitor/robust_kill
 	name = "robust: jumps the gap in strength mode and doesn't wait for the room to clear"
-	desc = "A suited traitor and somebody it's been told to kill, with a third person watching. It goes straight for them, in the open, and it uses the jump."
+	desc = "A suited traitor and somebody it's been told to kill, with a third person watching. It goes straight for them, in the open, and it uses the jump. It starts four tiles off, the furthest a jump is any use from (BOT_SUIT_JUMP_RANGE), and is only sent after the target two seconds in, when the suit is ready: from further off, the walk is two tiles a look and, under load, a look can fall either side of the three tiles in which a jump's possible. The onlooker stands behind it, off the line: beside the target it made has_clear_shot() false, so no jump (has_clear_shot() won't fire past a bystander)."
 	time_limit = 60 SECONDS
 	layout = list(
 		"###########",
-		"#B.......V#",
-		"#.......W.#",
+		"#...B...V.#",
+		"#.W.......#",
 		"###########")
 	var/mob/living/carbon/human/victim
 	var/mob/living/carbon/human/onlooker
@@ -109,6 +109,14 @@
 	brain.being_issued_kit = FALSE
 	N.shutdown = FALSE //the boot takes half a minute, and that isn't what this is about
 	N.toggle_mode("strength", TRUE)
+	brain.next_suit_mode_time = world.time + 5 MINUTES //it stays in strength mode: this is about the jump, and mind_nanosuit()'s first look, with no foe yet, would otherwise put it in armour
+
+/// Not in the first moments: the suit's cell and the boots take a second to be ready after the equip, and a first look that finds the
+/// target in jumping range before they are walks the rest of the way instead
+/datum/bot_scenario/duty/traitor/robust_kill/issue_goal()
+	if(world.time < start_time + 2 SECONDS)
+		return
+	return ..()
 
 /datum/bot_scenario/duty/traitor/robust_kill/check()
 	if(bot_lost())

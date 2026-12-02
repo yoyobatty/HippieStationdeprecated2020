@@ -7,6 +7,8 @@
 //  - everybody else gets clear of it
 //
 // Lavaland's fauna stay the miners' (bot_fighting.dm fight_fauna()); pets, mice and the like aren't monsters.
+//
+// Entry points: notice_monsters() (the brain's tick, every two seconds) and bot_refresh_monsters().
 
 /// What counts: the station's hostile mobs, not the asteroid's.
 GLOBAL_LIST_INIT(bot_monster_types, typecacheof(list(
@@ -29,6 +31,8 @@ GLOBAL_VAR_INIT(bot_monsters_at, -INFINITY)
 /// Monster (REF) -> when it was last called in, by anybody
 GLOBAL_LIST_EMPTY(bot_monster_called)
 
+/// Whether this is a monster the crew call in and keep away from: a hostile station mob that can hurt (not Lavaland's fauna, pets
+/// or summons, an unrevealed revenant, or a coded-hostile one that's harmless).
 /proc/bot_is_monster(mob/living/M)
 	if(M.stat == DEAD || !is_type_in_typecache(M, GLOB.bot_monster_types) || is_type_in_typecache(M, GLOB.bot_not_monster_types))
 		return FALSE
@@ -44,6 +48,8 @@ GLOBAL_LIST_EMPTY(bot_monster_called)
 		return FALSE
 	return TRUE
 
+/// The monsters alive on the station's levels, looked up at most once every 5 seconds for everybody (GLOB.mob_living_list is a
+/// few hundred). The list holds the mobs themselves: it's cut and filled again each look.
 /proc/bot_refresh_monsters()
 	if(world.time < GLOB.bot_monsters_at + 5 SECONDS)
 		return GLOB.bot_monsters

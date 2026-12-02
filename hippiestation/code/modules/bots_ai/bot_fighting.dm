@@ -6,15 +6,26 @@
 //    kicks never miss.
 //  - Out of reach, a gun if it has one, and sometimes whatever's in its hand gets thrown.
 //  - Somebody with a fire axe, against bare hands, is run away from, sooner the less nerve it has.
+//
+// Entry points: fight_in_reach(), pick_combat_intent(), reach_for_weapon(), try_attack_from_range() with try_shoot_at() and
+//   try_throw_at(), the run_from goal, and look_out_for_bombers() with warn_of_bomber(). handle_combat() (bot_brain.dm) is what
+//   calls them.
 
 /// Force at which something in somebody's hand is a reason to run from them.
 #define BOT_FIGHT_DANGEROUS_FORCE 15
+/// How far from a live tank bomb (a transfer valve) and from a live grenade is out of what it'll blow (bot_blast_radius())
+#define BOT_TANK_BOMB_RADIUS 22
+#define BOT_GRENADE_RADIUS 7
+/// How long keep_clear waits out a bomb it's getting away from: as long as a fuse runs for something counting down (a saboteur's is two
+/// minutes, goals/sabotage_bomb.dm), not long for anything else, and a moment first for the pin to come out
+#define BOT_KEEP_CLEAR_FUSE_WAIT (150 SECONDS)
+#define BOT_KEEP_CLEAR_IDLE_WAIT (20 SECONDS)
+#define BOT_KEEP_CLEAR_PIN_WAIT (2 SECONDS)
 
 /datum/bot_brain
 	/// When it next looks for something to hit with.
 	var/next_weapon_reach = 0
 
-/// How hard this hits in a bot's hands.
 /// A two-handed weapon in the active hand wielded before a swing at a thing, the other hand cleared for it (into the bag, or down):
 /// its force is half or less one-handed. An officer swung a fire axe one-handed at an alien egg for a minute (gym, 2026-11-29), and a
 /// greytider's smash spree did the same at every window. TRUE if it's ready to swing.
@@ -30,6 +41,8 @@
 	two.wield(owner)
 	return two.wielded
 
+/// The damage a swing with this item does: a wielded two-hander's wielded force, nothing for a thing that can't hurt anybody (or
+/// an explosive lance, which is for a nanosuit only).
 /proc/bot_weapon_force(obj/item/I)
 	if(I.item_flags & (NOBLUDGEON|ABSTRACT) || istype(I, /obj/item/twohanded/spear/explosive)) //a lance is for a nanosuit only (goals/fight_the_suit.dm)
 		return 0
@@ -300,6 +313,9 @@
 		return TRUE
 	return dist <= 4 && try_throw_at(target)
 
+/// A shot at this target with a loaded gun it's carrying (it reloads if they're all empty), in hand and with a clear line, at a
+/// player's pace (shot_interval()). Puts it on harm intent and keeps firing on them (keep_firing_on()). TRUE if it fired or
+/// reloaded.
 /datum/bot_brain/proc/try_shoot_at(mob/living/target)
 	if(world.time < next_taser_time)
 		return FALSE
@@ -360,6 +376,8 @@
 		return TRUE
 	return FALSE
 
+/// A throw of the thing in its active hand, if it's the sort of thing that hurts when thrown and there's a clear line (a chance
+/// by temper). TRUE if it threw.
 /datum/bot_brain/proc/try_throw_at(mob/living/target)
 	var/obj/item/I = owner.get_active_held_item()
 	if(!I || I.throwforce < 10 || HAS_TRAIT(I, TRAIT_NODROP) || !prob(20 + temper * 30) || !has_clear_shot(target))
@@ -539,8 +557,8 @@
 	if(ishuman(A))
 		return bot_held_bomb(A) ? BOT_BOMB_RUN_FROM : 0 //somebody with one in their hands
 	if(istype(A, /obj/item/transfer_valve))
-		return 22
-	return istype(A, /obj/item/grenade) ? 7 : 0
+		return BOT_TANK_BOMB_RADIUS
+	return istype(A, /obj/item/grenade) ? BOT_GRENADE_RADIUS : 0
 
 // ---------------------------------------------------------------------------------------------
 // Somebody with a tank bomb in their hands
@@ -647,7 +665,7 @@ GLOBAL_LIST_EMPTY(bot_bomber_warned)
 
 /datum/bot_step/paced/keep_clear/do_click(datum/bot_brain/bot)
 	var/atom/A = thing_ref?.resolve()
-	if(QDELETED(A) || (!bot_live_explosive(A) && !bot_held_bomb(A) && world.time > started + 2 SECONDS)) //a moment for the pin to come out
+	if(QDELETED(A) || (!bot_live_explosive(A) && !bot_held_bomb(A) && world.time > started + BOT_KEEP_CLEAR_PIN_WAIT)) //a moment for the pin to come out
 		return FALSE
 	// By the clock: a wait isn't counted as a click (next_click(), goals/tend_hydroponics.dm), so max_clicks never ended this, and a tank
 	// bomb on a dead man's switch never goes off on a clock. Everybody who saw a traitor scientist carrying one stood where they'd run to
@@ -658,11 +676,11 @@ GLOBAL_LIST_EMPTY(bot_bomber_warned)
 	var/obj/item/transfer_valve/V = ishuman(A) ? bot_held_bomb(A) : A
 	var/obj/item/assembly/timer/fuse = istype(V) ? V.attached_device : null
 	var/counting_down = istype(A, /obj/item/grenade) || (istype(fuse) && fuse.timing)
-	if(world.time > started + (counting_down ? 150 SECONDS : 20 SECONDS))
+	if(world.time > started + (counting_down ? BOT_KEEP_CLEAR_FUSE_WAIT : BOT_KEEP_CLEAR_IDLE_WAIT))
 		return FALSE
 	// And they walk about with it. Back in sight and in reach of it, here isn't out of the way: this run ends, and the next look round
 	// (look_out_for_bombers()) starts another.
-	if(ishuman(A) && world.time > started + 2 SECONDS && get_dist(bot.owner, A) < BOT_BOMB_RUN_FROM && (A in view(BOT_SIGHT_RANGE, bot.owner)))
+	if(ishuman(A) && world.time > started + BOT_KEEP_CLEAR_PIN_WAIT && get_dist(bot.owner, A) < BOT_BOMB_RUN_FROM && (A in view(BOT_SIGHT_RANGE, bot.owner)))
 		return FALSE
 	wait_for = 10
 	return TRUE
@@ -681,4 +699,9 @@ GLOBAL_LIST_EMPTY(bot_bomber_warned)
 	return assign_goal(new /datum/bot_goal/run_from(foe))
 
 #undef BOT_FIGHT_DANGEROUS_FORCE
+#undef BOT_TANK_BOMB_RADIUS
+#undef BOT_GRENADE_RADIUS
+#undef BOT_KEEP_CLEAR_FUSE_WAIT
+#undef BOT_KEEP_CLEAR_IDLE_WAIT
+#undef BOT_KEEP_CLEAR_PIN_WAIT
 #undef BOT_FAUNA_KITE_RANGE
