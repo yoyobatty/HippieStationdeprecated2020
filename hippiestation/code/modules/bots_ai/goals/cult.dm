@@ -11,25 +11,38 @@
 //  - Nine of them and the sacrifice made: the leader draws Nar'Sie's rune where the veil is weak and the rest stand on it to call the
 //    Geometer (below).
 //  - In between they keep their jobs and their mouths shut. A convert who's a bot joins in.
+//
+// Entry points: bot_spawn_cult() or the cultist antagonist's on_gain() makes a bot a cultist; /datum/bot_duty/cult then asks
+// cult_business() every two to five seconds, and the leader plans each conversion (datum/bot_cult). The crew's side is cult_response.dm.
 
 #define BOT_CULT_OP_TIMEOUT (3 MINUTES)
 /// Between one conversion and the next. Two minutes made twelve converts in forty minutes, and no cult a player would know.
 #define BOT_CULT_OP_GAP (1 MINUTES)
 /// Nobody else this close, for somebody to count as on their own.
 #define BOT_CULT_ALONE 5
+/// Between one look for a quiet room to scribe the Offer rune in and the next, when the last found none (rune_spot() walks every floor of
+/// every quiet room, and the leader asked every two to five seconds).
+#define BOT_CULT_SCRIBE_RETRY (30 SECONDS)
 
 /datum/bot_cult
 	/// The game's own cult team, for everybody made a cultist here to share.
 	var/datum/team/cult/antag_team
 	var/list/members = list()
 	var/obj/effect/rune/convert/rune
+	/// Who's being brought over (weakref), or null.
 	var/datum/weakref/victim_ref
+	/// The one who stuns, shackles and drags.
 	var/datum/bot_brain/stunner
+	/// The one who waits beside the rune.
 	var/datum/bot_brain/helper
 	/// The third pair of hands a sacrifice needs.
 	var/datum/bot_brain/helper2
+	/// When the leader may next look for somewhere to scribe the Offer rune (BOT_CULT_SCRIBE_RETRY)
+	var/next_scribe_try = 0
+	/// Whether this conversion is the sacrifice.
 	var/sacrificing = FALSE
 	var/op_started = 0
+	/// Not before this: when the next conversion may be planned.
 	var/next_op = 0
 	var/converted = 0
 
@@ -37,8 +50,10 @@ GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 
 /datum/bot_brain
 	var/bot_cultist = FALSE
+	/// Not before this: when it may ask to be sent to the big rune again.
 	var/cult_gather_retry_at = 0
 
+/// Makes `count` of the crew cultists (never Security, heads or the mindshielded) with the dagger and runed metal. Returns how many it made.
 /proc/bot_spawn_cult(count)
 	if(!GLOB.bot_cult)
 		GLOB.bot_cult = new
@@ -73,6 +88,7 @@ GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 	GLOB.bot_cult.members |= H.bot_brain
 	log_game("BOT CULT: [H] is a cultist now")
 
+/// Cultists who are up in the bot cult.
 /datum/bot_cult/proc/living()
 	. = list()
 	for(var/datum/bot_brain/B as anything in members)
@@ -101,6 +117,7 @@ GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 			log_game("BOT CULT: dropped [V][sacrificing ? " (the sacrifice)" : ""]: dead [V.stat == DEAD], timed out [world.time > op_started + BOT_CULT_OP_TIMEOUT], taker [stunner in living()], waiter [helper in living()]")
 		end_op()
 
+/// The conversion in hand is over, done or dropped: everybody's let go and the next waits BOT_CULT_OP_GAP.
 /datum/bot_cult/proc/end_op()
 	if(stunner?.owner?.pulling)
 		stunner.owner.stop_pulling()
@@ -205,6 +222,7 @@ GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 	op_started = world.time
 	log_game("BOT CULT: going for [best]: [stunner.owner] takes them, [helper.owner] waits at the rune")
 
+/// The Geometer's work, asked every two to five seconds of a cultist: the conversion it has a part in, the rune, or the summoning.
 /datum/bot_duty/cult
 	name = "the Geometer's work"
 	tier = BOT_DUTY_URGENT
@@ -248,6 +266,7 @@ GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 	holding_duty = bot_duty_of(/datum/bot_duty/cult)
 	return TRUE
 
+/// The part this cultist plays now: the leader scribes the Offer rune and plans each conversion; the taker stuns, shackles and drags; the helpers wait beside the rune; the last invokes it. TRUE if it started or holds something.
 /datum/bot_brain/proc/cult_business()
 	var/datum/bot_cult/C = GLOB.bot_cult
 	if(!C || !iscultist(owner) || owner.incapacitated())
@@ -256,7 +275,12 @@ GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 	if(!C.victim_ref && C.ready_to_summon())
 		return summon_business(C)
 	if(QDELETED(C.rune))
-		return src == C.leader() ? assign_goal(new /datum/bot_goal/cult_scribe()) : FALSE
+		if(src != C.leader() || world.time < C.next_scribe_try)
+			return FALSE
+		if(assign_goal(new /datum/bot_goal/cult_scribe()))
+			return TRUE
+		C.next_scribe_try = world.time + BOT_CULT_SCRIBE_RETRY //no quiet room they can all walk to just now
+		return FALSE
 	var/mob/living/carbon/human/V = C.victim_ref?.resolve()
 	if(!V)
 		if(src != C.leader() || world.time < C.next_op)
@@ -286,9 +310,11 @@ GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 // The rune
 // ---------------------------------------------------------------------------------------------
 
+/// Drawing the Offer rune somewhere quiet that all of them can get to.
 /datum/bot_goal/cult_scribe
 	doing = "looking for somewhere quiet"
 
+/// Somewhere in a quiet public room (bot_cult_rune_areas), or null.
 /datum/bot_goal/cult_scribe/resolve_target(datum/bot_brain/bot)
 	target = GLOB.bot_cult?.rune_spot()
 
@@ -338,12 +364,14 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 /// The dagger's rite, in the scribe's own blood: the arm cut, the wait, the rune.
 /datum/bot_step/paced/cult_scribe
 	max_clicks = 3
+	/// Which part of the rite is next: the cut (0), the rune (1).
 	var/stage = 0
 
 /datum/bot_step/paced/cult_scribe/start(datum/bot_brain/bot)
 	stage = 0
 	return TRUE
 
+/// The arm cut and the wait the real rite has (stage 0), then the rune (stage 1).
 /datum/bot_step/paced/cult_scribe/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	var/turf/T = get_turf(H)
@@ -399,10 +427,12 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 	target = V
 	rune = R
 
+/// The victim, while they and the rune are still there.
 /datum/bot_goal/cult_take/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target) || QDELETED(rune))
 		target = null
 
+/// Up to them, the stun and shackles, a grip, the drag to the rune, onto it.
 /datum/bot_goal/cult_take/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cult/S = new
 	var/datum/bot_step/move_to/to_rune = new
@@ -413,9 +443,11 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 /datum/bot_goal/cult_take/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 
+/// Straight on to cult_business(): holds there, or says the words if they're all in place.
 /datum/bot_goal/cult_wait/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, cult_business)), TRUE) //there: held, or the words if they're all in place
 
+/// Straight on to cult_business(): the words, before they can get up.
 /datum/bot_goal/cult_take/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, cult_business)), TRUE) //on the rune: the words, before they can get up
 
@@ -473,12 +505,16 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 	var/turf/summon_spot
 	/// Whichever of them can walk to the spot on its own card: it draws the rune and stands in the middle of it.
 	var/datum/bot_brain/summoner
+	/// Not before this: when the summoner is next picked or sent.
 	var/next_summon_try = 0
+	/// Whether the station's been told.
 	var/summon_announced = FALSE
+	/// Whether the log's said there's no room for it anywhere.
 	var/summon_nowhere_noted = FALSE
 	/// Until when the summoner is in the middle of drawing it.
 	var/drawing_until = 0
 
+/// The cult's "summon the Geometer" objective, if it has one.
 /datum/bot_cult/proc/summon_objective()
 	for(var/datum/objective/eldergod/O in antag_team?.objectives)
 		return O
@@ -577,6 +613,7 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 			best = T
 	return best
 
+/// Once nine are up and the sacrifice is made: the summoner (who can walk to a clear spot in a summoning room) draws Nar'Sie's rune; the rest gather on its tiles; the last invokes it. TRUE if it's on it.
 /datum/bot_brain/proc/summon_business(datum/bot_cult/C)
 	if(QDELETED(C.big_rune))
 		if(world.time < C.next_summon_try || (world.time < C.drawing_until && (C.summoner in C.living())))
@@ -610,9 +647,11 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 			return cult_hold()
 	return cult_hold()
 
+/// Drawing Nar'Sie's rune at the summoning spot.
 /datum/bot_goal/cult_summon
 	doing = "drawing something"
 
+/// The spot, for the summoner while it still has ground.
 /datum/bot_goal/cult_summon/resolve_target(datum/bot_brain/bot)
 	var/datum/bot_cult/C = GLOB.bot_cult
 	if(!C)
@@ -624,27 +663,34 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/cult_summon())
 	return list(S)
 
+/// No spot for a minute.
 /datum/bot_goal/cult_summon/on_give_up(datum/bot_brain/bot)
 	var/datum/bot_cult/C = GLOB.bot_cult
 	if(C)
 		C.next_summon_try = world.time + 1 MINUTES
 		C.summon_spot = null
 
+/// On to cult_business(): waiting on the rune with the rest.
 /datum/bot_goal/cult_summon/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, cult_business)), TRUE)
 
+/// The dagger's rite for the big rune: the station told, a shield of blood round it, forty damage and fifty seconds.
 /datum/bot_step/paced/cult_summon
 	max_clicks = 3
+	/// Which part of the rite is next: the announcement and cut (0), the rune (1).
 	var/stage = 0
 	var/turf/spot
+	/// The shields of blood round it while it draws.
 	var/list/shields
 
+/// Only in a summoning room, on clear ground, with the dagger.
 /datum/bot_step/paced/cult_summon/start(datum/bot_brain/bot)
 	stage = 0
 	spot = get_turf(bot.owner)
 	var/datum/objective/eldergod/O = GLOB.bot_cult?.summon_objective()
 	return O && (get_area(spot) in O.summon_spots) && bot_summon_ground(spot) && (locate(/obj/item/melee/cultblade/dagger) in bot.owner.GetAllContents())
 
+/// Stage 0: the announcement, the shield and the cut. Stage 1, once the time's up: the rune, unless it was cut short.
 /datum/bot_step/paced/cult_summon/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	var/datum/bot_cult/C = GLOB.bot_cult
@@ -688,6 +734,7 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 			return FALSE
 	return FALSE
 
+/// The shield taken down. SUCCESS if the rune's drawn.
 /datum/bot_step/paced/cult_summon/finish(datum/bot_brain/bot)
 	for(var/obj/structure/emergency_shield/sanguine/S as anything in shields)
 		if(!QDELETED(S))
@@ -699,6 +746,7 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 /datum/bot_goal/cult_gather
 	doing = "on an errand"
 
+/// Its own tile of the big rune (gather_tile()).
 /datum/bot_goal/cult_gather/resolve_target(datum/bot_brain/bot)
 	target = GLOB.bot_cult?.gather_tile(bot)
 
@@ -707,12 +755,14 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 	S.steps = list(new /datum/bot_step/move_to())
 	return list(S)
 
+/// On to summon_business(): the words, if enough are on it.
 /datum/bot_goal/cult_gather/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, cult_business)), TRUE)
 
 #undef BOT_CULT_OP_TIMEOUT
 #undef BOT_CULT_OP_GAP
 #undef BOT_CULT_ALONE
+#undef BOT_CULT_SCRIBE_RETRY
 
 // ---------------------------------------------------------------------------------------------
 // The Rite of Resurrection and the bot crew

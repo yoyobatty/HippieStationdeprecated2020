@@ -12,16 +12,33 @@
 // (engine_alarm, setup_tesla_engine.dm) and put the supermatter's loop back as they find it (the supermatter duty walks its
 // checklist again, setup_supermatter.dm). A loose ball everybody keeps clear of (bot_hazards.dm). Whether the engineers get there
 // in time is the round's business.
+//
+// Entry points: /datum/bot_sabotage/engine (goals/sabotage.dm picks it); bot_notice_loose_engine() is called from the hazards look
+// (bot_hazards.dm).
 
+/// Between one press of the accelerator's Add Strength button and the next.
+#define BOT_PA_CLICK_GAP 4
+/// How long a part it couldn't get to is left alone (rand between these), how long an engineer's catching it counts for, and how long an act
+/// it was caught at is given up.
+#define BOT_ENGINE_PART_REST_MIN 600
+#define BOT_ENGINE_PART_REST_MAX 1200
+#define BOT_ENGINE_CAUGHT_FOR (1 MINUTES)
+#define BOT_ENGINE_CAUGHT_GIVE_UP (10 MINUTES)
+/// How long before a loose engine is called in again.
+#define BOT_ENGINE_CALL_GAP (5 MINUTES)
+
+/// The engine let loose: the tesla's emitters off and the accelerator up, or the supermatter's loop switched off.
 /datum/bot_sabotage/engine
 	id = "engine"
 	name = "the engine let loose"
 
+/// 0 with nothing to switch off; engineers 5, anybody else 1.
 /datum/bot_sabotage/engine/weight(datum/bot_brain/bot)
 	if(!length(bot.engine_sabotage_targets()))
 		return 0
 	return (bot.work_role() in list("Station Engineer", "Chief Engineer", "Atmospheric Technician")) ? 5 : 1
 
+/// The goal for what there is to switch off.
 /datum/bot_sabotage/engine/start(datum/bot_brain/bot)
 	var/list/targets = bot.engine_sabotage_targets()
 	return length(targets) ? bot.assign_goal(new /datum/bot_goal/sabotage_engine(targets, src)) : FALSE
@@ -85,6 +102,7 @@
 			return R
 	return null
 
+/// Walking round the engine's parts one by one and switching each off (or the accelerator up), with nobody watching.
 /datum/bot_goal/sabotage_engine
 	doing = "checking on the engine"
 	breaks_in = TRUE
@@ -97,12 +115,14 @@
 	parts = targets
 	act = A
 
+/// The first part still there.
 /datum/bot_goal/sabotage_engine/resolve_target(datum/bot_brain/bot)
 	for(var/atom/A as anything in parts)
 		if(!QDELETED(A))
 			target = A
 			return
 
+/// A radiation suit first if any of it is in among the crystal's radiation, then a walk and a switch for each part.
 /datum/bot_goal/sabotage_engine/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = list()
@@ -121,7 +141,7 @@
 /// One it couldn't get to is left alone a while: a Box doctor went for the pump between the chamber's doors four times running.
 /datum/bot_goal/sabotage_engine/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + rand(BOT_ENGINE_PART_REST_MIN, BOT_ENGINE_PART_REST_MAX))
 
 /datum/bot_goal/sabotage_engine/on_success(datum/bot_brain/bot)
 	if(!done)
@@ -136,6 +156,7 @@
 	var/atom/part
 	var/waiting_since = 0
 	var/switched = FALSE
+	/// Whether an engineer caught it at it.
 	var/caught = FALSE
 
 /datum/bot_step/paced/sabotage_switch_off/New(datum/bot_goal/sabotage_engine/G, atom/A)
@@ -147,15 +168,16 @@
 	waiting_since = world.time
 	return TRUE
 
+/// Gives up the act (ten minutes) if an engineer's just caught it at it; waits for nobody watching; then one switch (the accelerator a press a click) and the call-in.
 /datum/bot_step/paced/sabotage_switch_off/do_click(datum/bot_brain/bot)
 	if(switched || QDELETED(part) || !bot.owner.Adjacent(part))
 		return FALSE
 	// Caught at it by an engineer (bot_witness_sabotage()): it leaves off and the act's given up a while. A saboteur that had an engineer
 	// going for it switched off the rest of the loop all the same, and the crystal went up at full power.
-	if(bot.caught_at_it && world.time < bot.caught_at_it + 1 MINUTES)
+	if(bot.caught_at_it && world.time < bot.caught_at_it + BOT_ENGINE_CAUGHT_FOR)
 		caught = TRUE
 		bot_log(bot, "SABOTAGE: caught at it - leaving off")
-		LAZYSET(bot.sabotage_given_up, goal.act.id, world.time + 10 MINUTES)
+		LAZYSET(bot.sabotage_given_up, goal.act.id, world.time + BOT_ENGINE_CAUGHT_GIVE_UP)
 		bot.sabotage_underway = null
 		return FALSE
 	if(!bot.sabotage_unwatched(waiting_since))
@@ -169,8 +191,14 @@
 		E.update_icon()
 	else if(istype(part, /obj/machinery/particle_accelerator/control_box))
 		var/obj/machinery/particle_accelerator/control_box/CB = part
-		while(CB.strength < CB.strength_upper_limit)
+		// A press of its Add Strength button each time round, a beat apart, as a player clicks it up. It was a while() loop of add_strength(), which
+		// does nothing once the box isn't assembled (a part wrenched off since it looked): the server never came back out of it.
+		if(CB.assembled && CB.strength < CB.strength_upper_limit)
+			usr = bot.owner
 			CB.add_strength()
+			if(CB.strength < CB.strength_upper_limit)
+				wait_for = BOT_PA_CLICK_GAP
+				return TRUE
 	else if(istype(part, /obj/machinery/atmospherics/components/binary/pump))
 		var/obj/machinery/atmospherics/components/binary/pump/P = part
 		P.on = FALSE
@@ -188,6 +216,7 @@
 	bot_witness_sabotage(bot.owner, "is messing with the engine", TRUE)
 	return FALSE
 
+/// FAIL if it was caught; otherwise SUCCESS even if this part couldn't be got at: the next one is still worth trying.
 /datum/bot_step/paced/sabotage_switch_off/finish(datum/bot_brain/bot)
 	if(caught)
 		return GOAL_STEP_FAIL
@@ -197,6 +226,7 @@
 /datum/bot_step/suit_up_for_rads
 	var/fetched = FALSE
 
+/// The radiation suit and hood on, from its bag or from one fetched (once). FAIL if it can't get into one.
 /datum/bot_step/suit_up_for_rads/execute(datum/bot_brain/bot)
 	if(bot_rad_suited(bot.owner))
 		return GOAL_STEP_SUCCESS
@@ -248,7 +278,7 @@ GLOBAL_VAR_INIT(bot_engine_loose_called, 0)
 /// a head who hears it calls the shuttle (call_shuttle.dm). A loose tesla wrecked the station with nobody saying a word, and the
 /// shuttle came when the shift was up.
 /proc/bot_notice_loose_engine()
-	if(GLOB.bot_engine_loose_called && world.time < GLOB.bot_engine_loose_called + 5 MINUTES)
+	if(GLOB.bot_engine_loose_called && world.time < GLOB.bot_engine_loose_called + BOT_ENGINE_CALL_GAP)
 		return
 	var/obj/singularity/S = bot_loose_engine()
 	if(!S)
@@ -264,3 +294,10 @@ GLOBAL_VAR_INIT(bot_engine_loose_called, 0)
 		bot_log(B, "called in the loose [what] in [get_area_name(S, TRUE)]")
 		log_game("BOT ENGINE: [key_name(H)] called in the loose [what] at [AREACOORD(S)]")
 		return
+
+#undef BOT_PA_CLICK_GAP
+#undef BOT_ENGINE_PART_REST_MIN
+#undef BOT_ENGINE_PART_REST_MAX
+#undef BOT_ENGINE_CAUGHT_FOR
+#undef BOT_ENGINE_CAUGHT_GIVE_UP
+#undef BOT_ENGINE_CALL_GAP

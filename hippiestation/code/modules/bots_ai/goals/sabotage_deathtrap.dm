@@ -9,6 +9,9 @@
 //
 // The crew's side is the existing one: anybody who sees somebody alive stuffed in a bin calls it in (bot_witness.dm), and a recycler's
 // sparks and sensors are there for an engineer to find.
+//
+// Entry points: /datum/bot_sabotage/deathtrap (goals/sabotage.dm picks it); deathtrap_victim() is asked by goals/disposals.dm, and
+// try_deathtrap_on() by the brain's combat (bot_brain.dm) once the trap's set.
 
 /datum/bot_brain
 	/// The disposal room's recycler is emagged by this traitor: the bins kill now
@@ -21,10 +24,12 @@
 			return R
 	return null
 
+/// The disposal room's recycler emagged, so the bins kill: the traitor's death factory.
 /datum/bot_sabotage/deathtrap
 	id = "deathtrap"
 	name = "a death trap in the disposals"
 
+/// 0 once it's done, with no recycler left to emag, or with no emag and no crystals for one; the cruel (temper) and the janitors and cargo crew are likelier.
 /datum/bot_sabotage/deathtrap/weight(datum/bot_brain/bot)
 	if(bot.deathtrap_ready || !bot_station_recycler(bot.my_z()))
 		return 0
@@ -36,6 +41,7 @@
 	if(bot.work_role() in list("Janitor", "Cargo Technician", "Quartermaster", "Assistant"))
 		. += 1 //knows the disposal room
 
+/// The goal for the nearest unemagged recycler.
 /datum/bot_sabotage/deathtrap/start(datum/bot_brain/bot)
 	var/obj/machinery/recycler/R = bot_station_recycler(bot.my_z())
 	return R ? bot.assign_goal(new /datum/bot_goal/emag_recycler(R)) : FALSE
@@ -43,6 +49,7 @@
 /datum/bot_goal/emag_recycler
 	doing = "on an errand"
 	breaks_in = TRUE //the disposal room's Cargo's
+	/// Seconds it's waited for the room to empty.
 	var/waited = 0
 
 /datum/bot_goal/emag_recycler/New(obj/machinery/recycler/R)
@@ -54,6 +61,7 @@
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// Buys the emag if it has none, goes to the recycler, waits up to 30 seconds for the room to clear, swipes. Sets deathtrap_ready.
 /datum/bot_goal/emag_recycler/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/obj/machinery/recycler/R = target

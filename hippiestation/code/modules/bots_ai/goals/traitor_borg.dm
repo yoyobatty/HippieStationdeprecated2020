@@ -4,16 +4,26 @@
 // stands up for them, and goes for whoever they name.
 //
 // The cyborg isn't blind to it: one whose cover lock is scrambled says so on the radio about half the time, as players often do.
+//
+// Entry points: the traitor duty (goals/traitor.dm try_start()) asks try_subvert_cyborg() once, with an emag and nobody about; the cyborg's side,
+// bot_cover_tampered(), is called from its cover-lock handling (goals/silicon.dm).
+
+/// How long before a traitor looks for a cyborg to subvert again (it tries once; this is the gap between looks).
+#define BOT_BORG_LOOK_GAP (3 MINUTES)
+/// How many tries at subverting one it makes before it's done with cyborgs.
+#define BOT_BORG_TRIES 2
 
 /datum/bot_brain
 	var/next_borg_subvert = 0
 	var/borgs_subverted = 0
+	/// Goes at subverting one that came to nothing (the cyborg wouldn't follow, walked off, was needed elsewhere): after BOT_BORG_TRIES it's done with cyborgs.
+	var/borg_tries = 0
 
 /// A cyborg alone near a traitor with an emag and nobody else about: worth the try. TRUE if it's going for one.
 /datum/bot_brain/proc/try_subvert_cyborg()
-	if(world.time < next_borg_subvert || borgs_subverted >= 1 || owner.incapacitated() || gone_loud())
+	if(world.time < next_borg_subvert || borgs_subverted >= 1 || borg_tries >= BOT_BORG_TRIES || owner.incapacitated() || gone_loud())
 		return FALSE
-	next_borg_subvert = world.time + 3 MINUTES
+	next_borg_subvert = world.time + BOT_BORG_LOOK_GAP
 	if(!find_carried_tool(/obj/item/card/emag) || competence < 0.4)
 		return FALSE
 	var/mob/living/silicon/robot/best
@@ -30,6 +40,7 @@
 			return FALSE //not in front of the crew
 	return assign_goal(new /datum/bot_goal/subvert_cyborg(best))
 
+/// The word with a cyborg: "follow me", the cover lock swiped with the emag, the cover prised off, the interface swiped: from then on it's the traitor's.
 /datum/bot_goal/subvert_cyborg
 	doing = "having a word with a cyborg"
 	exclusive = TRUE
@@ -43,11 +54,17 @@
 	if(!istype(R) || QDELETED(R) || R.stat != CONSCIOUS || R.emagged)
 		target = null
 
+/// A crowbar if it hasn't one, then the word and the swipes.
 /datum/bot_goal/subvert_cyborg/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/subvert_cyborg/S = new
 	S.steps = list(new /datum/bot_step/borg_crowbar(), new /datum/bot_step/paced/subvert_cyborg())
 	return list(S)
 
+/// A go that came to nothing is counted: a cyborg that won't follow isn't asked every three minutes for the rest of the shift.
+/datum/bot_goal/subvert_cyborg/on_give_up(datum/bot_brain/bot)
+	bot.borg_tries++
+
+/// Counts it, and tells the cyborg a few seconds on: to go for the first of its marks that's up on this level, or to stay with it.
 /datum/bot_goal/subvert_cyborg/on_success(datum/bot_brain/bot)
 	bot.borgs_subverted++
 	bot_tally("cyborgs subverted by a traitor")
@@ -72,6 +89,7 @@
 /datum/bot_step/borg_crowbar
 	var/tried = FALSE
 
+/// SUCCESS with a crowbar on it; otherwise one trip to fetch one (PENDING) and no second.
 /datum/bot_step/borg_crowbar/execute(datum/bot_brain/bot)
 	if(bot.find_carried_tool(/obj/item/crowbar))
 		return GOAL_STEP_SUCCESS
@@ -85,6 +103,7 @@
 	max_clicks = 30
 	var/asked = FALSE
 
+/// "Follow me" once, then up close, a click at a time: the cover lock (emag), the cover (crowbar), the interface (emag). FALSE if it wanders off (10 tiles), stops being up or is subverted.
 /datum/bot_step/paced/subvert_cyborg/do_click(datum/bot_brain/bot)
 	var/mob/living/silicon/robot/R = bot.current_goal?.target
 	var/mob/living/carbon/human/H = bot.owner
@@ -133,3 +152,6 @@
 		return
 	B.note("cover lock tampered with by [user]")
 	B.say_it(";[user.name] is tampering with my cover in [get_area_name(src, TRUE)]!")
+
+#undef BOT_BORG_LOOK_GAP
+#undef BOT_BORG_TRIES

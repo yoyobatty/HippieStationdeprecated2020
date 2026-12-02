@@ -584,6 +584,21 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	var/datum/bot_goal/acquire_tool/AT = current_goal
 	return istype(AT) && AT.needed_tool_type && can_eventually_provide_tool(AT.needed_tool_type)
 
+/// A door only reads the card in the active hand and the one worn (obj/proc/allowed(), access.dm), while the route planner counts one in the other
+/// hand as well (route_card(), bot_hopping.dm). A traitor that had taken the Captain's card off a body and held it in its other hand planned
+/// through a door "its ID opens", and stood at it being refused: 14 attempts a second for fourteen minutes (bm5_ev1 run9, Wren Gallagher).
+/// A person puts the card where it counts: this swaps hands, a beat to do it, if the card that opens `D` is in the other one. TRUE if it did.
+/datum/bot_brain/proc/card_to_active_hand_for(obj/machinery/door/D)
+	if(D.allowed(owner))
+		return FALSE
+	var/obj/item/other = owner.get_inactive_held_item()
+	if(!other || !D.check_access(other))
+		return FALSE
+	bot_log(src, "[other] opens [D] and it's in the wrong hand: swapping")
+	owner.swap_hand()
+	hand_beat()
+	return TRUE
+
 /datum/bot_brain/proc/clear_one_blocker(obj/O)
 	// A containment field (containment_field.dm) is resistance_flags = INDESTRUCTIBLE -
 	// no weapon this bot could ever carry does anything to it, so falling through to the
@@ -649,6 +664,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			return TRUE
 		if(D.operating)
 			return TRUE //mid-animation (opening) - walk in the moment it's passable rather than clicking it again
+		card_to_active_hand_for(D)
 		if(tool_need_already_satisfied())
 			bot_log(src, "already got what I needed for this trip - no point getting through [D]")
 			goal_succeeded()
@@ -937,6 +953,11 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /// both doors bolted open behind it.
 /datum/bot_brain/proc/medical_kept_out_of(obj/machinery/door/D)
 	if(!(work_role() in GLOB.medical_positions))
+		return FALSE
+	// Not a traitor out on its crime: the courtesy is a doctor's on a call. One who'd killed the Head of Security in his office and was shut in it
+	// (a dead door) "asked to be let in" with a doctor's line at every door out, each one failing a moment later: 91 tool-fetch goals in 3
+	// seconds (bm5_ev1 run9, Wren Gallagher). An undercover one on a doctor's errand is still a doctor.
+	if(bot_traitor && up_to_no_good())
 		return FALSE
 	var/area/beyond = get_area(get_step(D, get_dir(owner, D))) || get_area(D)
 	var/list/needs = list()

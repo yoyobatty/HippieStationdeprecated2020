@@ -1,6 +1,16 @@
+// Getting the Captain's spare ID out of the Captain's locker, for a bot that has none that opens what it needs: a traitor after a way out of the
+// Brig (goals/robust.dm), or anybody on a shift gone bad with the heads dead (bot_brain.dm). It's what a player without the access does:
+// check the toolbelt first (ensure_tools), try the door and the locker with whatever opens them (id_access), then the emag, then a fire axe.
+// The same file holds the helpers other goals use to fetch a fire axe (acquire_fireaxe), fuel for a welder (acquire_fuel) and to break a
+// locker open (attack_until_broken).
+//
+// Entry points: assign_goal(new /datum/bot_goal/acquire_captains_id()), from bot_brain.dm and goals/robust.dm; the admin verb at the foot of
+// the file does the same by hand.
+
 /datum/bot_goal/acquire_captains_id/resolve_target(datum/bot_brain/bot)
 	target = locate(/obj/structure/closet/secure_closet/captains) in world
 
+/// The ID path (a card, the door hacked if need be), the emag, then breaking the locker.
 /datum/bot_goal/acquire_captains_id/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/id_access(), new /datum/bot_strategy/emag(), new /datum/bot_strategy/brute_force())
 
@@ -45,6 +55,7 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 	/obj/item/clothing/gloves/color/yellow,
 ))
 
+/// Every tool a door hack needs, fetched before setting off (each once or twice).
 /datum/bot_step/ensure_tools
 	// Tracks whether a toolbelt fetch has already been attempted this strategy attempt
 	// (persists across suspend/resume - this step instance isn't recreated by
@@ -196,6 +207,7 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 	var/tried_fireaxe = FALSE
 	var/tried_multitool = FALSE
 
+/// Something that does 20 or more in hand: the axe if it's wielded, else a multitool and the cabinet's key work, once each (PENDING).
 /datum/bot_step/ensure_weapon/execute(datum/bot_brain/bot)
 	bot.recover_set_down_items()
 	if(bot.ready_fireaxe())
@@ -229,6 +241,7 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 /datum/bot_goal/acquire_fireaxe
 	parent_type = /datum/bot_goal/acquire_tool
 
+/// A fire axe lying loose, else a fire axe cabinet that still holds one: the nearest it can reach.
 /datum/bot_goal/acquire_fireaxe/resolve_target(datum/bot_brain/bot)
 	var/list/candidates = list()
 	var/list/dists = list()
@@ -333,6 +346,7 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 /datum/bot_goal/acquire_fuel
 	parent_type = /datum/bot_goal/acquire_tool
 
+/// The nearest fuel tank with fuel in it it can reach.
 /datum/bot_goal/acquire_fuel/resolve_target(datum/bot_brain/bot)
 	var/list/candidates = list()
 	var/list/dists = list()
@@ -377,9 +391,11 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 	return GOAL_STEP_SUCCESS
 
 /datum/bot_step/attack_until_broken
+	/// Blows so far (at most 15).
 	var/swings = 0
 	var/tried_rearm = FALSE
 
+/// A blow a melee click (a re-check by timer), up to fifteen; a weapon lost on the way is fetched again once. SUCCESS when it's open.
 /datum/bot_step/attack_until_broken/execute(datum/bot_brain/bot)
 	var/obj/structure/closet/C = bot.current_goal?.target
 	if(!istype(C) || !bot.owner.Adjacent(C))
@@ -424,6 +440,7 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 	if(istype(W) && W.wielded)
 		bot.stow_or_drop(W)
 
+/// The timer's call back into the step, if it's still the one running.
 /datum/bot_step/attack_until_broken/proc/retry(datum/bot_brain/bot)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return

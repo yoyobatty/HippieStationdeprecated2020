@@ -961,7 +961,10 @@
 /datum/bot_scenario/wizard_kit/keeps_range/post_spawn()
 	..()
 	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/wizrobe(bot), ITEM_SLOT_OCLOTHING)
-	victim = stand_in(get_step(get_step(first_marker("V"), WEST), WEST), "Vic Target")
+	// Five tiles off, as the description says, and that's what the hold is for (wizard_keeps_range()): in range at the first look, which comes
+	// after the walk's own pause. It stood six off, so the first look sent it walking and the next one, a second and a half later, came with
+	// the gym's ten-tiles-a-second bot already beside him: 0 of 3 on bm5/base, and a pass or a fail by a hair's breadth either way.
+	victim = stand_in(locate(bot.x + 5, bot.y, bot.z), "Vic Target")
 	missile = new(null)
 	bot.mind.AddSpell(missile)
 	missile.charge_counter = missile.charge_max - 40 //four seconds to go

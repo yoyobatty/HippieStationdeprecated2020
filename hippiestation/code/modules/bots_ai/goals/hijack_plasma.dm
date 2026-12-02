@@ -11,11 +11,15 @@
 // The crew's side is what the station already does: a canister of plasma dragged in among people is called in and an officer goes to
 // stop it (apex/defenders.dm), the shuttle a crowd room now; gas let out is seen (bot_witness.dm); Security guards the shuttle doors
 // once it's docked (shuttle_guard below).
+//
+// Entry points: /datum/bot_duty/hijack_prep, asked every 5-10 s of a hijacker; the evacuation duty (goals/evacuate.dm) calls
+// hijack_bring_canister() and hijack_business() for one boarding, and shuttle_guard_spot() is the officers'.
 
 /datum/bot_brain
 	/// The canister it means to take aboard (REF), once it's ready for it
 	var/hijack_canister_ref
 	var/hijack_kitted = FALSE
+	/// Whether the cabin's alight.
 	var/hijack_lit = FALSE
 	/// Fire closets it's been to (REF): one that came up empty isn't gone back to (batch hj4: the same one four times)
 	var/list/hijack_closets_tried
@@ -30,6 +34,7 @@
 		return /obj/item/lighter
 	return null
 
+/// The canister marked for the shuttle, while it's there and not open yet.
 /datum/bot_brain/proc/hijack_canister()
 	var/obj/machinery/portable_atmospherics/canister/C = locate(hijack_canister_ref)
 	if(!istype(C) || QDELETED(C) || C.valve_open)
@@ -68,6 +73,7 @@
 	interval_min = 50
 	interval_max = 100
 
+/// Once the shuttle's called (or ten minutes in): the kit (fire suit, hat, lighter), then the canister marked; under way, the fire.
 /datum/bot_duty/hijack_prep/try_start(datum/bot_brain/bot)
 	var/obj/docking_port/mobile/emergency/E = SSshuttle.emergency
 	if(!E || !bot.hijack_objective())
@@ -102,6 +108,7 @@
 	bot_log(bot, "HIJACK: kit ready, [C] in [get_area_name(C, TRUE)] for the shuttle")
 	return FALSE
 
+/// The nearest fire closet it hasn't tried, can open and can walk to.
 /datum/bot_brain/proc/nearest_fire_closet()
 	var/obj/structure/closet/firecloset/best
 	var/best_dist
@@ -129,6 +136,7 @@
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
+/// To the closet, opened, what it's missing out and in the bag, shut. FAIL if the suit or hat's still missing.
 /datum/bot_goal/hijack_kit/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	var/obj/structure/closet/firecloset/F = target
@@ -218,6 +226,7 @@
 /datum/bot_goal/sabotage_plasma/hijack
 	doing = "moving a canister"
 
+/// The canister dragged to the lounge or into the cabin, and let go there.
 /datum/bot_goal/sabotage_plasma/hijack/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	var/datum/bot_step/move_to/to_spot = new
@@ -253,6 +262,7 @@
 	doing = "taking the shuttle"
 	on_internals = TRUE //its tank stays open through it (emergency_internals())
 
+/// Suit on, valve open, the lighter in, then away to the far end.
 /datum/bot_goal/sabotage_plasma/hijack_fire/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	// No steps back to throw from: in its fire suit it needn't, and on a full shuttle the walk to a throwing spot stuck and the lighter never
@@ -290,6 +300,7 @@
 	log_game("BOT HIJACK: [key_name(bot.owner)] set the shuttle alight, [length(bot_shuttle_loyalists())] loyal aboard")
 	bot_tally("shuttles set alight")
 
+/// An open valve counts as lit: the fight's the same.
 /datum/bot_goal/sabotage_plasma/hijack_fire/on_give_up(datum/bot_brain/bot)
 	if(!QDELETED(canister) && canister.valve_open)
 		bot.hijack_lit = TRUE
@@ -322,6 +333,7 @@
 /// is the defenders' call, apex/defenders.dm). One officer to a door.
 GLOBAL_LIST_EMPTY(bot_shuttle_guards)
 
+/// A tile by a shuttle airlock no other officer holds: where an officer stands aboard.
 /datum/bot_brain/proc/shuttle_guard_spot()
 	var/obj/docking_port/mobile/emergency/E = SSshuttle.emergency
 	if(!E?.shuttle_areas || !is_security_job() || is_bot_traitor())

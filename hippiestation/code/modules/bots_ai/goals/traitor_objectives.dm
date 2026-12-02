@@ -3,12 +3,16 @@
 //  - Download: the station's research on a technology disk. A disk comes off a protolathe (it's in every techweb from the start), and
 //    the R&D console puts the research on it: the disk in, "Load Technology to Disk", the disk out. The tree has to have grown for it
 //    to count, so it goes back every so often and copies it again, the way a player tops their disk up before the shuttle.
+//
+// Entry points: goal_for_objective() (goals/traitor.dm) hands a "download" objective to traitor_download; hijack_business() is asked by the
+// evacuation duty (goals/evacuate.dm) for a hijacker aboard the shuttle, and starts the goals at the end of this file.
 
 /// Between one copy and the next, while the station's research is still short of what the objective wants.
 #define BOT_DOWNLOAD_AGAIN (8 MINUTES)
 /// After a try that didn't come off: no lathe with the materials, no console it could get to.
 #define BOT_DOWNLOAD_RETRY (2 MINUTES)
 
+/// A technology disk it's carrying (in a hand, a bag or a pocket), or null.
 /datum/bot_brain/proc/carried_tech_disk()
 	return locate(/obj/item/disk/tech_disk) in owner.GetAllContents()
 
@@ -51,6 +55,7 @@
 			best_dist = dist
 	return best
 
+/// "Download N research nodes": a technology disk off a lathe, then the R&D console's "load technology to disk".
 /datum/bot_goal/traitor_download
 	doing = "on an errand"
 	breaks_in = TRUE
@@ -65,6 +70,7 @@
 	// No protolathe of Science's it can use: the disk's an autolathe design too (goals/assistant_lathe.dm)
 	target = bot.carried_tech_disk() ? bot.find_download_console() : (bot.find_disk_lathe() || bot.find_public_autolathe(FALSE))
 
+/// By the target: an autolathe prints the disk on its own errand; a protolathe is a walk and a print; a console is a walk and the copy.
 /datum/bot_goal/traitor_download/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_download/S = new
 	if(istype(target, /obj/machinery/autolathe))
@@ -84,6 +90,7 @@
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_disk_print), L), TRUE)
 	return GOAL_STEP_SUCCESS
 
+/// An autolathe_print goal for a technology disk, which fetches its own sheets (a goal suspended for another can't suspend again). FALSE if it already has one.
 /datum/bot_brain/proc/start_disk_print(obj/machinery/autolathe/L)
 	if(QDELETED(L) || carried_tech_disk())
 		return FALSE
@@ -93,10 +100,12 @@
 	G.doing = "on an errand"
 	return assign_goal(G)
 
+/// After a copy at a console, the objective is left BOT_DOWNLOAD_AGAIN: the tree has to have grown before it counts for more.
 /datum/bot_goal/traitor_download/on_success(datum/bot_brain/bot)
 	if(istype(target, /obj/machinery/computer/rdconsole))
 		LAZYSET(bot.objectives_parked, objective, world.time + BOT_DOWNLOAD_AGAIN) //disk printed: straight on to a console next time
 
+/// Left BOT_DOWNLOAD_RETRY: no lathe with the materials, or no console it could get to.
 /datum/bot_goal/traitor_download/on_give_up(datum/bot_brain/bot)
 	LAZYSET(bot.objectives_parked, objective, world.time + BOT_DOWNLOAD_RETRY)
 
@@ -112,6 +121,7 @@
 	printed = FALSE
 	return bot.owner.Adjacent(bot.current_goal?.target)
 
+/// The print link, a wait for the disk to come out, and the disk off the lathe's tile into the bag.
 /datum/bot_step/paced/print_tech_disk/do_click(datum/bot_brain/bot)
 	var/obj/machinery/rnd/production/protolathe/L = bot.current_goal?.target
 	if(!istype(L) || QDELETED(L) || !bot.owner.Adjacent(L))
@@ -145,6 +155,7 @@
 	stage = 0
 	return bot.owner.Adjacent(bot.current_goal?.target)
 
+/// One click of the console's menu at a time: the disk in, "Load Technology to Disk", the disk out and into the bag (stage 0-2).
 /datum/bot_step/paced/copy_research/do_click(datum/bot_brain/bot)
 	var/obj/machinery/computer/rdconsole/C = bot.current_goal?.target
 	if(!istype(C) || QDELETED(C) || !bot.owner.Adjacent(C) || (C.stat & (BROKEN|NOPOWER)))
@@ -174,6 +185,7 @@
 	stage++
 	return TRUE
 
+/// SUCCESS with the disk on it; the node count goes in the log and the telemetry.
 /datum/bot_step/paced/copy_research/finish(datum/bot_brain/bot)
 	var/obj/item/disk/tech_disk/disk = bot.carried_tech_disk()
 	if(!disk)
@@ -197,9 +209,11 @@
 #define BOT_HIJACK_START (45 SECONDS)
 
 /datum/bot_brain
+	/// Whether it's started on the people aboard.
 	var/hijack_started = FALSE
 	var/hijack_noted = FALSE
 
+/// The hijack objective, if it has one (a traitor's).
 /datum/bot_brain/proc/hijack_objective()
 	var/datum/antagonist/traitor/T = owner.mind?.has_antag_datum(/datum/antagonist/traitor)
 	return T && (locate(/datum/objective/hijack) in T.objectives)
@@ -260,6 +274,7 @@
 		say_something_hostile()
 	return assign_goal(new /datum/bot_goal/traitor_kill/robust/hijack(null, nearest))
 
+/// Going for the nearest of the loyal crew aboard once the shuttle's about to leave.
 /datum/bot_goal/traitor_kill/robust/hijack
 	doing = "taking the shuttle"
 	// Into its own fire after them, suited and on its tank (goals/hijack_plasma.dm): batch hj7 had the hijacker turn down every one of the
@@ -267,11 +282,13 @@
 	braves_bad_air = TRUE
 	on_internals = TRUE
 
+/// Rests that one 10 seconds and finds the next (hijack_business()).
 /datum/bot_goal/traitor_kill/robust/hijack/on_give_up(datum/bot_brain/bot)
 	if(mark_ref)
 		LAZYSET(bot.robust_rested, mark_ref, world.time + 10 SECONDS) //somebody else first, then back to them
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, hijack_business)), TRUE)
 
+/// On to the next one aboard.
 /datum/bot_goal/traitor_kill/robust/hijack/on_success(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, hijack_business)), TRUE)
 

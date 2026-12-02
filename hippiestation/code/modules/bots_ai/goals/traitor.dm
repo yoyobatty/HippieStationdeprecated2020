@@ -14,13 +14,32 @@
 //    the shuttle on its way it takes what it can get.
 //  - Escape is what the crew does anyway (goals/evacuate.dm).
 //
-// Objectives it has no way of doing yet (hijack, download a research disk...) are left alone, as a player leaves the
-// hard ones. Being arrested, it doesn't try to escape; a player would.
+// Objectives that goal_for_objective() has no goal for are left alone, as a player leaves the hard ones (a hijack is done on the shuttle
+// instead, goals/traitor_objectives.dm). Being arrested, it doesn't try to escape; a player would.
+//
+// How it starts: bot_make_traitors() (Bot Shifts, round types) or an admin's traitor panel gives the antagonist datum, whose on_gain() sets
+// bot_traitor and picks a plan (pick_traitor_plan(), goals/robust.dm: undercover, hit list or rampage). /datum/bot_duty/traitor is then asked
+// every 30-90 s (3 s once it has gone loud) and starts, in this order: the uplink, a cyborg to subvert (goals/traitor_borg.dm), an act of
+// sabotage (goals/sabotage.dm), the hit list (goals/robust.dm), then each objective not parked (goal_for_objective()). What it does with a
+// target it can't get at is park the objective (BOT_TRAITOR_PARK) and go on to the next. Download and hijack objectives are
+// goals/traitor_objectives.dm; the nuclear disk off its carrier is steal_from_carrier() below.
 
 /// How long something that didn't work is left before trying again.
 #define BOT_TRAITOR_PARK (2 MINUTES)
 /// How long it stays on somebody's heels, waiting for its moment.
 #define BOT_STALK_TIME (150 SECONDS)
+/// A steal objective that keeps coming to nothing (a room it can't get into, no way to the thing) is left longer each time, by this many
+/// BOT_TRAITOR_PARK at most: 2, 4, 6, 8, 10 minutes. bm5_ev1 run6, Rowan Kessler: the same objective gave up eight times in eighteen minutes,
+/// two minutes apart, where a player tries a couple of times and leaves it for a long while.
+#define BOT_TRAITOR_PARK_STEPS 5
+/// How long a steal objective is left after what it took turned out to be the wrong one of them (a tank that isn't full of plasma).
+#define BOT_TRAITOR_WRONG_ITEM_PARK (5 MINUTES)
+/// The most witnesses it will put up with for a try, however many tries have come to nothing (witnesses_it_can_stand()), and how many more
+/// with no shuttle called: a round runs out and so does its patience.
+#define BOT_TRAITOR_MAX_WITNESSES 3
+#define BOT_TRAITOR_WITNESSES_NO_SHUTTLE 2
+/// How often a stalker looks for its moment, and how long a wait it takes between looks.
+#define BOT_STALK_LOOK_GAP 20
 
 /datum/bot_brain
 	/// Objective -> when it's worth another try.
@@ -31,6 +50,8 @@
 	var/being_issued_kit = FALSE
 	/// Whether it's been through the uplink yet.
 	var/traitor_shopped = FALSE
+	/// Steal objective -> how many tries at it in a row have come to nothing (traitor_steal on_give_up()).
+	var/list/objective_fails
 	/// How many times it's stood beside somebody and never got its moment.
 	var/failed_goes = 0
 
@@ -80,6 +101,7 @@
 		H.bot_brain.pick_traitor_plan() //goals/robust.dm
 	bot_log(H.bot_brain, "I'm a traitor: [jointext(H.bot_brain.objective_list(), "; ")]")
 
+/// The explanation text of each of its objectives (a traitor's, or a changeling's), for the log line it prints when it's made.
 /datum/bot_brain/proc/objective_list()
 	. = list()
 	var/datum/antagonist/A = owner.mind?.has_antag_datum(/datum/antagonist/traitor) || ling_datum()
@@ -118,6 +140,7 @@
 		return new /datum/bot_goal/traitor_download(O) //goals/traitor_objectives.dm
 	return null
 
+/// The traitor's duty, asked every 30-90 s (3 s once it has gone loud): shop, subvert a borg, an act of sabotage, a hit list (robust) or the objectives in turn.
 /datum/bot_duty/traitor
 	name = "the Syndicate's business"
 	tier = BOT_DUTY_URGENT //the work tier never comes round for anybody with a job that's never finished
@@ -125,9 +148,11 @@
 	interval_min = 300
 	interval_max = 900
 
+/// Looks again soon once it's gone loud: a rampager has no quiet moment to wait for.
 /datum/bot_duty/traitor/next_look(datum/bot_brain/bot)
 	return bot.gone_loud() ? 30 : ..()
 
+/// Undercover until traitor_business_after; then the uplink, a borg, the opening strike, sabotage or hit list (goals/robust.dm), and the objectives not parked. TRUE if it started something.
 /datum/bot_duty/traitor/try_start(datum/bot_brain/bot)
 	var/datum/antagonist/traitor/T = bot.owner.mind?.has_antag_datum(/datum/antagonist/traitor)
 	if(!T)
@@ -212,6 +237,7 @@
 /datum/bot_goal/traitor_shop
 	doing = "checking my messages"
 
+/// Where to shop: wherever it stands, or (about to change into a nanosuit with the crew watching) somewhere quiet; null and the duty looks again later.
 /datum/bot_goal/traitor_shop/resolve_target(datum/bot_brain/bot)
 	// Somewhere nobody's looking, for one about to change into a nanosuit. A cook bought one and put it on in the hallway outside the
 	// HoP's office, stripping in front of an assistant, and Security had his name on the radio within a second.
@@ -220,6 +246,7 @@
 		return
 	target = bot.owner
 
+/// One step at the uplink, after a walk to the quiet spot if it's gone to one.
 /datum/bot_goal/traitor_shop/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_shop/S = new
 	S.steps = target == bot.owner ? list(new /datum/bot_step/traitor_shop()) : list(new /datum/bot_step/move_to(), new /datum/bot_step/traitor_shop())
@@ -233,9 +260,11 @@
 		return TRUE
 	return FALSE
 
+/// Always: the PDA's in its pocket.
 /datum/bot_strategy/traitor_shop/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
+/// The buys, in order: a sword for a hijacker, or the nanosuit for a rampage, otherwise the emag (and a pistol for a hit list). Each goes in the bag.
 /datum/bot_step/traitor_shop/execute(datum/bot_brain/bot)
 	// Not for one going in a suit: the suit is every crystal it has (20), and in it fists are the better weapon (fights_barehanded()). Two
 	// hijackers on a rampage bought the sword (8) first, "couldn't buy a nanosuit", and went for Security in their jumpsuits.
@@ -300,6 +329,7 @@
 /datum/bot_strategy/emag_theft/is_feasible(datum/bot_brain/bot)
 	return bot.find_carried_tool(/obj/item/card/emag)
 
+/// The card through the locker's lock: harm intent, as help intent reads it as a card the locker doesn't know. FAIL if it's still locked.
 /datum/bot_step/swipe_emag/execute(datum/bot_brain/bot)
 	var/obj/structure/closet/C = bot.current_goal?.target
 	var/obj/item/card/emag/E = bot.find_carried_tool(/obj/item/card/emag)
@@ -314,13 +344,17 @@
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/smash_open(), new /datum/bot_step/interact(), new /datum/bot_step/pickup_from_target(item_type))
 
+/// Always: a fire axe or the sword breaks glass.
 /datum/bot_strategy/smash_theft/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
+/// The display case broken with the sword (bought if need be) or a fire axe, a blow at a time.
 /datum/bot_step/paced/smash_open
 	max_clicks = 30
+	/// What it's breaking the case with: the sword if it has one, else a fire axe.
 	var/obj/item/weapon
 
+/// Beside the case with something to hit it with in hand. FALSE (the step fails) without.
 /datum/bot_step/paced/smash_open/start(datum/bot_brain/bot)
 	var/obj/structure/displaycase/case = bot.current_goal?.target
 	if(!istype(case) || !bot.owner.Adjacent(case))
@@ -336,6 +370,7 @@
 		weapon = bot.ready_fireaxe()
 	return !!weapon
 
+/// One blow at the case, a melee click apart. FALSE once it's broken or the weapon's gone from the hand.
 /datum/bot_step/paced/smash_open/do_click(datum/bot_brain/bot)
 	var/obj/structure/displaycase/case = bot.current_goal?.target
 	if(!istype(case) || QDELETED(case) || case.broken || !bot.owner.Adjacent(case) || !(weapon in bot.owner.held_items))
@@ -345,6 +380,7 @@
 	wait_for = CLICK_CD_MELEE
 	return TRUE
 
+/// The sword off and in the bag, or the axe put away. SUCCESS if the case is broken.
 /datum/bot_step/paced/smash_open/finish(datum/bot_brain/bot)
 	var/obj/structure/displaycase/case = bot.current_goal?.target
 	if(istype(weapon, /obj/item/melee/transforming/energy/sword))
@@ -353,14 +389,54 @@
 		bot.stow_or_drop(weapon)
 	return istype(case) && case.broken ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
+/// Out of a filing cabinet the way anybody gets anything out of one: there's no lock on it, the drawer is a window with a "take" button
+/// on each paper. "Steal any set of secret documents" was a cabinet in a locked room (bm5_ev1 run6, Rowan Kessler): the traitor went for it
+/// with the closet strategy, which wants a lock to break, fetched a fire axe, gave up, and did that eight times in eighteen minutes.
+/datum/bot_strategy/cabinet_theft/New(item_type)
+	. = ..()
+	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_from_cabinet(item_type))
+
+/// Always: a filing cabinet has no lock.
+/datum/bot_strategy/cabinet_theft/is_feasible(datum/bot_brain/bot)
+	return TRUE
+
+/// The thing out of a filing cabinet with the cabinet's own "take" button.
+/datum/bot_step/take_from_cabinet
+	var/item_type
+
+/datum/bot_step/take_from_cabinet/New(item_type)
+	. = ..()
+	src.item_type = item_type
+
+/// A hand free for it, then the cabinet's own "take" button (paperwork_tgui.dm): the thing comes out into the hand, and into the bag.
+/datum/bot_step/take_from_cabinet/execute(datum/bot_brain/bot)
+	var/obj/structure/filingcabinet/cabinet = bot.current_goal?.target
+	if(!istype(cabinet) || QDELETED(cabinet) || !bot.owner.Adjacent(cabinet))
+		return GOAL_STEP_FAIL
+	var/datum/bot_goal/traitor_steal/G = bot.current_goal
+	var/obj/item/wanted
+	for(var/obj/item/I in cabinet)
+		if(istype(I, item_type) && (!istype(G) || !G.objective?.targetinfo || G.objective.targetinfo.check_special_completion(I)))
+			wanted = I
+			break
+	if(!wanted)
+		return GOAL_STEP_FAIL //somebody had it out of there already
+	bot.make_hand_free()
+	if(!bot.press_button(cabinet, "take", list("ref" = REF(wanted))) || QDELETED(wanted) || bot_outermost_holder(wanted) != bot.owner)
+		return GOAL_STEP_FAIL
+	bot.stash_stolen(wanted)
+	return GOAL_STEP_SUCCESS
+
 /// Out of a smart fridge the way anybody gets anything out of one: there's no lock on it to break.
 /datum/bot_strategy/fridge_theft/New(item_type)
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/release_from_fridge(item_type))
 
+/// Always: a smart fridge has no lock either.
 /datum/bot_strategy/fridge_theft/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
+/// The thing out of a smart fridge with its "release" button.
 /datum/bot_step/release_from_fridge
 	var/item_type
 
@@ -368,6 +444,7 @@
 	. = ..()
 	src.item_type = item_type
 
+/// A beat to reach for it, a hand freed (what's in the active hand goes away) and the item released into it. FAIL if the fridge hasn't it or no hand's free.
 /datum/bot_step/release_from_fridge/execute(datum/bot_brain/bot)
 	var/obj/machinery/smartfridge/fridge = bot.current_goal?.target
 	if(!istype(fridge) || !bot.owner.Adjacent(fridge))
@@ -478,6 +555,7 @@
 			return TRUE
 	return FALSE
 
+/// Fetching a named item: wherever it lies or is kept (loose, in a locker, case, fridge, cabinet or suit storage unit, resolve_target()).
 /datum/bot_goal/traitor_steal
 	doing = "on an errand"
 	breaks_in = TRUE
@@ -489,6 +567,13 @@
 	objective = S
 	item_type = S.steal_target
 
+/// Whether the thing a steal objective sits in is something this traitor knows how to get into: the thing itself loose, or a closet, a
+/// display case, a smart fridge, a suit storage unit or a filing cabinet (get_strategies()). Anything else would only get the closet
+/// strategy, which swings at a lock that isn't there.
+/proc/bot_steal_holder_workable(atom/movable/holder)
+	return isitem(holder) || istype(holder, /obj/structure/closet) || istype(holder, /obj/structure/displaycase) || istype(holder, /obj/machinery/smartfridge) \
+		|| istype(holder, /obj/machinery/suit_storage_unit) || istype(holder, /obj/structure/filingcabinet)
+
 /// The nearest one of these on this z-level that isn't on somebody: the thing itself, or whatever it's locked up in.
 /datum/bot_goal/traitor_steal/resolve_target(datum/bot_brain/bot)
 	var/atom/movable/best
@@ -497,6 +582,8 @@
 		var/atom/movable/holder = bot_outermost_holder(I)
 		if(QDELETED(I) || bot_on_somebody(I) || !isturf(holder.loc) || holder.z != bot.owner.z || istype(holder, /obj/structure/safe)) //nobody here cracks a safe
 			continue
+		if(!bot_steal_holder_workable(holder))
+			continue //locked up in something it has no way into (a bomb's core): a closet's strategy swung at it for minutes
 		if(bot.gym_run && get_area(holder) != get_area(bot.owner))
 			continue //the Bot Gym's arena next door is somebody else's
 		if(!bot.knows_of(I))
@@ -512,6 +599,7 @@
 			best_dist = dist
 	target = best
 
+/// By what the thing is in: loose (grab it), a closet (open it, emag it or break it), a case, a fridge, a suit unit, a filing cabinet.
 /datum/bot_goal/traitor_steal/get_strategies(datum/bot_brain/bot)
 	// The thing, or the box it's in (the medal's in a locked one): the box goes in the bag, and it can be got into later.
 	if(isitem(target))
@@ -527,19 +615,26 @@
 		return list(new /datum/bot_strategy/fridge_theft(item_type))
 	if(istype(target, /obj/machinery/suit_storage_unit))
 		return list(new /datum/bot_strategy/raid_ssu())
+	if(istype(target, /obj/structure/filingcabinet))
+		return list(new /datum/bot_strategy/cabinet_theft(item_type))
 	return list(new /datum/bot_strategy/brute_force/theft(item_type))
 
+/// In the bag. If the objective still isn't met (it took the wrong one of them), the objective is parked five minutes.
 /datum/bot_goal/traitor_steal/on_success(datum/bot_brain/bot)
 	bot_log(bot, "got the [objective.targetinfo?.name || item_type]")
+	LAZYREMOVE(bot.objective_fails, objective)
 	var/obj/item/held = isitem(target) && (target in bot.owner.held_items) ? target : null
 	bot.stash_stolen(held || bot.find_carried_tool(item_type))
 	// Not what the job wants after all (it looked right and wasn't): it doesn't go round fetching the next of them
 	if(objective && !objective.check_completion())
 		bot_log(bot, "that's no good for the job: leaving it a while")
-		LAZYSET(bot.objectives_parked, objective, world.time + 5 MINUTES)
+		LAZYSET(bot.objectives_parked, objective, world.time + BOT_TRAITOR_WRONG_ITEM_PARK)
 
+/// Parks the objective, so the next duty look goes on to another: BOT_TRAITOR_PARK, and longer for each try in a row that's come to nothing.
 /datum/bot_goal/traitor_steal/on_give_up(datum/bot_brain/bot)
-	LAZYSET(bot.objectives_parked, objective, world.time + BOT_TRAITOR_PARK)
+	var/fails = LAZYACCESS(bot.objective_fails, objective) + 1
+	LAZYSET(bot.objective_fails, objective, fails)
+	LAZYSET(bot.objectives_parked, objective, world.time + BOT_TRAITOR_PARK * min(fails, BOT_TRAITOR_PARK_STEPS))
 
 // ---------------------------------------------------------------------------------------------
 // What somebody's carrying
@@ -590,6 +685,7 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 /datum/bot_goal/traitor_kill/lift
 	doing = "looking for somebody"
 	var/mob/living/carbon/human/carrier
+	/// The steal objective, for what to look for on the carrier.
 	var/datum/objective/steal/steal
 
 /datum/bot_goal/traitor_kill/lift/New(datum/objective/steal/S, mob/living/carbon/human/H)
@@ -606,6 +702,7 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	if(there && there.z == bot.owner.z)
 		target = carrier
 
+/// Dead already: walk up and lift it. Alive: arm, stalk, strike, then lift it off them.
 /datum/bot_goal/traitor_kill/lift/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_kill/S = new
 	if(carrier.stat == DEAD)
@@ -652,20 +749,25 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 // Killing
 // ---------------------------------------------------------------------------------------------
 
+/// Killing somebody an objective names (assassinate, maroon): the sword, a wait for a good moment, and the blows. The hit-list traitors' version is goals/robust.dm.
 /datum/bot_goal/traitor_kill
 	lawful = TRUE
 	breaks_in = TRUE
 	doing = "looking for somebody"
+	/// The objective this kill is for (null for a changeling's feeding or a revolution's recruit).
 	var/datum/objective/objective
+	/// The sword it bought or carries, once the arming step has run.
 	var/obj/item/melee/transforming/energy/sword/sword
 
 /datum/bot_goal/traitor_kill/New(datum/objective/O)
 	. = ..()
 	objective = O
 
+/// Who it's after: the objective's target; subtypes name their own.
 /datum/bot_goal/traitor_kill/proc/victim()
 	return objective?.target?.current
 
+/// The victim, while they're alive and on this level.
 /datum/bot_goal/traitor_kill/resolve_target(datum/bot_brain/bot)
 	var/mob/living/V = victim()
 	var/turf/there = get_turf(V)
@@ -677,6 +779,7 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	S.steps = list(new /datum/bot_step/traitor_arm(), new /datum/bot_step/paced/stalk(), new /datum/bot_step/paced/strike())
 	return list(S)
 
+/// Parks the objective BOT_TRAITOR_PARK and puts the sword away.
 /datum/bot_goal/traitor_kill/on_give_up(datum/bot_brain/bot)
 	LAZYSET(bot.objectives_parked, objective, world.time + BOT_TRAITOR_PARK)
 	bot.put_sword_away(sword)
@@ -706,9 +809,9 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 
 /// How many people it'll do this in front of. Nobody, to start with. A round runs out, though, and so does its patience.
 /datum/bot_brain/proc/witnesses_it_can_stand()
-	. = min(failed_goes, 3)
+	. = min(failed_goes, BOT_TRAITOR_MAX_WITNESSES)
 	if(!EMERGENCY_IDLE_OR_RECALLED)
-		. += 2
+		. += BOT_TRAITOR_WITNESSES_NO_SHUTTLE
 
 /// Whether this is as good a moment as it's going to get: few enough watching, an officer counting double.
 /datum/bot_brain/proc/good_moment_with(mob/living/V)
@@ -724,9 +827,11 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 
 /// Follows the target about at a distance, until there's a moment.
 /datum/bot_step/paced/stalk
+	/// Whether it got beside them with few enough watching.
 	var/moment_found = FALSE
 	/// Whether it got to them, and there just wasn't one.
 	var/waited = FALSE
+	/// When it stops following them and gives up for now.
 	var/give_up_at = 0
 
 /datum/bot_step/paced/stalk/start(datum/bot_brain/bot)
@@ -735,6 +840,7 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	give_up_at = world.time + BOT_STALK_TIME
 	return TRUE
 
+/// A look every couple of seconds: beside them with few enough watching is the moment (TRUE to strike); else closer, by what it has seen of them (foundation/hunt.dm). FALSE when they're gone, shut in something, out of reach, or the time is up.
 /datum/bot_step/paced/stalk/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/V = G?.victim()
@@ -763,9 +869,10 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	else if(get_dist(bot.owner, V) <= 1)
 		waited = TRUE
 		bot.idle_fidget() //waiting for the room to clear
-	wait_for = 20
+	wait_for = BOT_STALK_LOOK_GAP
 	return TRUE
 
+/// SUCCESS only if it found its moment. Having reached them and found none counts a failed go (failed_goes), so the next try is less fussy.
 /datum/bot_step/paced/stalk/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	if(moment_found)
@@ -778,12 +885,14 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 /datum/bot_step/paced/strike
 	max_clicks = 80
 
+/// The sword drawn and lit as it closes in, at the last moment.
 /datum/bot_step/paced/strike/start(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	if(!QDELETED(G.sword) && bot.ready_in_hand(G.sword) && !G.sword.active)
 		bot.toggle_in_hand(G.sword)
 	return TRUE
 
+/// A blow a melee click (sword, or fists with none), a step to the side between, and a chase after them if they run. FALSE when they're dead or gone.
 /datum/bot_step/paced/strike/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/V = G?.victim()
@@ -809,6 +918,7 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	wait_for = CLICK_CD_MELEE
 	return TRUE
 
+/// Sword away. SUCCESS if they're dead.
 /datum/bot_step/paced/strike/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	bot.stop_pursuit()
@@ -821,3 +931,8 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 
 #undef BOT_TRAITOR_PARK
 #undef BOT_STALK_TIME
+#undef BOT_TRAITOR_PARK_STEPS
+#undef BOT_TRAITOR_WRONG_ITEM_PARK
+#undef BOT_TRAITOR_MAX_WITNESSES
+#undef BOT_TRAITOR_WITNESSES_NO_SHUTTLE
+#undef BOT_STALK_LOOK_GAP

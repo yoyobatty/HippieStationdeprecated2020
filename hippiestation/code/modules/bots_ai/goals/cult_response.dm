@@ -8,6 +8,8 @@
 //    it with the null rod ("BEGONE FOUL MAGIKS!!", the rod's own words).
 //  - A cultist held, cuffed or in a cell, and on the records for it: the Chaplain fetches a flask of holy water from the Chapel and
 //    makes them drink it, a mouthful at a time, until they come back to themselves (holy water does that, given time in the blood).
+//
+// Entry points: notice_runes() is called from the brain's look-round (bot_witness.dm); the Chaplain has two duties, break_runes and deconvert.
 
 /// The cult's things, by type: seen on somebody, it's Cultism.
 GLOBAL_LIST_INIT(bot_cult_kit, typecacheof(list(/obj/item/melee/cultblade, /obj/item/clothing/suit/cultrobes, /obj/item/clothing/head/culthood,
@@ -19,6 +21,7 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 
 /datum/bot_brain
 	var/next_rune_look = 0
+	/// Not before this: when the Chaplain next looks for somebody to give holy water.
 	var/next_holy_feed = 0
 	/// Not before this, after a try at fetching the null rod came to nothing
 	var/next_rod_fetch = 0
@@ -50,6 +53,7 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 		return TRUE
 	return FALSE
 
+/// The Chaplain breaking runes somebody's reported, with the null rod.
 /datum/bot_duty/break_runes
 	name = "breaking runes"
 	jobs = list("Chaplain")
@@ -58,6 +62,7 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 	interval_min = 100
 	interval_max = 200
 
+/// The nearest reported rune it can walk to; the rod first if it hasn't one (tried every five minutes at most).
 /datum/bot_duty/break_runes/try_start(datum/bot_brain/bot)
 	if(bot.bot_cultist || iscultist(bot.owner) || bot.state != BOT_STATE_WANDER || !length(GLOB.bot_runes_to_clean))
 		return FALSE
@@ -112,6 +117,7 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/break_the_rune())
 	return list(S)
 
+/// The rod used on the rune ("BEGONE FOUL MAGIKS!!"). SUCCESS if it's gone.
 /datum/bot_step/break_the_rune/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/break_rune/G = bot.current_goal
 	var/obj/item/nullrod/rod = bot.find_carried_tool(/obj/item/nullrod)
@@ -144,6 +150,7 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 			return H
 	return null
 
+/// The Chaplain bringing a held cultist back with holy water.
 /datum/bot_duty/deconvert
 	name = "bringing somebody back from the cult"
 	jobs = list("Chaplain")
@@ -152,6 +159,7 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 	interval_min = 50
 	interval_max = 100
 
+/// Fetches a flask of holy water if it has none, then goes to the cultist.
 /datum/bot_duty/deconvert/try_start(datum/bot_brain/bot)
 	if(bot.bot_cultist || iscultist(bot.owner) || bot.state != BOT_STATE_WANDER)
 		return FALSE
@@ -192,6 +200,7 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 	max_clicks = 20
 	var/said = FALSE
 
+/// A mouthful a few seconds apart until there's 20 units in them, then it waits; FALSE if they're out of reach, no longer a cultist or the flask's empty.
 /datum/bot_step/paced/holy_water/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/give_holy_water/G = bot.current_goal
 	var/mob/living/carbon/human/H = G?.cultist
@@ -209,6 +218,7 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 	bot.use_item_on(flask, H) //drinks/attack(): fed to them, the time it takes
 	return TRUE
 
+/// Counts it if they're themselves again. SUCCESS either way: the next look decides whether to go back.
 /datum/bot_step/paced/holy_water/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/give_holy_water/G = bot.current_goal
 	if(G?.cultist && !iscultist(G.cultist))
