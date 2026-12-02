@@ -110,7 +110,6 @@
 		if(istype(M, path))
 			.++
 
-/// What medipens it carries and where, for the log ("5u@belt").
 /proc/bot_pen_list(mob/living/carbon/human/H)
 	var/list/out = list()
 	for(var/obj/item/reagent_containers/hypospray/medipen/P in H.GetAllContents())
@@ -211,7 +210,6 @@
 /// A staged step with no cap on how often it runs: a fight is hundreds of looks (the goal keeps its own clock)
 /datum/bot_step/staged/hunt
 
-/// Runs the goal's own staged_work() and logs the stage a hunt ended at.
 /datum/bot_step/staged/hunt/execute(datum/bot_brain/bot)
 	if(!bot.current_goal)
 		return GOAL_STEP_FAIL
@@ -281,7 +279,6 @@
 	var/list/kit_worn
 	var/boss_health_at_start = 0
 
-/// M: the drake; the goal keeps its name and where it was seen for when the mob is gone.
 /datum/bot_goal/megafauna_hunt/New(mob/living/simple_animal/hostile/megafauna/dragon/M)
 	. = ..()
 	boss = M
@@ -294,7 +291,6 @@
 	if(QDELETED(target))
 		target = chest || fell_at || last_seen
 
-/// One staged step with no cap on looks (the fight is hundreds of them): start, find, fight, cool off, retreat, jaunt, loot, gather.
 /datum/bot_goal/megafauna_hunt/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged/hunt())
@@ -306,7 +302,6 @@
 	braves_bad_air = TRUE
 	doing = "heading out across Lavaland"
 
-/// T: where to; it's the goal's target.
 /datum/bot_goal/trek_to/New(turf/T)
 	. = ..()
 	target = T
@@ -316,7 +311,6 @@
 	if(bot.is_miner())
 		bot.continue_mining_round() //at the outpost: the shuttle, the canister, whatever it came back for
 
-/// The walk across Lavaland (exploring.dm's head_for_ruin, with no trip clock).
 /datum/bot_goal/trek_to/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	var/datum/bot_step/paced/head_for_ruin/walk = new
@@ -900,7 +894,6 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	boss_name = boss
 	GLOB.bot_boss_loot += src
 
-/// Off the list of loot the shift check watches.
 /datum/component/bot_boss_loot/Destroy()
 	GLOB.bot_boss_loot -= src
 	return ..()
@@ -928,13 +921,11 @@ GLOBAL_LIST_EMPTY(bot_boss_loot)
 	doing = "fitting a mod to my accelerator"
 	var/obj/item/borg/upgrade/modkit/kit
 
-/// M: the mod in its bag to fit; it's the goal's target.
 /datum/bot_goal/fit_modkit/New(obj/item/borg/upgrade/modkit/M)
 	. = ..()
 	kit = M
 	target = M
 
-/// One staged step: the accelerator in one hand and the mod clicked on it.
 /datum/bot_goal/fit_modkit/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
@@ -1021,11 +1012,9 @@ GLOBAL_LIST_EMPTY(bot_boss_loot)
 				L.came_home = TRUE
 				shift.note("[name]: [L.parent] from the [L.boss_name] is on the station with [carrier.real_name]")
 
-/// A count from the shift's chaos tallies.
 /datum/bot_shift_check/megafauna/proc/tally(what)
 	return GLOB.bot_chaos.tallies[what] || 0
 
-/// The names of the hunters who are dead (or gone).
 /datum/bot_shift_check/megafauna/proc/dead_hunters()
 	. = list()
 	for(var/name in hunters)
@@ -1033,7 +1022,6 @@ GLOBAL_LIST_EMPTY(bot_boss_loot)
 		if(QDELETED(B) || !B.owner || B.owner.stat == DEAD)
 			. += name
 
-/// How many pieces of boss loot reached the station on a living carrier.
 /datum/bot_shift_check/megafauna/proc/loot_home()
 	. = 0
 	for(var/datum/component/bot_boss_loot/L as anything in GLOB.bot_boss_loot)

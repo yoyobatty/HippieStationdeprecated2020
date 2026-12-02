@@ -81,7 +81,6 @@
 	/// When the ground goes: BOT_TENDRIL_COLLAPSE after it broke
 	var/collapse_at = 0
 
-/// T: the tendril; the goal keeps its turf for the walk once it's gone.
 /datum/bot_goal/tendril_raid/New(obj/structure/spawner/lavaland/T)
 	. = ..()
 	tendril = T
@@ -93,13 +92,11 @@
 	if(QDELETED(target))
 		target = chest || tendril_turf
 
-/// One staged step runs the stages: start (shoot), chest (drag it clear), open.
 /datum/bot_goal/tendril_raid/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
 	return list(S)
 
-/// Lets go of the chest it was pulling.
 /datum/bot_goal/tendril_raid/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 

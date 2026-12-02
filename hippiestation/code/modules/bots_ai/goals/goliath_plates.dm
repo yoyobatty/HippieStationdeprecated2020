@@ -62,14 +62,12 @@
 	var/obj/mecha/mech
 	var/obj/item/stack/sheet/animalhide/goliath_hide/hide
 
-/// A: the dead goliath (or the hide already lying there), on: what the hide goes on (the Ripley or the suit).
 /datum/bot_goal/goliath_plates/New(atom/A, atom/on)
 	. = ..()
 	source = A
 	fit_on = on
 	target = A
 
-/// One staged step runs the stages: start, cut, take, fit, back.
 /datum/bot_goal/goliath_plates/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
