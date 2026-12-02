@@ -5,6 +5,9 @@ edition = "2021"
 description = "Hippie's tile atmos engine: works out gas and heat sharing between turfs for SSair"
 
 # No dependencies: it talks to BYOND through two functions it looks up in byondcore.dll itself (see src/lib.rs)
+[dependencies]
+native_common = { path = "../native_common" }
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 

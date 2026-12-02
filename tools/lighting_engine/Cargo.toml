@@ -5,6 +5,9 @@ edition = "2021"
 description = "Hippie's lighting engine: works out what each light source lights, and the lighting objects that need redrawing, for SSlighting"
 
 # No dependencies: it talks to BYOND through two functions it looks up in byondcore.dll itself (see src/lib.rs)
+[dependencies]
+native_common = { path = "../native_common" }
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 

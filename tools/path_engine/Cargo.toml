@@ -5,6 +5,9 @@ edition = "2021"
 description = "Hippie's path engine: the bots' A* searches, with DM saying what each tile allows (hippiestation/code/modules/bots_ai/bot_path_engine.dm)"
 
 # No dependencies: it talks to BYOND through two functions it looks up in byondcore.dll itself (see src/lib.rs)
+[dependencies]
+native_common = { path = "../native_common" }
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 
