@@ -272,3 +272,40 @@
 		return BOT_GYM_FAIL
 	var/turf/door = first_marker("H")
 	return (isturf(bot.loc) && bot.x > door.x) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Finding something in a locker (goals/clown_pranks.dm find_lawful_item())
+// ---------------------------------------------------------------------------------------------
+
+/// Batch bm5_ev1 runs 10 and 11: a head sent for the medal box in the RD's locker tried to pick the locker up, and a BOT AI EXCEPTION came of it.
+/datum/bot_scenario/give_medal_box_in_locker
+	name = "social: a medal to give and the medal box in a locker, it takes the box out of the locker and doesn't try to pick the locker up"
+	desc = "A head with a medal to give (to the crew member across the room) and no box about it; the medal box is in a closed locker. It goes to the locker and gets the box, as it would from one it was stood by. It used to take the locker for the box, and tried to pick it up."
+	job = "Head of Personnel"
+	layout = list(
+		"#########",
+		"#B..L..C#",
+		"#########")
+	time_limit = 25 SECONDS
+	var/mob/living/carbon/human/crew
+	var/obj/item/storage/lockbox/medal/box
+
+/datum/bot_scenario/give_medal_box_in_locker/setup()
+	var/obj/structure/closet/L = new(first_marker("L"))
+	box = new(L)
+	bot_note_mapped(box)
+
+/datum/bot_scenario/give_medal_box_in_locker/post_spawn()
+	give_job_id(list(ACCESS_CAPTAIN))
+	crew = stand_in(first_marker("C"), "Pat Deserving")
+
+/datum/bot_scenario/give_medal_box_in_locker/make_goal()
+	return new /datum/bot_goal/give_medal(crew, "being a good sport")
+
+/datum/bot_scenario/give_medal_box_in_locker/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(box))
+		fail_reason = "the box is gone"
+		return BOT_GYM_FAIL
+	return (box in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
