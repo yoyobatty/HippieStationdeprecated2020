@@ -353,3 +353,25 @@
 		fail_reason = "a doctor on its own, with a lab to hand, didn't start a batch"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+/// The real Chemistry with every loose beaker taken out of it and out of the chemist's bag: its two boxes of beakers are what's left, and it
+/// should take one (MAP=hippiestation, by name only, as the other station-lab scenarios).
+/datum/bot_scenario/real_lab_brew/boxes_only
+	name = "station lab and bar: a chemist in the station's own Chemistry with no loose beaker takes a box of them (MAP=hippiestation)"
+	desc = "Chemistry's glass table has two boxes of beakers (hippiestation.dmm) and the chemist walked 20 tiles to Medbay's techfab for one beaker at a time (bm5_ev1 run11). With the loose ones gone it takes a box and makes its medicine."
+
+/datum/bot_scenario/real_lab_brew/boxes_only/post_spawn()
+	..()
+	if(!lab)
+		return
+	for(var/obj/item/reagent_containers/glass/beaker/B in bot.GetAllContents(/obj/item/reagent_containers/glass/beaker))
+		qdel(B)
+	for(var/obj/item/reagent_containers/glass/beaker/B in lab)
+		if(isturf(B.loc))
+			qdel(B)
+
+/datum/bot_scenario/real_lab_brew/boxes_only/check()
+	. = ..()
+	if(. == BOT_GYM_PASS && lab && !bot_transcript_said("picked up the box of beakers"))
+		fail_reason = "made its medicine without taking one of the boxes of beakers on the table"
+		return BOT_GYM_FAIL
