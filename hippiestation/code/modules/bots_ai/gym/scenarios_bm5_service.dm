@@ -11,14 +11,15 @@
 /// the crop goes, and nothing is set down "for a moment" to be walked back to. The batch bm5_ev1 botanists did 470 of those in a shift.
 /datum/bot_scenario/botany/tools_kept_in_hands
 	name = "bm5 botany: keeps the bucket and the nutrient in its hands for the tray, with a crop in hand and a full backpack"
-	desc = "A thirsty, hungry tray, a bucket, a water tank and a NutriMax; an apple in one hand and the backpack full of boxes. It drops the apple for good (not picked up again) and keeps the bucket in one hand and the Robust Harvest in the other: nothing set down on the floor for a moment."
+	desc = "A thirsty, hungry tray, a bucket, a water tank and a NutriMax; a sheaf of wheat in one hand and the backpack full of boxes. It drops the wheat for good (not picked up again) and keeps the bucket in one hand and the Robust Harvest in the other: nothing set down on the floor for a moment."
 	layout = list(
 		"###########",
 		"#B.u.H.K.N#",
 		"#.........#",
 		"###########")
 	time_limit = 90 SECONDS
-	kit_hands = list(/obj/item/reagent_containers/food/snacks/grown/apple)
+	forbidden_tells = list("tool_not_in_hand", "item_teleport", "equip_without_holding", "remote_pickup", "not_facing_target", "instant_swap") //the next thing taken a beat after the last let go
+	kit_hands = list(/obj/item/reagent_containers/food/snacks/grown/wheat)
 	kit_backpack = list(/obj/item/storage/box, /obj/item/storage/box, /obj/item/storage/box, /obj/item/storage/box, /obj/item/storage/box, /obj/item/storage/box, /obj/item/storage/box)
 
 /datum/bot_scenario/botany/tools_kept_in_hands/setup()
@@ -247,5 +248,79 @@
 		return BOT_GYM_FAIL
 	if(!(R in brain.food_orders))
 		fail_reason = "dropped the order instead of leaving it for a minute"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Crops lying at its feet at a tray, from a harvest the bag had no room for: the plant bag clicked on the tray gathers them, as a player does
+/// before moving on. They are not picked up on a stroll (is_botany_stock()), so before this they stayed where they fell.
+/datum/bot_scenario/botany/gathers_what_lies_at_its_feet
+	name = "bm5 botany: gathers the crops lying at its feet at a tray into the plant bag"
+	desc = "Crops on every tile beside a thirsty tray and a plant bag on the belt. When the tray's seen to, what's on the tile it stood on is in the bag."
+	layout = list(
+		"###########",
+		"#B.u.H.K..#",
+		"#.........#",
+		"###########")
+	time_limit = 90 SECONDS
+	var/seen_to_at = 0
+
+/datum/bot_scenario/botany/gathers_what_lies_at_its_feet/setup()
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	plant(H, /obj/item/seeds/wheat, water = 5)
+	for(var/turf/T in orange(1, H))
+		if(isopenturf(T) && !is_blocked_turf(T, TRUE))
+			new /obj/item/reagent_containers/food/snacks/grown/wheat(T)
+			new /obj/item/reagent_containers/food/snacks/grown/wheat(T)
+
+/datum/bot_scenario/botany/gathers_what_lies_at_its_feet/post_spawn()
+	..()
+	var/obj/item/old_belt = bot.belt
+	if(old_belt)
+		bot.dropItemToGround(old_belt)
+		qdel(old_belt)
+	bot.equip_to_slot_or_del(new /obj/item/storage/bag/plants(bot), ITEM_SLOT_BELT)
+
+/datum/bot_scenario/botany/gathers_what_lies_at_its_feet/botany_check()
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	if(H.waterlevel < 60)
+		return BOT_GYM_PENDING
+	if(!seen_to_at)
+		seen_to_at = world.time
+	if(world.time < seen_to_at + 4 SECONDS)
+		return BOT_GYM_PENDING //the click after the last pour
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in get_turf(bot))
+		fail_reason = "left [G] where it stood"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A plain crop of a species the bay could have bred (an apple, which a pineapple can mutate into) is still kitchen produce: with a project's
+/// recipe for that species in the book, every apple was taken for the project's creation (bot_botany_recipe_of()) and none went to the
+/// fridge. (Found by a gym run: a botanist's apple was never set down, since it was "a creation".)
+/datum/bot_scenario/botany/plain_crop_is_kitchen_produce
+	name = "bm5 botany: a plain apple is kitchen produce even with a recipe for apples in the book"
+	desc = "A recipe to get apples by mutation is on the books, as a mad scientist's project to get the species would make one. A plain apple is still a crop for the kitchen's fridge (is_stockable()), not that project's creation."
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/botany/plain_crop_is_kitchen_produce/issue_goal()
+	return
+
+/datum/bot_scenario/botany/plain_crop_is_kitchen_produce/botany_check()
+	if(!hascall(brain, "species_recipe"))
+		fail_reason = "no species recipes in this build"
+		return BOT_GYM_FAIL
+	var/datum/botany_recipe/R = call(brain, "species_recipe")(/obj/item/seeds/apple)
+	if(!R)
+		fail_reason = "no recipe was made for apples"
+		return BOT_GYM_FAIL
+	var/obj/item/reagent_containers/food/snacks/grown/apple/A = new(get_turf(bot))
+	var/stockable = brain.is_stockable(A)
+	qdel(A)
+	GLOB.bot_botany_generated -= R
+	if(!stockable)
+		fail_reason = "a plain apple was taken for the recipe's creation and kept out of the fridge"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS

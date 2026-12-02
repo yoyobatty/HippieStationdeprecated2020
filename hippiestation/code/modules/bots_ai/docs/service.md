@@ -97,13 +97,14 @@ tools/bot_gym/ab_gym.sh "bm5 botany" 2 hippiestation/code/modules/bots_ai/goals/
 ```
 
 The review's scenarios: `bm5 botany: keeps the bucket and the nutrient in its hands`, `...empties a plant bag...into the fridge in one go`,
-`...takes a breather after a round of the bay`; `bm5 bar: a bartender with no ID doesn't keep starting drinks it has no way to pour`;
+`...takes a breather after a round of the bay`, `...gathers the crops lying at its feet at a tray into the plant bag`; `bm5 bar: a bartender with no ID doesn't keep starting drinks it has no way to pour`;
 `bm5 kitchen: the cook works the counter from the kitchen's side`, `...an order the cook has just given up waits a minute`.
 
 ## Known limits and open items
 
-- A botanist leaves crops lying in the bay unless they fall at its feet as it harvests (then the plant bag takes them); nobody
-  sweeps them up but the janitor's litter rounds.
+- A botanist doesn't pick crops up on a stroll (they filled its backpack, where nothing delivers them); it gathers what lies on the
+  tile it stands on with one click of the plant bag at each tray it sees to (`care_for_tray`), when the bag has room. Crops further
+  off, or in a full bag's overflow, lie where they fell: nobody sweeps them up (they aren't litter to `tidy_up`).
 - The breather is flat: it doesn't walk off to the bar or sit down on purpose; it's whatever the bot does with no goal (a stroll, a
   chat, a meal).
 - The kitchen's side of a counter is only worked out for what stands on the kitchen's edge; a cook that's walked into the bar for a drink

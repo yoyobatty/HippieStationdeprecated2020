@@ -397,6 +397,13 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(away && !put_away_botany(away) && (away in owner.held_items) && leaves_behind_in_the_bay(away))
 		drop_in_the_bay(away)
 
+/// Whether there's a crop on the tile it stands on that the plant bag has room for.
+/datum/bot_brain/proc/crops_at_feet_for(obj/item/storage/bag/plants/bag)
+	for(var/obj/item/reagent_containers/food/snacks/grown/G in get_turf(owner))
+		if(SEND_SIGNAL(bag, COMSIG_TRY_STORAGE_CAN_INSERT, G, owner, TRUE))
+			return TRUE
+	return FALSE
+
 /// What's the bay's, to its botanist: a crop lying about Hydroponics (what fell out of the bag at a harvest, or is left from one). Not
 /// something to pocket on a stroll (find_item_goal(), bot_items.dm): a watermelon, a carrot, a wheat sheaf and a pumpkin picked up that way
 /// filled a botanist's backpack for the shift (batch bm5_ev1, run10 Jamie Novak: "bag 21/21, 12 things", five of them crops) and an apple
@@ -411,7 +418,9 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// passing, not a tool of the trade (the bucket, the bottle, the cultivator, the spray), a seed packet, or anything with something in it.
 /datum/bot_brain/proc/leaves_behind_in_the_bay(obj/item/I)
 	if(istype(I, /obj/item/reagent_containers/food/snacks/grown) || istype(I, /obj/item/grown))
-		return TRUE
+		// An experiment's or a line's produce, or what a project made and keeps for a fight, is worth more than a free hand
+		var/obj/item/seeds/sd = I.bot_plant_seed()
+		return !(is_line_lot(I) || bot_botany_recipe_of(I) || (sd && bot_seed_is_experimental(sd)))
 	if(I.reagents?.total_volume)
 		return FALSE //a beaker of mutagen for a project, a drink somebody's carrying: not rubbish
 	return !is_botany_tool(I) && (istype(I, /obj/item/reagent_containers/glass/beaker) || istype(I, /obj/item/reagent_containers/food/drinks) || istype(I, /obj/item/reagent_containers/glass/bowl))
@@ -439,8 +448,16 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(QDELETED(I) || !isturf(I.loc) || get_dist(owner, I) > 1)
 		return FALSE
 	owner.face_atom(I)
+	var/held_before = held_item_count()
 	botany_free_a_hand(I)
 	make_hand_free() //goals/take_item.dm: with its hands full, a bartender paid for a glass and left it on the floor
+	// A hand emptied for it is an input of its own, and the pickup the next, a beat later (hand_beat(), bot_human.dm): 183 of the 692
+	// instant swaps in four shifts of batch bm5_ev1 were here, a thing put away and the next taken in the same instant
+	if(held_item_count() < held_before)
+		hand_beat()
+		if(QDELETED(I) || !isturf(I.loc) || get_dist(owner, I) > 1)
+			return FALSE
+		owner.face_atom(I)
 	if(!owner.put_in_hands(I))
 		return FALSE
 	bot_log(src, "picked up [I]")
@@ -905,11 +922,14 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	var/harvested = FALSE
 	/// Whether it has poured its mutagen on this tray already this visit.
 	var/poured_mutagen = FALSE
+	/// Whether it has gathered up the crops at its feet with the plant bag this visit.
+	var/gathered = FALSE
 
 /datum/bot_step/paced/care_for_tray/start(datum/bot_brain/bot)
 	tray = bot.current_goal?.target
 	harvested = FALSE
 	poured_mutagen = FALSE
+	gathered = FALSE
 	return istype(tray) && !QDELETED(tray) && bot.owner.Adjacent(tray)
 
 /datum/bot_step/paced/care_for_tray/do_click(datum/bot_brain/bot)
@@ -996,6 +1016,15 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		if(M)
 			poured_mutagen = TRUE
 			return bot.pour_mutagen(M, tray)
+	// What's lying at its feet from a harvest the bag had no room for, or from somebody else's: one click of the plant bag on the tray gathers
+	// whatever crops are on the tile it stands on (hydroponics.dm attackby()), as a player cleans up before moving on. Crops lying about the
+	// bay are not picked up on a stroll (is_botany_stock()), so this is how they're collected.
+	if(!gathered)
+		gathered = TRUE
+		var/obj/item/storage/bag/plants/gather_bag = bot.carried_plant_bag()
+		if(gather_bag && bot.crops_at_feet_for(gather_bag))
+			bot_log(bot, "gathering up what's lying at my feet")
+			return bot.botany_use(gather_bag, tray)
 	return FALSE
 
 /datum/bot_step/paced/care_for_tray/finish(datum/bot_brain/bot)
