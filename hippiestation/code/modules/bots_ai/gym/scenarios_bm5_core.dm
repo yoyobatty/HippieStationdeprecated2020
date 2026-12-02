@@ -514,3 +514,40 @@
 		fail_reason = "the waits after three give-ups were [waits[1]], [waits[2]] and [waits[3]] ds, not 60-120 s, 2-4 min and 4-8 min"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Shoes for a body that can't wear them (goals/own_upkeep.dm can_wear_shoes())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/finds_shoes/digitigrade
+	name = "barefoot: a bot whose legs take no shoes doesn't go for a pair"
+	desc = "Batch bm5_ev1 run12, Nico Faulkner: 'barefoot: off to find some shoes' 31 times in a shift. Species.dm turns shoes down on digitigrade legs (and on a species that has the slot in no_equip), the pair came back in a hand unworn, tidy_hands() left it on the floor as clothing it wasn't wearing, and the duty fetched it again. A pair is on the floor here, and a bot that couldn't wear it doesn't go for it."
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/duty/finds_shoes/digitigrade/post_spawn()
+	..()
+	bot.dna.species.species_traits |= DIGITIGRADE
+
+/datum/bot_scenario/duty/finds_shoes/digitigrade/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("barefoot: off to find some shoes"))
+		fail_reason = "set off for a pair of shoes with legs that can't wear them"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 12 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/finds_shoes/tidying_hands
+	name = "barefoot: a bot that tidies its hands between jobs still ends up with the shoes on its feet"
+	desc = "The same pair on the floor, with tidy_hands() running between jobs as it does in a round: the shoes go on, and are not carried about to be left on the floor."
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/duty/finds_shoes/tidying_hands/post_spawn()
+	..()
+	brain.gym_tidies_hands = TRUE
+
+/datum/bot_scenario/duty/finds_shoes/tidying_hands/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.shoes)
+		return world.time > start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+	return BOT_GYM_PENDING
