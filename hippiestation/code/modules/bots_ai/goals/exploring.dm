@@ -119,6 +119,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			bot.explore_blocked_until = world.time + 5 MINUTES
 			return FALSE
 		return bot.assign_goal(new /datum/bot_goal/dress_for_lavaland())
+	if(bot.miner_resting()) //up from a trip that came to nothing: not straight back down (goals/mining.dm note_trip_home())
+		bot.explore_blocked_until = world.time + 2 MINUTES
+		return FALSE
 	if(!bot.exploring_since)
 		bot_say(bot.owner, pick(";Heading down to Lavaland, gonna check out a ruin.", "Off exploring. Back in a bit.", ";Anyone want anything from Lavaland?"))
 	return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle/exploring("mining_away"))

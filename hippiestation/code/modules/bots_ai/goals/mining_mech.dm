@@ -135,6 +135,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 			return assign_goal(new /datum/bot_goal/mech_mine(R))
 		if(in_mech())
 			climb_out_of_mech()
+		mining_home_reason = "the Ripley's trip is over"
 		return assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
 	if(!heading_back)
 		return assign_goal(new /datum/bot_goal/mech_mine(R))
@@ -152,6 +153,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 		return near ? assign_goal(new /datum/bot_goal/walk_up_to(near)) : FALSE
 	if(in_mech())
 		climb_out_of_mech()
+	mining_home_reason = "the Ripley's trip is over"
 	return assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
 
 /// At the station, before anything else on the mining round: the box unloaded, a box found, the cell charged. TRUE if it's started on one.
