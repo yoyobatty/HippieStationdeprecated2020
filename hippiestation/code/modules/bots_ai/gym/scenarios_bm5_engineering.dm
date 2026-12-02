@@ -242,6 +242,24 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+/// A destroyed SMES to put back with both hands full and nowhere to stow anything: one of its cells already in hand, the rest on the floor. It went
+/// for a cell off the floor ahead of the one it held, which set the one it held down to free a hand, and took that for the next click: two cells
+/// swapped for ever, 430 pickups of one empty high-capacity cell in ten minutes (bm5_after_1 run10, Avery Solano).
+/datum/bot_scenario/duty/machine_wreck/smes/cell_in_hand
+	name = "rebuild: a destroyed SMES with a cell already in hand and the rest on the floor is given that cell first, not swapped for another"
+	desc = "Both hands full (a screwdriver and a cell), no bag, both pockets full, a toolbelt. The frame's cells lie on the floor round it. The cell in hand goes in; it isn't put down for one off the floor, again and again."
+	kit_backpack = list()
+	time_limit = 120 SECONDS
+
+/datum/bot_scenario/duty/machine_wreck/smes/cell_in_hand/post_spawn()
+	..()
+	qdel(bot.back)
+	bot.equip_to_slot_or_del(new /obj/item/storage/belt/utility/full(bot), ITEM_SLOT_BELT)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/lighter(bot), ITEM_SLOT_RPOCKET)
+	bot.put_in_hands(new /obj/item/screwdriver(bot))
+	bot.put_in_hands(new /obj/item/stock_parts/cell/high/empty(bot))
+
 // ---------------------------------------------------------------------------------------------
 // Atmospherics pumps, a click each (setup_atmospherics.dm)
 // ---------------------------------------------------------------------------------------------
