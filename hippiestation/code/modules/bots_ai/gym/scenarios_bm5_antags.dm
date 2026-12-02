@@ -147,3 +147,53 @@
 		fail_reason = "set off for a head of staff it couldn't see"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// bm5_ev1 run9, Wren Gallagher (a rampage traitor): after the Head of Security's death it held the Captain's card it had taken off a body in
+/// its other hand. The route planner counts a card in either hand, a door only the active one and the worn one, so it planned through the
+/// office door, was refused at it, and set off for it again five times a second for fourteen minutes: 14 log lines a second.
+/datum/bot_scenario/duty/traitor/robust_card_in_other_hand
+	name = "robust: the card that opens the door is in its other hand, so it moves it to the hand that counts and goes through"
+	desc = "A suited traitor with its mark behind an airlock that wants the Captain's access. Its own card has none; the Captain's spare is in its other hand. It swaps hands and the door opens, instead of being refused at the door again and again."
+	time_limit = 40 SECONDS
+	layout = list(
+		"###########",
+		"#B...D...V#",
+		"###########")
+	var/mob/living/carbon/human/victim
+
+/datum/bot_scenario/duty/traitor/robust_card_in_other_hand/setup()
+	for(var/turf/T in markers["V"])
+		victim = new(T)
+		place("V", victim)
+		victim.equipOutfit(/datum/outfit/bot_gym)
+	for(var/turf/T in markers["D"])
+		for(var/obj/machinery/door/airlock/A in T)
+			A.req_access = list(ACCESS_CAPTAIN)
+			A.req_one_access = null
+
+/datum/bot_scenario/duty/traitor/robust_card_in_other_hand/post_spawn()
+	..()
+	brain.set_playstyle(BOT_STYLE_ROBUST)
+	brain.traitor_shopped = TRUE
+	set_kill_objective(victim)
+	victim.mind.assigned_role = "Assistant" //next_victim() (goals/robust.dm) passes over anybody without a job
+	var/obj/item/clothing/suit/space/hardsuit/nano/N = new(bot.loc)
+	brain.being_issued_kit = TRUE
+	bot.equip_to_slot_if_possible(N, ITEM_SLOT_OCLOTHING, FALSE, TRUE, TRUE)
+	brain.being_issued_kit = FALSE
+	N.shutdown = FALSE
+	var/obj/item/card/id/captains_spare/spare = new(bot)
+	if(!bot.put_in_inactive_hand(spare))
+		spare.forceMove(bot.drop_location())
+
+/datum/bot_scenario/duty/traitor/robust_card_in_other_hand/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/refused = 0
+	for(var/line in transcript)
+		if(findtext(line, "won't open for me"))
+			refused++
+	if(refused > 8)
+		fail_reason = "refused at the door [refused] times in [DisplayTimeText(world.time - start_time)]"
+		return BOT_GYM_FAIL
+	return victim.stat == DEAD ? BOT_GYM_PASS : BOT_GYM_PENDING
