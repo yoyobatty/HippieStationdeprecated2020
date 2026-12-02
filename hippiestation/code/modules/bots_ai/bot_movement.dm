@@ -693,6 +693,13 @@
 /datum/bot_brain/var/haul_waiting_since = 0
 #define HAUL_WAIT (20 SECONDS)
 
+/// Whether it's in the middle of that wait: hauling something heavy, held up by somebody on the next tile, and not yet HAUL_WAIT in. The
+/// look at what's in the way before each step (try_clear_obstruction(), bot_items.dm) leaves a wait like this alone: it counted each
+/// half second of it as a failed try at the person and gave the errand up in a second ("engineer hauling an emitter waits for somebody
+/// stood in the doorway", failing on the review base).
+/datum/bot_brain/proc/waiting_on_somebody_in_the_way()
+	return owner.pulling?.density && haul_waiting_since && world.time - haul_waiting_since < HAUL_WAIT
+
 /// The tile this bot was last swapped off by somebody walking on to it (bot_step_towards()), and until when it leaves it to them while
 /// they're stood on it (yields_tile())
 /datum/bot_brain/var/turf/swapped_off_turf

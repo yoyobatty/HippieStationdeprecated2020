@@ -2031,6 +2031,8 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 			other.walked_into_by(owner) //bot_chatter.dm: a step aside, if it has nothing pressing
 			if(get_turf(person) != was)
 				return FALSE
+		if(waiting_on_somebody_in_the_way())
+			return FALSE //a wait with something in tow (bot_step_towards(), bot_movement.dm), not three tries at somebody to give the errand up on
 		. = handle_blocker_failure(person)
 		if(LAZYACCESS(failed_blockers, person))
 			LAZYSET(failed_blockers, person, world.time + 10 SECONDS) //a person moves on: a few seconds, not the minutes a locked door gets
