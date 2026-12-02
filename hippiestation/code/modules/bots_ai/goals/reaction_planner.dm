@@ -149,7 +149,6 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/temp = 300
 	/// Pressure in the chamber, in kPa.
 	var/pressure = 0
-	/// Whether it has been through the centrifuge.
 	var/centrifuged = FALSE
 	/// The beaker's size: more than that poured in is lost, and the plan with it.
 	var/capacity = 50
@@ -166,7 +165,6 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	/// The other beakers of a plan with more than one: "2", "3"... -> sim.
 	var/list/others
 
-/// Units in the sim's beaker.
 /datum/bot_chem_sim/proc/total()
 	. = 0
 	for(var/type in amounts)
@@ -338,7 +336,6 @@ GLOBAL_LIST_EMPTY(bot_planners)
 
 /// One reaction in a plan, and what feeds it.
 /datum/bot_plan_node
-	/// The game's reaction this node runs.
 	var/datum/chemical_reaction/reaction
 	/// The reagent it's there to make.
 	var/makes
@@ -353,7 +350,6 @@ GLOBAL_LIST_EMPTY(bot_planners)
 
 /// How long one go at working out a plan has been running, so that no plan holds a tick for long.
 /datum/bot_plan_clock
-	/// The planner whose go it's timing.
 	var/datum/bot_planner/planner
 	/// How the go may run: a budget (given up, finished later in the background), in slices over ticks, or unlimited.
 	var/mode = BOT_PLAN_BUDGET
@@ -362,7 +358,6 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	/// Whether the go was cut short for time.
 	var/gave_up = FALSE
 
-/// The planner it's timing, and how it's allowed to run (BOT_PLAN_BUDGET, BOT_PLAN_SLICED or BOT_PLAN_UNLIMITED).
 /datum/bot_plan_clock/New(datum/bot_planner/planner, mode)
 	src.planner = planner
 	src.mode = mode
@@ -839,7 +834,6 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		return null
 	return S
 
-/// Every reaction in a tree, into `into`.
 /datum/bot_planner/proc/collect_reactions(datum/bot_plan_node/N, list/into)
 	into[N.reaction] = TRUE
 	for(var/r in N.kids)
@@ -854,7 +848,6 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		if(stage[1] == "beaker")
 			. = max(., stage[2])
 
-/// The machines a stage list uses ("heat", "cool", "press", "spin").
 /datum/bot_planner/proc/machines_in(list/stages)
 	. = list()
 	for(var/list/stage in stages)
@@ -1135,13 +1128,11 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 /// reagent type -> units, each a multiple of the smallest button. The beaker's in the machine already.
 /datum/bot_step/paced/pour_units
 	max_clicks = 160
-	/// The dispenser to pour at.
 	var/obj/machinery/chem_dispenser/dispenser
 	/// Reagent type -> units to pour.
 	var/list/amounts
 	/// The button presses still to make: list("amount", units) or list("dispense", reagent).
 	var/list/queue
-	/// Whether a press was refused.
 	var/failed = FALSE
 
 /// The dispenser and what to pour: reagent type -> units.
@@ -1200,7 +1191,6 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 		return FALSE
 	return TRUE
 
-/// Done if every press went through.
 /datum/bot_step/paced/pour_units/finish(datum/bot_brain/bot)
 	return (failed || length(queue)) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
@@ -1410,7 +1400,6 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 		return FALSE
 	return !!bot_medicine_named(lower_msg)
 
-/// Which medicine was asked for.
 /datum/bot_request_kind/chem_order/read_details(datum/bot_request/R, lower_msg)
 	R.detail = bot_medicine_named(lower_msg)
 
@@ -1704,34 +1693,28 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 	/// The reagents it's after, best first.
 	var/list/wanted
 
-/// The fridge and the reagents to take a pill of.
 /datum/bot_goal/take_from_fridge/New(atom/fridge, list/wanted)
 	. = ..()
 	target = fridge
 	src.wanted = wanted
 
-/// The fridge, if it's still there.
 /datum/bot_goal/take_from_fridge/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
 
-/// The walk to the fridge and the taking.
 /datum/bot_goal/take_from_fridge/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_medicine())
 	return list(S)
 
-/// Nothing: it's back to treating (suspend_goal_for()).
 /datum/bot_goal/take_from_fridge/on_success(datum/bot_brain/bot)
 	return //back to treating (suspend_goal_for())
 
-/// Nothing.
 /datum/bot_goal/take_from_fridge/on_give_up(datum/bot_brain/bot)
 	return
 
 /// Up to two pills of the kind it's after, a click each, into the bag.
 /datum/bot_step/take_medicine
-	/// Pills taken so far.
 	var/taken = 0
 
 /// Up to two pills out of the fridge with its release button, a click and a beat each, into the bag.
@@ -1780,27 +1763,22 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 /datum/bot_goal/leave_beaker
 	lawful = TRUE
 	doing = "leaving a beaker in the lab"
-	/// The beaker to leave.
 	var/obj/item/reagent_containers/glass/beaker/beaker
 
-/// The beaker it carries and the table to leave it on.
 /datum/bot_goal/leave_beaker/New(obj/item/reagent_containers/glass/beaker/B, atom/table)
 	. = ..()
 	beaker = B
 	target = table
 
-/// The table, if it still has the beaker.
 /datum/bot_goal/leave_beaker/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target) || QDELETED(beaker) || !bot.is_carried(beaker))
 		target = null
 
-/// The walk to the table and setting the beaker down.
 /datum/bot_goal/leave_beaker/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/set_beaker_down())
 	return list(S)
 
-/// The beaker set down on the table.
 /datum/bot_step/set_beaker_down/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/leave_beaker/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.beaker) || QDELETED(G.target) || !bot.owner.Adjacent(G.target) || !bot.is_carried(G.beaker))

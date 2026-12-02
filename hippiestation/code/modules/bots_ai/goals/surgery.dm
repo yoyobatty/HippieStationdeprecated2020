@@ -64,7 +64,6 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "operating on somebody"
-	/// The operating table the patient's put on.
 	var/obj/structure/table/optable/table
 
 /// Somebody badly hurt and down, that it can walk to, and a free operating table to put them on.
@@ -134,27 +133,21 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 /datum/bot_goal/return_surgery_tools
 	lawful = TRUE
 	doing = "putting the surgery tools back"
-	/// The table the tools are put back on.
 	var/obj/structure/table/tray
-	/// The tools it's carrying.
 	var/list/tools
 
-/// The tray the tools came off and the tools it's carrying.
 /datum/bot_goal/return_surgery_tools/New(obj/structure/table/T, list/L)
 	tray = T
 	tools = L
 
-/// The tray, if it's still there.
 /datum/bot_goal/return_surgery_tools/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(tray) ? null : tray
 
-/// The walk to the tray and the tools out of the bag onto it.
 /datum/bot_goal/return_surgery_tools/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/return_surgery_tools/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/empty_into(tray, tools)) //goals/clear_bag.dm
 	return list(S)
 
-/// Always: the goal's target is checked for it.
 /datum/bot_strategy/return_surgery_tools/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
@@ -162,7 +155,6 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 /datum/bot_goal/return_surgery_tools/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round()
 
-/// The table and the patient are still there.
 /datum/bot_strategy/operate/is_feasible(datum/bot_brain/bot)
 	var/datum/bot_goal/operate/G = bot.current_goal
 	return G?.table && !QDELETED(G.table) && G.target && !QDELETED(G.target)
@@ -265,7 +257,6 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 /// Tending wounds, for whichever's worse. Each step, with the right thing in hand, until the procedure says it's finished.
 /datum/bot_step/paced/operate
 	max_clicks = 80
-	/// The operation under way.
 	var/datum/surgery/procedure
 
 /// Starts the procedure (tending brute or burns, whichever's worse) on the patient's chest without the choice window a player gets.

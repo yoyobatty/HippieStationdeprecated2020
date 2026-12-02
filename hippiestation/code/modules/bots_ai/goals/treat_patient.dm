@@ -269,7 +269,6 @@
 /datum/bot_brain
 	/// A suit or helmet a doctor took off this bot to treat it, and where it was worn - put back on afterwards.
 	var/datum/weakref/set_aside_clothing
-	/// The slot that clothing was taken from.
 	var/set_aside_slot
 	/// Weakref of a patient -> world.time before which not to try treating them again (treat_patient/on_give_up()).
 	var/list/untreatable_patients
@@ -393,7 +392,6 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		LAZYSET(bot.untreatable_patients, WEAKREF(worst), world.time + 2 MINUTES)
 		bot.call_patient_in(worst)
 
-/// The walk to them and the treating.
 /datum/bot_goal/treat_patient/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/treat())
 
@@ -409,12 +407,10 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	if(target)
 		LAZYSET(bot.untreatable_patients, WEAKREF(target), world.time + 3 MINUTES)
 
-/// Walk up to the patient, then treat them.
 /datum/bot_strategy/treat/New()
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/treat_patient())
 
-/// Always: the treating step checks the patient's still there.
 /datum/bot_strategy/treat/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
@@ -520,7 +516,6 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		return
 	stand_still_until = max(stand_still_until, world.time + duration)
 
-/// The next click, after the pause between two, if the goal's still on this step.
 /datum/bot_step/treat_patient/proc/continue_treat(datum/bot_brain/bot)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return //goal moved on (succeeded/failed/replaced) while we were waiting - don't act on stale state
@@ -702,7 +697,6 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	if(istype(patient) && !QDELETED(patient) && patient.stat == DEAD)
 		LAZYSET(bot.unreachable_patients, patient, world.time + 2 MINUTES)
 
-/// Puts the paddles it's holding back on the mount.
 /datum/bot_goal/revive_patient/proc/return_paddles(datum/bot_brain/bot)
 	if(!mount || QDELETED(mount) || !mount.defib)
 		return
@@ -713,7 +707,6 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		paddles.snap_back()
 
 /datum/bot_strategy/revive
-	/// The wall mount the paddles come from and the body goes to.
 	var/obj/machinery/defibrillator_mount/mount
 
 /// To the body, hold of it, to the mount with it, the paddles down, and the shock.
@@ -725,16 +718,13 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	// To the body, hold of it, to the mount with it, the paddles down, and the shock
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_body(M), to_mount, new /datum/bot_step/grab_paddles(M), new /datum/bot_step/defibrillate())
 
-/// The mount's still there.
 /datum/bot_strategy/revive/is_feasible(datum/bot_brain/bot)
 	return mount && !QDELETED(mount)
 
 /// The body taken hold of, for the mount.
 /datum/bot_step/grab_body
-	/// The mount the body's for (for the log).
 	var/obj/machinery/defibrillator_mount/mount
 
-/// Remembers the mount the body's for.
 /datum/bot_step/grab_body/New(obj/machinery/defibrillator_mount/M)
 	. = ..()
 	mount = M
@@ -759,10 +749,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	return GOAL_STEP_SUCCESS
 
 /datum/bot_step/grab_paddles
-	/// The mount the paddles hang on.
 	var/obj/machinery/defibrillator_mount/mount
 
-/// Remembers the mount the paddles hang on.
 /datum/bot_step/grab_paddles/New(obj/machinery/defibrillator_mount/M)
 	. = ..()
 	mount = M
@@ -916,7 +904,6 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 /datum/bot_goal/escort_to_sleeper/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/escort(machine_target))
 
-/// The patient let go of, and on to the next thing in the round.
 /datum/bot_goal/escort_to_sleeper/on_success(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	bot.continue_medical_round()
@@ -936,10 +923,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	var/list/unreachable_patients
 
 /datum/bot_strategy/escort
-	/// The sleeper, cryo cell or IV drip the patient's being taken to.
 	var/atom/machine_target
 
-/// Kit up for the air, walk to the patient, take hold of them, walk to the machine, put them in.
 /datum/bot_strategy/escort/New(atom/M)
 	. = ..()
 	machine_target = M
@@ -948,7 +933,6 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	to_machine.step_target = M
 	steps = list(new /datum/bot_step/kit_up_for_air(), to_patient, new /datum/bot_step/grab_patient(), to_machine, new /datum/bot_step/load_patient(M))
 
-/// The machine's still there.
 /datum/bot_strategy/escort/is_feasible(datum/bot_brain/bot)
 	return machine_target && !QDELETED(machine_target)
 
@@ -1015,7 +999,6 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	/// The sleeper, cryo cell or IV drip to put the patient in or beside.
 	var/atom/machine_target
 
-/// Remembers the machine (sleeper, cryo cell or drip) they're for.
 /datum/bot_step/load_patient/New(atom/M)
 	. = ..()
 	machine_target = M
@@ -1153,10 +1136,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 // electrified one.
 /datum/bot_goal/connect_cryo_canister
 	lawful = TRUE
-	/// The canister to wrench on.
 	var/obj/machinery/portable_atmospherics/canister/canister
 
-/// A disconnected canister by the cryo cells.
 /datum/bot_goal/connect_cryo_canister/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/portable_atmospherics/canister/C = bot.find_disconnected_cryo_canister()
 	if(!C)
@@ -1164,30 +1145,24 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	target = C
 	canister = C
 
-/// A wrench to hand, the walk, the wrenching.
 /datum/bot_goal/connect_cryo_canister/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/connect_canister(canister))
 
-/// On to the next thing in the round.
 /datum/bot_goal/connect_cryo_canister/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round()
 
 /datum/bot_strategy/connect_canister
-	/// The canister to wrench on.
 	var/obj/machinery/portable_atmospherics/canister/canister
 
-/// A wrench, the walk to the canister, the wrenching.
 /datum/bot_strategy/connect_canister/New(obj/machinery/portable_atmospherics/canister/C)
 	. = ..()
 	canister = C
 	steps = list(new /datum/bot_step/ensure_wrench(), new /datum/bot_step/move_to(), new /datum/bot_step/wrench_canister(C))
 
-/// The canister's still there.
 /datum/bot_strategy/connect_canister/is_feasible(datum/bot_brain/bot)
 	return canister && !QDELETED(canister)
 
 /datum/bot_step/ensure_wrench
-	/// Whether it's gone for a wrench already: once, not every look.
 	var/tried_fetch = FALSE
 
 /// A wrench it can use (a hand drill counts), fetched once if it has none.
@@ -1201,15 +1176,12 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	return GOAL_STEP_FAIL
 
 /datum/bot_step/wrench_canister
-	/// The canister to wrench on.
 	var/obj/machinery/portable_atmospherics/canister/canister
 
-/// Remembers the canister.
 /datum/bot_step/wrench_canister/New(obj/machinery/portable_atmospherics/canister/C)
 	. = ..()
 	canister = C
 
-/// The wrench on the canister, which connects it to the port.
 /datum/bot_step/wrench_canister/execute(datum/bot_brain/bot)
 	if(!canister || QDELETED(canister) || canister.connected_port)
 		return GOAL_STEP_SUCCESS //already connected, by us or someone else
@@ -1225,10 +1197,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 
 /datum/bot_goal/activate_cryo_freezer
 	lawful = TRUE
-	/// The freezer to switch on.
 	var/obj/machinery/atmospherics/components/unary/thermomachine/freezer/freezer
 
-/// A freezer by the cryo cells that isn't on and cold.
 /datum/bot_goal/activate_cryo_freezer/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/atmospherics/components/unary/thermomachine/freezer/F = bot.find_unset_cryo_freezer()
 	if(!F)
@@ -1236,33 +1206,26 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	target = F
 	freezer = F
 
-/// The walk to it and the settings.
 /datum/bot_goal/activate_cryo_freezer/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/activate_freezer(freezer))
 
-/// On to the next thing in the round.
 /datum/bot_goal/activate_cryo_freezer/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round()
 
 /datum/bot_strategy/activate_freezer
-	/// The freezer to switch on.
 	var/obj/machinery/atmospherics/components/unary/thermomachine/freezer/freezer
 
-/// The walk to the freezer and its panel.
 /datum/bot_strategy/activate_freezer/New(obj/machinery/atmospherics/components/unary/thermomachine/freezer/F)
 	. = ..()
 	freezer = F
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/set_freezer_cold(F))
 
-/// The freezer's still there.
 /datum/bot_strategy/activate_freezer/is_feasible(datum/bot_brain/bot)
 	return freezer && !QDELETED(freezer)
 
 /datum/bot_step/set_freezer_cold
-	/// The freezer to switch on.
 	var/obj/machinery/atmospherics/components/unary/thermomachine/freezer/freezer
 
-/// Remembers the freezer.
 /datum/bot_step/set_freezer_cold/New(obj/machinery/atmospherics/components/unary/thermomachine/freezer/F)
 	. = ..()
 	freezer = F
@@ -1309,19 +1272,15 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	cell = C
 	target = B
 
-/// Pick the beaker up, walk to the cell, put it in.
 /datum/bot_goal/load_cryo_beaker/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/deliver_beaker(cell))
 
-/// On to the next thing in the round.
 /datum/bot_goal/load_cryo_beaker/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round()
 
 /datum/bot_strategy/deliver_beaker
-	/// The cell the beaker's for.
 	var/obj/machinery/atmospherics/components/unary/cryo_cell/cell
 
-/// The walk to the beaker, picking it up, the walk to the cell, putting it in.
 /datum/bot_strategy/deliver_beaker/New(obj/machinery/atmospherics/components/unary/cryo_cell/C)
 	. = ..()
 	cell = C
@@ -1329,15 +1288,12 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	to_cell.step_target = C
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/pickup_item(), to_cell, new /datum/bot_step/load_beaker(C))
 
-/// The cell's still there.
 /datum/bot_strategy/deliver_beaker/is_feasible(datum/bot_brain/bot)
 	return cell && !QDELETED(cell)
 
 /datum/bot_step/load_beaker
-	/// The cell the beaker's for.
 	var/obj/machinery/atmospherics/components/unary/cryo_cell/cell
 
-/// Remembers the cell.
 /datum/bot_step/load_beaker/New(obj/machinery/atmospherics/components/unary/cryo_cell/C)
 	. = ..()
 	cell = C
@@ -1521,17 +1477,14 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	// Morgan Vance). Not exclusive then: the officer's claim stays as it is, and a second doctor is kept off by stabilised_by_another().
 	exclusive = !bot.kept_for_a_doctor(best)
 
-/// The walk to them and the first aid.
 /datum/bot_goal/stabilise/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/stabilise/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/stabilise())
 	return list(S)
 
-/// The patient's still there.
 /datum/bot_strategy/stabilise/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
-/// On to the next thing in the round.
 /datum/bot_goal/stabilise/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round()
 
@@ -1544,14 +1497,12 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 /// The pen, the dressings, then CPR for as long as it's doing any good.
 /datum/bot_step/paced/stabilise
 	max_clicks = 12
-	/// Who's being kept alive.
 	var/mob/living/carbon/human/patient
 	/// Rounds of CPR so far (it stops at 40).
 	var/breaths = 0
 	/// Whether it has done anything for them yet: with nothing to do, the step's a failure.
 	var/did_something = FALSE
 
-/// Beside the patient to begin with.
 /datum/bot_step/paced/stabilise/start(datum/bot_brain/bot)
 	patient = bot.current_goal?.target
 	return istype(patient) && !QDELETED(patient) && bot.owner.Adjacent(patient)
@@ -1588,7 +1539,6 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	bot.use_item_on(with, patient)
 	return TRUE
 
-/// Done if it did anything for them.
 /datum/bot_step/paced/stabilise/finish(datum/bot_brain/bot)
 	if(!did_something)
 		return GOAL_STEP_FAIL

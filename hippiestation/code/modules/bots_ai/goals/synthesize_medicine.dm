@@ -181,9 +181,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	exclusive = TRUE
 	/// The batch: a GLOB.bot_medicine_recipes entry or a brew (GLOB.bot_brews, goals/chem_lab.dm, or one the planner worked out).
 	var/list/recipe
-	/// The dispenser it pours at.
 	var/obj/machinery/chem_dispenser/dispenser
-	/// The ChemMaster the batch is made into pills at, and rinsed at.
 	var/obj/machinery/chem_master/master
 	var/atom/fridge //may stay null - see find_reachable_chem_fridge()
 	/// The pills, patches or bottles it has just made and got hold of, on their way to the fridge.
@@ -286,9 +284,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	bot.continue_medical_round()
 
 /datum/bot_strategy/synthesize
-	/// The dispenser it pours at.
 	var/obj/machinery/chem_dispenser/dispenser
-	/// The ChemMaster it makes the pills at.
 	var/obj/machinery/chem_master/master
 	/// The fridge for what it makes, if there's one it can reach.
 	var/atom/fridge
@@ -320,7 +316,6 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		steps += to_fridge
 		steps += new /datum/bot_step/store_products(F)
 
-/// The dispenser and the ChemMaster are still there.
 /datum/bot_strategy/synthesize/is_feasible(datum/bot_brain/bot)
 	return dispenser && !QDELETED(dispenser) && master && !QDELETED(master)
 
@@ -437,7 +432,6 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 			.++
 	return max(., 1)
 
-/// Another look for what the lathe was asked to print, a second on.
 /datum/bot_step/ensure_beaker/proc/look_again(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return
@@ -496,22 +490,18 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 /datum/bot_goal/rinse_beaker
 	lawful = TRUE
 	doing = "rinsing out a beaker"
-	/// The beaker with the leftovers in it.
 	var/obj/item/reagent_containers/glass/beaker/dirty
 
-/// The ChemMaster to rinse it at and the beaker with the leftovers in it.
 /datum/bot_goal/rinse_beaker/New(obj/machinery/chem_master/M, obj/item/reagent_containers/glass/beaker/B)
 	. = ..()
 	target = M
 	dirty = B
 
-/// The walk to the ChemMaster and the rinse.
 /datum/bot_goal/rinse_beaker/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/rinse/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/rinse_dirty_beaker())
 	return list(S)
 
-/// The ChemMaster and the beaker are still there.
 /datum/bot_strategy/rinse/is_feasible(datum/bot_brain/bot)
 	var/datum/bot_goal/rinse_beaker/G = bot.current_goal
 	return istype(G) && G.target && !QDELETED(G.target) && G.dirty && !QDELETED(G.dirty)
@@ -545,7 +535,6 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	return (!QDELETED(B) && !B.reagents.total_volume) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /datum/bot_step/load_beaker_into_dispenser
-	/// The dispenser to load.
 	var/obj/machinery/chem_dispenser/dispenser
 	/// A fresh beaker, with the first one set aside (goals/chem_lab.dm).
 	var/fresh = FALSE
@@ -592,7 +581,6 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 // one at a time - dispensing every ingredient in a single synchronous instant reads as
 // an obviously inhuman "vacuum" rather than someone actually working the machine.
 /datum/bot_step/dispense_ingredients
-	/// The dispenser to pour at.
 	var/obj/machinery/chem_dispenser/dispenser
 	/// What's still to be poured: reagent type -> units for a 100u beaker. Null before the first pour.
 	var/list/pending
@@ -650,7 +638,6 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	pending = null
 	return GOAL_STEP_SUCCESS
 
-/// The next pour, a click's pause on, if the goal's still on this step.
 /datum/bot_step/dispense_ingredients/proc/continue_dispense(datum/bot_brain/bot)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return //goal moved on while we were waiting - don't act on stale state
@@ -659,10 +646,8 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
 /datum/bot_step/retrieve_beaker_from_dispenser
-	/// The dispenser the beaker comes out of.
 	var/obj/machinery/chem_dispenser/dispenser
 
-/// Remembers the dispenser.
 /datum/bot_step/retrieve_beaker_from_dispenser/New(obj/machinery/chem_dispenser/D)
 	. = ..()
 	dispenser = D
@@ -692,14 +677,12 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 /// users do, and past that takes the stale beaker out and sets it down on the side. It used to count any beaker in the machine as its own,
 /// make its pills out of the other's batch, "the mix didn't yield any [medicine]" (25 times in bm5_ev1) and pour away what was there.
 /datum/bot_step/load_beaker_into_master
-	/// The ChemMaster to load.
 	var/obj/machinery/chem_master/master
 	/// Its own beaker's in the machine (this step put it there).
 	var/loaded = FALSE
 	/// When it stops waiting for the beaker that's in the machine to be taken out (0 until it first finds one).
 	var/waits_until = 0
 
-/// Remembers the ChemMaster.
 /datum/bot_step/load_beaker_into_master/New(obj/machinery/chem_master/M)
 	. = ..()
 	master = M
@@ -748,7 +731,6 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 // this codebase's own premade products split: touch-applied trauma treatments
 // (styptic/silver_sulf) ship as patches, ingested ones (bicaridine/kelotane) as pills.
 /datum/bot_step/produce_medicine
-	/// The ChemMaster to work.
 	var/obj/machinery/chem_master/master
 
 /// What's left in the beaker goes down the ChemMaster's drain (the transfer panel with its mode on "destroy"), so the
@@ -760,7 +742,6 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	telemetry_ui_action(master, "destroy leftovers")
 	master.beaker.reagents.clear_reagents()
 
-/// Remembers the ChemMaster.
 /datum/bot_step/produce_medicine/New(obj/machinery/chem_master/M)
 	. = ..()
 	master = M
@@ -819,12 +800,10 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	return fresh.len ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /datum/bot_step/store_products
-	/// The fridge it's storing in.
 	var/atom/fridge
 	/// Whether the chemistry bag's been emptied into the fridge on this visit (once).
 	var/emptied_bag = FALSE
 
-/// The fridge the batch is stored in.
 /datum/bot_step/store_products/New(atom/F)
 	. = ..()
 	fridge = F
@@ -881,7 +860,6 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		break
 	return GOAL_STEP_SUCCESS
 
-/// The next one, after the pause, if the goal's still on this step.
 /datum/bot_step/store_products/proc/continue_store(datum/bot_brain/bot)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return
@@ -912,7 +890,6 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	/// Whether it's looked for a chemistry bag this shift (ensure_chem_bag): once, not every batch.
 	var/chem_bag_looked = FALSE
 
-/// The chemistry bag it's carrying, if any.
 /datum/bot_brain/proc/carried_chem_bag()
 	return locate(/obj/item/storage/bag/chemistry) in owner.GetAllContents()
 
@@ -1009,17 +986,14 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	lawful = TRUE
 	doing = "getting a chemistry bag"
 
-/// The ChemDrobe to take a bag from.
 /datum/bot_goal/get_chem_bag/New(obj/machinery/vending/V)
 	. = ..()
 	target = V
 
-/// The walk to the ChemDrobe and the vend.
 /datum/bot_goal/get_chem_bag/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/chem_bag/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/vend_products(list(/obj/item/storage/bag/chemistry)))
 	return list(S)
 
-/// The ChemDrobe's still there.
 /datum/bot_strategy/chem_bag/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)

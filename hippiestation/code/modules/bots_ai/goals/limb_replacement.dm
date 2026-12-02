@@ -152,9 +152,7 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	doing = "getting an arm put back on"
 	/// Which arm: BODY_ZONE_R_ARM or BODY_ZONE_L_ARM.
 	var/zone
-	/// The arm it's going to have put back.
 	var/obj/item/bodypart/limb
-	/// The operating table it lies on.
 	var/obj/structure/table/optable/table
 	/// No arm to be had: Robotics is asked to print one.
 	var/robot_arm = FALSE
@@ -185,15 +183,12 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	S.steps = list(new /datum/bot_step/limb_in_hand(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/wait_on_table())
 	return list(S)
 
-/// Up off the table.
 /datum/bot_goal/get_limb_back/on_success(datum/bot_brain/bot)
 	bot.get_up_off_table()
 
-/// Up off the table.
 /datum/bot_goal/get_limb_back/on_give_up(datum/bot_brain/bot)
 	bot.get_up_off_table()
 
-/// The table and the arm (or a robot arm to print) are still there.
 /datum/bot_strategy/get_limb_back/is_feasible(datum/bot_brain/bot)
 	var/datum/bot_goal/get_limb_back/G = bot.current_goal
 	return istype(G) && !QDELETED(G.table) && (G.robot_arm || !QDELETED(G.limb))
@@ -216,7 +211,6 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 		owner.set_resting(FALSE, TRUE)
 
 /datum/bot_step/limb_in_hand
-	/// Goes at picking the arm up.
 	var/tries = 0
 
 /// The arm picked up (twice at most) before it goes to the table. Nothing to bring if Robotics is printing one.
@@ -242,7 +236,6 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	/// Whether it has climbed on (once: pushed off, it doesn't again).
 	var/climbed = FALSE
 
-/// The wait on the table starts, up to three minutes.
 /datum/bot_step/paced/wait_on_table/start(datum/bot_brain/bot)
 	until = world.time + BOT_LIMB_WAIT
 	return TRUE
@@ -290,7 +283,6 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	wait_for = 2 SECONDS
 	return TRUE
 
-/// Done if the arm's back on.
 /datum/bot_step/paced/wait_on_table/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/get_limb_back/G = bot.current_goal
 	return (istype(G) && !(G.zone in bot.owner.get_missing_limbs())) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
@@ -333,16 +325,12 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 /// The prosthetic replacement on somebody lying on an operating table with the limb beside them.
 /datum/bot_goal/operate/limb
 	doing = "putting somebody's arm back on"
-	/// The patient on the table.
 	var/datum/weakref/patient_ref
-	/// The arm that's gone.
 	var/zone
-	/// The limb it puts on.
 	var/obj/item/bodypart/limb
 	/// A robot arm to print first, with no arm to be had (goals/robotics.dm's fabricator, bot_collabs.dm's print_limb).
 	var/print_type
 
-/// The patient on the table.
 /datum/bot_goal/operate/limb/New(mob/living/carbon/human/patient)
 	. = ..()
 	patient_ref = WEAKREF(patient)
@@ -378,11 +366,8 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 
 /// A robot arm printed at the fabricator, when there's no arm to be had, into its hands.
 /datum/bot_step/print_arm
-	/// Prints started.
 	var/tries = 0
-	/// Trips for metal.
 	var/fetches = 0
-	/// Walks up to the fabricator.
 	var/walks = 0
 
 /// A robot arm made at the exosuit fabricator: the metal fed in, the print, the arm taken.
@@ -428,10 +413,8 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 
 /// The limb off the table and into its hands.
 /datum/bot_step/take_limb
-	/// Goes at taking the limb.
 	var/tries = 0
 
-/// The limb off the table into its hand (twice at most).
 /datum/bot_step/take_limb/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/operate/limb/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.limb))
@@ -447,7 +430,6 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 /// Each step of the prosthetic replacement with the right thing in hand, the limb last.
 /datum/bot_step/paced/attach_limb
 	max_clicks = 40
-	/// The operation under way.
 	var/datum/surgery/procedure
 
 /// The prosthetic replacement started (or taken up where somebody left off), clothes ignored.

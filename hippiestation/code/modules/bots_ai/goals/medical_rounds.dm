@@ -48,7 +48,6 @@
 /datum/bot_goal/empty_machine/resolve_target(datum/bot_brain/bot)
 	target = bot.find_machine_to_empty()
 
-/// The walk to the machine and its button.
 /datum/bot_goal/empty_machine/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/empty_machine/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/empty_machine())
@@ -58,7 +57,6 @@
 /datum/bot_goal/empty_machine/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round() //a body out of it is the cloning round's next
 
-/// The machine's still there.
 /datum/bot_strategy/empty_machine/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
