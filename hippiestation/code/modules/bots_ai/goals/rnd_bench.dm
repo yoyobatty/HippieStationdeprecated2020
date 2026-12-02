@@ -771,6 +771,16 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		if(!bot.ready_in_hand(rped))
 			return GOAL_STEP_FAIL
 	if(rped.works_from_distance || bot.find_carried_tool(/obj/item/screwdriver)) // the bluespace one needs no panel open
+		if(!rped.works_from_distance)
+			// Whatever's in the other hand goes away: every machine takes the screwdriver, the RPED and the screwdriver again, and with a
+			// third thing in the hands the RPED went on the floor for each draw of the screwdriver and was picked up for each click with
+			// it (bm5_ev1 run8, Ollie Strand: 33 pickups of the RPED in four minutes, a wrench in his other hand throughout).
+			for(var/obj/item/other in bot.owner.held_items)
+				if(other == rped || (other.item_flags & ABSTRACT))
+					continue
+				bot.hand_beat()
+				if(!QDELETED(other) && (other in bot.owner.held_items))
+					bot.put_away(other)
 		return GOAL_STEP_SUCCESS
 	var/datum/bot_goal/acquire_item_type/fetch = new()
 	fetch.item_type = /obj/item/screwdriver
