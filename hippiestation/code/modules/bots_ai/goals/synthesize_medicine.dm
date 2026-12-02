@@ -581,7 +581,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		if(dispenser.beaker)
 			bot_log(bot, "[dispenser.beaker] wouldn't come out of [dispenser]")
 			return GOAL_STEP_FAIL
-	var/obj/item/reagent_containers/glass/beaker/B = fresh ? bot.find_empty_beaker() : bot.brew_beaker() //part way through a brew, it has something in it already
+	var/obj/item/reagent_containers/glass/beaker/B = fresh ? bot.find_empty_beaker() : (bot.brew_beaker() || bot.recover_brew_beaker()) //part way through a brew, it has something in it already
 	if(!B)
 		bot_log(bot, "no [fresh ? "empty beaker" : "beaker with the brew in it"] on me to put in [dispenser]")
 		return GOAL_STEP_FAIL
@@ -725,8 +725,9 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		bot_log(bot, "took [left] ([round(left.reagents?.total_volume)]u in it) somebody left in [master] out and set it down")
 		if(master.beaker)
 			return GOAL_STEP_FAIL
-	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker()
+	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker() || bot.recover_brew_beaker()
 	if(!B)
+		bot_log(bot, "no beaker with the brew in it on me to put in [master]")
 		return GOAL_STEP_FAIL
 	bot.use_item_on(B, master)
 	loaded = master.beaker == B
