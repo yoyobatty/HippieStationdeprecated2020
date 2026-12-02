@@ -480,7 +480,11 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 		if(get_dist(owner, I) > 3 || !worth_going_back_for(I) || owner.buckled || owner.pulledby || !(I in view(3, owner)))
 			return FALSE
 		if(pursuing_kind != "follow" || pursue_target != I)
-			pursue(I, "follow", force = TRUE)
+			// No way to it from here (across a window, behind a door it can't open): left where it fell, not tried again every second
+			if(!pursue(I, "follow", force = TRUE) && !pursuing_kind)
+				bot_log(src, "can't get to [I] - leaving it")
+				LAZYREMOVE(knocked_away, ref)
+				return FALSE
 		return TRUE
 	if(pursue_target == I)
 		stop_pursuit()

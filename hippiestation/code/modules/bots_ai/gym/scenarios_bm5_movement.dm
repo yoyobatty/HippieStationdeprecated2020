@@ -153,3 +153,36 @@
 		fail_reason = "the next look for an alarm to answer offers the one it couldn't get to"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// The same for what was knocked out of its hand (try_recover_knocked_item(), bot_reflexes.dm): it walked for it again at every look for 30 s.
+/datum/bot_scenario/knocked_item_out_of_reach
+	name = "reflexes: what was knocked out of its hand and landed where it can't walk is left, not tried for every second"
+	desc = "A gun lands across a window, in view, with no way to it. The first try finds no path and the bot lets it lie."
+	job = "Assistant"
+	layout = list(
+		"#########",
+		"#B.wi...#",
+		"#########")
+	time_limit = 20 SECONDS
+	var/looks = 0
+	var/walks_started = 0
+
+/datum/bot_scenario/knocked_item_out_of_reach/post_spawn()
+	var/obj/item/gun/energy/laser/gun = new(first_marker("i"))
+	LAZYADD(bot.bot_brain.knocked_away, WEAKREF(gun))
+	bot.bot_brain.knocked_away_at = world.time
+
+/datum/bot_scenario/knocked_item_out_of_reach/make_goal()
+	return null
+
+/datum/bot_scenario/knocked_item_out_of_reach/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.bot_brain.try_recover_knocked_item())
+		walks_started++
+	if(++looks < 5)
+		return BOT_GYM_PENDING
+	if(walks_started > 1)
+		fail_reason = "went for what it couldn't reach [walks_started] times in [looks] looks"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
