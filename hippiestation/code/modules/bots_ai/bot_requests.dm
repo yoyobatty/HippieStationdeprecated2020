@@ -1091,8 +1091,8 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return FALSE
 	if(world.time < next_let_out_call || owner.stat != CONSCIOUS || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
 		return FALSE
-	if(owner.handcuffed || owner.bot_life_sentence || is_in_active_cell(owner) || !is_station_level(owner.z))
-		return FALSE //there on purpose, as far as anybody else is concerned
+	if(owner.handcuffed || owner.bot_life_sentence || is_in_active_cell(owner) || (!is_station_level(owner.z) && !gym_asks_out))
+		return FALSE //there on purpose, as far as anybody else is concerned (a Bot Gym arena isn't on a station level: a scenario about being shut in sets gym_asks_out)
 	// Sheltering from a radiation storm (goals/rad_storm.dm): in maintenance on purpose till it's passed. Four sheltering bots asked
 	// on the radio to be let out into it, and two were (round-14.43.45).
 	var/datum/weather/rad_storm/storm = bot_rad_storm(owner.z)
