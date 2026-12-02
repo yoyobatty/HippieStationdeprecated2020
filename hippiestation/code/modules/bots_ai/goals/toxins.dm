@@ -866,10 +866,25 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 		if(!best || get_dist(T, from) > get_dist(best, from))
 			best = T
 	if(!best || get_dist(best, from) <= get_dist(bot.owner, from)) //each step farther off, or it's done
-		return FALSE
+		return drag_clear_of_port(bot)
 	bot.owner.Move(best, get_dir(bot.owner, best))
 	wait_for = 4
 	return TRUE
+
+/// No step takes it farther (a cramped corner: MetaStation's inlet port) and the canister's still beside the port: dragged one tile to the
+/// side (Move_Pulled(), as a player drags what it's pulling), clear of the port. Left beside it, it took the port's last open side, and the
+/// canister brought for the port next had nowhere to be put on it from: the scientist walked on to the port with it behind and gave the
+/// placing up eight times running (Bot Shift batch bm6_after_1 run6, Corey Ishikawa). TRUE if it dragged it.
+/datum/bot_step/paced/pull_aside/proc/drag_clear_of_port(datum/bot_brain/bot)
+	if(QDELETED(thing) || get_dist(thing, from) > 1)
+		return FALSE
+	for(var/turf/open/T in orange(1, bot.owner))
+		if(T == get_turf(thing) || T == get_turf(bot.owner) || !thing.Adjacent(T) || get_dist(T, from) < 2 || is_blocked_turf(T, TRUE) || (locate(/obj/machinery/atmospherics/components/unary/portables_connector) in T))
+			continue
+		bot.owner.Move_Pulled(T)
+		wait_for = 4
+		return get_turf(thing) == T
+	return FALSE
 
 /datum/bot_step/paced/pull_aside/finish(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
