@@ -188,3 +188,46 @@
 		fail_reason = "told the patient they were ill [told] times in [asks] looks"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// The armory's shutters (bot_departments.dm panel_wanting_attention())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/panel/armory_routine
+	name = "dept: the Warden shuts the armory's shutters once as routine, not again every minute and a half"
+	desc = "Batch bm5_ev1: the armory's one button is inside, so every routine shut was a Warden's trip in, the shutters down behind it and a trip out by the same button, again after 90 s, for ten minutes (run3 Ollie Strand: 77 shuts and 43 opens of 'Door Shutters' across the 12 shifts). Here the shutters are shut by the Warden's routine, and put back open by hand as an officer arming up would, and not shut again for the 150 s that follow."
+	job = "Warden"
+	time_limit = 240 SECONDS
+	var/stage = 0
+	var/reopened_at = 0
+
+/datum/bot_scenario/duty/panel/armory_routine/post_spawn()
+	..()
+	arena_area.department = "security"
+	var/area/armory = new /area/ai_monitored/security/armory
+	for(var/turf/T as anything in markers["p"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		armory.contents += T
+		T.change_area(old_area, armory)
+
+/datum/bot_scenario/duty/panel/armory_routine/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	if(QDELETED(D))
+		fail_reason = "the shutters are gone"
+		return BOT_GYM_FAIL
+	if(!stage)
+		if(D.density && !D.operating)
+			stage = 1
+			reopened_at = world.time
+			log_line("shut as routine: opened again by hand")
+			INVOKE_ASYNC(D, TYPE_PROC_REF(/obj/machinery/door, open))
+		return BOT_GYM_PENDING
+	if(world.time < reopened_at + 3 SECONDS)
+		return BOT_GYM_PENDING
+	if(D.density || D.operating)
+		fail_reason = "shut the armory's shutters again [round((world.time - reopened_at) / 10)] s after the first routine shut"
+		return BOT_GYM_FAIL
+	return world.time > reopened_at + 150 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
