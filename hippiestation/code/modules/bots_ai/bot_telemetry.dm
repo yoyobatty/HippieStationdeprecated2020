@@ -45,6 +45,8 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	/// (idle_scan.py's "visit_department stood 273 s" was a Cargo Technician sat in the Cargo Office).
 	var/telemetry_idle_sat = FALSE
 	var/telemetry_idle_why
+	/// The last idle event written (the list its log line was made from), for the Bot Gym to read back: a gym's log is a file nobody reads.
+	var/list/telemetry_last_idle
 	/// The last sample it was down, asleep or dead on: a stretch of lying in crit isn't one of standing frozen (idle_scan.py counted 300 s ones).
 	var/telemetry_down_at = 0
 	/// Believability counters, summarised by the Bot Gym. Keys: see telemetry_flag().
@@ -226,9 +228,10 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 		// "sit" and "why" say whether it was sat down (a break, a hangout) or waiting on something on purpose, which a watcher
 		// doesn't take for a freeze, against standing with nothing at all (tools/bot_gym/idle_scan.py). Of the stretch, not of the
 		// instant it ended: see telemetry_idle_sat.
-		telemetry_write(list("k" = "e", "ev" = "idle", "dur" = duration, "x" = T?.x, "y" = T?.y, "z" = T?.z,
+		telemetry_last_idle = list("k" = "e", "ev" = "idle", "dur" = duration, "x" = T?.x, "y" = T?.y, "z" = T?.z,
 			"g" = bot_telemetry_short(current_goal?.type), "st" = state, "pk" = pursuing_kind, "sit" = (telemetry_idle_sat || owner.buckled) ? 1 : 0,
-			"why" = telemetry_idle_why || (holding_duty ? bot_telemetry_short(holding_duty.type) : (world.time < stand_still_until ? "asked" : (world.time < hangout_until ? "hangout" : null)))))
+			"why" = telemetry_idle_why || (holding_duty ? bot_telemetry_short(holding_duty.type) : (world.time < stand_still_until ? "asked" : (world.time < hangout_until ? "hangout" : null))))
+		telemetry_write(telemetry_last_idle)
 		telemetry_idle_sat = FALSE
 		telemetry_idle_why = null
 
