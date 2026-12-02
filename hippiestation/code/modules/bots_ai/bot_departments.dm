@@ -23,6 +23,8 @@
 /// The least time between one working of a set of doors and the next. A captain flapped their office shutters for a quarter of an hour
 /// as one suspect after another came and went on the records.
 #define BOT_PANEL_REST (90 SECONDS)
+/// The least time between one routine shut of the armory's shutters and the next, when nothing's the matter (panel_wanting_attention()).
+#define BOT_ARMORY_ROUTINE_REST (10 MINUTES)
 /// How long engineers stay stood over the engine.
 #define BOT_ENGINE_WATCH (45 SECONDS)
 /// How long into the round before anybody starts breaking in.
@@ -312,6 +314,11 @@ GLOBAL_LIST_EMPTY(bot_panels_known)
 	var/mob/living/anywhere = (("command" in mine) || ("security" in mine)) ? threat_in(null) : null
 	for(var/datum/bot_panel/P as anything in panels)
 		if(world.time < P.last_worked + BOT_PANEL_REST)
+			continue
+		// The armory's routine shut isn't a thing to do over again every few minutes: its only button is inside, so each one was a trip in,
+		// the shutters down behind the Warden, and a trip back out by the same button (armory_round, opened to leave): batch bm5_ev1 had 77
+		// shuts and 43 opens of "Door Shutters" in 12 shifts, run3's Ollie Strand every 100 s for ten minutes.
+		if(P.last_worked >= 0 && world.time < P.last_worked + BOT_ARMORY_ROUTINE_REST && P.department == "security" && length(P.doors) && istype(get_area(P.doors[1]), /area/ai_monitored/security/armory) && !(here || anywhere))
 			continue
 		var/mob/living/threat = here
 		if(P.kind == BOT_PANEL_LOCKDOWN && (P.department == "command" || (P.department == "security" && bot_in_nanosuit(anywhere))))
@@ -958,6 +965,7 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	clicks++
 	return TRUE
 
+#undef BOT_ARMORY_ROUTINE_REST
 #undef BOT_PANEL_SPACE
 #undef BOT_PANEL_LOCKDOWN
 #undef BOT_PANEL_SHUTTERS
