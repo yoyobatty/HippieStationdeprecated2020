@@ -9,7 +9,9 @@
 //!   dashboard_push(channel, json)      -> "ok"                    the latest of a kind ("health", "map_static"...): kept, sent on
 //!   dashboard_event(json)              -> "ok"                    one for the alerts feed: the last few hundred kept
 //!   dashboard_clients()                -> how many pages are open, so DM only builds what somebody's looking at
-//! The server runs on its own thread and never calls into BYOND; a world reboot keeps it running (the library stays loaded).
+//! The server runs on its own thread and never calls into BYOND; a world reboot keeps it running. BYOND unloads every call_ext
+//! library on a reboot, so dashboard_start() pins this one first (pin_self): unpinned, a page opened after a reboot ran the
+//! server's thread in freed memory and crashed dd.exe (0xC0000005, 2026-12-02).
 
 use std::cell::RefCell;
 use std::collections::hash_map::RandomState;
@@ -142,6 +144,7 @@ pub unsafe extern "C" fn dashboard_start(argc: c_int, argv: *const *const c_char
 				return if shared.port == port { "ok: already running".into() } else { format!("error: already running on {}", shared.port) };
 			}
 		}
+		pin_self();
 		match server::start(port, all) {
 			Ok(()) => {
 				let mut shared = lock();
@@ -153,6 +156,24 @@ pub unsafe extern "C" fn dashboard_start(argc: c_int, argv: *const *const c_char
 		}
 	})
 }
+
+/// BYOND may unload a library it called; the server's threads run in this one, so it stays loaded for good (as tools/log_writer does)
+#[cfg(windows)]
+fn pin_self() {
+	#[link(name = "kernel32")]
+	extern "system" {
+		fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut *mut std::ffi::c_void) -> i32;
+	}
+	const PIN: u32 = 0x1;
+	const FROM_ADDRESS: u32 = 0x4;
+	let mut module = std::ptr::null_mut();
+	unsafe {
+		GetModuleHandleExW(PIN | FROM_ADDRESS, pin_self as *const u16, &mut module);
+	}
+}
+
+#[cfg(not(windows))]
+fn pin_self() {}
 
 /// dashboard_token(name, seconds): a new link token for that admin
 #[no_mangle]
