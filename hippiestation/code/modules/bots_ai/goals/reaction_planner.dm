@@ -100,6 +100,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		return FALSE
 	return TRUE
 
+/// Indexes the game's reactions by what they make (GLOB.bot_reactions_making), once: the ones a bot may set off (bot_reaction_usable()).
 /proc/bot_index_reactions()
 	if(GLOB.bot_reactions_indexed)
 		return
@@ -144,20 +145,28 @@ GLOBAL_LIST_EMPTY(bot_planners)
 /datum/bot_chem_sim
 	/// Reagent type -> units, in the order they went in (the order handle_reactions() looks at them).
 	var/list/amounts = list()
+	/// Temperature, in kelvin.
 	var/temp = 300
+	/// Pressure in the chamber, in kPa.
 	var/pressure = 0
+	/// Whether it has been through the centrifuge.
 	var/centrifuged = FALSE
 	/// The beaker's size: more than that poured in is lost, and the plan with it.
 	var/capacity = 50
+	/// The most it has held at once.
 	var/peak = 0
+	/// Whether more went in than the beaker holds.
 	var/overflowed = FALSE
 	/// The reactions the plan means to set off: those that did and weren't are strays.
 	var/list/meant
+	/// Reaction -> times it went off.
 	var/list/fired = list()
+	/// Reaction -> times a reaction that wasn't meant went off.
 	var/list/stray = list()
 	/// The other beakers of a plan with more than one: "2", "3"... -> sim.
 	var/list/others
 
+/// Units in the sim's beaker.
 /datum/bot_chem_sim/proc/total()
 	. = 0
 	for(var/type in amounts)
@@ -176,6 +185,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	peak = max(peak, before + units)
 	react()
 
+/// Whether reaction C goes off now: its reagents and catalysts there in the amounts it needs, at the temperature, pressure and spin it wants.
 /datum/bot_chem_sim/proc/matches(datum/chemical_reaction/C)
 	if(C.required_container || C.required_other || C.radioactivity_required || C.bluespace_recipe)
 		return FALSE
@@ -195,6 +205,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		return FALSE
 	return pressure >= C.pressure_required
 
+/// Runs reaction C as many times as the reagents allow: what it takes comes out of the amounts, what it makes goes in (what won't fit is lost), and the strays are counted.
 /datum/bot_chem_sim/proc/fire(datum/chemical_reaction/C)
 	var/multiplier
 	for(var/b in C.required_reagents)
@@ -253,10 +264,12 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	temp = target
 	react()
 
+/// The pressure chamber set to this: reactions that wait for it run.
 /datum/bot_chem_sim/proc/set_pressure(value)
 	pressure = value
 	react()
 
+/// A turn in the centrifuge: the reactions that need one run.
 /datum/bot_chem_sim/proc/spin()
 	centrifuged = TRUE
 	react()
@@ -325,6 +338,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 
 /// One reaction in a plan, and what feeds it.
 /datum/bot_plan_node
+	/// The game's reaction this node runs.
 	var/datum/chemical_reaction/reaction
 	/// The reagent it's there to make.
 	var/makes
@@ -334,15 +348,21 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/list/kids = list()
 	/// Reagent units of dispenser it takes to make one unit of `makes` (a measure for choosing between recipes).
 	var/cost = 0
+	/// The machines it takes ("heat", "cool", "press", "spin").
 	var/list/machines = list()
 
 /// How long one go at working out a plan has been running, so that no plan holds a tick for long.
 /datum/bot_plan_clock
+	/// The planner whose go it's timing.
 	var/datum/bot_planner/planner
+	/// How the go may run: a budget (given up, finished later in the background), in slices over ticks, or unlimited.
 	var/mode = BOT_PLAN_BUDGET
+	/// When the current slice began (TICK_USAGE_REAL).
 	var/slice_started
+	/// Whether the go was cut short for time.
 	var/gave_up = FALSE
 
+/// The planner it's timing, and how it's allowed to run (BOT_PLAN_BUDGET, BOT_PLAN_SLICED or BOT_PLAN_UNLIMITED).
 /datum/bot_plan_clock/New(datum/bot_planner/planner, mode)
 	src.planner = planner
 	src.mode = mode
@@ -378,7 +398,9 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	var/list/groups
 	/// The drinks this planner's bar makes (bot_planned_drinks()).
 	var/list/menu
+	/// Reagent -> the node that makes it (or FALSE for none), so each is worked out once.
 	var/list/memo = list()
+	/// Reagents being worked out now, which a recipe that needs what it makes mustn't loop on.
 	var/list/busy = list()
 	/// Plans made so far: "type|capacity" -> brew list (or FALSE for none).
 	var/list/plans = list()
@@ -389,6 +411,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	/// The longest any go at a plan has run without letting go of the tick, in ms.
 	var/worst_slice_ms = 0
 
+/// The reagents the dispensers pour (type -> TRUE, or the machine they come from for a bar) and the machines the lab has.
 /datum/bot_planner/New(list/source_types, list/machine_names)
 	. = ..()
 	sources = list()
@@ -453,6 +476,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	memo[reagent] = best || FALSE
 	return best
 
+/// The plan node for making `reagent` by reaction C: what each of C's reagents needs (a dispenser pour or a node of its own), the machines it takes and what it costs. Null if something it needs can't be had.
 /datum/bot_planner/proc/build_node(datum/chemical_reaction/C, reagent)
 	var/list/needs = machines_for(C)
 	if(isnull(needs))
@@ -554,6 +578,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		out += list(list("spin"))
 	return me
 
+/// One intermediate made in a beaker of its own, for the pour at the end: its stages go out under a new beaker number.
 /datum/bot_planner/proc/split_branch(datum/bot_plan_node/kid, cycles, list/out, variant, full, list/state)
 	if(full)
 		return emit_split(kid, cycles, out, variant, TRUE, state)
@@ -674,6 +699,8 @@ GLOBAL_LIST_EMPTY(bot_planners)
 	plan(reagent, capacity, BOT_PLAN_SLICED)
 	pending -= key
 
+/// The best plan for a reagent from this tree: which sizes (cycles) and orders of pouring come out without a stray reaction or a spill, tried against the sim
+/// in turn. Null if the clock runs out first or nothing does.
 /datum/bot_planner/proc/plan_node(datum/bot_plan_node/root, reagent, capacity, datum/bot_plan_clock/clock)
 	var/list/best
 	var/best_score = 0
@@ -784,6 +811,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 			"machines" = machines_in(stages), "planned" = TRUE, "steps" = length(stages), "order" = variant, "split" = variant >= BOT_PLAN_SPLIT, "beakers" = beakers_in(stages))
 	return best
 
+/// The stage list for this many cycles in this order (or the split kind, an intermediate to a beaker).
 /datum/bot_planner/proc/compile_for(datum/bot_plan_node/root, cycles, variant)
 	var/list/out = list()
 	if(variant >= BOT_PLAN_SPLIT)
@@ -811,6 +839,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		return null
 	return S
 
+/// Every reaction in a tree, into `into`.
 /datum/bot_planner/proc/collect_reactions(datum/bot_plan_node/N, list/into)
 	into[N.reaction] = TRUE
 	for(var/r in N.kids)
@@ -825,6 +854,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		if(stage[1] == "beaker")
 			. = max(., stage[2])
 
+/// The machines a stage list uses ("heat", "cool", "press", "spin").
 /datum/bot_planner/proc/machines_in(list/stages)
 	. = list()
 	for(var/list/stage in stages)
@@ -1028,6 +1058,7 @@ GLOBAL_DATUM(bot_hands_window, /datum/tgui/bot_hands)
 /// there, three medics coming back to it 11 to 17 times each.
 GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 
+/// Whether it knows this dispenser to be too flat for a batch: it found it so itself, or it's heard it said on the medical channel.
 /datum/bot_brain/proc/dispenser_flat(obj/machinery/chem_dispenser/D)
 	var/datum/weakref/W = WEAKREF(D)
 	if(LAZYACCESS(dispensers_flat, W) > world.time)
@@ -1104,16 +1135,22 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 /// reagent type -> units, each a multiple of the smallest button. The beaker's in the machine already.
 /datum/bot_step/paced/pour_units
 	max_clicks = 160
+	/// The dispenser to pour at.
 	var/obj/machinery/chem_dispenser/dispenser
+	/// Reagent type -> units to pour.
 	var/list/amounts
+	/// The button presses still to make: list("amount", units) or list("dispense", reagent).
 	var/list/queue
+	/// Whether a press was refused.
 	var/failed = FALSE
 
+/// The dispenser and what to pour: reagent type -> units.
 /datum/bot_step/paced/pour_units/New(obj/machinery/chem_dispenser/D, list/pour)
 	. = ..()
 	dispenser = D
 	amounts = pour
 
+/// Reads the screen (note_if_dispenser_flat(): for this stage and the stages after it), then works out the button presses (amount row, then reagent) the pours take.
 /datum/bot_step/paced/pour_units/start(datum/bot_brain/bot)
 	failed = FALSE
 	if(QDELETED(dispenser) || !dispenser.beaker || !bot.owner.Adjacent(dispenser))
@@ -1135,6 +1172,7 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 				queue += list(list("dispense", reagent))
 	return TRUE
 
+/// The next button press, a person's pause before it. A refusal gives the batch up (a flat dispenser is noted).
 /datum/bot_step/paced/pour_units/do_click(datum/bot_brain/bot)
 	if(!length(queue) || failed)
 		return FALSE
@@ -1162,6 +1200,7 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 		return FALSE
 	return TRUE
 
+/// Done if every press went through.
 /datum/bot_step/paced/pour_units/finish(datum/bot_brain/bot)
 	return (failed || length(queue)) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
@@ -1365,14 +1404,17 @@ GLOBAL_LIST_EMPTY(bot_chem_wants)
 	needs_place = FALSE
 	precedence = 2 //names the medicine: before "chemist, could I get some tricord?" (heal_chems, goals/powergame.dm), which any "chemist ... please" is
 
+/// A line that asks for a medicine by name from the chemist ("chemist, can I get some charcoal?").
 /datum/bot_request_kind/chem_order/matches(lower_msg, named, turf/near)
 	if(!bot_text_has_any(lower_msg, GLOB.bot_order_words) || !bot_text_has_any(lower_msg, role_words + list("pills", "pill", "patch", "patches", "medicine")))
 		return FALSE
 	return !!bot_medicine_named(lower_msg)
 
+/// Which medicine was asked for.
 /datum/bot_request_kind/chem_order/read_details(datum/bot_request/R, lower_msg)
 	R.detail = bot_medicine_named(lower_msg)
 
+/// The chemist notes the order (GLOB.bot_chem_wants) and starts a batch if it's free, else looks again every ten seconds (retry_chem_request()).
 /datum/bot_request_kind/chem_order/attend(datum/bot_brain/bot, datum/bot_request/R)
 	if(!R.detail)
 		return
@@ -1458,6 +1500,7 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 		sleep(1) //one already being built a drink at a time
 	return GLOB.bot_planned_drinks
 
+/// Builds the bar's drinks from the game's recipes (one at a time over ticks, or all at once for the gym).
 /proc/bot_build_planned_drinks(spread_over_ticks)
 	if(!GLOB.chemical_reagents_list)
 		build_chemical_reagent_list()
@@ -1658,32 +1701,40 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 /datum/bot_goal/take_from_fridge
 	lawful = TRUE
 	doing = "getting medicine out of the fridge"
+	/// The reagents it's after, best first.
 	var/list/wanted
 
+/// The fridge and the reagents to take a pill of.
 /datum/bot_goal/take_from_fridge/New(atom/fridge, list/wanted)
 	. = ..()
 	target = fridge
 	src.wanted = wanted
 
+/// The fridge, if it's still there.
 /datum/bot_goal/take_from_fridge/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
 
+/// The walk to the fridge and the taking.
 /datum/bot_goal/take_from_fridge/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_medicine())
 	return list(S)
 
+/// Nothing: it's back to treating (suspend_goal_for()).
 /datum/bot_goal/take_from_fridge/on_success(datum/bot_brain/bot)
 	return //back to treating (suspend_goal_for())
 
+/// Nothing.
 /datum/bot_goal/take_from_fridge/on_give_up(datum/bot_brain/bot)
 	return
 
 /// Up to two pills of the kind it's after, a click each, into the bag.
 /datum/bot_step/take_medicine
+	/// Pills taken so far.
 	var/taken = 0
 
+/// Up to two pills out of the fridge with its release button, a click and a beat each, into the bag.
 /datum/bot_step/take_medicine/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/take_from_fridge/G = bot.current_goal
 	var/obj/machinery/smartfridge/F = G?.target
@@ -1729,22 +1780,27 @@ GLOBAL_VAR_INIT(bot_drinks_built, FALSE)
 /datum/bot_goal/leave_beaker
 	lawful = TRUE
 	doing = "leaving a beaker in the lab"
+	/// The beaker to leave.
 	var/obj/item/reagent_containers/glass/beaker/beaker
 
+/// The beaker it carries and the table to leave it on.
 /datum/bot_goal/leave_beaker/New(obj/item/reagent_containers/glass/beaker/B, atom/table)
 	. = ..()
 	beaker = B
 	target = table
 
+/// The table, if it still has the beaker.
 /datum/bot_goal/leave_beaker/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target) || QDELETED(beaker) || !bot.is_carried(beaker))
 		target = null
 
+/// The walk to the table and setting the beaker down.
 /datum/bot_goal/leave_beaker/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/set_beaker_down())
 	return list(S)
 
+/// The beaker set down on the table.
 /datum/bot_step/set_beaker_down/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/leave_beaker/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.beaker) || QDELETED(G.target) || !bot.owner.Adjacent(G.target) || !bot.is_carried(G.beaker))

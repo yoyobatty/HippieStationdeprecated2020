@@ -3,6 +3,9 @@
 // on to an operating table, lies down and asks Medbay to put it back on, and a doctor or a roboticist does it the way it's done in the
 // game: incision, clamps, retractor and then the limb itself (prosthetic_replacement.dm). A robot arm lying about does as well as the
 // arm that came off. Legs aren't here: without one a bot can't get up on the table, and a doctor dragging it there is another job.
+//
+// Entry points: the duty new_limb for the one who lost the arm (a doctor or a roboticist: they can see to each other), the request kind limb that brings a
+// doctor or roboticist to the table when it calls, and the goal operate/limb that does the replacement (surgery.dm's operating steps).
 
 /// How long it lies on the table for somebody to come.
 #define BOT_LIMB_WAIT (3 MINUTES)
@@ -86,6 +89,7 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	interval_min = 100
 	interval_max = 200
 
+/// A doctor or roboticist that's lost an arm: it finds the arm (or has Robotics print one), a free operating table in a department with somebody on duty who'd put it on, and goes and lies on it. Once in five minutes at most.
 /datum/bot_duty/new_limb/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_limb_try)
 		return FALSE
@@ -146,12 +150,16 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "getting an arm put back on"
+	/// Which arm: BODY_ZONE_R_ARM or BODY_ZONE_L_ARM.
 	var/zone
+	/// The arm it's going to have put back.
 	var/obj/item/bodypart/limb
+	/// The operating table it lies on.
 	var/obj/structure/table/optable/table
 	/// No arm to be had: Robotics is asked to print one.
 	var/robot_arm = FALSE
 
+/// Which arm is gone, the one it's carrying or going for (none: Robotics prints one), and the table.
 /datum/bot_goal/get_limb_back/New(zone, obj/item/bodypart/L, obj/structure/table/optable/T)
 	. = ..()
 	src.zone = zone
@@ -159,6 +167,7 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	table = T
 	robot_arm = !L
 
+/// The table, if it's still got an arm to go with (it finds another if the first has gone).
 /datum/bot_goal/get_limb_back/resolve_target(datum/bot_brain/bot)
 	if(!(zone in bot.owner.get_missing_limbs()) || QDELETED(table))
 		return
@@ -170,17 +179,21 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	if(limb)
 		target = table
 
+/// The arm in hand, the walk to the table, and the wait on it.
 /datum/bot_goal/get_limb_back/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/get_limb_back/S = new
 	S.steps = list(new /datum/bot_step/limb_in_hand(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/wait_on_table())
 	return list(S)
 
+/// Up off the table.
 /datum/bot_goal/get_limb_back/on_success(datum/bot_brain/bot)
 	bot.get_up_off_table()
 
+/// Up off the table.
 /datum/bot_goal/get_limb_back/on_give_up(datum/bot_brain/bot)
 	bot.get_up_off_table()
 
+/// The table and the arm (or a robot arm to print) are still there.
 /datum/bot_strategy/get_limb_back/is_feasible(datum/bot_brain/bot)
 	var/datum/bot_goal/get_limb_back/G = bot.current_goal
 	return istype(G) && !QDELETED(G.table) && (G.robot_arm || !QDELETED(G.limb))
@@ -203,8 +216,10 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 		owner.set_resting(FALSE, TRUE)
 
 /datum/bot_step/limb_in_hand
+	/// Goes at picking the arm up.
 	var/tries = 0
 
+/// The arm picked up (twice at most) before it goes to the table. Nothing to bring if Robotics is printing one.
 /datum/bot_step/limb_in_hand/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/get_limb_back/G = bot.current_goal
 	if(istype(G) && G.robot_arm)
@@ -220,14 +235,19 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 /// Up on the table, the arm down beside it, lying down, and a call to Medbay. Then it waits.
 /datum/bot_step/paced/wait_on_table
 	max_clicks = 120
+	/// When it gets up if nobody's come (BOT_LIMB_WAIT).
 	var/until = 0
+	/// When it called for somebody (0 before it has).
 	var/called_at = 0
+	/// Whether it has climbed on (once: pushed off, it doesn't again).
 	var/climbed = FALSE
 
+/// The wait on the table starts, up to three minutes.
 /datum/bot_step/paced/wait_on_table/start(datum/bot_brain/bot)
 	until = world.time + BOT_LIMB_WAIT
 	return TRUE
 
+/// Climb on to the table, put the arm down beside it, lie down, call for somebody to put it on, and wait for them (or give up when nobody answers inside 40 seconds).
 /datum/bot_step/paced/wait_on_table/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/get_limb_back/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.table) || world.time > until)
@@ -270,6 +290,7 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	wait_for = 2 SECONDS
 	return TRUE
 
+/// Done if the arm's back on.
 /datum/bot_step/paced/wait_on_table/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/get_limb_back/G = bot.current_goal
 	return (istype(G) && !(G.zone in bot.owner.get_missing_limbs())) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
@@ -298,6 +319,7 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 		return FALSE
 	return bot.can_walk_lawfully_to(table)
 
+/// A doctor or roboticist who hears the call drops what it's doing (nothing exclusive) and goes to put the arm on.
 /datum/bot_request_kind/limb/attend(datum/bot_brain/bot, datum/bot_request/R)
 	var/mob/living/carbon/human/who = R.caller_ref?.resolve()
 	if(!istype(who) || who == bot.owner)
@@ -311,16 +333,21 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 /// The prosthetic replacement on somebody lying on an operating table with the limb beside them.
 /datum/bot_goal/operate/limb
 	doing = "putting somebody's arm back on"
+	/// The patient on the table.
 	var/datum/weakref/patient_ref
+	/// The arm that's gone.
 	var/zone
+	/// The limb it puts on.
 	var/obj/item/bodypart/limb
 	/// A robot arm to print first, with no arm to be had (goals/robotics.dm's fabricator, bot_collabs.dm's print_limb).
 	var/print_type
 
+/// The patient on the table.
 /datum/bot_goal/operate/limb/New(mob/living/carbon/human/patient)
 	. = ..()
 	patient_ref = WEAKREF(patient)
 
+/// The patient on an operating table, the arm lying by them (or, for a roboticist, one to print), and a way to the table.
 /datum/bot_goal/operate/limb/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = patient_ref?.resolve()
 	if(!istype(patient) || patient.stat == DEAD)
@@ -343,6 +370,7 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	else
 		bot_log_verbose(bot, "no way to [patient] on [table]")
 
+/// Every surgery tool, the arm printed if need be, the walk to the table, the limb in hand, and the operation.
 /datum/bot_goal/operate/limb/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/operate/S = new
 	S.steps = list(new /datum/bot_step/surgery_tools(), new /datum/bot_step/print_arm(), new /datum/bot_step/move_to(), new /datum/bot_step/take_limb(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/attach_limb())
@@ -350,10 +378,14 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 
 /// A robot arm printed at the fabricator, when there's no arm to be had, into its hands.
 /datum/bot_step/print_arm
+	/// Prints started.
 	var/tries = 0
+	/// Trips for metal.
 	var/fetches = 0
+	/// Walks up to the fabricator.
 	var/walks = 0
 
+/// A robot arm made at the exosuit fabricator: the metal fed in, the print, the arm taken.
 /datum/bot_step/print_arm/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/operate/limb/G = bot.current_goal
 	if(!istype(G))
@@ -396,8 +428,10 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 
 /// The limb off the table and into its hands.
 /datum/bot_step/take_limb
+	/// Goes at taking the limb.
 	var/tries = 0
 
+/// The limb off the table into its hand (twice at most).
 /datum/bot_step/take_limb/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/operate/limb/G = bot.current_goal
 	if(!istype(G) || QDELETED(G.limb))
@@ -413,8 +447,10 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 /// Each step of the prosthetic replacement with the right thing in hand, the limb last.
 /datum/bot_step/paced/attach_limb
 	max_clicks = 40
+	/// The operation under way.
 	var/datum/surgery/procedure
 
+/// The prosthetic replacement started (or taken up where somebody left off), clothes ignored.
 /datum/bot_step/paced/attach_limb/start(datum/bot_brain/bot)
 	var/datum/bot_goal/operate/limb/G = bot.current_goal
 	var/mob/living/carbon/human/patient = G?.target
@@ -431,6 +467,7 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	log_combat(bot.owner, patient, "operated on", null, "(OPERATION TYPE: [procedure.name]) (TARGET AREA: [procedure.location])")
 	return TRUE
 
+/// One step of the replacement with the right tool in hand, the limb last.
 /datum/bot_step/paced/attach_limb/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/operate/limb/G = bot.current_goal
 	var/mob/living/carbon/human/patient = G?.target
@@ -448,6 +485,7 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	wait_for = 3
 	return TRUE
 
+/// Done if the arm's on; a half-done operation is stopped.
 /datum/bot_step/paced/attach_limb/finish(datum/bot_brain/bot)
 	bot.telemetry_action = null
 	var/datum/bot_goal/operate/limb/G = bot.current_goal

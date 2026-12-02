@@ -7,6 +7,9 @@
 // procedure is started directly, as attempt_initiate_surgery() does with the answer. And it doesn't strip them first, because a uniform
 // taking the ID, belt and pockets with it would leave a bot with nothing to walk out with. What a doctor does for the dead is unchanged:
 // the paddles work for two minutes and the body's mostly past surgery by then, so that's cloning (goals/cloning.dm).
+//
+// Entry points: the goal operate, from try_medical_round() (goals/treat_patient.dm) when somebody's down and badly hurt and no sleeper is free, and
+// operate/limb for somebody on the table waiting for an arm (goals/limb_replacement.dm). The tools go back on the tray when it's done (after_operating()).
 
 /// Brute or burn a patient has to have to be worth a table.
 #define BOT_SURGERY_HURT 40
@@ -61,8 +64,10 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "operating on somebody"
+	/// The operating table the patient's put on.
 	var/obj/structure/table/optable/table
 
+/// Somebody badly hurt and down, that it can walk to, and a free operating table to put them on.
 /datum/bot_goal/operate/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.find_surgery_patient()
 	if(!patient)
@@ -77,6 +82,7 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 	if(table)
 		target = patient
 
+/// Every tool in the bag, the walk to the patient, taking hold, the walk to the table, them on it, then the operation.
 /datum/bot_goal/operate/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/operate/S = new
 	var/datum/bot_step/move_to/to_table = new
@@ -84,10 +90,12 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 	S.steps = list(new /datum/bot_step/surgery_tools(), new /datum/bot_step/move_to(), new /datum/bot_step/grab_patient(), to_table, new /datum/bot_step/onto_table(), new /datum/bot_step/paced/operate())
 	return list(S)
 
+/// Lets go of the patient; the tools go back on the tray, then the round goes on (after_operating()).
 /datum/bot_goal/operate/on_success(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, after_operating), table))
 
+/// The same: whatever the operation came to, the patient's let go of and the tools go back.
 /datum/bot_goal/operate/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, after_operating), table))
@@ -126,27 +134,35 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 /datum/bot_goal/return_surgery_tools
 	lawful = TRUE
 	doing = "putting the surgery tools back"
+	/// The table the tools are put back on.
 	var/obj/structure/table/tray
+	/// The tools it's carrying.
 	var/list/tools
 
+/// The tray the tools came off and the tools it's carrying.
 /datum/bot_goal/return_surgery_tools/New(obj/structure/table/T, list/L)
 	tray = T
 	tools = L
 
+/// The tray, if it's still there.
 /datum/bot_goal/return_surgery_tools/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(tray) ? null : tray
 
+/// The walk to the tray and the tools out of the bag onto it.
 /datum/bot_goal/return_surgery_tools/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/return_surgery_tools/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/empty_into(tray, tools)) //goals/clear_bag.dm
 	return list(S)
 
+/// Always: the goal's target is checked for it.
 /datum/bot_strategy/return_surgery_tools/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
+/// On to the next thing in the medical round.
 /datum/bot_goal/return_surgery_tools/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round()
 
+/// The table and the patient are still there.
 /datum/bot_strategy/operate/is_feasible(datum/bot_brain/bot)
 	var/datum/bot_goal/operate/G = bot.current_goal
 	return G?.table && !QDELETED(G.table) && G.target && !QDELETED(G.target)
@@ -198,8 +214,10 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 
 /// Every tool on it before it sets off, in the bag: a doctor doesn't find out halfway through that there's no cautery.
 /datum/bot_step/surgery_tools
+	/// Tool type -> how many times it has gone for one.
 	var/list/fetches
 
+/// A tool of each kind in the bag (scalpel, retractor, hemostat, cautery), each fetched at most BOT_SURGERY_FETCHES times; one that's not to be had fails the operation before it starts.
 /datum/bot_step/surgery_tools/execute(datum/bot_brain/bot)
 	for(var/tool_type in GLOB.bot_surgery_tools)
 		var/obj/item/I = bot.find_carried_tool(tool_type)
@@ -219,6 +237,7 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 		return GOAL_STEP_FAIL
 	return GOAL_STEP_SUCCESS
 
+/// The patient dragged on to the table, with a beat before it, and let go of.
 /datum/bot_step/onto_table/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/operate/G = bot.current_goal
 	var/mob/living/carbon/human/patient = G?.target
@@ -246,8 +265,10 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 /// Tending wounds, for whichever's worse. Each step, with the right thing in hand, until the procedure says it's finished.
 /datum/bot_step/paced/operate
 	max_clicks = 80
+	/// The operation under way.
 	var/datum/surgery/procedure
 
+/// Starts the procedure (tending brute or burns, whichever's worse) on the patient's chest without the choice window a player gets.
 /datum/bot_step/paced/operate/start(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
 	if(!istype(patient) || QDELETED(patient))
@@ -259,6 +280,7 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 	log_combat(bot.owner, patient, "operated on", null, "(OPERATION TYPE: [procedure.name]) (TARGET AREA: [procedure.location])")
 	return TRUE
 
+/// One step of the procedure with the right tool drawn for it, until the patient's mended or something goes wrong. With little left to mend it goes on to closing up.
 /datum/bot_step/paced/operate/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
 	if(QDELETED(procedure) || QDELETED(patient) || patient.stat == DEAD || !bot.owner.Adjacent(patient) || !isturf(patient.loc))
@@ -284,6 +306,7 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 	wait_for = 3
 	return TRUE
 
+/// Done if the procedure ran its course; one left half done is stopped.
 /datum/bot_step/paced/operate/finish(datum/bot_brain/bot)
 	bot.telemetry_action = null
 	var/mob/living/carbon/human/patient = bot.current_goal?.target

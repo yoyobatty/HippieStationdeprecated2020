@@ -4,6 +4,9 @@
 // opened the machine. In a played round the Warden and a traitor both died in Medbay's sleepers and were still there at the end,
 // with two doctors on shift. A person going round checks each one: the dead come out to be cloned, the patched up get sent on
 // their way, and the machine's free for the next one.
+//
+// Entry point: the goal empty_machine, the first in try_medical_round() (goals/treat_patient.dm). bot_sleeper_done_with() and bot_sleeper_dose() are also
+// what escort_to_sleeper asks before it takes anybody to one.
 
 /// Patched up enough to be let out of a sleeper or a cryo cell.
 #define BOT_SLEEPER_DONE 0.9
@@ -41,17 +44,21 @@
 	exclusive = TRUE
 	doing = "checking on the sleepers"
 
+/// A sleeper or cryo cell with somebody in it who's dead or patched up (or, in a sleeper, who it can still dose).
 /datum/bot_goal/empty_machine/resolve_target(datum/bot_brain/bot)
 	target = bot.find_machine_to_empty()
 
+/// The walk to the machine and its button.
 /datum/bot_goal/empty_machine/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/empty_machine/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/empty_machine())
 	return list(S)
 
+/// A body out of it is the cloning round's next.
 /datum/bot_goal/empty_machine/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round() //a body out of it is the cloning round's next
 
+/// The machine's still there.
 /datum/bot_strategy/empty_machine/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
