@@ -37,7 +37,9 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	return bot_on_duty(list("Cook"), owner) //bot_hopping.dm
 
 /// The nearest thing of this type it knows of, loose or in a locker it may open, within reach and lawfully walked to (three tries at
-/// most), or null. Quiet: nothing said and nothing logged, for a duty's look before it commits to the errand.
+/// most), or null. Quiet: nothing said and nothing logged, for a duty's look before it commits to the errand. It is the thing itself, never the locker
+/// it's in: its loc says whether it's loose (isturf()) or has a locker to be opened first. It had returned the locker, and give_medal and the virus
+/// fetch took it for the item and tried to pick a locker up (bm5_ev1 runs 10 and 11: "undefined proc /obj/structure/closet/secure_closet/RD/dropped()").
 /datum/bot_brain/proc/find_lawful_item(type, reach)
 	var/list/found = list()
 	for(var/obj/item/I as anything in bot_instances_of(type))
@@ -61,7 +63,7 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 			return null
 		found -= nearest
 		if(can_walk_lawfully_to(nearest))
-			return nearest
+			return isitem(nearest) ? nearest : knows_of_inside(nearest, type)
 	return null
 
 /// Whether somebody's a fair mark for a prank now: awake, about, not in a fight, not Security's prisoner, not the clown's own kind.
