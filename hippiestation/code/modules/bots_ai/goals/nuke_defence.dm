@@ -9,6 +9,9 @@
 //  - Whoever has the disk holes up in the Brig, among Security, and says so on Command.
 //  - Officers keep close to whoever has the disk, and fight what comes.
 //  - The disk on somebody dead, or lying about: the nearest of Security, then the heads, then anybody with the nerve, goes and takes it.
+//
+// Entry points: three duties, hole_up_with_disk, guard_the_disk and recover_disk, which any crew bot of the right job is offered; the
+// bot_note_operative() call comes from the bot's look-round (bot_witness.dm) and the red alert and armory from goals/red_alert.dm.
 
 /// How near the disk officers keep
 #define BOT_DISK_GUARD_RANGE 4
@@ -72,6 +75,7 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 // Whoever has the disk
 // ---------------------------------------------------------------------------------------------
 
+/// Whoever has the disk, with operatives about: to the Brig and stay there, among Security.
 /datum/bot_duty/hole_up_with_disk
 	name = "keeping the disk safe"
 	tier = BOT_DUTY_URGENT
@@ -79,6 +83,7 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 	interval_min = 30
 	interval_max = 60
 
+/// Not for an operative or a traitor. At the Brig already, it stays (keep_holding()); otherwise it goes, saying so on Command.
 /datum/bot_duty/hole_up_with_disk/try_start(datum/bot_brain/bot)
 	if(bot.op_team || bot.bot_traitor || bot.gone_loud() || !bot.find_carried_tool(/obj/item/disk/nuclear) || !bot_operatives_loose(bot))
 		return FALSE
@@ -96,22 +101,28 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 	bot.say_after_typing(":c [pick("I've got the disk. Heading for the Brig.", "Disk's with me, I'm going to the Brig. Security, meet me there.", "Taking the disk to the Brig.")]")
 	return TRUE
 
+/// While it has the disk, operatives are still loose and it isn't fighting.
 /datum/bot_duty/hole_up_with_disk/keep_holding(datum/bot_brain/bot)
 	return bot.find_carried_tool(/obj/item/disk/nuclear) && bot_operatives_loose(bot) && bot.state == BOT_STATE_WANDER
 
+/// The disk to the Brig.
 /datum/bot_goal/disk_to_safety
 	lawful = TRUE
 	holds_for_calls = TRUE
 	doing = "keeping the disk safe"
+	/// Where in the Brig to take the disk.
 	var/turf/safe
 
+/// `safe`: where in the Brig.
 /datum/bot_goal/disk_to_safety/New(turf/safe)
 	. = ..()
 	src.safe = safe
 
+/// That spot.
 /datum/bot_goal/disk_to_safety/resolve_target(datum/bot_brain/bot)
 	target = safe
 
+/// A walk.
 /datum/bot_goal/disk_to_safety/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new //bot_favours.dm: always worth a try
 	S.steps = list(new /datum/bot_step/move_to())
@@ -121,6 +132,7 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 // Security, keeping close to it
 // ---------------------------------------------------------------------------------------------
 
+/// Security staying close to whoever has the disk while operatives are about.
 /datum/bot_duty/guard_the_disk
 	name = "guarding the disk"
 	tier = BOT_DUTY_URGENT
@@ -128,9 +140,11 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 	interval_min = 30
 	interval_max = 60
 
+/// Security jobs.
 /datum/bot_duty/guard_the_disk/applies_to(datum/bot_brain/bot)
 	return bot.is_security_job()
 
+/// Follows the keeper unless it's within BOT_DISK_GUARD_RANGE already.
 /datum/bot_duty/guard_the_disk/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.attacker || !bot_operatives_loose(bot))
 		return FALSE
@@ -154,6 +168,7 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 // The disk on somebody dead, or lying about
 // ---------------------------------------------------------------------------------------------
 
+/// The disk on a body, on the floor in sight or in the nuke: Security, the heads or the brave go and take it.
 /datum/bot_duty/recover_disk
 	name = "recovering the disk"
 	tier = BOT_DUTY_URGENT
@@ -161,6 +176,7 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 	interval_min = 50
 	interval_max = 100
 
+/// One at a time (GLOB.bot_disk_recoverer, two minutes). Not an operative's body, and not a disk lying where the Captain keeps it.
 /datum/bot_duty/recover_disk/try_start(datum/bot_brain/bot)
 	if(bot.op_team || bot.bot_traitor || bot.gone_loud() || bot.state != BOT_STATE_WANDER || bot.owner.incapacitated())
 		return FALSE
@@ -210,24 +226,30 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 		return TRUE //the Captain's body: where the disk always is
 	return length(facts_about(body.real_name, list(BOT_FACT_DIED, BOT_FACT_KILLED), FALSE, TRUE)) > 0 //bot_memory.dm: it knows they're dead, and where
 
+/// Taking the disk off the body, the floor or out of the nuke.
 /datum/bot_goal/recover_disk
 	lawful = TRUE
 	holds_for_calls = TRUE
 	doing = "getting the disk"
+	/// What holds the disk: a body, the floor, the nuke.
 	var/atom/movable/holder
 
+/// `holder`: what holds it.
 /datum/bot_goal/recover_disk/New(atom/movable/holder)
 	. = ..()
 	src.holder = holder
 
+/// The holder, while it's there.
 /datum/bot_goal/recover_disk/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(holder) ? null : holder
 
+/// A walk and the taking.
 /datum/bot_goal/recover_disk/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_the_disk())
 	return list(S)
 
+/// Lets the next volunteer go for it.
 /datum/bot_goal/recover_disk/on_give_up(datum/bot_brain/bot)
 	if(GLOB.bot_disk_recoverer == bot)
 		GLOB.bot_disk_recoverer = null
