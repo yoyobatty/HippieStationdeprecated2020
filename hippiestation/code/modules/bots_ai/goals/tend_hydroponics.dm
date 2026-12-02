@@ -850,7 +850,6 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// packets of seeds): do_click() makes one click and returns TRUE, or FALSE once there's nothing
 /// left to do. Clicks come one per timer tick, paced by human_pause(), never all in one instant.
 /datum/bot_step/paced
-	/// Clicks made so far in this run of the step.
 	var/clicks = 0
 	/// Most clicks one run makes before it ends (a bay's worth of watering, say).
 	var/max_clicks = 12
@@ -916,7 +915,6 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// Everything the tray needs, most urgent first, with whatever the bot has on it.
 /datum/bot_step/paced/care_for_tray
 	max_clicks = 16
-	/// The tray being tended in this run of the step.
 	var/obj/machinery/hydroponics/tray
 	/// Whether it has harvested this visit (what fell on the floor is then gathered up).
 	var/harvested = FALSE
@@ -1066,7 +1064,6 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// A plant bag, bucket, cultivator, nutrient bottle or pest spray - picked up if one is lying
 /// about the bay, bought from the NutriMax otherwise.
 /datum/bot_goal/botany_supply
-	/// What it's fetching: the type of the thing to pick up or buy.
 	var/item_type
 	/// The supply's name (visit_supplies()): what's blocked for a while (botany_supply_blocked) when it can't be got.
 	var/key
@@ -1100,11 +1097,9 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /datum/bot_step/paced/vend_products
 	/// What to buy, a type for each press of the vendor's button.
 	var/list/products
-	/// What's still to buy.
 	var/list/pending
 	/// What the last press put out on the vendor's tray, to pick up on the next click.
 	var/obj/item/dispensed
-	/// How many it has picked up so far.
 	var/got = 0
 
 /datum/bot_step/paced/vend_products/New(list/products)
@@ -1197,17 +1192,14 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// seeds it drops on its tile (seedify(), seed_extractor.dm). One piece per crop not already
 /// carried as seeds, up to `species` crops.
 /datum/bot_step/paced/extract_seeds
-	/// The seed extractor being used.
 	var/obj/machinery/seed_extractor/extractor
 	/// How many different crops to make seeds of in one go.
 	var/species = 1
 	/// Only this species (a project's), instead of any kitchen crop.
 	var/only_type
-	/// The pieces of produce still to put through.
 	var/list/queue
 	/// The seed packets the extractor has put out, to pick up.
 	var/list/fresh_seeds
-	/// How many seed packets it has picked up.
 	var/got = 0
 
 /datum/bot_step/paced/extract_seeds/New(obj/machinery/seed_extractor/E, species)
@@ -1277,7 +1269,6 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// Empties the plant bag into the smartfridge the kitchen shares - after keeping back seeds of
 /// what was harvested at the seed extractor, if the bot has none left to replant with.
 /datum/bot_goal/stock_produce
-	/// The seed extractor it passes first when it has few seeds to replant with (stock_produce).
 	var/obj/machinery/seed_extractor/extractor
 
 /datum/bot_goal/stock_produce/resolve_target(datum/bot_brain/bot)

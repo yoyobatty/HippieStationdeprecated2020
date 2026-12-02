@@ -324,3 +324,60 @@
 		fail_reason = "a plain apple was taken for the recipe's creation and kept out of the fridge"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Produce through the seed extractor and the packets it puts out picked up, one at a time, with a beat between a thing put away and the
+/// next taken. The botanists' extractor steps were 96 of the 692 instant swaps of four shifts of batch bm5_ev1 (stock_produce 57, get_seeds
+/// 30, a project's extract_species 9).
+/datum/bot_scenario/botany/extractor_without_instant_swaps
+	name = "bm5 botany: puts produce through the seed extractor and takes the packets out a beat apart"
+	desc = "Four sheaves of wheat in the plant bag, an extractor: the botanist puts one through and takes each packet that comes out, putting it away before taking the next, a beat between."
+	layout = list(
+		"###########",
+		"#B...Z....#",
+		"###########")
+	time_limit = 60 SECONDS
+	forbidden_tells = list("tool_not_in_hand", "item_teleport", "equip_without_holding", "remote_pickup", "not_facing_target", "instant_swap", "pickup_burst")
+
+/datum/bot_scenario/botany/extractor_without_instant_swaps/post_spawn()
+	..()
+	var/obj/item/old_belt = bot.belt
+	if(old_belt)
+		bot.dropItemToGround(old_belt)
+		qdel(old_belt)
+	var/obj/item/storage/bag/plants/plant_bag = new(bot)
+	bot.equip_to_slot_or_del(plant_bag, ITEM_SLOT_BELT)
+	for(var/i in 1 to 4)
+		new /obj/item/reagent_containers/food/snacks/grown/wheat(plant_bag)
+
+/datum/bot_scenario/botany/extractor_without_instant_swaps/issue_goal()
+	if(!brain.current_goal && !goal_attempts)
+		goal_attempts++
+		brain.assign_goal(new /datum/bot_goal/get_seeds())
+
+/datum/bot_scenario/botany/extractor_without_instant_swaps/botany_check()
+	if(!brain.current_goal && goal_attempts && length(brain.carried_seeds()) >= 1)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// A dish of four parts and a cook with two hands, a full backpack and its pockets taken: the parts it can't carry go down on the prep table a trip's
+/// worth at a time. Not swapped round at the shelf (a bowl, a carrot, an ear of corn, set down for each other) till the dish was given up for errands.
+/datum/bot_scenario/kitchen/stocked/vegetable_soup/full_hands
+	name = "bm5 kitchen: a soup of four parts with no room on the cook for more than two: the parts go down on the prep table, not round and round"
+	desc = "Vegetable soup: a bowl, water, four crops. The cook's backpack is full of boxes it has no use for and its pockets are taken. It lays what it has down on the prep table and fetches the rest, instead of setting one thing down to take another, over and over."
+	time_limit = 240 SECONDS
+	kit_backpack = list(/obj/item/storage/box, /obj/item/storage/box, /obj/item/storage/box, /obj/item/storage/box, /obj/item/storage/box, /obj/item/storage/box, /obj/item/storage/box)
+
+/datum/bot_scenario/kitchen/stocked/vegetable_soup/full_hands/post_spawn()
+	..()
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/lighter(bot), ITEM_SLOT_RPOCKET)
+
+/datum/bot_scenario/kitchen/stocked/vegetable_soup/full_hands/check()
+	var/set_downs = 0
+	for(var/line in transcript)
+		if(findtext(line, "down for a moment"))
+			set_downs++
+	if(set_downs > 6)
+		fail_reason = "set things down for a moment [set_downs] times: swapping the dish's parts round at the shelf"
+		return BOT_GYM_FAIL
+	return ..()

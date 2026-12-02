@@ -21,7 +21,6 @@
 #define BOT_DRINK_TO_GO_DIST 12
 
 /datum/bot_drink
-	/// What it's called in the log and on the radio ("gin and tonic").
 	var/name
 	/// Reagent type -> units, in the order poured. 30u in all fills most of a glass.
 	var/list/pours
@@ -301,9 +300,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
 /datum/bot_goal/mix_drink
 	lawful = TRUE
-	/// The drink being mixed.
 	var/datum/bot_drink/drink
-	/// The bar top it goes out on.
 	var/obj/structure/table/counter
 	/// The glass it's being mixed in.
 	var/obj/item/reagent_containers/food/drinks/drinkingglass/glass
@@ -439,11 +436,8 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
 /// At a dispenser: glass in if it isn't already, the button for the reagent, glass back out.
 /datum/bot_step/pour_at_dispenser
-	/// The machine to pour at.
 	var/obj/machinery/chem_dispenser/dispenser
-	/// The first thing it pours there.
 	var/reagent_type
-	/// How many units of it.
 	var/amount
 	/// Everything to pour on this visit: reagent type -> units, in order.
 	var/list/pour
@@ -578,7 +572,6 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 /// At the sign: the list read down for a few seconds (fifty-odd names), then the name clicked.
 /datum/bot_step/paced/name_bar_sign
 	max_clicks = 2
-	/// The bar sign being put on.
 	var/obj/structure/sign/barsign/sign
 	/// Whether it has read down the sign's list of names.
 	var/read = FALSE

@@ -30,7 +30,6 @@
 // ---------------------------------------------------------------------------------------------
 
 /datum/botany_recipe
-	/// What it's called in the log and the radio line.
 	var/name
 	/// The seed the creation is grown from.
 	var/base
@@ -45,7 +44,6 @@
 	/// Every species the recipe needs on the way, from species_needed(): worked out once for each look the tray round takes at a
 	/// seed.
 	var/list/needed_cache
-	/// When needed_cache is out of date.
 	var/needed_cache_until = 0
 
 /datum/botany_recipe/acid_melons
@@ -63,7 +61,6 @@
 	announce = "Hydroponics has Ambrosia Gaia growing. Now to see how strong it'll get."
 	/// Bred on for this stat to this value once it's grown
 	var/breed_stat = "potency"
-	/// The value of that stat it's bred on to.
 	var/breed_to = 100
 
 /datum/botany_recipe/death_nettles
@@ -206,7 +203,6 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 
 /datum/botany_project
-	/// The recipe being worked.
 	var/datum/botany_recipe/recipe
 	/// Lab tray -> the species it should end up growing.
 	var/list/lab_trays = list()
@@ -218,7 +214,6 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	var/shown_off = FALSE
 	/// Errands given up on - enough of them and the project is dropped.
 	var/failures = 0
-	/// When it started (world.time).
 	var/started
 
 /datum/botany_project/New(datum/botany_recipe/R)
@@ -229,7 +224,6 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 /datum/bot_brain
 	/// "mad scientist" or "farmer", rolled the first time it matters.
 	var/botany_temperament
-	/// The experiment it's on, if it's a mad scientist and one is under way.
 	var/datum/botany_project/botany_project
 	/// Not a project (a new one, or a first) before this.
 	var/next_botany_project_time = 0
@@ -560,7 +554,6 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	return list(S)
 
 /datum/bot_goal/botany_project_errand/buy_project_seeds
-	/// The species to buy.
 	var/species
 	/// How many packets (plus one more for each mutation tray when it's a parent).
 	var/count = 1
@@ -590,7 +583,6 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 
 /// Seeds of `species` from its produce in the plant bag.
 /datum/bot_goal/botany_project_errand/extract_species
-	/// The species to take seeds of.
 	var/species
 
 /datum/bot_goal/botany_project_errand/extract_species/New(species)
@@ -628,7 +620,6 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 
 /// Plants a project seed in a lab tray - digging out whatever ordinary crop was there first.
 /datum/bot_goal/botany_project_errand/plant_project_seed
-	/// The packet to plant.
 	var/obj/item/seeds/seed
 	/// The species the tray is to end up growing (the project's).
 	var/goal_species
@@ -656,7 +647,6 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 
 /// Fetches one supply by key (see botany_supply_goal()) and carries on either way.
 /datum/bot_step/fetch_botany_supply
-	/// The supply's name (botany_supply_goal()).
 	var/key
 	/// Whether it has tried to fetch it: each errand is tried once.
 	var/tried = FALSE
@@ -799,7 +789,6 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 
 /// Pulls one gene out of the loaded seed onto the loaded disk - the seed is used up.
 /datum/bot_goal/botany_project_errand/extract_gene
-	/// The seed to take the gene from (destroyed by it).
 	var/obj/item/seeds/donor
 	/// The gene wanted: a trait or reagent type.
 	var/gene
@@ -862,9 +851,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 
 /// Splices every disk the recipe needs into the base seed, then takes the result out.
 /datum/bot_goal/botany_project_errand/splice_seed
-	/// The seed the genes are spliced into.
 	var/obj/item/seeds/base
-	/// The recipe, which says which genes.
 	var/datum/botany_recipe/recipe
 
 /datum/bot_goal/botany_project_errand/splice_seed/New(obj/machinery/plantgenes/M, obj/item/seeds/base, datum/botany_recipe/R)
@@ -952,9 +939,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	return ..()
 
 /datum/bot_step/fetch_tool
-	/// The tool to fetch before going on.
 	var/tool_type
-	/// Whether it has tried to fetch it.
 	var/tried = FALSE
 
 /datum/bot_step/fetch_tool/New(tool_type)
@@ -1078,7 +1063,6 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	return errand(list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/show_off()))
 
 /datum/bot_step/paced/show_off
-	/// Whether it has said its line about the creation.
 	var/announced = FALSE
 	/// How many to hold on to: BOT_PROJECT_KEEP, or all but one when that's all there is.
 	var/keep = BOT_PROJECT_KEEP
