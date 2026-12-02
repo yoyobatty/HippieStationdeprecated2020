@@ -110,6 +110,7 @@
 	..()
 	var/obj/machinery/door/window/brigdoor/security/holding/door = new(first_marker("h"))
 	door.dir = SOUTH
+	door.name = "Holding Cell" //as MetaStation's is called
 	place("h", door)
 
 /datum/bot_scenario/bm5sec/idle_cell/check()

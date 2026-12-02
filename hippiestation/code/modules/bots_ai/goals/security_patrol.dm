@@ -1495,13 +1495,14 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 /// REF(door) -> list of turfs inside, for the doors of cells with no timer (bot_in_holding_cell())
 GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 
-/// Whether T is inside the brig's holding cell (Meta's: chairs, two flashers, a rack, a brigdoor of the holding type and no timer).
-/// The same door type fronts the Armory's racks and Hippie's prisoner chute: only the one still called "holding cell door" counts.
+/// Whether T is inside the brig's holding cell (Meta's: chairs, two flashers, a rack, a brigdoor of the holding type named "Holding
+/// Cell" and no timer). The same door type fronts the Armory's racks and Hippie's prisoner chute: only a door with "holding" in its
+/// name counts.
 /// Nobody strolls into it (is_wanderable_turf()): three Wardens and four officers stood about in it for 29-37 s with no goal on
 /// MetaStation (bm5_ev1 runs 2, 4, 6, 10, 12, at (113-116,163)).
 /proc/bot_in_holding_cell(turf/T)
 	for(var/obj/machinery/door/window/brigdoor/door as anything in bot_instances_of(/obj/machinery/door/window/brigdoor/security/holding))
-		if(QDELETED(door) || door.z != T.z || door.name != "holding cell door")
+		if(QDELETED(door) || door.z != T.z || !findtext(door.name, "holding"))
 			continue
 		var/list/interior = GLOB.bot_holding_cell_interiors[REF(door)]
 		if(!interior)
