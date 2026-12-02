@@ -134,14 +134,20 @@ globals and the heavy ones ("an RPED full of old parts", "upgrades: ... bluespac
 
 ## Known limits and open items
 
-- **The toxins chamber isn't in the gym.** Only a Bot Shift proves the bomb (`tools/bot_gym/run_shift_batch.sh`).
+- **The toxins chamber isn't in the gym.** Only a Bot Shift proves the bomb (`tools/bot_gym/run_shift_batch.sh`). A one-off run of the
+  whole duty on the Hippie map (a station-wide scenario, `MAP=hippiestation`) gets through stage 12 in 45 seconds.
+- **Toxins stage 10 in a shift** (`bm5_ev1` run1: the hauled plasma canister, nine failures): the route from Toxins Storage back to the
+  Mixing Lab came back empty at once ("pass 1 ... 0 nodes", for the port tile and all four tiles round it) half a second after the same
+  bot, with the same ID, had walked out of the lab. The gym run, with the same canister and port, places it in ten seconds in both the
+  old and the new code, so it is something in a shift's state (a door, a path cache) and not the toxins code. Not found. The canister
+  is now the one nearest the port, and the stage gives up after four rounds.
 - **Lathe fires.** Upgraded lathes can malfunction into a 4-tile fire (Hippie's `process_malfunction`, a roll per item printed): scientists
   stand by the lathe while it prints and burn (9 of 19 `collect_prints` give-ups in the review batch). Only engineers have the boot that
   prevents it. Not addressed.
 - **Barefoot loop (core, not this area).** A scientist went barefoot-and-back 31 times in 2.5 minutes (`bm5_ev1` run12, Nico Faulkner):
   `goals/own_upkeep.dm`'s shoe fetch picks a pair up, `tidy_hands()` leaves clothing it has no bag room for, the duty fetches it again.
-- **Traitor scientists** whose health sensor is behind Medbay's doors give up Toxins for the shift after four rounds; they don't fall
-  back to a timer or break in.
+- **Traitor scientists** whose health sensor is behind Medbay's doors take a timer instead (item 9 below); one that can't get any trigger
+  gives Toxins up after four rounds.
 - **Metal.** Printing in Robotics and Science draws on one silo; when it runs short the roboticist now doesn't start limb prints it can't finish,
   but it still doesn't ask Mining for metal the way the lathe's bench does.
 - **Roboticists** spend about 70% of a shift with no goal: three robots a shift each, one Ripley, and the cell round. Cyborg building
@@ -171,6 +177,11 @@ globals and the heavy ones ("an RPED full of old parts", "upgrades: ... bluespac
 10. Ripley chassis: a frame that comes out of the fabricator in a nook (fewer than three open sides) is dragged to open floor in the lab
     before the first part goes on (`open_spot_for_chassis()`, `/datum/bot_goal/move_chassis`). The finished frame is dense, and a
     roboticist on the wrong side of it was shut in (14 "can't get past the Ripley chassis" events, 8 give-ups in the batch).
+11. Waits that never ended: the analyzer scrap step, the bluespace RPED walk, vine cutting and the rogue-machine smash waited with no limit
+    (`max_clicks` doesn't count a step's waits). Each now gives up after a minute (`BOT_RND_WAIT_LIMIT`, `BOT_CHASE_WAITS`).
+12. Spacevine (`code/modules/events/spacevine.dm`, a tg file, marked `// hippie` and listed in `changes.md`): a vine is deleted by heat only.
+    It was deleted by any air processing at any temperature, which also made the three "vines:" gym scenarios pass at 0 seconds.
+13. Robotics: the medibot and cleanbot assembly steps share `assemble_robot` (no behaviour change).
 
 The scenarios for 5-7 are in `gym/scenarios_bm5_science.dm` too: "a flux anomaly it has no way to ...", "a nanite console it has no way to
 ...", "a spare part in a room it has no way into ...", "a slime console it has no way to ...", "asked into the nanite chamber and the operator
