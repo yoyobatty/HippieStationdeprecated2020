@@ -1065,6 +1065,31 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 			say_after_typing(":m " + bot_fresh_pick(src, list("Chem dispenser's about flat - leaving it to charge a few minutes.", "Dispenser's out of juice, give it a few minutes.", "Heads up, the chem dispenser needs a few minutes to charge.")))
 	return TRUE
 
+/// The units the pours after `step` in the brew in hand come to, at this dispenser: a brew's stages are each a visit to the machine, and the
+/// screen's read for all of them before the first pour, as a player works out what a recipe takes. Read stage by stage, a batch poured
+/// the first and found the dispenser flat for the third, with the energy gone, a beaker half full and the stages in between spent.
+/// `scale` is what a hand-written stage's amounts (for a 100u beaker) are multiplied by for the beaker in the machine.
+/datum/bot_brain/proc/brew_pours_after(datum/bot_step/step, scale = 1)
+	. = 0
+	var/list/steps = current_strategy?.steps
+	var/at = steps ? steps.Find(step) : 0
+	if(!at)
+		return
+	for(var/i in at + 1 to length(steps))
+		var/datum/bot_step/later = steps[i]
+		if(istype(later, /datum/bot_step/paced/pour_units))
+			var/datum/bot_step/paced/pour_units/pour = later
+			for(var/reagent in pour.amounts)
+				. += pour.amounts[reagent]
+		else if(istype(later, /datum/bot_step/dispense_ingredients))
+			var/datum/bot_step/dispense_ingredients/dispense = later
+			var/list/amounts = dispense.stage_amounts
+			if(!amounts)
+				var/datum/bot_goal/synthesize_medicine/goal = current_goal
+				amounts = istype(goal) ? goal.recipe["ingredients"] : null
+			for(var/reagent in amounts)
+				. += amounts[reagent] * (dispense.stage_amounts ? scale : 1)
+
 /// Why D wouldn't pour, as the machine would have it: the beaker full, too little energy for the pour (its own sum, not the readout), or off.
 /proc/bot_dispenser_refusal(obj/machinery/chem_dispenser/D)
 	var/datum/reagents/held = D.beaker?.reagents
@@ -1097,7 +1122,7 @@ GLOBAL_LIST_EMPTY(bot_dispensers_said_flat)
 	var/total = 0
 	for(var/reagent in amounts)
 		total += amounts[reagent]
-	if(bot.note_if_dispenser_flat(dispenser, total))
+	if(bot.note_if_dispenser_flat(dispenser, total + bot.brew_pours_after(src, dispenser.beaker.reagents.maximum_volume / 100)))
 		return FALSE
 	queue = list()
 	var/button = dispenser.amount
