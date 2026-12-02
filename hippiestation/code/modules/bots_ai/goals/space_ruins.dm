@@ -18,6 +18,8 @@
 #define BOT_SPACE_TRIP (15 MINUTES)
 /// A route won't go this far: past it, the flight's done in legs.
 #define BOT_SPACE_LEG 150
+/// How long an explorer that found itself not fit to cross space (no suit, no jetpack running) waits before it tries for a ruin again.
+#define BOT_SPACE_NOT_FIT_REST (2 MINUTES)
 
 /datum/bot_brain
 	/// The backpack left in EVA for the jetpack.
@@ -181,7 +183,10 @@
 		explore_blocked_until = world.time + 10 MINUTES
 		pick_pursuit("no jetpack to be had")
 		return FALSE
-	if(!suited || !pack)
+	// With the jetpack on its back but not switched on it is not out of the door yet: the suit-up goal's last step does that (it was dropped for
+	// an alarm after "put on the jetpack", and the explorer set out across space "not fit to go out" nine times in a row, a ruin burnt each
+	// time: Bot Shift batch bm5_before_1 run5, Morgan Vance)
+	if(!suited || !pack || !pack.on)
 		var/obj/machinery/suit_storage_unit/U = suited ? null : eva_suit_storage()
 		if(!suited && !U)
 			explore_blocked_until = world.time + 10 MINUTES
@@ -422,6 +427,9 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 	var/datum/bot_goal/explore_ruin/space/G = bot.current_goal
 	if(!istype(G) || !G.ruin || !bot.can_path_through_space())
 		bot_log(bot, "not fit to go out: [bot.can_path_through_space() ? "no ruin" : "can't cross space as I am"]")
+		if(istype(G))
+			G.never_left = TRUE //not the ruin's fault: it isn't crossed off as been through (explore_ruin/space/on_give_up())
+		bot.explore_blocked_until = world.time + BOT_SPACE_NOT_FIT_REST
 		return FALSE
 	bot.exploring_since = bot.exploring_since || world.time
 	went_in = FALSE
@@ -610,5 +618,6 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 #undef BOT_SPACE_TRIP
 #undef BOT_SPACE_SETTLE_IN
 #undef BOT_SPACE_LEG
+#undef BOT_SPACE_NOT_FIT_REST
 #undef BOT_JETPACK_SET_OUT
 #undef BOT_JETPACK_TURN_BACK
