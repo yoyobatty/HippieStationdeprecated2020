@@ -280,3 +280,23 @@
 	brain.chemistry_blocked_until = world.time + 8 MINUTES
 	if("chemistry_gave_up_at" in brain.vars)
 		brain.vars["chemistry_gave_up_at"] = world.time - 3 MINUTES
+
+// ---------------------------------------------------------------------------------------------
+// Medbay's cryo tubes
+// ---------------------------------------------------------------------------------------------
+
+/// An empty cryo cell and a beaker of plain water in Medbay, no cryoxadone: the water stays where it is.
+/datum/bot_scenario/cryo_goes_without/junk_beaker
+	name = "cryo: only a beaker of water about for an empty cell, so the doctor leaves it and Medbay's gone without cryoxadone"
+	desc = "The doctor used to load any beaker with something in it into the cryo tube, 'better than an empty cell': water or a chemist's leftovers sat in the cell doing nothing, and with a beaker in it the cell was no longer empty for the cryoxadone, the demand for which wasn't noted while there was any beaker about."
+
+/datum/bot_scenario/cryo_goes_without/junk_beaker/setup()
+	var/obj/item/reagent_containers/glass/beaker/B = new(first_marker("."))
+	B.reagents.add_reagent(/datum/reagent/water, 30)
+
+/datum/bot_scenario/cryo_goes_without/junk_beaker/check()
+	var/obj/machinery/atmospherics/components/unary/cryo_cell/C = first_placed("Y")
+	if(C?.beaker)
+		fail_reason = "put [C.beaker] in the cryo cell with no cryoxadone in it"
+		return BOT_GYM_FAIL
+	return ..()
