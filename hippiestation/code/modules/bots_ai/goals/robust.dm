@@ -42,6 +42,10 @@
 /// Goes at the same route in a row from the same tile, with no step taken, before it decides there's no way through to them. A traitor
 /// went on at a Head of Security's door that wouldn't open for it, at the officers inside, for 14 minutes (bm5_ev1 run9, Wren Gallagher).
 #define BOT_ROBUST_STUCK_TRIES 8
+/// A walk that ends on its own within this long of being set off, this many times running, is one that can't be made: something it can't get
+/// past (a MULEbot in the way, bm5_ev1 run12) however far it's got. The same walk was set off for again about ten times a second.
+#define BOT_ROBUST_QUICK_END (1 SECONDS)
+#define BOT_ROBUST_QUICK_ENDS 5
 /// The rank it gives each kind of person, added to how far off they are: lowest goes first.
 #define BOT_ROBUST_RANK_MARK -1000
 #define BOT_ROBUST_RANK_CAPTAIN -800
@@ -549,12 +553,17 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 	/// (a door that won't open for it) is set off on again every couple of tenths of a second otherwise, for the whole chase.
 	var/turf/last_start
 	var/same_start_tries = 0
+	/// When it last set a walk off, and how many walks in a row have ended inside BOT_ROBUST_QUICK_END of that
+	var/last_walk_at = 0
+	var/quick_ends = 0
 
 /datum/bot_step/paced/close_in/start(datum/bot_brain/bot)
 	give_up_at = world.time + BOT_ROBUST_CHASE
 	got_there = FALSE
 	last_start = null
 	same_start_tries = 0
+	last_walk_at = 0
+	quick_ends = 0
 	return TRUE
 
 /datum/bot_step/paced/close_in/do_click(datum/bot_brain/bot)
@@ -596,6 +605,18 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 		else
 			last_start = here
 			same_start_tries = 0
+		// The walk before this one has ended by itself (a new target for one still under way isn't an end), and at once: five of those
+		// running, wherever it's standing, is a way that can't be walked
+		if(last_walk_at && !bot.pursuing_kind)
+			if(world.time - last_walk_at > BOT_ROBUST_QUICK_END)
+				quick_ends = 0
+			else if(++quick_ends >= BOT_ROBUST_QUICK_ENDS)
+				bot_log(bot, "walks to [V] keep ending at once - leaving them for now")
+				var/datum/bot_goal/traitor_kill/robust/blocked = G
+				if(istype(blocked))
+					blocked.no_way_in = TRUE
+				return FALSE
+		last_walk_at = world.time
 		bot.pursue(go, "follow", force = TRUE)
 	wait_for = get_dist(bot.owner, V) <= BOT_SIGHT_RANGE * 2 ? 2 : 10 //a look every couple of tiles, once it's close enough for a jump to matter
 	return TRUE
@@ -1048,6 +1069,8 @@ GLOBAL_LIST_INIT(bot_confession_words, list(
 #undef BOT_ROBUST_REST
 #undef BOT_ROBUST_BLOCKED_REST
 #undef BOT_ROBUST_STUCK_TRIES
+#undef BOT_ROBUST_QUICK_END
+#undef BOT_ROBUST_QUICK_ENDS
 #undef BOT_ROBUST_RANK_MARK
 #undef BOT_ROBUST_RANK_CAPTAIN
 #undef BOT_ROBUST_RANK_SECURITY
