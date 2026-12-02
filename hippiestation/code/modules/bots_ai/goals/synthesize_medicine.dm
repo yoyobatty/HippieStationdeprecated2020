@@ -261,6 +261,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 /// machine in use) hasn't gone in two minutes, so each give-up with no batch made in between doubles the wait, up to ten minutes
 /// (bm5_ev1: one chemist gave it up 14 times in 30 minutes, every two).
 /datum/bot_goal/synthesize_medicine/on_give_up(datum/bot_brain/bot)
+	bot.release_chem_machine(master) //the machines it had claimed (the heater's own step lets go of its)
 	bot.chemistry_giveups++
 	bot.chemistry_gave_up_at = world.time
 	bot.chemistry_blocked_until = world.time + min(BOT_CHEM_RETRY_FIRST * (2 ** (bot.chemistry_giveups - 1)), BOT_CHEM_RETRY_LAST)
@@ -719,13 +720,14 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		return GOAL_STEP_SUCCESS //its own, already in
 	if(!bot.owner.Adjacent(master))
 		return GOAL_STEP_FAIL
-	if(master.beaker)
+	if(master.beaker || !bot.chem_machine_free_for_me(master))
 		if(!waits_until)
 			waits_until = world.time + BOT_CHEM_QUEUE_WAIT
-			bot_log(bot, "[master] has somebody's [master.beaker] in it - waiting my turn")
+			bot_log(bot, "[master] has somebody's [master.beaker || "batch about to go in"] in it - waiting my turn")
 		if(world.time < waits_until)
 			addtimer(CALLBACK(src, PROC_REF(look_again), bot, bot.current_goal), 2 SECONDS)
 			return GOAL_STEP_PENDING
+	if(master.beaker)
 		var/obj/item/reagent_containers/left = master.beaker
 		master.replace_beaker(bot.owner)
 		if(left.loc == bot.owner)
@@ -737,8 +739,11 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	if(!B)
 		bot_log(bot, "no beaker with the brew in it on me to put in [master]")
 		return GOAL_STEP_FAIL
+	bot.claim_chem_machine(master) //before the beat it takes to put it in: another chemist looking now finds it taken
 	bot.use_item_on(B, master)
 	loaded = master.beaker == B
+	if(!loaded)
+		bot.release_chem_machine(master)
 	return loaded ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// The wait's over, or the machine's free: the same step again.
@@ -772,6 +777,11 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 
 /// The ChemMaster's own buttons: the medicine into the buffer, the rest of the beaker down the drain, the beaker out, then pills, patches or a bottle, and what it can carry gathered up.
 /datum/bot_step/produce_medicine/execute(datum/bot_brain/bot)
+	. = make_the_batch(bot)
+	bot.release_chem_machine(master) //the ChemMaster's free for the next chemist
+
+/// The buttons, as above.
+/datum/bot_step/produce_medicine/proc/make_the_batch(datum/bot_brain/bot)
 	if(!master || QDELETED(master) || !master.beaker)
 		return GOAL_STEP_FAIL
 	if(!bot.owner.Adjacent(master))

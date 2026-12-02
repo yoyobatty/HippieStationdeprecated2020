@@ -407,6 +407,35 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 /datum/bot_strategy/brew/is_feasible(datum/bot_brain/bot)
 	return goal.dispenser && !QDELETED(goal.dispenser) && goal.master && !QDELETED(goal.master)
 
+/// Chem machine (weakref) -> list(the chemist's brain (weakref), until when): who has put a beaker in it or is about to. A second chemist that saw the
+/// heater free in the beat a first one was putting its own in (use_item_on() waits a person's beat before the click) put its beaker in on top: the
+/// machine hands the first one back to whoever clicked last, and the first had no beaker left ("no beaker with the brew in it on me", the three
+/// chemists of the gym's crowd scenario). A chemist holds the claim from when it sees the machine free until it's done with it.
+GLOBAL_LIST_EMPTY(bot_chem_machine_claims)
+
+/// Whether nobody else holds, or is about to hold, a beaker in this machine: a claim that's run out, or whose chemist has moved on, is nobody's.
+/datum/bot_brain/proc/chem_machine_free_for_me(obj/machinery/M)
+	var/list/claim = GLOB.bot_chem_machine_claims[WEAKREF(M)]
+	if(!claim)
+		return TRUE
+	var/datum/weakref/who_ref = claim[1]
+	var/datum/bot_brain/who = who_ref.resolve()
+	return !who || who == src || world.time > claim[2] || QDELETED(who.owner) || who.owner.stat != CONSCIOUS || who.state != BOT_STATE_GOAL
+
+/// Takes the machine for the time a batch can have it (BOT_CHEM_MACHINE_LIMIT, and a little over).
+/datum/bot_brain/proc/claim_chem_machine(obj/machinery/M)
+	GLOB.bot_chem_machine_claims[WEAKREF(M)] = list(WEAKREF(src), world.time + BOT_CHEM_MACHINE_LIMIT + 10 SECONDS)
+
+/// Done with the machine: the claim goes.
+/datum/bot_brain/proc/release_chem_machine(obj/machinery/M)
+	var/datum/weakref/machine_ref = WEAKREF(M)
+	var/list/claim = GLOB.bot_chem_machine_claims[machine_ref]
+	if(!claim)
+		return
+	var/datum/weakref/who_ref = claim[1]
+	if(who_ref.resolve() == src)
+		GLOB.bot_chem_machine_claims -= machine_ref
+
 /// One machine, one job. What it says on the panel, done with the panel's own vars (ui_act(), lcasschem.dm and chem_heater.dm).
 /datum/bot_step/paced/run_chem_machine
 	var/obj/machinery/machine
@@ -464,10 +493,11 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)))
 		bot_log(bot, "can't use [machine]: [QDELETED(machine) ? "it's gone" : (!bot.owner.Adjacent(machine) ? "not beside it" : "it's off or broken")]")
 		return FALSE
-	if(machine_beaker())
+	if(machine_beaker() || !bot.chem_machine_free_for_me(machine))
 		queue_until = world.time + BOT_CHEM_QUEUE_WAIT
-		bot_log(bot, "[machine] has [machine_beaker()] in it - waiting my turn")
+		bot_log(bot, "[machine] is in use ([machine_beaker() || "somebody's about to put a beaker in"]) - waiting my turn")
 		return TRUE
+	bot.claim_chem_machine(machine)
 	return load_machine(bot)
 
 /// Its beaker into the machine and the machine on.
@@ -475,6 +505,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker() || bot.recover_brew_beaker()
 	if(!B || !bot.use_item_on(B, machine) || machine_beaker() != B)
 		bot_log(bot, "couldn't put [B || "a beaker"] in [machine]")
+		bot.release_chem_machine(machine)
 		return FALSE
 	loaded = TRUE
 	bot.telemetry_ui_action(machine, "[job] [value]")
@@ -493,13 +524,14 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	if(queue_until)
 		if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)))
 			return FALSE
-		if(machine_beaker())
+		if(machine_beaker() || !bot.chem_machine_free_for_me(machine))
 			if(world.time > queue_until)
-				bot_log(bot, "[machine] still has [machine_beaker()] in it - giving the batch up")
+				bot_log(bot, "[machine] still in use - giving the batch up")
 				return FALSE
 			wait_for = 10 //a look every second
 			return TRUE
 		queue_until = 0
+		bot.claim_chem_machine(machine)
 		if(!load_machine(bot))
 			return FALSE
 		wait_for = 1
@@ -552,6 +584,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		return GOAL_STEP_FAIL //never got its turn: what's in the machine is somebody else's, and not to be switched off or ejected
 	if(QDELETED(machine) || !machine_beaker())
 		switch_machine(FALSE)
+		bot.release_chem_machine(machine)
 		return GOAL_STEP_FAIL
 	// The pressure gauge falls the moment it's off, and a recipe set to the degree goes off a few degrees on: those are switched off and
 	// the beaker taken out in the same breath. The rest gets a person's beat before the click.
@@ -564,6 +597,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	if(!bot.owner.Adjacent(machine) && !back_up_to_machine(bot))
 		switch_machine(FALSE, bot)
 		bot_log(bot, "couldn't get back up to [machine] to take the beaker out - giving this batch up")
+		bot.release_chem_machine(machine)
 		return GOAL_STEP_FAIL
 	switch_machine(FALSE, bot)
 	var/obj/item/reagent_containers/out = machine_beaker()
@@ -581,6 +615,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	if(!bot.owner.Adjacent(machine))
 		back_up_to_machine(bot)
 	bot.press(machine, "eject") //the window's eject button: the beaker comes out into this hand
+	bot.release_chem_machine(machine)
 	return (timed_out || short) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
 /// Walks back up to the machine if it's been knocked off its spot, and waits for it (three seconds at most). Whether it's beside it now.
