@@ -97,3 +97,35 @@
 		return BOT_GYM_FAIL
 	var/datum/component/material_container/stores = lathe?.materials?.mat_container
 	return stores?.amount(MAT_METAL) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// The RPED round (goals/rnd_bench.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// A wrench in the other hand while the RPED goes round the machines: the screwdriver has to come out for each panel, and with the RPED
+/// in one hand and a wrench in the other the RPED was put on the floor for every draw of the screwdriver and picked up again for the
+/// next click (bm5_ev1 run8, Ollie Strand: 33 pickups of the RPED in four minutes). The wrench goes away first; the RPED stays in the
+/// hand till the round's done and it's put down on the table.
+/datum/bot_scenario/duty/bench/round/busy_hand
+	name = "upgrades: a wrench in its other hand is put away, and the RPED isn't put on the floor for each machine"
+	desc = "The upgrade round of two rechargers, a cell charger and the lathe, with a wrench in the bot's off hand. The wrench goes in the bag before the round, and the RPED stays in the hand between machines."
+	kit_hands = list(/obj/item/wrench)
+	/// Times the RPED left the bot's hands.
+	var/rped_drops = 0
+
+/datum/bot_scenario/duty/bench/round/busy_hand/post_spawn()
+	..()
+	for(var/obj/item/storage/part_replacer/R in world)
+		if(in_arena(get_turf(R)))
+			RegisterSignal(R, COMSIG_ITEM_DROPPED, PROC_REF(rped_dropped))
+
+/datum/bot_scenario/duty/bench/round/busy_hand/proc/rped_dropped(datum/source, mob/user)
+	SIGNAL_HANDLER
+	rped_drops++
+
+/datum/bot_scenario/duty/bench/round/busy_hand/check()
+	. = ..()
+	// Once down on the table at the end, and once more for the pick-up from the lathe if it set it down for something on the way
+	if(. == BOT_GYM_PASS && rped_drops > 3)
+		fail_reason = "the RPED left its hands [rped_drops] times"
+		return BOT_GYM_FAIL
