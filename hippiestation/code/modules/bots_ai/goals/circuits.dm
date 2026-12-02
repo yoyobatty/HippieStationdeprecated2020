@@ -13,6 +13,11 @@
 // come after): a motion alarm where something's worth guarding and the builder's ID opens the door, which calls on the radio
 // whoever it sees, and Security comes (on_heard_circuit_alarm()); a greeter that welcomes people by name in the bar, at arrivals
 // or in the Medbay lobby; a pocket pal that says something silly when its button's pressed.
+//
+// Entry points: /datum/bot_duty/circuitry (a Scientist or the Research Director who's a tinkerer, every two to four minutes once the shift has
+// settled in) picks next_circuit_build(), sorts out what's missing with circuit_prerequisite() (a printer, the advanced disk, a cell, metal), and
+// assigns /datum/bot_goal/build_circuit; a wall-mounted one is then put up by /datum/bot_goal/mount_circuit. Drones (circuit_drones.dm) use the same build.
+// Security's side is on_heard_circuit_alarm(). The gym is gym/scenarios_circuits.dm.
 
 /// Not before this far into the round: research and a printer take a while, and nobody starts on a hobby straight away.
 #define BOT_CIRCUIT_SETTLE_IN (8 MINUTES)
@@ -25,6 +30,25 @@
 #define BOT_CIRCUIT_MAX_PER_BOT 3
 /// The longest it'll stand watching a print.
 #define BOT_CIRCUIT_PRINT_WAIT (4 MINUTES)
+/// How long an area is spoken for once somebody sets off to make something for it, and between asks to Cargo for the starter crate.
+#define BOT_CIRCUIT_SITE_RESERVE (20 MINUTES)
+#define BOT_CIRCUIT_CRATE_GAP (20 MINUTES)
+/// The most trips for things, and goes at a mounting, before a build is given up.
+#define BOT_CIRCUIT_FETCHES_MAX 12
+#define BOT_CIRCUIT_MOUNT_TRIES 12
+/// How far round a motion alarm an officer looks for the person it named.
+#define BOT_CIRCUIT_ALARM_SIGHT 7
+/// How long after being told to get out of a room somebody's still there before they're charged, and how recent a break-in is.
+#define BOT_CIRCUIT_TRESPASS_WAIT (10 SECONDS)
+#define BOT_CIRCUIT_BROKE_IN_WINDOW (5 MINUTES)
+/// The beat between two clicks of a build (a few tenths of a second), the pasting of a design (1.5-3.5 s), the bolts going in (2.5 s), and
+/// how often a print is looked at.
+#define BOT_CIRCUIT_BEAT rand(4, 8)
+#define BOT_CIRCUIT_PASTE_TIME rand(15, 35)
+#define BOT_CIRCUIT_BOLT_TIME 25
+#define BOT_CIRCUIT_WATCH_GAP (2 SECONDS)
+/// How long a pocket pal is held after its button's pressed (2-4 s).
+#define BOT_CIRCUIT_PAL_HOLD rand(20, 40)
 
 /// Rooms worth an alarm, if the builder's card opens them.
 GLOBAL_LIST_INIT(bot_circuit_alarm_sites, list(/area/ai_monitored/turret_protected/ai_upload, /area/ai_monitored/nuke_storage, /area/ai_monitored/security/armory,
@@ -37,22 +61,41 @@ GLOBAL_LIST_INIT(bot_circuit_readout_sites, list(/area/medical/medbay/lobby, /ar
 GLOBAL_LIST_EMPTY(bot_circuit_sites)
 /// Area type -> when somebody set off to make something for it: spoken for a while, so two don't build for the same wall.
 GLOBAL_LIST_EMPTY(bot_circuit_reserved)
-/// Assemblies the bots made -> design id.
+/// Assemblies the bots made -> design id. Keyed by the assembly itself, so bot_note_circuit_made() has each one take itself off when it's
+/// deleted: a drone a bomb or a guard took out would be held here, a hard delete.
 GLOBAL_LIST_EMPTY(bot_circuit_made)
 /// Assemblies the bots made -> weakref to the bot that made it.
 GLOBAL_LIST_EMPTY(bot_circuit_makers)
+
+/// Writes down that this bot made this assembly (and which design, once that's known), and has the assembly take itself off both lists
+/// when it's deleted.
+/proc/bot_note_circuit_made(obj/item/electronic_assembly/A, design_id, datum/bot_brain/maker)
+	if(design_id)
+		GLOB.bot_circuit_made[A] = design_id
+	if(maker)
+		GLOB.bot_circuit_makers[A] = WEAKREF(maker)
+	A.RegisterSignal(A, COMSIG_PARENT_QDELETING, TYPE_PROC_REF(/obj/item/electronic_assembly, bot_forget_made), TRUE)
+
+/// An assembly the bots made is deleted: off the lists they keep it on (bot_note_circuit_made()).
+/obj/item/electronic_assembly/proc/bot_forget_made()
+	SIGNAL_HANDLER
+	GLOB.bot_circuit_made -= src
+	GLOB.bot_circuit_makers -= src
 /// Area -> the airlocks that lead into it (worked out once).
 GLOBAL_LIST_EMPTY(bot_area_airlocks)
 
 /datum/bot_brain
 	/// Whether circuits are this one's thing: null until it's first asked.
 	var/circuit_tinkerer
+	/// Nothing of its own to build before this, after something didn't work out (BOT_CIRCUIT_REST).
 	var/circuit_blocked_until = 0
+	/// How many it has built (BOT_CIRCUIT_MAX_PER_BOT is the most).
 	var/circuits_built = 0
 	/// When it last asked Cargo for the starter crate.
 	var/circuit_crate_asked = 0
 	/// A Bot Gym run's design and site, instead of choosing (gym/scenarios_circuits.dm).
 	var/circuit_forced_design
+	/// The area a gym scenario has it build for.
 	var/area/circuit_forced_site
 	/// When it last played with its pocket pal.
 	var/next_gadget_play = 0
@@ -61,7 +104,9 @@ GLOBAL_LIST_EMPTY(bot_area_airlocks)
 // Designs
 // ---------------------------------------------------------------------------------------------
 
+/// One circuit it knows how to build, as the printer's save string: its parts, constants and wires.
 /datum/bot_circuit_design
+	/// The design's key in GLOB.bot_circuit_designs.
 	var/id
 	/// What the builder calls it.
 	var/name
@@ -75,9 +120,11 @@ GLOBAL_LIST_EMPTY(bot_area_airlocks)
 	var/list/wires
 	/// list(part, input pin): set with the debugger's ref scanner, slid over the builder (a person for the locator to look for).
 	var/list/scan_pins
+	/// Whether it goes up on a wall (and needs its cell put in there).
 	var/wall_mounted = FALSE
 	/// The part a payload goes in (a grenade for the primer, a gun for the firing mechanism), and the payload's type.
 	var/payload_part
+	/// The type of payload that goes in the part payload_part names.
 	var/payload_type
 	/// No cell in it, and the panel left open, until it's put down where it's going: a drone that's live in the bag starts its
 	/// business from the bag (goals/circuit_drones.dm).
@@ -138,12 +185,14 @@ GLOBAL_LIST_EMPTY(bot_area_airlocks)
 		list(7, "O", 1, 6, "I", 1),
 		list(7, "A", 2, 6, "A", 1))
 
+/// The motion alarm: calls on the radio whoever it sees.
 /datum/bot_circuit_design/announcer/alarm
 	id = "motion_alarm"
 	name = "motion alarm"
 	parts = list("slow ticker", "advanced locator", "reference to string", "search circuit", "append circuit", "memory chip", "memory chip", "concatenator", "text-to-radio circuit", "tesla power relay", "custom ticker")
 	constants = list(list(1, 1, 1), list(2, 2, 3), list(4, 1, "empty"), list(5, 1, "empty"), list(7, 1, "empty"), list(8, 1, "prefix"), list(8, 3, "."), list(9, 2, 1459), list(11, 1, 1), list(11, 2, 3000))
 
+/// The greeter: welcomes whoever it sees by name.
 /datum/bot_circuit_design/announcer/greeter
 	id = "greeter"
 	name = "greeter"
@@ -330,13 +379,15 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 			return TRUE
 	return FALSE
 
+/// Whether something's mounted in this area already, or somebody set off to make something for it in the last 20 minutes.
 /proc/bot_circuit_site_taken(area/A)
 	var/datum/weakref/ref = GLOB.bot_circuit_sites[A.type]
 	var/obj/item/electronic_assembly/E = ref?.resolve()
 	if(E && !QDELETED(E))
 		return TRUE
-	return GLOB.bot_circuit_reserved[A.type] && world.time < GLOB.bot_circuit_reserved[A.type] + 20 MINUTES
+	return GLOB.bot_circuit_reserved[A.type] && world.time < GLOB.bot_circuit_reserved[A.type] + BOT_CIRCUIT_SITE_RESERVE
 
+/// How many assemblies of this design the bots made are still about (the lost ones are taken off the list).
 /proc/bot_circuit_count(id)
 	. = 0
 	for(var/obj/item/electronic_assembly/E as anything in GLOB.bot_circuit_made)
@@ -402,6 +453,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 // The duty
 // ---------------------------------------------------------------------------------------------
 
+/// The duty: build something now and then, and put it up.
 /datum/bot_duty/circuitry
 	name = "circuitry"
 	jobs = list("Scientist", "Research Director")
@@ -443,7 +495,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 		if(bot_researched_design("icprinter"))
 			return circuit_print_goal("icprinter", chain_duty)
 		GLOB.bot_research_wanted["adv_datatheory"] = world.time
-		if(!gym_scripted && world.time > circuit_crate_asked + 20 MINUTES)
+		if(!gym_scripted && world.time > circuit_crate_asked + BOT_CIRCUIT_CRATE_GAP)
 			circuit_crate_asked = world.time
 			ask_cargo_for(/datum/supply_pack/science/circuitry, "a circuitry starter pack", "science", /obj/item/integrated_circuit_printer)
 		circuit_blocked_until = world.time + BOT_CIRCUIT_REST
@@ -487,17 +539,23 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 // Building one
 // ---------------------------------------------------------------------------------------------
 
+/// The goal: at the printer, feed it metal, load the design, print, and finish the assembly (cell, debugger, screwdriver).
 /datum/bot_goal/build_circuit
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "building a circuit"
 	var/datum/bot_circuit_design/design
+	/// The words that go into the design (the room's name, a drone's victim).
 	var/list/context
+	/// The area it's for, or null for a pocket pal or a drone.
 	var/area/site
 	var/loaded = FALSE
+	/// When the print began, or 0.
 	var/print_started = 0
+	/// Assemblies already on the printer's tile when the print began: what comes out after is the new one.
 	var/list/already_there
 	var/obj/item/electronic_assembly/made
+	/// How many of the design's pins it has scanned itself into so far.
 	var/scans_done = 0
 
 /datum/bot_goal/build_circuit/New(obj/item/integrated_circuit_printer/P, datum/bot_circuit_design/D, list/context, area/site)
@@ -525,8 +583,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 
 /datum/bot_goal/build_circuit/on_success(datum/bot_brain/bot)
 	bot.circuits_built++
-	GLOB.bot_circuit_made[made] = design.id
-	GLOB.bot_circuit_makers[made] = WEAKREF(bot)
+	bot_note_circuit_made(made, design.id, bot)
 	if(site)
 		GLOB.bot_circuit_sites[site.type] = WEAKREF(made)
 	bot_log(bot, "built a [design.name][site ? " for [site]" : ""]")
@@ -540,12 +597,13 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 
 /// The printer, the paste, the print, and what's left to do to it after: one thing at a time, coming back after each.
 /datum/bot_step/work_circuit
+	/// Fetch trips made so far (twelve at the most).
 	var/fetches = 0
 
 /// Over to it and into a hand. Something on a machine's tile (what the lathe prints lands on the lathe) is reached for from beside it:
 /// nobody can walk on to it, and take_item/exact tried, and gave up on it.
 /datum/bot_step/work_circuit/proc/fetch(datum/bot_brain/bot, obj/item/I)
-	if(!I || fetches >= 12)
+	if(!I || fetches >= BOT_CIRCUIT_FETCHES_MAX)
 		return GOAL_STEP_FAIL
 	fetches++
 	if(isturf(I.loc) && bot_tile_blocked(I.loc))
@@ -554,10 +612,12 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 		return bot.suspend_goal_for(new /datum/bot_goal/walk_up_to(I)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 	return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(I)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
+/// Back to execute() after a beat: the step carries on at its own pace, not in the same tick.
 /datum/bot_step/work_circuit/proc/again(datum/bot_brain/bot, delay)
-	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay || rand(4, 8))
+	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay || BOT_CIRCUIT_BEAT)
 	return GOAL_STEP_PENDING
 
+/// What the timer calls: runs the step again if the goal is still the same, and ends it on anything other than PENDING.
 /datum/bot_step/work_circuit/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return
@@ -588,7 +648,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 	if(G.made)
 		return finish_assembly(bot, G, P)
 	if(!bot.owner.Adjacent(P))
-		if(fetches >= 12)
+		if(fetches >= BOT_CIRCUIT_FETCHES_MAX)
 			return GOAL_STEP_FAIL
 		fetches++
 		return bot.suspend_goal_for(new /datum/bot_goal/walk_up_to(P)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
@@ -606,13 +666,13 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 		for(var/obj/item/electronic_assembly/E in get_turf(P))
 			if(!(E in G.already_there))
 				G.made = E
-				GLOB.bot_circuit_makers[E] = WEAKREF(bot)
+				bot_note_circuit_made(E, null, bot)
 				bot_log(bot, "the printer's done: [E]")
 				return again(bot)
 		if(!P.cloning || world.time > G.print_started + BOT_CIRCUIT_PRINT_WAIT)
 			bot_log(bot, "the print never came out")
 			return GOAL_STEP_FAIL
-		return again(bot, 2 SECONDS)
+		return again(bot, BOT_CIRCUIT_WATCH_GAP)
 	// The advanced designs disk.
 	if(!P.upgraded)
 		var/obj/item/disk/integrated_circuit/upgrade/advanced/disk = bot.find_circuit_supply(/obj/item/disk/integrated_circuit/upgrade/advanced)
@@ -662,7 +722,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 	if(!G.loaded)
 		bot.human_pause(P)
 		bot.telemetry_ui_action(P, "Load Program")
-		sleep(rand(15, 35)) //finding it in the notes, and the paste
+		sleep(BOT_CIRCUIT_PASTE_TIME) //finding it in the notes, and the paste
 		if(QDELETED(P) || !bot.owner.Adjacent(P) || P.cloning)
 			return GOAL_STEP_FAIL
 		P.program = program
@@ -684,7 +744,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 		return GOAL_STEP_FAIL
 	G.print_started = world.time
 	bot_log(bot, "printing the [G.design.name]")
-	return again(bot, 2 SECONDS)
+	return again(bot, BOT_CIRCUIT_WATCH_GAP)
 
 /// The print in hand: the debugger over itself and onto the pins that want a person, then a cell and the screwdriver (a wall-mounted
 /// one gets those on the wall).
@@ -794,6 +854,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 // Putting it up
 // ---------------------------------------------------------------------------------------------
 
+/// A wall-mounted assembly it's made: set off to put it up in the room's best spot (bot_circuit_mount_spot()).
 /datum/bot_brain/proc/mount_circuit(obj/item/electronic_assembly/A, area/site, datum/bot_circuit_design/D)
 	if(QDELETED(A) || !site)
 		return
@@ -806,6 +867,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 	if(!assign_goal(G))
 		put_away(A)
 
+/// The goal: take an assembly to the floor beside a wall and put it up on it.
 /datum/bot_goal/mount_circuit
 	lawful = TRUE
 	doing = "putting something up on a wall"
@@ -840,12 +902,15 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 
 /// On the wall, the cell in, the panel shut, and the bolts wrenched down: a click each, back after each.
 /datum/bot_step/mount_circuit
+	/// Goes made so far (twelve at the most).
 	var/tries = 0
 
+/// Back to execute() after a beat (see work_circuit's again()).
 /datum/bot_step/mount_circuit/proc/again(datum/bot_brain/bot)
-	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), rand(4, 8))
+	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), BOT_CIRCUIT_BEAT)
 	return GOAL_STEP_PENDING
 
+/// What the timer calls (see work_circuit's carry_on()).
 /datum/bot_step/mount_circuit/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return
@@ -861,7 +926,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 /datum/bot_step/mount_circuit/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/mount_circuit/G = bot.current_goal
 	var/obj/item/electronic_assembly/wallmount/A = G?.assembly
-	if(!istype(G) || !istype(A) || QDELETED(A) || ++tries > 12)
+	if(!istype(G) || !istype(A) || QDELETED(A) || ++tries > BOT_CIRCUIT_MOUNT_TRIES)
 		return GOAL_STEP_FAIL
 	if(A in bot.owner.GetAllContents())
 		if(get_turf(bot.owner) != G.target)
@@ -884,7 +949,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 			return bot.seek_tool_for_obstacle(/obj/item/wrench) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 		if(!bot.use_tool_on(W, A))
 			return GOAL_STEP_FAIL
-		sleep(25) //the bolts take a moment
+		sleep(BOT_CIRCUIT_BOLT_TIME) //the bolts take a moment
 		return A.anchored ? GOAL_STEP_SUCCESS : again(bot)
 	return GOAL_STEP_SUCCESS
 
@@ -892,6 +957,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 // The pocket pal, now and then
 // ---------------------------------------------------------------------------------------------
 
+/// The duty: now and then a bot with a pocket pal presses its button, for the line it says.
 /datum/bot_duty/circuit_gadget
 	name = "playing with a gadget"
 	tier = BOT_DUTY_LEISURE
@@ -909,7 +975,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 	bot.telemetry_shortcut("attack_self", A, null)
 	A.attack_self(bot.owner)
 	bot_log(bot, "pressed the button on [A]")
-	addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, put_away), A), rand(20, 40))
+	addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, put_away), A), BOT_CIRCUIT_PAL_HOLD)
 	return FALSE //nothing to see through: back to whatever it was doing
 
 // ---------------------------------------------------------------------------------------------
@@ -927,7 +993,7 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 	if(!T || T.z != owner.z || world.time < next_security_call_time)
 		return
 	var/mob/living/carbon/human/named
-	for(var/mob/living/carbon/human/H in view(7, T))
+	for(var/mob/living/carbon/human/H in view(BOT_CIRCUIT_ALARM_SIGHT, T))
 		if(findtext(raw_message, H.name))
 			named = H
 			break
@@ -945,27 +1011,29 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 		bot_say(owner, ":s Responding to the [A.name] in [get_area_name(T, TRUE)].")
 		bot_tally("alarms answered")
 
+/// An officer answering a motion alarm: sees who is in the room when it gets there.
 /datum/bot_goal/respond_to_call/alarm
 	var/area/alarm_area
 
 /// There, a look at who's in the room: anybody who's got no business there is told to get out, and arrested if they're still there.
 /datum/bot_goal/respond_to_call/alarm/on_success(datum/bot_brain/bot)
 	. = ..()
-	for(var/mob/living/carbon/human/H in view(7, bot.owner))
+	for(var/mob/living/carbon/human/H in view(BOT_CIRCUIT_ALARM_SIGHT, bot.owner))
 		if(H == bot.owner || H.stat == DEAD || H.handcuffed || get_area(H) != alarm_area)
 			continue
 		if(bot_card_opens_area(H.get_idcard(TRUE), alarm_area) || (H.mind?.assigned_role in GLOB.security_positions))
 			continue
 		bot.owner.face_atom(H)
 		bot_say(bot.owner, "[H.name], you're not meant to be in here. Out.")
-		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, alarm_trespass_check), WEAKREF(H), alarm_area), 10 SECONDS)
+		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, alarm_trespass_check), WEAKREF(H), alarm_area), BOT_CIRCUIT_TRESPASS_WAIT)
 		return
 
+/// Ten seconds after somebody was told to get out of the room: still there, so charged and arrested.
 /datum/bot_brain/proc/alarm_trespass_check(datum/weakref/ref, area/where)
 	var/mob/living/carbon/human/H = ref?.resolve()
 	if(!H || QDELETED(owner) || owner.stat != CONSCIOUS || get_area(H) != where || H.handcuffed)
 		return
-	file_crime(H, bot_trespass_charge(where, world.time < H.bot_broke_in_at + 5 MINUTES), "Set off the motion alarm in [get_area_name(where, TRUE)] and stayed.", BOT_CRIME_MINOR)
+	file_crime(H, bot_trespass_charge(where, world.time < H.bot_broke_in_at + BOT_CIRCUIT_BROKE_IN_WINDOW), "Set off the motion alarm in [get_area_name(where, TRUE)] and stayed.", BOT_CRIME_MINOR)
 	begin_arrest(H)
 
 #undef BOT_CIRCUIT_SETTLE_IN
@@ -974,3 +1042,15 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 #undef BOT_CIRCUIT_MAX_GREETERS
 #undef BOT_CIRCUIT_MAX_PER_BOT
 #undef BOT_CIRCUIT_PRINT_WAIT
+#undef BOT_CIRCUIT_SITE_RESERVE
+#undef BOT_CIRCUIT_CRATE_GAP
+#undef BOT_CIRCUIT_FETCHES_MAX
+#undef BOT_CIRCUIT_MOUNT_TRIES
+#undef BOT_CIRCUIT_ALARM_SIGHT
+#undef BOT_CIRCUIT_TRESPASS_WAIT
+#undef BOT_CIRCUIT_BROKE_IN_WINDOW
+#undef BOT_CIRCUIT_BEAT
+#undef BOT_CIRCUIT_PASTE_TIME
+#undef BOT_CIRCUIT_BOLT_TIME
+#undef BOT_CIRCUIT_WATCH_GAP
+#undef BOT_CIRCUIT_PAL_HOLD

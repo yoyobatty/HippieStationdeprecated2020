@@ -15,7 +15,25 @@
 // so they're NOT safely referenceable by name from a file compiled after them - their
 // literal values are hardcoded below instead, each labelled with the macro name they
 // correspond to (confirmed via source read, not assumed from general SS13 knowledge).
+//
+// Entry points: try_engineering_round() (bot_brain.dm's idle check, every 5-15 s, for a Station Engineer or the Chief Engineer) assigns the first goal in
+// its checklist that has anything to do, and every goal's on_success() chains the next with continue_engineering_round(). /datum/bot_duty/engine_alarm (urgent,
+// interrupts) answers emitters down on a running engine. The SMES set-up and containment_steady() (the accelerator waits for the field) are the end of the file.
 
+/// How long an emitter-down call on the engineering channel is still heard of.
+#define BOT_EMITTERS_DOWN_HEARD (3 MINUTES)
+/// How long an engine part an engineer couldn't get at is let be before it's tried again (1-2 minutes).
+#define BOT_ENGINE_PART_REST rand(1 MINUTES, 2 MINUTES)
+/// How far from its console the accelerator's parts lie.
+#define BOT_PA_RANGE 4
+/// How near the tesla's cage a ball counts as caged.
+#define BOT_TESLA_CAGE_RANGE 10
+/// How far an engineer sees for itself that an emitter's off.
+#define BOT_EMITTER_SIGHT 7
+/// How far from the crystal a rad collector counts as the engine's own grid.
+#define BOT_SM_GRID_RANGE 8
+
+/// Station Engineer or Chief Engineer (the same test as is_power_engineer_job(), engineer_gear.dm).
 /datum/bot_brain/proc/is_engineer_job()
 	var/role = work_role()
 	return role == "Station Engineer" || role == "Chief Engineer"
@@ -37,9 +55,11 @@ GLOBAL_LIST_EMPTY(bot_removed_singularity_generators)
 /datum/bot_goal/assemble_pa_part
 	exclusive = TRUE
 
+/// Switching the accelerator on, once everything else is ready (find_ready_pa_console()).
 /datum/bot_goal/activate_particle_accelerator
 	exclusive = TRUE
 
+/// Anchoring, joining and switching on one of the tesla's emitters.
 /datum/bot_goal/activate_tesla_emitter
 	exclusive = TRUE
 
@@ -52,9 +72,11 @@ GLOBAL_LIST_EMPTY(bot_removed_singularity_generators)
 /datum/bot_goal/wrench_grounding_rod
 	exclusive = TRUE
 
+/// Closing the engine's radiation shutters from outside, once the accelerator's live.
 /datum/bot_goal/close_engine_shutters
 	exclusive = TRUE
 
+/// The nearest particle accelerator console within BOT_ENGINE_REACH.
 /datum/bot_brain/proc/find_pa_console()
 	var/obj/machinery/particle_accelerator/control_box/best
 	var/best_dist
@@ -102,7 +124,7 @@ GLOBAL_VAR(bot_tesla_site)
 	if(!site)
 		return null
 	for(var/obj/singularity/energy_ball/ball in GLOB.singularities)
-		if(!QDELETED(ball) && ball.z == site.z && get_dist(ball, site) <= 10)
+		if(!QDELETED(ball) && ball.z == site.z && get_dist(ball, site) <= BOT_TESLA_CAGE_RANGE)
 			return site
 	return null
 
@@ -119,7 +141,7 @@ GLOBAL_VAR(bot_tesla_site)
 	var/turf/site = bot_caged_tesla_site()
 	if(!site)
 		return FALSE
-	var/heard = GLOB.bot_emitters_down_called && world.time < GLOB.bot_emitters_down_called + 3 MINUTES
+	var/heard = GLOB.bot_emitters_down_called && world.time < GLOB.bot_emitters_down_called + BOT_EMITTERS_DOWN_HEARD
 	for(var/obj/machinery/power/emitter/anchored/E as anything in bot_instances_of(/obj/machinery/power/emitter/anchored))
 		if(E.z != site.z || E.state != 2 || get_dist(site, E) > BOT_ENGINE_LOCAL_REACH) //EMITTER_WELDED
 			continue
@@ -127,7 +149,7 @@ GLOBAL_VAR(bot_tesla_site)
 			return TRUE
 		if(E.active)
 			continue
-		if(!bot || heard || (bot.owner.z == E.z && get_dist(bot.owner, E) <= 7 && (E in view(7, bot.owner))))
+		if(!bot || heard || (bot.owner.z == E.z && get_dist(bot.owner, E) <= BOT_EMITTER_SIGHT && (E in view(BOT_EMITTER_SIGHT, bot.owner))))
 			return TRUE
 	return FALSE
 
@@ -183,7 +205,7 @@ GLOBAL_VAR(bot_tesla_site)
 		return null
 	if(CB.construction_state < 3)
 		return CB
-	for(var/obj/structure/particle_accelerator/P in range(4, CB))
+	for(var/obj/structure/particle_accelerator/P in range(BOT_PA_RANGE, CB))
 		if(P.construction_state < 3)
 			return P
 	return null
@@ -206,7 +228,7 @@ GLOBAL_VAR(bot_tesla_site)
 	if(CB.construction_state < 3)
 		bot_log_verbose(src, "find_ready_pa_console: [CB] construction_state=[CB.construction_state], not complete")
 		return null
-	for(var/obj/structure/particle_accelerator/P in range(4, CB))
+	for(var/obj/structure/particle_accelerator/P in range(BOT_PA_RANGE, CB))
 		if(P.construction_state < 3)
 			bot_log_verbose(src, "find_ready_pa_console: [P] construction_state=[P.construction_state], not complete")
 			return null
@@ -431,6 +453,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 		bot_log(src, "starting the accelerator with [loose] still loose: nobody could get to it")
 	return TRUE
 
+/// The nearest tesla coil that isn't wrenched down (strict: ignoring who else has it and what has failed).
 /datum/bot_brain/proc/find_unanchored_tesla_coil(strict = FALSE)
 	var/turf/anchor = tesla_component_anchor()
 	if(!anchor) //tesla generator gone - see tesla_component_anchor()'s comment
@@ -451,6 +474,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 			best_dist = dist
 	return best
 
+/// The nearest grounding rod that isn't wrenched down (strict as for the coil).
 /datum/bot_brain/proc/find_unanchored_grounding_rod(strict = FALSE)
 	var/turf/anchor = tesla_component_anchor()
 	if(!anchor) //tesla generator gone - see tesla_component_anchor()'s comment
@@ -616,6 +640,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 #undef BOT_ENGINE_REACH
 #undef BOT_ENGINE_LOCAL_REACH
 
+/// The tesla's checklist in order: the goal for the first part that has anything to do. TRUE if one was set going.
 /datum/bot_brain/proc/try_engineering_round()
 	if(!is_engineer_job())
 		return FALSE
@@ -815,7 +840,9 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	target = bot.find_incomplete_tesla_emitter()
 
 /datum/bot_goal/activate_tesla_emitter/get_strategies(datum/bot_brain/bot)
-	return list(new /datum/bot_strategy/activate_emitter())
+	var/datum/bot_strategy/activate_emitter/S = new
+	S.steps = bot.emitter_approach_steps(target, lawful) + new /datum/bot_step/activate_emitter()
+	return list(S)
 
 /datum/bot_goal/activate_tesla_emitter/on_success(datum/bot_brain/bot)
 	bot.continue_engineering_round()
@@ -829,14 +856,26 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // field generators/coils/rods behind it in the checklist.
 /datum/bot_goal/activate_tesla_emitter/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /datum/bot_strategy/activate_emitter/New()
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/stand_clear_of_emitter(), new /datum/bot_step/activate_emitter())
 
+/// The longest walk, in steps, from the muzzle round to the side of an emitter before it's switched on: a step or two aside, not a lap of the room.
+#define BOT_EMITTER_SIDESTEP_MAX 6
+/// How far along an emitter's line of fire emitter_line_occupied() looks for somebody.
+#define BOT_EMITTER_LINE_LOOK 24
+
 /// Off the tile in front of it before it's switched on: an emitter fires straight out of its muzzle into whoever is
 /// there. A Chief Engineer switched one on from that tile, took four beams walking away and died of them.
+/// Only to a side the bot can walk to: on Meta the third supermatter emitter's far side is only reachable across the other two
+/// emitters' beams. An engineer already at its muzzle set off for that side, found no way, and gave the emitter up with its hand a
+/// tile from the switch; the beams then shut the muzzle off too and three engineers retried it every couple of minutes for the rest
+/// of the shift (bm5_ev1 run10, Sage Whitlock, Marlow Singh, Drew Halvorsen). With no side to go to it switches it on from the muzzle,
+/// if there's a tile off the line of fire to step to the moment it's on (try_step_out_of_beam(), bot_hazards.dm: an emitter fires on
+/// its next process, and a bot that has to walk away along the beam takes the burst, as a Chief Engineer did and died). With neither,
+/// the emitter is left.
 /datum/bot_step/stand_clear_of_emitter/execute(datum/bot_brain/bot)
 	var/obj/machinery/power/emitter/E = bot.current_goal?.target
 	if(!E || QDELETED(E))
@@ -844,11 +883,74 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	var/turf/muzzle = get_step(E, E.dir)
 	if(get_turf(bot.owner) != muzzle)
 		return GOAL_STEP_SUCCESS
-	for(var/turf/open/beside in get_adjacent_open_turfs(E))
-		if(beside != muzzle && !is_blocked_turf(beside, TRUE))
-			bot.pursue(beside, "goal", force = TRUE)
-			return GOAL_STEP_PENDING
+	var/turf/side = bot.emitter_side_to_stand(E, muzzle, bot.current_goal?.lawful, BOT_EMITTER_SIDESTEP_MAX)
+	if(side)
+		bot.pursue(side, "goal", force = TRUE)
+		return GOAL_STEP_PENDING
+	if(!bot.muzzle_has_a_way_off(E, muzzle))
+		bot_log(bot, "[E]'s muzzle has no way off it but along the beam - leaving it")
+		return GOAL_STEP_FAIL
 	return GOAL_STEP_SUCCESS
+
+/// Whether a tile beside the muzzle is free to step to out of the line of fire: open, clear, not on the beam's axis and not under another
+/// emitter's beam.
+/datum/bot_brain/proc/muzzle_has_a_way_off(obj/machinery/power/emitter/E, turf/muzzle)
+	for(var/direction in GLOB.cardinals)
+		if(direction == E.dir || direction == turn(E.dir, 180))
+			continue
+		var/turf/open/off = get_step(muzzle, direction)
+		if(istype(off) && !isspaceturf(off) && !is_blocked_turf(off, TRUE) && !GLOB.bot_hazard_turfs[off] && !bot_turf_is_deadly(off))
+			return TRUE
+	return FALSE
+
+/// The tile beside the emitter or behind it (anywhere but its muzzle, where its beam goes first) that's the shortest walk from where this bot
+/// stands, off the lines of fire up now. Null if there is none, or none within `max_steps` (0: any distance). `lawful`: whether the walk keeps to
+/// the everyday rules (to be kept off live beams, as the goal's own route will be: a goal's get_strategies() runs before it's the current goal).
+/datum/bot_brain/proc/emitter_side_to_stand(obj/machinery/power/emitter/E, turf/muzzle, lawful, max_steps = 0)
+	var/obj/item/card/id/id_card = owner.get_idcard(TRUE)
+	var/best_steps
+	begin_reach_scope() //the routes to each side share one flood (bot_path_to(), bot_pathing_permissive.dm)
+	for(var/turf/open/beside in get_adjacent_open_turfs(E))
+		if(beside == muzzle || is_blocked_turf(beside, TRUE) || GLOB.bot_hazard_turfs[beside])
+			continue
+		var/steps = 0
+		if(beside != get_turf(owner))
+			pathing_no_tailgating = lawful && !is_shut_in() //the rules the walk itself will follow (try_path_to_no_climb())
+			var/list/path = bot_path_to(beside, /turf/proc/Distance_cardinal, /turf/proc/bot_reachable_strict, id_card, !can_path_through_space())
+			pathing_no_tailgating = FALSE
+			steps = length(path)
+			if(!steps || (max_steps && steps > max_steps))
+				continue
+		if(isnull(best_steps) || steps < best_steps)
+			best_steps = steps
+			. = beside
+	end_reach_scope()
+
+/// Whether anybody's stood in an emitter's line of fire, the straight run out from its muzzle to the first thing that would stop the beam
+/// (as bot_mark_beam() follows it, bot_hazards.dm): the first shots of one switched on go there. The supermatter's emitters are lit one by one
+/// by whoever's free, and that one isn't next while there's somebody in front of it, in the room or passing through.
+/proc/emitter_line_occupied(obj/machinery/power/emitter/E)
+	var/turf/T = get_turf(E)
+	for(var/i in 1 to BOT_EMITTER_LINE_LOOK)
+		T = get_step(T, E.dir)
+		if(!T || T.density)
+			return FALSE
+		for(var/mob/living/L in T)
+			if(L.stat != DEAD)
+				return TRUE
+		for(var/obj/O in T)
+			if(O.density)
+				return FALSE
+	return FALSE
+
+/// How it goes to an emitter to switch it on or off: to the tile beside it or behind it that it can walk to (emitter_side_to_stand()), not to
+/// the nearest tile of the lot, which is the muzzle on the side it comes from. On Meta the engineers went in to the third emitter's muzzle with
+/// the other two already firing, and the two beams shut it in (bm5_ev1 run10); behind it is outside the room's beams. Then off the muzzle if it
+/// ends up on it.
+/datum/bot_brain/proc/emitter_approach_steps(obj/machinery/power/emitter/E, lawful)
+	var/datum/bot_step/move_to/walk = new
+	walk.step_target = emitter_side_to_stand(E, get_step(E, E.dir), lawful) //null: the nearest tile, as before
+	return list(walk, new /datum/bot_step/stand_clear_of_emitter())
 
 /datum/bot_strategy/activate_emitter/is_feasible(datum/bot_brain/bot)
 	return TRUE
@@ -859,6 +961,10 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 		return GOAL_STEP_FAIL
 	if(!bot.owner.Adjacent(E))
 		return GOAL_STEP_FAIL
+	bot.human_pause(E) //a look at it, and the switch: not in the tick it got there (sm_work() does the same for the supermatter's)
+	if(QDELETED(E) || !bot.owner.Adjacent(E))
+		return GOAL_STEP_FAIL
+	bot.telemetry_ui_action(E, "switch on")
 	E.anchored = TRUE
 	E.state = 2 //EMITTER_WELDED
 	E.connect_to_network()
@@ -916,7 +1022,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // See activate_tesla_emitter/on_give_up() above - same fix, same reason.
 /datum/bot_goal/activate_field_generator/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /datum/bot_strategy/activate_field_gen/New()
 	. = ..()
@@ -961,7 +1067,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // See activate_tesla_emitter/on_give_up() (above) - same fix, same reason.
 /datum/bot_goal/wrench_tesla_coil/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /// A part that isn't on a floor, and the tile of floor beside it to get it onto, or null if it's fine where it is. A wrench won't
 /// secure anything to lattice ("needs to be on the floor to be secured!"), and these get shoved off the plating: every wrench on
@@ -986,9 +1092,11 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 /datum/bot_strategy/drag_then_wrench/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
+/// Taking hold of a part that's slipped off the plating and walking off the tile so that it comes on to the floor.
 /datum/bot_step/paced/drag_onto_floor
 	max_clicks = 6
 	var/obj/machinery/part
+	/// The floor tile it's to come to rest on.
 	var/turf/spot
 
 /datum/bot_step/paced/drag_onto_floor/New(obj/machinery/P, turf/S)
@@ -1075,7 +1183,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // See activate_tesla_emitter/on_give_up() (above) - same fix, same reason.
 /datum/bot_goal/wrench_grounding_rod/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /datum/bot_strategy/wrench_rod/New()
 	. = ..()
@@ -1109,8 +1217,10 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // escorting a patient to a sleeper - see treat_patient.dm), not just nudged aside.
 // ============================================================
 
+/// The goal: the stray singularity generator dragged out of the engine room, to Secure Storage if that can be opened.
 /datum/bot_goal/remove_singularity_generator
 	exclusive = TRUE
+	/// Where it's left, when there's no storage to put it in.
 	var/turf/destination
 	// Two DISTINCT poddoor-gated rooms exist near this engine, confirmed via the map's
 	// own key legend - "Secure Storage" (id-matched button/door pair) holds the LIVE
@@ -1122,12 +1232,14 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	// GENERATOR's own room, independent of name, while find_engine_secure_storage()
 	// finds the (different) drop-off room by name.
 	var/obj/machinery/door/poddoor/entry_door
+	/// The button that opens the generator's own room.
 	var/obj/machinery/button/door/entry_button
 	// The drop-off point and its matching button, if either exists near this engine room
 	// - see find_engine_secure_storage()/find_matching_door_button() above. Both null
 	// falls back to the old "just drag it clear of the engine room" behavior via plain
 	// `destination`.
 	var/obj/machinery/door/poddoor/storage_door
+	/// The button that opens the storage it's taken to.
 	var/obj/machinery/button/door/storage_button
 
 /datum/bot_goal/remove_singularity_generator/resolve_target(datum/bot_brain/bot)
@@ -1176,11 +1288,13 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 /datum/bot_goal/remove_singularity_generator/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
+/// The route: the doors opened and the generator taken, in as many phases as the doors need.
 /datum/bot_strategy/remove_singgen
 	var/obj/machinery/door/poddoor/entry_door
 	var/obj/machinery/door/poddoor/storage_door
+	/// Where it's left, when there's no storage.
 	var/turf/destination
 
 // Builds up to 4 phases, each only included if actually needed:
@@ -1262,6 +1376,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // own density right up until then.
 // ============================================================
 
+/// Pressing a door's button to open it (and not when the door's open already: the button toggles).
 /datum/bot_step/press_door_button
 	var/atom/step_target
 	/// The door this press is meant to open, where that's known. The button toggles, and the plan was made when the
@@ -1282,6 +1397,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	bot_log(bot, "pressed [T]")
 	return GOAL_STEP_SUCCESS
 
+/// Once the storage door's open: walk to the far side of it and drop the generator in.
 /datum/bot_step/move_to_storage
 	var/obj/machinery/door/poddoor/door
 
@@ -1366,7 +1482,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 // with no genuine route to it shouldn't be retried every single cycle either.
 /datum/bot_goal/close_engine_shutters/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /datum/bot_strategy/close_shutters/New()
 	. = ..()
@@ -1417,7 +1533,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	var/obj/machinery/power/supermatter_crystal/crystal = station_crystal()
 	if(!crystal)
 		return null
-	for(var/obj/machinery/power/rad_collector/C in orange(8, crystal))
+	for(var/obj/machinery/power/rad_collector/C in orange(BOT_SM_GRID_RANGE, crystal))
 		if(C.anchored && C.powernet)
 			return C.powernet
 	return null
@@ -1428,6 +1544,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 /datum/bot_brain/proc/smes_feeds_itself(obj/machinery/power/smes/S)
 	return S.terminal && S.terminal.powernet == S.powernet
 
+/// The nearest SMES of the engine's that isn't yet charging and discharging at its top rate.
 /datum/bot_brain/proc/find_unset_engine_smes()
 	// On a map with no tesla there's nothing to stay near, so it's the SMES the collectors feed. This used to give up
 	// without an anchor: a supermatter map's SMES stayed on 50 kW out, and Endo lost a third of its APCs by the half hour
@@ -1455,6 +1572,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 			best_dist = dist
 	return best
 
+/// The goal: an engine SMES to full input and output, as the panel's buttons do it.
 /datum/bot_goal/configure_smes
 	exclusive = TRUE
 	doing = "setting up the SMES"
@@ -1472,7 +1590,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 
 /datum/bot_goal/configure_smes/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.failed_engine_parts, target, world.time + rand(600, 1200))
+		LAZYSET(bot.failed_engine_parts, target, world.time + BOT_ENGINE_PART_REST)
 
 /datum/bot_strategy/configure_smes/is_feasible(datum/bot_brain/bot)
 	return TRUE
@@ -1538,3 +1656,11 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 #undef BOT_CONTAINMENT_REACH
 #undef BOT_CONTAINMENT_STEADY_TIME
 #undef BOT_CONTAINMENT_MIN_CHARGE
+#undef BOT_EMITTER_SIDESTEP_MAX
+#undef BOT_EMITTER_LINE_LOOK
+#undef BOT_EMITTERS_DOWN_HEARD
+#undef BOT_ENGINE_PART_REST
+#undef BOT_PA_RANGE
+#undef BOT_TESLA_CAGE_RANGE
+#undef BOT_EMITTER_SIGHT
+#undef BOT_SM_GRID_RANGE

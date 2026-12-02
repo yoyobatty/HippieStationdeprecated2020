@@ -7,11 +7,26 @@
 //  - Its upload and core: anybody in there who shouldn't be, to Security.
 //  - The shuttle: a crew dying with nobody left in Command to call it, called from the core.
 // Subverted with a law naming somebody to go for, it bolts them in wherever it sees them, and doesn't open a door for them again.
+//
+// Entry points: /datum/bot_silicon/ai/think() (silicon.dm's AI loop, every 2 s) calls one of the watch_*() procs every BOT_AI_WATCH_GAP:
+// each looks at the world the way an AI at its core does (alarms, cameras, the crew monitor) and calls what it finds out on the right radio channel
+// (say_it()), dispatching Security or the nearest engineering cyborg (send_engi_borg()). fresh() keeps each thing from being called twice in three minutes.
 
 /// Between rounds of the alarms.
 #define BOT_AI_WATCH_GAP (6 SECONDS)
 /// Before the same thing is called out again.
 #define BOT_AI_REPEAT (3 MINUTES)
+/// The air pressure, in kPa, an alarm's room is called over, and how soon after a hit a fight is still news.
+#define BOT_AI_PRESSURE_ALARM 70
+#define BOT_AI_FIGHT_WINDOW (10 SECONDS)
+/// The station's reserves, in percent, under which Engineering is told.
+#define BOT_AI_POWER_LOW 15
+/// How long a crew a third dead goes uncalled before the AI calls the shuttle, and how long it waits to try again.
+#define BOT_AI_DECIMATED_WAIT (4 MINUTES)
+#define BOT_AI_DECIMATED_REST (5 MINUTES)
+/// How long the doors it bolted round somebody its laws name stay bolted, and how far round them it reaches.
+#define BOT_AI_HUNT_LOCKDOWN (2 MINUTES)
+#define BOT_AI_BOLT_RANGE 12
 
 /datum/bot_silicon/ai
 	var/next_watch = 0
@@ -24,6 +39,7 @@
 	/// Rooms it's called low pressure in, until their alarm clears.
 	var/list/pressure_called
 
+/// Its look at the station, one thing a look: a Syndicate suit on camera, fires, hull breaches, pressure, fights, criticals on the crew monitor, its own rooms, the power; then the shuttle.
 /datum/bot_silicon/ai/think()
 	. = ..()
 	if(world.time < next_watch || QDELETED(owner) || owner.stat != CONSCIOUS)
@@ -79,12 +95,14 @@
 		return TRUE
 	return FALSE
 
+/// Whether this call is new: TRUE and noted for BOT_AI_REPEAT if it hasn't been made about this key lately, FALSE if it has.
 /datum/bot_silicon/ai/proc/fresh(key)
 	if(LAZYACCESS(called_about, key) > world.time)
 		return FALSE
 	LAZYSET(called_about, key, world.time + BOT_AI_REPEAT)
 	return TRUE
 
+/// A fire in a room with an alarm or a camera on it: the room called out on the common channel, the nearest engineering cyborg sent.
 /datum/bot_silicon/ai/proc/watch_fires()
 	var/list/seen = list()
 	for(var/obj/effect/hotspot/H as anything in SSair.hotspots)
@@ -148,7 +166,7 @@
 				pressure_called -= A
 			continue
 		var/turf/open/T = get_turf(alarm)
-		if(!istype(T) || T.return_air().return_pressure() > 70 || (A in pressure_called))
+		if(!istype(T) || T.return_air().return_pressure() > BOT_AI_PRESSURE_ALARM || (A in pressure_called))
 			continue
 		LAZYADD(pressure_called, A)
 		note("pressure dropping in [A.name]")
@@ -179,7 +197,7 @@
 /// A fight on its cameras: whoever started on somebody, if it's not Security at work or somebody fighting a known antagonist.
 /datum/bot_silicon/ai/proc/watch_fights()
 	for(var/key in GLOB.bot_recent_aggression)
-		if(world.time - GLOB.bot_recent_aggression[key] > 10 SECONDS)
+		if(world.time - GLOB.bot_recent_aggression[key] > BOT_AI_FIGHT_WINDOW)
 			continue
 		var/split = findtext(key, ">")
 		var/mob/living/carbon/human/attacker = locate(copytext(key, 1, split))
@@ -223,9 +241,10 @@
 			return TRUE
 	return FALSE
 
+/// The station's power reserves under 15%: Engineering told once in a while.
 /datum/bot_silicon/ai/proc/watch_power()
 	var/power = bot_smes_percent(owner.z) //bot_chatter.dm
-	if(isnull(power) || power >= 15 || !fresh("power"))
+	if(isnull(power) || power >= BOT_AI_POWER_LOW || !fresh("power"))
 		return FALSE
 	note("power reserves at [power]%")
 	say_it(":e Power reserves at [power] percent. Engineering, check the engine.")
@@ -240,9 +259,9 @@
 	if(!decimated_since)
 		decimated_since = world.time
 		return
-	if(world.time < decimated_since + 4 MINUTES)
+	if(world.time < decimated_since + BOT_AI_DECIMATED_WAIT)
 		return
-	decimated_since = world.time + 5 MINUTES //not every look, if it doesn't go
+	decimated_since = world.time + BOT_AI_DECIMATED_REST //not every look, if it doesn't go
 	note("calling the shuttle: a third of the crew dead and nobody's called it")
 	SSshuttle.requestEvac(owner, "Heavy casualties. Crew evacuation required.")
 	if(E.mode == SHUTTLE_CALL)
@@ -257,13 +276,13 @@
 		var/list/bolted = bolt_room(get_area(T), T)
 		note("its laws name [H]: bolted [length(bolted)] doors round them in [get_area_name(T, TRUE)]")
 		if(length(bolted))
-			addtimer(CALLBACK(src, PROC_REF(lift_lockdown), bolted, get_area(T)), 2 MINUTES)
+			addtimer(CALLBACK(src, PROC_REF(lift_lockdown), bolted, get_area(T)), BOT_AI_HUNT_LOCKDOWN)
 		return
 
 /// Every door it can work on the edge of `A`, shut and bolted. The doors.
 /datum/bot_silicon/ai/proc/bolt_room(area/A, turf/near)
 	. = list()
-	for(var/obj/machinery/door/airlock/D in range(12, near))
+	for(var/obj/machinery/door/airlock/D in range(BOT_AI_BOLT_RANGE, near))
 		if(D.locked || !D.canAIControl(owner))
 			continue
 		var/on_the_edge = get_area(D) == A
@@ -282,3 +301,10 @@
 
 #undef BOT_AI_WATCH_GAP
 #undef BOT_AI_REPEAT
+#undef BOT_AI_PRESSURE_ALARM
+#undef BOT_AI_FIGHT_WINDOW
+#undef BOT_AI_POWER_LOW
+#undef BOT_AI_DECIMATED_WAIT
+#undef BOT_AI_DECIMATED_REST
+#undef BOT_AI_HUNT_LOCKDOWN
+#undef BOT_AI_BOLT_RANGE

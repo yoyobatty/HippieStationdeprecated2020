@@ -7,6 +7,20 @@
 //  - a mouse chewing through a cable (the usual cause) is recorded as a break; engineers "hear"
 //    about it after a short delay - the APC alarm / power monitor - or at once if it's in sight
 //  - they spot gaps themselves: a snipped bit of cable lying on plating between cable ends
+//
+// Entry points: try_cable_repair_round() (bot_brain.dm's idle check every 5-15 s, and /datum/bot_duty/engine_alarm's first answer) takes the
+// nearest break in GLOB.bot_cable_breaks that has come up on the alarms (or is in sight), claims it, and assigns /datum/bot_goal/repair_cable.
+// Breaks are written down by bot_note_cable_gone() (a cable deleted anywhere on the station) and by notice_cable_gaps() (a bit of cable seen
+// lying where a cable should be). A repair with no route rests 15 minutes, one given up 3.
+
+/// How far an engineer sees a break for itself, and a bit of cable lying where a cable should be.
+#define BOT_CABLE_SIGHT 7
+#define BOT_CABLE_PIECE_SIGHT 6
+/// How long a break with no route to it is let be, and one the engineer set off for and gave up on.
+#define BOT_CABLE_NO_ROUTE_REST (15 MINUTES)
+#define BOT_CABLE_GIVE_UP_REST (3 MINUTES)
+/// Between two calls on the engineering channel that the emitters are down.
+#define BOT_EMITTERS_DOWN_GAP (1 MINUTES)
 
 #define BOT_CABLE_NOTICE_DELAY_MIN 300 //30s-90s after a break before an engineer "hears" about it
 #define BOT_CABLE_NOTICE_DELAY_MAX 900
@@ -16,11 +30,14 @@
 GLOBAL_LIST_EMPTY(bot_cable_breaks)
 
 /datum/bot_brain
+	/// When the engineer last looked over the list of breaks (try_cable_repair_round()).
 	var/next_cable_check_time = 0
+	/// When it last looked for a gap in sight (notice_cable_gaps(), twice a second at the most).
 	var/next_cable_look_time = 0
 	/// turf -> world.time before which not to retry a failed repair there
 	var/list/failed_cable_repairs
 
+/// Writes down a cable gone from T: its type, when, and a 30-90 s wait before the engineers have heard of it.
 /proc/bot_record_cable_break(turf/T, cable_type)
 	if(!T || !cable_type)
 		return
@@ -51,12 +68,13 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 		return
 	for(var/turf/T in GLOB.bot_cable_breaks)
 		GLOB.bot_cable_breaks[T]["notice"] = 0
-	if(!GLOB.bot_emitters_down_called || world.time > GLOB.bot_emitters_down_called + 1 MINUTES)
+	if(!GLOB.bot_emitters_down_called || world.time > GLOB.bot_emitters_down_called + BOT_EMITTERS_DOWN_GAP)
 		GLOB.bot_emitters_down_called = world.time
 		bot_say(owner, ":e Emitters are down! Find the break and get them back on, the field won't last!")
 		bot_log(src, "the emitters are down")
 		bot_tally("emitters down")
 
+/// Picks the nearest break there's a way to, claims it and sets the goal going. TRUE if it did.
 /datum/bot_brain/proc/try_cable_repair_round()
 	if(!is_power_engineer_job())
 		return FALSE
@@ -76,7 +94,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 		var/datum/bot_brain/claimant = info["claim"]
 		if(claimant && claimant != src && !QDELETED(claimant) && world.time < info["claim_time"] + BOT_CABLE_CLAIM_TIME)
 			continue //another engineer is already on it
-		if(world.time < info["time"] + info["notice"] && !(T in view(7, owner)))
+		if(world.time < info["time"] + info["notice"] && !(T in view(BOT_CABLE_SIGHT, owner)))
 			continue //hasn't come up on the alarms yet, and not in sight
 		by_dist[T] = get_dist(owner, T)
 	for(var/turf/T in stale)
@@ -90,7 +108,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 		if(can_walk_lawfully_to(T))
 			best = T
 			break
-		LAZYSET(failed_cable_repairs, T, world.time + 15 MINUTES)
+		LAZYSET(failed_cable_repairs, T, world.time + BOT_CABLE_NO_ROUTE_REST)
 		if(++tries >= 3)
 			break
 	if(!best)
@@ -108,7 +126,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 	if(world.time < next_cable_look_time)
 		return
 	next_cable_look_time = world.time + 30
-	for(var/obj/item/stack/cable_coil/piece in view(6, owner))
+	for(var/obj/item/stack/cable_coil/piece in view(BOT_CABLE_PIECE_SIGHT, owner))
 		var/turf/T = piece.loc
 		if(!isturf(T) || T.intact || (T in GLOB.bot_cable_breaks) || (locate(/obj/structure/cable) in T))
 			continue
@@ -128,11 +146,14 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 
 // ---------------------------------------------------------------------------------------------
 
+/// Mending one break: pick up the bit left behind, set the coil's layer, click the plating.
 /datum/bot_goal/repair_cable
 	var/turf/break_turf
+	/// The cable type to lay there (its layer).
 	var/cable_type
 
 /datum/bot_goal/repair_cable/New(turf/T, type)
+	. = ..()
 	break_turf = T
 	cable_type = type
 
@@ -147,11 +168,12 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 	GLOB.bot_cable_breaks -= break_turf
 
 /datum/bot_goal/repair_cable/on_give_up(datum/bot_brain/bot)
-	LAZYSET(bot.failed_cable_repairs, break_turf, world.time + 3 MINUTES)
+	LAZYSET(bot.failed_cable_repairs, break_turf, world.time + BOT_CABLE_GIVE_UP_REST)
 	var/list/info = GLOB.bot_cable_breaks[break_turf]
 	if(info)
 		info["claim"] = null
 
+/// The one strategy: walk to the gap, get a coil, lay the cable; tried up to three times (laying live cable can fumble).
 /datum/bot_strategy/repair_cable
 	max_attempts = 3 //laying live cable bare-handed can shock and fumble it - try again
 
@@ -165,6 +187,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 /// Pick up the bit of cable left at the gap (what a player grabs first), or use a carried coil,
 /// or go and fetch one.
 /datum/bot_step/get_cable_coil
+	/// Whether a coil has been fetched yet: one trip for it, then the step gives up.
 	var/fetch_attempted = FALSE
 
 /datum/bot_step/get_cable_coil/execute(datum/bot_brain/bot)
@@ -219,3 +242,8 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 	coil.target_type = cable_type
 	coil.color = initial(layer.color)
 	telemetry_event("radial", list("item" = "[coil]", "choice" = "[initial(layer.color)] layer"))
+#undef BOT_CABLE_SIGHT
+#undef BOT_CABLE_PIECE_SIGHT
+#undef BOT_CABLE_NO_ROUTE_REST
+#undef BOT_CABLE_GIVE_UP_REST
+#undef BOT_EMITTERS_DOWN_GAP

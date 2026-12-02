@@ -12,6 +12,10 @@
 //  - Somebody into the bin. A traitor with a body on its hands and nobody looking, or a greytider who's knocked somebody flat,
 //    drags them to the nearest bin, stuffs them in and pulls the handle. Anybody stuffed in who can still move climbs out
 //    (mind_being_held(), bot_reflexes.dm); in the pipes there's nothing to do but wait.
+//
+// Entry points: try_bin_out_of_shut_in() (called from maybe_ask_to_be_let_out(), bot_doors.dm) and try_run_for_it() (bot_fighting.dm) assign
+// /datum/bot_goal/flush_self; /datum/bot_duty/stuff_in_bin (urgent, every 5-10 s) assigns /datum/bot_goal/stuff_in_bin for a traitor with a body, a greytider
+// with somebody it's beaten, and the death trap. what_holds_me() and mind_air_supply() are the brain's hooks that let a rider stay put in the bin.
 
 /// How long it's been shut in, asking to be let out, before it tries the bin.
 #define BOT_SHUT_IN_BIN_AFTER (3 MINUTES)
@@ -23,6 +27,26 @@
 #define BOT_DISPOSAL_ROUTE_KEEP (10 MINUTES)
 /// How long after a fight a greytider still thinks of putting who it beat in the bin.
 #define BOT_BIN_PRANK_TIME (30 SECONDS)
+/// The most pipe a trace follows from a bin before it calls the way out too long to be one.
+#define BOT_BIN_TRACE_STEPS 4000
+/// A bin whose landing is nearer than this to the bot isn't a way out.
+#define BOT_BIN_LANDING_MIN 4
+/// How long a worked-out way out of a landing is kept for a bot's card.
+#define BOT_BIN_WAY_OUT_KEEP (10 MINUTES)
+/// The most tiles the way-out flood looks at, and how many it needs to call the place open.
+#define BOT_BIN_FLOOD_TILES 150
+#define BOT_BIN_FLOOD_ENOUGH 80
+/// How far a bin can be for somebody shut in to go to it, and for somebody running to jump into it.
+#define BOT_BIN_SHUT_IN_REACH 20
+#define BOT_BIN_RUN_REACH 2
+/// How long it doesn't think of a bin again after a run that didn't come to one.
+#define BOT_BIN_RUN_REST (1 MINUTES)
+/// How long it gives the climb in, and the stuffing somebody in.
+#define BOT_BIN_CLIMB_TIME (5 SECONDS)
+#define BOT_BIN_STUFF_TIME (4 SECONDS)
+/// How far from somebody a bin is looked for to put them in, and how near a beaten foe must be to be put in one.
+#define BOT_BIN_BODY_REACH 10
+#define BOT_BIN_PRANK_REACH 6
 
 /obj/machinery/disposal/bin
 	/// Where somebody flushed from here comes out (bot_disposal_landing()): null for nowhere to stand.
@@ -55,7 +79,7 @@
 	var/turf/landing
 	var/steps = 0
 	while(length(ways))
-		if(++steps > 4000)
+		if(++steps > BOT_BIN_TRACE_STEPS)
 			return null
 		var/list/way = ways[length(ways)]
 		ways.len--
@@ -117,6 +141,7 @@
 		thrown_to = next
 	return at
 
+/// Whether somebody could land on this tile: open floor that isn't space, lava, a chasm, a mass driver or a live recycler.
 /proc/bot_disposal_safe_floor(turf/T)
 	if(!isopenturf(T) || isspaceturf(T) || islava(T) || ischasm(T) || istype(T, /turf/open/openspace))
 		return FALSE
@@ -152,7 +177,7 @@
 		if(locate(/mob/living) in B)
 			continue
 		var/turf/landing = bot_disposal_landing(B)
-		if(!landing || get_dist(landing, owner) < 4 || (region && region[landing]))
+		if(!landing || get_dist(landing, owner) < BOT_BIN_LANDING_MIN || (region && region[landing]))
 			continue
 		if(!landing_has_way_out(B, landing))
 			continue
@@ -174,7 +199,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	var/obj/item/card/id/card = owner.get_idcard(FALSE)
 	var/key = "[REF(B)]|[card ? jointext(card.access, ",") : ""]"
 	var/list/known = GLOB.bot_bin_way_out[key]
-	if(known && world.time < known[1] + 10 MINUTES)
+	if(known && world.time < known[1] + BOT_BIN_WAY_OUT_KEEP)
 		return known[2]
 	var/way_out = bot_flood_finds_way_out(landing, card)
 	GLOB.bot_bin_way_out[key] = list(world.time, way_out)
@@ -186,9 +211,9 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	seen[T] = TRUE //list(T = TRUE) would key the text "T"
 	var/list/queue = list(T)
 	var/i = 1
-	while(i <= length(queue) && i <= 150)
+	while(i <= length(queue) && i <= BOT_BIN_FLOOD_TILES)
 		var/turf/here = queue[i++]
-		if(istype(get_area(here), /area/hallway) || i >= 80)
+		if(istype(get_area(here), /area/hallway) || i >= BOT_BIN_FLOOD_ENOUGH)
 			return TRUE
 		for(var/d in GLOB.cardinals)
 			var/turf/next = get_step(here, d)
@@ -219,6 +244,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 			return TRUE
 	return FALSE
 
+/// After it's asked to be let out for a while, tries the bin as well (try_bin_out_of_shut_in()).
 /datum/bot_brain/maybe_ask_to_be_let_out()
 	. = ..()
 	try_bin_out_of_shut_in()
@@ -239,7 +265,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 		shut_in_since = world.time
 	if(world.time < shut_in_since + BOT_SHUT_IN_BIN_AFTER || world.time < next_bin_escape)
 		return FALSE
-	var/obj/machinery/disposal/bin/B = bin_to_escape_by(20, shut_in_region)
+	var/obj/machinery/disposal/bin/B = bin_to_escape_by(BOT_BIN_SHUT_IN_REACH, shut_in_region)
 	if(!B)
 		next_bin_escape = world.time + BOT_BIN_ESCAPE_REST
 		return FALSE
@@ -252,11 +278,11 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	. = ..()
 	if(!. || QDELETED(from) || riding_bin || world.time < next_bin_escape || !isturf(owner.loc) || get_dist(owner, from) > 3)
 		return
-	var/obj/machinery/disposal/bin/B = bin_to_escape_by(2, null, from)
+	var/obj/machinery/disposal/bin/B = bin_to_escape_by(BOT_BIN_RUN_REACH, null, from)
 	if(!B)
 		return
 	if(!prob(30 + 50 * competence))
-		next_bin_escape = world.time + 1 MINUTES
+		next_bin_escape = world.time + BOT_BIN_RUN_REST
 		return
 	drop_goals("into [B], away from [from]")
 	assign_goal(new /datum/bot_goal/flush_self(B, "running from [from]"))
@@ -271,6 +297,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	if(owner.loc == riding_bin && istype(current_goal, /datum/bot_goal/flush_self))
 		return null
 
+/// Whether it's in a bin it climbed into, or in the pipes.
 /datum/bot_brain/proc/riding_disposals()
 	return istype(owner.loc, /obj/structure/disposalholder) || (riding_bin && owner.loc == riding_bin)
 
@@ -281,6 +308,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 		return
 	return ..()
 
+/// The goal: out of somewhere by the disposal bin, into it and flushed.
 /datum/bot_goal/flush_self
 	lawful = TRUE
 	exclusive = TRUE
@@ -289,7 +317,9 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	/// turned down the bin beside it 14 times as "somewhere I can't breathe", the room it was stood in.
 	braves_bad_air = TRUE
 	doing = "getting out by the disposal bin"
+	/// The bin it's getting into.
 	var/obj/machinery/disposal/bin/bin
+	/// Why, for the log and the telemetry ("shut in Chemistry", "running from Max").
 	var/why
 
 /datum/bot_goal/flush_self/New(obj/machinery/disposal/bin/B, reason)
@@ -321,7 +351,9 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 /datum/bot_step/paced/ride_disposals
 	max_clicks = 3
 	var/obj/machinery/disposal/bin/bin
+	/// When it started climbing in: it gives that five seconds.
 	var/climbing_since = 0
+	/// When it was in: it waits up to BOT_BIN_RIDE_WAIT for the flush.
 	var/in_since = 0
 
 /datum/bot_step/paced/ride_disposals/start(datum/bot_brain/bot)
@@ -350,7 +382,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	if(in_since)
 		return FALSE //out of it: finish() says where
 	if(climbing_since)
-		if(world.time > climbing_since + 5 SECONDS)
+		if(world.time > climbing_since + BOT_BIN_CLIMB_TIME)
 			return FALSE //it never got in
 		wait_for = 5
 		return TRUE
@@ -384,10 +416,12 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 /datum/bot_brain
 	/// Who it beat last, as a weakref, and when: a greytider may yet put them in the bin.
 	var/datum/weakref/beaten_foe
+	/// When it beat that foe (after_the_fight()).
 	var/beaten_foe_at = 0
 	/// A body it's made, as a weakref: a traitor gets it out of sight.
 	var/datum/weakref/body_to_hide
 
+/// Remembers who it's just beaten and when: a greytider may yet put them in a bin (someone_to_bin()).
 /datum/bot_brain/after_the_fight(mob/living/foe)
 	. = ..()
 	if(ishuman(foe) && foe.stat != DEAD)
@@ -408,7 +442,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 /datum/bot_brain/proc/someone_to_bin()
 	if(is_bot_traitor())
 		var/mob/living/carbon/human/body = body_to_hide?.resolve()
-		if(!istype(body) || body.stat != DEAD || !isturf(body.loc) || get_dist(body, owner) > 10 || body.z != owner.z)
+		if(!istype(body) || body.stat != DEAD || !isturf(body.loc) || get_dist(body, owner) > BOT_BIN_BODY_REACH || body.z != owner.z)
 			body_to_hide = null
 		else if(!watched_by_anyone()) //goals/traitor.dm
 			return body
@@ -417,7 +451,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 		return at_mercy
 	if(greytider && world.time < beaten_foe_at + BOT_BIN_PRANK_TIME)
 		var/mob/living/carbon/human/H = beaten_foe?.resolve()
-		if(istype(H) && H.stat != DEAD && isturf(H.loc) && get_dist(H, owner) <= 6 && H.z == owner.z && !H.buckled && H.incapacitated() && !bot_is_officer(H))
+		if(istype(H) && H.stat != DEAD && isturf(H.loc) && get_dist(H, owner) <= BOT_BIN_PRANK_REACH && H.z == owner.z && !H.buckled && H.incapacitated() && !bot_is_officer(H))
 			return H
 	return null
 
@@ -430,7 +464,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 		if(QDELETED(B) || B.z != victim.z || (B.stat & BROKEN) || B.panel_open || !B.trunk || (locate(/mob/living) in B))
 			continue
 		var/dist = get_dist(victim, B)
-		if(dist > 10 || (best && dist >= best_dist))
+		if(dist > BOT_BIN_BODY_REACH || (best && dist >= best_dist))
 			continue
 		if(gym_run && get_area(B) != get_area(owner))
 			continue
@@ -463,6 +497,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 	bot.beaten_foe = null
 	return bot.assign_goal(new /datum/bot_goal/stuff_in_bin(victim, B))
 
+/// The goal: drag a body or somebody out cold to a bin, stuff them in, pull the handle.
 /datum/bot_goal/stuff_in_bin
 	exclusive = TRUE
 	doing = "putting somebody in the disposals"
@@ -499,6 +534,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 /// Beside the bin with them in tow: in they go, and the handle down.
 /datum/bot_step/paced/stuff_in_bin
 	max_clicks = 4
+	/// When it started stuffing them in: four seconds, then it gives up.
 	var/stuffing_since = 0
 
 /datum/bot_step/paced/stuff_in_bin/start(datum/bot_brain/bot)
@@ -524,7 +560,7 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 				bot_say(bot.owner, pick("Special delivery!", "Bye!", "Off to the dump with you.", "Enjoy the ride!"))
 		return FALSE //done
 	if(stuffing_since)
-		if(world.time > stuffing_since + 4 SECONDS)
+		if(world.time > stuffing_since + BOT_BIN_STUFF_TIME)
 			return FALSE //it didn't take
 		wait_for = 5
 		return TRUE
@@ -554,3 +590,15 @@ GLOBAL_LIST_EMPTY(bot_bin_way_out)
 #undef BOT_BIN_ESCAPE_REST
 #undef BOT_DISPOSAL_ROUTE_KEEP
 #undef BOT_BIN_PRANK_TIME
+#undef BOT_BIN_TRACE_STEPS
+#undef BOT_BIN_LANDING_MIN
+#undef BOT_BIN_WAY_OUT_KEEP
+#undef BOT_BIN_FLOOD_TILES
+#undef BOT_BIN_FLOOD_ENOUGH
+#undef BOT_BIN_SHUT_IN_REACH
+#undef BOT_BIN_RUN_REACH
+#undef BOT_BIN_RUN_REST
+#undef BOT_BIN_CLIMB_TIME
+#undef BOT_BIN_STUFF_TIME
+#undef BOT_BIN_BODY_REACH
+#undef BOT_BIN_PRANK_REACH
