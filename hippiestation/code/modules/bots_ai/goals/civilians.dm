@@ -203,6 +203,11 @@ GLOBAL_LIST_INIT(bot_desk_areas, list(
 ))
 /// When somebody last said over the radio that the HoP's desk is open.
 GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
+/// How long a bot sits at its desk once it has sat down (hangout_until): 2-5 minutes, unless work comes up. The desk is what fills the
+/// between-jobs time of the jobs that have one (40-75% of a shift in batch bm3_pairB, see GLOB.bot_desk_areas).
+#define BOT_DESK_SIT_TIME rand(1200, 3000)
+/// Out of a hundred: how often the desk duty, each time it looks (every 1.5-4 min), sends the bot to its chair.
+#define BOT_DESK_PERCENT 60
 
 /datum/bot_brain
 	var/desk_sittings = 0
@@ -250,7 +255,7 @@ GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
 	return !!GLOB.bot_desk_areas[bot.work_role()]
 
 /datum/bot_duty/desk/try_start(datum/bot_brain/bot)
-	if(bot.owner.buckled || !prob(60))
+	if(bot.owner.buckled || !prob(BOT_DESK_PERCENT))
 		return FALSE
 	var/obj/structure/chair/C = bot.find_desk_chair()
 	return C ? bot.assign_goal(new /datum/bot_goal/sit_at_desk(C)) : FALSE
@@ -291,7 +296,7 @@ GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
 	bot.telemetry_event("sit", list("on" = "[C]"))
 	if(!C.user_buckle_mob(bot.owner, bot.owner))
 		return GOAL_STEP_FAIL
-	bot.hangout_until = world.time + rand(1200, 3000)
+	bot.hangout_until = world.time + BOT_DESK_SIT_TIME
 	bot.desk_sittings++
 	bot_log(bot, "sat down at the desk in [get_area_name(C, TRUE)]")
 	if(bot.work_role() == "Head of Personnel" && !bot.gym_scripted && (!GLOB.bot_hop_desk_called || world.time > GLOB.bot_hop_desk_called + 10 MINUTES))
@@ -592,6 +597,8 @@ GLOBAL_LIST_INIT(bot_captain_greetings, list(
 	return GOAL_STEP_SUCCESS
 
 #undef BOT_MORGUE_AFTER
+#undef BOT_DESK_SIT_TIME
+#undef BOT_DESK_PERCENT
 
 // ---------------------------------------------------------------------------------------------
 // A honk in passing
