@@ -182,9 +182,11 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 /// A MULE that isn't going anywhere fills its tile the same: nobody swaps places with one, or pushes it along. A route was planned
 /// straight through it all the same, walked into it three times and given up, and the next errand's route went through it again: a
 /// Captain between the two parked in MetaStation's Cargo Bay stood there for nine minutes with the way out open beside them, and
-/// bots walked into a MULE about 650 times a shift. One on its way somewhere is left to get out of the way.
+/// bots walked into a MULE about 650 times a shift. One on its way somewhere is left to get out of the way. One that's blocked or has no route
+/// (BOT_BLOCKED, BOT_NO_ROUTE) isn't going anywhere either: a stuck cart, walked round (Robin Castellanos, Drew Halvorsen and Riley Osei stood 70-150 s
+/// at one in a corridor, bm5_ev1 run12). The native engine asks this proc too (bot_path_engine.dm).
 /proc/bot_parked_mule(mob/living/simple_animal/bot/mulebot/M)
-	return istype(M) && M.density && (!M.on || M.mode == BOT_IDLE)
+	return istype(M) && M.density && (!M.on || M.mode == BOT_IDLE || M.mode == BOT_BLOCKED || M.mode == BOT_NO_ROUTE)
 
 /// The ordinary route rule, for get_path_to()'s `adjacent` argument: can `caller` with this ID step from this tile to T? No locked door it can't pass, no window,
 /// no live field, no deadly or hazardous tile, nobody seated. simulated_only keeps routes off open space.

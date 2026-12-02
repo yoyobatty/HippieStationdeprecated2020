@@ -216,3 +216,84 @@
 
 /datum/bot_scenario/breach_weapon_beyond_the_window/on_timeout()
 	return BOT_GYM_PASS //nothing fetched in the whole time: check() would have failed it
+
+// ---------------------------------------------------------------------------------------------
+// A stuck MULE in the way (bm5_ev1 run12: three bots stood 70-150 s at one)
+// ---------------------------------------------------------------------------------------------
+
+/// A MULE that's blocked or has no route isn't going to move: the way to the goal goes round it, as a person walks round a stuck cart.
+/datum/bot_scenario/blocked_mule_in_the_way
+	name = "mule: a blocked MULEbot in a hall is walked round, not walked into"
+	desc = "A MULE stopped in the line between the bot and its goal, in the state of one that can't get on (blocked), with room to go round. The route doesn't go through it."
+	job = "Assistant"
+	layout = list(
+		"###########",
+		"#B...m...G#",
+		"#.........#",
+		"###########")
+	time_limit = 8 SECONDS
+	var/mob/living/simple_animal/bot/mulebot/cart
+
+/datum/bot_scenario/blocked_mule_in_the_way/post_spawn()
+	cart = new(first_marker("m"))
+
+/datum/bot_scenario/blocked_mule_in_the_way/make_goal()
+	return null
+
+/datum/bot_scenario/blocked_mule_in_the_way/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// Its own mode is kept as a stuck one's each time it's looked at: a MULE with nowhere to go works its own mode out as it likes
+	cart.on = TRUE
+	cart.mode = BOT_BLOCKED
+	var/datum/bot_brain/brain = bot.bot_brain
+	var/list/route = brain.try_path_to_no_climb(first_marker("G"), brain.route_card())
+	if(!length(route))
+		fail_reason = "no route at all, with room to go round"
+		return BOT_GYM_FAIL
+	if(get_turf(cart) in route)
+		fail_reason = "the route goes through the blocked MULE"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/blocked_mule_in_the_way/release_run()
+	qdel(cart)
+
+// ---------------------------------------------------------------------------------------------
+// Two people walking towards each other in a hall (bm5_ev1 run8: 1,600 bumps a shift, a sorry for a quarter of them)
+// ---------------------------------------------------------------------------------------------
+
+/// Walking into somebody who's walking on themselves swaps places on help intent, as it does for people. The one walked into was being asked
+/// to step aside instead (walked_into_by(), bot_chatter.dm), which stops it and has it say sorry.
+/datum/bot_scenario/two_walkers_meet_in_a_corridor
+	name = "corridor: two bots walking towards each other pass without either being asked to step aside"
+	desc = "A one-wide corridor, one bot walking east and one west. They meet in the middle and swap places; neither is asked to make way."
+	job = "Assistant"
+	layout = list(
+		"###########",
+		"#B.......e#",
+		"###########")
+	time_limit = 20 SECONDS
+	var/mob/living/carbon/human/other
+	var/turf/start_of_other
+
+/datum/bot_scenario/two_walkers_meet_in_a_corridor/post_spawn()
+	start_of_other = first_marker("e")
+	other = second_bot(start_of_other, "Mo Pell")
+	other.bot_brain.assign_goal(new /datum/bot_goal/walk_up_to(get_turf(bot)))
+	..()
+
+/datum/bot_scenario/two_walkers_meet_in_a_corridor/make_goal()
+	return new /datum/bot_goal/walk_up_to(start_of_other)
+
+/datum/bot_scenario/two_walkers_meet_in_a_corridor/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.bot_brain.last_made_way || other.bot_brain.last_made_way)
+		fail_reason = "one of them was asked to step aside for the other"
+		return BOT_GYM_FAIL
+	// Past each other: the bot's the far side of where the other was
+	return bot.x > other.x ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/two_walkers_meet_in_a_corridor/release_run()
+	qdel(other)

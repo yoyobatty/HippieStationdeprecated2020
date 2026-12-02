@@ -2080,6 +2080,10 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		var/busy = state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST
 		if(busy && (other_busy || on_my_side(person)))
 			return FALSE
+		// Somebody walking on themselves isn't asked to step aside: the two swap places, as people do in a corridor (make_way_through(), bot_movement.dm;
+		// living.dm MobBump()). Asked, every pair of crew who met in a hall had one stop and say sorry: 1,600 bumps a shift (bm5_ev1 run8).
+		if(other && !other_busy && other.is_walking_on())
+			return FALSE
 		if(other && !other_busy)
 			var/turf/was = get_turf(person)
 			other.walked_into_by(owner) //bot_chatter.dm: a step aside, if it has nothing pressing

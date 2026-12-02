@@ -426,7 +426,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 						else if(istype(L, /mob/living/simple_animal/bot/mulebot)) // bot_parked_mule(): whether it's parked can change with nothing heard of it
 							var/mob/living/simple_animal/bot/mulebot/mule = L
 							kind = (kind & 1) ? PATH_PICTURE_VOLATILE : kind
-							if(!mule.on || mule.mode == BOT_IDLE)
+							if(bot_parked_mule(mule)) //off, idle, blocked or with no route: a stuck cart, walked round
 								bits = 15
 			bits |= exits << 4
 			if(weighted && (bits & 15) != 15)
