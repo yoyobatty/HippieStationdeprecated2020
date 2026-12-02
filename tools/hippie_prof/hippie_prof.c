@@ -1046,21 +1046,23 @@ EXPORT const char *blackbox(int n, char **v) {
    reference check (1017A070, behind Byond_TestRef) and checked in a test world on 2026-12-02:
      datum record: +00 type id, +04 its override list (vars set away from the type's default) {entries, u16 count}
      obj, mob record: +00/+04 loc, +30 override list, +40 type id
+     area record: +00 type id, +28 override list; image record: +04 type id, +08 override list
      override entry, 16 bytes: +04 the var's name (a string id), +08 type byte, +0C value
      list record: +00 elements (8 bytes each: type byte, value), +04 the association tree's root, +0C length
        tree node: +00 key type, +04 key, +08 value type, +0C value, +10 left, +14 right
      type table: 0x98-byte records, +00 the path's string id
      globals: 8-byte values and their count (the names aren't beside them: DM names a global from global.vars)
    Read on the game's thread (DM calls these), so nothing moves while they look. Other builds are refused: the layouts are this
-   build's. What they can't see: a sleeping proc's src, args and locals, walk(), the vars of areas, images and turfs, and
-   anything BYOND holds inside itself. */
+   build's. What they can't see: a sleeping proc's src, args and locals (the sleep queue is array 0x42F410, head 0x42E918, end
+   0x42E91C, wake time at +8C, but where a frame keeps its locals wasn't found, 2026-12-02), walk(), turfs' vars, and anything BYOND
+   holds inside itself. */
 
 struct census_build { int build; unsigned datums, objs, mobs, lists, areas, images, clients, types, globals, global_count; };
 static const struct census_build census_builds[] = {
 	{1689, 0x431BB0, 0x431BA0, 0x431B98, 0x431CB4, 0x431BA8, 0x431B64, 0x4304C4, 0x431BC8, 0x431C9C, 0x431CA4},
 };
 #define TYPE_RECORD 0x98
-enum { KIND_DATUM, KIND_OBJ, KIND_MOB, KINDS_WITH_VARS };
+enum { KIND_DATUM, KIND_OBJ, KIND_MOB, KIND_AREA, KIND_IMAGE, KINDS_WITH_VARS };
 
 static const struct census_build *census_layout(void) {
 	init_once();
@@ -1098,15 +1100,29 @@ static const char *type_path(const struct census_build *b, unsigned type_id) {
 }
 
 static unsigned kind_table(const struct census_build *b, int kind) {
-	return kind == KIND_DATUM ? b->datums : (kind == KIND_OBJ ? b->objs : b->mobs);
+	switch(kind) {
+	case KIND_DATUM: return b->datums;
+	case KIND_OBJ: return b->objs;
+	case KIND_MOB: return b->mobs;
+	case KIND_AREA: return b->areas;
+	default: return b->images;
+	}
 }
-static const unsigned char kind_ref_type[KINDS_WITH_VARS] = {0x21, 0x02, 0x03};
-static const char *const kind_names[KINDS_WITH_VARS] = {"datum", "obj", "mob"};
+static const unsigned char kind_ref_type[KINDS_WITH_VARS] = {0x21, 0x02, 0x03, 0x04, 0x0D};
+static const char *const kind_names[KINDS_WITH_VARS] = {"datum", "obj", "mob", "area", "image"};
+static const unsigned char kind_type_at[KINDS_WITH_VARS] = {0x00, 0x40, 0x40, 0x00, 0x04};
+static const unsigned char kind_vars_at[KINDS_WITH_VARS] = {0x04, 0x30, 0x30, 0x28, 0x08};
+static int kind_of_ref_type(unsigned char t) {
+	for(int k = 0; k < KINDS_WITH_VARS; k++)
+		if(kind_ref_type[k] == t)
+			return k;
+	return -1;
+}
 static unsigned record_type(int kind, const char *rec) {
-	return *(const unsigned *)(rec + (kind == KIND_DATUM ? 0x00 : 0x40));
+	return *(const unsigned *)(rec + kind_type_at[kind]);
 }
 static const unsigned *record_overrides(int kind, const char *rec, unsigned *count) {
-	const char *at = rec + (kind == KIND_DATUM ? 0x04 : 0x30);
+	const char *at = rec + kind_vars_at[kind];
 	*count = *(const unsigned short *)(at + 4);
 	return *(const unsigned *const *)at;
 }
@@ -1116,9 +1132,9 @@ static int cmp_counts(const void *a, const void *b) {
 	return y > x ? 1 : (y < x ? -1 : 0);
 }
 
-/* census [top]: how many datums, objs and mobs there are of each type (the top ones, 100 by default), and how many lists, images,
-   areas and clients: {"ms":..,"datum":N,"obj":N,"mob":N,"list":N,"list_elements":N,"image":N,"area":N,"client":N,
-   "types":[["/path",count],...]} */
+/* census [top]: how many datums, objs, mobs, areas and images there are of each type (the top ones, 100 by default), and how many
+   lists and clients; each type with its newest thing, for refs: {"ms":..,"datum":N,"obj":N,"mob":N,"list":N,"list_elements":N,"image":N,"area":N,"client":N,
+   "types":[["/path",count,"[0x21000123]"],...]} */
 EXPORT const char *census(int n, char **v) {
 	const struct census_build *b = census_layout();
 	if(!b)
@@ -1130,6 +1146,8 @@ EXPORT const char *census(int n, char **v) {
 	unsigned type_count;
 	census_table(b->types, &type_count);
 	unsigned *per_type = (unsigned *)calloc(type_count + 1, sizeof(unsigned));
+	/* the newest of each type: the last one met in a table walked in id order (its ref type in the top byte) */
+	unsigned *newest = (unsigned *)calloc(type_count + 1, sizeof(unsigned));
 	unsigned long long totals[KINDS_WITH_VARS] = {0};
 	for(int kind = 0; kind < KINDS_WITH_VARS; kind++) {
 		unsigned count;
@@ -1141,6 +1159,7 @@ EXPORT const char *census(int n, char **v) {
 			totals[kind]++;
 			unsigned t = record_type(kind, rec);
 			per_type[t < type_count ? t : type_count]++;
+			newest[t < type_count ? t : type_count] = ((unsigned)kind_ref_type[kind] << 24) | id;
 		}
 	}
 	unsigned long long lists = 0, list_elements = 0;
@@ -1151,19 +1170,13 @@ EXPORT const char *census(int n, char **v) {
 			lists++;
 			list_elements += *(const unsigned *)((const char *)table[id] + 0x0C);
 		}
-	unsigned long long others[3] = {0};
-	unsigned other_rvas[3] = {b->images, b->areas, 0};
-	for(int k = 0; k < 2; k++) {
-		table = census_table(other_rvas[k], &count);
-		for(unsigned id = 0; table && id < count; id++)
-			others[k] += table[id] != NULL;
-	}
+	unsigned long long clients_on = 0;
 	{
 		char *core = (char *)GetModuleHandleA("byondcore.dll");
 		unsigned short clients = *(unsigned short *)(core + b->clients + 4);
 		void **ctab = *(void ***)(core + b->clients);
 		for(unsigned id = 0; ctab && id < clients; id++)
-			others[2] += ctab[id] != NULL;
+			clients_on += ctab[id] != NULL;
 	}
 	/* the top types */
 	unsigned used = 0;
@@ -1181,31 +1194,65 @@ EXPORT const char *census(int n, char **v) {
 	struct buf out = {0};
 	char num[256];
 	snprintf(num, sizeof num, "{\"ms\":%.1f,\"datum\":%llu,\"obj\":%llu,\"mob\":%llu,\"list\":%llu,\"list_elements\":%llu,\"image\":%llu,\"area\":%llu,\"client\":%llu,\"types\":[",
-		(now_us() - started) / 1000.0, totals[KIND_DATUM], totals[KIND_OBJ], totals[KIND_MOB], lists, list_elements, others[0], others[1], others[2]);
+		(now_us() - started) / 1000.0, totals[KIND_DATUM], totals[KIND_OBJ], totals[KIND_MOB], lists, list_elements, totals[KIND_IMAGE], totals[KIND_AREA], clients_on);
 	put(&out, num);
 	for(unsigned i = 0; i < k && i < (unsigned)top; i++) {
 		put(&out, i ? ",[" : "[");
 		put_name(&out, type_path(b, pairs[i * 2]));
-		snprintf(num, sizeof num, ",%u]", pairs[i * 2 + 1]);
+		snprintf(num, sizeof num, ",%u,\"[0x%x]\"]", pairs[i * 2 + 1], newest[pairs[i * 2]]);
 		put(&out, num);
 	}
 	put(&out, "]}");
 	free(pairs);
 	free(per_type);
+	free(newest);
 	return finish(&out);
 }
 
-/* what refs() found */
-struct ref_hit { unsigned char kind; unsigned char holder_type; unsigned holder; unsigned what; }; /* kind: 0 var, 1 list element, 2 list key, 3 list value, 4 global */
+/* what refs() found; target: which of the wanted things it holds */
+struct ref_hit { unsigned char kind; unsigned char holder_type; unsigned short target; unsigned holder; unsigned what; }; /* kind: 0 var, 1 list element, 2 list key, 3 list value, 4 global */
 #define REF_HITS_MAX 64
+#define REF_UP_MAX 512
 
-static int value_is(unsigned type_byte, unsigned value, unsigned char want_type, unsigned want) {
-	return (unsigned char)type_byte == want_type && value == want;
+/* What a pass looks for: things of one type, by id (one, or the lists that held the first pass's thing) */
+struct wanted { unsigned char type; unsigned n; unsigned ids[REF_HITS_MAX]; unsigned short slots[256]; };
+
+static void want(struct wanted *w, unsigned id) {
+	for(unsigned i = 0; i < w->n; i++)
+		if(w->ids[i] == id)
+			return;
+	if(w->n >= REF_HITS_MAX)
+		return;
+	w->ids[w->n] = id;
+	unsigned h = (id * 2654435761u) >> 24;
+	while(w->slots[h])
+		h = (h + 1) & 255;
+	w->slots[h] = (unsigned short)(w->n + 1);
+	w->n++;
 }
 
-/* Everything that holds (want_type, want): vars of datums, objs and mobs, list elements, keys and values, globals */
-static unsigned find_holders(const struct census_build *b, unsigned char want_type, unsigned want, struct ref_hit *hits, unsigned max) {
+/* Which wanted thing a value is, or -1 */
+static int wanted_index(const struct wanted *w, unsigned type_byte, unsigned value) {
+	if((unsigned char)type_byte != w->type)
+		return -1;
+	if(w->n == 1)
+		return value == w->ids[0] ? 0 : -1;
+	unsigned h = (value * 2654435761u) >> 24;
+	while(w->slots[h]) {
+		if(w->ids[w->slots[h] - 1] == value)
+			return w->slots[h] - 1;
+		h = (h + 1) & 255;
+	}
+	return -1;
+}
+
+#define REF_HIT(K, HT, HOLDER, WHAT, T) do { hits[n].kind = (K); hits[n].holder_type = (HT); hits[n].holder = (HOLDER); \
+	hits[n].what = (WHAT); hits[n].target = (unsigned short)(T); n++; } while(0)
+
+/* Everything that holds any of the wanted things: vars of datums, objs and mobs, list elements, keys and values, globals */
+static unsigned find_holders(const struct census_build *b, const struct wanted *w, struct ref_hit *hits, unsigned max) {
 	unsigned n = 0;
+	int t;
 	for(int kind = 0; kind < KINDS_WITH_VARS; kind++) {
 		unsigned count;
 		void **table = census_table(kind_table(b, kind), &count);
@@ -1216,13 +1263,8 @@ static unsigned find_holders(const struct census_build *b, unsigned char want_ty
 			unsigned vars;
 			const unsigned *e = record_overrides(kind, rec, &vars);
 			for(unsigned i = 0; e && i < vars && n < max; i++)
-				if(value_is(e[i * 4 + 2], e[i * 4 + 3], want_type, want)) {
-					hits[n].kind = 0;
-					hits[n].holder_type = kind_ref_type[kind];
-					hits[n].holder = id;
-					hits[n].what = e[i * 4 + 1];
-					n++;
-				}
+				if((t = wanted_index(w, e[i * 4 + 2], e[i * 4 + 3])) >= 0)
+					REF_HIT(0, kind_ref_type[kind], id, e[i * 4 + 1], t);
 		}
 	}
 	unsigned count;
@@ -1234,13 +1276,8 @@ static unsigned find_holders(const struct census_build *b, unsigned char want_ty
 		const unsigned *elems = *(const unsigned *const *)rec;
 		unsigned length = *(const unsigned *)(rec + 0x0C);
 		for(unsigned i = 0; elems && i < length && n < max; i++)
-			if(value_is(elems[i * 2], elems[i * 2 + 1], want_type, want)) {
-				hits[n].kind = 1;
-				hits[n].holder_type = 0x0F;
-				hits[n].holder = id;
-				hits[n].what = i + 1;
-				n++;
-			}
+			if((t = wanted_index(w, elems[i * 2], elems[i * 2 + 1])) >= 0)
+				REF_HIT(1, 0x0F, id, i + 1, t);
 		/* the associations: a tree walked with a small stack of our own (it's balanced: depth ~2 log2 n) */
 		const unsigned *stack[96];
 		int top = 0;
@@ -1249,19 +1286,10 @@ static unsigned find_holders(const struct census_build *b, unsigned char want_ty
 			stack[top++] = node;
 		while(top > 0 && n < max) {
 			node = stack[--top];
-			if(value_is(node[2], node[3], want_type, want)) {
-				hits[n].kind = 3;
-				hits[n].holder_type = 0x0F;
-				hits[n].holder = id;
-				hits[n].what = 0;
-				n++;
-			} else if(value_is(node[0], node[1], want_type, want)) {
-				hits[n].kind = 2;
-				hits[n].holder_type = 0x0F;
-				hits[n].holder = id;
-				hits[n].what = 0;
-				n++;
-			}
+			if((t = wanted_index(w, node[2], node[3])) >= 0)
+				REF_HIT(3, 0x0F, id, 0, t);
+			else if((t = wanted_index(w, node[0], node[1])) >= 0)
+				REF_HIT(2, 0x0F, id, 0, t);
 			for(int side = 4; side <= 5; side++)
 				if(node[side] && top < 96)
 					stack[top++] = (const unsigned *)node[side];
@@ -1271,13 +1299,8 @@ static unsigned find_holders(const struct census_build *b, unsigned char want_ty
 	const unsigned *globals = *(const unsigned *const *)(core + b->globals);
 	unsigned global_count = *(const unsigned *)(core + b->global_count);
 	for(unsigned i = 0; globals && i < global_count && n < max; i++)
-		if(value_is(globals[i * 2], globals[i * 2 + 1], want_type, want)) {
-			hits[n].kind = 4;
-			hits[n].holder_type = 0;
-			hits[n].holder = i;
-			hits[n].what = 0;
-			n++;
-		}
+		if((t = wanted_index(w, globals[i * 2], globals[i * 2 + 1])) >= 0)
+			REF_HIT(4, 0, i, 0, t);
 	return n;
 }
 
@@ -1302,7 +1325,7 @@ static void put_hit(struct buf *out, const struct census_build *b, const struct 
 		put_ref(out, h->holder_type, h->holder);
 	}
 	if(h->kind == 0) {
-		int kind = h->holder_type == 0x21 ? KIND_DATUM : (h->holder_type == 0x02 ? KIND_OBJ : KIND_MOB);
+		int kind = kind_of_ref_type(h->holder_type);
 		unsigned count;
 		void **table = census_table(kind_table(b, kind), &count);
 		put(out, ",\"type\":");
@@ -1315,7 +1338,7 @@ static void put_hit(struct buf *out, const struct census_build *b, const struct 
 	}
 }
 
-/* refs <ref> [max]: everything that holds the thing with that \ref ("[0x21000005]"): vars of datums, objs and mobs, list elements,
+/* refs <ref> [max]: everything that holds the thing with that \ref ("[0x21000005]"): vars of datums, objs, mobs, areas and images, list elements,
    keys and values, globals. A list that holds it is followed one step: what holds that list ("held_by"; none found means a proc's
    locals, walk(), or BYOND itself). {"ms":..,"hits":[{"how":"var","by":"[0x21000003]","type":"/datum/x","var":"thing"},
    {"how":"element","by":"[0xf000012]","index":3,"held_by":[...]},...]} */
@@ -1330,8 +1353,19 @@ EXPORT const char *refs(int n, char **v) {
 	if(max < 1 || max > REF_HITS_MAX)
 		max = REF_HITS_MAX;
 	long long started = now_us();
-	struct ref_hit hits[REF_HITS_MAX], up[16];
-	unsigned found = find_holders(b, (unsigned char)(ref >> 24), ref & 0xFFFFFF, hits, max);
+	static struct ref_hit hits[REF_HITS_MAX], up[REF_UP_MAX];
+	static struct wanted first, lists;
+	memset(&first, 0, sizeof first);
+	memset(&lists, 0, sizeof lists);
+	first.type = (unsigned char)(ref >> 24);
+	want(&first, ref & 0xFFFFFF);
+	unsigned found = find_holders(b, &first, hits, max);
+	/* the lists that hold it, all looked for in one more pass */
+	lists.type = 0x0F;
+	for(unsigned i = 0; i < found; i++)
+		if(hits[i].holder_type == 0x0F)
+			want(&lists, hits[i].holder);
+	unsigned ups = lists.n ? find_holders(b, &lists, up, REF_UP_MAX) : 0;
 	struct buf out = {0};
 	char num[64];
 	put(&out, "{\"hits\":[");
@@ -1339,13 +1373,14 @@ EXPORT const char *refs(int n, char **v) {
 		put(&out, i ? "," : "");
 		put_hit(&out, b, &hits[i]);
 		if(hits[i].holder_type == 0x0F) {
-			unsigned ups = find_holders(b, 0x0F, hits[i].holder, up, 16);
 			put(&out, ",\"held_by\":[");
-			for(unsigned j = 0; j < ups; j++) {
-				put(&out, j ? "," : "");
-				put_hit(&out, b, &up[j]);
-				put(&out, "}");
-			}
+			unsigned shown = 0;
+			for(unsigned j = 0; j < ups && shown < 16; j++)
+				if(lists.ids[up[j].target] == hits[i].holder) {
+					put(&out, shown++ ? "," : "");
+					put_hit(&out, b, &up[j]);
+					put(&out, "}");
+				}
 			put(&out, "]");
 		}
 		put(&out, "}");

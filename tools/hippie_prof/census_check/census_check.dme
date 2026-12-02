@@ -14,6 +14,10 @@
 	var/held
 /mob/m
 	var/held
+/area/holding
+	var/held
+/image/holding
+	var/held
 
 var/global/datum/leaky/global_target
 var/global/list/global_list
@@ -34,6 +38,9 @@ var/global/list/global_list
 			.++
 	for(var/mob/M in world)
 		if(M.type == path)
+			.++
+	for(var/area/A in world)
+		if(A.type == path)
 			.++
 
 /proc/name_global(list/hit, held)
@@ -62,6 +69,10 @@ var/global/list/global_list
 		keep += new /obj/item_x
 	for(var/i in 1 to 3)
 		keep += new /mob/m
+	var/area/holding/AR = new
+	keep += AR
+	var/image/holding/IM = new
+	keep += IM
 	var/fillers = text2num(world.params["fillers"]) || 0
 	for(var/i in 1 to fillers)
 		keep += new /datum/filler
@@ -72,7 +83,7 @@ var/global/list/global_list
 	var/list/by_type = list()
 	for(var/list/pair in c["types"])
 		by_type[pair[1]] = pair[2]
-	for(var/path in list(/datum/leaky, /datum/leaky/sub, /obj/item_x, /mob/m, /datum/filler))
+	for(var/path in list(/datum/leaky, /datum/leaky/sub, /obj/item_x, /mob/m, /area/holding, /datum/filler))
 		if(path == /datum/filler && !fillers)
 			continue
 		expect("census [path]", count_type(path), by_type["[path]"])
@@ -85,6 +96,8 @@ var/global/list/global_list
 	O.held = target
 	var/mob/m/M = keep[67]
 	M.held = target
+	AR.held = target
+	IM.held = target
 	global_target = target
 	global_list = list(1, 2, target)
 	var/list/assoc_value = list("key" = target)
@@ -122,6 +135,9 @@ var/global/list/global_list
 	expect("var on a datum", 1, seen["var /datum/holder.held"])
 	expect("var on an obj", 1, seen["var /obj/item_x.held"])
 	expect("var on a mob", 1, seen["var /mob/m.held"])
+	expect("var on an area", 1, seen["var /area/holding.held"])
+	expect("var on an image", 1, seen["var /image/holding.held"])
+	expect("census of images", 1, c["image"])
 	expect("a global var, by name", 1, seen["global global_target"])
 	expect("element of a global list, by name", 1, seen["element held by global global_list"])
 	expect("an association's value", 1, seen["value held by element of [ref(H.other)]"])

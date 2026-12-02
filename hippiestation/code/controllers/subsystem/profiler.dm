@@ -44,17 +44,42 @@ GLOBAL_PROTECT(hippie_blackbox)
 	return islist(answer) ? answer : list("armed" = 0, "stack" = "off: no answer")
 
 /// How many things there are of each type, read from BYOND's own tables by hippie_prof.dll (2026-12-02; BYOND 516.1689 only):
-/// list("ms", "datum", "obj", "mob", "list", "list_elements", "image", "area", "client", "types" = list(list("/path", count), ...)),
+/// list("ms", "datum", "obj", "mob", "list", "list_elements", "image", "area", "client", "types" = list(list("/path", count, the newest one's ef), ...)),
 /// the top `top` types; list("error" = ...) on another build. About 1 ms with 300,000 datums: a for(var/datum/D) loop takes seconds.
 /proc/hippie_census(top = 100)
 	var/list/answer = json_decode(hippie_prof("census", top))
 	return islist(answer) ? answer : list("error" = "no answer")
 
+/// What grew between two hippie_census() answers: list(list("/path", before, after), ...), the most grown first, at most `top`.
+/// A type that only climbs over a shift is a leak (Bot Shift's summary has the line).
+/proc/hippie_census_growth(list/before, list/after, top = 10)
+	. = list()
+	if(!islist(before) || !islist(after) || !islist(before["types"]) || !islist(after["types"]))
+		return
+	var/list/was = list()
+	for(var/list/pair in before["types"])
+		was[pair[1]] = pair[2]
+	var/list/grown = list()
+	for(var/list/pair in after["types"])
+		if(pair[2] > was[pair[1]])
+			grown[pair[1]] = pair[2]
+	for(var/i in 1 to top)
+		var/best
+		var/best_growth = 0
+		for(var/path in grown)
+			if(grown[path] - was[path] > best_growth)
+				best = path
+				best_growth = grown[path] - was[path]
+		if(!best)
+			break
+		. += list(list(best, was[best] || 0, grown[best]))
+		grown -= best
+
 /// Everything that holds `thing`, read from BYOND's own tables by hippie_prof.dll (2026-12-02; BYOND 516.1689 only): vars of datums,
-/// objs and mobs, list elements, keys and values, globals. A list holding it is followed one step ("held_by"); a list nothing
+/// objs, mobs, areas and images, list elements, keys and values, globals. A list holding it is followed one step ("held_by"); a list nothing
 /// holds is held by a proc's locals (a sleeping proc, the proc that made it), walk(), or BYOND itself. ~7 ms with 300,000 datums.
 /// list("ms", "hits" = list(list("how" = "var", "by" = "\[0x...\]", "type", "var"), list("how" = "element", "by", "index",
-/// "held_by" = list(...)), list("how" = "global", "by" = the global's name), ...)). Vars of areas, images and turfs aren't read.
+/// "held_by" = list(...)), list("how" = "global", "by" = the global's name), ...)). Turfs' vars and a sleeping proc's own frame aren't read.
 /proc/hippie_refs(thing)
 	var/list/answer = json_decode(hippie_prof("refs", REF(thing)))
 	if(!islist(answer) || !islist(answer["hits"]))
@@ -74,6 +99,8 @@ GLOBAL_PROTECT(hippie_blackbox)
 		if(global.vars[name] == held)
 			hit["by"] = name
 			return
+	// a proc's var/static lives among the globals too, with no name in global.vars (bot_text_word_at()'s regex cache, 2026-12-02)
+	hit["by"] = "a proc's static var ([hit["by"]])"
 
 /datum/controller/subsystem/profiler
 	/// "hippie" when hippie_prof.dll does the profiling, "byond" for world.Profile
