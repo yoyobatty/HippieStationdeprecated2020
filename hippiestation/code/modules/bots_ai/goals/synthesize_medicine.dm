@@ -692,7 +692,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		bot.human_pause(dispenser)
 	if(QDELETED(dispenser) || !dispenser.beaker)
 		return dispenser ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
-	if(!bot.owner.Adjacent(dispenser))
+	if(!bot.settle_at(dispenser)) //a tile off, the eject drops the beaker on the floor
 		return GOAL_STEP_FAIL
 	bot.owner.face_atom(dispenser)
 	bot.press(dispenser, "eject") //goals/reaction_planner.dm: replace_beaker(usr)
@@ -801,10 +801,14 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	var/hurry = goal.recipe["kind"] == "sabotage"
 	if(!hurry)
 		bot.human_pause(master)
+	if(!bot.settle_at(master))
+		return GOAL_STEP_FAIL
 	bot.press(master, "transfer", list("id" = "[reagent_type]", "amount" = amount, "to" = "buffer"))
 	bot.empty_master_beaker(master)
 	if(!hurry)
 		bot.human_pause(master)
+	if(!bot.settle_at(master))
+		return GOAL_STEP_FAIL
 	bot.press(master, "eject") //hands the (now clean) beaker back for reuse
 
 	var/form = goal.recipe["form"] == "patch" ? "patch" : (goal.recipe["form"] == "bottle" ? "bottle" : "pill")
@@ -822,6 +826,8 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		there_before += C
 	if(!hurry)
 		bot.human_pause(master)
+	if(!bot.settle_at(master))
+		return GOAL_STEP_FAIL //the machine won't make anything for somebody not beside it
 	bot.press(master, "create", list("type" = form, "amount" = produce_amount, "volume" = vol_each, "name" = goal.recipe["label"]))
 	var/list/fresh = list()
 	for(var/obj/item/reagent_containers/P in here)
