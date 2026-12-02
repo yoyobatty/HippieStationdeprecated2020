@@ -1104,9 +1104,13 @@
 					next_wander_time = world.time + wander_dwell_time()
 			else
 				var/area/AR = get_area(target)
-				if(AR)
+				// Not the room it's standing in: a spot it can't get to there (behind a counter, in a pocket of furniture) is that spot's trouble, and
+				// the whole room was written off for 3-6 minutes for it: 15,484 strolls failed in the 12 shifts of bm5_ev1 (39% of them), a doctor's
+				// own Medbay Central among them, and a bot off to the next room had nowhere to pick but within six tiles of where it stood.
+				var/room_it_is_in = AR && AR == get_area(owner)
+				if(AR && !room_it_is_in)
 					LAZYSET(failed_areas, AR, world.time + BOT_STROLL_AREA_AVOID)
-				bot_log(src, "couldn't reach [target] @ [bot_coord(get_turf(target))] in [AR], avoiding it for a while[last_path_fail_reason ? " ([last_path_fail_reason])" : ""]")
+				bot_log(src, "couldn't reach [target] @ [bot_coord(get_turf(target))] in [AR], [room_it_is_in ? "trying another spot" : "avoiding it for a while"][last_path_fail_reason ? " ([last_path_fail_reason])" : ""]")
 				try_next_wander_candidate()
 		if("item")
 			if(success)
