@@ -98,7 +98,7 @@ tools/bot_gym/ab_gym.sh "bm5 botany" 2 hippiestation/code/modules/bots_ai/goals/
 
 The review's scenarios: `bm5 botany: keeps the bucket and the nutrient in its hands`, `...empties a plant bag...into the fridge in one go`,
 `...takes a breather after a round of the bay`, `...gathers the crops lying at its feet at a tray into the plant bag`; `bm5 bar: a bartender with no ID doesn't keep starting drinks it has no way to pour`;
-`bm5 kitchen: the cook works the counter from the kitchen's side`, `...an order the cook has just given up waits a minute`.
+`bm5 kitchen: the cook works the counter from the kitchen's side`, `...an order the cook has just given up waits a minute`; `bm5 hands: a thing it set down that it has no way to walk to isn't gone for again and again`.
 
 ## Known limits and open items
 
@@ -110,8 +110,9 @@ The review's scenarios: `bm5 botany: keeps the bucket and the nutrient in its ha
 - The kitchen's side of a counter is only worked out for what stands on the kitchen's edge; a cook that's walked into the bar for a drink
   still comes back by the nearest route.
 - A cook waits for the deep fryer with nothing to do for up to a minute (`idle_scan.py`: 75 stretches of 8 s or more in a batch).
-- `go_back_for_set_down()` (`bot_items.dm`, the movement area's) tries again every tick when the thing it set down can't be walked to
-  (seen: a cook at the bar, a bowl in the kitchen, 24 tries in two seconds of wall clock). It wants a memory of the failure.
+- `go_back_for_set_down()` (`bot_items.dm`, the movement area's; the review's one hook there) used to start the walk afresh on every look
+  when the thing it set down can't be walked to (a cook at the bar, a bowl in the kitchen: 24 repaths in two seconds). The value of the
+  item on `set_down_items` is now when to try again (5 s). It still never gives the item up while it's within eight tiles and in sight.
 - A job-hopper that leaves its ID behind can't use the bar's doors (or any other); the bartender now stops trying, but it has nothing
   else to do there.
 - Bar orders and food orders lapse after 6 and 8 minutes; an order given up is not answered until the third try, now a minute apart.

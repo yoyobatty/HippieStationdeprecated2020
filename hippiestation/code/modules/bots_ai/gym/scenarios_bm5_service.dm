@@ -381,3 +381,42 @@
 		fail_reason = "set things down for a moment [set_downs] times: swapping the dish's parts round at the shelf"
 		return BOT_GYM_FAIL
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Things set down for a moment (bot_items.dm go_back_for_set_down(): a core file, the review's one hook in it)
+// ---------------------------------------------------------------------------------------------
+
+/// What it set down for a moment can't be walked to (a window between them, in sight): the walk was started again on every look, a repath
+/// each: 24 of them in two seconds, for a cook at the bar with a bowl down in the kitchen (batch bm5_ev1, run2 Alex Reyes).
+/datum/bot_scenario/set_down_out_of_reach
+	name = "bm5 hands: a thing it set down that it has no way to walk to isn't gone for again and again"
+	desc = "A crowbar on the far side of a window, in sight, on the list of what the bot set down for a moment. go_back_for_set_down() looked at once a second for eight seconds starts the walk to it at most twice."
+	layout = list(
+		"###########",
+		"#B..w.c...#",
+		"###########")
+	time_limit = 30 SECONDS
+	/// How many looks it has made at the list.
+	var/looks = 0
+
+/datum/bot_scenario/set_down_out_of_reach/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/crowbar/C = first_placed("c")
+	if(QDELETED(C))
+		fail_reason = "no crowbar"
+		return BOT_GYM_FAIL
+	if(!looks)
+		LAZYADD(brain.set_down_items, C)
+	if(looks < 8)
+		looks++
+		brain.go_back_for_set_down()
+		return BOT_GYM_PENDING
+	var/walks = 0
+	for(var/line in transcript)
+		if(findtext(line, "kind=follow"))
+			walks++
+	if(walks > 2)
+		fail_reason = "started the walk to a crowbar it can't get to [walks] times in eight looks"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

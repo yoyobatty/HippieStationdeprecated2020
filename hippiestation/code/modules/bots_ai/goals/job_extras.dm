@@ -52,8 +52,9 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	var/list/roots
 	/// When the plan was made (world.time): it's let go after BOT_BOUNTY_LIFE.
 	var/made = 0
-	/// Weakrefs of what's been set down in the bay, and what's been put aboard the shuttle
+	/// Weakrefs of what's been set down in the bay.
 	var/list/staged
+	/// Weakrefs of what's been carried aboard the supply shuttle.
 	var/list/aboard
 	/// Errands for this bounty given up on: enough and it's dropped (BOT_BOUNTY_FAILS).
 	var/fails = 0
