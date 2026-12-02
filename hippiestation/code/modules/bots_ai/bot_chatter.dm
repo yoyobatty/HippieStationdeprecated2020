@@ -6,6 +6,12 @@
 //    it's doing, who it is, which way somewhere is, how it's holding up - and tags along if asked
 //  - two bots with time on their hands make small talk: a line, and an answer
 //  - a reply takes as long as it takes to type, and a new arrival says hello on the radio
+//
+// Entry points: Hear() (bot_brain.dm) gives every line a bot hears to on_heard_speech(); handle_wander() (bot_brain.dm) calls handle_idle_chat() for
+// small talk; living/MobBump() (hippiestation/code/modules/mob/living/living.dm) and the blocked-walk code (bot_items.dm) call walked_into_by().
+// Every line a bot says goes through bot_say() (bot_chat.dm), which asks worth_saying() whether it's kept back, pace_line() when it goes out and
+// in_own_words() how this bot would type it. The player's pathway: they type a line, and whoever's near enough, or on the channel, answers it a few
+// seconds later.
 
 #define BOT_CHAT_PROPER 1
 #define BOT_CHAT_LOWERCASE 2
@@ -17,6 +23,16 @@
 #define BOT_RADIO_REPEAT (20 SECONDS)
 /// How long something's still worth bringing up.
 #define BOT_NEWS_LIFETIME (10 MINUTES)
+
+/// A new arrival says hello on its department's channel this long after it spawns (say_hello_on_arrival()).
+#define BOT_HELLO_DELAY_MIN (15 SECONDS)
+#define BOT_HELLO_DELAY_MAX (45 SECONDS)
+/// Between one go at idle chat and the next (handle_idle_chat()), a minute to three; divided by 0.5 + sociability, so the chatty come round sooner
+#define BOT_IDLE_CHAT_MIN (1 MINUTES)
+#define BOT_IDLE_CHAT_MAX (3 MINUTES)
+/// The same sat down with people on a break (bot_hangouts.dm): 20 to 60 seconds
+#define BOT_BREAK_CHAT_MIN (20 SECONDS)
+#define BOT_BREAK_CHAT_MAX (60 SECONDS)
 
 /// How near, in tiles, somebody saying a line aloud is to somebody else saying the same one (worth_saying()): about as far as it carries.
 #define BOT_ECHO_RANGE 9
@@ -31,6 +47,7 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 	var/talk_continues = FALSE
 	/// A gym scenario that tests what a bot keeps to itself (a line somebody's just said, worth_saying()) sets this: the gym otherwise lets every line out.
 	var/speech_rules_in_gym = FALSE
+	/// How it types (BOT_CHAT_*): settled on its first line (settle_typing(), bot_typing.dm).
 	var/chat_style = BOT_CHAT_PROPER
 	/// Matches this bot's first or full name as whole words - built on first use.
 	var/regex/name_regex
@@ -42,6 +59,7 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 	var/next_answer_time = 0
 	/// Lines taken in this second (on_heard_speech()): a person in a flood of chatter follows a few lines a second, not hundreds
 	var/heard_this_second = 0
+	/// When the second it's counting lines in (heard_this_second) ends.
 	var/heard_second_ends = 0
 
 /// Lines a second a bot takes in. The busiest seconds of four played rounds had 6-9 lines said or radioed on the whole station
@@ -55,9 +73,11 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 		heard_this_second = 0
 	return ++heard_this_second <= BOT_HEARD_LINES_PER_SECOND
 
+/// A new bot's brain: it says hello on its department's channel 15 to 45 seconds in (say_hello_on_arrival()), and the explosion listener
+/// (bot_talk_more.dm) is hooked up the first time.
 /datum/bot_brain/New(mob/living/carbon/human/new_owner)
 	. = ..()
-	addtimer(CALLBACK(src, PROC_REF(say_hello_on_arrival)), rand(150, 450))
+	addtimer(CALLBACK(src, PROC_REF(say_hello_on_arrival)), rand(BOT_HELLO_DELAY_MIN, BOT_HELLO_DELAY_MAX))
 	bot_listen_for_booms() //bot_talk_more.dm: an explosion it hears gets a "what was that?"
 
 /// A line the way this bot would type it. A radio prefix (";", ":s ") is left alone. `in_character` is a line that has to come out
@@ -117,7 +137,7 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 	said_lately[line] = world.time + BOT_SAID_REPEAT
 	return TRUE
 
-/// How long a line takes to type, on top of noticing it needs saying.
+/// How long a line takes to type, on top of noticing it needs saying: 0.6 to 1.4 seconds to get going and 0.12 a letter, five seconds of letters at most.
 /proc/bot_typing_time(line)
 	return rand(6, 14) + min(length(line) * 1.2, 50)
 
@@ -126,8 +146,9 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 	var/last_send_at = 0
 
 /// When a line it's about to say goes out, in world.time: a moment after it's noticed what to say, and for a line after another, not before it's been
-/// typed. 0 if it's backed up past what anyone would type (a loop saying things as fast as it likes). A reply (`typed`) has waited its typing time
-/// already (say_after_typing()), and only comes after the last line.
+/// typed. 0 if it's backed up past what anyone would type (a loop saying things as fast as it likes): more than 8 seconds out for a line it just felt
+/// like saying, 20 for a reply. A reply (`typed`) has waited its typing time already (say_after_typing()), and only comes after the last line. A line it
+/// has only just noticed it needs to say goes out 0.3 to 0.8 seconds on.
 /datum/bot_brain/proc/pace_line(line, typed = FALSE)
 	var/send_at = max(world.time + (typed ? 0 : rand(3, 8)), last_send_at + (typed ? 5 : bot_typing_time(line)))
 	if(send_at > world.time + (typed ? 20 SECONDS : 8 SECONDS)) //a reply to somebody is kept longer than a line it just felt like saying
@@ -139,6 +160,7 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 /datum/bot_brain/proc/say_after_typing(line)
 	addtimer(CALLBACK(src, PROC_REF(speak_reply), line), bot_typing_time(line))
 
+/// Says a reply once it's been typed (say_after_typing()), if its owner is still up to it. Logged only when bot_say() let it out.
 /datum/bot_brain/proc/speak_reply(reply)
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || logged_off)
 		return
@@ -149,6 +171,7 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 // Being spoken to
 // ---------------------------------------------------------------------------------------------
 
+/// The place its first or full name comes in the line as a whole word, or 0. The regex is built on first use.
 /datum/bot_brain/proc/hears_own_name(lower_msg)
 	if(!name_regex)
 		var/names = REGEX_QUOTE(owner.real_name)
@@ -209,6 +232,9 @@ GLOBAL_LIST_INIT(bot_you_words, list("you", "ya", "u", "your", "you're", "youre"
 			nearest_dist = dist
 	return nearest == owner
 
+/// From Hear() (bot_brain.dm), for each line said in earshot or over its headset. The line is offered to what could take it, in order (a code word, a
+/// plea, an order, a call for help, an accusation, a favour, a question, a greeting...) until one does, then answered after typing. Bots don't answer
+/// each other here (that's make_small_talk() and bot_threads.dm).
 /datum/bot_brain/proc/on_heard_speech(atom/movable/speaker, raw_message, radio_freq)
 	if(!raw_message || QDELETED(owner) || owner.stat != CONSCIOUS)
 		return
@@ -319,7 +345,7 @@ GLOBAL_LIST_INIT(bot_you_words, list("you", "ya", "u", "your", "you're", "youre"
 		return
 	var/reply
 	if(addressed)
-		next_answer_time = world.time + 25
+		next_answer_time = world.time + BOT_ANSWER_GAP
 		talk_continues = in_conversation_with(talker) //before talking_to() makes it so
 		talking_to(talker)
 		reply = answer_for(talker, lower_msg, !!radio_freq, called)
@@ -332,7 +358,7 @@ GLOBAL_LIST_INIT(bot_you_words, list("you", "ya", "u", "your", "you're", "youre"
 	if(!reply)
 		return
 
-	next_reaction_time = world.time + rand(80, 200)
+	next_reaction_time = world.time + rand(BOT_REACTION_GAP_MIN, BOT_REACTION_GAP_MAX)
 	if(!radio_freq && !pursuing_kind)
 		owner.face_atom(talker)
 	// Back on the channel it came over - ":h" is this bot's own department, which is somebody else's when what it
@@ -789,6 +815,7 @@ GLOBAL_LIST_INIT(bot_tool_words, list(
 	use_atom(best)
 	return pick("There you go.", "There.", "Go on through.")
 
+/// A few seconds after it said it would (open_a_door_for()): opens the door if it's there and still shut.
 /datum/bot_brain/proc/open_door_on_arrival(obj/machinery/door/airlock/D)
 	if(!QDELETED(D) && D.density && owner.Adjacent(D) && D.allowed(owner))
 		use_atom(D)
@@ -1068,33 +1095,41 @@ GLOBAL_LIST_INIT(bot_place_words, list(
 	/// Told it can go.
 	var/dismissed = FALSE
 
+/// Following `leader`: its line for what it's doing says so.
 /datum/bot_goal/tag_along/New(mob/living/leader)
 	. = ..()
 	target = leader
 	doing = "following [leader] about"
 
+/// Nothing to work out: the leader is the target, set in New().
 /datum/bot_goal/tag_along/resolve_target(datum/bot_brain/bot)
 	return //set in New()
 
+/// One paced step: keep up with them.
 /datum/bot_goal/tag_along/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/tag_along/S = new
 	S.steps = list(new /datum/bot_step/paced/tag_along())
 	return list(S)
 
+/// Always: following somebody needs nothing.
 /datum/bot_strategy/tag_along/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
 /// Keeps a couple of steps behind the leader, re-routing as they move, until dismissed or it's been long enough.
 /datum/bot_step/paced/tag_along
+	/// When it stops following them of its own accord.
 	var/until = 0
+	/// Where the leader was when it last set off for them: a new route only once they've moved on from there.
 	var/turf/heading_for
 
+/// Picks how long it follows: 30 to 60 seconds for a stroll with a friend (short), 60 to 90 for somebody who asked.
 /datum/bot_step/paced/tag_along/start(datum/bot_brain/bot)
 	var/datum/bot_goal/tag_along/G = bot.current_goal
 	until = world.time + (istype(G) && G.short ? rand(300, 600) : rand(600, 900))
 	heading_for = null
 	return TRUE
 
+/// A look every second: ends if it's been told to go, they're gone or dead, or the time's up; otherwise keeps within two tiles of them.
 /datum/bot_step/paced/tag_along/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/tag_along/G = bot.current_goal
 	var/mob/living/leader = G?.target
@@ -1114,6 +1149,7 @@ GLOBAL_LIST_INIT(bot_place_words, list(
 		bot.pursue(leader, "follow", force = TRUE)
 	return TRUE
 
+/// Stops, and says it ought to get back to it if it was still with them at the end.
 /datum/bot_step/paced/tag_along/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	var/datum/bot_goal/tag_along/G = bot.current_goal
@@ -1193,9 +1229,13 @@ GLOBAL_LIST_INIT(bot_shop_talk, list(
 	"supply" = list("If you need something ordered, put a request in.", "Shuttle's due soon.", "Cargo bay's a mess again."),
 	"service" = list("Fresh food in the kitchen if you're hungry.", "Bar's open, by the way.", "Mind the wet floor."),
 ))
+/// What's said to a shop-talk line with nothing in it to be glad or sorry about (a stock one).
 GLOBAL_LIST_INIT(bot_shop_talk_replies, list("Good to know.", "Nice.", "Noted.", "Alright.", "Glad to hear it.", "I'll bear it in mind."))
+/// What's said to good news about a department (shop_talk_now() "good").
 GLOBAL_LIST_INIT(bot_shop_talk_good_replies, list("Nice.", "Glad to hear it.", "Good.", "Nice one.", "Keep it up."))
+/// What's said to bad news about a department (shop_talk_now() "bad").
 GLOBAL_LIST_INIT(bot_shop_talk_bad_replies, list("That's not good.", "Yikes.", "Hope it holds.", "Shout if you need a hand.", "Great, that's all we need."))
+/// What's said to a plain fact about a department (shop_talk_now() "plain").
 GLOBAL_LIST_INIT(bot_shop_talk_plain_replies, list("Good to know.", "Noted.", "Alright.", "Huh.", "I'll bear it in mind."))
 
 /// How its department really is right now, the way somebody working there would say it: list(line, "good", "bad" or "plain"), or null
@@ -1271,6 +1311,8 @@ GLOBAL_LIST_INIT(bot_shop_talk_plain_replies, list("Good to know.", "Noted.", "A
 		if(T.z == z && T.timing)
 			.++
 
+/// The department its job is in, as the shop talk and the status answers name them (engineering, medical, security, science, supply, service), or
+/// null.
 /datum/bot_brain/proc/department()
 	var/role = work_role()
 	if(role in GLOB.engineering_positions)
@@ -1295,12 +1337,14 @@ GLOBAL_LIST_INIT(bot_shop_talk_plain_replies, list("Good to know.", "Noted.", "A
 			here += H
 	return best_company(here) //bot_social.dm: a friend first, never somebody it can't stand
 
+/// From wander: now and then picks somebody near to talk to (small talk, a conversation, an argument) or mutters to itself. Paced by next_chat_time,
+/// and sociable bots talk more; none of it in a fight, a massacre or a scripted gym run.
 /datum/bot_brain/proc/handle_idle_chat()
 	if(world.time < next_chat_time)
 		return
-	next_chat_time = world.time + rand(600, 1800) / (0.5 + sociability)
+	next_chat_time = world.time + rand(BOT_IDLE_CHAT_MIN, BOT_IDLE_CHAT_MAX) / (0.5 + sociability)
 	if(on_break()) //bot_hangouts.dm: sat down with people, it talks more
-		next_chat_time = world.time + rand(200, 600)
+		next_chat_time = world.time + rand(BOT_BREAK_CHAT_MIN, BOT_BREAK_CHAT_MAX)
 	if(gym_scripted || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST || owner.stat != CONSCIOUS || thread)
 		return
 	// The user's ruling after the rampage round (2026-11-10): with several dead and whoever did it still about, no small talk. The jokes and
@@ -1363,6 +1407,8 @@ GLOBAL_LIST_INIT(bot_shop_talk_plain_replies, list("Good to know.", "Noted.", "A
 	LAZYSET(lines_picked, islist(chosen) ? chosen[1] : chosen, world.time + memory)
 	return chosen
 
+/// One opener to somebody beside it, and a stock answer from them if they're a bot: gossip, an opinion, the news, its playstyle's talk, shop talk or
+/// a plain small-talk line. Two bots may start a conversation instead (bot_threads.dm). Nothing is answered if the opener was kept back (bot_say()).
 /datum/bot_brain/proc/make_small_talk(mob/living/carbon/human/company)
 	if(gone_loud())
 		return
@@ -1442,6 +1488,7 @@ GLOBAL_LIST_EMPTY(bot_news)
 	/// The items of bot_news() it's seen or been told, by what they say
 	var/list/news_known
 
+/// Takes `what` in as something it knows, keeping the newest 20.
 /datum/bot_brain/proc/learn_news(what)
 	LAZYOR(news_known, what)
 	if(length(news_known) > 20)
@@ -1509,3 +1556,9 @@ GLOBAL_LIST_EMPTY(bot_news)
 #undef BOT_CHAT_LOWERCASE
 #undef BOT_CHAT_TERSE
 #undef BOT_BUMP_SAY_GAP
+#undef BOT_HELLO_DELAY_MIN
+#undef BOT_HELLO_DELAY_MAX
+#undef BOT_IDLE_CHAT_MIN
+#undef BOT_IDLE_CHAT_MAX
+#undef BOT_BREAK_CHAT_MIN
+#undef BOT_BREAK_CHAT_MAX

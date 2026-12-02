@@ -7,15 +7,25 @@
 // ready-up -> job assignment -> arrivals shuttle pipeline completely unmodified
 // everywhere else (SSjob.AssignRole/EquipRank, antag latejoin rolling, quirks, etc.
 // already null-guard their client reads and need no changes).
+//
+// Hooks: bot_lifecycle.dm and bot_round_type.dm build a /datum/bot_identity for each bot's new_player; GLOB.bot_crew_members is what the rest of the
+// bot code counts the crew by (GLOB.player_list holds clients only).
 /mob/dead/new_player
+	/// What stands in for the client's preferences when a bot readies up; null for a person.
 	var/datum/bot_identity/bot_identity
 
 /datum/bot_identity
+	/// The new_player this is the identity of, until transfer_character() deletes it.
 	var/mob/dead/new_player/owner
+	/// Its name: one nobody on the crew has while any are left.
 	var/persona_name
+	/// What the character is made from, rolled as the Random button would.
 	var/datum/preferences/fake_prefs
+	/// The body once it exists (create_bot_character()).
 	var/mob/living/carbon/human/spawned_human //set once create_bot_character() runs, since owner (the new_player) gets qdel'd by transfer_character()
 
+/// A name nobody on the crew has yet, a randomised set of preferences to build the body from, and the signal that lets go of the new_player when it's
+/// deleted.
 /datum/bot_identity/New(mob/dead/new_player/new_owner)
 	. = ..()
 	owner = new_owner
@@ -34,10 +44,12 @@
 		persona_name = fake_prefs.pref_species.random_name(fake_prefs.gender, 1)
 	fake_prefs.real_name = persona_name
 
+/// The new_player has gone (transfer_character() deletes it once the human exists): forget it, or it's a hard delete for every bot.
 /datum/bot_identity/proc/owner_deleted()
 	SIGNAL_HANDLER
 	owner = null
 
+/// Lets go of the new_player and the preferences.
 /datum/bot_identity/Destroy()
 	owner = null
 	QDEL_NULL(fake_prefs)
@@ -95,11 +107,14 @@
 		free -= crew_member.mind?.bot_handle
 	return length(free) ? pick(free) : "[pick(GLOB.bot_handles)][rand(10, 99)]"
 
+/// A key that's never a player's ("bot-name-number"): it makes the body read as somebody's, not as a catatonic corpse, and is what the logs and
+/// admins see.
 /datum/bot_identity/proc/generate_fake_key()
 	GLOB.bot_id_counter++
 	var/slug = lowertext(replacetext(persona_name, " ", ""))
 	return "bot-[slug]-[GLOB.bot_id_counter]"
 
+/// A bot's checks are only the slot: bans, age and playtime read the client it hasn't got.
 /mob/dead/new_player/IsJobUnavailable(rank, latejoin = FALSE)
 	if(!bot_identity)
 		return ..()
@@ -112,6 +127,7 @@
 		return JOB_UNAVAILABLE_SLOTFULL
 	return JOB_AVAILABLE
 
+/// A bot's character is built from its own identity (create_bot_character()), not from client preferences.
 /mob/dead/new_player/create_character(transfer_after)
 	if(bot_identity)
 		return bot_identity.create_bot_character(transfer_after)
@@ -149,6 +165,7 @@
 /mob/proc/is_bot_crew()
 	return FALSE
 
+/// Whether it has a bot brain.
 /mob/living/carbon/human/is_bot_crew()
 	return !isnull(bot_brain)
 
@@ -158,9 +175,12 @@
 	/// What the Who list gives as a bot's ping
 	var/bot_ping = 0
 
+/// Counts the fake keys handed out.
 GLOBAL_VAR_INIT(bot_id_counter, 0)
+/// Every bot body spawned this round, standing in for the player list where bots need counting (GLOB.player_list holds clients only).
 GLOBAL_LIST_EMPTY(bot_crew_members)
 
+/// What they go by in the Who list and the round-end report.
 GLOBAL_LIST_INIT(bot_handles, list(
 	"Greytider99", "MaintRat", "RobustRandy", "CargoCultist", "PlasmaFlood", "Sadcrab", "Honkmother7", "Clownshoes", "ToolboxEnjoyer",
 	"SoyCaptain", "StationPet", "AtmosFan", "InsulsPlease", "BeepskyFan", "Tiderman", "AirlockShock", "VendorTipper", "PunPunFan",
@@ -169,6 +189,7 @@ GLOBAL_LIST_INIT(bot_handles, list(
 	"PocketSand", "Lavalander", "ChefSurprise", "HotDonk", "CritTheory", "Cardboardbox", "Radstorm", "Stationwagon", "Wirecutter",
 ))
 
+/// The names the crew are given, in turn; a roll from the name generator when they run out.
 GLOBAL_LIST_INIT(bot_persona_names, list(
 	"Alex Reyes", "Jordan Blake", "Casey Nakamura", "Morgan Vance", "Riley Osei",
 	"Sam Delacroix", "Taylor Huang", "Jamie Novak", "Avery Solano", "Quinn Larsen",

@@ -5,6 +5,9 @@
 // Every few minutes the director picks something to go wrong, from what's actually happening in the round: two people in
 // a room fall out, a fight starts in a crowded bar, someone gets their pocket picked, the assistants riot. Nobody is
 // told what to do beyond that: the fight goes the way fights go (bot_reflexes.dm, bot_fighting.dm, bot_witness.dm).
+//
+// Entry points: the round start (OnRoundstart, at the bottom of the file) calls round_started(), and the director calls next_incident() on a timer
+// from then on. bot_tally() is called from anywhere a bot did something worth counting in the Bot Shift report.
 
 /// The gap between incidents at chaos 1. Halved at chaos 2.
 #define BOT_CHAOS_GAP_MIN (3 MINUTES)
@@ -16,8 +19,10 @@
 
 /// How much trouble the crew gets up to, this round.
 GLOBAL_VAR_INIT(bot_chaos_level, 0)
+/// The director.
 GLOBAL_DATUM_INIT(bot_chaos, /datum/bot_chaos, new)
 
+/// What starts a quarrel.
 GLOBAL_LIST_INIT(bot_quarrel_openers, list(
 	"What did you just say to me?",
 	"You've been at my stuff again, haven't you?",
@@ -29,6 +34,7 @@ GLOBAL_LIST_INIT(bot_quarrel_openers, list(
 	"That's my seat.",
 ))
 
+/// What the other one says back.
 GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 	"You want to do this? Right here?",
 	"Make me.",
@@ -38,6 +44,8 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 	"I don't have time for you.",
 ))
 
+/// How much trouble the crew gets up to this round: the world param bot-chaos if given, 0 in the gym and a Bot Shift, otherwise the BOT_CHAOS config
+/// (0 to 2).
 /proc/bot_read_chaos_level()
 	if(!isnull(world.params["bot-chaos"]))
 		return clamp(text2num(world.params["bot-chaos"]), 0, 2)
@@ -46,14 +54,18 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 	return CONFIG_GET(number/bot_chaos)
 
 /datum/bot_chaos
+	/// The director has an incident set up already.
 	var/running = FALSE
 	/// What's been arranged: incident -> how many times. What's been done about it: bot_tally() -> how many times. For the Bot Shift report.
 	var/list/incidents = list()
+	/// What the crew did about it (bot_tally(): "called in", "stepped in"...) -> how many times.
 	var/list/tallies = list()
 
+/// Counts one more of what the crew did (a name for it), for the Bot Shift report.
 /proc/bot_tally(what)
 	GLOB.bot_chaos.tallies[what]++
 
+/// The line for the Bot Shift report: the level, what the director arranged, what's been smashed and looted, and the tallies.
 /datum/bot_chaos/proc/report()
 	var/list/parts = list()
 	for(var/incident in incidents)
@@ -68,12 +80,15 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 		looted += B.things_looted
 	return "level [GLOB.bot_chaos_level], [length(parts) ? english_list(parts) : "nothing arranged"]; [smashed] things smashed, [looted] looted[length(done) ? "; [jointext(done, ", ")]" : ""]"
 
+/// Round start: reads the level, and at 1 or 2 sets the first incident going.
 /datum/bot_chaos/proc/round_started()
 	GLOB.bot_chaos_level = bot_read_chaos_level()
 	if(GLOB.bot_chaos_level >= 1 && !running)
 		running = TRUE
 		addtimer(CALLBACK(src, PROC_REF(next_incident)), BOT_CHAOS_SETTLE_IN + rand(0, 2 MINUTES))
 
+/// Arranges one incident from the menu (a quarrel, a brawl, a pickpocket, a riot, mouthing off, and at mayhem the accidents), the first that can
+/// happen, and sets up the next one, closer together at chaos 2. Stops when the shuttle's on its way.
 /datum/bot_chaos/proc/next_incident()
 	if(!SSticker.IsRoundInProgress() || !EMERGENCY_IDLE_OR_RECALLED)
 		running = FALSE
@@ -138,6 +153,7 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 	addtimer(CALLBACK(other.bot_brain, PROC_REF(answer_back), WEAKREF(owner)), rand(15, 35))
 	addtimer(CALLBACK(src, PROC_REF(lose_it_with), WEAKREF(other)), rand(40, 70))
 
+/// The other end of a quarrel: faces them and says a comeback.
 /datum/bot_brain/proc/answer_back(datum/weakref/who)
 	var/mob/living/M = who?.resolve()
 	if(M && !QDELETED(owner) && owner.stat == CONSCIOUS)
@@ -186,14 +202,17 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 			return TRUE
 	return FALSE
 
+/// Going for what `mark` has on them.
 /datum/bot_goal/tide/pickpocket/New(mob/living/carbon/human/mark)
 	. = ..()
 	target = mark
 
+/// The mark, unless they're gone.
 /datum/bot_goal/tide/pickpocket/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
 
+/// Walk up, then open the strip menu on a pocket.
 /datum/bot_goal/tide/pickpocket/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/tide/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/pickpocket())
@@ -231,6 +250,7 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 		return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
 
+/// A tider in the open says something on the radio that'll get somebody's back up.
 /datum/bot_chaos/proc/start_mouthing_off()
 	for(var/datum/bot_brain/B as anything in shuffle(GLOB.bot_brains.Copy()))
 		if(B.greytider && bot_at_a_loose_end(B))
@@ -238,6 +258,7 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 			return TRUE
 	return FALSE
 
+/// Has the director start when the round does.
 /datum/controller/subsystem/ticker/Initialize(timeofday)
 	. = ..()
 	OnRoundstart(CALLBACK(GLOB.bot_chaos, TYPE_PROC_REF(/datum/bot_chaos, round_started)))

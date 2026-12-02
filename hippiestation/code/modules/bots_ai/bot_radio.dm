@@ -5,10 +5,15 @@
 // What a bot radios does what it does (a crime on the record, Security sent, a doctor asked for) only if telecomms carried it: the
 // broadcast is noted against whoever spoke, and looked for a moment later. A call that didn't get out is kept, and told to the next
 // officer it's close enough to talk to. What's heard over the radio is answered by whoever hears it, as ever (Hear(), bot_brain.dm).
+//
+// Hooks: the broadcast() override notes what telecomms carries; bot_radio_then() is used by every goal that calls something in on the radio and has
+// to know whether it got out (bot_witness.dm, the Security, medical and silicon goals); keep_an_eye_out() (bot_witness.dm) calls
+// tell_officer_in_person().
 
 /// REF(speaker) -> when telecomms last carried something they said
 GLOBAL_LIST_EMPTY(bot_radio_carried)
 
+/// Notes the broadcast against whoever spoke when telecomms carries it, then sends it on as usual: what the crew's calls wait on (bot_radio_then()).
 /datum/signal/subspace/vocal/broadcast()
 	var/atom/movable/virtualspeaker/V = virt
 	if(V?.source && data["message"])
@@ -36,6 +41,7 @@ GLOBAL_LIST_EMPTY(bot_radio_carried)
 	var/typing = istype(typist) && typist.bot_brain ? max(0, typist.bot_brain.last_send_at - world.time) : 0
 	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_radio_check), REF(speaker), since, heard, not_heard), 2 SECONDS + typing)
 
+/// The moment's up: `heard` if the speaker's line got out since `since`, `not_heard` if it didn't.
 /proc/bot_radio_check(speaker_ref, since, datum/callback/heard, datum/callback/not_heard)
 	if(GLOB.bot_radio_carried[speaker_ref] >= since)
 		heard?.Invoke()

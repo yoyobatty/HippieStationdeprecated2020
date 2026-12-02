@@ -9,6 +9,10 @@
 //  - Some of the crew know each other from shifts before (same department, same habits): the odd friend or old feud to start with.
 //  - Talking, help, healing, a hand in a fight raise it. Insults, shoves, punches, and what it sees or hears of them (bot_memory.dm)
 //    lower it. It remembers why, and says so when asked.
+//
+// Entry points: regard_of() and feel() are read and changed wherever it matters (grudges in bot_reflexes.dm, facts in bot_memory.dm, fights,
+// kindness from goals/security_patrol.dm); mind_the_company() runs from handle_wander() (bot_brain.dm); best_company() picks who to talk to
+// (bot_chatter.dm).
 
 #define BOT_REGARD_MAX 10
 /// Friends from here up.
@@ -79,9 +83,11 @@
 	if(why && abs(amount) >= 1)
 		LAZYSET(regard_why, M.real_name, why)
 
+/// Whether it counts them a friend: a regard of BOT_REGARD_FRIEND or more.
 /datum/bot_brain/proc/is_friend(mob/living/M)
 	return M && regard_of(M) >= BOT_REGARD_FRIEND
 
+/// Whether it can't stand them: a regard of BOT_REGARD_DISLIKE or less.
 /datum/bot_brain/proc/dislikes(mob/living/M)
 	return M && regard_of(M) <= BOT_REGARD_DISLIKE
 
