@@ -811,3 +811,59 @@
 		fail_reason = "broke off getting away for [now ? now.type : "nothing"]"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A miner shut in its shelter with rock at the door digs out (goals/mining.dm dig_out_of_shelter())
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fixes_after_1202 run9: Nico Faulkner popped his capsule with the rock against its door, and stood in it for 5m 19s and
+/// through two more storms, every walk out "no route". Here the storm is over and the shelter's door opens on rock: the miner digs
+/// through it with its pick and out. The proc is reached by name (hascall), so the build from before it compiles.
+/datum/bot_scenario/bm5_shelter_dig_out
+	name = "mining: a miner shut in its shelter with rock at the door digs its way out"
+	desc = "A shelter capsule's room, deployed with two tiles of rock right outside its door, the miner inside with a pick and no storm on. It digs through the rock and out, instead of standing in there trying walks that can't start."
+	job = "Shaft Miner"
+	kit_backpack = list(/obj/item/pickaxe)
+	time_limit = 60 SECONDS
+	layout = list(
+		"#########",
+		"#.......#",
+		"#.......#",
+		"#.......#",
+		"#...B...#",
+		"#.......#",
+		"#.......#",
+		"#.......#",
+		"#.......#",
+		"#.......#",
+		"#.......#",
+		"#########")
+	var/turf/center
+
+/datum/bot_scenario/bm5_shelter_dig_out/setup()
+	center = first_marker("B")
+	var/datum/map_template/shelter/alpha = SSmapping.shelter_templates["shelter_alpha"]
+	alpha.load(center, centered = TRUE)
+	// the door is two south of the centre (capsule_way_out()): rock on the two tiles past it, and either side of them
+	for(var/dx in -1 to 1)
+		for(var/dy in 3 to 4)
+			var/turf/T = locate(center.x + dx, center.y - dy, center.z)
+			T?.ChangeTurf(/turf/closed/mineral)
+
+/datum/bot_scenario/bm5_shelter_dig_out/make_goal()
+	return null //it's in there with nothing to do but get out
+
+/datum/bot_scenario/bm5_shelter_dig_out/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(hascall(brain, "dig_out_of_shelter"))
+		call(brain, "dig_out_of_shelter")() //the storm duty's look (shelter_from_storm/try_start()), once a second here
+	if(bot.y <= center.y - 4)
+		return BOT_GYM_PASS //through the rock
+	return BOT_GYM_PENDING
+
+/// The same with no pick: the accelerator's bolts break the rock, as a miner tunnels with it (head_for_ruin's fallback)
+/datum/bot_scenario/bm5_shelter_dig_out/accelerator
+	name = "mining: a miner shut in its shelter with only its accelerator shoots its way out"
+	desc = "The shelter with rock at its door, the miner with a kinetic accelerator in its bag and no pick. It breaks the rock with the accelerator's bolts and walks out."
+	kit_backpack = list(/obj/item/gun/energy/kinetic_accelerator)

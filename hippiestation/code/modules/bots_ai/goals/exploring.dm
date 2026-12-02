@@ -564,7 +564,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 				var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
 				if(!KA || !bot.ready_in_hand(KA))
 					continue
-				if(KA.can_shoot())
+				bot.beat_after_fresh_pickup() //drawn from the bag this instant: a beat before the shot (it fired in the draw's instant)
+				if(KA.can_shoot() && H.is_holding(KA) && ismineralturf(next))
 					H.face_atom(next)
 					H.changeNext_move(CLICK_CD_RANGE)
 					bot.telemetry_clicked(next)
@@ -591,11 +592,20 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		// death there.
 		if(trodden[next] >= 2)
 			continue
-		if(here.bot_reachable_strict(H, next, H.get_idcard(TRUE), TRUE) && bot.bot_step_towards(next))
+		var/can_reach = here.bot_reachable_strict(H, next, H.get_idcard(TRUE), TRUE)
+		if(can_reach && bot.bot_step_towards(next))
 			trodden[next] = trodden[next] + 1
 			wait_for = rand(2, 4)
 			stuck = 0
 			looked = FALSE
+			return TRUE
+		// Walked into a shut door: the bump opens it, and the next step goes through. It took the next way round instead while the door
+		// slid open, and a miner digging out of its shelter turned off along the pod's wall from its own door (gym bm5_shelter_dig_out,
+		// 2 runs in 6, 2026-12-02).
+		var/obj/machinery/door/shut = can_reach && stuck < 3 ? (locate(/obj/machinery/door) in next) : null
+		if(shut && (shut.density || shut.operating))
+			stuck++
+			wait_for = 10
 			return TRUE
 	if(++stuck > 5)
 		bot_log(bot, "no way on to the ruin from [bot_coord(here)]")

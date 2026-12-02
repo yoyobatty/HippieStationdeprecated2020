@@ -306,8 +306,14 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 		bot.mind.assigned_role = job
 	for(var/path in kit_hands)
 		bot.put_in_hands(new path(bot))
+	// Into the bag, or what won't fit in one (a pickaxe is bulky) on the belt or the back, or in a hand, as a miner wears its pick. The
+	// bag alone deleted a pick, and every scenario that handed one out ran without it (the shelter dig-out, 2026-12-02).
 	for(var/path in kit_backpack)
-		bot.equip_to_slot_or_del(new path(bot), ITEM_SLOT_BACKPACK)
+		var/obj/item/I = new path(bot)
+		if(!bot.equip_to_slot_if_possible(I, ITEM_SLOT_BACKPACK, disable_warning = TRUE) && !bot.equip_to_slot_if_possible(I, ITEM_SLOT_BELT, disable_warning = TRUE) \
+			&& !bot.equip_to_slot_if_possible(I, ITEM_SLOT_BACK, disable_warning = TRUE) && !bot.put_in_hands(I))
+			log_line("kit: nowhere to carry [I]")
+			qdel(I)
 	brain = new(bot)
 	brain.gym_run = src
 	brain.gym_scripted = TRUE
@@ -340,7 +346,10 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 	if(!spawn_bot())
 		result = BOT_GYM_FAIL
 		return
-	log_line("bot spawned: [english_list(bot.held_items)] in hands, urgency [bot_urgency_name(brain.get_urgency())]")
+	var/list/held = list()
+	for(var/obj/item/I in bot.held_items)
+		held += "[I]"
+	log_line("bot spawned: [held.len ? english_list(held) : "nothing"] in hands, urgency [bot_urgency_name(brain.get_urgency())]")
 	issue_goal()
 
 /datum/bot_scenario/proc/issue_goal()

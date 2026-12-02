@@ -1122,6 +1122,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 
 /// The capsule if there's no roof near, else a walk to the nearest roof (shelter_from_storm).
 /datum/bot_duty/shelter_from_storm/try_start(datum/bot_brain/bot)
+	if(bot.dig_out_of_shelter())
+		return TRUE
 	if(!bot.on_lavaland() || !bot_storm_over(bot.owner.z) || bot.in_mech())
 		return FALSE
 	if(bot.out_in_the_open())
@@ -1146,12 +1148,67 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(!T.density && !A.outdoors)
 			return FALSE
 	var/obj/item/survivalcapsule/capsule = find_carried_tool(/obj/item/survivalcapsule)
-	if(!capsule || capsule.used || !ready_in_hand(capsule))
+	if(!capsule || capsule.used)
+		return FALSE
+	// Not where its door would open on rock or lava: the capsule only looks at the ground it covers, and a miner who popped one with
+	// the rock against its door was shut in it, still for 5m 19s and through two more storms (Bot Shift fixes_after_1202 run9, Nico
+	// Faulkner). It looks before taking it out, as somebody does.
+	var/turf/way_out = capsule_way_out(capsule, get_turf(owner))
+	if(way_out && !capsule_exit_clear(way_out))
+		bot_log(src, "the capsule's door would open on [way_out] here: not popping it")
+		return FALSE
+	if(!ready_in_hand(capsule))
 		return FALSE
 	bot_log(src, "the storm's here and there's no roof near: popping [capsule]")
 	stop_pursuit()
 	INVOKE_ASYNC(capsule, TYPE_PROC_REF(/obj/item, attack_self), owner)
 	hold_still_for(7 SECONDS)
+	return TRUE
+
+/// Where a capsule's door would open if it were popped around `center` (survival_pod.dm loads it centred): the tile past its airlock.
+/// The templates' outer doors, read off their maps (_maps/templates/shelter_1-3.dmm): alpha 2 south of the centre, beta 3, charlie 5.
+/datum/bot_brain/proc/capsule_way_out(obj/item/survivalcapsule/capsule, turf/center)
+	var/static/list/door_south = list("shelter_alpha" = 2, "shelter_beta" = 3, "shelter_charlie" = 5)
+	var/south = door_south[capsule?.template_id]
+	if(!south || !center)
+		return null
+	return locate(center.x, center.y - south - 1, center.z)
+
+/// Ground somebody can step out of a shelter onto: open, not lava, not a chasm
+/proc/capsule_exit_clear(turf/T)
+	return isopenturf(T) && !T.density && !bot_turf_is_deadly(T) && !istype(T, /turf/open/chasm)
+
+/// Shut in a shelter whose door opens on rock (popped where pop_shelter() couldn't look, or the ground changed), and the storm over:
+/// it tunnels out with its pick or accelerator (trek_to, as dig_out_for_air() does) rather than stand in there trying walks that can't start. At most once a
+/// minute. Nico Faulkner (Bot Shift fixes_after_1202 run9) stood in his for 5m 19s, every path out "no route" with the rock at the door.
+/datum/bot_brain/proc/dig_out_of_shelter()
+	if((!on_lavaland() && !gym_run) || !istype(get_area(owner), /area/survivalpod) || bot_storm_over(owner.z))
+		return FALSE
+	if(istype(current_goal, /datum/bot_goal/trek_to) || world.time < next_overland_try)
+		return FALSE
+	var/obj/machinery/door/airlock/survival_pod/door = locate() in range(5, owner)
+	if(!door)
+		return FALSE
+	var/turf/way_out
+	for(var/dir in GLOB.cardinals)
+		var/turf/T = get_step(door, dir)
+		if(T && !istype(T.loc, /area/survivalpod))
+			way_out = T
+			break
+	if(!way_out || capsule_exit_clear(way_out))
+		return FALSE //its door opens onto ground: out the usual way
+	if(!find_carried_tool(/obj/item/pickaxe) && !find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
+		return FALSE //nothing to break rock with
+	next_overland_try = world.time + 1 MINUTES
+	// Out through the door, a few tiles straight on: the walk digs toward where it's going, so one to the outpost dug at the pod's own
+	// walls when the outpost lay behind it. Once out, its round takes it on from open ground.
+	var/turf/past_door = get_ranged_target_turf(way_out, get_dir(door, way_out), 3)
+	var/datum/bot_goal/trek_to/dig = new(past_door)
+	dig.never_rests = TRUE
+	if(!assign_goal(dig))
+		return FALSE
+	bot_log(src, "shut in the shelter with [way_out] at its door: digging out to [bot_coord(past_door)]")
+	bot_tally("dug out of a shelter")
 	return TRUE
 
 /datum/bot_duty/shelter_from_storm/keep_holding(datum/bot_brain/bot)
