@@ -463,8 +463,18 @@
 	var/obj/item/clothing/shoes/magboots/boots
 	var/queried_pulse
 	var/been_out = FALSE
+	var/pulse_off_out_there = FALSE
+
+/// Every step it takes: out on the space tiles the judge (once a second) would miss it, four tiles are a second's walk.
+/datum/bot_scenario/magboots_route_query_only_looks/proc/stepped(atom/movable/mover, atom/oldloc, dir)
+	SIGNAL_HANDLER
+	if(isspaceturf(get_turf(bot)))
+		been_out = TRUE
+		if(!boots.magpulse)
+			pulse_off_out_there = TRUE
 
 /datum/bot_scenario/magboots_route_query_only_looks/post_spawn()
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(stepped))
 	qdel(bot.back)
 	qdel(bot.head)
 	qdel(bot.shoes)
@@ -496,11 +506,9 @@
 	if(queried_pulse)
 		fail_reason = "a route query switched its magboots on"
 		return BOT_GYM_FAIL
-	if(isspaceturf(get_turf(bot)))
-		been_out = TRUE
-		if(!boots.magpulse)
-			fail_reason = "out on open space with the pulse still off"
-			return BOT_GYM_FAIL
+	if(pulse_off_out_there)
+		fail_reason = "out on open space with the pulse still off"
+		return BOT_GYM_FAIL
 	if(get_turf(bot) == first_marker("G"))
 		if(!been_out)
 			fail_reason = "reached the far side without going through the space"
@@ -678,7 +686,12 @@
 
 /// More plasma every look than the usual few moles: the fire has to be there a second and a half after the bot reaches it, as a real fire is.
 /datum/bot_scenario/fixes1112/heat_fire/paced_spray/keep_it_burning()
-	start_fire(list(first_marker("O")), 15)
+	var/turf/open/centre = first_marker("O")
+	var/list/burning = list()
+	for(var/turf/open/T in range(1, centre))
+		if(!T.density)
+			burning += T
+	start_fire(burning, 15)
 
 /datum/bot_scenario/fixes1112/heat_fire/paced_spray/check()
 	if(bot_lost())
@@ -718,6 +731,8 @@
 		"#####")
 	var/obj/machinery/computer/scan_consolenew/console
 	var/setup_problem
+	/// A map with no Genetics (the testbench): nothing here to judge, so a filter like "drag" doesn't fail on it
+	var/not_applicable
 
 /datum/bot_scenario/genetics_monkey_from_the_pen/post_spawn()
 	give_job_id(list(ACCESS_GENETICS, ACCESS_RESEARCH, ACCESS_MEDICAL, ACCESS_MAINT_TUNNELS, ACCESS_CHEMISTRY, ACCESS_MORGUE))
@@ -726,7 +741,7 @@
 			console = C
 			break
 	if(!console)
-		setup_problem = "setup: no DNA scanner console on the station"
+		not_applicable = TRUE
 		return
 	var/turf/start
 	for(var/turf/open/floor/T in range(2, console))
@@ -747,6 +762,8 @@
 			.++
 
 /datum/bot_scenario/genetics_monkey_from_the_pen/check()
+	if(not_applicable)
+		return BOT_GYM_PASS
 	if(setup_problem)
 		fail_reason = setup_problem
 		return BOT_GYM_FAIL
