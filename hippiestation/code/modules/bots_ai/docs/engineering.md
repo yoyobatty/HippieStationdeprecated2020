@@ -149,9 +149,13 @@ up the wait (run that one alone: Robotics' tiles are one list for the whole leve
   but nothing prunes the REF keys of destroyed things.
 - **A cable break's claim** (`GLOB.bot_cable_breaks[T]["claim"]`) holds the claiming brain, not a weakref; `bot_requests.dm` reads
   it as a brain, so it can't be changed from here.
-- **The hazards test `hazards: somebody shut in by a crystal's radiation walks out through it`** fails on the review base (the
-  corridor isn't read as in the crystal's radiation: nothing is tried). `engineer powers an emitter with a generator` (blob) is flaky
-  under load.
+- **Failing on the review base, not touched:** `hazards: somebody shut in by a crystal's radiation walks out through it` (the corridor
+  isn't read as in the crystal's radiation, so nothing is tried), and the two other station-wide crystal scenarios fail when run beside
+  it (they all swap `GLOB.main_supermatter_engine`): run them alone.
+- **Fixed in the review, in other areas' files:** an engineer hauling a heavy thing no longer gives the errand up after a second of
+  waiting for somebody in the way (`waiting_on_somebody_in_the_way()`, `bot_movement.dm`, guard in `try_clear_obstruction()`,
+  `bot_items.dm`), and one taking plasma for a blob emitter's generator is no longer left with all thirty sheets because the crate
+  shut behind it (`take_what_fuel_is_needed()`, `goals/blob.dm`).
 - **Seen in the batch, cause not checked:** an engineer in `bm5_ev1` run 8 picked up the part replacer 33 times in five minutes
   under `fit_upgrades` (`rnd_bench.dm`, Science's file), and engineers configured the same SMES units two and three times over a
   few minutes (`configure_smes`, runs 7 and 11). The second may be right (an upgraded SMES has a higher maximum, so it's set again);
