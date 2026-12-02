@@ -164,3 +164,88 @@
 		fail_reason = "gave a drink up [gave_up] times in [(world.time - start_time) / 10] seconds: no way to the dispensers"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 20 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// The kitchen (goals/cook.dm, goals/recipe_engine.dm). Legend as in scenarios_cook.dm: u microwave, e egg box, t counter; q the bar's side.
+// ---------------------------------------------------------------------------------------------
+
+/// The area of a gym arena that stands for the bar next to a kitchen counter.
+/area/bot_gym/bar_side
+	name = "Bot Gym Bar Side"
+
+/// A counter between the kitchen and the bar, as Meta's and Hippie's kitchens have: the cook works it from the kitchen's side. It went to the
+/// closest tile beside what it was after, and from a visit to the bar that was the bar's, across the counter, with the way back to the
+/// kitchen forty tiles round through the halls (batch bm5_ev1, run2 Alex Reyes: "no path to the floor (Kitchen)" 24 times in two seconds).
+/datum/bot_scenario/duty/cook/kitchen_side_of_the_counter
+	name = "bm5 kitchen: the cook works the counter from the kitchen's side, and never from across it at the bar"
+	desc = "Three counter tables between the kitchen and the bar, a microwave and an egg box. The cook's stand beside a counter table is on the kitchen's side (kitchen_side_spot()), and in making and putting out the eggs it never stands on the bar's side."
+	layout = list(
+		"###########",
+		"#B....e.u.#",
+		"#.ttt.....#",
+		"#qqqqqqqqq#",
+		"###########")
+	dish_type = /obj/item/reagent_containers/food/snacks/boiledegg
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/duty/cook/kitchen_side_of_the_counter/setup()
+	..()
+	var/area/bot_gym/bar_side/side = new
+	for(var/turf/T as anything in markers["q"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		side.contents += T
+		T.change_area(old_area, side)
+
+/datum/bot_scenario/duty/cook/kitchen_side_of_the_counter/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!hascall(brain, "kitchen_side_spot"))
+		fail_reason = "no stand on the kitchen's side of a counter (kitchen_side_spot())"
+		return BOT_GYM_FAIL
+	var/turf/spot = call(brain, "kitchen_side_spot")(first_placed("t"))
+	if(!spot || istype(get_area(spot), /area/bot_gym/bar_side))
+		fail_reason = "the stand beside the counter is [spot ? "on the bar's side" : "nowhere"]"
+		return BOT_GYM_FAIL
+	if(istype(get_area(bot), /area/bot_gym/bar_side))
+		fail_reason = "stood on the bar's side of the counter"
+		return BOT_GYM_FAIL
+	return ..()
+
+/// An order the cook has just given up isn't tried again at once: the same dish was gone at three times in a row inside four seconds of wall
+/// clock, each with the same errands to the same grinder, before the order was dropped and the customer told (batch bm5_ev1, run8 Charlie
+/// Vasquez, "Butter Biscuit: make stick of butter").
+/datum/bot_scenario/kitchen/order_not_retried_at_once
+	name = "bm5 kitchen: an order the cook has just given up waits a minute before the next try"
+	desc = "A fried egg ordered by a guest and everything for it in the pantry: the cook sets about it. Told it has only just given one up, it makes no goal for an order and the order stays asked for."
+	time_limit = 20 SECONDS
+	fridge_stock = list()
+
+/datum/bot_scenario/kitchen/order_not_retried_at_once/make_goal()
+	return null
+
+/datum/bot_scenario/kitchen/order_not_retried_at_once/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!hascall(brain, "engine_dish_goal") || !("engine_order_retry_at" in brain.vars))
+		fail_reason = "no wait after a given-up order (engine_order_retry_at)"
+		return BOT_GYM_FAIL
+	var/datum/bot_request_kind/kind = locate(/datum/bot_request_kind/food_order) in GLOB.bot_request_kinds
+	var/mob/living/carbon/human/guest = stand_in(get_step(bot, SOUTH), "Hungry Guest")
+	var/datum/bot_request/R = bot_new_request(kind, guest, null, guest)
+	R.detail = the_dish("Fried egg")
+	LAZYADD(brain.food_orders, R)
+	// Nothing given up yet: it makes a goal for the order
+	var/datum/bot_goal/first = call(brain, "engine_dish_goal")(R)
+	if(!first)
+		fail_reason = "made no goal for an order of a fried egg with the pantry stocked"
+		return BOT_GYM_FAIL
+	// Just given one up: no goal, and the order stays on its list for later
+	brain.vars["engine_order_retry_at"] = world.time + 600
+	if(call(brain, "engine_dish_goal")(R))
+		fail_reason = "went at an order again straight after giving one up"
+		return BOT_GYM_FAIL
+	if(!(R in brain.food_orders))
+		fail_reason = "dropped the order instead of leaving it for a minute"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

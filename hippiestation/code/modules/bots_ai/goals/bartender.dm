@@ -9,7 +9,10 @@
 
 /// The bar is stocked enough with this many drinks out.
 #define BOT_BAR_COUNTER_TARGET 4
+/// How far from itself a bartender looks for a dispenser, a glass or a table.
 #define BOT_BAR_REACH 30
+/// A radio order from somebody further off than this (tiles) is carried over to them once it's mixed (bartender_extras.dm start_drink_to_go()).
+#define BOT_DRINK_TO_GO_DIST 12
 
 /datum/bot_drink
 	var/name
@@ -333,7 +336,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 				LAZYSET(bot.bar_regulars, order.caller_ref, usual_drink)
 		var/mob/living/who = order.caller_ref?.resolve()
 		// Somebody who radioed it in from elsewhere: carried over to them (goals/bartender_extras.dm)
-		if(ishuman(who) && !bot.in_bar(who) && who.z == bot.owner.z && get_dist(who, bot.owner) > 12 && glass && !QDELETED(glass))
+		if(ishuman(who) && !bot.in_bar(who) && who.z == bot.owner.z && get_dist(who, bot.owner) > BOT_DRINK_TO_GO_DIST && glass && !QDELETED(glass))
 			var/line = "[capitalize(drink.name)] for [who.first_name()] - I'll bring it over."
 			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
 			bot_log(bot, "said \"[line]\"")
@@ -486,6 +489,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
 #undef BOT_BAR_COUNTER_TARGET
 #undef BOT_BAR_REACH
+#undef BOT_DRINK_TO_GO_DIST
 
 // ---------------------------------------------------------------------------------------------
 // The bar's sign
