@@ -15,6 +15,18 @@
 #define BOT_APC_ROUND 6
 /// APC main_status for "the grid's powering it" (apc.dm's APC_HAS_POWER is its own define).
 #define BOT_APC_ON_GRID 2
+/// How long an APC (or any machine here) is left out of the rounds after it was found out of reach, or an errand at it was given up.
+#define BOT_RPED_UNREACHABLE_REST (15 MINUTES)
+#define BOT_RPED_GIVE_UP_REST (10 MINUTES)
+/// ... except an APC given up on, often a lathe fire under it: those are put back in the round's plan sooner.
+#define BOT_APC_GIVE_UP_REST (5 MINUTES)
+/// How long the APC duty rests when the lathe makes no cell that's been researched, or no APC wants one.
+#define BOT_APC_REST (10 MINUTES)
+/// How long the Robotics cell duty rests after something it needed wasn't there or didn't work, and for a short wait (no charger free).
+#define BOT_CELL_REST (2 MINUTES)
+#define BOT_CELL_SHORT_REST (1 MINUTES)
+/// How long it watches the exosuit fabricator print a cell (ds) before giving up.
+#define BOT_CELL_PRINT_WAIT (90 SECONDS)
 
 /// The best cell design researched, if any.
 /proc/bot_best_cell_design()
@@ -89,7 +101,7 @@
 		if(length(.) >= BOT_APC_ROUND)
 			break
 		if(!gym_run && !can_walk_lawfully_to(A))
-			LAZYSET(upgrade_blocked, A, world.time + 15 MINUTES)
+			LAZYSET(upgrade_blocked, A, world.time + BOT_RPED_UNREACHABLE_REST)
 			continue
 		. += A
 
@@ -118,7 +130,7 @@
 			break
 	if(!D)
 		bot_log_verbose(bot, "APC cells: [fab] makes no cell that's been researched")
-		bot.apc_blocked_until = world.time + 10 MINUTES
+		bot.apc_blocked_until = world.time + BOT_APC_REST
 		return FALSE
 	var/value = bot_design_rating(D)
 	for(var/obj/machinery/power/apc/A as anything in bot.apc_round)
@@ -132,7 +144,7 @@
 			for(var/obj/machinery/power/apc/A in get_area(bot.owner))
 				bot_log_verbose(bot, "  [A]: cell [A.cell] ([A.cell?.get_part_rating()] vs [value]), grid [A.bot_on_grid()], stat [A.stat], opened [A.opened], allowed [A.allowed(bot.owner)]")
 			bot.apc_round = null
-			bot.apc_blocked_until = world.time + 10 MINUTES
+			bot.apc_blocked_until = world.time + BOT_APC_REST
 			return FALSE
 		bot_log(bot, "APC round: [english_list(bot.apc_round)]")
 	var/obj/item/storage/part_replacer/rped = bot.find_rped() || (locate(/obj/item/storage/part_replacer) in get_turf(fab))
@@ -188,7 +200,7 @@
 
 /datum/bot_goal/apc_cell/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.upgrade_blocked, target, world.time + 5 MINUTES) // often a lathe fire under it: unreachable ones are left out when the round's planned
+		LAZYSET(bot.upgrade_blocked, target, world.time + BOT_APC_GIVE_UP_REST) // often a lathe fire under it: unreachable ones are left out when the round's planned
 		bot.apc_round -= target
 
 /// A tool of a kind on the bot, fetched if it hasn't one.
@@ -399,14 +411,14 @@
 	if(flat)
 		if(!charger)
 			bot_log_verbose(bot, "robotics cells: no cell charger free for [flat]")
-			bot.robotics_cells_blocked_until = world.time + 1 MINUTES
+			bot.robotics_cells_blocked_until = world.time + BOT_CELL_SHORT_REST
 			return FALSE
 		return bot.assign_goal(new /datum/bot_goal/charge_cell(flat, charger))
 	// None at all: one printed at the exosuit fabricator
 	var/obj/machinery/mecha_part_fabricator/F = bot.find_exofab()
 	if(!F || !charger)
 		bot_log_verbose(bot, "robotics cells: [F ? "no cell charger" : "no exosuit fabricator"] for a [D.name]")
-		bot.robotics_cells_blocked_until = world.time + 2 MINUTES
+		bot.robotics_cells_blocked_until = world.time + BOT_CELL_REST
 		return FALSE
 	if(!F.stored_research.researched_designs[D.id])
 		// Its Sync button: it copies from an R&D console in sight, after a few seconds (mech_fabricator.dm sync())
@@ -416,7 +428,7 @@
 		return FALSE
 	if(!F.stored_research.researched_designs[D.id] || !F.check_resources(D))
 		bot_log_verbose(bot, "robotics cells: [F] can't make a [D.name] just now")
-		bot.robotics_cells_blocked_until = world.time + 2 MINUTES
+		bot.robotics_cells_blocked_until = world.time + BOT_CELL_REST
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/exofab_print(F, D))
 
@@ -442,7 +454,7 @@
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/robotics_cells), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/exofab_print/on_give_up(datum/bot_brain/bot)
-	bot.robotics_cells_blocked_until = world.time + 2 MINUTES
+	bot.robotics_cells_blocked_until = world.time + BOT_CELL_REST
 
 /datum/bot_step/paced/exofab_print
 	max_clicks = 120
@@ -466,7 +478,7 @@
 			return FALSE // out: on the floor in front of it
 		waited += 10
 		wait_for = 10
-		return waited < 900
+		return waited < BOT_CELL_PRINT_WAIT
 	if(F.being_built || !bot.owner.Adjacent(F) || !F.check_resources(G.design))
 		return FALSE
 	bot.human_pause(F)
@@ -510,7 +522,7 @@
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/robotics_cells), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/charge_cell/on_give_up(datum/bot_brain/bot)
-	bot.robotics_cells_blocked_until = world.time + 2 MINUTES
+	bot.robotics_cells_blocked_until = world.time + BOT_CELL_REST
 
 /datum/bot_step/charge_cell
 	/// Walks the step has had (to the cell, to the charger); more than six fails it.
@@ -558,7 +570,7 @@
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/robotics_cells), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/take_charged_cell/on_give_up(datum/bot_brain/bot)
-	bot.robotics_cells_blocked_until = world.time + 1 MINUTES
+	bot.robotics_cells_blocked_until = world.time + BOT_CELL_SHORT_REST
 
 /datum/bot_step/take_charged_cell/execute(datum/bot_brain/bot)
 	var/obj/machinery/cell_charger/C = bot.current_goal?.target
@@ -608,7 +620,7 @@
 
 /datum/bot_goal/fit_robotics_cell/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.upgrade_blocked, target, world.time + 10 MINUTES)
+		LAZYSET(bot.upgrade_blocked, target, world.time + BOT_RPED_GIVE_UP_REST)
 
 /// ID (cover unlocked), crowbar (open), RPED, crowbar (shut), ID (locked).
 /datum/bot_step/paced/fit_cyborg
@@ -862,7 +874,7 @@ GLOBAL_LIST_EMPTY(bot_vendors_low)
 		if(!C)
 			continue
 		if(!bot.gym_run && !bot.can_walk_lawfully_to(V))
-			LAZYSET(bot.upgrade_blocked, V, world.time + 15 MINUTES)
+			LAZYSET(bot.upgrade_blocked, V, world.time + BOT_RPED_UNREACHABLE_REST)
 			continue
 		return bot.assign_goal(new /datum/bot_goal/restock_vendor(V, C))
 	return FALSE
@@ -890,7 +902,7 @@ GLOBAL_LIST_EMPTY(bot_vendors_low)
 
 /datum/bot_goal/restock_vendor/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.upgrade_blocked, target, world.time + 10 MINUTES)
+		LAZYSET(bot.upgrade_blocked, target, world.time + BOT_RPED_GIVE_UP_REST)
 
 /// The canister into a hand: the crate it's in opened first.
 /datum/bot_step/fetch_canister
@@ -972,3 +984,10 @@ GLOBAL_LIST_EMPTY(bot_vendors_low)
 #undef BOT_BORG_STILL
 #undef BOT_APC_ROUND
 #undef BOT_APC_ON_GRID
+#undef BOT_RPED_UNREACHABLE_REST
+#undef BOT_RPED_GIVE_UP_REST
+#undef BOT_APC_GIVE_UP_REST
+#undef BOT_APC_REST
+#undef BOT_CELL_REST
+#undef BOT_CELL_SHORT_REST
+#undef BOT_CELL_PRINT_WAIT

@@ -33,6 +33,23 @@
 #define BOT_ROUND_MACHINES 8
 /// How far a bluespace RPED is used from, in tiles, with the machine in sight.
 #define BOT_BRPED_RANGE 6
+/// How long the bench rests after an errand of its own is given up (a print the lathe wouldn't take, a pile of sheets that wasn't there).
+#define BOT_RND_GIVE_UP_REST (2 MINUTES)
+/// How long the bench rests when a round was planned and the RPED had nothing to fit: replanning the same round every few seconds was
+/// forty times in one shift for one scientist.
+#define BOT_RND_NOTHING_TO_FIT_REST (3 MINUTES)
+/// How long a machine is left out of the upgrade rounds after a try at it was given up (a lathe fire under it, a locked door, a part that
+/// wouldn't go in), and after finding it can't be walked to by doors this ID opens (an SMES behind the engine's shielding on Meta).
+#define BOT_RND_MACHINE_REST (30 MINUTES)
+/// The same for a machine in another department that a plan found out of reach, and for a panel that couldn't be shut.
+#define BOT_RND_UNREACHABLE_REST (15 MINUTES)
+#define BOT_RND_PANEL_REST (10 MINUTES)
+/// How long it watches a print come out (ds) before giving up on it.
+#define BOT_RND_PRINT_WAIT (60 SECONDS)
+/// The smallest stack of sheets lying in the lab worth taking to the lathe.
+#define BOT_RND_MIN_STACK 10
+/// A cell whose capacity is under this (the basic and the high-capacity of the first tier) is junk once something better is researched.
+#define BOT_RPED_BASIC_CELL 10000
 
 /// Design ids for each kind of part, best first. Cells too (2026-11-08): the SMES, the cyborg chargers and the chem dispensers take them.
 GLOBAL_LIST_INIT(bot_part_designs, list(
@@ -91,7 +108,7 @@ GLOBAL_VAR_INIT(bot_part_tier_announced, 1)
 		if(value >= bot_best_researched_value(kind))
 			continue
 		var/obj/item/stock_parts/cell/C = part
-		var/lowest = istype(C) ? C.maxcharge < 10000 : value <= 1
+		var/lowest = istype(C) ? C.maxcharge < BOT_RPED_BASIC_CELL : value <= 1
 		if(lowest || kept[kind] >= BOT_RPED_KEEP_SPARES)
 			. += part
 		else
@@ -347,7 +364,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 				continue
 			// The machines in other departments, when this bot's ID goes there. Nobody prints the parts first and finds out at the door.
 			if(!in_science(M) && !can_walk_lawfully_to(M))
-				LAZYSET(upgrade_blocked, M, world.time + 15 MINUTES)
+				LAZYSET(upgrade_blocked, M, world.time + BOT_RND_UNREACHABLE_REST)
 				continue
 			return M
 	return null
@@ -355,7 +372,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /// A stack of sheets lying in the lab, for the lathe.
 /datum/bot_brain/proc/find_lab_sheets(sheet_type)
 	for(var/obj/item/stack/sheet/S as anything in bot_instances_of(sheet_type))
-		if(!QDELETED(S) && isturf(S.loc) && S.z == owner.z && S.amount >= 10 && (gym_run ? in_science(S) : istype(get_area(S), /area/science/lab)) && !taken_by_another(S))
+		if(!QDELETED(S) && isturf(S.loc) && S.z == owner.z && S.amount >= BOT_RND_MIN_STACK && (gym_run ? in_science(S) : istype(get_area(S), /area/science/lab)) && !taken_by_another(S))
 			return S
 	return null
 
@@ -459,7 +476,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		// Nothing to fit (the silo's short of something): the bench rests rather than planning the same round every few seconds, as a
 		// scientist did forty times in one shift
 		bot.upgrade_round = null
-		bot.rnd_bench_blocked_until = world.time + 3 MINUTES
+		bot.rnd_bench_blocked_until = world.time + BOT_RND_NOTHING_TO_FIT_REST
 		bot_log_verbose(bot, "R&D bench: a round planned and nothing in the RPED to fit - resting it")
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/fit_upgrades(M))
@@ -551,7 +568,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	return list(S)
 
 /datum/bot_goal/stock_lathe/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /// Fetches the stack, walks it to the machine, clicks. Runs again after each leg, from wherever things have got to.
 /datum/bot_step/feed_lathe
@@ -618,7 +635,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/print_design/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /// A printed part lying on the lathe's tile, the RPED's business. Cells and the rest of what gets left around aren't.
 /proc/bot_parts_to_collect(obj/machinery/M)
@@ -658,7 +675,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 			return FALSE
 		waited += 10
 		wait_for = 10
-		return waited < 600 //watching it print
+		return waited < BOT_RND_PRINT_WAIT //watching it print
 	if(L.busy || !bot.owner.Adjacent(L))
 		return FALSE
 	bot.human_pause(L)
@@ -702,7 +719,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/collect_prints/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /datum/bot_step/paced/gather_print
 	max_clicks = 30
@@ -770,7 +787,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	// all: nothing printed or fitted for thirty minutes, and Sync pressed 41 times. It's shut next, and had another go at.
 	if(M.panel_open)
 		return
-	LAZYSET(bot.upgrade_blocked, M, world.time + 30 MINUTES)
+	LAZYSET(bot.upgrade_blocked, M, world.time + BOT_RND_MACHINE_REST)
 
 /datum/bot_goal/fit_upgrades/on_success(datum/bot_brain/bot)
 	var/datum/bot_duty/duty = bot_duty_of(chain_duty)
@@ -949,7 +966,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /datum/bot_goal/close_panel/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.upgrade_blocked, target, world.time + 10 MINUTES)
+		LAZYSET(bot.upgrade_blocked, target, world.time + BOT_RND_PANEL_REST)
 
 /datum/bot_step/take_screwdriver
 	/// It has already gone for a screwdriver once.
@@ -989,7 +1006,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	return list(S)
 
 /datum/bot_goal/sync_console/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /datum/bot_step/press_sync/execute(datum/bot_brain/bot)
 	var/obj/machinery/computer/rdconsole/C = bot.current_goal?.target
@@ -1029,7 +1046,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	return list(S)
 
 /datum/bot_goal/put_rped_back/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /// The department's destructive analyzer, linked up and not in the middle of anything.
 /datum/bot_brain/proc/find_analyzer()
@@ -1067,7 +1084,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/rnd_bench), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/switch_to_brped/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /// Fetches each RPED in turn, then tips the plain one into the bluespace one: a click, the whole lot.
 /datum/bot_step/fill_brped
@@ -1232,7 +1249,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 				continue
 			// One it can't get to (an SMES behind the engine's shielding on Meta): engineers set off for it every ten minutes
 			if(!gym_run && !can_walk_lawfully_to(M))
-				LAZYSET(upgrade_blocked, M, world.time + 30 MINUTES)
+				LAZYSET(upgrade_blocked, M, world.time + BOT_RND_MACHINE_REST)
 				continue
 			return M
 	return null
@@ -1304,7 +1321,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	var/obj/machinery/next = bot.next_in_round(rped)
 	if(!next)
 		bot.upgrade_round = null
-		bot.rnd_bench_blocked_until = world.time + 3 MINUTES
+		bot.rnd_bench_blocked_until = world.time + BOT_RND_NOTHING_TO_FIT_REST
 		return bot.return_department_rped(fab)
 	var/datum/bot_goal/fit_upgrades/fit = new(next)
 	fit.chain_duty = type
@@ -1378,3 +1395,11 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 #undef BOT_RPED_LOW_ROOM
 #undef BOT_ROUND_MACHINES
 #undef BOT_BRPED_RANGE
+#undef BOT_RND_GIVE_UP_REST
+#undef BOT_RND_NOTHING_TO_FIT_REST
+#undef BOT_RND_MACHINE_REST
+#undef BOT_RND_UNREACHABLE_REST
+#undef BOT_RND_PANEL_REST
+#undef BOT_RND_PRINT_WAIT
+#undef BOT_RND_MIN_STACK
+#undef BOT_RPED_BASIC_CELL
