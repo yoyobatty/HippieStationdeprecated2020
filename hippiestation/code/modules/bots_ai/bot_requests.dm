@@ -802,7 +802,16 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 				// A windoor takes a second to swing open: a walk set off now has no route through it, and gives up
 				addtimer(CALLBACK(theirs, TYPE_PROC_REF(/datum/bot_brain, walk_out_through_door), out_to), 1.5 SECONDS)
 			else
-				theirs.assign_goal(new /datum/bot_goal/walk_up_to(out_to))
+				// The door is open, and not one its ID opens: the way out for a bot that's shut in, and for nobody else. Whether it's shut in is
+				// answered by the look at its room, kept 70 s when it was a wide one (a room over 60 tiles: the Armory, Engineering, the Brig,
+				// Xenobiology) and a quick one without it, and with the door open the quick look finds the room open: no longer shut in, so no
+				// way through a door that isn't its own, and the walk gave up in the same moment, 65 of the 241 let outs in batch bm5_after_1
+				// (a colleague arriving after the 70 s found it so, and the bot stood on in the room). The door that was opened for it is its way out.
+				var/datum/bot_goal/walk_up_to/walk_out = new(out_to)
+				walk_out.let_in_on_errand = TRUE //bot_doors.dm
+				theirs.let_in_door = REF(D)
+				theirs.let_in_until = world.time + 20 SECONDS
+				theirs.assign_goal(walk_out)
 
 /// Out through a door that's been opened for it, a moment after (see attend() above): what its look round in the meantime found with the door
 /// still shut is forgotten, as it is at the time of the opening, or the walk gives up on it ("no route", from the cache).
