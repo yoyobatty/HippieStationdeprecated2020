@@ -11,6 +11,18 @@
 
 /// Somebody checked is let be this long, by every officer.
 #define BOT_ID_CHECK_REST (10 MINUTES)
+/// At the post with nobody to ask: how long before it gives the post up (nobody's coming); how often it moves to another tile near the
+/// post and how far from the post that may be (tiles); how many of its last spots it won't pick again; and how often it turns its head
+/// to look up or down the hall in between. A person at a post mostly stands. It stood still for the whole 90-180 s it held the post
+/// (bm5_after_1's idle_scan: 198 stretches of 8 s or more on this goal, 10,173 s of them, up to 173 s), and a step off and back every
+/// few seconds read as pacing (tools/bot_gym/pacing_scan.py: 8 steps in 20 s on two or three tiles).
+#define BOT_ID_CHECK_QUIET (60 SECONDS)
+#define BOT_ID_FIDGET_MIN (6 SECONDS)
+#define BOT_ID_FIDGET_MAX (12 SECONDS)
+#define BOT_ID_PACE 2
+#define BOT_ID_RECENT 3
+#define BOT_ID_TURN_MIN (2 SECONDS)
+#define BOT_ID_TURN_MAX (5 SECONDS)
 
 /// person (REF) -> when they may be asked again
 GLOBAL_LIST_EMPTY(bot_id_checked)
@@ -71,6 +83,13 @@ GLOBAL_LIST_INIT(bot_head_jobs, list("Captain", "Head of Personnel", "Head of Se
 	var/turf/post
 	var/until
 	var/checked = 0
+	/// When it last had somebody to ask (or got to the post), and when it next shifts about
+	var/last_company = 0
+	var/next_fidget = 0
+	var/next_turn = 0
+	/// The tile it's walking to for a change of scene, and the last few it stood on (fidget())
+	var/turf/fidget_to
+	var/list/recent_spots
 
 /datum/bot_goal/id_check/New(turf/T)
 	. = ..()
@@ -89,6 +108,9 @@ GLOBAL_LIST_INIT(bot_head_jobs, list("Captain", "Head of Personnel", "Head of Se
 			if(get_dist(H, post) > 1)
 				return step.go_to(bot, post)
 			until = world.time + (bot.gym_run ? 40 SECONDS : rand(90, 180) SECONDS)
+			last_company = world.time
+			next_fidget = world.time + rand(BOT_ID_FIDGET_MIN, BOT_ID_FIDGET_MAX)
+			next_turn = world.time + rand(BOT_ID_TURN_MIN, BOT_ID_TURN_MAX)
 			step.stage = "post"
 			bot_log(bot, "IDCHECK: at my post in [get_area_name(post, TRUE)]")
 			return step.again(bot, 1 SECONDS)
@@ -98,7 +120,12 @@ GLOBAL_LIST_INIT(bot_head_jobs, list("Captain", "Head of Personnel", "Head of Se
 			var/mob/living/carbon/human/who = bot.id_check_candidate()
 			if(!who)
 				step.actions = min(step.actions, 60) //standing about isn't running out of looks
+				if(world.time - last_company > BOT_ID_CHECK_QUIET)
+					bot_log(bot, "IDCHECK: nobody's come by in a minute - back to the rounds")
+					return GOAL_STEP_SUCCESS
+				fidget(bot)
 				return step.again(bot, 2 SECONDS)
+			last_company = world.time
 			GLOB.bot_id_checked[REF(who)] = world.time + BOT_ID_CHECK_REST
 			target = who
 			step.tries = 0
@@ -119,6 +146,44 @@ GLOBAL_LIST_INIT(bot_head_jobs, list("Captain", "Head of Personnel", "Head of Se
 			step.stage = "post"
 			return step.again(bot, 3 SECONDS)
 	return GOAL_STEP_FAIL
+
+/// Stood at the post with nobody to ask: a person mostly stands. Every 6-12 s it moves to another free tile within BOT_ID_PACE of the
+/// post, not one of the last BOT_ID_RECENT it stood on (so not back and forth between two), a step at a time on the goal's two-second
+/// looks; and between those it turns its head to look up or down the hall every 2-5 s. A turn counts as activity to the telemetry's
+/// idle check (telemetry_touch()): a bot that looks about isn't frozen.
+/datum/bot_goal/id_check/proc/fidget(datum/bot_brain/bot)
+	var/mob/living/carbon/human/H = bot.owner
+	var/turf/here = get_turf(H)
+	if(!here || H.incapacitated() || H.pulling)
+		return
+	if(fidget_to)
+		if(here == fidget_to || world.time > next_fidget) //there, or it's taken too long about it (next_fidget is the walk's limit while it walks)
+			fidget_to = null
+			next_fidget = world.time + rand(BOT_ID_FIDGET_MIN, BOT_ID_FIDGET_MAX)
+		else
+			step_towards(H, fidget_to)
+			return
+	if(world.time >= next_fidget)
+		var/list/open = list()
+		for(var/turf/T in range(BOT_ID_PACE, post))
+			if(T == here || (T in recent_spots))
+				continue
+			if(!T.density && !is_blocked_turf(T, TRUE) && !bot_turf_is_deadly(T) && get_dist(T, here) <= BOT_ID_PACE)
+				open += T
+		LAZYADD(recent_spots, here)
+		if(length(recent_spots) > BOT_ID_RECENT)
+			recent_spots.Cut(1, 2)
+		if(length(open))
+			fidget_to = pick(open)
+			next_fidget = world.time + 8 SECONDS
+			step_towards(H, fidget_to)
+			next_turn = world.time + rand(BOT_ID_TURN_MIN, BOT_ID_TURN_MAX)
+			return
+		next_fidget = world.time + rand(BOT_ID_FIDGET_MIN, BOT_ID_FIDGET_MAX)
+	if(world.time >= next_turn)
+		next_turn = world.time + rand(BOT_ID_TURN_MIN, BOT_ID_TURN_MAX)
+		H.setDir(pick(GLOB.cardinals - H.dir)) //another way than it's facing: a turn that turns nowhere is no turn
+		bot.telemetry_touch()
 
 /// The card against the face.
 /datum/bot_goal/id_check/proc/judge_id(datum/bot_brain/bot, mob/living/carbon/human/who)
@@ -157,3 +222,10 @@ GLOBAL_LIST_INIT(bot_head_jobs, list("Captain", "Head of Personnel", "Head of Se
 	bot_say(H, pick("That's not your ID, [face]. Get your own from the HoP, and give that one back.", "This says [card.registered_name]. You're not [card.registered_name]. It's going on your record."))
 
 #undef BOT_ID_CHECK_REST
+#undef BOT_ID_CHECK_QUIET
+#undef BOT_ID_FIDGET_MIN
+#undef BOT_ID_FIDGET_MAX
+#undef BOT_ID_PACE
+#undef BOT_ID_RECENT
+#undef BOT_ID_TURN_MIN
+#undef BOT_ID_TURN_MAX

@@ -597,4 +597,106 @@
 		return BOT_GYM_FAIL
 	return ..()
 
+// ---------------------------------------------------------------------------------------------
+// A security HUD behind a door it may not open (goals/security_patrol.dm acquire_item_type/sec_hud)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/secure_locker_shut/behind_a_door
+	name = "lockers: an officer with no HUD leaves the pair in a room it has no access to and takes the one in its own locker"
+	desc = "bm5_after_1: officers went for the HUD the Warden had taken out of its locker, behind Brig Control (the armory's access), found no way in, gave up and set off again every few seconds: 22 give-ups in 12 shifts. Here a pair lies behind a glass door the officer's ID doesn't open, nearer than a security locker with one in it. It takes the locker's, and doesn't try the door."
+	layout = list(
+		"###########",
+		"#h.G..B.q.#",
+		"###########")
+	time_limit = 40 SECONDS
+	var/obj/item/clothing/glasses/hud/security/sunglasses/pair
+
+/datum/bot_scenario/secure_locker_shut/behind_a_door/build_tile(turf/T, char)
+	switch(char)
+		if("G")
+			var/obj/machinery/door/airlock/glass/D = new(T)
+			D.req_access = list(ACCESS_ARMORY)
+			place(char, D)
+		else
+			return ..()
+
+/datum/bot_scenario/secure_locker_shut/behind_a_door/setup()
+	..()
+	pair = place("h", new /obj/item/clothing/glasses/hud/security/sunglasses(first_marker("h")))
+
+/datum/bot_scenario/secure_locker_shut/behind_a_door/check()
+	if(!QDELETED(pair) && (pair in bot.GetAllContents()))
+		fail_reason = "took the pair from behind the door it can't open"
+		return BOT_GYM_FAIL
+	return ..()
+
+/datum/bot_scenario/secure_locker_shut/behind_a_door/release_run()
+	if(!QDELETED(pair))
+		qdel(pair)
+	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// An ID check with nobody to check (goals/security_id_check.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/duty/id_check_quiet
+	name = "id check: an officer at its post with nobody passing doesn't stand frozen for the whole watch"
+	desc = "bm5_after_1: 198 stretches of 8 s or more standing still on the id_check goal, 10,173 s in all, up to 173 s: an officer held its post for 90-180 s and never moved. With nobody to ask it now moves to another tile within two of the post every 6-12 s (not one of its last three) and turns its head every 2-5 s between. Here nobody comes, and over 36 s it must not stand still (no step and no turn) for 8 s together, must take at least two steps, and must not pace: fewer than 8 steps in any 20 s (tools/bot_gym/pacing_scan.py)."
+	job = "Security Officer"
+	time_limit = 45 SECONDS
+	layout = list(
+		"#########",
+		"#.......#",
+		"#...B...#",
+		"#.......#",
+		"#########")
+	var/turf/last_at
+	var/last_dir
+	var/moved_at = 0
+	var/steps = 0
+	/// When each step was taken, for the busiest 20 s
+	var/list/step_times = list()
+
+/datum/bot_scenario/duty/id_check_quiet/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/id_check")
+
+/datum/bot_scenario/duty/id_check_quiet/post_spawn()
+	..()
+	brain.register_security()
+	last_at = get_turf(bot)
+	last_dir = bot.dir
+	moved_at = world.time
+
+/datum/bot_scenario/duty/id_check_quiet/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/here = get_turf(bot)
+	if(here != last_at)
+		last_at = here
+		steps++
+		step_times += world.time
+		moved_at = world.time
+	if(bot.dir != last_dir)
+		last_dir = bot.dir
+		moved_at = world.time //a turn of the head is something
+	if(!istype(brain.current_goal, text2path("/datum/bot_goal/id_check")))
+		return BOT_GYM_PENDING //not at its post yet
+	if(world.time - moved_at > 8 SECONDS)
+		fail_reason = "stood still for [round((world.time - moved_at) / 10)] s at its post with nobody to ask"
+		return BOT_GYM_FAIL
+	var/in_window = 0
+	for(var/t in step_times)
+		if(world.time - t <= 20 SECONDS)
+			in_window++
+	if(in_window >= 8)
+		fail_reason = "[in_window] steps in 20 s on a few tiles at its post: pacing"
+		return BOT_GYM_FAIL
+	if(world.time - start_time >= 36 SECONDS) //the goal holds the post for 40 s in a gym
+		if(steps < 2)
+			fail_reason = "only [steps] step\s in 36 s at its post"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
 // END block1

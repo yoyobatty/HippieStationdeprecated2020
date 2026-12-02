@@ -1273,6 +1273,12 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 // secure_closet/security/PopulateContents()) - plus putting them on once in hand.
 /datum/bot_goal/acquire_item_type/sec_hud
 	item_type = /obj/item/clothing/glasses/hud/security/sunglasses
+	/// A pair it can walk to by its own doors: a locker it may open, or one lying about where it may go. Not the nearest as the crow flies,
+	/// which was as often the pair the Warden had taken out of its locker in the Warden's office (Brig Control wants the armory's
+	/// access) or one in the Head of Security's: officers set off for those, found no way, gave up, and went again every few seconds
+	/// (bm5_after_1: 22 give-ups, 48 game minutes). Sixteen of the nearest are checked, as for handcuffs (try_security_round()).
+	lawful = TRUE
+	lawful_tries = 16
 
 /// Puts the fetched HUD on and says so.
 /datum/bot_goal/acquire_item_type/sec_hud/on_success(datum/bot_brain/bot)
