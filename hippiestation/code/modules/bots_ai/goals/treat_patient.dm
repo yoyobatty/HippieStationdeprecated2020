@@ -1044,20 +1044,18 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			return C
 	return null
 
-// Prefers an already-mixed cryoxadone/clonexadone/pyroxadone beaker (the actual "cryo
-// chemical" family - medicine_reagents.dm/medicine.dm) if one's sitting out somewhere
-// reachable, same as a doctor grabbing the pre-made batch off the apothecary shelf
-// instead of synthesizing more. Falls back to any beaker with something in it if none
-// of those specifically exist yet - still better than an empty cell, just less
-// effective. Doesn't synthesize cryoxadone itself (stable_plasma + acetone + mutagen at
-// a chem dispenser) - that's a chemist's job, not folded into doctor behavior here.
+/// A beaker of the cryo chemical (cryoxadone, clonexadone or pyroxadone: medicine_reagents.dm) sitting out somewhere in Medbay that it can walk
+/// to, for the cryo tubes: the pre-made batch off the shelf, as a doctor takes it. Null if there's none, and then the chemist's told (the
+/// load_cryo_beaker goal). It used to fall back to any beaker with something in it, "better than an empty cell": a beaker of water or a
+/// chemist's leftovers went into the tube and stayed there, doing nothing, and with a beaker in it the cell was no longer empty for the cryoxadone
+/// that was asked for, which was never made (the demand isn't noted while there's any beaker about). Doesn't make cryoxadone itself (stable
+/// plasma + acetone + mutagen at a chem dispenser): that's the chemist's job.
 /datum/bot_brain/proc/find_reachable_healing_beaker()
 	glance_at_items()
-	var/obj/item/reagent_containers/glass/fallback
 	for(var/obj/item/reagent_containers/glass/B as anything in bot_instances_of(/obj/item/reagent_containers/glass))
 		if(!isturf(B.loc) || B.anchored || !knows_of(B)) //what it knows of (bot_knowledge.dm)
 			continue
-		if(!B.reagents || !B.reagents.total_volume)
+		if(!B.reagents?.has_reagent(/datum/reagent/medicine/cryoxadone) && !B.reagents?.has_reagent(/datum/reagent/medicine/clonexadone) && !B.reagents?.has_reagent(/datum/reagent/medicine/pyroxadone))
 			continue
 		var/turf/T = get_turf(B)
 		if(!T || T.z != owner.z)
@@ -1066,11 +1064,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		// for whatever was sitting on a bench in Toxins, behind doors its ID doesn't open.
 		if(!is_medbay_chemistry(B) || !can_walk_lawfully_to(B))
 			continue
-		if(B.reagents.has_reagent(/datum/reagent/medicine/cryoxadone) || B.reagents.has_reagent(/datum/reagent/medicine/clonexadone) || B.reagents.has_reagent(/datum/reagent/medicine/pyroxadone))
-			return B
-		if(!fallback)
-			fallback = B
-	return fallback
+		return B
+	return null
 
 #undef BOT_CRYO_SETUP_RADIUS
 #undef BOT_CRYO_SETUP_REACH
@@ -1185,16 +1180,28 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	bot_log(bot, "activated [freezer] and set it to minimum temperature")
 	return GOAL_STEP_SUCCESS
 
+/// How long a doctor leaves the cryo tubes alone after finding no beaker of cryoxadone for them.
+#define BOT_CRYO_BEAKER_LOOK (2 MINUTES)
+
+/datum/bot_brain
+	/// When this doctor next looks for a beaker of cryoxadone for an empty cryo cell (load_cryo_beaker).
+	var/next_cryo_beaker_look = 0
+
+/// Takes a beaker of cryoxadone (clonexadone, pyroxadone) from where it's been left to an empty cryo cell and puts it in.
 /datum/bot_goal/load_cryo_beaker
 	lawful = TRUE
+	/// The cell it's for.
 	var/obj/machinery/atmospherics/components/unary/cryo_cell/cell
 
 /datum/bot_goal/load_cryo_beaker/resolve_target(datum/bot_brain/bot)
+	if(world.time < bot.next_cryo_beaker_look)
+		return //it's looked, and there was none: not a look at every beaker in Medbay each time its round comes by
 	var/obj/machinery/atmospherics/components/unary/cryo_cell/C = bot.find_empty_cryo_cell()
 	if(!C)
 		return
 	var/obj/item/reagent_containers/glass/B = bot.find_reachable_healing_beaker()
 	if(!B)
+		bot.next_cryo_beaker_look = world.time + BOT_CRYO_BEAKER_LOOK
 		bot_note_chem_demand(/datum/reagent/medicine/cryoxadone, bot.owner) //a cell with nothing for it: the chemist makes a beaker (goals/reaction_planner.dm)
 		bot_log(bot, "no beaker of cryoxadone for the cryo cell: Medbay's gone without it")
 		return
@@ -1468,3 +1475,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		bot_log(bot, "[patient] is at [round(patient.health)] after first aid[breaths ? ", [breaths] goes of CPR" : ""]")
 		bot_tally("given first aid where they lay")
 	return GOAL_STEP_SUCCESS
+
+#undef BOT_REVIVE_TILE_TIME
+#undef BOT_REVIVE_AT_MOUNT
+#undef BOT_CRYO_BEAKER_LOOK
