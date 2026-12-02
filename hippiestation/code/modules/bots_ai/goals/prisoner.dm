@@ -4,6 +4,9 @@
 // The user's ruling: traitors and hotheads try the cell when nobody's watching. Out of hiding with a tool (the butt's where people
 // keep what they don't want found, and a lazy officer doesn't look there), at the window with it, and gone. Security sees the
 // smashing like anybody's (bot_witness.dm) and goes after them again.
+//
+// Entry points: do_time() (handle_wander(), bot_brain.dm: a bot in a cell with a sentence running), escape_minded() and the
+//   break_out goal.
 
 /datum/bot_brain
 	var/next_cell_word = 0

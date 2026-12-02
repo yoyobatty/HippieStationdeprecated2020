@@ -7,6 +7,9 @@
 // it was, takes over again). How long it keeps at it, and how many places it opens, goes by skill (skill.dm). An apex hunter is also
 // steered by the director (apex/director.dm): now and then a clue of roughly where they are, never the tile.
 // In the gym (one room, no tactical map) it's the hiding spots round the last sighting, or round the clue.
+//
+// Entry points: start_search() (a suspect or mark lost), the search_for goal, mark_whereabouts() and search_for_mark() (a killer's
+//   chase: close_in, goals/robust.dm), and cut_off_point() (arrests and chases).
 
 #define BOT_SEARCH_RANGE 8
 

@@ -12,6 +12,9 @@
 //  - Lethal force once they've killed (the user's ruling: "after a witnessed kill") or are armed and dangerous, as Space Law has it
 //    (bot_may_use_lethal_force(), bot_law.dm); now said on the radio the first time.
 //  - Nobody goes off to the armory for something heavier with them in sight.
+//
+// Entry points: the recharge_gun duty and the arrest's ammo checks (find_usable_gun(), the flash-and-baton fall-back in
+//   handle_arrest()).
 
 /datum/bot_brain
 	var/next_going_in_note = 0

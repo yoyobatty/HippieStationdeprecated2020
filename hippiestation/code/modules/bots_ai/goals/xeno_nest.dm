@@ -5,6 +5,8 @@
 //  - Security, and anybody brave with a proper weapon, clears it: the eggs first (each one a facehugger waiting), then the weed nodes
 //    (the weeds die back without them), then the resin, a hit at a time with what it's carrying
 //  - not with a xeno about: that's a fight first (notice_monsters())
+//
+// Entry points: the clear_xeno_nest duty and the call-in that goes before it.
 
 GLOBAL_LIST_INIT(bot_xeno_nest_types, typecacheof(list(/obj/structure/alien/egg, /obj/structure/alien/weeds/node, /obj/structure/alien/resin)))
 /// Nest piece (REF) -> when the nest it's part of was last called in

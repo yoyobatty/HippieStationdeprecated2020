@@ -4,6 +4,9 @@
 // and only runs once it's badly hurt itself. It doesn't stop when the suit goes down either: that's up again in seconds, so it's
 // kept at until it's cuffed or dead (handle_combat(), bot_brain.dm). One with nothing to swing gets the toolbox or extinguisher if there's one close, on the
 // way. Security keep their own way of doing it (goals/security_tactics.dm: together, from range, the Armory's gear).
+//
+// Entry points: the hunt_suit and make_kit duties, and the hooks in on_saw_violence(), look_out_for_trouble() and
+//   keep_an_eye_out() (bot_witness.dm).
 
 /// How far a crew bot goes for something to swing before taking a suit on: further and the fight's over before it's back
 #define BOT_SUIT_ARM_UP_RANGE 10

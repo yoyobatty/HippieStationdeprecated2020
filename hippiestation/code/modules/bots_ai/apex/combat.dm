@@ -5,6 +5,9 @@
 //  - Choosing its fights (apex): how long it'd take each of them to put the other down, from what they're holding and their armour. If they'd
 //    put it down well before it could them, it gets out, brave or not, hurt or not; if it'd put them down well first, it stays in, hurt or
 //    not. In between, the usual rules (nerve, how hurt it is: try_run_for_it(), bot_brain.dm).
+//
+// Entry points: try_kite() and try_strafe() (a gun fight), fight_estimate() and apex_melee() (whether to stay in a fight;
+//   try_run_for_it(), bot_brain.dm).
 
 /// How much faster they'd have to be at putting it down before it gets out, and it at putting them down before it stays in hurt
 #define BOT_WITHDRAW_RATIO 1.8

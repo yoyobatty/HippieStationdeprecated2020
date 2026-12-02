@@ -8,6 +8,9 @@
 // cuffed it sees lying about that nobody's seeing to. A go at it that comes to nothing waits a minute and a half before the next, and
 // after three it radios for somebody else to see to them: the first batch with this had officers dropping errands, air included, to go
 // back for the same prisoner 24 times.
+//
+// Entry points: the loose_prisoner, take_over_prisoner and new_id_from_hop duties, and hand_over_prisoner(), bot_cell_wait_start()
+//   and lets_off_for_room() (the brig_prisoner goal's resolve_target()).
 
 /// Between goes at the same prisoner, and how many goes before it asks somebody else
 #define BOT_PICKUP_REST (90 SECONDS)

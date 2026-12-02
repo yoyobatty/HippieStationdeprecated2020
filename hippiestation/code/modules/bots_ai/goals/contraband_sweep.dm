@@ -6,6 +6,8 @@
 //  - takes anything that's nobody's business (GLOB.bot_contraband), and says where it turned up
 //  - brings what it's found to the evidence locker (or a locker in the Warden's office, the Hippie map has no evidence locker) and puts
 //    it in
+//
+// Entry points: the contraband_sweep duty and goal.
 
 /// A locker or crate was gone through this recently: left be by the next sweep.
 #define BOT_SWEEP_LOCKER_REST (15 MINUTES)

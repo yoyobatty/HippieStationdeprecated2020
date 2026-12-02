@@ -6,6 +6,8 @@
 //    comes out.
 //  - The brave one with nothing to fight with gets something: a toolbox, failing that an extinguisher. Armed, the crew's own rule takes
 //    over (look_out_for_trouble(), bot_witness.dm): somebody who's been hurting people is gone for on sight.
+//
+// Entry points: the hide_from_killer and vigilante_arm_up duties, the hide_in_locker goal and keep_hiding().
 
 /// Below this nerve it hides rather than looks for company
 #define BOT_HIDE_NERVE 0.45

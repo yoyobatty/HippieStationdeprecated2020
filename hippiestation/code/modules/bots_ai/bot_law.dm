@@ -10,6 +10,12 @@
 //  - Nobody else decides that anybody dies. Crew put people on the floor and keep them there for Security (hold_for_security,
 //    bot_playstyles.dm). In a fight that's gone bad a hunter or a paranoid bot may mean it, within the cases Space Law allows
 //    (bot_may_use_lethal_force()), and it still stops when they're down.
+//
+// Entry points: bot_sentence_for() and bot_charge_line() (the cell timer, goals/security_patrol.dm), search_prisoner(),
+//   everything_but_clothes() and dress_in_orange() (the process_prisoner step), bot_may_use_lethal_force() and
+//   bot_lawful_execution() (the fight's and the witness hook's rules), bot_open_case() with the capital_cases and carry_out_verdict
+//   duties (a capital charge and the Warden carrying out the ruling), the chain_of_command duty (who is acting captain) and
+//   on_heard_ruling() (Hear(): a player's word).
 
 /// How long whoever's in charge takes to answer for a prisoner.
 #define BOT_CASE_THINKING (20 SECONDS)

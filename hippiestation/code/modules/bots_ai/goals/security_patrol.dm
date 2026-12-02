@@ -109,14 +109,20 @@ GLOBAL_LIST_INIT(bot_violent_combat_verbs, list(
 /datum/bot_brain
 	/// When it'll next say on the radio that the cells are full
 	var/next_cells_full_shout = 0
+	/// Who it's arresting (BOT_STATE_ARREST), what for and how serious it is: how it goes about it (stun first or hail first) depends on
+	/// the severity
 	var/mob/living/carbon/human/arrest_suspect
 	var/arrest_crime
 	var/arrest_severity = BOT_CRIME_MINOR
+	/// Told them they're under arrest yet, and they've run since (the guide's "non-compliant", which is when a stun is called for)
 	var/arrest_hailed = FALSE
 	var/arrest_resisted = FALSE
+	/// When this arrest began, for BOT_ARREST_MAX_DURATION
 	var/arrest_started = 0
 	/// weakref(suspect) -> when it'll start on them again, after an arrest given up for taking too long
 	var/list/arrest_rests
+	/// When and where the suspect was last in sight (BOT_ARREST_LOST_TIMEOUT ends the chase), and how far off they were last look: a gap
+	/// that grows after a hail is somebody walking away
 	var/arrest_last_seen = 0
 	var/turf/arrest_last_seen_turf
 	var/arrest_last_dist = 0
@@ -125,7 +131,10 @@ GLOBAL_LIST_INIT(bot_violent_combat_verbs, list(
 	/// Why the last begin_arrest()/start_brig_escort() turned somebody down, for whoever wants to say (bot_law.dm take_lifer_on())
 	var/arrest_refusal_note
 	var/arrest_path_failures = 0 //see on_arrest_pursuit_failed()
+	/// The next time it may fire a stun or gun shot (a player's pace, foundation/gunfight.dm shot_interval())
 	var/next_taser_time = 0
+	/// When try_security_round() next looks about for somebody wanted, when it may next answer a call for help
+	/// (on_heard_security_call(), a minute apart), and when it next goes for cuffs and a HUD
 	var/next_security_check_time = 0
 	var/next_security_call_time = 0
 	var/next_security_restock_time = 0

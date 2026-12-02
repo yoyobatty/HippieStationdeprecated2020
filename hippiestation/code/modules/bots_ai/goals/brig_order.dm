@@ -5,6 +5,9 @@
 //  - An officer, the Warden or the HoS who's free goes to that cell: the cell timer's Flash first (door_timer ui_act "flash", the cell's
 //    own wall flasher), then in, the baton if they're still up, cuffs back on, and onto the cell's bed and buckled to it.
 //  - In any fight, an officer within reach of a wall flasher's button with the one it's after inside the flasher's range presses it.
+//
+// Entry points: bot_note_rowdy() (the witness hook, security_patrol.dm), the cell_order duty and goal, and try_wall_flasher() (in
+//   a fight).
 
 /// Prisoner (weakref) -> when they last went for the cell or somebody in it
 GLOBAL_LIST_EMPTY(bot_rowdy_prisoners)

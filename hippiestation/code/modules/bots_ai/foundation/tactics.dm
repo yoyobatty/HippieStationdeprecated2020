@@ -12,6 +12,9 @@
 //    Then it finishes them (the strike step after).
 // Who may: an antagonist, whoever's about; anybody else only against somebody it's in a fight to the end with (fight_is_serious()), and
 // only with nobody else in the blast.
+//
+// Entry points: try_tank_shot() (handle_arrest() and the fights), try_barricade() and weld_shut_behind() (a run through a door),
+//   and the barricade goal.
 
 /// How far from its mark a tank is worth fetching
 #define BOT_TANK_FETCH 7

@@ -6,6 +6,10 @@
 //    kicks never miss.
 //  - Out of reach, a gun if it has one, and sometimes whatever's in its hand gets thrown.
 //  - Somebody with a fire axe, against bare hands, is run away from, sooner the less nerve it has.
+//
+// Entry points: fight_in_reach(), pick_combat_intent(), reach_for_weapon(), try_attack_from_range() with try_shoot_at() and
+//   try_throw_at(), the run_from goal, and look_out_for_bombers() with warn_of_bomber(). handle_combat() (bot_brain.dm) is what
+//   calls them.
 
 /// Force at which something in somebody's hand is a reason to run from them.
 #define BOT_FIGHT_DANGEROUS_FORCE 15

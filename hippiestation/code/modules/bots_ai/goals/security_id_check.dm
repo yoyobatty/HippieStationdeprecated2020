@@ -6,6 +6,8 @@
 //  - somebody else's: a head's card (or one with the Captain's access) is a theft and they're arrested; anybody else's is noted on their
 //    record, and they're told
 //  - their own: on their way
+//
+// Entry points: the id_check duty and goal.
 
 /// Somebody checked is let be this long, by every officer.
 #define BOT_ID_CHECK_REST (10 MINUTES)

@@ -7,6 +7,8 @@
 //  - everybody else gets clear of it
 //
 // Lavaland's fauna stay the miners' (bot_fighting.dm fight_fauna()); pets, mice and the like aren't monsters.
+//
+// Entry points: notice_monsters() (the brain's tick, every two seconds) and bot_refresh_monsters().
 
 /// What counts: the station's hostile mobs, not the asteroid's.
 GLOBAL_LIST_INIT(bot_monster_types, typecacheof(list(

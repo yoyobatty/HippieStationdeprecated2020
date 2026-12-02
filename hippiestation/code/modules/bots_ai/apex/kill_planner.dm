@@ -6,6 +6,9 @@
 //     It goes about it the way a saboteur does, quietly and unseen if it can.
 //  2. The hunt: the rampage it was going to have anyway, one name after the next, with the director to find them (foundation/hunt.dm).
 // Apex only; a rampaging traitor below apex goes straight to the hunt as before.
+//
+// Entry points: plan_crew_kill() and apex_strike_turn() (an apex rampager's opening strike, goals/robust.dm) and
+//   escape_denial_rank() (next_victim()'s ranking).
 
 /// How many of the crew each act takes, roughly, as a multiplier on how well it suits the bot
 GLOBAL_LIST_INIT(bot_sabotage_lethality, list("maxcap" = 6, "superboom" = 5, "plasma" = 4, "grenade" = 3, "virus" = 3, "engine" = 2, "slimes" = 1))

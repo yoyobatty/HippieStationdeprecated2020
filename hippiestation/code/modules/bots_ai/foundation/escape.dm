@@ -6,6 +6,9 @@
 // everyday work breaks through when there's no other way: when it's shut in, fighting, making an arrest for a major crime, or when it has
 // already dropped its cover (gone_loud(), goals/robust.dm). A traitor keeping its cover doesn't smash its way round the station; one shut
 // in somewhere gets out. Below apex nothing changes.
+//
+// Entry points: breaks_out() and breach_urgency() (the urgency of breaking something, bot_breach.dm), try_cut_way_through() (a
+//   route search that found nothing, bot_movement.dm) and the cut_through_wall goal.
 
 /datum/bot_brain
 	/// breaks_out(), for the tick it was worked out in: route searches ask it for every window they look at

@@ -7,6 +7,9 @@
 //    business with one, a plasma canister dragged into where people are. Seen, it's called in and put on the record, and Security goes
 //    for them; a bomb sends the crew out of the room.
 // The surviving half is in apex/survivors.dm.
+//
+// Entry points: armory_threat() (the armory for any killer, goals/security_tactics.dm), look_out_for_canister_drags() and
+//   report_bomb_carrier() (what Security reads), and the book_the_killer duty.
 
 /// Where people gather: what a strike is aimed at (goals/sabotage.dm sabotage_crowd_spot() picks from the same rooms)
 GLOBAL_LIST_INIT(bot_crowd_rooms, list(/area/crew_quarters/bar, /area/crew_quarters/cafeteria, /area/hallway/primary, /area/crew_quarters/fitness, /area/hallway/secondary/exit/departure_lounge, /area/shuttle/escape)) //the shuttle: a hijacker's plasma (goals/hijack_plasma.dm)

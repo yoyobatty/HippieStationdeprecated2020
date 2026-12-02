@@ -12,6 +12,9 @@
 //  - Against a nanosuit, gather first and go in together (the user's ruling, 2026-11-04). Short of three, an officer waits out of reach
 //    and the others come to it; the crew are told to keep clear. One at a time, officers walked into a suit's reach and died one after
 //    another, five or six a shift, most of them in the Brig.
+//
+// Entry points: bot_dispatch_security() and call_for_backup() (a dangerous suspect), keep_it_at_range(), fall_back_from() and
+//   hold_off_distance() (handle_arrest()), and the order_armory, open_armory and arm_up duties.
 
 /// Between one call for backup and the next from the same officer.
 #define BOT_BACKUP_GAP (20 SECONDS)
