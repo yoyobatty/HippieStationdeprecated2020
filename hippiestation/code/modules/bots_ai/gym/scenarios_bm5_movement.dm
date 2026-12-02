@@ -110,3 +110,46 @@
 		fail_reason = "went after what it couldn't reach [walks_started] times in [looks] looks"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Air alarms it can't get to (bm5_ev1 run3, Ash Kowalski: 18 give-ups on two alarms)
+// ---------------------------------------------------------------------------------------------
+
+/// An air alarm that always reads severe, whatever the room's air is (the real one works its level out from the room's gas every tick).
+/obj/machinery/airalarm/gym_severe
+
+/obj/machinery/airalarm/gym_severe/process()
+	danger_level = 2
+
+/datum/bot_scenario/alarm_out_of_reach
+	name = "atmos: an air alarm it can't walk to is left alone for a while, not gone for again"
+	desc = "A room's alarm reads severe but sits behind a window with no way in. The engineer gives that goal up once; the next look for an alarm to answer doesn't offer the same one again."
+	job = "Atmospheric Technician"
+	layout = list(
+		"###########",
+		"#B..w.a...#",
+		"###########")
+	time_limit = 25 SECONDS
+	var/gave_up_at = 0
+
+/datum/bot_scenario/alarm_out_of_reach/setup()
+	for(var/turf/T in markers["a"])
+		place("a", new /obj/machinery/airalarm/gym_severe(T))
+
+/datum/bot_scenario/alarm_out_of_reach/make_goal()
+	return new /datum/bot_goal/clean_contamination()
+
+/datum/bot_scenario/alarm_out_of_reach/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("giving up on /datum/bot_goal/clean_contamination"))
+		return BOT_GYM_PENDING
+	if(!gave_up_at)
+		gave_up_at = world.time
+	if(world.time < gave_up_at + 1 SECONDS) //the give-up is logged a moment before it's put by
+		return BOT_GYM_PENDING
+	// Other arenas' alarms are on the same level and read severe too: it's this one that mustn't be offered again
+	if(bot.bot_brain.find_contaminated_air_alarm() == first_placed("a"))
+		fail_reason = "the next look for an alarm to answer offers the one it couldn't get to"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
