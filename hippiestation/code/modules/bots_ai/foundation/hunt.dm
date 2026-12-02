@@ -405,7 +405,7 @@
 		cut_ahead = null
 		return null //it wouldn't get there first
 	cut_ahead = ahead
-	cut_ahead_until = world.time + 15
+	cut_ahead_until = world.time + 1.5 SECONDS
 	if(world.time >= next_cut_note)
 		next_cut_note = world.time + 10 SECONDS
 		bot_log(src, "HUNT: cutting [V] off at [bot_coord(ahead)]")

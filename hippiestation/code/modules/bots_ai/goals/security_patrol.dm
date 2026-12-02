@@ -439,7 +439,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 /datum/bot_brain/proc/mind_thrown_junk()
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || world.time < next_reaction_time || !prob(60))
 		return
-	next_reaction_time = world.time + 100
+	next_reaction_time = world.time + 10 SECONDS
 	bot_say(owner, pick("Hey, watch it!", "Careful!", "Mind where that's going!", "Ow. Really?"))
 
 /// Notes the first time attacker went for target inside the self-defence window (BOT_SELF_DEFENSE_WINDOW), so a fight's
@@ -1176,7 +1176,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	// Out of cuffs (left them on someone, or never had any) - get another pair before
 	// there's a suspect in front of us and nothing to restrain them with.
 	if(!find_restraints() && world.time >= next_security_restock_time)
-		next_security_restock_time = world.time + 1200
+		next_security_restock_time = world.time + 2 MINUTES
 		var/datum/bot_goal/acquire_item_type/sub = new()
 		sub.item_type = /obj/item/restraints/handcuffs
 		// A pair it can walk to by its own doors: the SecTech, a locker, one lying about in the Brig. The nearest as the crow flies was as
@@ -1365,7 +1365,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	// all five or six of them on a third of them.
 	if(bot_responders_to(L, src, !!radio_freq) >= (bot_text_has_any(lower_line, GLOB.bot_danger_words) ? BOT_CALL_RESPONDERS_DANGER : BOT_CALL_RESPONDERS))
 		return
-	next_security_call_time = world.time + 600
+	next_security_call_time = world.time + 1 MINUTES
 	if(state == BOT_STATE_GOAL)
 		abandon_goals_for_arrest()
 	var/datum/bot_goal/respond_to_call/G = new()
@@ -1894,7 +1894,7 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 			bot.next_cells_full_shout = world.time + 5 MINUTES
 			GLOB.bot_cells_full_shouted = world.time + 1 MINUTES
 			bot_say(bot.owner, ":s All the cells are full, I need somewhere to put [prisoner.name]!")
-		LAZYSET(bot.failed_brig_targets, prisoner, world.time + 600)
+		LAZYSET(bot.failed_brig_targets, prisoner, world.time + 1 MINUTES)
 		return
 	if(!bot.can_work_cell(T)) //its card doesn't open that cell's door or timer (goals/security_custody.dm): not into a cell it can't get out of
 		bot.hand_over_prisoner(prisoner, "can't work [T.name]'s door")
@@ -1916,7 +1916,7 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 /// Lets go of the prisoner and won't try them again for 15 seconds.
 /datum/bot_goal/brig_prisoner/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
-	LAZYSET(bot.failed_brig_targets, prisoner, world.time + 150)
+	LAZYSET(bot.failed_brig_targets, prisoner, world.time + 15 SECONDS)
 
 /// Lets go of the prisoner; a prisoner who still needs a doctor goes on to Medbay or the Brig's care in their cuffs
 /// (then_medbay).
@@ -2208,7 +2208,7 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	var/they_started = GLOB.bot_recent_aggression["[REF(H)]>[REF(owner)]"]
 	if(we_started && world.time - we_started <= BOT_SELF_DEFENSE_WINDOW && (!they_started || we_started < they_started))
 		return
-	next_assault_report_time = world.time + 600
+	next_assault_report_time = world.time + 1 MINUTES
 	var/where = get_area_name(owner, TRUE)
 	var/who = H.name // their visible name - "Unknown" behind a mask with no ID showing
 	var/identified = who && who != "Unknown"
