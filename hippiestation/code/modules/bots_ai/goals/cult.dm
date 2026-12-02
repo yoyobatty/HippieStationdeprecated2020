@@ -17,6 +17,9 @@
 #define BOT_CULT_OP_GAP (1 MINUTES)
 /// Nobody else this close, for somebody to count as on their own.
 #define BOT_CULT_ALONE 5
+/// Between one look for a quiet room to scribe the Offer rune in and the next, when the last found none (rune_spot() walks every floor of
+/// every quiet room, and the leader asked every two to five seconds).
+#define BOT_CULT_SCRIBE_RETRY (30 SECONDS)
 
 /datum/bot_cult
 	/// The game's own cult team, for everybody made a cultist here to share.
@@ -28,6 +31,8 @@
 	var/datum/bot_brain/helper
 	/// The third pair of hands a sacrifice needs.
 	var/datum/bot_brain/helper2
+	/// When the leader may next look for somewhere to scribe the Offer rune (BOT_CULT_SCRIBE_RETRY)
+	var/next_scribe_try = 0
 	var/sacrificing = FALSE
 	var/op_started = 0
 	var/next_op = 0
@@ -256,7 +261,12 @@ GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 	if(!C.victim_ref && C.ready_to_summon())
 		return summon_business(C)
 	if(QDELETED(C.rune))
-		return src == C.leader() ? assign_goal(new /datum/bot_goal/cult_scribe()) : FALSE
+		if(src != C.leader() || world.time < C.next_scribe_try)
+			return FALSE
+		if(assign_goal(new /datum/bot_goal/cult_scribe()))
+			return TRUE
+		C.next_scribe_try = world.time + BOT_CULT_SCRIBE_RETRY //no quiet room they can all walk to just now
+		return FALSE
 	var/mob/living/carbon/human/V = C.victim_ref?.resolve()
 	if(!V)
 		if(src != C.leader() || world.time < C.next_op)
@@ -713,6 +723,7 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 #undef BOT_CULT_OP_TIMEOUT
 #undef BOT_CULT_OP_GAP
 #undef BOT_CULT_ALONE
+#undef BOT_CULT_SCRIBE_RETRY
 
 // ---------------------------------------------------------------------------------------------
 // The Rite of Resurrection and the bot crew
