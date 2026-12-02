@@ -275,6 +275,8 @@
 		return
 	if(try_escape_flames()) //goals/respond_to_fire.dm
 		return
+	if(sizzle_until && try_step_from_sizzle()) //bot_hazards.dm: a machine's malfunction warning
+		return
 	if(!rads_noted && owner.radiation > RAD_MOB_SAFE)
 		note_radiation() //bot_hazards.dm
 	if(try_escape_radiation()) //bot_hazards.dm
