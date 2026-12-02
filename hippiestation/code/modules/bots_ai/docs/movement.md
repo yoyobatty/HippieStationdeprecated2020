@@ -93,7 +93,8 @@ whole area is the user's: a bot does what a player does with the same tools, at 
 Run any with `NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "<filter>" <runs>` after a compile, and prove a fix with
 `tools/bot_gym/ab_gym.sh "<filter>" N <fix files>`. Where they are:
 
-- `gym/scenarios_bm5_movement.dm`: the card in the other hand, a door it gave up on, what it set down and can't reach, an air alarm it can't reach.
+- `gym/scenarios_bm5_movement.dm`: the card in the other hand, a door it gave up on, what it set down or had knocked away and can't reach, an air
+  alarm it can't reach, a weapon it can see beyond the window it is breaking.
 - `scenarios_doors.dm`, `scenarios_breach.dm`, `scenarios_clear_way.dm`: doors, forcing things, shoving and climbing.
 - `scenarios_internals.dm`, `scenarios_jetpack.dm`, `scenarios_cold.dm`: tank, jetpack, heat and cold.
 - `scenarios_knowledge.dm`, `scenarios_human.dm`: what it knows, and the human pace (hands, walking, pauses).
@@ -110,5 +111,10 @@ Filters worth running together after a change here: `"door|doctor: a patient beh
 - A bot shut in a room whose one door won't open for it (Security's, with no card that fits, no tools) stops planning through that door for
   3-6 minutes after it fails at it (`failed_blockers`), so its goals now fail at once with "no path" instead of at the door each time.
   Nothing yet makes it wait quietly, ask for the door or work its way out as a player would.
-- `stuck_walks.py` shows a few 60-130 s stalls a batch at windows and grilles a traitor tries to break out through (`bot_breach.dm`).
+- A parked MULEbot in a one-wide corridor (bm5_ev1 run12: three bots stood 70-150 s at it). The 2026-11-12 ruling, "crew push past it", can't be
+  built as written: `mulebot.dm` has it on harm intent with `move_resist` strong, so a player can't swap with, push or pull it. A bot treats a
+  MULE that is off or idle as a wall (`bot_parked_mule()`); one that is on but blocked by the crowd (`BOT_BLOCKED`) is waited for. Open.
+- Two things are looked for and not done: a bot that gives up four or five goals in a second at one place has no general brake (the fixes
+  above are for the doors and the unreachable items that caused it), and `walked_into_by()` makes a standing bot step aside for a walking one
+  where two people walking would simply pass.
 - "Engineer hauling an emitter waits for somebody stood in the doorway" and "wizard: a spell nearly ready" fail on the base build too.
