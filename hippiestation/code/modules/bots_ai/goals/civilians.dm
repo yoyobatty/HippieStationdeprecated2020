@@ -203,9 +203,10 @@ GLOBAL_LIST_INIT(bot_desk_areas, list(
 ))
 /// When somebody last said over the radio that the HoP's desk is open.
 GLOBAL_VAR_INIT(bot_hop_desk_called, 0)
-/// How long a bot sits at its desk once it has sat down (hangout_until): 2-5 minutes, unless work comes up. The desk is what fills the
-/// between-jobs time of the jobs that have one (40-75% of a shift in batch bm3_pairB, see GLOB.bot_desk_areas).
-#define BOT_DESK_SIT_TIME rand(1200, 3000)
+/// How long a bot sits at its desk once it has sat down (hangout_until): 1-3 minutes, unless work comes up (it was 2-5: bots stood or sat
+/// still 39.9% of the time in batch bm5_after_1 against the player's 28.7%, and the desk was the largest part of it that was a choice). The
+/// desk is what fills the between-jobs time of the jobs that have one (40-75% of a shift in batch bm3_pairB, see GLOB.bot_desk_areas).
+#define BOT_DESK_SIT_TIME rand(600, 1800)
 /// Out of a hundred: how often the desk duty, each time it looks (every 1.5-4 min), sends the bot to its chair.
 #define BOT_DESK_PERCENT 60
 
