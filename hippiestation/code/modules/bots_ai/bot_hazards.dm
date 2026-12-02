@@ -648,3 +648,84 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	owner.face_atom(away)
 	owner.throw_item(away)
 	owner.setDir(toward_dir)
+
+// ---------------------------------------------------------------------------------------------
+// A machine that sizzles
+// ---------------------------------------------------------------------------------------------
+// Hippie's machines malfunction (machinery/_machinery.dm malfunction_act(), "scientist cremation": a techfab or mech fabricator, one print in
+// forty or so): it sizzles and sparks, and a second and a half later most of the tiles within four of it are alight. A person who sees it
+// goes. The warning calls bot_notice_sizzle(), and every bot that can see the machine from within that reach (and isn't in a fight) steps out
+// of its sight for a few seconds, then carries on with what it was doing.
+
+/// How far the fire reaches from the machine, in tiles (the range() in malfunction_act()).
+#define BOT_SIZZLE_REACH 4
+/// How far it keeps: the fire's reach and the hot air round the edge of it.
+#define BOT_SIZZLE_KEEP 6
+/// How long it keeps out of the machine's reach: the warning and the second and a half to the fire, and the fire burning down.
+#define BOT_SIZZLE_WAIT (6 SECONDS)
+
+/// When the sizzle it's keeping clear of burns out, and the machine it came from.
+/datum/bot_brain/var/sizzle_until = 0
+/datum/bot_brain/var/datum/weakref/sizzle_source
+
+/// Called at a machine's malfunction warning: the bots who can see it.
+/proc/bot_notice_sizzle(obj/machinery/M)
+	for(var/mob/living/carbon/human/H in view(BOT_SIZZLE_REACH, M))
+		H.bot_brain?.note_sizzle(M)
+
+/datum/bot_brain/proc/note_sizzle(obj/machinery/M)
+	if(QDELETED(M) || state == BOT_STATE_COMBAT || owner.stat || owner.incapacitated())
+		return
+	sizzle_until = world.time + BOT_SIZZLE_WAIT
+	sizzle_source = WEAKREF(M)
+	bot_log(src, "[M] sizzles and sparks within its reach - getting out of the way of the fire")
+	addtimer(CALLBACK(src, PROC_REF(try_step_from_sizzle)), 2) //a person's reaction: it doesn't wait for its next turn at things (a second and a half is all there is)
+
+/// Out of the sizzling machine's sight, then still, until the fire's gone. Not an errand: before everything but the other ways of getting out of
+/// harm's way, and given up if it's in a fight. A goal in hand is dropped, as in the tesla's reach (try_escape_zap()): its steps would take
+/// it back to the machine; the errand is taken up again when the fire's out.
+/datum/bot_brain/proc/try_step_from_sizzle()
+	if(!sizzle_until)
+		return FALSE
+	var/obj/machinery/M = sizzle_source?.resolve()
+	if(world.time >= sizzle_until || QDELETED(M) || owner.buckled || owner.incapacitated() || state == BOT_STATE_COMBAT)
+		sizzle_until = 0
+		sizzle_source = null
+		return FALSE
+	var/turf/here = get_turf(owner)
+	if(!(M in view(BOT_SIZZLE_KEEP, here)))
+		return TRUE //out of its reach: it stays out until the fire has burnt down
+	if(pursuing_kind == "flames" && pursue_target && !(M in view(BOT_SIZZLE_KEEP, get_turf(pursue_target))))
+		return TRUE //on its way out
+	var/turf/out = bot_way_out_of_sizzle(here, M)
+	if(!out)
+		return FALSE
+	if(state == BOT_STATE_GOAL)
+		drop_goals("a machine sizzling") //the goal's own steps would walk it back to the machine as it goes (it takes the errand up again afterwards)
+	bot_tally("stepped out of the way of a sizzling machine")
+	pursue(out, "flames", force = TRUE)
+	return TRUE
+
+/// The nearest floor the sizzling machine can't be seen from within its reach, the way air goes.
+/proc/bot_way_out_of_sizzle(turf/open/from, obj/machinery/M)
+	var/list/seen = list()
+	seen[from] = TRUE
+	var/list/frontier = list(from)
+	for(var/depth in 1 to 8)
+		var/list/next = list()
+		for(var/turf/open/T as anything in frontier)
+			for(var/turf/open/N as anything in T.atmos_adjacent_turfs)
+				if(seen[N])
+					continue
+				seen[N] = TRUE
+				if(isspaceturf(N) || is_blocked_turf(N, TRUE))
+					continue
+				if(!(M in view(BOT_SIZZLE_KEEP, N)) && !bot_tile_burns(N))
+					return N
+				next += N
+		frontier = next
+	return null
+
+#undef BOT_SIZZLE_REACH
+#undef BOT_SIZZLE_KEEP
+#undef BOT_SIZZLE_WAIT

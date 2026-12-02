@@ -126,10 +126,12 @@ tools/bot_gym/ab_gym.sh "<filter>" 2 hippiestation/code/modules/bots_ai/goals/sy
   reagents out of it before it makes its own pills (the same medicine left over stays and counts toward the batch). A saboteur's superboom
   doesn't bother.
 - Medbay's techfab malfunctions on about one print in forty (`machinery/_machinery.dm`, Hippie's "scientist cremation": it sizzles, and a second
-  and a half later sets fire to most of the tiles within four). A chemist printing beakers runs that risk as a player does. One caught in it
-  drops what it holds to put itself out and gives the batch up (it tries again after the wait). Nothing makes it step out when the machine sizzles.
-  The gym's scenarios that print use `techfab/department/medical/steady` (`gym/scenarios_bm5_medical.dm`), which doesn't malfunction: two of them
-  failed about one run in fifty on the fire before that.
+  and a half later sets fire to most of the tiles within four). The warning calls `bot_notice_sizzle()` (`bot_hazards.dm`), and a bot that can see
+  the machine from within that reach and isn't in a fight drops what it's doing, walks out of sight of it (six tiles, for the hot air at the
+  edge) and waits six seconds, then goes back to its errands (`try_step_from_sizzle()`, the same kind of reflex as the tesla's). Before, a chemist
+  at the techfab stood in it, caught light and gave the batch up. It has about a second and a half, so a bot at the machine's far side still burns.
+  The gym's other scenarios that print use `techfab/department/medical/steady` (`gym/scenarios_bm5_medical.dm`), which doesn't malfunction: two of
+  them failed about one run in fifty on the fire before that. `chem: the techfab sizzles ...` forces it (a `.../sizzles` techfab malfunctions the once).
 - A batch's idle time at the heater (a stood-still minute) is a player's wait for the temperature, but the batch scanner flags it.
 - `hollow_goals.py` flags a batch every 13 game seconds at a timewarp of 12.5: that's a chemist at shift start filling the fridge, not a loop.
 - The planner (`reaction_planner.dm`) is covered by the sweeps in `scenarios_bm2_chem.dm` (`tools/bot_gym/chem_sweep.sh`), not by this review.

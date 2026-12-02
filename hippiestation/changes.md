@@ -76,7 +76,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/game/gamemodes/changeling/changeling.dm !Should be modularized. Can be done easily.
 ## code/game/gamemodes/game_mode.dm
 ## code/game/gamemodes/traitor/traitor.dm !Should be modularized. Can be done easily.
-## code/game/machinery/\_machinery.dm
+## code/game/machinery/\_machinery.dm (the malfunction warning tells the bots who can see it, bot_notice_sizzle() in bots_ai/bot_hazards.dm)
 ## code/game/machinery/buttons.dm
 ## code/game/machinery/camera/camera.dm
 ## code/game/machinery/computer/arcade.dm (user, not usr: null when a bot does it)
