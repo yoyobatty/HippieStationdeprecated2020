@@ -14,6 +14,12 @@
 //
 // Like the tray round, every step is chosen from what the bot and the bay actually have right now
 // (botany_project_next_goal()), so it picks up where it left off after any interruption.
+//
+// Entry points: try_botany_round() (tend_hydroponics.dm) asks try_botany_project() after the urgent trays; only a mad scientist (about a
+// third of botanists, rolled once: is_mad_scientist()) takes a project, and only after the first few minutes of farming. Each errand is a
+// /datum/bot_goal/botany_project_errand/..., and the one after it is worked out when it ends (on_success() -> continue_botany_round()).
+// The DNA manipulator is worked with the machine's own operations (gene_modder.dm Topic(): extract, insert), seed and disk put in by hand.
+// handle_combat() (bot_fighting.dm) calls try_botany_weapon() to arm itself with what it made.
 
 #define BOT_PROJECT_KEEP 2 //creations kept for self-defence before any go on the counter
 #define BOT_PROJECT_COUNTER_MAX 3 //how many to leave out for people at once
@@ -35,6 +41,8 @@
 	var/use = "throw"
 	/// Said over the radio when the first batch comes in.
 	var/announce
+	/// Every species the recipe needs on the way, from species_needed(): worked out once for each look the tray round takes at a
+	/// seed.
 	var/list/needed_cache
 	var/needed_cache_until = 0
 
@@ -89,6 +97,7 @@
 
 GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 
+/// Every written recipe as a datum, once (GLOB.bot_botany_recipes). A generated one is made up as it is wanted (plant_breeding.dm).
 /proc/init_bot_botany_recipes()
 	. = list()
 	for(var/path in subtypesof(/datum/botany_recipe))
@@ -97,6 +106,8 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 			continue //a parent that only groups others: /datum/botany_recipe/generated, whose recipes are made up as they are wanted (goals/plant_breeding.dm)
 		. += new path
 
+/// Whether a packet is a project's product and not a kitchen crop: named "experimental ..." by the DNA manipulator, or the result of
+/// a recipe with genes in it.
 /proc/bot_seed_is_experimental(obj/item/seeds/S)
 	if(copytext(S.name, 1, 13) == "experimental")
 		return TRUE
@@ -111,6 +122,7 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 /proc/bot_seed_is_plain(obj/item/seeds/S, species)
 	return S && S.type == species && !bot_seed_is_experimental(S)
 
+/// Whether a seed carries `gene`: a plant trait type (/datum/plant_gene/trait/...) or a reagent type (a reagent gene).
 /proc/bot_seed_has_gene(obj/item/seeds/S, gene)
 	if(ispath(gene, /datum/plant_gene))
 		for(var/datum/plant_gene/G in S.genes)
@@ -134,6 +146,7 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 			return R
 	return null
 
+/// Whether a plant data disk holds `gene`, a trait or a reagent.
 /proc/bot_disk_holds(obj/item/disk/plantgene/D, gene)
 	if(!D?.gene)
 		return FALSE
@@ -142,6 +155,7 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	var/datum/plant_gene/reagent/R = D.gene
 	return istype(R) && R.reagent_id == gene
 
+/// Whether a seed is what this recipe makes: the base species with every gene of the recipe in it.
 /datum/botany_recipe/proc/is_result(obj/item/seeds/S)
 	if(!S || S.type != base)
 		return FALSE
@@ -173,6 +187,10 @@ GLOBAL_LIST_INIT(bot_botany_recipes, init_bot_botany_recipes())
 	if(!sd)
 		return null
 	for(var/datum/botany_recipe/R as anything in GLOB.bot_botany_recipes + GLOB.bot_botany_generated)
+		// A recipe for a plain species of the kitchen's own crops (an apple, got by mutating a pineapple) can't be told from the ordinary
+		// crop: every apple would be its creation, and none would go to the fridge (is_stockable())
+		if(!length(R.genes) && (R.base in GLOB.bot_botany_crops))
+			continue
 		if(R.is_result(sd) && (length(R.genes) || R.use != "joke"))
 			return R
 	return null
@@ -188,9 +206,11 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	var/datum/botany_recipe/recipe
 	/// Lab tray -> the species it should end up growing.
 	var/list/lab_trays = list()
+	/// Chemistry's been asked for unstable mutagen for the mutation trays (it asks again after mutagen_ask_after).
 	var/asked_for_mutagen = FALSE
 	/// When it asks Chemistry again if it's run out of mutagen with trays still mutating (each hop that lands on a dead end spends 50u).
 	var/mutagen_ask_after = 0
+	/// The creations have been shown off and put out for people: the project's over.
 	var/shown_off = FALSE
 	/// Errands given up on - enough of them and the project is dropped.
 	var/failures = 0
@@ -205,9 +225,13 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	/// "mad scientist" or "farmer", rolled the first time it matters.
 	var/botany_temperament
 	var/datum/botany_project/botany_project
+	/// Not a project (a new one, or a first) before this.
 	var/next_botany_project_time = 0
+	/// Not a try at arming itself with a creation (try_botany_weapon()) before this.
 	var/next_botany_weapon_time = 0
 
+/// Whether this botanist is one of the mad scientists (rolled the first time it matters: about a third of them). The rest are
+/// farmers: the ordinary round and a short line on a kitchen crop.
 /datum/bot_brain/proc/is_mad_scientist()
 	if(!botany_temperament)
 		botany_temperament = prob(35) ? "mad scientist" : "farmer"
@@ -232,6 +256,8 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	var/datum/bot_goal/G = botany_project_next_goal()
 	return G ? assign_goal(G) : FALSE
 
+/// A recipe for a new project: usually one made up from the game's mutation graph and gene pool (pick_generated_recipe()), else one
+/// of the written ones. An apex mad scientist may go for the capstone once a shift.
 /datum/bot_brain/proc/pick_botany_recipe()
 	var/list/options = list()
 	var/can_splice = !!find_dna_manipulator()
@@ -249,6 +275,8 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 		return made
 	return length(options) ? pick(options) : null
 
+/// Finishes or abandons the project: the lab trays are let go, and the next one waits a while (longer after a failure). The
+/// capstone's success goes on into a breeding line.
 /datum/bot_brain/proc/end_botany_project(success)
 	if(!botany_project)
 		return
@@ -263,6 +291,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 		return
 	next_botany_project_time = world.time + (success ? rand(15 MINUTES, 25 MINUTES) : rand(5 MINUTES, 10 MINUTES))
 
+/// Whether tray H is one of the project's lab trays, or a breeding line's.
 /datum/bot_brain/proc/is_project_tray(obj/machinery/hydroponics/H)
 	return (botany_project && (H in botany_project.lab_trays)) || is_line_tray(H)
 
@@ -430,6 +459,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 			best_total = total
 	return best
 
+/// The produce or seeds it's carrying that are what recipe R makes.
 /datum/bot_brain/proc/carried_creations(datum/botany_recipe/R)
 	. = list()
 	for(var/obj/item/G in owner.GetAllContents())
@@ -437,12 +467,14 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 		if(sd && R.is_result(sd))
 			. += G
 
+/// A plant data disk it's carrying that holds `gene`, or null.
 /datum/bot_brain/proc/carried_disk_with(gene)
 	for(var/obj/item/disk/plantgene/D in owner.GetAllContents())
 		if(bot_disk_holds(D, gene))
 			return D
 	return null
 
+/// A plant data disk it's carrying with nothing on it that can be written to, or null.
 /datum/bot_brain/proc/carried_blank_disk()
 	for(var/obj/item/disk/plantgene/D in owner.GetAllContents())
 		if(!D.gene && !D.read_only)
@@ -456,6 +488,8 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 			return C
 	return null
 
+/// A beaker or bottle lying about the bay with at least 5u of unstable mutagen in it, that it knows of: what Chemistry left on the
+/// counter.
 /datum/bot_brain/proc/find_loose_mutagen()
 	glance_at_items()
 	for(var/obj/item/reagent_containers/C as anything in bot_instances_of(/obj/item/reagent_containers/glass))
@@ -463,6 +497,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 			return C
 	return null
 
+/// A DNA manipulator in the bay that works, in reach.
 /datum/bot_brain/proc/find_dna_manipulator()
 	for(var/obj/machinery/plantgenes/M as anything in bot_instances_of(/obj/machinery/plantgenes))
 		if(botany_in_reach(M) && !(M.stat & (BROKEN|NOPOWER)) && !M.panel_open)
@@ -512,6 +547,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 		bot_say(bot.owner, pick("This isn't working.", "Forget it, back to farming.", "Science can wait."))
 		bot.end_botany_project(FALSE)
 
+/// The strategy list of one errand: the steps, in order.
 /datum/bot_goal/botany_project_errand/proc/errand(list/steps)
 	var/datum/bot_strategy/botany_errand/S = new
 	S.steps = steps
@@ -519,6 +555,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 
 /datum/bot_goal/botany_project_errand/buy_project_seeds
 	var/species
+	/// How many packets (plus one more for each mutation tray when it's a parent).
 	var/count = 1
 
 /datum/bot_goal/botany_project_errand/buy_project_seeds/New(obj/machinery/vending/V, species, count = 1)
@@ -584,6 +621,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 /// Plants a project seed in a lab tray - digging out whatever ordinary crop was there first.
 /datum/bot_goal/botany_project_errand/plant_project_seed
 	var/obj/item/seeds/seed
+	/// The species the tray is to end up growing (the project's).
 	var/goal_species
 
 /datum/bot_goal/botany_project_errand/plant_project_seed/New(obj/machinery/hydroponics/H, obj/item/seeds/S, goal_species)
@@ -610,6 +648,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 /// Fetches one supply by key (see botany_supply_goal()) and carries on either way.
 /datum/bot_step/fetch_botany_supply
 	var/key
+	/// Whether it has tried to fetch it: each errand is tried once.
 	var/tried = FALSE
 
 /datum/bot_step/fetch_botany_supply/New(key)
@@ -626,6 +665,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	return GOAL_STEP_SUCCESS
 
 /datum/bot_step/paced/plant_project_seed
+	/// Set while the spade is going into the plant being dug out, so the click isn't repeated.
 	var/digging = FALSE
 
 /datum/bot_step/paced/plant_project_seed/start(datum/bot_brain/bot)
@@ -750,6 +790,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 /// Pulls one gene out of the loaded seed onto the loaded disk - the seed is used up.
 /datum/bot_goal/botany_project_errand/extract_gene
 	var/obj/item/seeds/donor
+	/// The gene wanted: a trait or reagent type.
 	var/gene
 
 /datum/bot_goal/botany_project_errand/extract_gene/New(obj/machinery/plantgenes/M, obj/item/seeds/donor, gene)
@@ -762,6 +803,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	return errand(list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/extract_gene()))
 
 /datum/bot_step/paced/extract_gene
+	/// Whether the gene is on the disk.
 	var/done = FALSE
 
 /datum/bot_step/paced/extract_gene/start(datum/bot_brain/bot)
@@ -916,10 +958,13 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 
 /datum/bot_step/paced/hack_vendor
 	max_clicks = 60
+	/// The vendor's wire colours not pulsed yet.
 	var/list/untried
 	/// Colors whose pulse flipped something that should be flipped back.
 	var/list/to_undo
+	/// The panel's being screwed shut again (the pulses are undone first).
 	var/closing = FALSE
+	/// Whether it has waited for the shock to wear off.
 	var/waited = FALSE
 
 /datum/bot_step/paced/hack_vendor/start(datum/bot_brain/bot)

@@ -13,11 +13,18 @@
 // in and an empty-handed click runs it (processor/interact()); a dish on a table sets it down. The fryer
 // takes one thing at a time: in with a click, out with an empty hand once it dings (deepfryer/attackby(),
 // attack_hand()), and left twice as long it's burnt.
+//
+// How a Cook comes to do this: /datum/bot_duty/cook (BOT_DUTY_WORK, run by run_duties() from handle_wander(), bot_brain.dm) takes an order
+// somebody called out first (next_food_order(), recipe_engine.dm), then asks the recipe engine for a dish (engine_dish_goal()); the
+// batches in this file are what it falls back on when the cookbook gives it nothing, and what it runs the machines with: the engine's
+// errands reuse run_kitchen_machine. Each dish chains the next (continue_cook_round()). A cook works the kitchen's side of the
+// counters (kitchen_side_spot()): the bar is on the other side of Meta's.
 
 /// Ingredients in one batch.
 #define BOT_COOK_BATCH 3
 /// The counter is stocked enough at this many plates.
 #define BOT_COOK_COUNTER_TARGET 6
+/// How far from itself a cook looks for a machine, an ingredient or a table.
 #define BOT_KITCHEN_REACH 30
 
 /datum/bot_recipe
@@ -61,6 +68,7 @@
 
 GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 
+/// Every batch recipe as a datum (GLOB.bot_cook_menu): the old menu, used when the cookbook (recipe_engine.dm) has nothing.
 /proc/init_bot_cook_menu()
 	. = list()
 	for(var/path in subtypesof(/datum/bot_recipe))
@@ -69,9 +77,12 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_brain
 	/// Machine or ingredient source -> world.time before it's worth another try.
 	var/list/kitchen_blocked
+	/// Dishes it has put out on the counter this shift, for the Bot Shift report.
 	var/dishes_served = 0
+	/// Not another call over the radio that the kitchen's food is up before this.
 	var/next_food_call_time = 0
 
+/// Whether this bot cooks: a Cook, or one covering for one (work_role(), bot_hopping.dm).
 /datum/bot_brain/proc/is_cook_job()
 	return work_role() == "Cook"
 
@@ -83,12 +94,44 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	// A gym cook put down in the map's own kitchen has all of it, the cold room too (a subtype of the kitchen)
 	return gym_run ? (AR == get_area(owner) || (istype(AR, /area/crew_quarters/kitchen) && istype(get_area(owner), /area/crew_quarters/kitchen))) : istype(AR, /area/crew_quarters/kitchen)
 
+/// Whether A is in the kitchen and hasn't been written off lately (kitchen_blocked).
 /datum/bot_brain/proc/kitchen_usable(atom/A)
 	return in_kitchen(A) && !(LAZYACCESS(kitchen_blocked, A) > world.time)
+
+/// Where to stand to work at something in the kitchen that a person could also reach from outside it (a table on the kitchen's edge, with
+/// the bar's side of it open to the bar): a floor tile beside it in the kitchen, the nearest. Null when there's no choice to make (it
+/// can only be got at from one side, or it's lying on the floor). The walk to a thing chose the closest tile beside it, and from a visit
+/// to the bar that was the bar's side of the counter: the cook picked ingredients up and set dishes out across the counter, stood on the
+/// bar's side with the way back to the kitchen forty tiles round through the halls (and shut, with a fire or a breach on the way:
+/// "no path to the floor (Kitchen)", 51 give-ups in batch bm5_ev1, run2 Alex Reyes 24 of them in two seconds), and was at the bar for 5 to
+/// 27% of its shift, going between the kitchen and the bar four to six times in a few minutes.
+/datum/bot_brain/proc/kitchen_side_spot(atom/A)
+	if(!A || QDELETED(A) || !in_kitchen(A))
+		return null
+	var/turf/home = get_turf(A)
+	if(!home || !is_blocked_turf(home, TRUE))
+		return null
+	var/turf/best
+	var/outside = FALSE
+	for(var/turf/open/next_to in get_adjacent_open_turfs(A))
+		if(is_blocked_turf(next_to, TRUE))
+			continue
+		if(!in_kitchen(next_to))
+			outside = TRUE
+		else if(!best || get_dist(owner, next_to) < get_dist(owner, best))
+			best = next_to
+	return outside ? best : null
+
+/// A walk to `target` that ends on the kitchen's side of it (kitchen_side_spot()), or the plain walk to it.
+/datum/bot_brain/proc/kitchen_move_to(atom/target)
+	var/datum/bot_step/move_to/M = new
+	M.step_target = kitchen_side_spot(target)
+	return M
 
 /datum/bot_brain
 	/// What's set down in the kitchen, and the tick it was looked over (kitchen_census()).
 	var/list/kitchen_census
+	/// The world.time of that look: it's done once a tick.
 	var/kitchen_census_time = -1
 
 /// The areas in_kitchen() counts as this cook's kitchen: the station's kitchen and cold room; a Bot Gym cook's arena, and the map's kitchen
@@ -126,7 +169,10 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /// 82 times, often within a second of setting them out, so the crew couldn't have them and the counter count fell and it cooked again
 /// for its own pockets; the kitchen's milk, condiments and drinks went the same way another hundred times. A hungry cook still eats
 /// there (have_meal).
+/// A botanist's version of it is the bay's crops lying about (is_botany_stock()).
 /datum/bot_brain/proc/is_kitchen_stock(obj/item/I)
+	if(is_botanist_job())
+		return is_botany_stock(I)
 	return is_cook_job() && istype(I, /obj/item/reagent_containers/food) && in_kitchen(I)
 
 // ---------------------------------------------------------------------------------------------
@@ -285,6 +331,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/cook_dish(R))
 
+/// Straight on to the next dish when one's put out, as a cook in the middle of a rush does: a slacker (low diligence) less reliably.
 /datum/bot_brain/proc/continue_cook_round()
 	if(prob((1 - diligence) * 40))
 		return
@@ -326,9 +373,9 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /datum/bot_goal/cook_dish/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cook/S = new
 	var/datum/bot_step/move_to/to_counter = new
-	to_counter.step_target = counter
+	to_counter.step_target = bot.kitchen_side_spot(counter) || counter
 	S.steps = collect_from ? list() : list(new /datum/bot_step/gather_ingredients())
-	S.steps += list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/run_kitchen_machine(), to_counter, new /datum/bot_step/paced/serve_dishes())
+	S.steps += list(bot.kitchen_move_to(target), new /datum/bot_step/paced/run_kitchen_machine(), to_counter, new /datum/bot_step/paced/serve_dishes())
 	return list(S)
 
 /datum/bot_goal/cook_dish/on_success(datum/bot_brain/bot)
@@ -367,6 +414,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 
 /// A batch of the ingredient in the bag, fetched a source at a time. Makes do with fewer if that's all there is.
 /datum/bot_step/gather_ingredients
+	/// Trips for ingredients made so far for this batch (six at most).
 	var/fetches = 0
 
 /datum/bot_step/gather_ingredients/execute(datum/bot_brain/bot)
@@ -407,7 +455,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 
 /datum/bot_goal/fetch_ingredient/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cook/S = new
-	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_ingredient())
+	S.steps = list(bot.kitchen_move_to(target), new /datum/bot_step/take_ingredient())
 	return list(S)
 
 /datum/bot_goal/fetch_ingredient/on_give_up(datum/bot_brain/bot)
@@ -466,7 +514,9 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	max_clicks = 40
 	var/obj/machinery/machine
 	var/loaded = 0
+	/// Whether it has been started (or, for a trip back for what was left, there's nothing to start).
 	var/started = FALSE
+	/// Clicks spent waiting for it to finish.
 	var/waited = 0
 
 /datum/bot_step/paced/run_kitchen_machine/start(datum/bot_brain/bot)
@@ -477,6 +527,8 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	waited = 0
 	return istype(machine) && !QDELETED(machine) && bot.owner.Adjacent(machine)
 
+/// Whether the machine's still cooking: a microwave while it's operating, a food processor while it's processing (the fryer is waited on by
+/// fry_click(), a click at a time).
 /datum/bot_step/paced/run_kitchen_machine/proc/still_running()
 	var/obj/machinery/microwave/W = machine
 	if(istype(W))

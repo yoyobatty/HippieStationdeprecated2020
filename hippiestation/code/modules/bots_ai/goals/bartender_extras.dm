@@ -6,16 +6,20 @@
 //  - Drinks to go. An order radioed in by somebody who isn't in the bar is carried over to them once it's mixed, set down beside them.
 //  - The kitchen pass. Dishes the cook's put out on the kitchen's counters are carried through to the bar's tables when the bar's
 //    short of something to eat.
+//  - Keeping order. A fight in the bar gets a warning, and then the bar's shotgun.
+//
+// Entry points: the duties bar_empties and kitchen_pass (BOT_DUTY_WORK, Bartender only); drink_to_go is started by mix_drink's
+// on_success() (bartender.dm) for an order radioed in from elsewhere; bar_keep_order() is called from on_saw_violence() (bot_witness.dm).
 
 /// Between one look round for empties or dishes and the next.
 #define BOT_BAR_EXTRAS_GAP (3 MINUTES)
-/// A radio order from further off than this is walked over.
-#define BOT_DRINK_TO_GO_DIST 12
 /// The bar's well enough fed with this many dishes on its tables.
 #define BOT_BAR_DISHES 2
 
 /datum/bot_brain
+	/// Not another look round the bar for empty glasses before this.
 	var/next_bar_empties = 0
+	/// Not another look at the kitchen's counter for dishes to carry through before this.
 	var/next_kitchen_pass = 0
 
 /// Raw stuff a cook works with, not a dish anybody would eat off the counter.
@@ -52,6 +56,7 @@ GLOBAL_LIST_INIT(bot_not_a_dish, typecacheof(list(/obj/item/reagent_containers/f
 /datum/bot_goal/collect_empties
 	lawful = TRUE
 	doing = "collecting the empties"
+	/// Empty glasses it has set back on the counter so far.
 	var/carried = 0
 
 /datum/bot_goal/collect_empties/New(obj/structure/table/counter)
@@ -276,7 +281,6 @@ GLOBAL_LIST_EMPTY(bot_gym_kitchen_turfs)
 	return GOAL_STEP_SUCCESS
 
 #undef BOT_BAR_EXTRAS_GAP
-#undef BOT_DRINK_TO_GO_DIST
 #undef BOT_BAR_DISHES
 
 // ---------------------------------------------------------------------------------------------
