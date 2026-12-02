@@ -595,3 +595,62 @@
 
 /obj/machinery/rnd/production/techfab/department/medical/steady/malfunction_act()
 	return
+
+// ---------------------------------------------------------------------------------------------
+// The techfab sizzles
+// ---------------------------------------------------------------------------------------------
+
+/// A medical techfab that malfunctions at its first print (the chance is about 2.5% a print in the game), and counts them.
+/obj/machinery/rnd/production/techfab/department/medical/sizzles
+	var/malfunctions = 0
+
+/obj/machinery/rnd/production/techfab/department/medical/sizzles/process_malfunction(amount, malfunction_chance)
+	return ..(amount, malfunctions ? 0 : 100)
+
+/obj/machinery/rnd/production/techfab/department/medical/sizzles/malfunction_act()
+	malfunctions++
+	return ..()
+
+/// A chemist with no beaker prints one at a techfab that sizzles, with its dispenser and ChemMaster within the fire's reach of the machine: a
+/// warning when the print's done, and a second and a half later every tile within four is alight. Before bm5 it stayed at its work and caught
+/// light; now it steps out of the reach, waits, and comes back to make its pills (the fab malfunctions the once).
+/datum/bot_scenario/chem_brew/techfab_sizzles
+	name = "chem: the techfab sizzles as the chemist prints a beaker, so it steps out of the fire's reach and comes back to make its bicaridine"
+	desc = "Hippie's techfab malfunction (machinery/_machinery.dm): a warning, then the room alight within four tiles. A person who sees the sizzle steps back."
+	layout = list(
+		"############",
+		"#D.........#",
+		"#y.........#",
+		"#M.........#",
+		"#....B.....#",
+		"############")
+	time_limit = 180 SECONDS
+	max_goal_attempts = 40 //each look while it's keeping clear of the fire is one
+	kit_backpack = list(/obj/item/reagent_containers/syringe)
+
+/datum/bot_scenario/chem_brew/techfab_sizzles/brew()
+	return GLOB.bot_medicine_recipes[1] //bicaridine, a pill
+
+/// No errand while it's keeping clear: the gym hands the goal back the moment the bot has none, a thing its own brain wouldn't do.
+/datum/bot_scenario/chem_brew/techfab_sizzles/make_goal()
+	if(brain && ("sizzle_until" in brain.vars) && brain.vars["sizzle_until"] > world.time) //(by name: the before build has no such var)
+		return null
+	return ..()
+
+/datum/bot_scenario/chem_brew/techfab_sizzles/build_tile(turf/T, char)
+	if(char == "y")
+		var/obj/machinery/rnd/production/techfab/department/medical/sizzles/fab = place(char, new /obj/machinery/rnd/production/techfab/department/medical/sizzles(T))
+		fab.materials?.mat_container?.insert_amount(10000, MAT_GLASS)
+		return
+	return ..()
+
+/datum/bot_scenario/chem_brew/techfab_sizzles/check()
+	if(bot.on_fire || bot_transcript_said("in the flames"))
+		fail_reason = "stood in the techfab's fire"
+		return BOT_GYM_FAIL
+	. = ..()
+	if(. == BOT_GYM_PASS)
+		var/obj/machinery/rnd/production/techfab/department/medical/sizzles/fab = first_placed("y")
+		if(!fab?.malfunctions)
+			fail_reason = "the techfab never malfunctioned"
+			return BOT_GYM_FAIL
