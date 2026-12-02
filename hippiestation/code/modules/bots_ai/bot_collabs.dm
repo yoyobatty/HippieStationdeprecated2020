@@ -41,6 +41,8 @@ GLOBAL_LIST_INIT(bot_drop_off_areas, list(
 	/// Medbay has had what Robotics can do for it, and how many limbs that's been.
 	var/medbay_supplied = FALSE
 	var/limbs_sent = 0
+	/// Medbay limb prints given up in a row (each rests the roboticist longer).
+	var/medbay_limb_giveups = 0
 
 // ---------------------------------------------------------------------------------------------
 // Cargo
@@ -445,6 +447,26 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	interval_min = 900
 	interval_max = 1800
 
+/// How long a roboticist's claim on printing one of the Medbay limbs stands (printing it, carrying it over), so the next roboticist doesn't
+/// print its own. It runs out in case the first one died on the way.
+#define BOT_MEDBAY_LIMB_CLAIM (10 MINUTES)
+
+/// Limb type -> until when (world.time) a roboticist is printing it or carrying it to Medbay. Shared by every roboticist: a department needs
+/// one set of limbs, and in bm5_ev1 each roboticist printed its own, 62 prints, 35 of them given up.
+GLOBAL_LIST_EMPTY(bot_medbay_limbs_claimed)
+
+/// Whether Medbay has this robotic limb already (loose in Medbay, or in a locker there: the surgeons look in them), or another
+/// roboticist is on the way with it. In a gym arena the arena is Medbay.
+/datum/bot_brain/proc/medbay_has_limb(limb_type)
+	if(GLOB.bot_medbay_limbs_claimed[limb_type] > world.time)
+		return TRUE
+	for(var/obj/item/bodypart/B as anything in bot_instances_of(limb_type))
+		if(QDELETED(B) || B.owner)
+			continue
+		if(gym_run ? get_area(B) == get_area(owner) : istype(get_area(B), /area/medical))
+			return TRUE
+	return FALSE
+
 /datum/bot_duty/limbs_for_medbay/try_start(datum/bot_brain/bot)
 	if(bot.medbay_supplied || world.time < bot.robotics_blocked_until)
 		return FALSE
@@ -457,7 +479,17 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 			bot.limbs_sent++
 			bot.medbay_supplied = bot.limbs_sent >= length(GLOB.bot_medbay_limbs)
 			return bot.assign_goal(new /datum/bot_goal/drop_off(spare, /area/medical, "Medbay"))
-	return bot.assign_goal(new /datum/bot_goal/print_limb(F, GLOB.bot_medbay_limbs[min(bot.limbs_sent + 1, length(GLOB.bot_medbay_limbs))]))
+	// The first of the set that Medbay hasn't got and nobody's on the way with
+	for(var/limb_type in GLOB.bot_medbay_limbs)
+		if(bot.medbay_has_limb(limb_type))
+			continue
+		var/datum/bot_goal/print_limb/G = new(F, limb_type)
+		G.for_medbay = TRUE
+		if(!bot.assign_goal(G))
+			return FALSE
+		GLOB.bot_medbay_limbs_claimed[limb_type] = world.time + BOT_MEDBAY_LIMB_CLAIM
+		return TRUE
+	return FALSE
 
 /// The fabricator's button for one limb, and a wait while it prints. Comes out beside it.
 /datum/bot_goal/print_limb
@@ -465,6 +497,9 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	exclusive = TRUE
 	doing = "printing a limb"
 	var/limb_type
+	/// Printed for the Medbay supply (the roboticist's duty), not for a limb replacement (goals/limb_replacement.dm): claimed in
+	/// GLOB.bot_medbay_limbs_claimed while it's on.
+	var/for_medbay = FALSE
 
 /datum/bot_goal/print_limb/New(obj/machinery/mecha_part_fabricator/F, what)
 	. = ..()
@@ -483,8 +518,16 @@ GLOBAL_LIST_INIT(bot_medbay_limbs, list(/obj/item/bodypart/r_arm/robot, /obj/ite
 	S.steps = list(stock, new /datum/bot_step/move_to(), new /datum/bot_step/paced/print_limb(limb_type))
 	return list(S)
 
+/datum/bot_goal/print_limb/on_success(datum/bot_brain/bot)
+	bot.medbay_limb_giveups = 0
+
+/// A give-up rests the roboticist five minutes, ten the second time in a row, and so on up to half an hour: the same print tried every five
+/// minutes for the whole shift is what the batch showed. A limb printed for Medbay is up for grabs again by another roboticist.
 /datum/bot_goal/print_limb/on_give_up(datum/bot_brain/bot)
-	bot.robotics_blocked_until = world.time + 5 MINUTES
+	if(for_medbay)
+		GLOB.bot_medbay_limbs_claimed -= limb_type
+		bot.medbay_limb_giveups++
+	bot.robotics_blocked_until = world.time + 5 MINUTES * (for_medbay ? min(bot.medbay_limb_giveups, 6) : 1)
 
 /datum/bot_step/paced/print_limb
 	max_clicks = 120
@@ -810,3 +853,4 @@ GLOBAL_LIST_EMPTY(bot_materials_answered)
 
 #undef BOT_CARGO_ASK_GAP
 #undef BOT_BACKUP_GAP
+#undef BOT_MEDBAY_LIMB_CLAIM
