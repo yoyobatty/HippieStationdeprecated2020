@@ -308,3 +308,80 @@
 	if(R)
 		qdel(R)
 	. = ..()
+
+// ---------------------------------------------------------------------------------------------
+// Out to a space ruin
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift batch bm5_before_1 run5, Morgan Vance: the suit-up was dropped for an alarm right after the jetpack went on the back, and the next
+/// look took a suit, a tank and a jetpack for "ready" and sent it out across space with the jetpack off: "not fit to go out: can't cross space as
+/// I am", nine ruins in a row, each crossed off as been through, and "Going out on an EVA" said each time. The station's EVA, so by name, on
+/// bot-map=hippiestation: MAP=hippiestation tools/bot_gym/run_bot_gym.sh "jetpack on its back" 1
+/datum/bot_scenario/explorer_jetpack_off
+	name = "supply: an explorer suited with the jetpack on its back switched off turns it on before it sets out"
+	desc = "In an EVA suit with its tank, a jetpack on its back that isn't running, and the access: the explorer's next look at a ruin switches the jetpack on first. It doesn't set out across space with it off and cross ruins off for it."
+	job = "Assistant"
+	time_limit = 40 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/not_applicable
+	var/setup_problem
+	var/asked = FALSE
+	var/started_goal
+
+/datum/bot_scenario/explorer_jetpack_off/post_spawn()
+	give_job_id(list(ACCESS_MAINT_TUNNELS, ACCESS_EVA))
+	var/area/eva = GLOB.areas_by_type[/area/ai_monitored/storage/eva]
+	if(!eva)
+		not_applicable = TRUE
+		return
+	var/turf/start
+	for(var/turf/open/floor/T in eva)
+		if(!is_blocked_turf(T, TRUE))
+			start = T
+			break
+	if(!start)
+		setup_problem = "setup: no floor in EVA"
+		return
+	bot.forceMove(start)
+	qdel(bot.wear_mask)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	qdel(bot.back)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space/eva(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space/eva(bot), ITEM_SLOT_HEAD)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen(bot), ITEM_SLOT_SUITSTORE)
+	bot.equip_to_slot_or_del(new /obj/item/tank/jetpack/carbondioxide(bot), ITEM_SLOT_BACK)
+	var/obj/item/tank/jetpack/J = brain.worn_jetpack()
+	if(!brain.in_plain_space_suit() || !J || J.on || !brain.eva_tank())
+		setup_problem = "setup: suited [brain.in_plain_space_suit()], jetpack [J ? (J.on ? "on" : "off") : "none"], tank [brain.eva_tank() ? "yes" : "no"]"
+
+/datum/bot_scenario/explorer_jetpack_off/make_goal()
+	return null
+
+/datum/bot_scenario/explorer_jetpack_off/check()
+	if(not_applicable)
+		log_line("not applicable: this map has no EVA")
+		return BOT_GYM_PASS
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!asked)
+		asked = TRUE
+		brain.try_space_ruin()
+		started_goal = brain.current_goal ? "[brain.current_goal.type]" : "none"
+		log_line("the explorer's look started: [started_goal]")
+		for(var/line in transcript) //the goal can start and give up within the look
+			if(findtext(line, "not fit to go out") || findtext(line, "for /datum/bot_goal/explore_ruin"))
+				fail_reason = "set out across space with its jetpack off: [line]"
+				return BOT_GYM_FAIL
+	var/obj/item/tank/jetpack/J = brain.worn_jetpack()
+	if(J?.on)
+		return BOT_GYM_PASS
+	if(started_goal == "none" && world.time > start_time + 5 SECONDS)
+		return BOT_GYM_PASS //no ruin to go to on this map: nothing to say about the jetpack
+	return BOT_GYM_PENDING
