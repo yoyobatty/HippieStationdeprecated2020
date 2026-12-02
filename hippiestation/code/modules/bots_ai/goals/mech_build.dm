@@ -3,7 +3,8 @@
 //
 //  - The chassis and the four limbs and torso off the exosuit fabricator (the Ripley set, roundstart research), metal fed to it
 //    from the lab's stack if the stores can't cover a part.
-//  - The parts onto the chassis where it was printed (a chassis can't be picked up), any order.
+//  - The parts onto the chassis, any order, where it was printed (a chassis can't be picked up, only pulled): first dragged out to open
+//    floor in the lab if it came out in a nook (move_chassis, below).
 //  - Then each step the chassis asks for, read off its construction (mecha_construction_paths.dm: the examine text a player goes
 //    by): a wrench, a screwdriver, cable, the two Ripley boards from a circuit imprinter, a scanning module and a capacitor and a
 //    cell off a protolathe (or the lab's tables), metal for the plating, rods made from metal for the cockpit, a lit welder.
