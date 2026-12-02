@@ -261,7 +261,14 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		if(I != heading_for && !(I in view(5, owner)))
 			continue
 		if(pursuing_kind != "follow" || pursue_target != I)
-			pursue(I, "follow", force = TRUE)
+			// No way back to it from here (put down on the far side of a door that has shut since, with no ID to open it): a person leaves it
+			// there rather than try again ten times a second. Jean Kovac, shut in Hydroponics Storage with no ID, set down a hard cider
+			// and tried 354 times in 30 s of wall time (bm5_ev1 run8). It isn't picked up again off the floor on a stroll for a while.
+			if(!pursue(I, "follow", force = TRUE) && !pursuing_kind)
+				bot_log(src, "can't get back to [I] - leaving it where it is")
+				LAZYREMOVE(set_down_items, I)
+				LAZYSET(let_go_of, WEAKREF(I), world.time + 10 MINUTES)
+				continue
 		return TRUE
 	UNSETEMPTY(set_down_items)
 	return FALSE

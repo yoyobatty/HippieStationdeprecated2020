@@ -71,3 +71,42 @@
 		fail_reason = "planned a route of [length(route)] tiles through the door it had given up on"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Items: what it set down and can't get back to (bm5_ev1 run8, Jean Kovac)
+// ---------------------------------------------------------------------------------------------
+
+/// A bot with no ID, shut in a storage room, set a hard cider down on the far side of the door and then tried to go back for it 354 times in
+/// 30 s of wall time: go_back_for_set_down() started the walk again at every look, and each walk ended at once with "no path".
+/datum/bot_scenario/set_down_out_of_reach
+	name = "items: what it set down and can't walk back to is left, not tried for every second"
+	desc = "Something set down for a moment on the other side of a window, in view and no way to it. The first try finds no path; a person doesn't keep trying, and the bot stops going back for it."
+	job = "Assistant"
+	layout = list(
+		"#########",
+		"#B..w.i.#",
+		"#########")
+	time_limit = 20 SECONDS
+	var/looks = 0
+	var/walks_started = 0
+
+/datum/bot_scenario/set_down_out_of_reach/post_spawn()
+	var/obj/item/reagent_containers/food/drinks/bottle/cider = new(first_marker("i"))
+	cider.name = "hard cider"
+	LAZYADD(bot.bot_brain.set_down_items, cider)
+
+/datum/bot_scenario/set_down_out_of_reach/make_goal()
+	return null
+
+/datum/bot_scenario/set_down_out_of_reach/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// Five looks, as process() makes them between jobs, each asking whether there's something to go back for
+	if(bot.bot_brain.go_back_for_set_down())
+		walks_started++
+	if(++looks < 5)
+		return BOT_GYM_PENDING
+	if(walks_started > 1)
+		fail_reason = "went after what it couldn't reach [walks_started] times in [looks] looks"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
