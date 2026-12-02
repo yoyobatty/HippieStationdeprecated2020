@@ -3,9 +3,15 @@
 // spend them, at the R&D console, node by node down the tech tree - cheapest first, which is how a
 // player who just wants the tree unlocked does it. The click is the console's "research" link
 // (rdconsole/research_node()), a node at a time.
+//
+// Entry points: the "research" duty (Scientist, Research Director; every 60-150 s) starts the research goal, which clicks the console's
+// research link for what next_research_node() picks: what somebody asked for on the radio first (the research request kind below),
+// then machine parts and the bluespace RPED, then the priority list, then the cheapest. The "letting somebody into R&D" duty opens a
+// door for a crew member told to come and research it themselves.
 
 /datum/bot_brain
 	var/nodes_researched = 0
+	/// R&D console -> world.time before which it isn't used: one that failed it is left alone for a while.
 	var/list/science_blocked
 
 /datum/bot_brain/proc/is_science_job()
@@ -46,6 +52,7 @@ GLOBAL_LIST_EMPTY(bot_research_wanted)
 	. = list()
 	bot_research_path_visit(web, id, ., list())
 
+/// One step of bot_research_path(): the node's unresearched prerequisites first, then the node, each once.
 /proc/bot_research_path_visit(datum/techweb/web, id, list/order, list/seen)
 	if(seen[id] || web.researched_nodes[id])
 		return
@@ -169,6 +176,7 @@ GLOBAL_LIST_EMPTY(bot_research_wanted)
 	max_clicks = 4
 	var/list/unlocked
 	var/list/unlocked_ids
+	/// Clicks the console refused (somebody else got there, the points went elsewhere): six end the sitting.
 	var/misses = 0
 
 /datum/bot_step/paced/research_nodes/start(datum/bot_brain/bot)
@@ -219,9 +227,11 @@ GLOBAL_LIST_EMPTY(bot_research_wanted)
 	/// Who asked for research, what of it isn't done yet, and the channel they asked on.
 	var/datum/weakref/research_asked_by
 	var/list/research_asked_for
+	/// The radio frequency the research request came in on: what's done is said there.
 	var/research_asked_freq
 	/// Somebody told to come and research it themselves, to be let into R&D, and until when.
 	var/datum/weakref/research_visitor
+	/// When the visitor told to come and research it themselves is given up on (world.time).
 	var/research_visitor_until = 0
 
 /datum/bot_request

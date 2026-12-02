@@ -14,6 +14,11 @@
 //    The rest stay in the fridge: orange is fire, gold makes monsters, oil goes off, green and black turn people into slimes.
 //  - Potions go on the slimes through the console (its potion slot: xenobio/attackby(), then the potion on the slime where the camera
 //    sees it, XenoSlimeClickAlt()), so nobody goes into a pen for it.
+//
+// Entry point: the "using the slime extracts" duty (Scientist, Research Director; every 30-70 s): what an earlier activation made goes
+// where it's wanted (xeno_extract/deliver), a potion in the bag goes on a slime or an extract (use_potion), else an extract worth using
+// is set off (activate). All three run as one staged step (/datum/bot_step/staged below), a look at a time on a timer, each look
+// deciding the next stage; a give-up rests the duty three minutes.
 
 /// Colour -> the reagent that makes something useful of it.
 GLOBAL_LIST_INIT(bot_extract_reagents, list(
@@ -119,14 +124,18 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 
 /// A step that's a run of looks, each one the goal's staged_work(), on its own timer.
 /datum/bot_step/staged
+	/// Which stage the errand is at: the goal's staged_work() reads and sets it.
 	var/stage = "start"
+	/// Looks the step has made; a hundred and twenty fail it.
 	var/actions = 0
+	/// Tries at the stage's walk or fetch; more than six fails the step. The goal resets it between stages.
 	var/tries = 0
 
 /datum/bot_step/staged/proc/again(datum/bot_brain/bot, delay = 5)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay)
 	return GOAL_STEP_PENDING
 
+/// The timer's look: runs the goal's staged_work(), and a runtime in it fails the step instead of freezing the bot.
 /datum/bot_step/staged/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || !bot.on_this_step(src))
 		return
@@ -163,7 +172,9 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 /datum/bot_goal/xeno_extract/activate
 	doing = "using a slime extract"
 	var/obj/item/slime_extract/extract
+	/// What goes on it: plasma, or water for a metal extract when somebody's short of glass.
 	var/reagent
+	/// What was on the tile before the dropper was squeezed, so what appeared is what the extract made.
 	var/list/before
 	/// Where it set the extract down, and what it made lands: an extract used up is deleted (slime reactions' use_slime_core())
 	var/turf/drop_turf
@@ -201,55 +212,71 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 		return I
 	return null
 
+/// A beaker lying in the lab that somebody (or it, a moment ago) left with enough of the reagent in it for a dropper.
+/datum/bot_brain/proc/lab_beaker_with(reagent)
+	for(var/obj/item/reagent_containers/glass/beaker/B as anything in bot_instances_of(/obj/item/reagent_containers/glass/beaker))
+		if(QDELETED(B) || !isturf(B.loc) || B.z != my_z() || !in_xenobiology(B) || taken_by_another(B))
+			continue
+		if(B.reagents.get_reagent_amount(reagent) >= 5)
+			return B
+	return null
+
 /datum/bot_brain/proc/lab_machine(path)
 	for(var/obj/machinery/M as anything in bot_instances_of(path))
 		if(!QDELETED(M) && M.z == my_z() && in_xenobiology(M) && !(M.stat & (NOPOWER|BROKEN)))
 			return M
 	return null
 
+/// The stages, in the order a player does them with two hands: the reagent first (a beaker through the grinder, no extract in the way),
+/// then the dropper, drawn from the beaker, and only then the extract, set down at the bot's feet for the dropper. Taken in the order
+/// extract, beaker, sheet, dropper it needed three things in two hands: the bot set one down to pick the next up and went back for it,
+/// round the lab, until the staged step's tries ran out (bm5_ev1 run8, Toni Achebe: the purple extract given up four times in eleven
+/// minutes, "setting the purple slime extract down for a moment" and "back for the solid plasma" each time).
 /datum/bot_goal/xeno_extract/activate/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	if(QDELETED(extract) && step.stage != "collect")
 		return GOAL_STEP_FAIL
 	var/mob/living/carbon/human/H = bot.owner
 	switch(step.stage)
 		if("start")
-			// The extract first: out of the fridge (its own button: smartfridge/ui_act()), or off the floor.
-			if(bot.is_carried(extract))
-				step.stage = "reagent"
-				step.tries = 0
-				return step.again(bot, 1)
-			if(istype(extract.loc, /obj/machinery/smartfridge))
-				var/obj/machinery/smartfridge/F = extract.loc
-				if(!H.Adjacent(F))
-					return step.go_to(bot, F)
-				bot.human_pause(F)
-				if(QDELETED(extract) || extract.loc != F)
-					return GOAL_STEP_FAIL
-				bot.make_hand_free()
-				bot.telemetry_ui_action(F, "release [extract.name]")
-				if(!H.put_in_hands(extract))
-					extract.forceMove(F.drop_location())
-				return step.again(bot, 5)
-			return step.fetch(bot, extract)
+			// Hands cleared of whatever else it was holding (a spare extract, a tool) before the work starts, into the bag or, if that's
+			// full, down for a moment (set_down(): it goes back for them after): the extract and what's made for it are all it carries
+			// from here. Left in them, every pickup after set down whichever thing it held last, the beaker or the plasma it was after.
+			for(var/obj/item/held in H.held_items)
+				if(istype(held, /obj/item/reagent_containers/glass/beaker) || istype(held, /obj/item/reagent_containers/dropper))
+					continue
+				bot.hand_beat()
+				if(!QDELETED(held) && (held in H.held_items) && !bot.put_away(held))
+					bot.set_down(held)
+			step.stage = "reagent"
+			step.tries = 0
+			return step.again(bot, 1)
 		if("reagent")
 			if(bot.beaker_with(reagent))
-				step.stage = "drop"
+				step.stage = "dropper"
 				step.tries = 0
 				return step.again(bot, 1)
+			var/obj/item/reagent_containers/glass/beaker/ready = bot.lab_beaker_with(reagent)
+			if(ready)
+				return step.fetch(bot, ready) //one left lying about with plasma in it already (its own, put down while the hands were full, or somebody's)
+			if(reagent != /datum/reagent/water)
+				return grind_plasma(bot, step)
 			var/obj/item/reagent_containers/glass/beaker/B = bot.empty_beaker()
 			if(!B)
 				B = bot.lab_item(/obj/item/reagent_containers/glass/beaker, TRUE)
 				return B ? step.fetch(bot, B) : GOAL_STEP_FAIL
-			if(reagent == /datum/reagent/water)
-				var/obj/structure/sink/S = locate() in range(30, H)
-				if(!S || !bot.in_xenobiology(S))
-					return GOAL_STEP_FAIL
-				if(!H.Adjacent(S))
-					return step.go_to(bot, S)
-				bot.use_tool_on(B, S) //sink/attackby(): fills it
-				return step.again(bot, 5)
-			return grind_plasma(bot, step, B)
-		if("drop")
+			var/obj/structure/sink/S = locate() in range(30, H)
+			if(!S || !bot.in_xenobiology(S))
+				return GOAL_STEP_FAIL
+			if(!H.Adjacent(S))
+				return step.go_to(bot, S)
+			bot.use_tool_on(B, S) //sink/attackby(): fills it
+			return step.again(bot, 5)
+		if("dropper")
+			// A sheet left over from the grinder goes in the bag, so a hand's free for the dropper
+			for(var/obj/item/stack/sheet/leftover in H.held_items)
+				bot.hand_beat()
+				if(!QDELETED(leftover) && (leftover in H.held_items))
+					bot.put_away(leftover)
 			var/obj/item/reagent_containers/dropper/D = locate() in H.GetAllContents(/obj/item/reagent_containers/dropper)
 			if(!D)
 				D = bot.lab_item(/obj/item/reagent_containers/dropper)
@@ -265,6 +292,38 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 					return GOAL_STEP_FAIL
 				bot.use_tool_on(D, B) //an empty dropper draws (dropper/afterattack())
 				return step.again(bot, 5)
+			step.stage = "extract"
+			step.tries = 0
+			return step.again(bot, 1)
+		if("extract")
+			// The dropper is loaded: the beaker's done with, away or down, so a hand's free for the extract
+			for(var/obj/item/reagent_containers/glass/beaker/B in H.held_items)
+				bot.hand_beat()
+				if(!QDELETED(B) && (B in H.held_items) && !bot.put_away(B) && H.get_inactive_held_item() && H.get_active_held_item())
+					H.dropItemToGround(B) //nowhere to put it, and the hand's needed: down beside the work
+			if(bot.is_carried(extract))
+				bot.ready_in_hand(extract)
+				step.stage = "drop"
+				step.tries = 0
+				return step.again(bot, 1)
+			if(istype(extract.loc, /obj/machinery/smartfridge))
+				// Out of the fridge (its own button: smartfridge/ui_act()), or off the floor.
+				var/obj/machinery/smartfridge/F = extract.loc
+				if(!H.Adjacent(F))
+					return step.go_to(bot, F)
+				bot.human_pause(F)
+				if(QDELETED(extract) || extract.loc != F)
+					return GOAL_STEP_FAIL
+				bot.telemetry_ui_action(F, "release [extract.name]")
+				if(!H.put_in_hands(extract))
+					extract.forceMove(F.drop_location())
+				return step.again(bot, 5)
+			return step.fetch(bot, extract)
+		if("drop")
+			var/obj/item/reagent_containers/dropper/D = locate() in H.GetAllContents(/obj/item/reagent_containers/dropper)
+			if(!D || !D.reagents.has_reagent(reagent))
+				step.stage = "dropper" //something went wrong with it on the way: back a step
+				return step.again(bot, 1)
 			// The extract set down at its feet, and the dropper squeezed over it: what it makes lands there.
 			if(bot.is_carried(extract))
 				H.dropItemToGround(extract)
@@ -302,8 +361,11 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
 
-/// A beaker of plasma: a sheet of it through the lab's grinder.
-/datum/bot_goal/xeno_extract/activate/proc/grind_plasma(datum/bot_brain/bot, datum/bot_step/staged/step, obj/item/reagent_containers/glass/beaker/B)
+/// A beaker of plasma: a sheet of it through the lab's grinder. The grinder comes with a large beaker in it (reagentgrinder/Initialize()),
+/// and a player grinds into that and takes it out when it's done, so a beaker of the bot's own is only fetched when the machine's has
+/// something in it already (or none). Fetching one regardless held it in a hand for the whole job, and with the stack of sheets in the
+/// other the sheet the bot split off had no hand to go in (bm5_ev1 run8, Toni Achebe).
+/datum/bot_goal/xeno_extract/activate/proc/grind_plasma(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/obj/machinery/reagentgrinder/G = bot.lab_machine(/obj/machinery/reagentgrinder)
 	if(!G)
 		return GOAL_STEP_FAIL
@@ -318,8 +380,12 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 		return step.go_to(bot, G)
 	if(G.operating)
 		return step.again(bot, 1 SECONDS)
-	if(!G.beaker)
-		bot.use_item_on(B, G)
+	if(!G.beaker || G.beaker.reagents.total_volume)
+		var/obj/item/reagent_containers/glass/beaker/B = bot.empty_beaker()
+		if(!B)
+			B = bot.lab_item(/obj/item/reagent_containers/glass/beaker, TRUE)
+			return B ? step.fetch(bot, B) : GOAL_STEP_FAIL
+		bot.use_item_on(B, G) //reagentgrinder/attackby(): into the machine, and what was in it comes out to the hand
 		return step.again(bot, 3)
 	if(!length(G.holdingitems))
 		// One sheet of the stack: it gives twenty units, four goes of the dropper, and the rest stay sheets
@@ -463,6 +529,7 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 
 /datum/bot_goal/xeno_extract/deliver
 	doing = "taking what the extracts made where it's wanted"
+	/// What an extract made: sheets and crystals for the protolathe, a cell for Robotics.
 	var/obj/item/produce
 
 /datum/bot_goal/xeno_extract/deliver/New(obj/item/I)

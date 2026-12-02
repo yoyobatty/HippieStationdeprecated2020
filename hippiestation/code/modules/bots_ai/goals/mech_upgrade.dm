@@ -6,6 +6,9 @@
 //    once a shift
 //  - once it's researched, a Roboticist prints it at the fabricator and clicks it onto the Ripley left in Robotics (the drill it picks is the
 //    diamond one: bot_mech_drill(), goals/mech_pilot.dm)
+//
+// Entry point: the "putting a diamond drill on the Ripley" duty (Roboticist), once the node is researched; the miner's side (asking Science for it) is
+// in goals/mining_mech.dm and the research request kind in goals/science.dm.
 
 /datum/bot_brain
 	var/diamond_drill_asked = FALSE

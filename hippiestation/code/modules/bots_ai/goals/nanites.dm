@@ -7,11 +7,18 @@
 //    up by itself.
 //  - a program gets to the cloud the way it does for a player: a blank disk out of the box, into the program hub for the
 //    download, out and into the cloud controller for the upload (nanite_program_hub, nanite_cloud_controller).
+//
+// Entry points: the "nanites" duty (Scientist, Research Director; every 30-70 s) uploads the next program on GLOB.bot_nanite_programs to
+// the cloud once somebody has nanites, else runs the chamber for a volunteer (run_nanite_chamber; the volunteer's side is
+// step_into_chamber). The "the first nanites" duty (higher priority) gets the first host in, the scientist itself if nobody's free.
 
 /// Crew with nanites in them before the department stops asking for more volunteers.
 #define BOT_NANITE_HOSTS 8
 /// How long the operator waits for the volunteer to turn up and get in.
 #define BOT_NANITE_VOLUNTEER_WAIT (45 SECONDS)
+/// How long a volunteer sits in the chamber for the operator to work the console, before it lets itself out: the operator's own wait for
+/// a volunteer is shorter, so it's gone (dead, called away, given up) if this runs out.
+#define BOT_NANITE_SIT_WAIT (60 SECONDS)
 /// The one cloud backup the department runs.
 #define BOT_NANITE_CLOUD 1
 
@@ -42,6 +49,10 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 	var/best_dist
 	for(var/obj/machinery/computer/nanite_chamber_control/C as anything in bot_instances_of(/obj/machinery/computer/nanite_chamber_control))
 		if(QDELETED(C) || C.z != owner.z || (C.stat & (BROKEN|NOPOWER)) || !in_science(C) || taken_by_another(C))
+			continue
+		// One it can't walk to by doors its own ID opens, a scientist shut in Chemistry say (bm5_ev1 run6: Jean Kovac, five give-ups on a
+		// console it had no path to, a volunteer found each time that could have got in), isn't one to go and run
+		if(!can_walk_lawfully_to(C))
 			continue
 		if(!C.chamber)
 			C.find_chamber()
@@ -107,6 +118,7 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/run_nanite_chamber(C, volunteer))
 
+/// Whether anybody has nanites yet: nothing goes on the cloud before somebody does.
 /proc/bot_nanite_hosts_exist()
 	return bot_nanite_host_count() > 0
 
@@ -178,7 +190,9 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 	max_clicks = 120
 	var/asked = FALSE
 	var/injecting = FALSE
+	/// When the wait for the volunteer to get in ends (world.time).
 	var/give_up_at = 0
+	/// The injection has been made: what's left is the cloud and letting them out.
 	var/done = FALSE
 
 /datum/bot_step/paced/operate_nanite_chamber/start(datum/bot_brain/bot)
@@ -269,9 +283,13 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 /datum/bot_step/paced/sit_in_chamber
 	max_clicks = 80
 	var/got_in = FALSE
+	/// How long it has sat in the chamber (ds). The waits below don't count against max_clicks, so this is the only limit: with the
+	/// operator gone it sat shut in for good.
+	var/sat = 0
 
 /datum/bot_step/paced/sit_in_chamber/start(datum/bot_brain/bot)
 	got_in = FALSE
+	sat = 0
 	return TRUE
 
 /datum/bot_step/paced/sit_in_chamber/do_click(datum/bot_brain/bot)
@@ -280,7 +298,8 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 		return FALSE
 	wait_for = 10
 	if(got_in)
-		return bot.owner.loc == N
+		sat += wait_for
+		return bot.owner.loc == N && sat < BOT_NANITE_SIT_WAIT
 	if(!bot.owner.Adjacent(N))
 		return FALSE
 	bot.human_pause(N)
@@ -348,6 +367,7 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "programming nanites"
+	/// The program's design id (GLOB.bot_nanite_programs).
 	var/design_id
 
 /datum/bot_goal/upload_nanite_program/New(obj/machinery/computer/nanite_cloud_controller/C, design_id)
@@ -373,8 +393,10 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 
 /// One errand, a leg at a time, run again after each walk: the disk, the hub, the cloud controller.
 /datum/bot_step/nanite_program_run
+	/// Legs of the errand so far (disk, hub, cloud); more than twelve fails it.
 	var/legs = 0
 
+/// Walks up to the thing as a sub-goal, and runs this step again when it arrives.
 /datum/bot_step/nanite_program_run/proc/walk_up(datum/bot_brain/bot, atom/A)
 	return bot.suspend_goal_for(new /datum/bot_goal/walk_up_to(A)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
@@ -458,4 +480,5 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 
 #undef BOT_NANITE_HOSTS
 #undef BOT_NANITE_VOLUNTEER_WAIT
+#undef BOT_NANITE_SIT_WAIT
 #undef BOT_NANITE_CLOUD
