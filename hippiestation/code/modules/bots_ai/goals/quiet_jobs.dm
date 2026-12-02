@@ -192,6 +192,12 @@ GLOBAL_LIST_INIT(bot_book_remarks, list(
 // ---------------------------------------------------------------------------------------------
 
 GLOBAL_VAR_INIT(bot_outbreak_called, 0)
+/// Between one word with somebody who's sick and the next, for the same person: a minute's look round the room was every 30-60 s.
+#define BOT_SICK_WORD_GAP (5 MINUTES)
+
+/datum/bot_brain
+	/// Whom the Virologist has told they're ill (weakref -> when), so it doesn't tell them again every half minute.
+	var/list/sick_told
 
 /// Somebody in sight who's visibly sick: a word with them, and word on the radio the first time. What a health analyzer would say,
 /// and a Virologist has one.
@@ -205,11 +211,12 @@ GLOBAL_VAR_INIT(bot_outbreak_called, 0)
 
 /datum/bot_duty/virologist/try_start(datum/bot_brain/bot)
 	for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, bot.owner))
-		if(H == bot.owner || H.stat == DEAD)
+		if(H == bot.owner || H.stat == DEAD || LAZYACCESS(bot.sick_told, WEAKREF(H)) > world.time)
 			continue
 		for(var/datum/disease/D as anything in H.diseases)
 			if(D.visibility_flags & HIDDEN_SCANNER)
 				continue
+			LAZYSET(bot.sick_told, WEAKREF(H), world.time + BOT_SICK_WORD_GAP)
 			bot_say(bot.owner, "[H.first_name()], you've got [D.name]. Come by Virology.")
 			bot_log(bot, "noticed [H] has [D.name]")
 			bot_tally("sick crew noticed")
@@ -219,3 +226,5 @@ GLOBAL_VAR_INIT(bot_outbreak_called, 0)
 				bot_news("there's something going round, Virology says", H)
 			return FALSE
 	return FALSE
+
+#undef BOT_SICK_WORD_GAP

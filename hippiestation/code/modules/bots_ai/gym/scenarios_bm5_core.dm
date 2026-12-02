@@ -147,3 +147,44 @@
 	if(brain.telemetry_idle_since || sat)
 		return BOT_GYM_PENDING
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// The Virologist's word with somebody ill (goals/quiet_jobs.dm)
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/sick_word
+	name = "virologist: somebody ill is told so once, not again every half minute"
+	desc = "Somebody with a visible flu stood in the Virologist's sight for the whole run, and the duty that looks for the sick asked a dozen times (a real one looks every 30-60 s and had no memory of whom it had told). It tells them once."
+	job = "Virologist"
+	time_limit = 20 SECONDS
+	layout = list(
+		"#######",
+		"#B..P.#",
+		"#######")
+	var/mob/living/carbon/human/patient
+	var/asks = 0
+
+/datum/bot_scenario/bm5core/sick_word/post_spawn()
+	patient = stand_in(first_marker("P"), "Pat Patient")
+	patient.ForceContractDisease(new /datum/disease/advance/flu, FALSE, TRUE)
+
+/// Nothing to do but look: the duty is asked by hand, once a second, as handle_wander() would ask it half a minute apart.
+/datum/bot_scenario/bm5core/sick_word/issue_goal()
+	return
+
+/datum/bot_scenario/bm5core/sick_word/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_duty/duty = bot_duty_of(/datum/bot_duty/virologist)
+	if(asks < 10)
+		duty.try_start(brain)
+		asks++
+		return BOT_GYM_PENDING
+	var/told = 0
+	for(var/line in transcript)
+		if(findtext(line, "noticed [patient.real_name] has"))
+			told++
+	if(told != 1)
+		fail_reason = "told the patient they were ill [told] times in [asks] looks"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
