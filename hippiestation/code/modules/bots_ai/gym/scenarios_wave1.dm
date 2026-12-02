@@ -292,7 +292,10 @@
 
 /datum/bot_scenario/door_buzzes_once/make_goal()
 	var/obj/structure/table/T = locate() in first_marker("t")
-	addtimer(CALLBACK(src, PROC_REF(lose_access)), 2) //...and the card's lost it by the time the bot's at the door, as a demotion does
+	// ...and the card's lost it by the time the bot's at the door, as a demotion does: when it has taken its first step, which is after the route is
+	// planned. It was a 0.2 s timer, and the route search of a bot in a loaded gym (a hundred arenas) ran past it ("repath ... access=19", "no path to
+	// the floor" a second on): planned with no access, the door isn't in the route, nothing buzzes, and the run read as a fail with no reason.
+	gym_on_step(1, CALLBACK(src, PROC_REF(lose_access)))
 	return new /datum/bot_goal/walk_up_to(T || first_marker("t"))
 
 /datum/bot_scenario/door_buzzes_once/proc/lose_access()
