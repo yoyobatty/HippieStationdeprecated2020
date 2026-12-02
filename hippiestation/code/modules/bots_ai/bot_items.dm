@@ -2143,6 +2143,9 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	// seconds of the shift, one of them trying the same step 403 times (check batch w2a run6, MetaStation).
 	var/mob/living/carbon/human/person = blocker
 	if(istype(person) && isturf(person.loc))
+		// Dragging something and they stand in the way: the walk waits for them to move (bot_step_towards()), and that wait isn't a failure to get past
+		if(haul_waits_on(T, person))
+			return FALSE
 		// In a fight or an arrest, held up behind somebody on its own side: it waits there, as the second officer behind a colleague does
 		// (scenario "the second officer stops behind a colleague on the spot short of a dangerous man"), no asking them to move
 		var/datum/bot_brain/other = person.bot_brain

@@ -757,6 +757,15 @@
 			return TRUE
 	return FALSE
 
+/// Dragging something dense with `person` on the next tile, `next_node`: the walk waits on them (bot_step_towards(), for HAUL_WAIT) and
+/// try_clear_obstruction() (bot_items.dm) leaves the wait to it. It counted the wait as three failures to get past them, half a second apart,
+/// and gave the walk up a second after "waiting for them to move" (the gym's "engineer hauling an emitter waits for somebody stood in the
+/// doorway"; "giving up - can't get past" is what other crew say of Emery Haldane stood waiting with a monkey in tow).
+/datum/bot_brain/proc/haul_waits_on(turf/next_node, mob/living/person)
+	if(!owner.pulling?.density || haul_blocker(next_node) != person)
+		return FALSE
+	return !haul_waiting_since || world.time - haul_waiting_since < HAUL_WAIT
+
 /// Somebody on the tile who'd be swapped with: on their feet (a body lying there is walked over, and what's dragged follows on)
 /datum/bot_brain/proc/haul_blocker(turf/next_node)
 	for(var/mob/living/L in next_node)

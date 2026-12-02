@@ -134,8 +134,11 @@ Filters worth running together after a change here: `"door|doctor: a patient beh
   walk now fails at once with "no path" instead of at the MULE. A player can't swap with, push or pull a MULE (harm intent, strong `move_resist`).
 - No general brake on a bot that gives up four or five goals in a second at one place: the fixes above are for the causes found (a door it can't
   open, an item it can't walk to, a weapon behind the window, an alarm it can't reach).
-- A bot hauling something through a crowd that won't move (a pen of monkeys, a queue) still waits up to twenty seconds on the one in its way:
-  only a bot or a small pet steps aside at "coming through", and a swap of places leaves what's dragged behind. A tow that does come loose is
+- A bot hauling something dense with somebody in its way waits up to twenty seconds for them to move (`HAUL_WAIT`, `bot_step_towards()`); the
+  looks at the blocker before each step (`try_clear_obstruction()`) used to count that wait as three failures to get past them and gave the
+  walk up a second on ("giving up - can't get past", the gym's "engineer hauling an emitter waits for somebody stood in the doorway", failing on
+  the base): `haul_waits_on()` leaves the wait to the walk. Only a bot or a small pet steps aside at "coming through", and a swap of places leaves
+  what's dragged behind, so a crowd that won't move (a pen of monkeys, a queue) is waited out. A tow that does come loose is
   gone back for (`go_back_for_load()`). The geneticist's five give-ups in a minute at the monkey pen (bm5_ev1 run9) were not reproduced on the
   station's own map with no other crew about: that scenario passes without the fix too, and the one that proves it is a monkey knocked loose
   in the gym's corridor. What broke the tow in the batch (other crew bumping a bot that stood waiting in the doorway with the monkey) wants a
