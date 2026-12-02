@@ -339,13 +339,15 @@
 
 /// How long to linger after arriving somewhere while wandering. People hang around where there's
 /// someone to talk to or somewhere to sit; they don't stand frozen on an empty tile for 20 seconds
-/// (telemetry recorded a 17s freeze in the middle of Engineering).
+/// (telemetry recorded a 17s freeze in the middle of Engineering). Bots stood or sat still (8 s or more) 39% of the time against the
+/// logged player's 29% (Bot Shift batch bm5_after_2, the review's open item), most of the standing at these stops: by somebody now 6-18 s
+/// (was 8-25), by a chair 5-15 s (was 6-18).
 /datum/bot_brain/proc/wander_dwell_time()
 	for(var/mob/living/carbon/human/H in view(4, owner))
 		if(H != owner && H.stat == CONSCIOUS)
-			return rand(80, 250)
+			return rand(60, 180)
 	if(locate(/obj/structure/chair) in range(2, owner))
-		return rand(60, 180)
+		return rand(50, 150)
 	if(locate(/obj/structure/table) in range(1, owner))
 		return rand(40, 120)
 	return rand(10, 40)
