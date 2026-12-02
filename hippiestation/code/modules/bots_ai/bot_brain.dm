@@ -332,6 +332,10 @@
 		keep_an_eye_out() //bot_witness.dm
 	if(try_escape_pool())
 		return
+	// Set down inside a window's tile with nothing to do (a swarmer's teleport uses find_safe_turf()): off the pane, as a person would.
+	// pursue() (bot_movement.dm) does the same before any errand's first route (goals/exploring.dm step_out_of_window()).
+	if(step_out_of_window(null))
+		return
 	if(try_drift_back()) //bot_hazards.dm
 		return
 	if(try_escape_flames()) //goals/respond_to_fire.dm
