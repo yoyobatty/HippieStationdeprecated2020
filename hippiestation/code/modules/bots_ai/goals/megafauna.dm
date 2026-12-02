@@ -33,6 +33,10 @@
 #define BOT_MEGAFAUNA_PEN_AT 0.55
 /// The longest a fight goes on before it's given up as not going anywhere
 #define BOT_MEGAFAUNA_FIGHT_LIMIT (6 MINUTES)
+/// Walks out across Lavaland given up in a row from one spot before the bot calls for help
+#define BOT_STRANDED_CALL_AFTER 3
+/// How long a stranded bot waits where it is after that, between tries
+#define BOT_STRANDED_WAIT (4 MINUTES)
 
 /datum/bot_brain
 	/// Megafauna (REF) -> list(turf last seen on, when)
@@ -296,6 +300,12 @@
 	S.steps = list(new /datum/bot_step/staged/hunt())
 	return list(S)
 
+/datum/bot_brain
+	/// Where the last walk out across Lavaland was given up from, how many in a row from there, and whether it called for help from there
+	var/turf/stranded_at
+	var/stranded_walks = 0
+	var/stranded_called = FALSE
+
 /// Out across Lavaland to somewhere, digging through the rock on the way (exploring.dm head_for_ruin), and back to what sent it
 /datum/bot_goal/trek_to
 	lawful = TRUE
@@ -310,6 +320,27 @@
 /datum/bot_goal/trek_to/on_success(datum/bot_brain/bot)
 	if(bot.is_miner())
 		bot.continue_mining_round() //at the outpost: the shuttle, the canister, whatever it came back for
+
+/// A walk that found no way, from the same spot three times: a person calls for help once, on the radio, with where they are, and waits there
+/// before trying again (the walk is asked for once a minute). A miner a swarmer had put down in a window gave up twenty-four times in
+/// thirty-four minutes, at the same tile, and said nothing to anybody (Bot Shift batch bm5_after_1 run7, Devon Whitfield, (30,21,5)).
+/datum/bot_goal/trek_to/on_give_up(datum/bot_brain/bot)
+	var/turf/here = get_turf(bot.owner)
+	if(!here || bot.owner.stat != CONSCIOUS || !(bot.on_lavaland() || bot.gym_run))
+		return
+	if(here != bot.stranded_at)
+		bot.stranded_at = here
+		bot.stranded_walks = 0
+		bot.stranded_called = FALSE
+	if(++bot.stranded_walks < BOT_STRANDED_CALL_AFTER)
+		return
+	bot.next_overland_try = world.time + BOT_STRANDED_WAIT
+	if(bot.stranded_called)
+		return
+	bot.stranded_called = TRUE
+	bot_log(bot, "stranded at [bot_coord(here)]: called for help")
+	bot_tally("stranded miner called for help")
+	bot_say(bot.owner, ";I'm stuck out on Lavaland at [here.x], [here.y] and I can't find a way on from here. Could somebody come and get me?")
 
 /datum/bot_goal/trek_to/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
@@ -956,6 +987,8 @@ GLOBAL_LIST_EMPTY(bot_boss_loot)
 #undef BOT_MEGAFAUNA_RETREAT_AT
 #undef BOT_MEGAFAUNA_PEN_AT
 #undef BOT_MEGAFAUNA_FIGHT_LIMIT
+#undef BOT_STRANDED_CALL_AFTER
+#undef BOT_STRANDED_WAIT
 
 // ---------------------------------------------------------------------------------------------
 // Bot Shift: bot-megafauna=1 (gym/bot_shift.dm)
