@@ -41,9 +41,7 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 	/obj/item/clothing/head/helmet/space/hardsuit/shielded/wizard)))
 
 /datum/bot_brain
-	/// Whether it's a wizard.
 	var/bot_wizard = FALSE
-	/// Whether it's been through the spellbook.
 	var/wizard_shopped = FALSE
 	/// Not before this: when it may blink or jaunt away again.
 	var/next_wizard_escape = 0
@@ -51,7 +49,6 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 	var/next_wizard_fail_note = 0
 	/// "destroyer", "battlemage", "trickster" or "classic"
 	var/wizard_loadout
-	/// Not before this: when it next looks for its robe.
 	var/next_wizard_dress = 0
 
 /// A wizard from the round type (bot_round_type.dm) or an admin, with a brain already. bot_spawn_wizards() sets its own up.
@@ -90,15 +87,12 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 	interval_min = 20
 	interval_max = 40
 
-/// Wizards only.
 /datum/bot_duty/wizard/applies_to(datum/bot_brain/bot)
 	return bot.bot_wizard
 
-/// A fast, even look.
 /datum/bot_duty/wizard/next_look(datum/bot_brain/bot)
 	return rand(interval_min, interval_max)
 
-/// What wizard_business() decides.
 /datum/bot_duty/wizard/try_start(datum/bot_brain/bot)
 	return bot.wizard_business()
 
@@ -207,7 +201,6 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 		return !!C
 	return ready_in_hand(C)
 
-/// A wizard's robe on and a wizard's hat or helmet.
 /datum/bot_brain/proc/wizard_robed()
 	return is_type_in_typecache(owner.wear_suit, GLOB.bot_wizard_clothes) && is_type_in_typecache(owner.head, GLOB.bot_wizard_clothes)
 
@@ -424,7 +417,6 @@ GLOBAL_LIST_INIT(bot_wizard_no_landing, typecacheof(list(/area/engine/engineerin
 	doing = "teaching somebody a lesson"
 	breaks_in = TRUE
 
-/// Close in, strike.
 /datum/bot_goal/traitor_kill/robust/wizard/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_kill/S = new
 	S.steps = list(new /datum/bot_step/paced/close_in(), new /datum/bot_step/paced/strike/robust())
@@ -436,7 +428,6 @@ GLOBAL_LIST_INIT(bot_wizard_no_landing, typecacheof(list(/area/engine/engineerin
 	if(mark_ref)
 		LAZYSET(bot.robust_rested, mark_ref, world.time + BOT_ANTAG_TARGET_REST)
 
-/// Nothing more: wizard_business() decides again.
 /datum/bot_goal/traitor_kill/robust/wizard/on_success(datum/bot_brain/bot)
 	return
 

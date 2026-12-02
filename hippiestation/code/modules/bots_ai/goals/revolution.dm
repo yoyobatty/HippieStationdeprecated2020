@@ -121,19 +121,15 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 /// Somebody caught on their own, and a flash in the face.
 /datum/bot_goal/traitor_kill/recruit
 	doing = "looking for somebody"
-	/// Who it's flashing.
 	var/mob/living/carbon/human/mark
 
-/// `H`: who to flash.
 /datum/bot_goal/traitor_kill/recruit/New(mob/living/carbon/human/H)
 	. = ..(null)
 	mark = H
 
-/// The recruit.
 /datum/bot_goal/traitor_kill/recruit/victim()
 	return mark
 
-/// Stalk until there's a moment, then flash.
 /datum/bot_goal/traitor_kill/recruit/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_kill/S = new
 	S.steps = list(new /datum/bot_step/paced/stalk(), new /datum/bot_step/paced/flash_recruit())
@@ -143,7 +139,6 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 /datum/bot_goal/traitor_kill/recruit/on_give_up(datum/bot_brain/bot)
 	return
 
-/// The flash in the face.
 /datum/bot_step/paced/flash_recruit
 	max_clicks = 4
 
@@ -159,7 +154,6 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 	wait_for = CLICK_CD_MELEE
 	return TRUE
 
-/// SUCCESS if they joined (counted).
 /datum/bot_step/paced/flash_recruit/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	var/mob/living/carbon/human/V = G?.victim()
@@ -173,19 +167,15 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 /// In the open, by now. Fists if that's all there is: there's a lot of them.
 /datum/bot_goal/traitor_kill/uprising
 	doing = "going after a head of staff"
-	/// The head of staff it's after.
 	var/mob/living/carbon/human/head
 
-/// `H`: the head of staff.
 /datum/bot_goal/traitor_kill/uprising/New(mob/living/carbon/human/H)
 	. = ..(null)
 	head = H
 
-/// The head.
 /datum/bot_goal/traitor_kill/uprising/victim()
 	return head
 
-/// Go after them, strike.
 /datum/bot_goal/traitor_kill/uprising/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_kill/S = new
 	S.steps = list(new /datum/bot_step/paced/go_after(), new /datum/bot_step/paced/strike())
@@ -195,17 +185,13 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 /datum/bot_goal/traitor_kill/uprising/on_give_up(datum/bot_brain/bot)
 	bot.rev_next_work = world.time + 1 MINUTES
 
-/// Counted.
 /datum/bot_goal/traitor_kill/uprising/on_success(datum/bot_brain/bot)
 	bot_tally("heads of staff brought down")
 
-/// Following the victim until it's beside them.
 /datum/bot_step/paced/go_after
 	max_clicks = 100
-	/// Whether it got beside them.
 	var/caught_up = FALSE
 
-/// Not there yet.
 /datum/bot_step/paced/go_after/start(datum/bot_brain/bot)
 	caught_up = FALSE
 	return TRUE
@@ -235,7 +221,6 @@ GLOBAL_VAR_INIT(bot_rev_started, 0)
 	wait_for = 20
 	return TRUE
 
-/// SUCCESS if it caught up.
 /datum/bot_step/paced/go_after/finish(datum/bot_brain/bot)
 	bot.stop_pursuit()
 	return caught_up ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL

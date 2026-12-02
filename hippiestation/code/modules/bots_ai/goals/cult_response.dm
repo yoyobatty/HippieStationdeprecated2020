@@ -20,7 +20,6 @@ GLOBAL_LIST_EMPTY(bot_runes_to_clean)
 GLOBAL_LIST_EMPTY(bot_runes_reported)
 
 /datum/bot_brain
-	/// Not before this: when it next looks for runes.
 	var/next_rune_look = 0
 	/// Not before this: when the Chaplain next looks for somebody to give holy water.
 	var/next_holy_feed = 0
@@ -101,23 +100,18 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 	bot.say_after_typing(";[pick("On my way to deal with that rune.", "Chaplain here, I'll take care of the runes.", "Leave the runes to me.")]")
 	return TRUE
 
-/// Breaking a rune with the null rod.
 /datum/bot_goal/break_rune
 	lawful = TRUE
 	doing = "breaking a rune"
-	/// The rune it's breaking.
 	var/obj/effect/rune/rune
 
-/// `R`: the rune.
 /datum/bot_goal/break_rune/New(obj/effect/rune/R)
 	. = ..()
 	rune = R
 
-/// The rune, while it's there.
 /datum/bot_goal/break_rune/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(rune) ? null : rune
 
-/// A walk and the rod.
 /datum/bot_goal/break_rune/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new //bot_favours.dm
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/break_the_rune())
@@ -184,23 +178,18 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 	bot_tally("holy water given")
 	return TRUE
 
-/// Making a held cultist drink holy water.
 /datum/bot_goal/give_holy_water
 	lawful = TRUE
 	doing = "giving somebody holy water"
-	/// Who it's giving the water to.
 	var/mob/living/carbon/human/cultist
 
-/// `H`: the cultist.
 /datum/bot_goal/give_holy_water/New(mob/living/carbon/human/H)
 	. = ..()
 	cultist = H
 
-/// The cultist, while they're there.
 /datum/bot_goal/give_holy_water/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(cultist) ? null : cultist
 
-/// A walk and the feeding.
 /datum/bot_goal/give_holy_water/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/favour/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/holy_water())
@@ -209,7 +198,6 @@ GLOBAL_LIST_EMPTY(bot_runes_reported)
 /// A mouthful at a time, a few seconds apart, until it's gone in or they're themselves again.
 /datum/bot_step/paced/holy_water
 	max_clicks = 20
-	/// Whether it's said its piece.
 	var/said = FALSE
 
 /// A mouthful a few seconds apart until there's 20 units in them, then it waits; FALSE if they're out of reach, no longer a cultist or the flask's empty.

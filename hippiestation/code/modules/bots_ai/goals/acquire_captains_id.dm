@@ -7,7 +7,6 @@
 // Entry points: assign_goal(new /datum/bot_goal/acquire_captains_id()), from bot_brain.dm and goals/robust.dm; the admin verb at the foot of
 // the file does the same by hand.
 
-/// The Captain's locker.
 /datum/bot_goal/acquire_captains_id/resolve_target(datum/bot_brain/bot)
 	target = locate(/obj/structure/closet/secure_closet/captains) in world
 
@@ -15,7 +14,6 @@
 /datum/bot_goal/acquire_captains_id/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/id_access(), new /datum/bot_strategy/emag(), new /datum/bot_strategy/brute_force())
 
-/// Gather the tools first, walk, open, take the spare card.
 /datum/bot_strategy/id_access/New()
 	. = ..()
 	// Gather the full hacking kit BEFORE even setting off, not reactively at the door.
@@ -71,9 +69,7 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 	var/tried_id_consolidation = FALSE
 	// Per-tool-type fetch attempt counts, see execute()'s loop.
 	var/list/fetch_attempts
-	/// Whether it's been for fuel for the welder.
 	var/tried_refuel = FALSE
-	/// Whether it's been for the fire axe.
 	var/tried_axe = FALSE
 
 // Blocks the rest of the strategy until the bot is actually carrying every tool it
@@ -171,20 +167,16 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 			return GOAL_STEP_PENDING
 	return GOAL_STEP_SUCCESS
 
-/// Walk, emag the locker, open, take the card.
 /datum/bot_strategy/emag/New()
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/use_item(item_type = /obj/item/card/emag), new /datum/bot_step/interact(), new /datum/bot_step/pickup_from_target(/obj/item/card/id/captains_spare))
 
-/// With an emag on it.
 /datum/bot_strategy/emag/is_feasible(datum/bot_brain/bot)
 	return locate(/obj/item/card/emag) in bot.owner
 
-/// Breaking the locker open with a fire axe.
 /datum/bot_strategy/brute_force
 	max_attempts = 1
 
-/// The axe in hand, the walk, the blows, the opening, the card.
 /datum/bot_strategy/brute_force/New()
 	. = ..()
 	steps = list(new /datum/bot_step/ensure_weapon(), new /datum/bot_step/move_to(), new /datum/bot_step/attack_until_broken(), new /datum/bot_step/interact(), new /datum/bot_step/pickup_from_target(/obj/item/card/id/captains_spare))
@@ -213,7 +205,6 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 	// resume_goal()), so a station with no fire axe anywhere doesn't burn a fresh
 	// goal_suspend_count cycle every single re-check.
 	var/tried_fireaxe = FALSE
-	/// Whether it's been for a multitool.
 	var/tried_multitool = FALSE
 
 /// Something that does 20 or more in hand: the axe if it's wielded, else a multitool and the cabinet's key work, once each (PENDING).
@@ -267,28 +258,23 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 		insert_by_distance(candidates, dists, C, get_dist(bot.owner, C))
 	target = pick_reachable(bot, candidates)
 
-/// A pick up, or the cabinet.
 /datum/bot_goal/acquire_fireaxe/get_strategies(datum/bot_brain/bot)
 	bot_log(bot, "heading to [target] @ [bot_coord(get_turf(target))] ([get_area_name(target)]) to get the fire axe")
 	if(istype(target, /obj/item/twohanded/fireaxe))
 		return list(new /datum/bot_strategy/grab_loose_fireaxe())
 	return list(new /datum/bot_strategy/get_fireaxe())
 
-/// A walk and the pick-up.
 /datum/bot_strategy/grab_loose_fireaxe/New()
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/pickup_item())
 
-/// Always.
 /datum/bot_strategy/grab_loose_fireaxe/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
-/// A walk and the cabinet.
 /datum/bot_strategy/get_fireaxe/New()
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/open_fireaxe_cabinet())
 
-/// Always.
 /datum/bot_strategy/get_fireaxe/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
@@ -372,17 +358,14 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 		insert_by_distance(candidates, dists, T, get_dist(bot.owner, T))
 	target = pick_reachable(bot, candidates)
 
-/// A walk and a refill.
 /datum/bot_goal/acquire_fuel/get_strategies(datum/bot_brain/bot)
 	bot_log(bot, "heading to [target] @ [bot_coord(get_turf(target))] ([get_area_name(target)]) to refill my welder")
 	return list(new /datum/bot_strategy/refuel_welder())
 
-/// A walk and the refill.
 /datum/bot_strategy/refuel_welder/New()
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/refuel_welder())
 
-/// With a welder on it.
 /datum/bot_strategy/refuel_welder/is_feasible(datum/bot_brain/bot)
 	return !!bot.find_carried_tool(/obj/item/weldingtool)
 
@@ -407,11 +390,9 @@ GLOBAL_LIST_INIT(captains_id_required_tools, list(
 	bot.recover_set_down_items()
 	return GOAL_STEP_SUCCESS
 
-/// Swinging at the locker until its lock breaks.
 /datum/bot_step/attack_until_broken
 	/// Blows so far (at most 15).
 	var/swings = 0
-	/// Whether it's been for another axe.
 	var/tried_rearm = FALSE
 
 /// A blow a melee click (a re-check by timer), up to fifteen; a weapon lost on the way is fetched again once. SUCCESS when it's open.

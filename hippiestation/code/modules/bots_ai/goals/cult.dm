@@ -27,9 +27,7 @@
 /datum/bot_cult
 	/// The game's own cult team, for everybody made a cultist here to share.
 	var/datum/team/cult/antag_team
-	/// Every cultist in it.
 	var/list/members = list()
-	/// The Offer rune they're working at.
 	var/obj/effect/rune/convert/rune
 	/// Who's being brought over (weakref), or null.
 	var/datum/weakref/victim_ref
@@ -43,17 +41,14 @@
 	var/next_scribe_try = 0
 	/// Whether this conversion is the sacrifice.
 	var/sacrificing = FALSE
-	/// When it began, for the BOT_CULT_OP_TIMEOUT.
 	var/op_started = 0
 	/// Not before this: when the next conversion may be planned.
 	var/next_op = 0
-	/// Converts so far.
 	var/converted = 0
 
 GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 
 /datum/bot_brain
-	/// Whether it's a cultist of the bot cult.
 	var/bot_cultist = FALSE
 	/// Not before this: when it may ask to be sent to the big rune again.
 	var/cult_gather_retry_at = 0
@@ -133,7 +128,6 @@ GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 	sacrificing = FALSE
 	next_op = world.time + BOT_CULT_OP_GAP
 
-/// The cult's sacrifice objective, if it has one.
 /datum/bot_cult/proc/sac_objective()
 	RETURN_TYPE(/datum/objective/sacrifice)
 	for(var/datum/objective/sacrifice/S in antag_team?.objectives)
@@ -237,11 +231,9 @@ GLOBAL_DATUM(bot_cult, /datum/bot_cult)
 	interval_min = 20
 	interval_max = 50
 
-/// Cultists only.
 /datum/bot_duty/cult/applies_to(datum/bot_brain/bot)
 	return bot.bot_cultist
 
-/// What cult_business() decides.
 /datum/bot_duty/cult/try_start(datum/bot_brain/bot)
 	return bot.cult_business()
 
@@ -361,13 +353,11 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 			return T
 	return null
 
-/// A walk and the dagger's rite.
 /datum/bot_goal/cult_scribe/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cult/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/cult_scribe())
 	return list(S)
 
-/// While there's a target.
 /datum/bot_strategy/cult/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -377,7 +367,6 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 	/// Which part of the rite is next: the cut (0), the rune (1).
 	var/stage = 0
 
-/// Always.
 /datum/bot_step/paced/cult_scribe/start(datum/bot_brain/bot)
 	stage = 0
 	return TRUE
@@ -404,26 +393,21 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 			bot.put_away(D)
 	return FALSE
 
-/// SUCCESS if the rune's there.
 /datum/bot_step/paced/cult_scribe/finish(datum/bot_brain/bot)
 	return !QDELETED(GLOB.bot_cult?.rune) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// Beside the rune, to make up the numbers.
 /datum/bot_goal/cult_wait
 	doing = "waiting"
-	/// The rune to put them on.
 	var/obj/effect/rune/rune
 
-/// `R`: the rune to stand beside.
 /datum/bot_goal/cult_wait/New(obj/effect/rune/R)
 	. = ..()
 	rune = R
 
-/// The rune, while it's there.
 /datum/bot_goal/cult_wait/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(rune) ? null : rune
 
-/// A walk.
 /datum/bot_goal/cult_wait/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cult/S = new
 	S.steps = list(new /datum/bot_step/move_to())
@@ -436,10 +420,8 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 /// Up to them, the stun and the shackles, then dragged to the rune and onto it.
 /datum/bot_goal/cult_take
 	doing = "on an errand"
-	/// The rune to stand beside.
 	var/obj/effect/rune/rune
 
-/// `V`: who to take; `R`: the rune to put them on.
 /datum/bot_goal/cult_take/New(mob/living/carbon/human/V, obj/effect/rune/R)
 	. = ..()
 	target = V
@@ -458,7 +440,6 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/cult_stun(), new /datum/bot_step/grab_patient(), to_rune, new /datum/bot_step/cult_place())
 	return list(S)
 
-/// Lets go of them.
 /datum/bot_goal/cult_take/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 
@@ -520,9 +501,7 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 // Then the nine of them on it, a tile each, and the words.
 
 /datum/bot_cult
-	/// Nar'Sie's rune once it's drawn.
 	var/obj/effect/rune/narsie/big_rune
-	/// Where it's drawn.
 	var/turf/summon_spot
 	/// Whichever of them can walk to the spot on its own card: it draws the rune and stands in the middle of it.
 	var/datum/bot_brain/summoner
@@ -679,7 +658,6 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 		return
 	target = (bot == C.summoner && bot_summon_ground(C.summon_spot)) ? C.summon_spot : null
 
-/// A walk and the rite.
 /datum/bot_goal/cult_summon/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cult/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/cult_summon())
@@ -701,7 +679,6 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 	max_clicks = 3
 	/// Which part of the rite is next: the announcement and cut (0), the rune (1).
 	var/stage = 0
-	/// The tile it's drawing on.
 	var/turf/spot
 	/// The shields of blood round it while it draws.
 	var/list/shields
@@ -773,7 +750,6 @@ GLOBAL_LIST_INIT(bot_cult_rune_areas, typecacheof(list(/area/crew_quarters/toile
 /datum/bot_goal/cult_gather/resolve_target(datum/bot_brain/bot)
 	target = GLOB.bot_cult?.gather_tile(bot)
 
-/// A walk.
 /datum/bot_goal/cult_gather/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cult/S = new
 	S.steps = list(new /datum/bot_step/move_to())

@@ -161,15 +161,12 @@
 
 /// Going after prey: the blade, the blows until they're down, then the absorb.
 /datum/bot_goal/traitor_kill/ling
-	/// The one it's feeding on.
 	var/mob/living/carbon/human/prey
 
-/// `O`: the objective (null for plain feeding); `H`: the prey.
 /datum/bot_goal/traitor_kill/ling/New(datum/objective/O, mob/living/carbon/human/H)
 	. = ..(O)
 	prey = H
 
-/// The prey.
 /datum/bot_goal/traitor_kill/ling/victim()
 	return prey
 
@@ -195,7 +192,6 @@
 /// Until they're down: it wants them in one piece.
 /datum/bot_step/paced/strike/ling
 
-/// The blade grown on a free hand.
 /datum/bot_step/paced/strike/ling/start(datum/bot_brain/bot)
 	bot.ling_grow_blade()
 	return TRUE
@@ -239,12 +235,9 @@
 /// A pull, tightened twice to a kill grip a few seconds at a time, and then the proboscis.
 /datum/bot_step/paced/ling_absorb
 	max_clicks = 20
-	/// Whether the absorb itself has begun.
 	var/started = FALSE
-	/// Times it's tightened the grab.
 	var/grips = 0
 
-/// Nothing started yet.
 /datum/bot_step/paced/ling_absorb/start(datum/bot_brain/bot)
 	started = FALSE
 	grips = 0

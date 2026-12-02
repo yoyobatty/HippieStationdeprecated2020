@@ -89,9 +89,7 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 /datum/bot_goal/sabotage_virus
 	doing = "working in Virology"
 	breaks_in = TRUE
-	/// The act this counts as.
 	var/datum/bot_sabotage/act
-	/// The beaker the plague's in.
 	var/obj/item/reagent_containers/glass/beaker/brew
 	/// Back at it with ground plasma (/datum/bot_goal/sabotage_grind_plasma): the brew's started already, and there's no grinding again.
 	var/resumed = FALSE
@@ -153,27 +151,21 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 /datum/bot_goal/sabotage_grind_plasma
 	doing = "working in Virology"
 	breaks_in = TRUE
-	/// The act this counts as.
 	var/datum/bot_sabotage/act
-	/// The beaker the plague's in.
 	var/obj/item/reagent_containers/glass/beaker/brew
-	/// The grinder it's using.
 	var/obj/machinery/reagentgrinder/grinder
 
-/// `A`: the act; `B`: the brew it's for.
 /datum/bot_goal/sabotage_grind_plasma/New(datum/bot_sabotage/A, obj/item/reagent_containers/glass/beaker/B)
 	. = ..()
 	act = A
 	brew = B
 
-/// The sheets to grind; none if there's no grinder.
 /datum/bot_goal/sabotage_grind_plasma/resolve_target(datum/bot_brain/bot)
 	target = bot.plasma_to_grind()
 	grinder = bot.virology_grinder()
 	if(!grinder)
 		target = null
 
-/// A walk to the sheets, taking one, a walk to the grinder, grinding.
 /datum/bot_goal/sabotage_grind_plasma/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	var/datum/bot_step/move_to/to_grinder = new
@@ -189,7 +181,6 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 /datum/bot_goal/sabotage_grind_plasma/on_give_up(datum/bot_brain/bot)
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/sabotage_spike_drinks(act)))
 
-/// A sheet of plasma into a hand.
 /datum/bot_step/take_plasma_sheet/execute(datum/bot_brain/bot)
 	var/obj/item/stack/sheet/mineral/plasma/P = bot.current_goal?.target
 	if(!istype(P))
@@ -276,7 +267,6 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 
 /// An empty beaker to work in: the culture bottle's too small for twenty units and the plasma on top. One it has, or one fetched.
 /datum/bot_step/get_virus_beaker
-	/// Whether it's been for a beaker.
 	var/fetched = FALSE
 
 /// An empty beaker to brew in: one it has or one fetched (once). FAIL if there's none.
@@ -300,23 +290,17 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 /// At the PanDEMIC: the culture into the beaker, then the plasma five units at a time, and a look at what it's become after each.
 /datum/bot_step/paced/evolve_virus
 	max_clicks = 30
-	/// The goal, for its beaker.
 	var/datum/bot_goal/sabotage_virus/goal
-	/// When it started waiting for the room to empty.
 	var/waiting_since = 0
-	/// Whether the culture's in the beaker.
 	var/poured_culture = FALSE
-	/// Drops of plasma put in.
 	var/drops = 0
 	/// Whether it's got what it wanted (or can't).
 	var/done = FALSE
 
-/// `G`: the goal, for its brew.
 /datum/bot_step/paced/evolve_virus/New(datum/bot_goal/sabotage_virus/G)
 	. = ..()
 	goal = G
 
-/// Needs a beaker.
 /datum/bot_step/paced/evolve_virus/start(datum/bot_brain/bot)
 	waiting_since = world.time
 	return goal?.brew && !QDELETED(goal.brew)
@@ -403,14 +387,11 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 /datum/bot_goal/sabotage_spike_drinks
 	doing = "having a drink"
 	breaks_in = TRUE
-	/// The act this counts as.
 	var/datum/bot_sabotage/act
-	/// Glasses spiked so far.
 	var/spiked = 0
 	/// The glasses it's done (it doesn't go back to them).
 	var/list/done_glasses
 
-/// `A`: the act; `spiked_so_far`: how many it's done; `glasses`: the ones it has.
 /datum/bot_goal/sabotage_spike_drinks/New(datum/bot_sabotage/A, spiked_so_far = 0, list/glasses)
 	. = ..()
 	act = A
@@ -431,7 +412,6 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 			target = G
 			best_dist = dist
 
-/// A walk and the splash.
 /datum/bot_goal/sabotage_spike_drinks/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/spike_drink(src))
@@ -453,19 +433,14 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 /// Five units of the plague into a glass, with nobody watching.
 /datum/bot_step/paced/spike_drink
 	max_clicks = 10
-	/// The goal, for its glass.
 	var/datum/bot_goal/sabotage_spike_drinks/goal
-	/// When it started waiting for the room to empty.
 	var/waiting_since = 0
-	/// Whether it's poured.
 	var/poured = FALSE
 
-/// `G`: the goal, for its glass.
 /datum/bot_step/paced/spike_drink/New(datum/bot_goal/sabotage_spike_drinks/G)
 	. = ..()
 	goal = G
 
-/// Starts the wait for nobody watching.
 /datum/bot_step/paced/spike_drink/start(datum/bot_brain/bot)
 	waiting_since = world.time
 	return TRUE
@@ -499,7 +474,6 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 	// had a virologist up for Sabotage for standing by the drinks, and it gave up the act for a rampage.
 	return FALSE
 
-/// SUCCESS if it poured.
 /datum/bot_step/paced/spike_drink/finish(datum/bot_brain/bot)
 	return poured ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -597,10 +571,8 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 /datum/bot_goal/sample_virus
 	lawful = TRUE
 	doing = "taking a blood sample"
-	/// The syringe it's sampling into.
 	var/obj/item/reagent_containers/syringe/syringe
 
-/// `patient`: who to sample.
 /datum/bot_goal/sample_virus/New(mob/living/carbon/human/patient)
 	. = ..()
 	target = patient
@@ -632,10 +604,8 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 
 /// An empty syringe: one it has, or one fetched (once).
 /datum/bot_step/get_sample_syringe
-	/// Whether it's been for a syringe.
 	var/fetched = FALSE
 
-/// SUCCESS with an empty syringe in the goal.
 /datum/bot_step/get_sample_syringe/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/sample_virus/G = bot.current_goal
 	if(!istype(G))
@@ -781,12 +751,10 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	lawful = TRUE
 	doing = "fetching spaceacillin"
 
-/// `F`: the fridge.
 /datum/bot_goal/fetch_antiviral/New(obj/machinery/smartfridge/F)
 	. = ..()
 	target = F
 
-/// A walk and the syringe.
 /datum/bot_goal/fetch_antiviral/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new //bot_law.dm: feasible while there's a target
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_antiviral())
@@ -815,20 +783,17 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	bot_log(bot, "took [S] out of [F]")
 	return GOAL_STEP_SUCCESS
 
-/// Giving a sick person their cure.
 /datum/bot_goal/cure_patient
 	lawful = TRUE
 	doing = "seeing to a patient"
 	/// The reagent that cures the patient's virus.
 	var/cure
 
-/// `patient`: who; `cure_type`: the reagent that cures them.
 /datum/bot_goal/cure_patient/New(mob/living/carbon/human/patient, cure_type)
 	. = ..()
 	target = patient
 	cure = cure_type
 
-/// The patient, while they're alive.
 /datum/bot_goal/cure_patient/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target) || target:stat == DEAD)
 		target = null
@@ -836,7 +801,6 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	var/mob/living/carbon/human/H = target
 	H.bot_brain?.wait_for_doctor(bot)
 
-/// A walk and the dose.
 /datum/bot_goal/cure_patient/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new //bot_law.dm: feasible while there's a target
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/give_cure())
@@ -849,7 +813,6 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 
 /// Beside them: the pill swallowed, or the syringe in, the way treat_patient gives a pill. It follows them a little if they walk on.
 /datum/bot_step/give_cure
-	/// Times it's walked after a patient who moved on.
 	var/chases = 0
 
 /// Beside them (a few steps after them if they move on): the pill or syringe in. SUCCESS if the cure's in them.
@@ -903,7 +866,6 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	interval_min = 60
 	interval_max = 120
 
-/// Anybody who isn't Medical.
 /datum/bot_duty/feeling_ill/applies_to(datum/bot_brain/bot)
 	return !bot.is_medical_job()
 
@@ -946,17 +908,14 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	lawful = TRUE
 	doing = "going to see a doctor"
 
-/// `A`: the medic, or Medbay's PanDEMIC.
 /datum/bot_goal/see_a_doctor/New(atom/A)
 	. = ..()
 	target = A
 
-/// The medic, while it's still ill.
 /datum/bot_goal/see_a_doctor/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target) || !bot_feels_ill(bot.owner))
 		target = null
 
-/// A walk and a wait.
 /datum/bot_goal/see_a_doctor/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/wait_to_be_seen())
@@ -965,7 +924,6 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 /// There: a word about it, and a minute's wait to be seen, unless it's been seen to first.
 /datum/bot_step/paced/wait_to_be_seen
 	max_clicks = 30
-	/// When it stops waiting to be seen.
 	var/ends_at = 0
 
 /// Says so and lets Medbay know it's ill; starts a minute's wait.
@@ -992,6 +950,5 @@ GLOBAL_LIST_EMPTY(bot_virus_cures_known)
 	wait_for = 20
 	return TRUE
 
-/// Always SUCCESS.
 /datum/bot_step/paced/wait_to_be_seen/finish(datum/bot_brain/bot)
 	return GOAL_STEP_SUCCESS

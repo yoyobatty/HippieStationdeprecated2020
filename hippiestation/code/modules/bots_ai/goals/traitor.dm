@@ -320,7 +320,6 @@
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/swipe_emag(), new /datum/bot_step/interact(), new /datum/bot_step/pickup_from_target(item_type))
 
-/// Only with an emag on it.
 /datum/bot_strategy/emag_theft/is_feasible(datum/bot_brain/bot)
 	return bot.find_carried_tool(/obj/item/card/emag)
 
@@ -397,10 +396,8 @@
 
 /// The thing out of a filing cabinet with the cabinet's own "take" button.
 /datum/bot_step/take_from_cabinet
-	/// The type of thing to take out of the cabinet.
 	var/item_type
 
-/// `item_type`: what the objective names; the first of that in the drawer is taken.
 /datum/bot_step/take_from_cabinet/New(item_type)
 	. = ..()
 	src.item_type = item_type
@@ -435,10 +432,8 @@
 
 /// The thing out of a smart fridge with its "release" button.
 /datum/bot_step/release_from_fridge
-	/// The type of thing to take out of the fridge.
 	var/item_type
 
-/// `item_type`: what to take out of the fridge.
 /datum/bot_step/release_from_fridge/New(item_type)
 	. = ..()
 	src.item_type = item_type
@@ -558,12 +553,9 @@
 /datum/bot_goal/traitor_steal
 	doing = "on an errand"
 	breaks_in = TRUE
-	/// The steal objective this is for.
 	var/datum/objective/steal/objective
-	/// What it's after (the objective's steal_target).
 	var/item_type
 
-/// `S`: the steal objective this is for.
 /datum/bot_goal/traitor_steal/New(datum/objective/steal/S)
 	. = ..()
 	objective = S
@@ -683,18 +675,15 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 /// The one who has it put down, if they're up, and the thing off them.
 /datum/bot_goal/traitor_kill/lift
 	doing = "looking for somebody"
-	/// Whoever has the thing on them.
 	var/mob/living/carbon/human/carrier
 	/// The steal objective, for what to look for on the carrier.
 	var/datum/objective/steal/steal
 
-/// `S`: the steal objective; `H`: whoever carries the thing.
 /datum/bot_goal/traitor_kill/lift/New(datum/objective/steal/S, mob/living/carbon/human/H)
 	. = ..(S)
 	steal = S
 	carrier = H
 
-/// The carrier, as the stalk and strike steps ask.
 /datum/bot_goal/traitor_kill/lift/victim()
 	return carrier
 
@@ -761,7 +750,6 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	/// The sword it bought or carries, once the arming step has run.
 	var/obj/item/melee/transforming/energy/sword/sword
 
-/// `O`: the objective (null for a hunt that isn't one: a changeling's prey, a revolution's recruit).
 /datum/bot_goal/traitor_kill/New(datum/objective/O)
 	. = ..()
 	objective = O
@@ -777,7 +765,6 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	if(there && V.stat != DEAD && there.z == bot.owner.z)
 		target = V
 
-/// Arm, follow them until there's a moment, strike.
 /datum/bot_goal/traitor_kill/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/traitor_kill/S = new
 	S.steps = list(new /datum/bot_step/traitor_arm(), new /datum/bot_step/paced/stalk(), new /datum/bot_step/paced/strike())
@@ -788,7 +775,6 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	LAZYSET(bot.objectives_parked, objective, world.time + BOT_TRAITOR_PARK)
 	bot.put_sword_away(sword)
 
-/// While there's somebody to go after.
 /datum/bot_strategy/traitor_kill/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -839,7 +825,6 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	/// When it stops following them and gives up for now.
 	var/give_up_at = 0
 
-/// Starts the BOT_STALK_TIME clock.
 /datum/bot_step/paced/stalk/start(datum/bot_brain/bot)
 	moment_found = FALSE
 	waited = FALSE

@@ -46,19 +46,16 @@
 	var/obj/machinery/recycler/R = bot_station_recycler(bot.my_z())
 	return R ? bot.assign_goal(new /datum/bot_goal/emag_recycler(R)) : FALSE
 
-/// To the recycler, a wait for nobody about, and the emag.
 /datum/bot_goal/emag_recycler
 	doing = "on an errand"
 	breaks_in = TRUE //the disposal room's Cargo's
 	/// Seconds it's waited for the room to empty.
 	var/waited = 0
 
-/// `R`: the recycler.
 /datum/bot_goal/emag_recycler/New(obj/machinery/recycler/R)
 	. = ..()
 	target = R
 
-/// One staged step (staged_work(), below).
 /datum/bot_goal/emag_recycler/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())

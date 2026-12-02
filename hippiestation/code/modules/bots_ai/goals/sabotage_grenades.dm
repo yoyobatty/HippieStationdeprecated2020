@@ -126,20 +126,16 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	var/suicide = bot.gym_suicide_bomber || world.params["bot-sabotage-suicide"] || bot.temper >= 0.75 || (GLOB.bot_chaos_level >= 2 && prob(35))
 	return bot.assign_goal(new /datum/bot_goal/sabotage_grenade(spot, suicide, src))
 
-/// The grenade to a crowd.
 /datum/bot_goal/sabotage_grenade
 	doing = "heading over"
 	breaks_in = TRUE //the emag through any door (bot_doors.dm emag_for_doors())
-	/// Where the crowd is.
 	var/turf/spot
 	/// Whether it holds the grenade primed in the crowd instead of throwing it.
 	var/suicide = FALSE
-	/// The act this counts as.
 	var/datum/bot_sabotage/act
 	/// The grenade, once it's thrown: what it gets away from.
 	var/obj/item/grenade/thrown
 
-/// `T`: where the crowd is; `is_suicide`: held, not thrown; `A`: the act.
 /datum/bot_goal/sabotage_grenade/New(turf/T, is_suicide, datum/bot_sabotage/A)
 	. = ..()
 	spot = T
@@ -166,13 +162,11 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 			best_score = score
 	target = best
 
-/// The walk, then the throw or the hold.
 /datum/bot_goal/sabotage_grenade/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = list(new /datum/bot_step/move_to(), suicide ? new /datum/bot_step/paced/sabotage_hold_grenade(src) : new /datum/bot_step/paced/sabotage_throw_grenade(src))
 	return list(S)
 
-/// Counts the act done; a thrower runs from the blast.
 /datum/bot_goal/sabotage_grenade/on_success(datum/bot_brain/bot)
 	bot.sabotage_finished(act, get_area_name(spot, TRUE))
 	if(!suicide && !QDELETED(bot.owner) && bot.owner.stat != DEAD)
@@ -181,12 +175,9 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 /// The pin out and over it goes, at where they are.
 /datum/bot_step/paced/sabotage_throw_grenade
 	max_clicks = 6
-	/// The goal.
 	var/datum/bot_goal/sabotage_grenade/goal
-	/// Whether it's been thrown.
 	var/thrown = FALSE
 
-/// `G`: the goal, to note what was thrown.
 /datum/bot_step/paced/sabotage_throw_grenade/New(datum/bot_goal/sabotage_grenade/G)
 	. = ..()
 	goal = G
@@ -210,19 +201,15 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	bot_witness_sabotage(bot.owner, "threw a grenade")
 	return FALSE
 
-/// SUCCESS if it was thrown.
 /datum/bot_step/paced/sabotage_throw_grenade/finish(datum/bot_brain/bot)
 	return thrown ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// In among them: a shout, the pin out, and it holds on to it.
 /datum/bot_step/paced/sabotage_hold_grenade
 	max_clicks = 30
-	/// The goal.
 	var/datum/bot_goal/sabotage_grenade/goal
-	/// The grenade once it's primed.
 	var/obj/item/grenade/chem_grenade/bomb
 
-/// `G`: the goal.
 /datum/bot_step/paced/sabotage_hold_grenade/New(datum/bot_goal/sabotage_grenade/G)
 	. = ..()
 	goal = G
@@ -248,7 +235,6 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	wait_for = 5
 	return TRUE
 
-/// SUCCESS if the pin came out.
 /datum/bot_step/paced/sabotage_hold_grenade/finish(datum/bot_brain/bot)
 	return bomb ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -289,14 +275,11 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	var/turf/spot = bot.sabotage_crowd_spot()
 	return spot ? bot.assign_goal(new /datum/bot_goal/sabotage_superboom(spot, src)) : FALSE
 
-/// Walking into a crowd to swallow the pill there.
 /datum/bot_goal/sabotage_superboom
 	doing = "heading over"
 	breaks_in = TRUE
-	/// The act this counts as.
 	var/datum/bot_sabotage/act
 
-/// `T`: where the crowd is; `A`: the act.
 /datum/bot_goal/sabotage_superboom/New(turf/T, datum/bot_sabotage/A)
 	. = ..()
 	target = T
@@ -307,20 +290,17 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	if(!bot.superboom_pill())
 		target = null
 
-/// The walk, then the pill.
 /datum/bot_goal/sabotage_superboom/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/sabotage/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/sabotage_swallow_superboom())
 	return list(S)
 
-/// Counts the act done.
 /datum/bot_goal/sabotage_superboom/on_success(datum/bot_brain/bot)
 	bot.sabotage_finished(act, get_area_name(target, TRUE))
 
 /// Running, the pill in the mouth, and a stay in among them until it goes off on the body's next tick.
 /datum/bot_step/paced/sabotage_swallow_superboom
 	max_clicks = 80 // swallowed, it stays in among them till it goes: about 40 s at most
-	/// Whether it's swallowed the pill.
 	var/swallowed = FALSE
 
 /// Run intent and a shout, then the pill; after that it stands (running) among them until it goes.
@@ -346,6 +326,5 @@ GLOBAL_LIST_INIT(bot_bomber_lines, list("For the Syndicate!", "Death to Nanotras
 	wait_for = 5
 	return TRUE
 
-/// SUCCESS if it swallowed it.
 /datum/bot_step/paced/sabotage_swallow_superboom/finish(datum/bot_brain/bot)
 	return swallowed ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL

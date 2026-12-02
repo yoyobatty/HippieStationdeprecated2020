@@ -31,13 +31,10 @@
 
 /// The bots' nuclear operative team: its members, leader, the nuke and its code, and when it flies.
 /datum/bot_nuke_team
-	/// Every operative on the team.
 	var/list/members = list()
 	/// The one who flies it.
 	var/datum/bot_brain/leader
-	/// The station's nuke.
 	var/obj/machinery/nuclearbomb/nuke
-	/// Its code.
 	var/code
 	/// Whether the shuttle's gone (or a player on the team flew it).
 	var/launched = FALSE
@@ -53,7 +50,6 @@
 GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 
 /datum/bot_brain
-	/// The team it's on, if it's an operative.
 	var/datum/bot_nuke_team/op_team
 	/// Whether it's been to the uplink.
 	var/op_shopped = FALSE
@@ -61,11 +57,8 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	var/op_bought_suit = FALSE
 	/// Whether the log's noted its arrival at the station.
 	var/op_arrival_noted = FALSE
-	/// When the log next notes why it can't cross space.
 	var/op_space_note_at = 0
-	/// Whether it's been for a full tank.
 	var/op_tank_tried = FALSE
-	/// Not before this: when it next gets a new suit.
 	var/op_resuit_at = 0
 
 /// count operatives, the first of them the leader, each with a brain. The datum dresses them and puts them at the base.
@@ -188,14 +181,11 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 /// airlock, stood in the doorway.
 /datum/bot_goal/op_hatch
 	doing = "opening the hatch"
-	/// The hatch.
 	var/obj/machinery/door/poddoor/door
-	/// The hatch's button, on its own tile.
 	var/obj/machinery/button/door/button
 	/// The tile it presses from.
 	var/turf/doorway
 
-/// `P`: the infiltrator's hatch.
 /datum/bot_goal/op_hatch/New(obj/machinery/door/poddoor/P)
 	. = ..()
 	door = P
@@ -222,7 +212,6 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 			target = T2
 			return
 
-/// A walk and a press.
 /datum/bot_goal/op_hatch/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/op_simple/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/op_hatch())
@@ -232,7 +221,6 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 /datum/bot_step/paced/op_hatch
 	max_clicks = 12
 
-/// Always.
 /datum/bot_step/paced/op_hatch/start(datum/bot_brain/bot)
 	return TRUE
 
@@ -257,7 +245,6 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	bot_log(bot, "can't get at [G.button] from [AREACOORD(bot.owner)]: the doorway's [G.doorway ? AREACOORD(G.doorway) : "nowhere"]")
 	return FALSE
 
-/// SUCCESS if the hatch is open.
 /datum/bot_step/paced/op_hatch/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/op_hatch/G = bot.current_goal
 	return istype(G) && !QDELETED(G.door) && !G.door.density ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
@@ -343,7 +330,6 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	if(J.on != need)
 		J.cycle(owner)
 
-/// The infiltrator.
 /proc/bot_ops_shuttle()
 	return SSshuttle.getShuttle("syndicate")
 
@@ -374,15 +360,12 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	interval_min = 20
 	interval_max = 40
 
-/// Operatives only.
 /datum/bot_duty/nuke_op/applies_to(datum/bot_brain/bot)
 	return !!bot.op_team
 
-/// A fast, even look.
 /datum/bot_duty/nuke_op/next_look(datum/bot_brain/bot)
 	return rand(interval_min, interval_max)
 
-/// What op_business() decides.
 /datum/bot_duty/nuke_op/try_start(datum/bot_brain/bot)
 	return bot.op_business()
 
@@ -525,17 +508,14 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 /datum/bot_goal/op_shop
 	doing = "gearing up"
 
-/// Itself.
 /datum/bot_goal/op_shop/resolve_target(datum/bot_brain/bot)
 	target = bot.owner
 
-/// One step.
 /datum/bot_goal/op_shop/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/op_simple/S = new
 	S.steps = list(new /datum/bot_step/op_shop())
 	return list(S)
 
-/// While there's a target.
 /datum/bot_strategy/op_simple/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -561,19 +541,15 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /// The hardsuit on, with the mask, the tank and the helmet up: from a suit storage unit, or off the uplink and put on where it stands.
 /datum/bot_goal/op_suit_up
 	doing = "suiting up"
-	/// The unit it takes its suit from.
 	var/obj/machinery/suit_storage_unit/unit
 
-/// `U`: the unit it's taking its suit from, or null for the uplink's.
 /datum/bot_goal/op_suit_up/New(obj/machinery/suit_storage_unit/U)
 	. = ..()
 	unit = U
 
-/// The unit, or itself when it dresses on the spot.
 /datum/bot_goal/op_suit_up/resolve_target(datum/bot_brain/bot)
 	target = unit ? (QDELETED(unit) ? null : unit) : bot.owner //no unit: the uplink, then dressing on the spot
 
-/// A walk and the dressing.
 /datum/bot_goal/op_suit_up/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/op_simple/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/op_suit_up())
@@ -582,10 +558,8 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /// The unit's door, then the suit, the mask, a tank into the suit's storage, the helmet up and the suit's jetpack on: a click each.
 /datum/bot_step/paced/op_suit_up
 	max_clicks = 10
-	/// Which part of the dressing is next.
 	var/stage = 0
 
-/// Beside the unit (or anywhere, with no unit).
 /datum/bot_step/paced/op_suit_up/start(datum/bot_brain/bot)
 	stage = 0
 	return bot.owner.Adjacent(bot.current_goal?.target)
@@ -724,7 +698,6 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	bot_log(src, "put on [I]")
 	return TRUE
 
-/// SUCCESS if op_suited(); FAIL logs what's missing.
 /datum/bot_step/paced/op_suit_up/finish(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
 	if(!bot.op_suited())
@@ -748,19 +721,15 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /// A full oxygen tank for the suit's storage, off the shuttle's dispenser.
 /datum/bot_goal/op_tank
 	doing = "getting a full tank"
-	/// The dispenser.
 	var/obj/structure/tank_dispenser/dispenser
 
-/// `D`: the dispenser.
 /datum/bot_goal/op_tank/New(obj/structure/tank_dispenser/D)
 	. = ..()
 	dispenser = D
 
-/// The dispenser, while it's there.
 /datum/bot_goal/op_tank/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(dispenser) ? null : dispenser
 
-/// A walk and two clicks.
 /datum/bot_goal/op_tank/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/op_simple/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/op_tank())
@@ -769,10 +738,8 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /// A tank off the dispenser, then the little one out of the suit's storage into the bag and the full one in: a click each.
 /datum/bot_step/paced/op_tank
 	max_clicks = 3
-	/// Which click is next.
 	var/stage = 0
 
-/// Beside the dispenser.
 /datum/bot_step/paced/op_tank/start(datum/bot_brain/bot)
 	stage = 0
 	return bot.owner.Adjacent(bot.current_goal?.target)
@@ -808,7 +775,6 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 			return FALSE
 	return TRUE
 
-/// SUCCESS once the tank in the suit is a big one.
 /datum/bot_step/paced/op_tank/finish(datum/bot_brain/bot)
 	return bot.op_tank_small() ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
@@ -819,19 +785,16 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	/// Where to be: the nuke, or null for the shuttle's console.
 	var/atom/spot
 
-/// `A`: where to be (the nuke, to hold it); null for the shuttle's console.
 /datum/bot_goal/op_board/New(atom/A)
 	. = ..()
 	spot = A
 
-/// That spot, or the infiltrator's console.
 /datum/bot_goal/op_board/resolve_target(datum/bot_brain/bot)
 	if(spot && !QDELETED(spot))
 		target = spot
 		return
 	target = bot_ops_console()
 
-/// A walk.
 /datum/bot_goal/op_board/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/op_simple/S = new
 	S.steps = list(new /datum/bot_step/move_to())
@@ -841,11 +804,9 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /datum/bot_goal/op_launch
 	doing = "flying us in"
 
-/// The infiltrator's console.
 /datum/bot_goal/op_launch/resolve_target(datum/bot_brain/bot)
 	target = bot_ops_console()
 
-/// A walk and the console.
 /datum/bot_goal/op_launch/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/op_simple/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/op_launch())
@@ -895,7 +856,6 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	doing = "after the disk"
 	breaks_in = TRUE
 
-/// Whoever it's after.
 /datum/bot_goal/traitor_kill/robust/op_disk/resolve_target(datum/bot_brain/bot)
 	target = victim()
 
@@ -953,16 +913,13 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	/// What the carrier's shut in.
 	var/atom/movable/box
 
-/// `A`: the sleeper, locker or other thing the carrier's shut in.
 /datum/bot_goal/op_eject/New(atom/movable/A)
 	. = ..()
 	box = A
 
-/// The thing, while it's there.
 /datum/bot_goal/op_eject/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(box) ? null : box
 
-/// A walk and the opening.
 /datum/bot_goal/op_eject/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/op_simple/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/op_eject())
@@ -988,10 +945,8 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /datum/bot_goal/op_grab_disk
 	doing = "after the disk"
 	breaks_in = TRUE
-	/// The disk it's after.
 	var/obj/item/disk/nuclear/disk
 
-/// `D`: the disk.
 /datum/bot_goal/op_grab_disk/New(obj/item/disk/nuclear/D)
 	. = ..()
 	disk = D
@@ -1008,23 +963,18 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 		return list(new /datum/bot_strategy/emag_theft(/obj/item/disk/nuclear), new /datum/bot_strategy/brute_force/theft(/obj/item/disk/nuclear))
 	return list(new /datum/bot_strategy/brute_force/theft(/obj/item/disk/nuclear))
 
-/// Arming the nuke with the disk.
 /datum/bot_goal/op_arm
 	doing = "arming the nuke"
 	breaks_in = TRUE
-	/// The nuke it's arming.
 	var/obj/machinery/nuclearbomb/nuke
 
-/// `N`: the nuke.
 /datum/bot_goal/op_arm/New(obj/machinery/nuclearbomb/N)
 	. = ..()
 	nuke = N
 
-/// The nuke.
 /datum/bot_goal/op_arm/resolve_target(datum/bot_brain/bot)
 	target = QDELETED(nuke) ? null : nuke
 
-/// A walk and the panel.
 /datum/bot_goal/op_arm/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/op_simple/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/op_arm())
@@ -1034,12 +984,9 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 /// ui_act() won't run without an open window, so each button's effect is done here, a click at a time.
 /datum/bot_step/paced/op_arm
 	max_clicks = 7
-	/// Which button is next.
 	var/stage = 0
-	/// Whether it's opened the windoor in front of the nuke.
 	var/door_tried = FALSE
 
-/// Next to the nuke.
 /datum/bot_step/paced/op_arm/start(datum/bot_brain/bot)
 	stage = 0
 	door_tried = FALSE
@@ -1100,7 +1047,6 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 			return FALSE
 	return TRUE
 
-/// SUCCESS if the nuke's counting down.
 /datum/bot_step/paced/op_arm/finish(datum/bot_brain/bot)
 	var/obj/machinery/nuclearbomb/N = bot.current_goal?.target
 	return istype(N) && N.timing ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
