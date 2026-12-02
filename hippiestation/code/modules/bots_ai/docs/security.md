@@ -91,6 +91,7 @@ next maintainer; the ones who did the work are in the commit messages. Everythin
   uncuff, one action a second), walk to the timer, `start_sentence`. Other strategies: `take_to_prison` (a permabrig ruling),
   `let_off` (no cell, small charge), `medevac` and `brig_care` (`security_medevac.dm`). In the cell an officer spends 20-30 s with a
   prisoner: that is the number of things taken off a person at a person's pace, and the user's ruling (everything but their clothes).
+  With no cell free and a holding cell on the map the strategy is the same walk to a tile in it, then `park_in_holding` (let go, say so).
 - **`respond_to_call`**: walk to the caller; answered from outside a cell with a sentence running.
 - **`cell_order`**: flash from the timer first, in, baton, recuff, drag onto the bed and buckle. One officer to a prisoner.
 - **`armory_round`**: count the guns, call a short count, charge a flat gun at a recharger and rack it again.
@@ -118,8 +119,9 @@ they fail now and then under load and pass alone.
 
 ## Known limits and open items
 
-- Meta's holding cell is not used: with the cells full, a prisoner waits cuffed where they were cuffed, in a line (`bot_cell_waiting`).
-  Hippie has no holding cell. A real warden would use it.
+- With every cell taken, a prisoner goes to the holding cell where the map has one (Meta's; up to `BOT_HOLDING_CAPACITY` 4), cuffed, and an
+  officer comes back when a cell frees (`waiting_in_holding()`, `left_lying()`). Hippie has no holding cell: there they wait where they were
+  cuffed, in a line (`bot_cell_waiting`), or are let off with a warning for a small charge.
 - A traitor shut in by a bolted door (the AI's containment) stays shut: its chases are `follow` pursuits, which count as lawful and never
   hack or break a door (`pursuit_is_lawful()`, `bot_movement.dm`). It now gives each mark up after a few goes, but `breaks_out()`
   (`foundation/escape.dm`) doesn't fire for it. 14 minutes in one shift (bm5_ev1 run9). Not reproduced in the gym.

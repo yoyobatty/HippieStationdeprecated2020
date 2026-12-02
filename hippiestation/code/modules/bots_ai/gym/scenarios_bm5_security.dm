@@ -27,7 +27,7 @@
 /// A cell as /datum/bot_scenario/brigged builds one: a windoor opening south into it, a locker inside, the timer outside.
 /datum/bot_scenario/bm5sec/setup()
 	var/id = "gymcell[rand(1, 99999)]"
-	var/obj/machinery/door/window/brigdoor/door = new(first_marker("d"))
+	var/obj/machinery/door/window/brigdoor/door = new /obj/machinery/door/window/brigdoor/security/cell(first_marker("d")) //opens for the Brig's access only
 	door.dir = SOUTH
 	door.id = id
 	place("d", door)
@@ -251,6 +251,88 @@
 
 /datum/bot_scenario/duty/panel/armory_shutters/stroll/release_run()
 	GLOB.bot_armory_open_until = 0
+	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// A full brig: the holding cell (goals/security_patrol.dm brig_prisoner, goals/security_custody.dm find_holding_spot())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5sec/full_brig
+	name = "brig: every cell taken, the prisoner waits in the holding cell and is taken to the cell when it comes free"
+	desc = "bm5_ev1 run6 (MetaStation): 59 \"no free brig cell\" lines, prisoners cuffed where they were caught and officers walking up to them and giving up every minute. With the one cell taken the officer takes the prisoner to the holding cell, leaves them cuffed there and says so; once the cell's free the officer goes back for them (the loose_prisoner duty) and the sentence starts."
+	job = "Security Officer"
+	layout = list(
+		"################",
+		"#BC..i..........#",
+		"####d###h#######",
+		"###O..#...######",
+		"###..l#...######",
+		"################")
+	time_limit = 120 SECONDS
+	var/mob/living/carbon/human/prisoner
+	var/mob/living/carbon/human/occupant
+	/// 0 waiting for them to be put in the holding cell, 1 the cell freed and the officer asked to go back for them
+	var/stage = 0
+
+/datum/bot_scenario/bm5sec/full_brig/setup()
+	..()
+	var/obj/machinery/door/window/brigdoor/security/holding/door = new(first_marker("h"))
+	door.dir = SOUTH
+	door.name = "Holding Cell" //as MetaStation's is called
+	place("h", door)
+
+/datum/bot_scenario/bm5sec/full_brig/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG, ACCESS_SEC_DOORS))
+	brain.register_security()
+	prisoner = stand_in(first_marker("C"), "Pat Prisoner")
+	prisoner.handcuffed = new /obj/item/restraints/handcuffs(prisoner)
+	prisoner.update_handcuffed()
+	var/datum/bot_wanted/W = new
+	W.crime = "Assault"
+	W.severity = BOT_CRIME_MINOR
+	GLOB.bot_security_wanted[WEAKREF(prisoner)] = W
+	occupant = stand_in(first_marker("O"), "Olly Occupant")
+	timer.set_timer(10 MINUTES)
+	timer.timer_start()
+	GLOB.bot_brig_sentences[timer] = WEAKREF(occupant)
+
+/datum/bot_scenario/bm5sec/full_brig/issue_goal()
+	if(stage || brain.current_goal || QDELETED(prisoner))
+		return
+	var/datum/bot_goal/brig_prisoner/G = new()
+	G.prisoner = prisoner
+	if(brain.assign_goal(G))
+		goal_attempts++
+
+/datum/bot_scenario/bm5sec/full_brig/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!stage)
+		if(!bot_in_holding_cell(get_turf(prisoner)))
+			return BOT_GYM_PENDING
+		if(!prisoner.handcuffed || bot.pulling == prisoner)
+			return BOT_GYM_PENDING
+		log_line("the prisoner's in the holding cell")
+		// The cell comes free: its sentence over and its occupant out, the way a release leaves it
+		timer.timer_end(forced = TRUE)
+		GLOB.bot_brig_sentences -= timer
+		occupant.forceMove(first_marker("B"))
+		stage = 1
+		return BOT_GYM_PENDING
+	if(brain.state == BOT_STATE_WANDER && !brain.current_goal)
+		var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/loose_prisoner)
+		D.try_start(brain) //a scripted bot doesn't look for its own duties
+	if(timer.timing && (get_turf(prisoner) in bot_get_cell_interior(timer)))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/full_brig/on_timeout()
+	fail_reason = stage ? "left in the holding cell after the cell came free" : "never put in the holding cell ([goal_attempts] goes at it)"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5sec/full_brig/release_run()
+	GLOB.bot_security_wanted -= WEAKREF(prisoner)
+	bot_cell_wait_end(prisoner)
 	return ..()
 
 // END block1
