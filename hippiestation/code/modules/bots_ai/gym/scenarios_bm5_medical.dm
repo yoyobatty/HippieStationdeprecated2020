@@ -71,7 +71,7 @@
 
 /datum/bot_scenario/chem_brew/smoke/prints_two/build_tile(turf/T, char)
 	if(char == "y")
-		var/obj/machinery/rnd/production/techfab/department/medical/fab = place(char, new /obj/machinery/rnd/production/techfab/department/medical(T))
+		var/obj/machinery/rnd/production/techfab/department/medical/fab = place(char, new /obj/machinery/rnd/production/techfab/department/medical/steady(T))
 		fab.materials?.mat_container?.insert_amount(10000, MAT_GLASS)
 		return
 	return ..()
@@ -491,6 +491,18 @@
 				break
 	return length(made) >= 2 ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/datum/bot_scenario/chem_brew/crowd/on_timeout()
+	. = ..()
+	var/list/who = list()
+	var/list/chemists = list(bot)
+	chemists += crowd
+	for(var/mob/living/carbon/human/H in chemists)
+		var/list/held = list()
+		for(var/obj/item/reagent_containers/pill/P in H.GetAllContents(/obj/item/reagent_containers/pill))
+			held += "[P.reagents.get_reagent_amount(/datum/reagent/medicine/sodiumf)]u of sodium fluoride ([P.reagents.total_volume]u in all)"
+		who += "[H == bot ? "the first" : "the second"] chemist has [length(held) ? english_list(held) : "no pills"][(H in made) ? " (counted)" : ""]"
+	fail_reason += ": [english_list(who)]"
+
 /// Two chemists, no beaker on either, one box of beakers on the table and a techfab with glass: one takes the box, the other prints, and both get their pills.
 /datum/bot_scenario/chem_brew/crowd/no_beakers
 	name = "chem: two chemists with no beaker, a box on the table and a techfab, make sodium fluoride and each gets its pills"
@@ -506,7 +518,7 @@
 
 /datum/bot_scenario/chem_brew/crowd/no_beakers/build_tile(turf/T, char)
 	if(char == "y")
-		var/obj/machinery/rnd/production/techfab/department/medical/fab = place(char, new /obj/machinery/rnd/production/techfab/department/medical(T))
+		var/obj/machinery/rnd/production/techfab/department/medical/fab = place(char, new /obj/machinery/rnd/production/techfab/department/medical/steady(T))
 		fab.materials?.mat_container?.insert_amount(10000, MAT_GLASS)
 		return
 	if(char == "k")
@@ -544,3 +556,42 @@
 		fail_reason = "pressed create from a tile off and made nothing"
 		return BOT_GYM_FAIL
 	return ..()
+
+/// Somebody else's medicine left in the ChemMaster's buffer: the chemist's own pills come out of it clean (the buffer is the machine's, and what
+/// it holds is mixed into whatever is made next; before the review the leftover went into the pills).
+/datum/bot_scenario/chem_brew/buffer_leftovers
+	name = "chem: somebody's charcoal left in the ChemMaster's buffer, so the bicaridine pills are made clean"
+	desc = "What doesn't make a whole pill stays in the buffer, and the next batch's pills take it. The buffer has six units of charcoal in it when the chemist comes."
+	time_limit = 120 SECONDS
+
+/datum/bot_scenario/chem_brew/buffer_leftovers/brew()
+	return GLOB.bot_medicine_recipes[1] //bicaridine, a pill
+
+/datum/bot_scenario/chem_brew/buffer_leftovers/setup()
+	var/obj/machinery/chem_master/M = first_placed("M")
+	M.reagents.add_reagent(/datum/reagent/medicine/charcoal, 6)
+
+/datum/bot_scenario/chem_brew/buffer_leftovers/check()
+	var/list/B = brew()
+	for(var/obj/item/reagent_containers/pill/P in bot.GetAllContents(/obj/item/reagent_containers/pill))
+		for(var/datum/reagent/R in P.reagents.reagent_list)
+			if(R.type != B["reagent"])
+				fail_reason = "a pill with [R.volume]u of [R.name] in it, from the ChemMaster's buffer"
+				return BOT_GYM_FAIL
+	return ..()
+
+/// The same with the machine left in its destroy setting (a player's), where a transfer to the beaker would throw the leftovers away unseen.
+/datum/bot_scenario/chem_brew/buffer_leftovers/destroy_setting
+	name = "chem: the ChemMaster left on destroy with charcoal in its buffer, so the bicaridine pills are made clean"
+
+/datum/bot_scenario/chem_brew/buffer_leftovers/destroy_setting/setup()
+	..()
+	var/obj/machinery/chem_master/M = first_placed("M")
+	M.mode = FALSE
+
+/// A medical techfab that doesn't malfunction. Hippie's does about one print in forty (machinery/_machinery.dm, "scientist cremation": it sizzles
+/// and sets the room alight a moment later), and a scenario that prints beakers and fails on the fire is testing the dice.
+/obj/machinery/rnd/production/techfab/department/medical/steady
+
+/obj/machinery/rnd/production/techfab/department/medical/steady/malfunction_act()
+	return
