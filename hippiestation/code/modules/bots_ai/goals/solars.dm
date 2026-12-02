@@ -7,6 +7,7 @@
 
 /datum/bot_brain
 	var/solar_consoles_set = 0
+	/// REF(console) -> when it can be tried again, after it couldn't be got to or came to nothing (text keys: nothing holds the console)
 	var/list/solar_blocked
 
 /// Whether a solar console has a tracker on its circuit to follow the sun with - what its screen shows as
@@ -30,7 +31,7 @@
 			continue
 		if(gym_run && get_area(C) != get_area(owner))
 			continue
-		if(LAZYACCESS(solar_blocked, C) > world.time || taken_by_another(C))
+		if(LAZYACCESS(solar_blocked, REF(C)) > world.time || taken_by_another(C))
 			continue
 		consoles[C] = get_dist(owner, C)
 	var/tries = 0
@@ -42,7 +43,7 @@
 		consoles -= nearest
 		if(can_walk_lawfully_to(nearest))
 			return nearest
-		LAZYSET(solar_blocked, nearest, world.time + 10 MINUTES)
+		LAZYSET(solar_blocked, REF(nearest), world.time + 10 MINUTES)
 	return null
 
 /datum/bot_duty/solars
@@ -75,7 +76,7 @@
 
 /datum/bot_goal/set_up_solars/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.solar_blocked, target, world.time + 10 MINUTES)
+		LAZYSET(bot.solar_blocked, REF(target), world.time + 10 MINUTES)
 
 /datum/bot_strategy/solars/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)

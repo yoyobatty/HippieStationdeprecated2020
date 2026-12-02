@@ -133,6 +133,7 @@ GLOBAL_VAR_INIT(bot_emitters_down_called, 0)
 	var/cable_type
 
 /datum/bot_goal/repair_cable/New(turf/T, type)
+	. = ..()
 	break_turf = T
 	cable_type = type
 
