@@ -16,7 +16,6 @@
 		return FALSE
 	return H.blood_volume < BLOOD_VOLUME_SAFE
 
-/// Whether H is on an IV drip now.
 /proc/bot_on_a_drip(mob/living/carbon/human/H)
 	for(var/obj/machinery/iv_drip/D as anything in bot_instances_of(/obj/machinery/iv_drip))
 		if(D.attached == H)
@@ -68,9 +67,7 @@
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "giving somebody blood"
-	/// The pack of blood.
 	var/obj/item/reagent_containers/blood/pack
-	/// The drip it goes in.
 	var/obj/machinery/iv_drip/drip
 	/// Told the patient to stay put (ask_to_stay_put())
 	var/asked_to_wait = FALSE
@@ -151,17 +148,14 @@
 	if(asked_to_wait && istype(patient) && patient.bot_brain)
 		patient.bot_brain.stand_still_until = world.time //never mind
 
-/// The patient, the pack and the drip are still there.
 /datum/bot_strategy/give_blood/is_feasible(datum/bot_brain/bot)
 	var/datum/bot_goal/give_blood/G = bot.current_goal
 	return istype(G) && G.target && !QDELETED(G.pack) && !QDELETED(G.drip)
 
 /// Out of the freezer (opened if it's shut) and into a hand
 /datum/bot_step/take_blood_pack
-	/// The goal.
 	var/datum/bot_goal/give_blood/goal
 
-/// The goal whose pack it takes.
 /datum/bot_step/take_blood_pack/New(datum/bot_goal/give_blood/G)
 	. = ..()
 	goal = G
@@ -189,10 +183,8 @@
 
 /// The pack into the drip, the drip set to give, and taken by the stand to wheel it over
 /datum/bot_step/load_iv_drip
-	/// The goal.
 	var/datum/bot_goal/give_blood/goal
 
-/// The goal whose pack and drip these are.
 /datum/bot_step/load_iv_drip/New(datum/bot_goal/give_blood/G)
 	. = ..()
 	goal = G
@@ -220,12 +212,10 @@
 
 /// Beside the patient: the drip let go of and attached (iv_drip/MouseDrop(), the drag a person does), and the patient asked to stay put
 /datum/bot_step/attach_iv_drip
-	/// The goal.
 	var/datum/bot_goal/give_blood/goal
 	/// When the drip comes off whatever's left in it (a minute after it goes on).
 	var/done_by = 0
 
-/// The goal whose patient and drip these are.
 /datum/bot_step/attach_iv_drip/New(datum/bot_goal/give_blood/G)
 	. = ..()
 	goal = G

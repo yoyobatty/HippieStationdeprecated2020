@@ -27,7 +27,6 @@
 	var/list/clone_blocked
 	/// Goes it's had at getting its things back, and when it next can.
 	var/reclaim_tries = 0
-	/// When it next goes for its things.
 	var/next_reclaim_time = 0
 
 /// Whether a clone's coming back for this body, with its ID and everything else still on it. The doctor who'd just cloned somebody
@@ -136,13 +135,9 @@
 /datum/bot_goal/clone_body
 	doing = "taking somebody to the cloner"
 	exclusive = TRUE
-	/// The cloning console.
 	var/obj/machinery/computer/cloning/console
-	/// The DNA scanner beside it.
 	var/obj/machinery/dna_scannernew/scanner
-	/// Somewhere to stand by the scanner.
 	var/turf/scanner_spot
-	/// Somewhere to stand at the console.
 	var/turf/console_spot
 	/// Somewhere to stand by the pod (none in a corner: the body's left by the scanner).
 	var/turf/pod_spot
@@ -188,7 +183,6 @@
 	if(scanner?.occupant == target && !scanner.state_open && bot.owner.Adjacent(scanner))
 		scanner.open_machine()
 
-/// The body's still there.
 /datum/bot_strategy/clone_body/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -217,10 +211,8 @@
 /// The console's two buttons, a click each: scan, and clone (cloning.dm, Topic()).
 /datum/bot_step/paced/work_cloner
 	max_clicks = 4
-	/// Whether the clone's started.
 	var/started = FALSE
 
-/// Beside the console with the body in the scanner.
 /datum/bot_step/paced/work_cloner/start(datum/bot_brain/bot)
 	var/datum/bot_goal/clone_body/G = bot.current_goal
 	started = FALSE
@@ -292,7 +284,6 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 	interval_min = 10
 	interval_max = 20
 
-/// Everybody: whoever's come out of a pod with the cloning damage on them.
 /datum/bot_duty/clone_recovery/applies_to(datum/bot_brain/bot)
 	return TRUE
 
@@ -331,10 +322,8 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 
 /datum/bot_goal/clone_recovery
 	doing = "getting into cryo"
-	/// The cell it's going to.
 	var/obj/machinery/atmospherics/components/unary/cryo_cell/cell
 
-/// The cell it picked, if it's still free.
 /datum/bot_goal/clone_recovery/resolve_target(datum/bot_brain/bot)
 	if(cell && !QDELETED(cell) && !cell.occupant)
 		target = cell
@@ -359,7 +348,6 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 	interval_min = 30
 	interval_max = 80
 
-/// Everybody: whoever has been cloned and has its old body to go back to.
 /datum/bot_duty/reclaim_belongings/applies_to(datum/bot_brain/bot)
 	return TRUE
 
@@ -385,7 +373,6 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 /datum/bot_goal/reclaim_belongings
 	doing = "getting my things back"
 
-/// The old body.
 /datum/bot_goal/reclaim_belongings/resolve_target(datum/bot_brain/bot)
 	target = bot.old_body
 
@@ -395,7 +382,6 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/body_out(), new /datum/bot_step/paced/take_things_back())
 	return list(S)
 
-/// It has its things back.
 /datum/bot_goal/reclaim_belongings/on_success(datum/bot_brain/bot)
 	bot.old_body = null
 	bot_log(bot, "got my things back")
@@ -408,7 +394,6 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 	if(++bot.reclaim_tries >= BOT_RECLAIM_TRIES)
 		bot.old_body = null
 
-/// The body's still there.
 /datum/bot_strategy/reclaim_belongings/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -451,7 +436,6 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 		return TRUE
 	return FALSE
 
-/// Done.
 /datum/bot_step/paced/take_things_back/finish(datum/bot_brain/bot)
 	wanted = null
 	return GOAL_STEP_SUCCESS

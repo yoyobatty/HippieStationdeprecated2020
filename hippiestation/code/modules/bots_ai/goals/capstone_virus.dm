@@ -61,22 +61,18 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 	var/obj/machinery/smartfridge/fridge
 	/// The PanDEMIC the cultures are read and copied on.
 	var/obj/machinery/computer/pandemic/pandemic
-	/// The test beaker.
 	var/obj/item/reagent_containers/glass/beaker/test
 	/// Symptom type -> its culture bottle
 	var/list/kept = list()
 	/// Tests done (BOT_STRAIN_TESTS at most).
 	var/tests = 0
-	/// The strain mixed from the kept symptoms.
 	var/datum/disease/advance/strain
 	/// The last bottle of flu it had (for the log if it loses it).
 	var/obj/item/reagent_containers/last_flu
 	/// Trips for more plasma lying about.
 	var/plasma_fetches = 0
-	/// What the finished strain is called.
 	var/strain_name
 
-/// The virus fridge and the PanDEMIC.
 /datum/bot_goal/healing_strain/New(obj/machinery/smartfridge/F, obj/machinery/computer/pandemic/P)
 	. = ..()
 	fridge = F
