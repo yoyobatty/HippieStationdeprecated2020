@@ -954,3 +954,121 @@
 		fail_reason = "its own room was picked [own] times in [picks]: staying where it is"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Let out of a big room (bot_requests.dm let_out/attend())
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_scenario/bm5core/let_out_big
+	name = "dept: shut in a room too big for the quick look, let out after its wide look has lapsed, it walks out through the door opened for it"
+	desc = "Batch bm5_after_1: 65 of 241 walks out through a door opened to let somebody out gave up in the same moment (the helper's 'opened X to let Y out', then Y's 'giving up on walk_up_to' at the same time), and the bot stood on where it was: Skyler Voss in the armory, Jo Sandoval in the AI satellite foyer, a dozen in Engineering, Xenobiology, the Brig and Hydroponics' backroom. A bot shut in a room over 60 tiles is only known to be shut in by the wide look, which is kept 70 s; the colleague who comes later finds it asking whether the open door is a way out, which it is, and since an open door that isn't its own is only a way out for a bot that's shut in, no. Here the wide look is made, the call goes out, and the look lapses before the colleague gets to the door."
+	job = "Cook"
+	layout = list(
+		"###############",
+		"#B........#...#",
+		"#.........#...#",
+		"#.........#...#",
+		"#.........DC..#",
+		"#.........#...#",
+		"#.........#...#",
+		"#.........#...#",
+		"###############")
+	time_limit = 40 SECONDS
+	var/mob/living/carbon/human/rescuer
+	var/asked = FALSE
+
+/datum/bot_scenario/bm5core/let_out_big/setup()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_CAPTAIN)
+	A.req_one_access = null
+
+/datum/bot_scenario/bm5core/let_out_big/post_spawn()
+	rescuer = second_bot(first_marker("C"), "Res Cuer")
+	var/obj/item/card/id/card = new(rescuer)
+	card.access = list(ACCESS_CAPTAIN)
+	rescuer.equip_to_slot_or_del(card, ITEM_SLOT_ID)
+
+/datum/bot_scenario/bm5core/let_out_big/make_goal()
+	return null
+
+/datum/bot_scenario/bm5core/let_out_big/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	if(isturf(bot.loc) && bot.x > A.x)
+		return BOT_GYM_PASS
+	if(bot_transcript_said("giving up on /datum/bot_goal/walk_up_to"))
+		fail_reason = "told the door was open, it found no way through it and gave the walk up"
+		return BOT_GYM_FAIL
+	if(!asked && world.time > start_time + 2 SECONDS)
+		asked = TRUE
+		if(!brain.is_shut_in(TRUE))
+			fail_reason = "the wide look doesn't find it shut in, so the scenario tests nothing"
+			return BOT_GYM_FAIL
+		var/list/doors = brain.doors_shutting_me_in()
+		if(!length(doors))
+			fail_reason = "found no door to ask at"
+			return BOT_GYM_FAIL
+		brain.gym_scripted = FALSE //call_for() keeps a scripted bot quiet; an arena isn't a station level, so a gym bot never asks by itself
+		brain.call_for(/datum/bot_request_kind/let_out, "Can somebody let me out? Door won't open for me.", doors)
+		brain.gym_scripted = TRUE
+		brain.shut_in_wide_until = 0 //the seventy seconds the colleague would take
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5core/let_out_alcove
+	name = "dept: asked to let somebody out, a colleague opens the room's door, not the windoor of an alcove in its wall"
+	desc = "Batch bm5_after_1 run11: the HoS, shut in the Cargo Bay on an arrest, called to be let out, and the colleague who came 'opened Firefighting equipment to let Vic Sorrento out': a windoor in the room's wall with a one-tile alcove behind it, which was first in the call's list of doors. The walk out then went into the alcove. The call here lists the alcove's windoor first and the room's airlock second, and the colleague is inside the room, beside the windoor."
+	job = "Cook"
+	layout = list(
+		"###############",
+		"####a##########",
+		"####o##########",
+		"#B..C.....#...#",
+		"#.........#...#",
+		"#.........#...#",
+		"#.........D...#",
+		"#.........#...#",
+		"#.........#...#",
+		"#.........#...#",
+		"###############")
+	time_limit = 40 SECONDS
+	var/mob/living/carbon/human/rescuer
+	var/asked = FALSE
+
+/datum/bot_scenario/bm5core/let_out_alcove/setup()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_CAPTAIN)
+	A.req_one_access = null
+	var/obj/machinery/door/window/W = new(first_marker("o"))
+	W.setDir(SOUTH) //faces the room
+	place("o", W)
+
+/datum/bot_scenario/bm5core/let_out_alcove/post_spawn()
+	rescuer = second_bot(first_marker("C"), "Res Cuer")
+	var/obj/item/card/id/card = new(rescuer)
+	card.access = list(ACCESS_CAPTAIN)
+	rescuer.equip_to_slot_or_del(card, ITEM_SLOT_ID)
+
+/datum/bot_scenario/bm5core/let_out_alcove/make_goal()
+	return null
+
+/datum/bot_scenario/bm5core/let_out_alcove/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	var/obj/machinery/door/window/W = first_placed("o")
+	if(isturf(bot.loc) && bot.x > A.x)
+		return BOT_GYM_PASS
+	if(!W.density)
+		fail_reason = "the colleague opened the alcove's windoor to let it out"
+		return BOT_GYM_FAIL
+	if(!asked && world.time > start_time + 2 SECONDS)
+		asked = TRUE
+		brain.gym_scripted = FALSE //call_for() keeps a scripted bot quiet; an arena isn't a station level, so a gym bot never asks by itself
+		brain.call_for(/datum/bot_request_kind/let_out, "Can somebody let me out? Door won't open for me.", list(W, A))
+		brain.gym_scripted = TRUE
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5core/let_out_alcove/on_timeout()
+	fail_reason = "never got out through the room's door"
+	return BOT_GYM_FAIL

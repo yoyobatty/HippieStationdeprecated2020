@@ -764,10 +764,49 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			doors += D
 	R.detail = doors
 
-/// The door of the caller's room this bot would open: one its ID opens, that it can walk up to.
+/// How many open tiles there have to be beyond a door, on the side away from whoever's calling, for it to be a way out and not a cupboard.
+#define BOT_ROOM_BEYOND_TILES 4
+
+/// Whether there's somewhere to go on the far side of this door from `who`: four tiles of open floor, not a one-tile alcove behind a windoor
+/// (the Cargo Bay's "Firefighting equipment", which a colleague opened to let the HoS out of the room, bm5_after_1 run11: the walk out went
+/// into the alcove). The room's own door is in the list a call carries.
+/proc/bot_room_beyond(obj/machinery/door/D, atom/who)
+	var/turf/at = get_turf(D)
+	if(!at || !who)
+		return TRUE
+	var/turf/far
+	var/far_dist = -1
+	for(var/d in GLOB.cardinals)
+		var/turf/T = get_step(at, d)
+		if(!T || T.density || !isopenturf(T))
+			continue
+		var/dist = get_dist(T, who)
+		if(dist > far_dist)
+			far_dist = dist
+			far = T
+	if(!far)
+		return FALSE
+	var/list/queue = list(far)
+	var/list/seen = list()
+	seen[far] = TRUE
+	var/next_up = 1
+	while(next_up <= length(queue) && length(queue) < BOT_ROOM_BEYOND_TILES)
+		var/turf/T = queue[next_up++]
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(T, d)
+			if(!next || next == at || seen[next] || next.density || !isopenturf(next))
+				continue
+			seen[next] = TRUE
+			queue += next
+	return length(queue) >= BOT_ROOM_BEYOND_TILES
+
+/// The door of the caller's room this bot would open: one its ID opens, that it can walk up to, and that leads somewhere (bot_room_beyond()).
 /datum/bot_request_kind/let_out/proc/door_for(datum/bot_brain/bot, datum/bot_request/R)
+	var/mob/living/who = R.caller_ref?.resolve()
 	for(var/obj/machinery/door/D as anything in R.detail)
 		if(QDELETED(D) || !D.hasPower() || !D.allowed(bot.owner))
+			continue
+		if(!bot_room_beyond(D, who))
 			continue
 		var/obj/machinery/door/airlock/A = D
 		if(istype(A) && (A.locked || A.welded))
@@ -842,7 +881,16 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 				// A windoor takes a second to swing open: a walk set off now has no route through it, and gives up
 				addtimer(CALLBACK(theirs, TYPE_PROC_REF(/datum/bot_brain, walk_out_through_door), out_to), 1.5 SECONDS)
 			else
-				theirs.assign_goal(new /datum/bot_goal/walk_up_to(out_to))
+				// The door is open, and not one its ID opens: the way out for a bot that's shut in, and for nobody else. Whether it's shut in is
+				// answered by the look at its room, kept 70 s when it was a wide one (a room over 60 tiles: the Armory, Engineering, the Brig,
+				// Xenobiology) and a quick one without it, and with the door open the quick look finds the room open: no longer shut in, so no
+				// way through a door that isn't its own, and the walk gave up in the same moment, 65 of the 241 let outs in batch bm5_after_1
+				// (a colleague arriving after the 70 s found it so, and the bot stood on in the room). The door that was opened for it is its way out.
+				var/datum/bot_goal/walk_up_to/walk_out = new(out_to)
+				walk_out.let_in_on_errand = TRUE //bot_doors.dm
+				theirs.let_in_door = REF(D)
+				theirs.let_in_until = world.time + 20 SECONDS
+				theirs.assign_goal(walk_out)
 
 /// Out through a door that's been opened for it, a moment after (see attend() above): what its look round in the meantime found with the door
 /// still shut is forgotten, as it is at the time of the opening, or the walk gives up on it ("no route", from the cache).
@@ -1181,3 +1229,4 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 #undef BOT_REQUEST_LIFETIME
 #undef BOT_REQUEST_REPEAT
 #undef BOT_HOLD_PATIENCE
+#undef BOT_ROOM_BEYOND_TILES
