@@ -364,6 +364,8 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 		var/obj/machinery/door/airlock/L = D
 		if(istype(L) ? !L.canAIControl(owner) : ((D.stat & (NOPOWER|BROKEN)) || istype(get_area(D), /area/security)))
 			continue //not Security's desk windoors
+		if(istype(L) && ((L.obj_flags & EMAGGED) || L.welded))
+			continue //emagged it never opens again (open(), airlock.dm), welded not till it's cut: "Door's open" said of it would be a lie
 		var/dist = get_dist(A, D)
 		if(prefer_bolted && !(istype(L) && L.locked))
 			dist += 10 //asked to unbolt: any bolted door comes before the nearest that isn't

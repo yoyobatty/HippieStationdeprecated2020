@@ -856,3 +856,101 @@
 	qdel(suspect)
 	suspect = null
 	. = ..()
+
+/// Bot Shift fixes_after_1202 run4: a traitor after Alex Reyes (Cam Oyelaran) planned its route through Xenobiology's outer door, which the
+/// lab's airlock controller keeps bolted between cycles, and swiped its emag at it. The card doesn't open a bolted airlock: emag_act() leaves
+/// it shut, bolted and with no power, for good. Both scientists inside were shut in for the last 26 minutes of the shift, and the traitor
+/// never got in either.
+/datum/bot_scenario/fixes1112/ae_duty/traitor/bm5sec_emag_not_bolted
+	name = "traitor: the emag goes through a door its ID doesn't open, never one that's bolted (the card would seal it for good)"
+	desc = "A hand teleporter for the stealing, two ways to it: the short one through a bolted door, the long one through a door for the Captain. It goes the long way and swipes the card there. The bolted door is left as it was."
+	layout = list(
+		"#######",
+		"#B.D.I#",
+		"#.###.#",
+		"#..D..#",
+		"#######")
+	time_limit = 120 SECONDS
+	var/obj/machinery/door/airlock/bolted
+	var/obj/machinery/door/airlock/other
+
+/datum/bot_scenario/fixes1112/ae_duty/traitor/bm5sec_emag_not_bolted/setup()
+	var/turf/loot = first_marker("I")
+	for(var/turf/T in markers["D"])
+		var/obj/machinery/door/airlock/A = locate() in T
+		if(!A)
+			continue
+		A.req_access = list(ACCESS_CAPTAIN)
+		if(A.y == loot.y)
+			bolted = A
+		else
+			other = A
+	bolted?.bolt()
+	place("I", new /obj/item/hand_tele(loot))
+
+/datum/bot_scenario/fixes1112/ae_duty/traitor/bm5sec_emag_not_bolted/post_spawn()
+	..()
+	set_steal_objective(/obj/item/hand_tele)
+
+/datum/bot_scenario/fixes1112/ae_duty/traitor/bm5sec_emag_not_bolted/check()
+	if(!bolted || !other)
+		fail_reason = "setup: the two doors weren't found"
+		return BOT_GYM_FAIL
+	if(bolted.obj_flags & EMAGGED)
+		fail_reason = "swiped the card at the bolted door: it's sealed for good"
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!(locate(/obj/item/hand_tele) in bot.GetAllContents()))
+		return BOT_GYM_PENDING
+	log_line("got the teleporter, the bolted door left as it was[(other.obj_flags & EMAGGED) ? ", the Captain's door swiped" : ""]")
+	return BOT_GYM_PASS
+
+/// Bot Shift fixes_after_1202 run4, after the card: Xenobiology's outer door emagged (it never opens again, open() in airlock.dm), its
+/// bolts up. The two scientists shut in called to be let out, and four bots came to open it 30 times, each saying "Door's open." at the
+/// shut door. Nobody comes for a door nobody can open: the one shut in says on the radio that the door's dead, for Engineering.
+/datum/bot_scenario/bm5sec_dead_door
+	name = "shut in: behind an emagged door nobody can open, it says the door's dead, and nobody comes to \"open\" it"
+	desc = "Shut in a room whose only door has been emagged (it never opens again), a colleague with the access across the room. The colleague doesn't come to open it and say it's open; the one shut in says on the radio that the door's dead."
+	job = "Scientist"
+	layout = list(
+		"#########",
+		"#B..D..C#",
+		"#########")
+	time_limit = 60 SECONDS
+	var/obj/machinery/door/airlock/door
+	var/mob/living/carbon/human/rescuer
+
+/datum/bot_scenario/bm5sec_dead_door/setup()
+	door = first_placed("D")
+	door.req_access = list(ACCESS_CAPTAIN)
+	door.obj_flags |= EMAGGED //as emag_act() leaves it, its bolts since lifted by the controller that cycles it, as at Xenobiology
+	door.update_icon()
+
+/datum/bot_scenario/bm5sec_dead_door/post_spawn()
+	brain.gym_scripted = FALSE
+	brain.gym_asks_out = TRUE
+	brain.next_shut_in_look = 0
+	rescuer = second_bot(first_marker("C"), "Res Cuer")
+	var/obj/item/card/id/C = new(rescuer)
+	C.access = list(ACCESS_CAPTAIN)
+	rescuer.equip_to_slot_or_del(C, ITEM_SLOT_ID)
+
+/datum/bot_scenario/bm5sec_dead_door/make_goal()
+	return null
+
+/datum/bot_scenario/bm5sec_dead_door/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_brain/theirs = rescuer?.bot_brain
+	if(theirs && (istype(theirs.current_goal, /datum/bot_goal/answer_call) || istype(theirs.current_goal, /datum/bot_goal/hold_door)))
+		fail_reason = "the colleague came to open a door that never opens"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("won't open for anybody"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec_dead_door/on_timeout()
+	fail_reason = "shut in a minute and never said the door's dead"
+	return BOT_GYM_FAIL
+

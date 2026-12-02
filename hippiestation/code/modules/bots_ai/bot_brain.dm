@@ -1375,8 +1375,14 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 		return null
 	var/list/options = list()
 	var/list/been_lately = list()
+	var/turf/here = get_turf(owner) //its level in a locker or a seat too
 	for(var/tries in 1 to BOT_WANDER_AREA_TRIES + BOT_STROLL_CANDIDATES) // a stroll somewhere it has no business is put back for another pick, not turned into a short one
 		var/area/candidate = pick_department_biased_area()
+		// A room on its own level (an area's z is its first turf's): the rooms are the station's, and off it (Lavaland, a ruin, an arena) each
+		// pick was a route search that failed and wrote that room off for minutes (failed_areas) for when it was back. Of 1,566 strolls
+		// picked at Lavaland in Bot Shift fixes_after_1202, 569 were for a station room. With none, it strolls where it is (pick_local_destination()).
+		if(candidate && candidate.z != here?.z)
+			continue
 		if(candidate && wander_area_ok(candidate) && !(candidate in options) && !(candidate in been_lately))
 			// Not the room it strolled to a minute or two ago while there's another: with the nearer rooms favoured, a bartender went bar,
 			// kitchen, bar, kitchen, seven times in seven minutes (Bot Shift batch bm5_after_2 run7, Harper Nwosu; "placeloop" in oddities.py)

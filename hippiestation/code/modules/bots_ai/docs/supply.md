@@ -43,6 +43,10 @@ For a casual reader and the next maintainer. Written for the 2026-12-01 bot revi
   duties keep everyone else in until it's over. Lavaland's first storm starts with the round, so the first miners down land in it.
 - Air before going down: the mining and exploring duties both fill a tank that's under half (a fresh one in the bag, a canister, the
   tank dispenser) before the ride down, and an explorer with nowhere to fill it waits two minutes rather than go down on what's left.
+- The Ripley aboard the shuttle (`bot_shuttle_parking()`, `mech_pilot.dm`): parked on the tile furthest from the doors where it walls
+  nobody out (`bot_shuttle_parking_ok()`: from each door on its own, every floor and the console still reached). `mech_aboard` and
+  `drive_mech_aboard` only call it parked on such a tile. The first tile aboard, just inside the Hippie shuttle's one door, shut the
+  pilot out at Lavaland for twelve minutes (fixes_after_1202 run3).
 - Reflexes: `mind_fauna()` shoots wildlife and steps off goliath tentacles whatever the miner is doing (called from the brain's
   per-second reflexes).
 - Requests: `/datum/bot_request_kind/mining` (a radio line about materials) and the cargo request list (`bot_next_cargo_request()`).

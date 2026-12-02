@@ -1078,6 +1078,11 @@
 	if(world.time < stand_still_until && state != BOT_STATE_COMBAT && state != BOT_STATE_ARREST)
 		schedule_step(max(2, stand_still_until - world.time))
 		return
+	// An officer at a door it won't break in by for something minor (minor_arrest_at_door(), goals/security_patrol.dm): stood there, not
+	// walking into it again every step.
+	if(state == BOT_STATE_ARREST && world.time < minor_door_wait_until)
+		schedule_step(max(2, minor_door_wait_until - world.time))
+		return
 	// Climbing out of a pool (pool_main.dm) needs a dedicated ~2 second do_mob()
 	// channel (try_escape_pool(), bot_items.dm, called every process() tick while
 	// still swimming), and a do_mob() channel cancels the instant the user's state

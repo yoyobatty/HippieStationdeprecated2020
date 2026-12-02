@@ -327,7 +327,10 @@ GLOBAL_LIST_EMPTY(bot_door_buttons_out_of_reach)
 	// (clear_one_blocker(), bot_items.dm): for that bot the door is whatever its ID makes it. Which it is goes in reach_rules().
 	if(welded && density && !H.bot_brain.can_unweld())
 		return FALSE
-	if(H.bot_brain.pathing_emag && !H.bot_brain.measuring_shut_in)
+	// Not a bolted one (emag_act() can't open it, and leaves it bolted with no power for good): that's whatever its ID makes it, below. A
+	// traitor's route went through Xenobiology's bolted outer door (its airlock controller cycling it), the card sealed it, and two
+	// scientists were shut in the lab for the last 26 minutes of the shift (Bot Shift fixes_after_1202 run4, 2026-12-02).
+	if(H.bot_brain.pathing_emag && !H.bot_brain.measuring_shut_in && !locked)
 		return . || (!welded && hasPower() && !(obj_flags & EMAGGED) && (!istype(src, /obj/machinery/door/airlock/external) || H.bot_brain.op_team)) //it stays open: not onto space, unless it's an operative in a hardsuit coming in from it
 	// The armory, open to Security at red alert (goals/security_tactics.dm): an officer goes through it, open or swung to.
 	if(!locked && bot_armory_open_for_security() && H.bot_brain.is_security_job() && bot_is_armory_door(src)) // the clock first: one read, and nearly always no
@@ -368,6 +371,11 @@ GLOBAL_LIST_EMPTY(bot_door_buttons_out_of_reach)
 /datum/bot_brain/proc/swipe_door(obj/machinery/door/A) //an airlock, or a windoor: the card does for both (emag_act())
 	var/obj/item/card/emag/E = emag_for_doors()
 	if(!E || !(istype(A, /obj/machinery/door/airlock) || istype(A, /obj/machinery/door/window)) || A.welded || !A.hasPower() || (A.obj_flags & EMAGGED) || (istype(A, /obj/machinery/door/airlock/external) && !op_team))
+		return FALSE
+	// Bolted, the card doesn't open it: emag_act() leaves it shut, bolted and without power, for good, whoever's on either side
+	// (the airlock CanAStarPass() above). Bot Shift fixes_after_1202 run4: Xenobiology's outer door, two scientists shut in.
+	var/obj/machinery/door/airlock/airlock = A
+	if(istype(airlock) && airlock.locked)
 		return FALSE
 	bot_log(src, "[A] doesn't open for me - swiping [E] at it")
 	// Its sword and what it's stolen go in the bag before a hand is found for the card, and whatever had to be set down for it all the same

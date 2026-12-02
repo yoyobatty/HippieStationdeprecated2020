@@ -734,7 +734,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	name = "locked in"
 	jobs = list()
 	ack_lines = list("On my way to let you out.", "Hang on, I'll get the door.", "Coming - give me a minute.", "I'll come and open it.")
-	arrival_lines = list("There you go.", "Out you come.", "Door's open.")
+	// No arrival line: "Door's open." was said on getting there, before the door was tried. A word once it has opened (attend()).
 	doing = "going to let somebody out"
 	needs_place = FALSE
 	during_evacuation = TRUE
@@ -809,7 +809,10 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		if(!bot_room_beyond(D, who))
 			continue
 		var/obj/machinery/door/airlock/A = D
-		if(istype(A) && (A.locked || A.welded))
+		// Bolted, welded, or emagged and shut: an emagged airlock never opens again (open(), airlock.dm). Xenobiology's outer door, after a
+		// traitor's card: four bots came to open it 30 times for the two shut in there, each said "Door's open." at a shut door (Bot
+		// Shift fixes_after_1202 run4).
+		if(istype(A) && (A.locked || A.welded || (A.density && (A.obj_flags & EMAGGED))))
 			continue
 		if(!D.density || bot.can_walk_lawfully_to(D))
 			return D
@@ -837,7 +840,15 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			INVOKE_ASYNC(D, TYPE_PROC_REF(/obj/machinery/door/window, open))
 		else
 			bot.use_atom(D)
+			// Shut still, and not on its way open: it hasn't opened, whatever the ID says. Not a word that it's open, nor a hold of a
+			// shut door (Bot Shift fixes_after_1202 run4: "Door's open." 30 times at Xenobiology's sealed outer door).
+			if(!QDELETED(D) && D.density && !D.operating)
+				bot_log(bot, "[D] won't open - can't let [who || "somebody"] out that way")
+				return
 	bot_log(bot, "opened [D] to let [who || "somebody"] out")
+	if(who && who != bot.owner && who.stat == CONSCIOUS && (who in view(6, bot.owner)))
+		bot.owner.face_atom(who)
+		bot_say(bot.owner, pick("There you go.", "Out you come.", "Door's open."))
 	// And holds it: an airlock shuts again after fifteen seconds, and from the far end of Engineering that's not long enough.
 	if(who && !QDELETED(D) && get_dist(who, D) > 1 && istype(D, /obj/machinery/door/airlock))
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, hold_door_for), D, who))
@@ -1027,7 +1038,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			if(!next || shut_in_region[next])
 				continue
 			for(var/obj/machinery/door/airlock/D in next)
-				if(D.density && !D.welded && !D.locked)
+				if(D.density && !D.welded && !D.locked && !(D.obj_flags & EMAGGED)) //an emagged one never opens again: nobody to ask (say_door_is_dead())
 					. |= D
 					if(istype(get_area(get_step(next, d)), /area/hallway))
 						ways_out |= D
@@ -1089,7 +1100,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	var/turf/here = get_turf(owner)
 	var/list/near = list()
 	for(var/obj/machinery/door/airlock/D as anything in bot_instances_of(/obj/machinery/door/airlock))
-		if(QDELETED(D) || D.z != here.z || !D.density || D.welded || D.locked || !D.hasPower() || D.allowed(owner) || get_dist(here, D) > 15)
+		if(QDELETED(D) || D.z != here.z || !D.density || D.welded || D.locked || (D.obj_flags & EMAGGED) || !D.hasPower() || D.allowed(owner) || get_dist(here, D) > 15)
 			continue
 		if(gym_run && get_area(D) != get_area(owner))
 			continue
@@ -1154,9 +1165,42 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			var/stuck_in = get_area_name(owner, TRUE)
 			return call_for(/datum/bot_request_kind/let_out, pick("I'm stuck in [stuck_in] with no maintenance access - could somebody let me out?", "Can somebody open up for me? I'm in [stuck_in] and my ID won't get me out.", "Anyone near [stuck_in]? I've no access to get out of here."), doors)
 	if(!length(doors))
-		return try_pry_my_way_out() //goals/acquire_tool.dm: a firelock down on it is nothing to ask for, it wants a crowbar
+		return try_pry_my_way_out() || say_door_is_dead() //goals/acquire_tool.dm: a firelock down on it is nothing to ask for, it wants a crowbar
 	var/where = get_area_name(owner, TRUE)
 	return call_for(/datum/bot_request_kind/let_out, pick("Can somebody let me out of [where]? Door won't open for me.", "I'm shut in [where] - could someone get the door?", "Anyone near [where]? I can't get the door open from in here."), doors)
+
+/// Shut in by an airlock nobody's ID opens (emagged, or bolted with no power): nobody to ask to open it, but a person says so on the radio
+/// now and then, for Engineering, rather than walk about the room without a word. One voice a door, every ten minutes. Two scientists shut
+/// in Xenobiology by a traitor's emag called to be let out, and four bots came to "open" the dead door 30 times in the last 26 minutes of
+/// the shift (Bot Shift fixes_after_1202 run4). TRUE if it said so.
+/datum/bot_brain/proc/say_door_is_dead()
+	if(!shut_in_result || !shut_in_region)
+		return FALSE
+	var/obj/machinery/door/airlock/dead
+	for(var/turf/T as anything in shut_in_region)
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(T, d)
+			if(!next || shut_in_region[next])
+				continue
+			for(var/obj/machinery/door/airlock/D in next)
+				if(D.density && !D.welded && ((D.obj_flags & EMAGGED) || (D.locked && !D.hasPower())))
+					dead = D
+					break
+			if(dead)
+				break
+		if(dead)
+			break
+	if(!dead || world.time < dead.bot_dead_door_called_until)
+		return FALSE
+	dead.bot_dead_door_called_until = world.time + 10 MINUTES
+	var/where = get_area_name(owner, TRUE)
+	bot_log(src, "shut in behind [dead], which won't open for anybody: saying so on the radio")
+	bot_tally("shut in: called about a dead door")
+	say_after_typing(pick(";I'm shut in [where] - the door's dead, it won't open. Can Engineering take a look?", ";Anyone from Engineering near [where]? The door's dead and I can't get out.", ";Stuck in [where], the door won't open for anything. Engineering?"))
+	return TRUE
+
+/// When somebody shut in behind this dead door may next say so on the radio (say_door_is_dead(), bot_requests.dm).
+/obj/machinery/door/airlock/var/bot_dead_door_called_until = 0
 
 /// A blast door or shutter round the pocket it's shut in, whose button it can reach from inside with its ID: list(button, door), or null.
 /datum/bot_brain/proc/shutter_to_press()
