@@ -17,6 +17,10 @@
 //     the reagent genes) are found by looking at what each species carries, and a "crazy plant" recipe is a base crop plus one to three
 //     genes with the cheapest donor for each, spliced through the DNA manipulator's own pathway (botany_projects.dm).
 //
+// Entry points: try_botany_round() (tend_hydroponics.dm) asks try_breeding_round() when no tray is urgent and no project is on; the line's
+// trays are looked after by the ordinary tray round (tray_needs(), care_for_tray()) with the line's own wants (wanted_mutmod(),
+// line_boost_for(), line_scan()). hand_out_produce is a leisure duty (when the bot would stroll anyway) for what it grew that's worth giving.
+//
 // Chems come from the bay's own stock (the NutriMax: E-Z-Nutrient, Left 4 Zed, Robust Harvest, and diethylamine and ammonia behind its
 // panel) or from Chemistry's counter on a request (GLOB.bot_chem_orders, bot_collabs.dm): unstable mutagen, saltpetre.
 
@@ -33,19 +37,28 @@
 /// What a seed type is and does, read off one made for the purpose.
 /datum/bot_seed_info
 	var/species
+	/// Its name as the analyzer reads it ("Tomato Plants").
 	var/plantname
+	/// Species this one can mutate into (its mutatelist).
 	var/list/children = list()
+	/// Species that can mutate into this one.
 	var/list/parents = list()
 	/// Trait gene types it carries (not the plant types).
 	var/list/traits = list()
 	/// Reagent gene reagent type -> rate.
 	var/list/reagents = list()
+	/// Whether it bears something to pick up and use: a food or a log, bloom or fibre (yield not -1). Not for a plant that bears nothing a botanist can use.
 	var/harvestable = TRUE
+	/// Whether it bears again and again from the same tray (repeated_harvest), so it stays in the tray when it's harvested.
 	var/perennial = FALSE
+	/// The stats of a seed made fresh (what the vendor sells).
 	var/potency
 	var/yield
+	/// Growth cycles between harvests (lower is faster).
 	var/production
+	/// How much it takes before the plant dies.
 	var/endurance
+	/// The seed's rarity (seeds.dm): a rarer species is a slightly likelier pick for a mutation project (pick_generated_recipe()).
 	var/rarity
 
 GLOBAL_LIST_EMPTY(bot_seed_infos)
@@ -189,6 +202,7 @@ GLOBAL_VAR_INIT(bot_gene_donors_built, FALSE)
 			index[rid] += species
 	return index
 
+/// The name of a gene or reagent the way it's said: "Slippery Skin", "Lube" (a plant gene's name or a reagent's).
 /proc/bot_gene_name(gene)
 	if(ispath(gene, /datum/plant_gene))
 		var/datum/plant_gene/G = gene
@@ -471,24 +485,29 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 /datum/botany_line
 	var/species
 	var/plantname
+	/// The one stat it goes for: "potency", "yield", "production", "endurance" or "bigger" (all four).
 	var/stat = "bigger"
 	var/trays_wanted = 2
 	/// The trays the line grows in.
 	var/list/trays = list()
 	/// Seeds of the best stock so far, kept back to plant (the seeds themselves: planting one takes it out of here).
 	var/list/stock = list()
+	/// The score of the best stock so far (score_of()).
 	var/stock_score
 	var/list/stock_stats
 	/// Where the line started, and the best the stats have been.
 	var/list/start_stats
+	/// The best score seen in any generation.
 	var/best_score
 	var/list/best_stats
 	var/generation = 0
+	/// Generations to go on for before it counts as done (or the target stat is reached).
 	var/max_generations = 3
 	/// Bred until the stat is at least this (a capstone's, goals/botany_projects.dm), within max_generations. Null for a fixed run.
 	var/target_value
 	/// The generation that's growing now goes in on Robust Harvest and isn't selected from: it's the harvest.
 	var/final = FALSE
+	/// The last generation's been harvested: it's shown off, then the line ends.
 	var/complete = FALSE
 	/// A plant that bears again and again (repeated_harvest) stays in its tray when it's harvested: the new stock is planted by digging it out.
 	var/perennial = FALSE
@@ -496,15 +515,20 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 	var/list/replant = list()
 	/// This generation's scans and what each tray gave, by tray.
 	var/list/scans = list()
+	/// Tray -> the produce of this generation's trays still held back for selection (holds_produce()).
 	var/list/lots = list()
+	/// When the first tray of this generation was harvested: the rest get ready_to_select() time to ripen.
 	var/first_lot_at = 0
+	/// When the line began (world.time): a line is given up after BOT_LINE_LIFE.
 	var/started
+	/// Errands given up on: a line with too many is abandoned.
 	var/failures = 0
 	var/shown_off = FALSE
 	/// Asked Chemistry for what the stat wants.
 	var/asked_chems = FALSE
 	/// Trays given their booster since they were planted.
 	var/list/boosted = list()
+	/// The tray of this generation with the best plant.
 	var/obj/machinery/hydroponics/best_tray
 
 /datum/botany_line/New(species, stat, trays_wanted, max_generations)
@@ -523,6 +547,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		perennial = I.perennial
 	started = world.time
 
+/// The number a set of stats scores for this line's stat: the stat itself, or all four weighted for "bigger".
 /datum/botany_line/proc/score_of(list/st)
 	switch(stat)
 		if("potency")
@@ -548,6 +573,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			return "overall size"
 	return stat
 
+/// Drops trays that have been deleted from the line.
 /datum/botany_line/proc/forget_lost_trays()
 	for(var/obj/machinery/hydroponics/H in trays.Copy())
 		if(QDELETED(H))
@@ -641,6 +667,7 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			replant = trays.Copy() //the plants are still in them, bearing again: out they come, and the stock goes in
 	return better
 
+/// The line's best stats in a line of words, for the log.
 /datum/botany_line/proc/summary()
 	var/list/now = best_stats || start_stats
 	return "potency [now["potency"]], yield [now["yield"]], production [now["production"]], endurance [now["endurance"]]"
@@ -650,9 +677,11 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 /// emptied for the new stock, and its claim for a tray dug the other's plants out.
 GLOBAL_LIST_EMPTY(bot_botany_reserved)
 
+/// Marks tray H as this botanist's own (a line or project): tended by anybody, but harvested, planted and cleared only by it.
 /datum/bot_brain/proc/reserve_tray(obj/machinery/hydroponics/H)
 	GLOB.bot_botany_reserved[REF(H)] = WEAKREF(src)
 
+/// Lets go of the trays a line or project had reserved.
 /datum/bot_brain/proc/release_trays(list/trays)
 	for(var/obj/machinery/hydroponics/H as anything in trays)
 		if(GLOB.bot_botany_reserved[REF(H)] == WEAKREF(src))
@@ -673,8 +702,10 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	var/datum/botany_line/botany_line
 	/// The line that last finished, so a gene project can build on its crop.
 	var/datum/botany_line/last_botany_line
+	/// Not a line (a new one) before this; null until the first look (the farm is got going first).
 	var/next_breeding_time
 
+/// Whether tray H is one of the current line's.
 /datum/bot_brain/proc/is_line_tray(obj/machinery/hydroponics/H)
 	return botany_line && (H in botany_line.trays)
 
@@ -682,6 +713,8 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 /datum/bot_brain/proc/line_awaits_replant(obj/machinery/hydroponics/H)
 	return botany_line && (H in botany_line.replant)
 
+/// The fertilizer setting a line's trays want: 1 (E-Z-Nutrient: the seed mutates every harvest) while selecting, 0 (Robust Harvest)
+/// for the last crop.
 /datum/bot_brain/proc/line_mutmod(obj/machinery/hydroponics/H)
 	return botany_line?.final ? 0 : 1
 
@@ -689,6 +722,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 /datum/bot_brain/proc/is_line_lot(obj/item/G)
 	return botany_line?.holds_produce(G)
 
+/// The plant analyzer it has on it, or null.
 /datum/bot_brain/proc/carried_analyzer()
 	return carried_botany_item(/obj/item/plant_analyzer)
 
@@ -726,6 +760,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 /datum/bot_brain
 	/// plantname -> how many pieces of it were in the produce fridge the last time the bot was beside it, and when that was.
 	var/list/fridge_seen
+	/// When it last looked into the fridge (look_at_fridge()).
 	var/fridge_seen_at = 0
 
 /// A look at the produce fridge, if the bot is close enough to see through its glass: what's in it is what it knows of it from then on.
@@ -767,6 +802,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 			options["endurance"] = is_mad_scientist() ? 2 : 1
 	return pickweight(options)
 
+/// How many trays the bay has.
 /datum/bot_brain/proc/total_workplace_trays()
 	. = 0
 	for(var/obj/machinery/hydroponics/H as anything in bot_instances_of(/obj/machinery/hydroponics))
@@ -791,6 +827,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 		bot_say(owner, pick("Let's see how big [lowertext(botany_line.plantname)] can get.", "Time to breed some better [lowertext(botany_line.plantname)].", "I'm going to work on the [lowertext(botany_line.plantname)] for a while."))
 	return botany_line
 
+/// Ends the line, done or given up on: the trays are let go and the next line waits a while (less long after a finished one).
 /datum/bot_brain/proc/end_breeding_line(success)
 	var/datum/botany_line/L = botany_line
 	if(!L)
@@ -819,6 +856,8 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	var/datum/bot_goal/G = breeding_next_goal()
 	return G ? assign_goal(G) : FALSE
 
+/// The next thing for the line, from what's there now: the end, the analyzer, a yield fix, chemicals, a selection, seeds, a tray to
+/// plant; null while the trays grow.
 /datum/bot_brain/proc/breeding_next_goal()
 	var/datum/botany_line/L = botany_line
 	L.forget_lost_trays()
@@ -877,6 +916,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 		line_ask_for_chems(L)
 	return null
 
+/// The nearest of some things to it.
 /datum/bot_brain/proc/nearest_of(list/things)
 	var/atom/best
 	var/best_dist
@@ -1010,9 +1050,12 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 /datum/bot_step/paced/breed_select
 	max_clicks = 30
 	var/obj/machinery/seed_extractor/extractor
+	/// The tray whose produce goes through it.
 	var/obj/machinery/hydroponics/winner
 	var/list/queue
+	/// The packets the extractor has put out and it hasn't picked up yet.
 	var/list/fresh
+	/// The packets it has picked up (the line's stock now).
 	var/list/got
 	var/need = 0
 
@@ -1122,6 +1165,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 
 /datum/bot_step/paced/show_off_line
 	var/announced = FALSE
+	/// How many it still has to set down on the counter.
 	var/left = 0
 
 /datum/bot_step/paced/show_off_line/start(datum/bot_brain/bot)
@@ -1180,6 +1224,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 // ---------------------------------------------------------------------------------------------
 
 /datum/bot_brain
+	/// Not another round of handing out produce before this.
 	var/next_hand_out_time = 0
 	/// Weakref of somebody it has offered something to -> when.
 	var/list/offered_to
@@ -1370,6 +1415,8 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	bot_log_verbose(src, "[C] set to pour [C.amount_per_transfer_from_this]u, has [C.reagents.total_volume]u")
 	return botany_use(C, H)
 
+/// One pour of a booster (chemical Chemistry made for the stat) on a line's tray: `boost` is list(container, reagent); TRUE if it
+/// poured.
 /datum/bot_brain/proc/line_pour_boost(list/boost, obj/machinery/hydroponics/H)
 	var/obj/item/reagent_containers/C = boost[1]
 	var/reagent = boost[2]
@@ -1390,7 +1437,6 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	bot_say(owner, ";Chemistry, could Hydroponics get a beaker of [L.stat == "yield" ? "diethylamine" : "saltpetre"][L.stat == "bigger" ? " and one of diethylamine" : ""]? It's for breeding the [L.plantname].")
 
 // ---------------------------------------------------------------------------------------------
-// ---------------------------------------------------------------------------------------------
 // A mutant that bears nothing
 // ---------------------------------------------------------------------------------------------
 //
@@ -1407,6 +1453,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	var/next_chem_pickup = 0
 	/// Tray -> when it stops being held for the fix.
 	var/list/yield_hold_until
+	/// Not another ask to Chemistry for diethylamine before this.
 	var/next_yield_ask = 0
 
 /// What the analyzer says the yield of a plant in this tray is, if it has read it: a line's scan, or a project tray's read.
@@ -1426,6 +1473,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 		return FALSE
 	return LAZYACCESS(scanned_trays, H) != WEAKREF(H.myseed) && carried_analyzer()
 
+/// One click of the plant analyzer on a project's mutant tray, in case it bears nothing (yield_fix_for()).
 /datum/bot_brain/proc/project_scan(obj/machinery/hydroponics/H)
 	var/obj/item/plant_analyzer/A = carried_analyzer()
 	if(!A || !H.myseed)
@@ -1445,6 +1493,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	var/obj/item/reagent_containers/C = carried_reagent_holder(/datum/reagent/diethylamine, bot_booster_dose(/datum/reagent/diethylamine))
 	return C ? list(C, /datum/reagent/diethylamine) : null
 
+/// Pours diethylamine on a ripe plant that would bear nothing (yield_fix_for()): `fix` is list(container, reagent).
 /datum/bot_brain/proc/pour_yield_fix(list/fix, obj/machinery/hydroponics/H)
 	var/reagent = fix[2]
 	var/dose = bot_booster_dose(reagent)

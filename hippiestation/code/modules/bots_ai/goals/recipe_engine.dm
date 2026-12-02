@@ -15,13 +15,25 @@
 // was, and a source that's gone is gone from the next step's reckoning.
 //
 // What to cook: engine_dish_goal() (further down) - the crew's orders first, then what the pantry runs to, and not what's already out.
+//
+// Entry points: the cook duty (goals/cook.dm) calls engine_dish_goal(); it makes a /datum/bot_goal/cook_dish/cook_recipe whose cook_drive
+// step works out the next errand (engine_next_action()) and sends the cook on it as a fetch_ingredient/kitchen_task goal, one at a time,
+// till the dish is made and set out. An order is called out in the kitchen or on the radio and read by /datum/bot_request_kind/food_order
+// (below); a dish for Cargo's bounty (goals/job_extras.dm) is carried round to Cargo instead of set out. What the pantry lacks of a crop
+// is asked of Botany over the radio (engine_ask_botany(), kitchen_wanted_seeds() in goals/tend_hydroponics.dm), and of the staples from
+// Cargo (engine_restock_call()).
 
+/// How many ways down a dish is worked out: a thing it lacks may be made of something it lacks, which may be made of something else, to this depth.
 #define BOT_ENGINE_DEPTH 5
 /// Errands one dish may take before the cook calls it hopeless.
 #define BOT_ENGINE_MAX_ERRANDS 40
+/// What the planner says of something already in hand or on the prep table: nothing to fetch or make (engine_resolve_way()).
 #define BOT_ENGINE_HAVE "have"
 /// Dishes a cook thinks of at a time when it's choosing what to make
 #define BOT_ENGINE_THINKS_OF 70
+/// After an order it couldn't fill, how long before the cook tries an order again: three goes at a dish took four seconds of wall clock and
+/// the same errands to the same grinder each time (batch bm5_ev1, run8 Charlie Vasquez: "Butter Biscuit: make stick of butter", 11 give-ups).
+#define BOT_ENGINE_ORDER_RETRY (60 SECONDS)
 
 /// The ways something is made, in the order a cook would think of them.
 #define BOT_WAY_MICROWAVE "microwave"
@@ -53,11 +65,13 @@ GLOBAL_VAR_INIT(bot_cookbook_ready, FALSE)
 	var/list/items = list()
 	/// Reagent type -> volume (the reqs that are liquids and powders: they come out of a container laid out with the rest)
 	var/list/fluids = list()
+	/// Tool behaviours or types it wants in reach (a knife, a rolling pin).
 	var/list/tools = list()
 	/// Reagents that must be in the mix and aren't used up
 	var/list/catalysts = list()
 	/// Types that don't count for a req (the recipe's own result, unless it takes one)
 	var/list/blacklist = list()
+	/// The crafting menu's kind of dish (CAT_PIZZA...), what an order for "a pizza" matches.
 	var/subcategory
 	/// The way that crafts it, with the same inputs
 	var/datum/bot_way/way
@@ -68,36 +82,46 @@ GLOBAL_VAR_INIT(bot_cookbook_ready, FALSE)
 
 /// One way of getting a thing: what it takes, what it gives, and where the work is done.
 /datum/bot_way
+	/// BOT_WAY_MICROWAVE, _PROCESS, _ROLL, _SLICE, _MIX, _CRAFT or _GRIND.
 	var/kind
 	var/product
+	/// Item type -> how many it takes.
 	var/list/items = list()
+	/// Reagent type -> volume it takes.
 	var/list/fluids = list()
+	/// Reagents that must be in the mix and aren't used up.
 	var/list/catalysts = list()
 	var/list/tools = list()
 	/// How many it gives for one go
 	var/yield = 1
 	var/machine_type
+	/// The dish a craft way belongs to (null for a machine's or a knife's).
 	var/datum/bot_dish/dish
 	/// A reaction's type (kind mix): its reagents are poured into one glass
 	var/reaction_type
 	/// Lower is reached for first
 	var/weight = 5
+	/// Types that don't count for what it takes (a recipe's own product, unless it wants one).
 	var/blacklist
 
 /// A place to get something from, in the kitchen: loose, or in a closet, or in the smartfridge, or on sale, or at the sink.
 /datum/bot_cook_source
+	/// Where it is: the item, closet, fridge, vendor or sink.
 	var/atom/where
 	/// "loose", "closet", "fridge", "vendor", "sink"
 	var/kind
 	/// What a vendor sells for it
 	var/product
+	/// What a loose item, or what in the closet or fridge, is wanted.
 	var/item_type
 
 /// A thing to do next toward a dish: fetch, vend, fill, or make.
 /datum/bot_cook_action
+	/// "fetch", "vend", "water" (a fill at the sink) or "make".
 	var/kind
 	var/datum/bot_cook_source/source
 	var/datum/bot_way/way
+	/// What it is in words, for the log ("get some Flour").
 	var/desc
 	/// What a fetch is for: the type asked for
 	var/item_type
@@ -132,6 +156,7 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 	/obj/item/reagent_containers/food/snacks/cakebatter = /obj/item/reagent_containers/food/snacks/piedough,
 ))
 
+/// Reads the game's food recipes into dishes and ways, once (GLOB.bot_cookbook and the indexes beside it).
 /proc/bot_cookbook_init()
 	if(GLOB.bot_cookbook_ready)
 		return
@@ -249,6 +274,7 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 	sortTim(ways, GLOBAL_PROC_REF(cmp_bot_way_weight))
 	GLOB.bot_food_ways = ways
 
+/// Sort order of ways: the cook's favourites (lower weight) first.
 /proc/cmp_bot_way_weight(datum/bot_way/A, datum/bot_way/B)
 	return A.weight - B.weight
 
@@ -256,6 +282,7 @@ GLOBAL_LIST_INIT(bot_food_rolled, list(
 /// Looked up once a type (GLOB.bot_ways_by_path): the planner asks after the same few dozen types many times a plan.
 GLOBAL_LIST_EMPTY(bot_ways_by_path)
 
+/// The ways of making a product that counts as `path`, favourites first, from the index.
 /proc/bot_ways_for(path, list/blacklist)
 	var/list/ways = GLOB.bot_ways_by_path[path]
 	if(!ways)
@@ -276,6 +303,7 @@ GLOBAL_LIST_EMPTY(bot_ways_by_path)
 /proc/bot_engine_fluid_container(obj/item/I)
 	return istype(I, /obj/item/reagent_containers/food/condiment) || istype(I, /obj/item/reagent_containers/food/drinks) || istype(I, /obj/item/reagent_containers/glass)
 
+/// The dish with this (lowercase) name in the cookbook, or null.
 /proc/bot_dish_named(lower_name)
 	bot_cookbook_init()
 	return GLOB.bot_cookbook_names[lower_name]
@@ -499,6 +527,7 @@ GLOBAL_LIST_EMPTY(bot_ways_by_path)
 /// What a container of a type is filled with as it comes: reagent -> volume. One is made in nullspace to find out, the first time.
 GLOBAL_LIST_EMPTY(bot_product_reagents)
 
+/// The reagents a thing starts with when it's made, by type (what a pour or a fill adds to what it makes).
 /proc/bot_product_reagents(path)
 	if(path in GLOB.bot_product_reagents)
 		return GLOB.bot_product_reagents[path]
@@ -542,6 +571,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	var/engine_missing
 	/// Everything that plan couldn't get, by type (the census reads it)
 	var/list/engine_missing_all
+	/// Counts the plans worked out, so a memo from one plan isn't read in the next.
 	var/engine_plan_id = 0
 	/// The prep table the plan in hand is for
 	var/obj/structure/table/engine_plan_prep
@@ -763,6 +793,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 						. += holds[held] * R.amount
 	memo[key] = .
 
+/// The action "make" for a way, `count` times over.
 /datum/bot_brain/proc/make_action_for(datum/bot_way/W, count = 1)
 	var/datum/bot_cook_action/A = new /datum/bot_cook_action("make", "make [bot_cook_name_of(W.product)]")
 	A.way = W
@@ -791,8 +822,13 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	else if(ispath(reagent_path, /datum/reagent/water))
 		var/obj/structure/sink/K = engine_find_sink()
 		if(K)
-			// Something to fill first: a glass or a bowl it has, or the vendor's
-			var/obj/item/reagent_containers/vessel = engine_vessel(working)
+			// Something to fill first: a glass or a bowl it's carrying (kt_fill fills what's in hand, so one on the prep table is taken up
+			// first, below as a loose one), or the vendor's
+			var/list/carried = list()
+			for(var/obj/item/I as anything in working)
+				if(!isturf(I.loc))
+					carried += I
+			var/obj/item/reagent_containers/vessel = engine_vessel(carried)
 			if(vessel)
 				found = new /datum/bot_cook_action("water", "fill [vessel] at the sink")
 				found.fluid = reagent_path
@@ -873,6 +909,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	var/atom/A = path
 	return ispath(path, /atom) ? initial(A.name) : "[path]"
 
+/// A reagent's name by type, for the log.
 /proc/bot_cook_reagent_name(path)
 	var/datum/reagent/R = path
 	return initial(R.name)
@@ -921,7 +958,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		S.steps = list(new /datum/bot_step/cook_drive(), new /datum/bot_step/paced/lay_leftovers_down())
 		return list(S)
 	var/datum/bot_step/move_to/to_counter = new
-	to_counter.step_target = counter
+	to_counter.step_target = bot.kitchen_side_spot(counter) || counter //the kitchen's side of the counter, not the bar's
 	S.steps = list(new /datum/bot_step/cook_drive(), new /datum/bot_step/paced/lay_leftovers_down(), to_counter, new /datum/bot_step/paced/serve_dishes())
 	return list(S)
 
@@ -978,9 +1015,11 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			bot_log(bot, "said \"[line]\"")
 	..()
 
-/// An order it couldn't fill is tried again, but not over and over.
+/// An order it couldn't fill is tried again, but not over and over, nor at once: something else first (engine_order_retry_at).
 /datum/bot_goal/cook_dish/cook_recipe/on_give_up(datum/bot_brain/bot)
 	bot.engine_dish_failed(dish)
+	if(order)
+		bot.engine_order_retry_at = world.time + BOT_ENGINE_ORDER_RETRY
 	if(order && ++order.failures >= 3)
 		LAZYREMOVE(bot.food_orders, order)
 		var/mob/living/who = order.caller_ref?.resolve()
@@ -989,9 +1028,13 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 
 /// The driver: each time it's run it works out what's next from what's there and sends the cook on that errand.
 /datum/bot_step/cook_drive
+	/// Times it has waited for a machine somebody else is using (three seconds each).
 	var/waited = 0
+	/// Errands done for this dish: BOT_ENGINE_MAX_ERRANDS at most.
 	var/errands = 0
+	/// Times in a row the next action came out the same with nothing changed: it's not getting anywhere.
 	var/same_in_a_row = 0
+	/// What the last look at the next action and the state of things said (to tell that).
 	var/last_sig
 	/// Its bag's been cleared out for this dish already (below).
 	var/cleared_bag = FALSE
@@ -1038,6 +1081,19 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			bot_log(bot, "[G.dish.name]: no room on me - clearing out my bag first")
 			if(bot.suspend_goal_for(out))
 				return GOAL_STEP_PENDING
+	// Still no hand free and no room on it, and what's in its hands is the dish's own parts (a craft's: the crafting menu uses whatever is
+	// laid out on the prep table): down on the table with them, and the next trip for the rest, as a person with two hands and four
+	// things to bring does. With nothing for it the plan fetched the next thing, which set one of the others down for a moment, which the
+	// plan then fetched again: a bowl, a carrot and an ear of corn round and round at the shelf, forty errands to a dish, the dish given
+	// up and the next one the same (batch bm5_ev1: run8 Charlie Vasquez, "Vegetable soup", the bowl 40 times in five minutes, and 27
+	// times each for the soy milk, the glass, the tomato and the soybeans; run10 Kai Lindqvist, run1 Quinn Larsen and others).
+	if((A.kind == "fetch" || A.kind == "vend") && G.dish.way?.kind == BOT_WAY_CRAFT && !bot.hand_free_for_pickup() && !bot.room_to_carry(null) && length(bot.held_dish_parts(G.dish)))
+		errands++
+		bot_log(bot, "[G.dish.name]: hands full - laying [english_list(bot.held_dish_parts(G.dish))] out on the prep table")
+		var/datum/bot_goal/fetch_ingredient/kitchen_task/lay = new(new /datum/bot_cook_action("lay", "lay the parts out on the prep table"), G)
+		bot.goal_suspend_count = 0
+		if(bot.suspend_goal_for(lay))
+			return GOAL_STEP_PENDING
 	errands++
 	bot_log(bot, "[G.dish.name]: [A.desc]")
 	var/datum/bot_goal/fetch_ingredient/kitchen_task/T = new(A, G)
@@ -1052,6 +1108,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 /datum/bot_step/paced/lay_leftovers_down
 	max_clicks = 14
 	optional = TRUE
+	/// The dish goal that holds the leftovers.
 	var/datum/bot_goal/cook_dish/cook_recipe/G
 
 /datum/bot_step/paced/lay_leftovers_down/start(datum/bot_brain/bot)
@@ -1080,6 +1137,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		return FALSE
 	return istype(I, /obj/item/reagent_containers/food) || istype(I, /obj/item/reagent_containers/glass/bowl) || istype(I, /obj/item/kitchen) || istype(I, /obj/item/storage/fancy/egg_box)
 
+/// Looks again at what's next after a wait (a machine busy): the timer's call.
 /datum/bot_step/cook_drive/proc/retry(datum/bot_brain/bot, datum/bot_goal/G)
 	if(QDELETED(bot) || QDELETED(bot.owner) || bot.current_goal != G || !bot.on_this_step(src))
 		return
@@ -1124,18 +1182,22 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 				exclusive = TRUE
 			else
 				target = QDELETED(dish_goal.prep) ? null : dish_goal.prep
+		if("lay")
+			target = QDELETED(dish_goal.prep) ? null : dish_goal.prep
 
 /datum/bot_goal/fetch_ingredient/kitchen_task/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/cook/S = new
 	switch(action.kind)
 		if("fetch")
-			S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/take_ingredient/kitchen())
+			S.steps = list(bot.kitchen_move_to(target), new /datum/bot_step/take_ingredient/kitchen())
 		if("vend")
-			S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/vend_products(list(action.source.product)))
+			S.steps = list(bot.kitchen_move_to(target), new /datum/bot_step/paced/vend_products(list(action.source.product)))
 		if("water")
-			S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/kt_fill())
+			S.steps = list(bot.kitchen_move_to(target), new /datum/bot_step/paced/kt_fill())
+		if("lay")
+			S.steps = list(bot.kitchen_move_to(target), new /datum/bot_step/paced/kt_lay())
 		if("make")
-			S.steps = list(new /datum/bot_step/move_to(), action.way.kind == BOT_WAY_GRIND ? new /datum/bot_step/paced/kt_grinder() : (action.way.machine_type ? new /datum/bot_step/paced/kt_machine() : new /datum/bot_step/paced/kt_table()))
+			S.steps = list(bot.kitchen_move_to(target), action.way.kind == BOT_WAY_GRIND ? new /datum/bot_step/paced/kt_grinder() : (action.way.machine_type ? new /datum/bot_step/paced/kt_machine() : new /datum/bot_step/paced/kt_table()))
 	return list(S)
 
 /// At the source: the legacy step (goals/cook.dm) except at the smartfridge, where it takes what the dish wants and not just a batch of three: a
@@ -1181,10 +1243,51 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	for(var/obj/item/I in prep.loc)
 		. += I
 
+/// The dish's own parts it's holding (types the dish's recipe takes), to lay out on the prep table. Not a bowl, glass or bottle: those are filled
+/// at the sink or poured from (kt_fill, kt_table), and stay in hand till then.
+/datum/bot_brain/proc/held_dish_parts(datum/bot_dish/dish)
+	. = list()
+	for(var/obj/item/I in owner.held_items)
+		if(istype(I, /obj/item/reagent_containers) && !istype(I, /obj/item/reagent_containers/food/snacks))
+			continue
+		for(var/part_type in dish.items)
+			if(istype(I, part_type))
+				. += I
+				break
+
+/// Lays what it's holding of the dish's parts down on the prep table, a click each (table/attackby() sets an item down on it).
+/datum/bot_step/paced/kt_lay
+	max_clicks = 4
+	var/obj/structure/table/table
+	/// Parts laid down.
+	var/laid = 0
+
+/datum/bot_step/paced/kt_lay/start(datum/bot_brain/bot)
+	var/datum/bot_goal/fetch_ingredient/kitchen_task/G = bot.current_goal
+	table = istype(G) ? G.target : null
+	laid = 0
+	return istype(table) && !QDELETED(table) && bot.owner.Adjacent(table)
+
+/datum/bot_step/paced/kt_lay/do_click(datum/bot_brain/bot)
+	var/datum/bot_goal/fetch_ingredient/kitchen_task/G = bot.current_goal
+	if(!istype(G) || QDELETED(table) || !bot.owner.Adjacent(table))
+		return FALSE
+	for(var/obj/item/I as anything in bot.held_dish_parts(G.dish_goal.dish))
+		if(!bot.use_tool_on(I, table) || bot.is_carried(I))
+			return FALSE
+		laid++
+		return TRUE
+	return FALSE
+
+/datum/bot_step/paced/kt_lay/finish(datum/bot_brain/bot)
+	table = null
+	return laid ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
 /// Fills a glass or a bowl from the sink, a scoop a click, until there's what's wanted in it.
 /datum/bot_step/paced/kt_fill
 	max_clicks = 24
 	var/obj/item/reagent_containers/vessel
+	/// What was in it at the last click, to see a click that added nothing (the tap's dry).
 	var/last_volume = -1
 
 /datum/bot_step/paced/kt_fill/start(datum/bot_brain/bot)
@@ -1222,8 +1325,10 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/loaded = 0
 	var/want = 1
 	var/started = FALSE
+	/// Clicks spent waiting for it to finish.
 	var/waited = 0
 	var/taken = 0
+	/// What was lying on the machine's tile before, so only what came out of it is picked up.
 	var/list/before_food
 
 /datum/bot_step/paced/kt_machine/start(datum/bot_brain/bot)
@@ -1245,6 +1350,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		before_food += F
 	return TRUE
 
+/// Whether the machine's still working (the same as run_kitchen_machine's).
 /datum/bot_step/paced/kt_machine/proc/still_running()
 	var/obj/machinery/microwave/W = machine
 	if(istype(W))
@@ -1305,12 +1411,17 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 /// the "mix" button's pressed, and when it's done the butter on the grinder's tile is taken, the carton comes out and the grinder's beaker goes back.
 /datum/bot_step/paced/kt_grinder
 	max_clicks = 40
+	/// The grinder worked (its mix button makes butter and the like).
 	var/obj/machinery/reagentgrinder/grinder
+	/// The beaker it took out of the grinder to put the carton in, to put back after.
 	var/obj/item/reagent_containers/old_beaker
 	var/obj/item/reagent_containers/carton
+	/// Where it is in the job: 0 the carton in, 1 the mix button, 2 the shaking, 3 the butter taken, 4 the carton out, 5 the grinder's beaker back.
 	var/phase = 0
+	/// Clicks spent waiting for it to finish.
 	var/waited = 0
 	var/taken = 0
+	/// What was on the grinder's tile before.
 	var/list/before_food
 
 /datum/bot_step/paced/kt_grinder/start(datum/bot_brain/bot)
@@ -1409,8 +1520,11 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	max_clicks = 80
 	var/datum/bot_way/way
 	var/obj/structure/table/table
+	/// How many of the product were about the table before, to see that the click added one.
 	var/before = 0
+	/// Whether the work (the Make click, a slice, a roll, a pour) has been done.
 	var/done = FALSE
+	/// Whether a craft came out right.
 	var/made_ok = FALSE
 
 /datum/bot_step/paced/kt_table/start(datum/bot_brain/bot)
@@ -1471,6 +1585,8 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			return mix_click(bot)
 	return FALSE
 
+/// The crafting menu's Make for the way's recipe (construct_item()): the parts out of the bag, the table and its tools, laid out at
+/// the cook's feet.
 /datum/bot_step/paced/kt_table/proc/craft_click(datum/bot_brain/bot)
 	var/datum/bot_goal/fetch_ingredient/kitchen_task/G = bot.current_goal
 	var/datum/crafting_recipe/R = way.dish?.recipe
@@ -1630,11 +1746,15 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/list/engine_made
 	/// dish -> when it's worth trying again after it didn't come out
 	var/list/engine_resting
+	/// Until when an order isn't tried again: set when the cook gave one up (cook_recipe/on_give_up()). It makes what it would anyway meanwhile.
+	var/engine_order_retry_at = 0
 
+/// Notes a dish made, for the next pick: something it hasn't made yet is more interesting.
 /datum/bot_brain/proc/engine_dish_made(datum/bot_dish/dish)
 	LAZYSET(engine_made, dish, LAZYACCESS(engine_made, dish) + 1)
 	bot_log(src, "made [dish.name]")
 
+/// Notes a dish that didn't come out: left alone ten minutes (engine_resting) for the menu.
 /datum/bot_brain/proc/engine_dish_failed(datum/bot_dish/dish)
 	LAZYSET(engine_resting, dish, world.time + 10 MINUTES)
 	bot_log(src, "didn't manage [dish.name]")
@@ -1714,6 +1834,7 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 /datum/bot_brain
 	/// What people have asked the cook for and not had yet, as the calls they came in (bot_request.detail is the dish, or a kind of dish).
 	var/list/food_orders
+	/// Which kind of dish is the special at what time (engine_special()): a different one for each cook.
 	var/engine_special_offset = 0
 	/// Crop -> when this cook last asked Botany for it
 	var/list/engine_asked_botany
@@ -1721,7 +1842,9 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 	var/next_food_ask = 0
 	/// The menu the cook worked out, and when
 	var/list/engine_menu
+	/// When the menu was last worked out.
 	var/engine_menu_time = -1
+	/// A line about how the last menu came out, for the log.
 	var/engine_menu_note
 
 /// The next order worth cooking: asked for in the last few minutes, by somebody who's still about.
@@ -1976,6 +2099,8 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 /// not what there's one of out already, and a bit of what it hasn't made lately. Null when there's nothing to make or nowhere to make it.
 /datum/bot_brain/proc/engine_dish_goal(datum/bot_request/order)
 	bot_cookbook_init()
+	if(order && world.time < engine_order_retry_at)
+		return null //it has only just given one up: not straight at the next, nor the same again; the order waits (it lapses after eight minutes)
 	var/obj/structure/table/prep = find_prep_table()
 	if(!prep || !find_serving_table())
 		return null
@@ -2014,4 +2139,13 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 
 #undef BOT_ENGINE_DEPTH
 #undef BOT_ENGINE_THINKS_OF
+#undef BOT_ENGINE_ORDER_RETRY
 #undef BOT_ENGINE_MAX_ERRANDS
+#undef BOT_ENGINE_HAVE
+#undef BOT_WAY_MICROWAVE
+#undef BOT_WAY_PROCESS
+#undef BOT_WAY_ROLL
+#undef BOT_WAY_SLICE
+#undef BOT_WAY_MIX
+#undef BOT_WAY_CRAFT
+#undef BOT_WAY_GRIND

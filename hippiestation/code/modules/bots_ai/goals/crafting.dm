@@ -7,6 +7,9 @@
 //  - a spear: restraints, a glass shard and a rod. Only with a shard to hand: there are one to six on a whole map.
 //  - a spiked bat: a baseball bat and five rods.
 // Made in a hurry with a suit about (goals/fight_the_suit.dm), or ahead of time in a quiet shift, just in case.
+//
+// Entry points: /datum/bot_goal/craft (a recipe type, and whether to keep the result in hand) is assigned by fight_the_suit.dm;
+// make_from_stack() is called by the goals that need a part made from a stack (goals/engineering_projects.dm: an APC frame from metal).
 
 /// The recipe datum the crafting menu uses, by type.
 /proc/bot_crafting_recipe(recipe_type)
@@ -127,6 +130,7 @@
 /datum/bot_goal/craft
 	lawful = TRUE
 	doing = "making something"
+	/// The crafting menu's recipe being made (/datum/crafting_recipe type).
 	var/recipe_type
 	/// Kept in hand for a fight that's on now, rather than put in the bag for later.
 	var/keep_in_hand = FALSE
@@ -159,6 +163,7 @@
 /datum/bot_goal/craft/on_give_up(datum/bot_brain/bot)
 	pick_up_laid_out(bot)
 
+/// Takes back what it laid out at its feet for a craft that went no further, and puts it away.
 /datum/bot_goal/craft/proc/pick_up_laid_out(datum/bot_brain/bot)
 	for(var/obj/item/I as anything in laid_out)
 		if(QDELETED(I) || !isturf(I.loc) || get_dist(bot.owner, I) > 1)
@@ -172,6 +177,7 @@
 
 /// Each part it's short of: made from what it has (restraints from cable, rods from metal), or else fetched, once.
 /datum/bot_step/get_craft_parts
+	/// The parts already sent for, each once.
 	var/list/fetched
 
 /datum/bot_step/get_craft_parts/execute(datum/bot_brain/bot)
@@ -399,6 +405,7 @@
 /datum/bot_step/paced/break_barricade
 	max_clicks = 30
 	var/obj/structure/barricade/wooden/barricade
+	/// Its tile (the planks fall there).
 	var/turf/where
 
 /datum/bot_step/paced/break_barricade/start(datum/bot_brain/bot)

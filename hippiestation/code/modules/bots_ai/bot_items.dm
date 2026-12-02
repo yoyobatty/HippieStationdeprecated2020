@@ -261,6 +261,11 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		if(I != heading_for && !(I in view(5, owner)))
 			continue
 		if(pursuing_kind != "follow" || pursue_target != I)
+			// Its value on the list is when to try the walk again: one that doesn't start (no way there, in sight across a window) was begun
+			// afresh on every look, 24 repaths in two seconds for a cook at the bar with a bowl down in the kitchen (bm5_ev1, run2)
+			if(set_down_items[I] > world.time)
+				continue
+			set_down_items[I] = world.time + 5 SECONDS
 			pursue(I, "follow", force = TRUE)
 		return TRUE
 	UNSETEMPTY(set_down_items)

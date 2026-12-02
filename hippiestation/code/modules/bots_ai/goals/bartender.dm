@@ -6,10 +6,19 @@
 // machine puts it in (chem_dispenser/attackby()), the machine's button pours, taking the glass out
 // again hands it back (replace_beaker()); the two mix in the glass; the glass on the bar counter sets
 // it down.
+//
+// How a Bartender comes to do this: /datum/bot_duty/bartender (BOT_DUTY_WORK, run by run_duties() from handle_wander(), bot_brain.dm) picks
+// what to mix: what somebody asked for first (next_bar_order(), goals/orders.dm), then a regular's usual, then whatever the bar has poured
+// least (pick_drink_to_mix()), and starts a mix_drink goal; each drink chains the next (continue_bar_round()). With the counter stocked
+// (BOT_BAR_COUNTER_TARGET drinks out) it goes and stands behind the bar by the machines (start_minding_bar()). Once a shift it puts the
+// bar sign on (name_the_bar). The extras (empties, drinks to go, the kitchen pass, keeping order in a fight) are in bartender_extras.dm.
 
 /// The bar is stocked enough with this many drinks out.
 #define BOT_BAR_COUNTER_TARGET 4
+/// How far from itself a bartender looks for a dispenser, a glass or a table.
 #define BOT_BAR_REACH 30
+/// A radio order from somebody further off than this (tiles) is carried over to them once it's mixed (bartender_extras.dm start_drink_to_go()).
+#define BOT_DRINK_TO_GO_DIST 12
 
 /datum/bot_drink
 	var/name
@@ -42,6 +51,8 @@
 
 GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
+/// Every hand-written drink as a datum (GLOB.bot_bar_menu); the planner's own (reaction_planner.dm) are made up from the game's
+/// recipes instead.
 /proc/init_bot_bar_menu()
 	. = list()
 	for(var/path in subtypesof(/datum/bot_drink))
@@ -50,11 +61,15 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		. += new path
 
 /datum/bot_brain
+	/// Dispenser, glass table turf or bar sign turf -> world.time before it's worth another try: somewhere it couldn't get to or got
+	/// nothing from.
 	var/list/bar_blocked
+	/// Drinks it has put out on the bar this shift, for the Bot Shift report.
 	var/drinks_served = 0
 	/// Drinks mixed because somebody asked for them (goals/orders.dm).
 	var/orders_filled = 0
 
+/// Whether this bot tends the bar: a Bartender, or one covering for one (work_role(), bot_hopping.dm).
 /datum/bot_brain/proc/is_bartender_job()
 	return work_role() == "Bartender"
 
@@ -83,6 +98,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		best_dist = dist
 	return best
 
+/// A drinking glass it has on it with nothing in it, or null (not a shot glass).
 /datum/bot_brain/proc/carried_empty_glass()
 	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in owner.GetAllContents())
 		if(!istype(G, /obj/item/reagent_containers/food/drinks/drinkingglass/shotglass) && !G.reagents.total_volume)
@@ -152,6 +168,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 			return TRUE
 	return FALSE
 
+/// How many poured drinks are out on the bar's tables.
 /datum/bot_brain/proc/drinks_on_bar()
 	. = 0
 	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G as anything in bot_instances_of(/obj/item/reagent_containers/food/drinks/drinkingglass))
@@ -212,6 +229,25 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 			return FALSE
 	return TRUE
 
+/// Whether it has a way to the dispensers the drink takes, by its own doors. One it hasn't is left alone three minutes (bar_blocked), as a
+/// glass it can't get to is (nearest_reachable_bar_thing()). A bartender who'd lost its ID (a job-hopper that left the card behind) had no
+/// way through the bar's doors to the dispensers, and started a drink, took a glass, walked up to the counter and gave the drink up, over
+/// and over: 23 times in 16 minutes (batch bm5_ev1, run1 Ash Kowalski, "no path to the floor (Officer Beersky's)").
+/datum/bot_brain/proc/can_reach_dispensers_for(datum/bot_drink/D)
+	var/list/checked = list()
+	for(var/reagent_type in D.pours)
+		var/obj/machinery/chem_dispenser/dispenser = find_bar_dispenser(reagent_type)
+		if(!dispenser)
+			return FALSE
+		if(dispenser in checked)
+			continue
+		checked += dispenser
+		if(!can_walk_lawfully_to(dispenser))
+			LAZYSET(bar_blocked, dispenser, world.time + 3 MINUTES)
+			bot_log(src, "no way to [dispenser] by my own doors - leaving the bar's drinks for a few minutes")
+			return FALSE
+	return TRUE
+
 // ---------------------------------------------------------------------------------------------
 // The round
 // ---------------------------------------------------------------------------------------------
@@ -240,6 +276,8 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	// A bar it can't get to (the air gone out of it, or shut in somewhere else) is no bar to tend.
 	if(!D || !counter || (!bot.carried_empty_glass() && !bot.find_glass_source()) || !bot.can_walk_lawfully_to(counter))
 		return FALSE
+	if(!bot.can_reach_dispensers_for(D))
+		return FALSE
 	var/datum/bot_goal/mix_drink/G = new(D)
 	G.order = order
 	G.usual = bot.bar_usual_for == D
@@ -248,6 +286,8 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 		LAZYSET(bot.bar_usual_until, D.name, world.time + 3 MINUTES) //they're not on their third
 	return started
 
+/// Straight on to the next drink when one's served, as a bartender in the middle of a round does: a slacker (low diligence) less
+/// reliably.
 /datum/bot_brain/proc/continue_bar_round()
 	if(prob((1 - diligence) * 40))
 		return
@@ -312,7 +352,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 				LAZYSET(bot.bar_regulars, order.caller_ref, usual_drink)
 		var/mob/living/who = order.caller_ref?.resolve()
 		// Somebody who radioed it in from elsewhere: carried over to them (goals/bartender_extras.dm)
-		if(ishuman(who) && !bot.in_bar(who) && who.z == bot.owner.z && get_dist(who, bot.owner) > 12 && glass && !QDELETED(glass))
+		if(ishuman(who) && !bot.in_bar(who) && who.z == bot.owner.z && get_dist(who, bot.owner) > BOT_DRINK_TO_GO_DIST && glass && !QDELETED(glass))
 			var/line = "[capitalize(drink.name)] for [who.first_name()] - I'll bring it over."
 			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
 			bot_log(bot, "said \"[line]\"")
@@ -346,6 +386,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
 /// An empty glass in hand: one already carried, or fetched - an empty off the counter, or a new one from the Booze-O-Mat.
 /datum/bot_step/get_glass
+	/// Whether it has sent for a glass already (a second go at the same errand isn't made).
 	var/fetched = FALSE
 
 /datum/bot_step/get_glass/execute(datum/bot_brain/bot)
@@ -465,6 +506,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 
 #undef BOT_BAR_COUNTER_TARGET
 #undef BOT_BAR_REACH
+#undef BOT_DRINK_TO_GO_DIST
 
 // ---------------------------------------------------------------------------------------------
 // The bar's sign
@@ -531,7 +573,9 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 /datum/bot_step/paced/name_bar_sign
 	max_clicks = 2
 	var/obj/structure/sign/barsign/sign
+	/// Whether it has read down the sign's list of names.
 	var/read = FALSE
+	/// Whether the sign took a name.
 	var/named = FALSE
 
 /datum/bot_step/paced/name_bar_sign/start(datum/bot_brain/bot)

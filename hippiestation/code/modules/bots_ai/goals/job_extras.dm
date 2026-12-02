@@ -4,6 +4,11 @@
 // Measured over 18 shifts (tools/bot_gym/job_time.py): the Quartermaster was at work 7% of its shift, the Cargo Technician 17%.
 // Nothing of Cargo's looked at the bounty board: a Nanotrasen bounty pays 1,000-12,000 credits into the Cargo budget (cargo/bounty.dm),
 // the same budget that goes short for the crates people ask for, and not one was ever filled or claimed.
+//
+// Entry points, all duties run by run_duties() (bot_duties.dm): bounty_work (Cargo Technician, Quartermaster), bounty_help (a Cook,
+// Botanist, Scientist, Roboticist, RD or Miner asked for what Cargo's bounty wants), ward_round (doctors between patients), entertain
+// (Clown, Mime), patrol (Security and the Detective, in the halls). The Detective's questions, the forensic report, assault cases and the
+// Lawyer's answer are started from goals/detective.dm and goals/quiet_jobs.dm.
 
 // ---------------------------------------------------------------------------------------------
 // Cargo: the bounty board
@@ -45,19 +50,27 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	var/datum/bounty/item/bounty
 	/// The types it's looking for (the top of what the bounty accepts)
 	var/list/roots
+	/// When the plan was made (world.time): it's let go after BOT_BOUNTY_LIFE.
 	var/made = 0
-	/// Weakrefs of what's been set down in the bay, and what's been put aboard the shuttle
+	/// Weakrefs of what's been set down in the bay.
 	var/list/staged
+	/// Weakrefs of what's been carried aboard the supply shuttle.
 	var/list/aboard
+	/// Errands for this bounty given up on: enough and it's dropped (BOT_BOUNTY_FAILS).
 	var/fails = 0
 	/// A crate that holds what's wanted, to order when there isn't enough about: the pack, how many, and how many are on order
 	var/datum/supply_pack/order_pack
+	/// Crates of the pack to order for it.
 	var/crates_needed = 0
+	/// Crates already on order.
 	var/ordered = 0
 	/// What a department might have that Cargo can't get at itself: the jobs asked, the channel it was asked on, and when
 	var/list/ask_jobs
+	/// The radio channel the departments were asked on.
 	var/ask_freq
+	/// What the departments were asked on it.
 	var/ask_label
+	/// When they were asked (world.time).
 	var/asked_at = 0
 
 /datum/bot_bounty_plan/New(datum/bounty/item/B, list/R)
@@ -96,8 +109,11 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 /// The types at the top of what a bounty accepts, the items among them. Worked out once: checking every type against every other was 90,000
 /// ispath() calls for a bounty that takes a kind of soup or pie, and a look at the board a measured half a tick.
 /datum/bounty/item
+	/// bot_roots() worked out once for the bounty.
 	var/list/bot_roots_cache
 
+/// The types at the top of what the bounty accepts, the items among them (see the note above): worked out once, kept in
+/// bot_roots_cache.
 /datum/bounty/item/proc/bot_roots()
 	if(bot_roots_cache)
 		return bot_roots_cache
@@ -226,6 +242,8 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 		best_crates = crates
 	return best ? list(best, best_crates) : null
 
+/// The bounty on the board to work, or null: one with few enough left to find (BOT_BOUNTY_MOST) that the station has the things for, a
+/// crate that holds them it can order, or a department to ask for them, the best paying first.
 /datum/bot_brain/proc/pick_bounty()
 	if(!length(GLOB.bounties_list))
 		setup_bounties()
@@ -337,6 +355,7 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 		return null
 	return I
 
+/// On to the next errand of the bounty (a carry, a claim), or for a helper only to the Cargo desk with what it found.
 /datum/bot_brain/proc/continue_bounty_work()
 	if(!is_cargo_job()) //somebody lending a hand brings its find to the Cargo desk and no further
 		continue_goal_chain(CALLBACK(src, PROC_REF(set_down_bounty_find)))
@@ -781,6 +800,7 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 /datum/bot_brain
 	/// Area -> when it was found not to be somewhere it can go
 	var/list/wards_blocked
+	/// Not another word of "anybody hurt?" at a stop before this.
 	var/next_ward_call = 0
 	/// Percent chance it runs the analyzer over somebody at a stop (a Bot Gym scenario says 100)
 	var/ward_checkup_odds = 35
@@ -895,6 +915,7 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 /datum/bot_goal/ward_round
 	lawful = TRUE
 	doing = "going round the station looking for anybody hurt"
+	/// The rooms of the round, nearest first.
 	var/list/stops
 
 /datum/bot_goal/ward_round/New(list/L)
@@ -918,11 +939,15 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 	max_clicks = 80
 	var/at = 1
 	var/tries = 0
+	/// Not another look about for anybody hurt before this.
 	var/next_look = 0
+	/// Not another look at whether Medbay wants a doctor before this.
 	var/next_back = 0
+	/// Whether it has said its word ("Anyone need a doctor?") on this round.
 	var/spoke = FALSE
 	/// One check-up with the analyzer a round, on somebody who isn't hurt (the ones who are end the round): whether it's been done, and who it's on
 	var/checked = FALSE
+	/// Who it's running the analyzer over on this round.
 	var/mob/living/carbon/human/checkup
 
 /datum/bot_step/paced/ward_stops/start(datum/bot_brain/bot)
@@ -1040,8 +1065,11 @@ GLOBAL_LIST_EMPTY(bot_ward_visited)
 
 /datum/bot_step/paced/question_witnesses
 	max_clicks = 20
+	/// Who it has put a question to.
 	var/list/asked
+	/// Who a witness named as the killer.
 	var/mob/living/carbon/human/suspect
+	/// The witness who named them.
 	var/mob/living/carbon/human/told_by
 
 /datum/bot_step/paced/question_witnesses/start(datum/bot_brain/bot)
@@ -1352,6 +1380,8 @@ GLOBAL_LIST_INIT(bot_clown_rehearsals, list("practises a pratfall, carefully.", 
 		return
 	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_answer_the_lawyer), WEAKREF(answerer.owner), WEAKREF(lawyer), WEAKREF(client)), rand(4 SECONDS, 8 SECONDS))
 
+/// A Security officer's answer to a lawyer's radio call about a client, a few seconds after it (the weakrefs are of the answerer, the
+/// lawyer and the client).
 /proc/bot_answer_the_lawyer(datum/weakref/answerer_ref, datum/weakref/lawyer_ref, datum/weakref/client_ref)
 	var/mob/living/carbon/human/answerer = answerer_ref.resolve()
 	var/mob/living/carbon/human/lawyer = lawyer_ref.resolve()
@@ -1553,6 +1583,7 @@ GLOBAL_LIST_INIT(bot_patrol_places, list("Hallway", "Dormitories", "Cafeteria", 
 GLOBAL_LIST_EMPTY(bot_patrol_visited)
 
 /datum/bot_brain
+	/// Rooms it found it couldn't walk to: not looked at again for a while.
 	var/list/patrol_blocked
 
 /// The places on a round: the least recently looked in of the halls and common rooms, one spot in each that it can walk to by its own
@@ -1623,6 +1654,7 @@ GLOBAL_LIST_EMPTY(bot_patrol_visited)
 /datum/bot_goal/patrol
 	lawful = TRUE
 	doing = "on patrol"
+	/// The places of the round, nearest first.
 	var/list/stops
 
 /datum/bot_goal/patrol/New(list/L)
@@ -1675,3 +1707,10 @@ GLOBAL_LIST_EMPTY(bot_patrol_visited)
 	bot.pursue(stop, "follow", force = TRUE)
 	wait_for = 8
 	return TRUE
+
+#undef BOT_BOUNTY_MOST
+#undef BOT_BOUNTY_LIFE
+#undef BOT_BOUNTY_LOOK_GAP
+#undef BOT_BOUNTY_HOLD
+#undef BOT_BOUNTY_KEEP
+#undef BOT_BOUNTY_ASK_WAIT
