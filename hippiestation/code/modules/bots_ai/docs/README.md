@@ -51,6 +51,11 @@ The skill `.claude/skills/bot-ai-testing/SKILL.md` (main checkout) is the workfl
 gym scenario that fails before the change and passes after (`tools/bot_gym/ab_gym.sh`), compile with 0 errors and lint with nothing new,
 then a full gym and a shift batch. Each area guide lists its scenarios and the command to run them.
 
+Scenarios that pass only some of the time, by design (don't A/B on them, and don't read one failure as a regression): the capstones
+(`gym/scenarios_capstone.dm` and capstone 9 in `scenarios_wave1.dm`: hard jobs measured at about one success in three), the duels and
+the swordsman and nanosuit fights (combat odds), and the breeding checks (a generation's stats are a dice roll). Station-wide scenarios
+(the armory, red alert, the supermatter swaps) share globals with every arena: run them alone, by name.
+
 Notes that keep the code readable:
 - Comments say why, with the evidence (which shift, which bot, what happened), in plain English. Keep them when you change the code.
 - A `///` doc goes where a proc does something you couldn't guess from its name; a framework override (`resolve_target`, `on_give_up`,
