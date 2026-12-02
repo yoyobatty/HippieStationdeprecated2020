@@ -427,6 +427,8 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 			return op_hold() //one of us has it
 		if(istype(carrier.loc, /obj/machinery) || istype(carrier.loc, /obj/structure/closet)) //a sleeper, say: out they come first
 			return assign_goal(new /datum/bot_goal/op_eject(carrier.loc))
+		if(LAZYACCESS(robust_rested, WEAKREF(carrier)) > world.time)
+			return op_hold() //couldn't get to them a moment ago: not the same try again at once
 		return assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, carrier))
 	return assign_goal(new /datum/bot_goal/op_grab_disk(disk))
 
@@ -436,7 +438,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	if(!find_usable_gun() && !find_carried_tool(/obj/item/melee/transforming/energy/sword))
 		return FALSE
 	for(var/mob/living/carbon/human/H in view(BOT_OPS_GUARD, owner))
-		if(H.stat != CONSCIOUS || H.handcuffed || !bot_is_officer(H) || on_my_side(H))
+		if(H.stat != CONSCIOUS || H.handcuffed || !bot_is_officer(H) || on_my_side(H) || LAZYACCESS(robust_rested, WEAKREF(H)) > world.time)
 			continue
 		if(assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, H)))
 			bot_log(src, "taking on [H] before they take us")
@@ -449,7 +451,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 	if(QDELETED(N))
 		return op_hunt_crew()
 	for(var/mob/living/carbon/human/H in view(BOT_OPS_GUARD, N))
-		if(H.stat != DEAD && !H.bot_brain?.op_team && !is_nuclear_operative(H) && assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, H)))
+		if(H.stat != DEAD && !H.bot_brain?.op_team && !is_nuclear_operative(H) && LAZYACCESS(robust_rested, WEAKREF(H)) <= world.time && assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, H)))
 			return TRUE
 	if(get_dist(owner, N) > BOT_OPS_HOLD)
 		return assign_goal(new /datum/bot_goal/op_board(N))
@@ -458,7 +460,7 @@ GLOBAL_DATUM(bot_nuke_team, /datum/bot_nuke_team)
 /// Nothing to arm and nothing to guard: whoever's about.
 /datum/bot_brain/proc/op_hunt_crew()
 	for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, owner))
-		if(H.stat != DEAD && !H.bot_brain?.op_team && !is_nuclear_operative(H) && assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, H)))
+		if(H.stat != DEAD && !H.bot_brain?.op_team && !is_nuclear_operative(H) && LAZYACCESS(robust_rested, WEAKREF(H)) <= world.time && assign_goal(new /datum/bot_goal/traitor_kill/robust/op_disk(null, H)))
 			return TRUE
 	return FALSE
 
@@ -811,7 +813,9 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 		return GOAL_STEP_FAIL
 	bot.op_team.launched = TRUE
 	log_game("BOT OPS: launched for [dock]")
-	bot_say(bot.owner, pick(";Here we go.", ";Launching. Weapons ready.", ";Moving out. Get the disk."))
+	// On the team's own channel, and "in character": a plain bot_say() from somebody gone_loud() is swapped for a threat (bot_say()), which is
+	// all these three lines ever were, and on the common channel it would tell the crew the plan.
+	bot_say(bot.owner, ":t [pick("Here we go.", "Launching. Weapons ready.", "Moving out. Get the disk.")]", TRUE)
 	return GOAL_STEP_SUCCESS
 
 // ---------------------------------------------------------------------------------------------
@@ -831,8 +835,11 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/close_in(), new /datum/bot_step/paced/strike/robust(), new /datum/bot_step/op_take_disk())
 	return list(S)
 
+/// No chain of victims for an operative: op_business() decides again, and not on the same one (an officer behind a door it can't get
+/// through was the nearest in view each time).
 /datum/bot_goal/traitor_kill/robust/op_disk/on_give_up(datum/bot_brain/bot)
-	return //no chain of victims for an operative: op_business() decides again
+	if(mark_ref)
+		LAZYSET(bot.robust_rested, mark_ref, world.time + BOT_ANTAG_TARGET_REST)
 
 /datum/bot_goal/traitor_kill/robust/op_disk/on_success(datum/bot_brain/bot)
 	return
@@ -864,7 +871,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 		bot.try_pickup_target(disk)
 	if(!(disk in bot.owner.GetAllContents()))
 		return GOAL_STEP_FAIL
-	bot_say(bot.owner, pick(";Got the disk.", ";Disk secured. Heading to the nuke.", ";I have the disk!"))
+	bot_say(bot.owner, ":t [pick("Got the disk.", "Disk secured. Heading to the nuke.", "I have the disk!")]", TRUE) //the team's channel, as at the launch
 	bot.put_away(disk)
 	return GOAL_STEP_SUCCESS
 
@@ -999,7 +1006,7 @@ GLOBAL_LIST_INIT(bot_op_shopping, list(/obj/item/gun/ballistic/automatic/c20r, /
 			if(N.timing)
 				log_game("BOT OPS: [bot.owner] armed the nuke at [AREACOORD(N)]")
 				GLOB.bot_shift?.note("[bot.owner.real_name] armed the nuke") //gym/bot_shift.dm: on the shift's own clock
-				bot_say(bot.owner, pick(";Nuke's armed. Hold the shuttle.", ";It's armed. Nobody gets near it.", ";Armed. Ninety seconds."))
+				bot_say(bot.owner, ":t [pick("Nuke's armed. Hold the shuttle.", "It's armed. Nobody gets near it.", "Armed. Ninety seconds.")]", TRUE)
 			return FALSE
 	return TRUE
 

@@ -98,3 +98,8 @@
 #define BLOB_TACTIC_SPRAY (1<<2)
 /// Shrugs off explosions: no bomb on it
 #define BLOB_TACTIC_NO_BOMB (1<<3)
+
+// bm5 antags
+/// How long a wizard or an operative leaves somebody it couldn't get to alone before it picks them again (robust_rested, goals/wizard.dm,
+/// goals/nuke_ops.dm): the nearest man in view behind a door it won't force was picked again the moment the goal was dropped
+#define BOT_ANTAG_TARGET_REST (30 SECONDS)

@@ -113,7 +113,7 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 	var/mob/living/carbon/human/V
 	var/best_dist
 	for(var/mob/living/carbon/human/H in view(BOT_SIGHT_RANGE, owner))
-		if(H == owner || H.stat == DEAD || H.bot_brain?.bot_wizard || iswizard(H))
+		if(H == owner || H.stat == DEAD || H.bot_brain?.bot_wizard || iswizard(H) || LAZYACCESS(robust_rested, WEAKREF(H)) > world.time)
 			continue
 		var/dist = get_dist(owner, H)
 		if(!V || dist < best_dist)
@@ -121,7 +121,7 @@ GLOBAL_LIST_INIT(bot_wizard_clothes, typecacheof(list(/obj/item/clothing/suit/wi
 			best_dist = dist
 	if(!V) //nobody in sight: off to wherever there's somebody
 		for(var/mob/living/carbon/human/H in GLOB.carbon_list)
-			if(H == owner || H.stat == DEAD || H.z != owner.z || H.bot_brain?.bot_wizard || iswizard(H) || !H.mind?.assigned_role)
+			if(H == owner || H.stat == DEAD || H.z != owner.z || H.bot_brain?.bot_wizard || iswizard(H) || !H.mind?.assigned_role || LAZYACCESS(robust_rested, WEAKREF(H)) > world.time)
 				continue
 			var/dist = get_dist(owner, H)
 			if(!V || dist < best_dist)
@@ -412,8 +412,11 @@ GLOBAL_LIST_INIT(bot_wizard_no_landing, typecacheof(list(/area/engine/engineerin
 	S.steps = list(new /datum/bot_step/paced/close_in(), new /datum/bot_step/paced/strike/robust())
 	return list(S)
 
+/// wizard_business() decides again, and not on the same one: somebody it couldn't get to (a door it won't force) was the nearest in view again
+/// and again, a goal given up every few seconds for as long as they stood there.
 /datum/bot_goal/traitor_kill/robust/wizard/on_give_up(datum/bot_brain/bot)
-	return //wizard_business() decides again
+	if(mark_ref)
+		LAZYSET(bot.robust_rested, mark_ref, world.time + BOT_ANTAG_TARGET_REST)
 
 /datum/bot_goal/traitor_kill/robust/wizard/on_success(datum/bot_brain/bot)
 	return

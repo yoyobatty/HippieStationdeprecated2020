@@ -938,6 +938,11 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /datum/bot_brain/proc/medical_kept_out_of(obj/machinery/door/D)
 	if(!(work_role() in GLOB.medical_positions))
 		return FALSE
+	// Not a traitor doctor: the courtesy is a doctor's on a call. One who'd killed the Head of Security in his office and was shut in it (a
+	// dead door) "asked to be let in" with a doctor's line at every door out, each one failing a moment later: 91 tool-fetch goals in 3 seconds
+	// (bm5_ev1 run9, Wren Gallagher).
+	if(bot_traitor)
+		return FALSE
 	var/area/beyond = get_area(get_step(D, get_dir(owner, D))) || get_area(D)
 	var/list/needs = list()
 	if(islist(D.req_access))
