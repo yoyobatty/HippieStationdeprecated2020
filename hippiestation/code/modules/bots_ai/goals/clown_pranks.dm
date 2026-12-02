@@ -125,21 +125,17 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 /datum/bot_goal/clown_pie
 	lawful = TRUE
 	doing = "getting somebody with a cream pie"
-	/// Who it's after.
 	var/datum/weakref/mark_ref
 
-/// Getting `mark` with a pie.
 /datum/bot_goal/clown_pie/New(mob/living/carbon/human/mark)
 	. = ..()
 	mark_ref = WEAKREF(mark)
 	target = mark
 
-/// The mark, while they're still a fair one.
 /datum/bot_goal/clown_pie/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/mark = mark_ref?.resolve()
 	target = bot.fair_prank_mark(mark) ? mark : null
 
-/// One staged job (staged_work()).
 /datum/bot_goal/clown_pie/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
@@ -230,12 +226,10 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	lawful = TRUE
 	doing = "drawing on the floor"
 
-/// Drawing on `T`.
 /datum/bot_goal/crayon_art/New(turf/T)
 	. = ..()
 	target = T
 
-/// One staged job (staged_work()).
 /datum/bot_goal/crayon_art/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
@@ -289,7 +283,6 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	interval_min = 900
 	interval_max = 2400
 
-/// A locker in a hallway to hide in: takes it on.
 /datum/bot_duty/clown_ambush/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_prank)
 		return FALSE
@@ -323,15 +316,12 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "hiding in a locker"
-	/// When it shut the door on itself.
 	var/hid_at
 
-/// Hiding in `C`.
 /datum/bot_goal/locker_ambush/New(obj/structure/closet/C)
 	. = ..()
 	target = C
 
-/// One staged job (staged_work()).
 /datum/bot_goal/locker_ambush/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())

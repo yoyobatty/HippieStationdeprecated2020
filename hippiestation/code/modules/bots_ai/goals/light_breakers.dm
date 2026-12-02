@@ -128,7 +128,6 @@
 	interval_max = 900
 	priority = 5
 
-/// An APC it knows of with its lighting off (find_tripped_apc()): goes to put it back.
 /datum/bot_duty/light_breakers/try_start(datum/bot_brain/bot)
 	var/obj/machinery/power/apc/A = bot.find_tripped_apc()
 	var/list/plan = bot.breaker_plan
@@ -141,7 +140,6 @@
 	doing = "putting the lights back on"
 	/// Where to stand to ask the AI to open up, and the door: null if there's no asking to be done
 	var/turf/door_step
-	/// The door it's to ask the AI to open.
 	var/datum/weakref/door_ref
 
 /// Resetting `A`'s lighting. `plan` is where to ask the AI to open up, if its own ID won't.
@@ -152,7 +150,6 @@
 		door_step = plan[1]
 		door_ref = WEAKREF(plan[2])
 
-/// The APC, unless it's gone.
 /datum/bot_goal/reset_light_breaker/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
@@ -178,14 +175,10 @@
 /// little apart, then it gives the job up for now.
 /datum/bot_step/paced/ask_ai_to_open
 	max_clicks = 4
-	/// When it stops waiting at the door.
 	var/until = 0
-	/// When it last asked.
 	var/asked_at = -INFINITY
-	/// How many times it has asked.
 	var/asks = 0
 
-/// Gives itself 70 seconds, nothing asked yet.
 /datum/bot_step/paced/ask_ai_to_open/start(datum/bot_brain/bot)
 	until = world.time + 70 SECONDS
 	asked_at = -INFINITY
@@ -232,7 +225,6 @@
 	if(target)
 		LAZYSET(bot.breaker_blocked, REF(target), world.time + 10 MINUTES)
 
-/// It has an APC to go to.
 /datum/bot_strategy/light_breaker/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
@@ -244,7 +236,6 @@
 	/// The lighting's been set (or somebody else got there first): only the lock is left.
 	var/set_it = FALSE
 
-/// It has to be beside the APC.
 /datum/bot_step/paced/reset_light_breaker/start(datum/bot_brain/bot)
 	unlocked_it = FALSE
 	set_it = FALSE
@@ -282,7 +273,6 @@
 		A.togglelock(bot.owner)
 	return FALSE
 
-/// A success if the lighting's back on auto.
 /datum/bot_step/paced/reset_light_breaker/finish(datum/bot_brain/bot)
 	var/obj/machinery/power/apc/A = bot.current_goal?.target
 	if(!istype(A) || QDELETED(A) || A.lighting < 2)

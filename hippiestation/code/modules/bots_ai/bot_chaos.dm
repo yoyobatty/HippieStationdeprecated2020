@@ -19,7 +19,6 @@
 
 /// How much trouble the crew gets up to, this round.
 GLOBAL_VAR_INIT(bot_chaos_level, 0)
-/// The director.
 GLOBAL_DATUM_INIT(bot_chaos, /datum/bot_chaos, new)
 
 /// What starts a quarrel.
@@ -54,7 +53,6 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 	return CONFIG_GET(number/bot_chaos)
 
 /datum/bot_chaos
-	/// The director has an incident set up already.
 	var/running = FALSE
 	/// What's been arranged: incident -> how many times. What's been done about it: bot_tally() -> how many times. For the Bot Shift report.
 	var/list/incidents = list()
@@ -202,17 +200,14 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 			return TRUE
 	return FALSE
 
-/// Going for what `mark` has on them.
 /datum/bot_goal/tide/pickpocket/New(mob/living/carbon/human/mark)
 	. = ..()
 	target = mark
 
-/// The mark, unless they're gone.
 /datum/bot_goal/tide/pickpocket/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
 
-/// Walk up, then open the strip menu on a pocket.
 /datum/bot_goal/tide/pickpocket/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/tide/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/pickpocket())
@@ -258,7 +253,6 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 			return TRUE
 	return FALSE
 
-/// Has the director start when the round does.
 /datum/controller/subsystem/ticker/Initialize(timeofday)
 	. = ..()
 	OnRoundstart(CALLBACK(GLOB.bot_chaos, TYPE_PROC_REF(/datum/bot_chaos, round_started)))

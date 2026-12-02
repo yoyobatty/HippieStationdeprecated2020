@@ -75,7 +75,6 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	/// A gym scenario's pick of what it talks about
 	var/thread_topic_wanted
 
-/// Lets both of them go on their way.
 /datum/bot_thread/Destroy()
 	if(a?.thread == src)
 		a.thread = null

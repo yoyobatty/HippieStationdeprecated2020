@@ -59,7 +59,6 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 	var/next_answer_time = 0
 	/// Lines taken in this second (on_heard_speech()): a person in a flood of chatter follows a few lines a second, not hundreds
 	var/heard_this_second = 0
-	/// When the second it's counting lines in (heard_this_second) ends.
 	var/heard_second_ends = 0
 
 /// Lines a second a bot takes in. The busiest seconds of four played rounds had 6-9 lines said or radioed on the whole station
@@ -1095,29 +1094,24 @@ GLOBAL_LIST_INIT(bot_place_words, list(
 	/// Told it can go.
 	var/dismissed = FALSE
 
-/// Following `leader`: its line for what it's doing says so.
 /datum/bot_goal/tag_along/New(mob/living/leader)
 	. = ..()
 	target = leader
 	doing = "following [leader] about"
 
-/// Nothing to work out: the leader is the target, set in New().
 /datum/bot_goal/tag_along/resolve_target(datum/bot_brain/bot)
 	return //set in New()
 
-/// One paced step: keep up with them.
 /datum/bot_goal/tag_along/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/tag_along/S = new
 	S.steps = list(new /datum/bot_step/paced/tag_along())
 	return list(S)
 
-/// Always: following somebody needs nothing.
 /datum/bot_strategy/tag_along/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
 /// Keeps a couple of steps behind the leader, re-routing as they move, until dismissed or it's been long enough.
 /datum/bot_step/paced/tag_along
-	/// When it stops following them of its own accord.
 	var/until = 0
 	/// Where the leader was when it last set off for them: a new route only once they've moved on from there.
 	var/turf/heading_for
