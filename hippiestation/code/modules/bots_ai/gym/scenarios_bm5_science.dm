@@ -414,3 +414,46 @@
 		fail_reason = "started a print with no metal for it and gave it up"
 		return BOT_GYM_FAIL
 	return world.time - start_time > 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// A traitor scientist whose health sensor is in a room it can't get into: the next try is for a timer, which is lying in Science, and the
+/// kit's done. Before the fix it asked for the sensor every try and never had one (bm5_ev1 run2: twelve failures of stage 1 in four rounds).
+/// Letters: n the valve and the timer on a table in (a made-up) Science, h a health sensor behind the wall.
+/datum/bot_scenario/toxins_traitor_kit
+	name = "toxins: a traitor with no way to a health sensor builds on the timer that's lying in Science"
+	desc = "A valve and a timer on a table in Science, the only health sensor behind a wall. The traitor scientist fails to get the sensor once, then takes the timer."
+	job = "Scientist"
+	station_wide = TRUE //GLOB.bot_toxins is the one lab
+	time_limit = 60 SECONDS
+	max_goal_attempts = 6
+	layout = list(
+		"##########",
+		"#B.n.#h..#",
+		"##########")
+	var/datum/bot_toxins/lab
+
+/datum/bot_scenario/toxins_traitor_kit/setup()
+	lab = new
+	STOP_PROCESSING(SSprocessing, lab)
+	lab.stage = 1
+	lab.rest_until = world.time + 10 MINUTES
+	GLOB.bot_toxins = lab
+	var/turf/there = first_marker("n")
+	place("n", new /obj/item/transfer_valve(there))
+	place("n", new /obj/item/assembly/timer(there))
+	var/area/science/lab_area = new
+	lab_area.name = "Gym Science [run_index]"
+	lab_area.contents += there
+	place("h", new /obj/item/assembly/health(first_marker("h")))
+
+/datum/bot_scenario/toxins_traitor_kit/post_spawn()
+	bot.mind.add_antag_datum(/datum/antagonist/traitor)
+
+/datum/bot_scenario/toxins_traitor_kit/make_goal()
+	return new /datum/bot_goal/toxins/kit(lab)
+
+/datum/bot_scenario/toxins_traitor_kit/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.find_carried_tool(/obj/item/assembly/timer) && brain.find_carried_tool(/obj/item/transfer_valve))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
