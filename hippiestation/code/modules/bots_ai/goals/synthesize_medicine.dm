@@ -558,7 +558,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 		var/total = 0
 		for(var/reagent in pending)
 			total += pending[reagent] * scale
-		if(bot.note_if_dispenser_flat(dispenser, total)) //goals/reaction_planner.dm: the screen read before the first pour
+		if(bot.note_if_dispenser_flat(dispenser, total + bot.brew_pours_after(src, scale))) //goals/reaction_planner.dm: the screen read before the first pour, for all of the brew's
 			pending = null
 			return GOAL_STEP_FAIL
 	return dispense_next(bot)

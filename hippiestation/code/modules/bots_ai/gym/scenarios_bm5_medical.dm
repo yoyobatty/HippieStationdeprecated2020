@@ -218,3 +218,26 @@
 	name = "chem: a beaker nobody comes back for sits in the ChemMaster, so after a wait it's taken out and the bicaridine made"
 	time_limit = 180 SECONDS
 	stays_for = 0
+
+/// A brew of two pours with a heating between, and the dispenser's energy for the first and not the second: the screen's read for the lot
+/// before the first pour, so nothing's poured and no energy spent on a batch that can't be finished.
+/datum/bot_scenario/chem_brew/flat_for_the_second_pour
+	name = "chem: a dispenser with energy for a brew's first pour and not its second is left alone, nothing poured"
+	desc = "Sodium fluoride pours 30u, heats, then pours 40u more. Batch bm5_ev1 (2026-12-01): 67 give-ups at a pour, many of them the later ones, after the energy for the first was spent and a beaker half filled. The dispenser here has 500 charge (50u of pouring) and the brew needs 70u."
+	label = "sodium fluoride"
+	time_limit = 90 SECONDS
+
+/datum/bot_scenario/chem_brew/flat_for_the_second_pour/setup()
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	D.cell.charge = 500
+
+/datum/bot_scenario/chem_brew/flat_for_the_second_pour/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/chem_dispenser/D = first_placed("D")
+	if(D.cell.charge < 480) //the first pour's 30u would be 300 of it
+		fail_reason = "poured the first stage with the brew's second out of the dispenser's reach ([round(D.cell.charge)] charge left of 500)"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("nearly flat"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
