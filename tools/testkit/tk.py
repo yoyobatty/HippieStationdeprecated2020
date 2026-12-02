@@ -7,6 +7,7 @@
   python tools/testkit/tk.py <command> key=value ...      values are JSON when they parse (n=3, at=[10,10,2]), text otherwise
   python tools/testkit/tk.py events [--follow] [--kinds death,bot.] [--since N]
   python tools/testkit/tk.py replay data/testkit/<port>/commands.jsonl [--port N]
+  python tools/testkit/tk.py lua "return 6 * 7" | --file script.luau [--ms 5000]    Luau in the server (dm/testkit_lua.dm)
 
 The server last started is the default; --port picks another. Each server keeps data/testkit/<port>/ (events.jsonl,
 commands.jsonl, ready.txt, dd.log) and data/testkit/servers/<port>.json (port, key, pid).
@@ -26,7 +27,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BYOND_BIN = os.environ.get("BYOND_BIN", r"C:\Program Files (x86)\BYOND\bin")
 DATA = os.path.join(ROOT, "data", "testkit")
 SERVERS = os.path.join(DATA, "servers")
-DM_FILES = ["testkit_core.dm", "testkit_commands.dm", "testkit_events.dm", "testkit_bots.dm", "testkit_ui.dm", "testkit_client.dm", "testkit_sweep.dm"]
+DM_FILES = ["testkit_core.dm", "testkit_commands.dm", "testkit_events.dm", "testkit_bots.dm", "testkit_ui.dm", "testkit_client.dm", "testkit_sweep.dm",
+	"testkit_lua.dm"]
 BUILD_NAME = "testkit.mdme"
 PORTS = range(45600, 45700)
 
@@ -383,6 +385,21 @@ def main(argv):
 		return 0
 	if cmd == "replay":
 		print(json.dumps(replay(server, rest[1], "fast" in opts), indent=1))
+		return 0
+	if cmd == "lua":
+		code = open(opts["file"], encoding="utf-8").read() if "file" in opts else " ".join(rest[1:])
+		try:
+			result = server.call("lua", code=code, ms=int(opts.get("ms", 5000)))
+		except TestkitError as err:
+			print("error: %s" % err, file=sys.stderr)
+			return 1
+		for line in result.get("printed") or []:
+			print(line)
+		if result.get("status") != "finished":
+			print("%s: %s" % (result.get("status"), result.get("message")), file=sys.stderr)
+			return 1
+		if result.get("returned"):
+			print(json.dumps(result["returned"], indent=1))
 		return 0
 	if cmd == "events" and "follow" in opts:
 		since = int(opts.get("since", server.call("status")["event_seq"]))
