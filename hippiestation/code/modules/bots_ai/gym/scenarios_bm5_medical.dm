@@ -519,3 +519,28 @@
 	for(var/mob/living/carbon/human/H in crowd)
 		for(var/obj/item/reagent_containers/glass/beaker/B in H.GetAllContents(/obj/item/reagent_containers/glass/beaker))
 			qdel(B)
+
+/// Shoved three tiles from the ChemMaster while it makes the pills: it steps back and the pills come out (before, the create button did nothing
+/// for somebody not beside the machine, and the batch was "produced 0x").
+/datum/bot_scenario/chem_brew/pushed_off_the_chemmaster
+	name = "chem: knocked away from the ChemMaster while it makes the pills, it steps back and makes them"
+	desc = "bm5_ev1 had two 'produced 0x pill' give-ups: the machine's own canUseTopic() refuses a click from a tile off. The chemist is moved three tiles away from the machine the moment its ChemMaster step begins."
+	time_limit = 90 SECONDS
+	var/pushed = FALSE
+
+/datum/bot_scenario/chem_brew/pushed_off_the_chemmaster/brew()
+	return GLOB.bot_medicine_recipes[1] //bicaridine, a pill
+
+/datum/bot_scenario/chem_brew/pushed_off_the_chemmaster/check()
+	var/list/steps = brain.current_strategy?.steps
+	var/datum/bot_step/produce_medicine/step = (length(steps) >= brain.current_step_index && brain.current_step_index > 0) ? steps[brain.current_step_index] : null
+	if(!pushed && istype(step))
+		var/obj/machinery/chem_master/M = first_placed("M")
+		var/turf/far = M && locate(M.x - 3, M.y + 1, M.z)
+		if(far && !far.density)
+			pushed = TRUE
+			bot.forceMove(far)
+	if(pushed && bot_transcript_said("produced 0x"))
+		fail_reason = "pressed create from a tile off and made nothing"
+		return BOT_GYM_FAIL
+	return ..()

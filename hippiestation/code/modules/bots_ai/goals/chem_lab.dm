@@ -626,15 +626,24 @@ GLOBAL_LIST_EMPTY(bot_chem_machine_claims)
 	bot.release_chem_machine(machine)
 	return (timed_out || short) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
-/// Walks back up to the machine if it's been knocked off its spot, and waits for it (three seconds at most). Whether it's beside it now.
+/// Back up to the machine if it's been knocked off its spot: whether it's beside it now (step_back_up_to()).
 /datum/bot_step/paced/run_chem_machine/proc/back_up_to_machine(datum/bot_brain/bot)
+	return bot.step_back_up_to(machine)
+
+/// Back up beside A if it's been knocked off its spot (the lab's small and its chemists swap places in it): a pursuit, waited for, three seconds
+/// at most. Whether it's beside A now. A machine's button pressed from a tile off drops what it ejects on the floor and refuses the rest.
+/datum/bot_brain/proc/step_back_up_to(atom/A)
 	var/waited = 0
-	while(!QDELETED(machine) && !bot.owner.Adjacent(machine) && waited < 30 && get_dist(bot.owner, machine) <= 3)
-		if(!(bot.pursuing_kind == "follow" && bot.pursue_target == machine && bot.current_path))
-			bot.pursue(machine, "follow")
+	while(!QDELETED(A) && !owner.Adjacent(A) && waited < 30 && get_dist(owner, A) <= 3)
+		if(!(pursuing_kind == "follow" && pursue_target == A && current_path))
+			pursue(A, "follow")
 		sleep(3)
 		waited += 3
-	return !QDELETED(machine) && bot.owner.Adjacent(machine)
+	return !QDELETED(A) && owner.Adjacent(A)
+
+/// Beside A: already, or stepped back up to it.
+/datum/bot_brain/proc/settle_at(atom/A)
+	return !QDELETED(A) && (owner.Adjacent(A) || step_back_up_to(A))
 
 /// A box of syringes, if it hasn't got any empty ones.
 /datum/bot_step/ensure_syringes
