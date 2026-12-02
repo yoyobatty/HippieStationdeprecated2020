@@ -64,6 +64,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 		"ssu" = /obj/machinery/suit_storage_unit/syndicate),
 ))
 
+/// Its job's row of GLOB.bot_eva_loadouts (hardsuit, mask, boots, tank...), or null for a job with none.
 /datum/bot_brain/proc/get_eva_loadout()
 	return GLOB.bot_eva_loadouts[work_role()]
 
@@ -73,10 +74,12 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 	var/role = work_role()
 	return role == "Station Engineer" || role == "Chief Engineer" || role == "Atmospheric Technician"
 
+/// The hardsuit its job's loadout wants, or null.
 /datum/bot_brain/proc/get_job_hardsuit_type()
 	var/list/loadout = get_eva_loadout()
 	return loadout ? loadout["hardsuit"] : null
 
+/// The mask its job's loadout wants: a breath mask if the job isn't in the table.
 /datum/bot_brain/proc/get_job_mask_type()
 	var/list/loadout = get_eva_loadout()
 	return loadout ? loadout["mask"] : /obj/item/clothing/mask/breath //sane fallback if a job's missing from the table
@@ -232,12 +235,14 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 	/// The reason is_eva_ready() last gave for FALSE, if it hasn't said TRUE since: "" when it last said TRUE, null before it's said
 	var/eva_unready_logged
 
+/// The log line for is_eva_ready() saying no, once per reason: it's asked on every route check.
 /datum/bot_brain/proc/eva_not_ready(why)
 	if(why == eva_unready_logged)
 		return
 	eva_unready_logged = why
 	bot_log_verbose_line(src, "is_eva_ready: FALSE - [why]")
 
+/// Whether it's dressed to work in vacuum: a hardsuit or space suit with its helmet on, a mask and a tank breathing, boots that hold. A miner is ready_for_lavaland() instead (goals/mining.dm). Asked on every route search that might cross space.
 /datum/bot_brain/proc/is_eva_ready()
 	if(QDELETED(owner))
 		return FALSE //its body's gone: asked by a route check that was already under way
@@ -361,11 +366,13 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 	/// A failed gear-up isn't tried again before this. The next look used to be the very next wander tick.
 	var/eva_gearing_blocked_until = 0
 
+/// Starts gear_up_for_eva if its job works outside and it isn't dressed for it (and hasn't just failed to get the kit).
 /datum/bot_brain/proc/try_eva_gearing_round()
 	if(!is_eva_job() || world.time < eva_gearing_blocked_until || is_eva_ready())
 		return FALSE
 	return assign_goal(new /datum/bot_goal/gear_up_for_eva())
 
+/// After one piece of the kit, on to the next at once, without waiting out the wander pace.
 /datum/bot_brain/proc/continue_eva_round()
 	continue_goal_chain(CALLBACK(src, PROC_REF(try_eva_gearing_round)))
 

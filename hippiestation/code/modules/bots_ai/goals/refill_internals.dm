@@ -90,6 +90,7 @@
 /datum/bot_brain/proc/tank_refill_target()
 	return internals_tank_max_pressure_seen * 0.6
 
+/// The nearest oxygen canister it knows of with air enough to fill its tank from, and a way to it; null if none.
 /datum/bot_brain/proc/find_oxygen_canister()
 	var/turf/bot_turf = get_turf(owner)
 	// A canister only fills a tank up to about its own pressure (release_gas_to() needs a 10 kPa gradient), so one below
@@ -121,6 +122,7 @@
 			best_dist = dist
 	return best
 
+/// Starts refilling its tank, if the job carries one and it's low: a stranded tank is fetched first, and with no canister to be had it rests a while before asking again.
 /datum/bot_brain/proc/try_refill_internals_round()
 	if(try_retrieve_stranded_tank())
 		return TRUE
@@ -292,6 +294,7 @@
 		bot.next_air_trip_time = world.time + 15 SECONDS
 		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, air_after_failed_refill)), 1)
 
+/// No canister to be had and the air where it stands is no good: off to air (seek_air), not left breathing what it can't.
 /datum/bot_brain/proc/air_after_failed_refill()
 	if(QDELETED(owner) || owner.stat || air_is_breathable() || istype(current_goal, /datum/bot_goal/seek_air) || istype(current_goal, /datum/bot_goal/trek_to))
 		return
@@ -388,6 +391,7 @@
 	bot_log(bot, "refilled [tank] from [C] to [round(pressure)] kPa and put it back on")
 	return GOAL_STEP_SUCCESS
 
+/// Looks again at the filling a few seconds on, and ends the step once the tank is at its target or the canister's run dry. A bot that has gone off leaves the tank noted as stranded.
 /datum/bot_step/fill_tank_from_canister/proc/continue_fill(datum/bot_brain/bot, datum/bot_goal/refill_internals/goal, obj/machinery/portable_atmospherics/canister/C, obj/item/tank/internals/tank)
 	if(QDELETED(bot))
 		return
@@ -513,6 +517,7 @@
 		return FALSE
 	return air.temperature > lungs.cold_level_1_threshold && air.temperature < lungs.heat_level_1_threshold
 
+/// Whether the air on its own tile can be breathed.
 /datum/bot_brain/proc/air_is_breathable()
 	return turf_air_is_breathable(get_turf(owner))
 
@@ -637,6 +642,7 @@
 /datum/bot_brain
 	var/next_overland_try = 0
 
+/// On Lavaland with the air gone and no way back: tunnels overland (trek_to) rather than wait to suffocate. At most once a minute.
 /datum/bot_brain/proc/dig_out_for_air()
 	if((!on_lavaland() && !gym_run) || istype(current_goal, /datum/bot_goal/trek_to) || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
 		return FALSE

@@ -23,6 +23,7 @@ GLOBAL_VAR_INIT(bot_skill_forced, isnull(world.params["bot-skill"]) ? null : cla
 /// Whether antagonists play at apex: bot-antags-apex= if it's given, else BOT_ANTAGS_APEX (read once, bot_antags_apex())
 GLOBAL_VAR_INIT(bot_antags_apex, isnull(world.params["bot-antags-apex"]) ? null : (world.params["bot-antags-apex"] != "0"))
 
+/// Whether antagonist bots are played at apex skill (config BOT_ANTAGS_APEX): read once and kept.
 /proc/bot_antags_apex()
 	if(isnull(GLOB.bot_antags_apex))
 		GLOB.bot_antags_apex = CONFIG_GET(number/bot_antags_apex) != 0
@@ -56,9 +57,11 @@ GLOBAL_VAR_INIT(bot_antags_apex, isnull(world.params["bot-antags-apex"]) ? null 
 		return 1
 	return skill
 
+/// Whether its skill (0-100, get_skill()) reaches `level`.
 /datum/bot_brain/proc/skill_at_least(level)
 	return get_skill() >= level
 
+/// A top-skill bot (BOT_SKILL_APEX and up): gets out of fixes, uses what a room offers and reads threats the way a good player does.
 /datum/bot_brain/proc/is_apex()
 	return get_skill() >= BOT_SKILL_APEX
 

@@ -90,6 +90,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 	urgency_known_on = T
 	return urgency_known
 
+/// How much danger the bot is in right now at T (BOT_URGENCY_*): on fire or in bad air is panic, and so on down to calm. Only the urgent break things (breach_urgency()).
 /datum/bot_brain/proc/work_out_urgency(turf/T)
 	var/mob/living/carbon/human/H = owner
 	if(!istype(H) || H.stat == DEAD)
@@ -117,6 +118,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 	if(. >= BOT_URGENCY_CONCERNED && . < BOT_URGENCY_PANIC && H.health < H.maxHealth * 0.4)
 		.++
 
+/// The word for an urgency level, for the log.
 /proc/bot_urgency_name(urgency)
 	switch(urgency)
 		if(BOT_URGENCY_CALM)
@@ -138,6 +140,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 /datum/bot_brain/proc/destruction_allowed()
 	return breach_urgency() >= BOT_URGENCY_EMERGENCY //foundation/escape.dm: an apex bot breaking out counts as an emergency
 
+/// How many swings it'll put into something in its way at the urgency it's at: panic takes any number, emergency fewer, concerned a handful, calm none.
 /datum/bot_brain/proc/breach_hit_budget()
 	switch(breach_urgency())
 		if(BOT_URGENCY_PANIC)
@@ -189,6 +192,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 		return tool == TOOL_SCREWDRIVER || tool == TOOL_WRENCH //these take it apart instead
 	return istype(O, /obj/machinery) || istype(O, /obj/structure/rack) || istype(O, /obj/structure/closet)
 
+/// How many hits it takes W to break O: the object's own armour and integrity against the weapon's real damage (bot_breach_damage()), or INFINITY if W can't hurt it.
 /proc/bot_breach_hits(obj/item/W, obj/O)
 	var/damage = bot_breach_damage(W, O)
 	if(damage <= 0)
@@ -487,6 +491,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 				return suspend_goal_for(fetch)
 	return FALSE
 
+/// Whether any tile of the route holds a door that's shut and welded.
 /proc/bot_path_has_welded_door(list/path)
 	for(var/turf/T in path)
 		for(var/obj/machinery/door/D in T)

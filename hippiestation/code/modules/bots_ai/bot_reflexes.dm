@@ -119,6 +119,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	var/pokes = 0
 	var/last_poked = 0
 
+/// Whether L's job is one of Security's.
 /proc/bot_is_officer(mob/living/L)
 	return L?.mind?.assigned_role in GLOB.security_positions
 
@@ -197,6 +198,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 		return owner.loc
 	return null
 
+/// Whether the hand on it is one to shake off: not a friend's or a doctor's, not an officer's on somebody who's in the wrong, and past BOT_GRIP_PATIENCE (at once for an aggressive grab).
 /datum/bot_brain/proc/unwelcome_grip(mob/living/holder)
 	if(bot_means_well(holder))
 		return FALSE
@@ -235,6 +237,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 /datum/bot_brain/proc/shove_limit()
 	return handling_limit(BOT_GRUDGE_SHOVE)
 
+/// How angry it is with `who` now: what they've earned, less one point for each BOT_GRUDGE_FADE since.
 /datum/bot_brain/proc/grudge_with(mob/living/who)
 	var/datum/weakref/ref = WEAKREF(who)
 	var/points = LAZYACCESS(grudges, ref)
@@ -246,6 +249,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 /datum/bot_brain/proc/sore_at(mob/living/who)
 	return grudge_with(who) >= BOT_GRUDGE_SHOVE
 
+/// Adds anger at `who` and tells bot_social.dm (grudge_felt()). Returns the new total.
 /datum/bot_brain/proc/add_grudge(mob/living/who, points)
 	var/now = grudge_with(who) + points
 	var/datum/weakref/ref = WEAKREF(who)
@@ -254,8 +258,6 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	grudge_felt(who, points) //bot_social.dm: the anger fades, a bit of it stays
 	return now
 
-/// Called from log_combat() (through bot_security_witness_combat(), goals/security_patrol.dm) for anything done to a person
-/// that isn't a blow. Runs inside the other person's click, so it never sleeps.
 /// Somebody whose needle is medicine: Medical's crew, or a medical cyborg.
 /proc/bot_is_medic(mob/living/user)
 	if(user?.mind?.assigned_role in GLOB.medical_positions)
@@ -263,6 +265,8 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	var/mob/living/silicon/robot/R = user
 	return istype(R) && istype(R.module, /obj/item/robot_module/medical)
 
+/// Called from log_combat() (through bot_security_witness_combat(), goals/security_patrol.dm) for anything done to a person that isn't a blow (a shove, a disarm, a grab, a needle, being stripped): finds what it was by its verb
+/// (GLOB.bot_handling_verbs) and tells the target's brain (on_handled()). Runs inside the other person's click, so it never sleeps.
 /proc/bot_note_handling(mob/living/user, mob/living/carbon/human/target, what_done, atom/object)
 	if(!target.bot_brain || !istext(what_done))
 		return
@@ -272,6 +276,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 			target.bot_brain.on_handled(user, handled_verb, GLOB.bot_handling_verbs[handled_verb], object)
 			return
 
+/// What being handled by `user` does to it: anger by what was done, a word or a shove back a moment later (answer_handling()), a fight past the limit. Friendly touches get a hello, an officer's search a protest elsewhere, a doctor's needle none.
 /datum/bot_brain/proc/on_handled(mob/living/user, handled_verb, anger, atom/object)
 	if(GLOB.bot_reflexes_off || QDELETED(user) || QDELETED(owner) || owner.stat != CONSCIOUS || bot_means_well(user))
 		return
@@ -336,6 +341,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 		return
 	tell_off(user, handled_verb)
 
+/// A line at them for what they did: shoved, grabbed, robbed or needled.
 /datum/bot_brain/proc/tell_off(mob/living/user, handled_verb)
 	if(owner.incapacitated(ignore_grab = TRUE) || world.time < next_reaction_time)
 		return
@@ -377,6 +383,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 /datum/bot_brain/proc/stop_pursuit_for_a_moment()
 	stand_still_until = max(stand_still_until, world.time + CLICK_CD_MELEE)
 
+/// Past the limit: it's a fight now, and Security's told who started it.
 /datum/bot_brain/proc/had_enough_of(mob/living/user, handled_verb, atom/object)
 	bot_log(src, "had enough of [user] ([handled_verb])")
 	bot_tally("lost their temper")
@@ -405,8 +412,6 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 		bot_brain.floored = TRUE
 	return ..()
 
-/// While it has the use of its hands. Being put on the floor drops whatever's in them, and nothing says so but the state of
-/// its hands when it gets up.
 /// A slime on its head: pulled at until it comes off, which is a click on it with an empty hand (slime attack_hand()). Left alone
 /// it eats you, slowly, and you go on about your day until you fall over.
 /datum/bot_brain/proc/mind_slime()
@@ -419,6 +424,8 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 		S.attack_hand(owner)
 		return
 
+/// Looked at once a tick for what's gone wrong with its hands: the arm that's gone, a slime on its head, a lost thing it must pick back up, a bomb set going; keeps the list of what was in its hands (hands_were) for when it's knocked flat.
+/// While it has the use of its hands. Being put on the floor drops whatever's in them, and nothing says so but the state of its hands when it gets up.
 /datum/bot_brain/proc/mind_hands()
 	if(!owner.has_active_hand())
 		use_a_working_hand() //bot_human.dm: an arm lost or hurt past use, and the other one used
@@ -448,6 +455,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	if(knocked_away && gym_scripted && state == BOT_STATE_WANDER)
 		try_recover_knocked_item() //otherwise after the reflexes in process(), where walking back for it holds everything else up
 
+/// Goes back for what was knocked out of its hand (for BOT_KNOCKED_ITEM_MEMORY): a step or three for what's worth it, takes it back if it's in reach, and holds a grudge against whoever picked it up.
 /datum/bot_brain/proc/try_recover_knocked_item()
 	if(world.time > knocked_away_at + BOT_KNOCKED_ITEM_MEMORY)
 		knocked_away = null
@@ -488,6 +496,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 		return FALSE
 	return istype(I, /obj/item/gun) || istype(I, /obj/item/melee) || I.force >= 10 || istype(I, /obj/item/restraints) || istype(I, /obj/item/card/id) || istype(I, /obj/item/storage/part_replacer) || is_tool_or_toolbox(I) || I == current_goal?.target
 
+/// Picks I back up, in hand again for a fight; if it didn't go, it's remembered a little longer.
 /datum/bot_brain/proc/take_back(obj/item/I)
 	if(try_pickup_target(I))
 		if(state == BOT_STATE_COMBAT)

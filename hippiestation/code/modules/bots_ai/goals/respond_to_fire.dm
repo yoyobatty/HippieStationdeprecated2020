@@ -25,6 +25,7 @@
 #define FIRE_IMMUNE_SPRAY_RANGE 1 //full heat immunity - close enough to be efficient
 #define FIRE_UNPROTECTED_SPRAY_RANGE 4 //no heat protection at all - stay outside the flame, near the edge of the extinguisher's own reach (power=5, extinguisher.dm) instead of standing in it
 
+/// Engineers and atmos techs, whose job a fire is.
 /datum/bot_brain/proc/is_fire_response_job()
 	var/role = work_role()
 	return role == "Station Engineer" || role == "Chief Engineer" || role == "Atmospheric Technician"
@@ -151,6 +152,7 @@ GLOBAL_LIST_EMPTY(bot_fire_reports)
 	/// having a drink 105 tiles away set off for a scientist's toxins burn 5 seconds after it was lit.
 	var/list/fires_known
 
+/// It now knows there's a fire in A (seen, heard on the radio, an alarm): the fire response goal only goes for fires it knows of, not for every hotspot on the station.
 /datum/bot_brain/proc/learn_of_fire(area/A, how)
 	if(!A)
 		return
@@ -159,6 +161,7 @@ GLOBAL_LIST_EMPTY(bot_fire_reports)
 	LAZYINITLIST(fires_known)
 	fires_known[A] = world.time + FIRE_KNOWN_FOR
 
+/// Whether it knows of a fire in A that's still worth going to (learn_of_fire(), a few minutes).
 /datum/bot_brain/proc/knows_of_fire_in(area/A)
 	var/until = LAZYACCESS(fires_known, A)
 	return until && world.time < until
@@ -361,6 +364,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 			best_dist = dist
 	return best
 
+/// The nearest extinguisher cabinet with one in it that it can walk to.
 /datum/bot_brain/proc/find_extinguisher_cabinet()
 	var/turf/bot_turf = get_turf(owner)
 	var/obj/structure/extinguisher_cabinet/best
@@ -401,6 +405,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 			best_score = score
 	return best || get_ranged_target_turf(fire_turf, get_dir(fire_turf, bot_turf) || SOUTH, range)
 
+/// Starts fighting a fire it knows of, if it's a responder in good enough shape (not burning itself, over half health).
 /datum/bot_brain/proc/try_fire_response_round()
 	if(!is_fire_responder()) //goals/team_repairs.dm: helpers too
 		return FALSE

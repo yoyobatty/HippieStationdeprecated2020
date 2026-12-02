@@ -23,6 +23,7 @@
 	if(mapload)
 		bot_mapped_turf = get_turf(src)
 
+/// Marks I as where the map put it (common knowledge, see the top of the file); called as items are created.
 /proc/bot_note_mapped(obj/item/I)
 	I.bot_mapped_turf = get_turf(I)
 
@@ -269,6 +270,7 @@ GLOBAL_LIST_EMPTY(bot_where_answered)
 	/// item type -> when it may ask after one again
 	var/list/asked_where
 
+/// Whether it's wearing a headset: what it can hear on the radio, and tell on it.
 /datum/bot_brain/proc/has_headset()
 	return istype(owner?.ears, /obj/item/radio/headset)
 
@@ -324,6 +326,7 @@ GLOBAL_LIST_EMPTY(bot_where_answered)
 	say_after_typing(answer)
 	addtimer(CALLBACK(asker, PROC_REF(told_where), I, T), bot_typing_time(answer) + 1 SECONDS) //once it's been said
 
+/// Somebody told it where I is: it knows of it now, as of something seen, and may set off for it if it was idle and wanted it.
 /datum/bot_brain/proc/told_where(obj/item/I, turf/T)
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || QDELETED(I))
 		return

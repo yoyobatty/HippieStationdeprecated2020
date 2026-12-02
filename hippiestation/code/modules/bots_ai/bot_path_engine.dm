@@ -68,6 +68,7 @@ GLOBAL_LIST_INIT(path_engine_deadly_types, typecacheof(list(/turf/open/space/tra
 #define PATH_ENGINE_PENALTY_MOVABLE -3
 GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 
+/// Type -> the extra tiles' worth of cost the permissive pass adds for crossing it (a window 60, a grille 10, a door by kind): the same numbers as bot_turf_penalty() in bot_pathing_permissive.dm.
 /proc/path_engine_penalty_types()
 	. = list()
 	for(var/list/kind in list(list(/obj/structure/window, 60), list(/obj/structure/grille, 10), list(/obj/machinery/door/window, 20), \
@@ -87,6 +88,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 			types[type] = 2
 	return types
 
+/// Loads hippie_path.dll at world start and decides whether the engine is on. World param path-engine=dm turns it off (the DM searches run), =shadow runs both and compares.
 /proc/path_engine_setup()
 	GLOB.path_engine_on = FALSE
 	GLOB.station_picture_kept = FALSE
@@ -644,6 +646,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 		path_engine_write_check()
 	return path
 
+/// Writes what the shadow comparison found (native against DM: how many searches, how many differed, the time each took) to the round's log file.
 /proc/path_engine_write_check()
 	var/list/check = GLOB.path_engine_check
 	var/list/lines = list("Path engine against AStar(), [time_stamp()]:")

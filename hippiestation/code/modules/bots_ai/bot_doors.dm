@@ -18,6 +18,7 @@
 GLOBAL_LIST(bot_door_button_cache)
 GLOBAL_VAR_INIT(bot_door_button_cache_size, -1)
 
+/// The door buttons that work the doors with this id (door_buttons cached by id, rebuilt when the buttons change in number).
 /proc/bot_buttons_for_door_id(id)
 	var/list/buttons = bot_instances_of(/obj/machinery/button/door)
 	if(!GLOB.bot_door_button_cache || GLOB.bot_door_button_cache_size != length(buttons))

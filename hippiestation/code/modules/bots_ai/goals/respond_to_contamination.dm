@@ -32,6 +32,7 @@
 /// How long an air alarm it couldn't get to is left alone (clean_contamination's on_give_up()).
 #define BOT_ALARM_RETRY (5 MINUTES)
 
+/// Engineers and atmos techs, whose job a bad atmosphere is.
 /datum/bot_brain/proc/is_atmos_response_job()
 	var/role = work_role()
 	return role == "Station Engineer" || role == "Chief Engineer" || role == "Atmospheric Technician"
@@ -48,6 +49,7 @@
 // atmosalert() only fires on a STATE CHANGE).
 GLOBAL_LIST_EMPTY(atmos_alert_bots)
 
+/// The station's atmosphere alarm pushed to it, as to the AI and the consoles (areas.dm atmosalert()): an atmos responder on the alarm's level goes to see.
 /datum/bot_brain/proc/triggerAlarm(class, area/A, O, obj/alarmsource)
 	if(class != "Atmosphere" || !is_atmos_response_job())
 		return
@@ -133,6 +135,7 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 		return AA
 	return null
 
+/// Starts clean_contamination: the nearest alarm reading severe, or one of its own that's read clear since.
 /datum/bot_brain/proc/try_contamination_round()
 	if(!is_atmos_response_job())
 		return FALSE

@@ -69,6 +69,7 @@
 			return path
 	return null
 
+/// Pass 4 of the route cascade: a route past things it could move out of the way (a locked locker, a canister, a crate), the ordinary rules otherwise. Null if there's none.
 /datum/bot_brain/proc/try_path_through_movables(turf/dest, obj/item/card/id/id_card)
 	pathing_through_movables = TRUE
 	var/lawful = pursuit_is_lawful()
@@ -436,6 +437,7 @@
 			return FALSE
 	return TRUE
 
+/// A move of the plan for the log: "step north", "push the crate east".
 /datum/bot_brain/proc/cw_describe(list/act)
 	var/obj/O = act[3]
 	switch(act[1])

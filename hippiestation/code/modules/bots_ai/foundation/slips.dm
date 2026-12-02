@@ -64,6 +64,7 @@
 	INVOKE_ASYNC(src, PROC_REF(drop_slip), slip, foe)
 	return TRUE
 
+/// Lets a slip hazard fall where foe will step: the item set down on its own tile.
 /datum/bot_brain/proc/drop_slip(obj/item/slip, mob/living/foe)
 	if(!(slip in owner.held_items) && !ready_in_hand(slip))
 		return
@@ -88,6 +89,7 @@
 	INVOKE_ASYNC(src, PROC_REF(throw_slip), slip, foe, in_front)
 	return TRUE
 
+/// Throws the slip item down in front of foe, at `at`: the way a player lays a banana peel or a bar of soap in a chaser's path.
 /datum/bot_brain/proc/throw_slip(obj/item/slip, mob/living/foe, turf/at)
 	if(!ready_in_hand(slip) || owner.get_active_held_item() != slip)
 		return

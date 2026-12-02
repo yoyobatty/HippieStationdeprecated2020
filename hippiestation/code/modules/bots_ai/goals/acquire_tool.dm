@@ -1,3 +1,14 @@
+// "I need a tool": the goal that fetches a screwdriver, a crowbar, a toolbox, whatever a job or a door in the way calls for.
+//
+// The player pathway: a person looks for the tool where tools are kept (a locker or rack in Tool Storage, a toolbox, a vendor), walks there by
+// doors they can open, takes it and goes back to what they were doing. resolve_target() picks the source: a closet or toolbox that really
+// holds the type needed, else a loose one, else something known to have worked before, nearest first by the walk and not by the crow's
+// flight (pick_reachable(): only sources it has a route to, and not one that failed lately: failed_tool_targets). The strategies
+// are one per kind of source (a locker, a toolbox, a loose item, a vendor), and a give-up puts the source on cooldown for a minute or two.
+// Started by: any goal that finds a tool missing (seek_tool_for_obstacle() in bot_items.dm, the engineer, botany, blob and mech goals: they
+// suspend themselves with suspend_goal_for(), run this, and resume), and by try_pry_my_way_out() below. What a bot knows is where it has
+// seen things (bot_knowledge.dm's knows_of()).
+
 /datum/bot_goal/acquire_tool
 	// Set by New() when this goal was raised for a SPECIFIC missing tool (ensure_tools,
 	// acquire_captains_id.dm, always knows exactly which one it's still missing) rather
@@ -225,6 +236,7 @@
 // swimming check, bot_movement.dm). Back to 6: no evidence it was ever the bottleneck,
 // and checking more candidates only adds pathfinding load for no proven benefit.
 #define MAX_TOOL_CANDIDATES 20
+/// Puts A into `sorted` where its distance `d` belongs in `dists` (both kept in step, nearest first).
 /datum/bot_goal/acquire_tool/proc/insert_by_distance(list/sorted, list/dists, atom/A, d)
 	var/insert_at = sorted.len + 1
 	for(var/i in 1 to sorted.len)
@@ -274,6 +286,8 @@
 	. = pick_reachable_candidate(bot, candidates)
 	bot.end_reach_scope()
 
+/// The cheapest of the nearest few candidates by the real route cost (not the straight distance), in the order: one reachable by doors its ID opens; one reachable by hacking
+/// once it carries a screwdriver and a multitool; with nothing else, any with a route at all. Logs what it found and why it passed over the rest. Null if none.
 /datum/bot_goal/acquire_tool/proc/pick_reachable_candidate(datum/bot_brain/bot, list/candidates)
 	// Take the cheapest of the first few reachable candidates rather than just the first:
 	// the nearest fuel tank was reachable only by smashing a plasma window, while another
@@ -357,6 +371,7 @@
 	. = check_reachable(bot, A)
 	bot.end_reach_scope()
 
+/// Whether there's a route to A (or to stand beside it) under the rules of pick_reachable_candidate(); keeps the route it found for the walk to reuse (cached_path).
 /datum/bot_goal/acquire_tool/proc/check_reachable(datum/bot_brain/bot, atom/A)
 	if(QDELETED(bot) || QDELETED(bot.owner))
 		return FALSE
