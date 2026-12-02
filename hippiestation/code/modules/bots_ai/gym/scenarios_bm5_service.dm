@@ -482,3 +482,54 @@
 		fail_reason = "started the walk to a crowbar it can't get to [walks] times in eight looks"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// What's on the prep table is had, not a source (after the review: batch bm5_after_2)
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift batch bm5_after_2 run5, Jo Sandoval: "Beans" (two soybeans and ketchup). Hands full, the cook laid its soybeans on the prep
+/// table, the plan still wanted the second, and the nearest soybeans to fetch were the ones it had just laid: lay, fetch, lay, ten times a
+/// second until forty errands gave the dish up. The cooks' 7 give-up loops of that batch were this. What lies on the prep table counts as
+/// had (engine_working_set()), so it's no source for one more, nor stock (engine_source_for_item(), engine_stock_count()).
+/datum/bot_scenario/kitchen/prep_table_not_a_source
+	name = "kitchen engine: one more soybean is fetched from elsewhere, not taken back off the prep table it was laid on"
+	desc = "A soybean lies on the prep table and another on the far table. Asked where it'd get one MORE soybean from (the plan counting what's carried and on the prep table), the cook goes for the far one: the one on the prep table is already counted for the dish."
+	time_limit = 20 SECONDS
+	dish_name = null
+
+/datum/bot_scenario/kitchen/prep_table_not_a_source/make_goal()
+	return null
+
+/datum/bot_scenario/kitchen/prep_table_not_a_source/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 2 SECONDS)
+		return BOT_GYM_PENDING
+	var/obj/structure/table/prep = brain.find_prep_table()
+	if(!prep)
+		fail_reason = "no prep table found in the arena"
+		return BOT_GYM_FAIL
+	var/obj/item/laid = new /obj/item/reagent_containers/food/snacks/grown/soybeans(prep.loc)
+	var/obj/item/far
+	for(var/turf/T in markers["q"])
+		far = new /obj/item/reagent_containers/food/snacks/grown/soybeans(T)
+		break
+	if(!far)
+		fail_reason = "no far table"
+		return BOT_GYM_FAIL
+	var/turf/beside = get_step(prep, WEST)
+	if(beside && !beside.density)
+		bot.forceMove(beside)
+	brain.kitchen_census_time = 0 //the census is cached: look again with the two soybeans down
+	// What the plan counts as had (carried, or on the prep table), passed as the fix's `counted`: call() so the build before it compiles
+	var/datum/bot_cook_source/S = call(brain, "engine_source_for_item")(/obj/item/reagent_containers/food/snacks/grown/soybeans, list(), prep, brain.engine_working_set(prep))
+	var/atom/where = S?.where
+	qdel(laid)
+	qdel(far)
+	if(where == laid)
+		fail_reason = "would fetch the soybean off the prep table it's already counted on"
+		return BOT_GYM_FAIL
+	if(where != far)
+		fail_reason = "found [where || "no source"] for one more soybean, not the one on the far table"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

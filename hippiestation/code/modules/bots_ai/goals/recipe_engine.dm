@@ -381,8 +381,12 @@ GLOBAL_LIST_EMPTY(bot_ways_by_path)
 	return TRUE
 
 /// Where the cook would get one more of an item of a kind (path): the nearest of what's lying about in the kitchen, in the cold room's
-/// closets, in the produce smartfridge, on sale at the dinnerware vendor.
-/datum/bot_brain/proc/engine_source_for_item(path, list/blacklist, obj/structure/table/prep)
+/// closets, in the produce smartfridge, on sale at the dinnerware vendor. Not one of `counted`: when the plan wants one MORE of something,
+/// what it already counts (engine_working_set(): carried, or on the prep table) is no source for it. It was, and with its hands full a
+/// cook laid its soybeans on the prep table, still wanted a second, and fetched the nearest: the ones it had just laid. Lay, fetch, lay, ten
+/// times a second, till forty errands gave "Beans" up (Bot Shift batch bm5_after_2 run5, Jo Sandoval; the cooks' 7 give-up loops there).
+/// A bowl, a tool or a carton on the prep table is still a source when it's wanted in hand (the other callers pass no `counted`).
+/datum/bot_brain/proc/engine_source_for_item(path, list/blacklist, obj/structure/table/prep, list/counted)
 	var/datum/bot_cook_source/S
 	var/obj/structure/table/serving = engine_serving || find_serving_table()
 	var/atom/best
@@ -390,6 +394,8 @@ GLOBAL_LIST_EMPTY(bot_ways_by_path)
 	var/list/census = kitchen_census() //goals/cook.dm
 	for(var/obj/item/I in census)
 		if(!istype(I, path) || QDELETED(I) || !isturf(I.loc) || LAZYACCESS(kitchen_blocked, I) > world.time || (I.type in blacklist) || !engine_loose_ok(I, serving, prep) || I.anchored)
+			continue
+		if(counted && (I in counted))
 			continue
 		if(istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass) && !bot_engine_glass_ok(I, engine_glass_allowed))
 			continue
@@ -637,7 +643,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	var/datum/bot_cook_source/S
 	// Out of stock is out of stock: the meat freezer has four slabs, and a dish that wants five steaks can't be had from it
 	if(engine_stock_count(path, blacklist, memo) >= short)
-		S = engine_source_for_item(path, blacklist, prep)
+		S = engine_source_for_item(path, blacklist, prep, working) //not one it already counts: see engine_source_for_item()
 	if(S)
 		found = new /datum/bot_cook_action(S.kind == "vendor" ? "vend" : "fetch", "[S.kind == "vendor" ? "buy" : "get"] [bot_cook_name_of(S.item_type)]")
 		found.source = S
