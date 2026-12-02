@@ -332,7 +332,12 @@
 /datum/bot_brain
 	/// When it may next go looking for mutadone itself, rather than asking Medical
 	var/next_mutadone_fetch = 0
+	/// When it may next set off for Medbay about a mutation. Walked out of Medbay again by its next stroll and sent back by this duty (every 2-4 s
+	/// while it's out), an assistant with Spatial Instability made 39 trips to the same spot in ten minutes (bm5_ev1 run5, Robin Castellanos).
+	var/next_mutation_medbay_trip = 0
 
+/// The duty's try: a pill it carries is swallowed; else it goes for the bottle it can reach (once in three minutes); else it goes to Medbay
+/// (once in five) and asks over the radio, where the doctors are. TRUE if it's on to something.
 /datum/bot_brain/proc/try_cure_mutation()
 	if(bot_carried_mutadone(owner))
 		return assign_goal(new /datum/bot_goal/take_mutadone())
@@ -344,9 +349,10 @@
 			bot_say(owner, pick("Ugh, something's not right with me. Mutadone.", "I feel wrong. Need mutadone.", "That storm's done something to me..."))
 			return TRUE
 	// None it can get to itself: Medbay, where the doctors are, and the radio
-	if(!bot_in_medbay(owner))
+	if(!bot_in_medbay(owner) && world.time >= next_mutation_medbay_trip)
 		var/turf/T = medbay_drop_spot()
 		if(T && assign_goal(new /datum/bot_goal/walk_up_to(T)))
+			next_mutation_medbay_trip = world.time + 5 MINUTES
 			bot_log(src, "a bad mutation, and no mutadone of my own to get - off to Medbay")
 			return TRUE
 	var/where = get_area_name(owner, TRUE)
