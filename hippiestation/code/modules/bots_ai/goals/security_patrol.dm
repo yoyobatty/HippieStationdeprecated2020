@@ -972,10 +972,16 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 		next_minor_door_ask = world.time + 20 SECONDS
 		bot_log(src, "[D] won't open for me, and [lowertext(arrest_crime)] isn't worth breaking in for - asking the AI")
 		bot_say(owner, ";AI, open [D.name] for Security, please. I'm after [arrest_suspect?.name] for [lowertext(arrest_crime)].")
+	// Waits at the door a few seconds before trying it again (the walk's next step, bot_movement.dm), not walking into it four times a
+	// second: each bump flashed the airlock's deny light, and the stuck walk re-planned the same route through it twice a second. Two
+	// officers did that for 74 s and 89 s at Bar Maintenance's door (Bot Shift fixes_after_1202 run12).
+	minor_door_wait_until = world.time + 3 SECONDS
 	return TRUE
 
 /datum/bot_brain
 	var/next_minor_door_ask = 0
+	/// Until when an officer stands at a door it won't break in by for a minor arrest (minor_arrest_at_door()), its walk waiting
+	var/minor_door_wait_until = 0
 
 /// Tells them they're under arrest and why, once per arrest (arrest_hailed).
 /datum/bot_brain/proc/hail_suspect(mob/living/carbon/human/S)

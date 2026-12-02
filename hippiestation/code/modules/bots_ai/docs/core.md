@@ -77,7 +77,9 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
   (`wander_area_ok()`), nor to a cell, a shuttle, the AI's turret zone, bare plating on space, a beam or a tesla's reach
   (`is_wanderable_turf()`). It stops on arrival for 1-25 s depending on who's about (`wander_dwell_time()`, `bot_human.dm`), and sits if
   it ended on a chair (40%). A spot it can't reach in another room writes that room off for 3-6 minutes (`failed_areas`); one in the room
-  it stands in only means another spot is tried (it used to write the room off too, 15,484 of 39,345 strolls in bm5_ev1).
+  it stands in only means another spot is tried (it used to write the room off too, 15,484 of 39,345 strolls in bm5_ev1). The rooms
+  are the station's, so off it (Lavaland, a ruin, an arena) every stroll is a local one: 569 of 1,566 picked at Lavaland were for a
+  station room, a failed search each (fixes_after_1202).
 - **Signs of life while seated** (`sit_fidget()`, `bot_brain.dm`): a yawn, a sigh, a look, one every 25-70 s of a sit (it was nothing for 2-5 min).
 - **A desk** (`sit_at_desk`, `civilians.dm`): jobs with an office or a post sit there 1-3 minutes (`BOT_DESK_SIT_TIME`, 2-5 until the stillness ruling of 2026-12-01), 60% of the
   time its duty looks (every 1.5-4 min, `BOT_DESK_PERCENT`). It gets up for work.

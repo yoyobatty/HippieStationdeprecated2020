@@ -479,6 +479,27 @@
 	GLOB.bot_security_wanted -= WEAKREF(suspect)
 	return ..()
 
+/// The same door, and how it waits there: stood at it, trying it again every few seconds, not walking into it four times a second (each bump
+/// flashed the airlock's deny light) and re-planning the same route through it twice a second. Two officers did that for 74 s and 89 s at
+/// Bar Maintenance's door (Bot Shift fixes_after_1202 run12).
+/datum/bot_scenario/minor_behind_door/waits_still
+	name = "law: waiting at a door it won't break in by for something minor, the officer stands there, not walking into it again and again"
+	desc = "As the officer after somebody for a scuffle behind the Kitchen's door, asking the AI for it. Over ten seconds it tries the door a few times, not dozens."
+
+/datum/bot_scenario/minor_behind_door/waits_still/check()
+	. = ..()
+	if(. != BOT_GYM_PASS)
+		return
+	var/tries = 0
+	for(var/line in transcript)
+		if(findtext(line, "obstruction check: door") && findtext(line, "is dense"))
+			tries++
+	log_line("tried the door [tries] times in ten seconds")
+	if(tries > 8)
+		fail_reason = "walked into the door [tries] times in ten seconds"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/suspect_in_pool
 	name = "law: somebody wanted stood in the pool is gone in after and cuffed, not left there"
 	desc = "A man wanted for a scuffle stands in the middle of the pool. The officer goes in after him, taking the fall into the water, and cuffs him. Nobody would walk into a pool for a stroll, but anybody in one used to be out of Security's reach."

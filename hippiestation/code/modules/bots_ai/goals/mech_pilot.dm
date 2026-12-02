@@ -50,7 +50,13 @@
 		return FALSE
 	if(!. && world.time >= next_mech_step_note)
 		next_mech_step_note = world.time + 5 SECONDS
-		bot_log(src, "MECH: [M] wouldn't step to [bot_coord(next_node)]: [M.can_move >= world.time ? "still moving" : (!M.has_charge(M.step_energy_drain) ? "no charge ([M.get_charge()])" : (M.state ? "maintenance" : "blocked: [next_node.density ? "wall" : "something on it"]"))]")
+		// What's on it, by name: "something on it" held a Ripley up for seven minutes with nothing to say what (fixes_after_1202b run5)
+		var/on_it = "something on it"
+		for(var/atom/movable/AM in next_node)
+			if(AM.density && AM != M)
+				on_it = "[AM] ([AM.type]) on it"
+				break
+		bot_log(src, "MECH: [M] wouldn't step to [bot_coord(next_node)]: [M.can_move >= world.time ? "still moving" : (!M.has_charge(M.step_energy_drain) ? "no charge ([M.get_charge()])" : (M.state ? "maintenance" : "blocked: [next_node.density ? "wall" : on_it]"))]")
 
 /datum/bot_brain/proc/mech_step_later(obj/mecha/M, d)
 	if(QDELETED(M) || owner?.loc != M)
@@ -106,23 +112,112 @@
 			return R
 	return null
 
-/// A floor tile aboard the shuttle with nothing in the way, for an exosuit to stand on.
-/proc/bot_shuttle_parking()
-	var/obj/docking_port/mobile/M = bot_mining_shuttle()
-	if(!M)
+/// A floor tile aboard the shuttle for an exosuit to stand on, where it walls nobody out (bot_shuttle_parking_ok()): the furthest such
+/// from the doors, out of the walkway. ignore: the exosuit being parked, wherever it stands now. Null if there's none.
+/// The first free tile it used to take was the one just inside the Hippie shuttle's only door: the Ripley parked there at Lavaland shut
+/// its pilot out of the shuttle, the console behind it, for twelve minutes (Bot Shift fixes_after_1202 run3, 2026-12-02).
+/proc/bot_shuttle_parking(obj/mecha/ignore)
+	var/list/layout = bot_shuttle_layout(ignore)
+	if(!layout)
 		return null
+	var/list/floors = layout[1]
+	var/list/doors = layout[2]
+	var/turf/best
+	var/best_depth = -1
+	for(var/turf/T as anything in floors)
+		if(!bot_shuttle_parkable(T, ignore) || !bot_shuttle_parking_ok(T, ignore, layout))
+			continue
+		var/depth = 0
+		if(length(doors))
+			depth = INFINITY
+			for(var/turf/D as anything in doors)
+				depth = min(depth, get_dist(T, D))
+		if(depth > best_depth)
+			best = T
+			best_depth = depth
+	return best
+
+/// Whether an exosuit can be set down on T: a floor with no machine on it and nothing dense but the exosuit itself (ignore).
+/proc/bot_shuttle_parkable(turf/T, obj/mecha/ignore)
+	if(!isfloorturf(T) || T.density || (locate(/obj/machinery) in T))
+		return FALSE
+	for(var/atom/movable/AM in T)
+		if(AM.density && AM != ignore)
+			return FALSE
+	return TRUE
+
+/// The shuttle's tiles as a body walks them: list(floors, doors), each a list of turfs (as keys). A floor is one with nothing dense on it but
+/// people (they step aside) and the exosuit being parked (ignore); the doors are its airlocks, the ways in. Null with no shuttle.
+/proc/bot_shuttle_layout(obj/mecha/ignore)
+	var/obj/docking_port/mobile/M = bot_mining_shuttle()
+	if(!M?.shuttle_areas)
+		return null
+	var/list/floors = list()
+	var/list/doors = list()
 	for(var/area/A as anything in M.shuttle_areas)
-		for(var/turf/open/floor/T in A)
-			if(T.density || (locate(/obj/mecha) in T) || (locate(/obj/machinery) in T))
+		for(var/turf/open/T in A)
+			if(locate(/obj/machinery/door) in T)
+				doors[T] = TRUE
 				continue
-			var/blocked = FALSE
+			if(T.density)
+				continue
+			var/clear = TRUE
 			for(var/atom/movable/AM in T)
-				if(AM.density)
-					blocked = TRUE
+				if(AM.density && AM != ignore && !ismob(AM))
+					clear = FALSE
 					break
-			if(!blocked)
-				return T
-	return null
+			if(clear)
+				floors[T] = TRUE
+	return list(floors, doors)
+
+/// Whether an exosuit standing on T aboard the shuttle leaves the ways in as they were: from each door on its own, every floor aboard and
+/// the console that could be reached before still reachable with T taken. Each door on its own, as somebody comes in by one: the Hippie
+/// shuttle has a second airlock, and everything reached from the two together let the tile inside the outpost's door through.
+/// layout: bot_shuttle_layout(ignore), if it's to hand. A shuttle with no airlocks counts any tile.
+/proc/bot_shuttle_parking_ok(turf/T, obj/mecha/ignore, list/layout)
+	layout = layout || bot_shuttle_layout(ignore)
+	if(!layout || !T)
+		return FALSE
+	var/list/floors = layout[1]
+	var/list/doors = layout[2]
+	var/obj/machinery/computer/shuttle/mining/console = bot_mining_shuttle_console()
+	for(var/turf/D as anything in doors)
+		var/list/before = bot_shuttle_reach(floors, doors, D, null)
+		var/list/after = bot_shuttle_reach(floors, doors, D, T)
+		for(var/turf/F as anything in before)
+			if(F != T && !after[F])
+				return FALSE //somewhere aboard shut off behind it
+		if(!console)
+			continue
+		var/reached_before = FALSE
+		var/reached_after = FALSE
+		for(var/turf/N in orange(1, console))
+			if(before[N])
+				reached_before = TRUE
+			if(after[N])
+				reached_after = TRUE
+		if(reached_before && !reached_after)
+			return FALSE
+	return TRUE
+
+/// The floors reachable from a door aboard in cardinal steps (through any other door aboard), with taken (a tile an exosuit would stand on)
+/// out of the way: a list, turfs as keys, the doors' own among them.
+/proc/bot_shuttle_reach(list/floors, list/doors, turf/door, turf/taken)
+	var/list/seen = list()
+	var/list/queue = list()
+	if(door != taken)
+		seen[door] = TRUE
+		queue += door
+	var/i = 1
+	while(i <= length(queue))
+		var/turf/here = queue[i++]
+		for(var/dir in GLOB.cardinals)
+			var/turf/next = get_step(here, dir)
+			if(!next || seen[next] || next == taken || !(floors[next] || doors[next]))
+				continue
+			seen[next] = TRUE
+			queue += next
+	return seen
 
 /// On a quiet shift an explorer who isn't a miner may take the Ripley down (mech_trip_step()) before the ordinary exploring duty (goals/exploring.dm) gets its look.
 /datum/bot_duty/explore/try_start(datum/bot_brain/bot)
@@ -230,6 +325,8 @@
 /datum/bot_step/drive_mech_aboard
 	var/turf/parking
 	var/tries = 0
+	/// Drives on from a tile aboard that walled somebody out
+	var/moves_aboard = 0
 
 /// In, along to the shuttle while it's in, onto a free tile aboard, and out. A look at a time: the walk to the spot is a nested goal, somebody in the doorway is
 /// spoken to and given three seconds, and three tries are all it gets.
@@ -241,11 +338,16 @@
 		if(!bot.climb_into_mech(M))
 			return GOAL_STEP_FAIL
 	if(bot_aboard_mining_shuttle(M))
-		return bot.climb_out_of_mech() ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+		// Aboard, but not left anywhere it walls somebody out (bot_shuttle_parking_ok()): on to a better tile if there is one, twice at most.
+		var/turf/better = !bot_shuttle_parking_ok(get_turf(M), M) && bot_shuttle_parking(M)
+		if(!better || ++moves_aboard > 2)
+			return bot.climb_out_of_mech() ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+		parking = better
+		return bot.suspend_goal_for(new /datum/bot_goal/walk_up_to(parking)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 	if(!bot_mining_shuttle_at("mining_home") || ++tries > 3)
 		bot.climb_out_of_mech()
 		return GOAL_STEP_FAIL
-	parking = bot_shuttle_parking()
+	parking = bot_shuttle_parking(M)
 	if(!parking)
 		bot.climb_out_of_mech()
 		return GOAL_STEP_FAIL

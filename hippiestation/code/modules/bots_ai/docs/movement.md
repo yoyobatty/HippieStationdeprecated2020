@@ -14,7 +14,12 @@ whole area is the user's: a bot does what a player does with the same tools, at 
   and only on a walk that is allowed to force things, the bot pries it with a crowbar or jaws, wire-hacks it (gloves on, screwdriver, then
   multitool), unwelds it, or smashes it with a fire axe. Medical never hacks into Security: a doctor asks the AI or an officer over the
   radio and waits. An everyday errand or a stroll that finds a door shut to it goes another way and, after a failure, leaves that room
-  alone for two minutes.
+  alone for two minutes. A traitor's emag goes through a door its ID doesn't open, never a bolted one (`swipe_door()`, the airlock
+  `CanAStarPass()`): on a bolted airlock the card leaves it shut, bolted and dead for good, and an emagged airlock never opens again.
+- **Shut in.** A bot that can't walk out (`is_shut_in()`, `maybe_ask_to_be_let_out()`) presses a shutter's button in reach, asks on the
+  radio for a door somebody else's ID opens (`let_out`: whoever answers opens it and only then says it's open), goes for a crowbar
+  behind a firelock, and behind a dead door (emagged, or bolted with no power) says so for Engineering, one voice a door every ten
+  minutes (`say_door_is_dead()`). Nobody answers a call about a door that won't open (`door_for()`, the AI's `door_near()`).
 - **Hands.** Every click comes a beat after the last (`human_pause()`, `hand_beat()`), a tool is drawn into the active hand before it is
   used (`ready_in_hand()`), and between jobs what is in the hands goes back in the bag or on the belt (`tidy_hands()`). Something set
   down "for a moment" is gone back for, unless it can't be reached. Its own ID card, taken out of the PDA for a machine, is put back in the PDA

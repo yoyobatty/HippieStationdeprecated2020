@@ -867,3 +867,258 @@
 	name = "mining: a miner shut in its shelter with only its accelerator shoots its way out"
 	desc = "The shelter with rock at its door, the miner with a kinetic accelerator in its bag and no pick. It breaks the rock with the accelerator's bolts and walks out."
 	kit_backpack = list(/obj/item/gun/energy/kinetic_accelerator)
+
+/// Bot Shift fixes_after_1202 run3 (Remy Thackeray): the mech miner drove the Ripley aboard at Lavaland for home, and the goal called it
+/// done the moment the Ripley was on the shuttle, on the tile just inside its only door. Out of it there, the pilot walked off (a meal, a
+/// doctor) and couldn't get back past it to the console: twelve minutes of "no path to the shuttle floor", the shuttle stuck at Lavaland.
+/datum/bot_scenario/bm5_ripley_parked_clear
+	name = "mining: the Ripley driven aboard at Lavaland is parked where it doesn't shut the shuttle's door"
+	desc = "The shuttle in at Lavaland, the mech miner beside its Ripley in the outpost by the shuttle's door, told to drive it aboard for home. It's parked out of the way: from outside the door, the console can still be walked to."
+	job = "Shaft Miner"
+	time_limit = 40 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/not_applicable
+	var/setup_problem
+	var/moved_shuttle = FALSE
+	var/obj/mecha/working/ripley/ripley
+	var/datum/bot_goal/aboard
+	/// The outpost's floor outside the shuttle's door
+	var/turf/outside
+
+/datum/bot_scenario/bm5_ripley_parked_clear/post_spawn()
+	give_job_id(list(ACCESS_MAINT_TUNNELS, ACCESS_MINING, ACCESS_MINING_STATION, ACCESS_CARGO, ACCESS_MAILSORTING))
+	var/obj/docking_port/mobile/M = bot_mining_shuttle()
+	var/obj/docking_port/stationary/away = SSshuttle.getDock("mining_away")
+	if(!M || !away || !bot_mining_shuttle_console())
+		not_applicable = TRUE
+		return
+	if(!bot_mining_shuttle_at("mining_away"))
+		if(M.mode != SHUTTLE_IDLE || M.initiate_docking(away) != DOCKING_SUCCESS)
+			setup_problem = "setup: couldn't dock the mining shuttle at Lavaland"
+			return
+		moved_shuttle = TRUE
+	// Out of a door of the shuttle's along the outpost's floor, past the outpost's own airlock if it has one there (between the two doors
+	// nothing can walk up to it): the Ripley on the first clear floor, the miner on the next.
+	var/turf/park
+	var/turf/stand
+	for(var/area/A as anything in M.shuttle_areas)
+		for(var/obj/machinery/door/airlock/D in A)
+			for(var/dir in GLOB.cardinals)
+				var/turf/T = get_step(D, dir)
+				if(!T || M.shuttle_areas[T.loc] || T.density)
+					continue
+				var/list/clear = list()
+				for(var/n in 1 to 6)
+					if(!T || T.density)
+						break
+					if(locate(/obj/machinery/door) in T)
+						clear.Cut()
+					else if(!isfloorturf(T) || is_blocked_turf(T, TRUE))
+						break
+					else
+						clear += T
+					T = get_step(T, dir)
+				park = length(clear) >= 2 ? clear[1] : null
+				stand = park ? clear[2] : null
+				if(park && stand)
+					outside = get_step(D, dir)
+					break
+			if(outside)
+				break
+		if(outside)
+			break
+	if(!outside)
+		setup_problem = "setup: no outpost floor outside the shuttle's door for the Ripley"
+		return
+	ripley = new /obj/mecha/working/ripley/mining_roundstart(park)
+	bot.forceMove(stand)
+	aboard = new /datum/bot_goal/mech_aboard(ripley, "mining_away")
+	brain.assign_goal(aboard)
+
+/datum/bot_scenario/bm5_ripley_parked_clear/make_goal()
+	return null
+
+/datum/bot_scenario/bm5_ripley_parked_clear/check()
+	if(not_applicable)
+		log_line("not applicable: this map has no mining shuttle or Lavaland dock")
+		return BOT_GYM_PASS
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.current_goal == aboard || brain.in_mech() || !bot_aboard_mining_shuttle(ripley))
+		return BOT_GYM_PENDING
+	var/turf/spot = get_turf(ripley)
+	if(!console_reachable_from(outside))
+		fail_reason = "the Ripley parked at [bot_coord(spot)] shuts the way from the door to the console"
+		return BOT_GYM_FAIL
+	log_line("the Ripley's parked at [bot_coord(spot)], the console still in reach from the door")
+	return BOT_GYM_PASS
+
+/// Whether a body could walk from start, through the shuttle's door, to beside its console: past people and doors, round anything dense.
+/// The scenario's own walk, so it says the same on the old code.
+/datum/bot_scenario/bm5_ripley_parked_clear/proc/console_reachable_from(turf/start)
+	var/obj/docking_port/mobile/M = bot_mining_shuttle()
+	var/obj/machinery/computer/shuttle/mining/console = bot_mining_shuttle_console()
+	if(!M || !console || !start)
+		return FALSE
+	var/list/seen = list()
+	seen[start] = TRUE
+	var/list/queue = list(start)
+	var/i = 1
+	while(i <= length(queue))
+		var/turf/here = queue[i++]
+		if(get_dist(here, console) <= 1 && here != get_turf(console))
+			return TRUE
+		for(var/dir in GLOB.cardinals)
+			var/turf/next = get_step(here, dir)
+			if(!next || seen[next] || next.density || !M.shuttle_areas[next.loc])
+				continue
+			seen[next] = TRUE
+			var/clear = TRUE
+			for(var/atom/movable/AM in next)
+				if(AM.density && !ismob(AM) && !istype(AM, /obj/machinery/door))
+					clear = FALSE
+					break
+			if(clear)
+				queue += next
+	return FALSE
+
+/datum/bot_scenario/bm5_ripley_parked_clear/on_timeout()
+	fail_reason = "the Ripley never got parked aboard: at [bot_coord(get_turf(ripley))], the miner [brain.in_mech() ? "still in it" : "out"]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5_ripley_parked_clear/release_run()
+	if(ripley)
+		if(ripley.occupant)
+			ripley.go_out()
+		qdel(ripley)
+		ripley = null
+	if(moved_shuttle)
+		var/obj/docking_port/mobile/M = bot_mining_shuttle()
+		M?.initiate_docking(SSshuttle.getDock("mining_home"))
+	. = ..()
+
+/// Bot Shift fixes_after_1202b run5 (Val Castillo): a Ripley held up by something on the next tile gave mech_mine up (the Ripley rested for
+/// 2, 4, then 8 minutes, mech_errand/on_give_up()), and the mining duty's next look took it straight up again: mech_mining_on_lavaland() takes
+/// the Ripley it's sat in first, and only mining_ripley() minded the rest. Seven minutes of that.
+/datum/bot_scenario/bm5_mech_given_up_on_foot
+	name = "mech miner: a Ripley it gave up on a moment ago isn't taken straight up again from the seat"
+	desc = "The miner sat in its Ripley, having just given an errand in it up. The mining duty's look doesn't send it out in the Ripley again: it climbs out and goes on foot for a while."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#######",
+		"#B.Y..#",
+		"#######")
+	var/obj/mecha/working/ripley/ripley
+	var/looked = FALSE
+
+/datum/bot_scenario/bm5_mech_given_up_on_foot/setup()
+	ripley = new /obj/mecha/working/ripley/mining_roundstart(first_marker("Y"))
+	place("Y", ripley)
+
+/datum/bot_scenario/bm5_mech_given_up_on_foot/post_spawn()
+	bot.forceMove(get_turf(ripley))
+	ripley.moved_inside(bot)
+	LAZYSET(brain.mech_given_up_until, REF(ripley), world.time + 2 MINUTES)
+
+/datum/bot_scenario/bm5_mech_given_up_on_foot/make_goal()
+	return null
+
+/datum/bot_scenario/bm5_mech_given_up_on_foot/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(looked)
+		return BOT_GYM_PENDING
+	looked = TRUE
+	if(brain.in_mech() != ripley)
+		fail_reason = "setup: the miner isn't in the Ripley"
+		return BOT_GYM_FAIL
+	var/started = brain.mech_mining_on_lavaland()
+	var/datum/bot_goal/G = brain.current_goal
+	log_line("the mining duty's look: [started ? "started [G?.type]" : "nothing"], [brain.in_mech() ? "still in the Ripley" : "out of it"]")
+	if(started)
+		fail_reason = "took the Ripley straight out again: [G?.type]"
+		return BOT_GYM_FAIL
+	return brain.in_mech() ? BOT_GYM_FAIL : BOT_GYM_PASS
+
+/datum/bot_scenario/bm5_mech_given_up_on_foot/release_run()
+	if(ripley)
+		if(ripley.occupant)
+			ripley.go_out()
+		qdel(ripley)
+		ripley = null
+	. = ..()
+
+/// Bot Shift fixes_after_1202 run2 (Jamie Novak): on the way to a tendril a goliath stood in the miner's path, still (no player about, so its
+/// AI is off), and the miner walked into it 530 times over 86 seconds and never shot it. Both hands were full, its compact pickaxe in one and
+/// space cash from a ruin in the other, and the accelerator in its bag. Not reproduced: this and the tendril raid below (and the bag alone)
+/// shoot on the code of 2026-12-02, so they stand guard while what stopped the shot there is still open.
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full
+	name = "mining: a goliath stood in the way, both hands full and the accelerator in the bag, the miner frees a hand and shoots"
+	desc = "A tunnel with a goliath standing still in it between the miner and where it's going; a pick in one hand, cash in the other, the accelerator in the bag. Something goes away, the accelerator comes out, and the goliath is shot."
+	job = "Shaft Miner"
+	kit_hands = list(/obj/item/pickaxe/mini, /obj/item/stack/spacecash/c100)
+	kit_backpack = list(/obj/item/gun/energy/kinetic_accelerator)
+	time_limit = 20 SECONDS
+	layout = list(
+		"##########",
+		"#B..y...X#",
+		"##########")
+	var/mob/living/simple_animal/hostile/asteroid/goliath/goliath
+
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/setup()
+	goliath = new(first_marker("y"))
+	goliath.toggle_ai(AI_OFF)
+	place("y", goliath)
+
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("X"))
+
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(goliath) || goliath.stat == DEAD || goliath.health < goliath.maxHealth || bot_transcript_said("at the goliath"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/on_timeout()
+	fail_reason = "never shot the goliath in its way"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/release_run()
+	if(goliath)
+		qdel(goliath)
+		goliath = null
+	. = ..()
+
+/// The same on the way to a tendril (the goal Jamie Novak was on): the tendril at the tunnel's far end, the goliath stood in between.
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/tendril
+	name = "mining: a goliath stood in the way to a tendril, both hands full, the miner shoots it rather than walk into it"
+	desc = "As the goliath in the tunnel with both hands full, the miner on its way to a necropolis tendril past it."
+	layout = list(
+		"#############",
+		"#B..y......X#",
+		"#############")
+	var/obj/structure/spawner/lavaland/tendril
+
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/tendril/setup()
+	..()
+	tendril = new(first_marker("X"))
+	place("X", tendril)
+
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/tendril/make_goal()
+	return new /datum/bot_goal/tendril_raid(tendril)
+
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/tendril/release_run()
+	if(tendril)
+		qdel(tendril)
+		tendril = null
+	. = ..()
+

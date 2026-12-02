@@ -145,6 +145,13 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(!is_mech_miner())
 		return FALSE
 	var/obj/mecha/working/ripley/R = in_mech() || mining_ripley()
+	// Given up on lately (mech_errand/on_give_up()): out of it and on foot for a while, as mining_ripley() passes it over, not back to the
+	// same errand from the seat it's still in. A Ripley held up by something on the next tile gave mech_mine up and took it straight up
+	// again every ten seconds for seven minutes (Bot Shift fixes_after_1202b run5, Val Castillo).
+	if(istype(R) && LAZYACCESS(mech_given_up_until, REF(R)) > world.time)
+		if(in_mech())
+			climb_out_of_mech()
+		return FALSE
 	if(!istype(R) || !bot_mech_ore_box(R))
 		if(in_mech())
 			climb_out_of_mech()
@@ -559,14 +566,17 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	src.dock_id = dock_id
 
 /datum/bot_goal/mech_aboard/work(datum/bot_brain/bot, datum/bot_step/mech_errand/step)
-	if(bot_aboard_mining_shuttle(mech))
+	// Parked where it walls nobody out (bot_shuttle_parking_ok()), not on the first tile aboard: that was the one inside the door, and the
+	// pilot who got out there was shut out of the shuttle (Bot Shift fixes_after_1202 run3, 2026-12-02). With no better tile, where it is.
+	var/turf/here = get_turf(mech)
+	if(bot_aboard_mining_shuttle(mech) && (here == parking || bot_shuttle_parking_ok(here, mech) || !bot_shuttle_parking(mech)))
 		bot.climb_out_of_mech()
-		bot_log(bot, "MECH: [mech] is aboard")
+		bot_log(bot, "MECH: [mech] is aboard, at [bot_coord(here)]")
 		return GOAL_STEP_SUCCESS
 	if(!bot_mining_shuttle_at(dock_id))
 		return GOAL_STEP_FAIL
-	if(!parking || (locate(/obj/mecha) in parking) && get_turf(mech) != parking)
-		parking = bot_shuttle_parking()
+	if(!parking || (locate(/obj/mecha) in parking) && here != parking)
+		parking = bot_shuttle_parking(mech)
 	if(!parking)
 		return GOAL_STEP_FAIL
 	bot.region_floods = null //it's just come in (drive_mech_aboard, goals/mech_pilot.dm)

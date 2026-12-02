@@ -349,3 +349,51 @@
 		return BOT_GYM_FAIL
 	var/turf/door = first_marker("D")
 	return (isturf(bot.loc) && bot.x > door.x) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Bot Shift fixes_after_1202: a stroll's room is picked from the station's (pick_poi_destination()) two times in three, wherever the bot
+/// is. Of 1,566 strolls picked by bots at Lavaland, 569 were for a station room: no path every time, and that room written off for minutes
+/// (failed_areas) for when the bot was back. A Bot Gym arena isn't a station level either: a bot strolling about one stays in it.
+/datum/bot_scenario/bm5soc_strolls_where_it_is
+	name = "strolls: off the station (Lavaland, an arena) a bot strolls where it is, not to a station room it can't walk to"
+	desc = "Nothing to do, in a room that isn't on the station. Every stroll it picks is somewhere in reach on its own level: none is a station room on another level."
+	job = "Assistant"
+	time_limit = 25 SECONDS
+	layout = list(
+		"#########",
+		"#B......#",
+		"#.......#",
+		"#.......#",
+		"#########")
+	var/strolls = 0
+
+/datum/bot_scenario/bm5soc_strolls_where_it_is/post_spawn()
+	brain.gym_scripted = FALSE
+
+/datum/bot_scenario/bm5soc_strolls_where_it_is/make_goal()
+	return null
+
+/datum/bot_scenario/bm5soc_strolls_where_it_is/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	strolls = 0
+	for(var/line in transcript)
+		if(!findtext(line, "wandering to "))
+			continue
+		var/at = findtext(line, "@ (")
+		var/close = at ? findtext(line, ")", at) : 0
+		var/list/coords = close ? splittext(copytext(line, at + 3, close), ",") : null
+		if(length(coords) != 3)
+			continue
+		strolls++
+		if(text2num(coords[3]) != bot.z)
+			fail_reason = "picked a stroll on another level: [copytext(line, findtext(line, "wandering to "))]"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5soc_strolls_where_it_is/on_timeout()
+	if(!strolls)
+		fail_reason = "never went for a stroll"
+		return BOT_GYM_FAIL
+	log_line("[strolls] strolls, all on its own level")
+	return BOT_GYM_PASS
+
