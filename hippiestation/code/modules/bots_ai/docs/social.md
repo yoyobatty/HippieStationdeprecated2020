@@ -117,8 +117,14 @@ Names start with `chat:`, `speech:`, `asks:`, `call:`, `favours`, `griefing:`, `
 - `social: a tider that's just armed itself goes straight on to smashing, it isn't left holding a toolbox for the duty's next look`
 - `social: holds a door open for somebody shut in who doesn't come, and lets it go after a few seconds`
 - `social: a conversation whose first line is kept back as a repeat ends there, and isn't answered`
+- `social: shut in behind a blast door with its button in the room, it presses the button instead of calling for somebody to come`
+- `social: a medal to give and the medal box in a locker, it takes the box out of the locker and doesn't try to pick the locker up`
 
-Run one: `NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "social:" 3`. Before and after a change: `tools/bot_gym/ab_gym.sh "social: walked" 3
+A Bot Gym arena isn't a station level, so a gym bot never asks to be let out by itself; a scenario about being shut in sets `gym_asks_out`, and
+`maybe_ask_to_be_let_out()` then runs for real. Scenarios that count on a global list (the news, "somebody's dead", the shut-in calls) are one-run
+tests: several runs at once share the server, and its arenas hear each other.
+
+Run them: `NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "social:" 3`. Before and after a change: `tools/bot_gym/ab_gym.sh "social: walked" 3
 hippiestation/code/modules/bots_ai/bot_chatter.dm`. The whole area: a filter of `"chat:|speech:|asks:|call:|favours|griefing:|chaos:|greytide:|repairs:|cargo:|social:|hold door"`.
 
 To look at a batch: `python tools/bot_gym/speech_report.py <batch>` (volume, repeats, bursts; `--grep REGEX` shows lines in context),
@@ -136,13 +142,20 @@ To look at a batch: `python tools/bot_gym/speech_report.py <batch>` (volume, rep
 - Only 23 of 98 tider arm-ups were followed by a spree within 90 s (the toolbox was put away by `tidy_hands()` in between). It chains on now.
 - 46% of door holds stood the full 45 s with nobody coming. They let go after 12 s of no progress.
 - A line `bot_say()` kept back was still logged as said, answered by the other bot, and carried a conversation on. Not any more.
+- A bot shut in behind a blast door with its button in the room radioed for somebody to come and then walked to the button. It presses the button
+  first now, and only calls if there's none (or it has pressed it four times to no effect).
+- `find_lawful_item()` returned the locker an item was in, and give_medal and the virus work tried to pick the locker up: two BOT AI EXCEPTIONs in
+  12 shifts. It returns the item, with the locker as its loc.
+- `bot_news()` threw the second news item with the same words away before anybody learned it: a second bomb on the test range was never known to
+  those by it.
+- `smash_spree` judged itself by the whole round's count of things smashed, so after the first spree every spree was a "success" even if it broke nothing.
 
 ## Known limits and open items
 
 - **Shut-in volume (not this area's files).** 473 "let me out" calls in 12 shifts, mostly from Engineering's Engine Room, the Brig and the
   Bridge: bots shut in by department lockdown (`bot_departments.dm`: the Bridge, Council Chamber and Bridge Access blast doors are shut in the first
-  minutes of the round with command staff inside, 81 closes in 12 shifts), and thieves caught raiding Engineering for gloves and then let out by engineers. The calls go
-  out before the bot tries a button inside the room.
+  minutes of the round with command staff inside, 81 closes in 12 shifts), and thieves caught raiding Engineering for gloves and then let out by
+  engineers. The button case is fixed here (above); the lockdowns that put them in there are not.
 - **Toolbox rule.** `leaves_behind()` (`bot_human.dm`) drops any toolbox the job doesn't use, whoever fetched it. Chained arm-ups work around it;
   a tider that gets delayed between arming and the spree still loses the toolbox.
 - **Strong refs.** `cargo_blocked` (`goals/cargo.dm`) keys atoms (crates, MULEs) in a long-lived list on each brain, with no clean-up.
