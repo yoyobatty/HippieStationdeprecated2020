@@ -214,3 +214,6 @@ GLOBAL_LIST_EMPTY(bot_breach_called)
 		return
 	GLOB.bot_breach_called[called_key] = world.time + 90 SECONDS
 	nearest.say_after_typing(";" + bot_fresh_pick(nearest, list("There's a hole in the hull at [A.name]!", "[A.name]'s open to space!", "Hull's been breached at [A.name], Engineering!", "Something's blown a hole in [A.name]!")))
+
+#undef BOT_BOOM_HEARD
+#undef BOT_BOOM_CLOSE
