@@ -11,6 +11,14 @@
 //  - a lathe's panel coming open unlinks it from the console (rnd/attackby()), so the console's Sync goes after it.
 //  - the parts the RPED swaps out are reused on lesser machines, and the junk goes in the destructive analyzer, which puts
 //    their materials back in the silo.
+//
+// Entry points: the "R&D bench" duty (Scientist, Research Director; a look every 15-40 s) picks the next errand in this order: shut a panel
+// somebody left open, sync the console after a lathe came unlinked, stock the lathe with sheets, print an RPED, collect what's on the
+// lathe, plan an upgrade round (up to BOT_ROUND_MACHINES machines), print the round's parts, then fit the machines nearest first. Every
+// errand is a goal (stock_lathe, print_design, collect_prints, fit_upgrades, put_rped_back, close_panel, sync_console) that hands back
+// to the duty when it's done (continue_goal_chain(), via the goal's chain_duty), so one errand runs into the next. The
+// "department_upgrades" duty at the bottom runs the same round for every other department's staff at their own techfab. What research
+// to spend points on is goals/science.dm; the hand-outs and the analyzer are goals/rnd_analysis.dm.
 
 /// Silo metal or glass below which the sheets on the lab tables go into the lathe, in sheets.
 #define BOT_RND_LOW_SHEETS 20
@@ -25,6 +33,25 @@
 #define BOT_ROUND_MACHINES 8
 /// How far a bluespace RPED is used from, in tiles, with the machine in sight.
 #define BOT_BRPED_RANGE 6
+/// How long the bench rests after an errand of its own is given up (a print the lathe wouldn't take, a pile of sheets that wasn't there).
+#define BOT_RND_GIVE_UP_REST (2 MINUTES)
+/// How long the bench rests when a round was planned and the RPED had nothing to fit: replanning the same round every few seconds was
+/// forty times in one shift for one scientist.
+#define BOT_RND_NOTHING_TO_FIT_REST (3 MINUTES)
+/// How long a machine is left out of the upgrade rounds after a try at it was given up (a lathe fire under it, a locked door, a part that
+/// wouldn't go in), and after finding it can't be walked to by doors this ID opens (an SMES behind the engine's shielding on Meta).
+#define BOT_RND_MACHINE_REST (30 MINUTES)
+/// The same for a machine in another department that a plan found out of reach, and for a panel that couldn't be shut.
+#define BOT_RND_UNREACHABLE_REST (15 MINUTES)
+#define BOT_RND_PANEL_REST (10 MINUTES)
+/// How long it watches a print come out (ds) before giving up on it.
+#define BOT_RND_PRINT_WAIT (60 SECONDS)
+/// How long (ds) a step waits for the analyzer to be free, or walks to get a machine in sight, before giving up on it.
+#define BOT_RND_WAIT_LIMIT (60 SECONDS)
+/// The smallest stack of sheets lying in the lab worth taking to the lathe.
+#define BOT_RND_MIN_STACK 10
+/// A cell whose capacity is under this (the basic and the high-capacity of the first tier) is junk once something better is researched.
+#define BOT_RPED_BASIC_CELL 10000
 
 /// Design ids for each kind of part, best first. Cells too (2026-11-08): the SMES, the cyborg chargers and the chem dispensers take them.
 GLOBAL_LIST_INIT(bot_part_designs, list(
@@ -83,7 +110,7 @@ GLOBAL_VAR_INIT(bot_part_tier_announced, 1)
 		if(value >= bot_best_researched_value(kind))
 			continue
 		var/obj/item/stock_parts/cell/C = part
-		var/lowest = istype(C) ? C.maxcharge < 10000 : value <= 1
+		var/lowest = istype(C) ? C.maxcharge < BOT_RPED_BASIC_CELL : value <= 1
 		if(lowest || kept[kind] >= BOT_RPED_KEEP_SPARES)
 			. += part
 		else
@@ -136,9 +163,11 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /datum/bot_brain
 	var/designs_printed = 0
 	var/machines_upgraded = 0
+	/// Things it put through the destructive analyzer when clearing the RPED of junk.
 	var/items_analyzed = 0
 	/// Machine -> when it's worth another look at upgrading it.
 	var/list/upgrade_blocked
+	/// The bench duty leaves the lab alone until this world.time (after a failed errand, or when a round found nothing to fit).
 	var/rnd_bench_blocked_until = 0
 
 /// A machine counts as part of the lab if it's in Science. A Bot Gym bot's lab is its arena.
@@ -303,6 +332,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		if(!.[id])
 			. -= id
 
+/// Whether a part is of the kind (capacitor, matter bin, ...) that a design builds.
 /proc/bot_same_part_kind(obj/item/stock_parts/part, build_path)
 	for(var/kind in GLOB.bot_part_designs)
 		if(istype(part, kind))
@@ -334,7 +364,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 				continue
 			// The machines in other departments, when this bot's ID goes there. Nobody prints the parts first and finds out at the door.
 			if(!in_science(M) && !can_walk_lawfully_to(M))
-				LAZYSET(upgrade_blocked, M, world.time + 15 MINUTES)
+				LAZYSET(upgrade_blocked, M, world.time + BOT_RND_UNREACHABLE_REST)
 				continue
 			return M
 	return null
@@ -342,7 +372,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /// A stack of sheets lying in the lab, for the lathe.
 /datum/bot_brain/proc/find_lab_sheets(sheet_type)
 	for(var/obj/item/stack/sheet/S as anything in bot_instances_of(sheet_type))
-		if(!QDELETED(S) && isturf(S.loc) && S.z == owner.z && S.amount >= 10 && (gym_run ? in_science(S) : istype(get_area(S), /area/science/lab)) && !taken_by_another(S))
+		if(!QDELETED(S) && isturf(S.loc) && S.z == owner.z && S.amount >= BOT_RND_MIN_STACK && (gym_run ? in_science(S) : istype(get_area(S), /area/science/lab)) && !taken_by_another(S))
 			return S
 	return null
 
@@ -446,7 +476,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		// Nothing to fit (the silo's short of something): the bench rests rather than planning the same round every few seconds, as a
 		// scientist did forty times in one shift
 		bot.upgrade_round = null
-		bot.rnd_bench_blocked_until = world.time + 3 MINUTES
+		bot.rnd_bench_blocked_until = world.time + BOT_RND_NOTHING_TO_FIT_REST
 		bot_log_verbose(bot, "R&D bench: a round planned and nothing in the RPED to fit - resting it")
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/fit_upgrades(M))
@@ -537,7 +567,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	return list(S)
 
 /datum/bot_goal/stock_lathe/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /// Fetches the stack, walks it to the machine, clicks. Runs again after each leg, from wherever things have got to.
 /datum/bot_step/feed_lathe
@@ -600,7 +630,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/print_design/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /// A printed part lying on the lathe's tile, the RPED's business. Cells and the rest of what gets left around aren't.
 /proc/bot_parts_to_collect(obj/machinery/M)
@@ -621,6 +651,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /datum/bot_step/paced/print_design
 	max_clicks = 200
 	var/started = FALSE
+	/// How long it has waited for the print to come out (ds).
 	var/waited = 0
 
 /datum/bot_step/paced/print_design/start(datum/bot_brain/bot)
@@ -638,7 +669,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 			return FALSE
 		waited += 10
 		wait_for = 10
-		return waited < 600 //watching it print
+		return waited < BOT_RND_PRINT_WAIT //watching it print
 	if(L.busy || !bot.owner.Adjacent(L))
 		return FALSE
 	bot.human_pause(L)
@@ -682,7 +713,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/collect_prints/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /datum/bot_step/paced/gather_print
 	max_clicks = 30
@@ -749,7 +780,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	// all: nothing printed or fitted for thirty minutes, and Sync pressed 41 times. It's shut next, and had another go at.
 	if(M.panel_open)
 		return
-	LAZYSET(bot.upgrade_blocked, M, world.time + 30 MINUTES)
+	LAZYSET(bot.upgrade_blocked, M, world.time + BOT_RND_MACHINE_REST)
 
 /datum/bot_goal/fit_upgrades/on_success(datum/bot_brain/bot)
 	var/datum/bot_duty/duty = bot_duty_of(chain_duty)
@@ -757,6 +788,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /// The RPED into a hand, walking over to it if it's lying about, and a screwdriver on the bot to go with it.
 /datum/bot_step/take_rped
+	/// Times it has been asked to find or take the RPED (it gives up after four).
 	var/tries = 0
 
 /datum/bot_step/take_rped/execute(datum/bot_brain/bot)
@@ -771,6 +803,16 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		if(!bot.ready_in_hand(rped))
 			return GOAL_STEP_FAIL
 	if(rped.works_from_distance || bot.find_carried_tool(/obj/item/screwdriver)) // the bluespace one needs no panel open
+		if(!rped.works_from_distance)
+			// Whatever's in the other hand goes away: every machine takes the screwdriver, the RPED and the screwdriver again, and with a
+			// third thing in the hands the RPED went on the floor for each draw of the screwdriver and was picked up for each click with
+			// it (bm5_ev1 run8, Ollie Strand: 33 pickups of the RPED in four minutes, a wrench in his other hand throughout).
+			for(var/obj/item/other in bot.owner.held_items)
+				if(other == rped || (other.item_flags & ABSTRACT))
+					continue
+				bot.hand_beat()
+				if(!QDELETED(other) && (other in bot.owner.held_items))
+					bot.put_away(other)
 		return GOAL_STEP_SUCCESS
 	var/datum/bot_goal/acquire_item_type/fetch = new()
 	fetch.item_type = /obj/item/screwdriver
@@ -781,9 +823,13 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /datum/bot_step/paced/fit_from_range
 	max_clicks = 120
 	var/fitted = FALSE
+	/// Deciseconds spent walking to get the machine in range and in sight (BOT_RND_WAIT_LIMIT): waits aren't counted by max_clicks, and
+	/// a machine behind glass or a counter is in range and never in sight.
+	var/walked = 0
 
 /datum/bot_step/paced/fit_from_range/start(datum/bot_brain/bot)
 	fitted = FALSE
+	walked = 0
 	return TRUE
 
 /datum/bot_step/paced/fit_from_range/do_click(datum/bot_brain/bot)
@@ -795,7 +841,8 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		if(!bot.pursuing_kind)
 			bot.pursue(M, "follow", force = TRUE) //not "goal": that one's arrival would end the step
 		wait_for = 5
-		return TRUE
+		walked += wait_for
+		return walked < BOT_RND_WAIT_LIMIT
 	bot.stop_pursuit()
 	bot.human_pause(M)
 	if(QDELETED(M) || QDELETED(rped))
@@ -832,6 +879,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /// Panel open, RPED, panel shut, the three clicks a player makes.
 /datum/bot_step/paced/fit_upgrades
 	max_clicks = 8
+	/// The RPED has been used on the open panel: what's left is shutting it.
 	var/fitted = FALSE
 
 /datum/bot_step/paced/fit_upgrades/start(datum/bot_brain/bot)
@@ -915,7 +963,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /datum/bot_goal/close_panel/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.upgrade_blocked, target, world.time + 10 MINUTES)
+		LAZYSET(bot.upgrade_blocked, target, world.time + BOT_RND_PANEL_REST)
 
 /datum/bot_step/take_screwdriver
 	var/tried = FALSE
@@ -954,7 +1002,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	return list(S)
 
 /datum/bot_goal/sync_console/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /datum/bot_step/press_sync/execute(datum/bot_brain/bot)
 	var/obj/machinery/computer/rdconsole/C = bot.current_goal?.target
@@ -993,7 +1041,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	return list(S)
 
 /datum/bot_goal/put_rped_back/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /// The department's destructive analyzer, linked up and not in the middle of anything.
 /datum/bot_brain/proc/find_analyzer()
@@ -1008,6 +1056,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	exclusive = TRUE
 	doing = "moving the parts into the bluespace RPED"
 	var/obj/item/storage/part_replacer/bluespace/brped
+	/// The plain RPED whose parts go into it.
 	var/obj/item/storage/part_replacer/old
 
 /datum/bot_goal/switch_to_brped/New(obj/item/storage/part_replacer/bluespace/B, obj/item/storage/part_replacer/O)
@@ -1029,10 +1078,11 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/rnd_bench), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/switch_to_brped/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + 2 MINUTES
+	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
 
 /// Fetches each RPED in turn, then tips the plain one into the bluespace one: a click, the whole lot.
 /datum/bot_step/fill_brped
+	/// Times the parts have been moved across (it gives up after a few).
 	var/tries = 0
 
 /datum/bot_step/fill_brped/execute(datum/bot_brain/bot)
@@ -1075,6 +1125,13 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /datum/bot_step/paced/scrap_spare_parts
 	max_clicks = 80
 	optional = TRUE
+	/// Deciseconds spent waiting for the analyzer to be free (BOT_RND_WAIT_LIMIT): max_clicks doesn't count waits, and somebody's
+	/// item left in the analyzer never leaves.
+	var/waited = 0
+
+/datum/bot_step/paced/scrap_spare_parts/start(datum/bot_brain/bot)
+	waited = 0
+	return TRUE
 
 /datum/bot_step/paced/scrap_spare_parts/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/put_rped_back/G = bot.current_goal
@@ -1083,7 +1140,8 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		return FALSE
 	if(D.busy || D.loaded_item)
 		wait_for = 10
-		return TRUE
+		waited += wait_for
+		return waited < BOT_RND_WAIT_LIMIT
 	var/list/junk = bot_rped_junk(G.rped)
 	if(!length(junk))
 		return FALSE
@@ -1143,6 +1201,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /// Which duty a bench goal goes back to when it's done: Science's bench, or a department's.
 /datum/bot_goal/print_design
+	/// The duty it goes back to when done: Science's bench, or a department's.
 	var/chain_duty = /datum/bot_duty/rnd_bench
 
 /datum/bot_goal/collect_prints
@@ -1190,7 +1249,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 				continue
 			// One it can't get to (an SMES behind the engine's shielding on Meta): engineers set off for it every ten minutes
 			if(!gym_run && !can_walk_lawfully_to(M))
-				LAZYSET(upgrade_blocked, M, world.time + 30 MINUTES)
+				LAZYSET(upgrade_blocked, M, world.time + BOT_RND_MACHINE_REST)
 				continue
 			return M
 	return null
@@ -1262,7 +1321,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	var/obj/machinery/next = bot.next_in_round(rped)
 	if(!next)
 		bot.upgrade_round = null
-		bot.rnd_bench_blocked_until = world.time + 3 MINUTES
+		bot.rnd_bench_blocked_until = world.time + BOT_RND_NOTHING_TO_FIT_REST
 		return bot.return_department_rped(fab)
 	var/datum/bot_goal/fit_upgrades/fit = new(next)
 	fit.chain_duty = type
@@ -1335,3 +1394,12 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 #undef BOT_RPED_LOW_ROOM
 #undef BOT_ROUND_MACHINES
 #undef BOT_BRPED_RANGE
+#undef BOT_RND_GIVE_UP_REST
+#undef BOT_RND_NOTHING_TO_FIT_REST
+#undef BOT_RND_MACHINE_REST
+#undef BOT_RND_UNREACHABLE_REST
+#undef BOT_RND_PANEL_REST
+#undef BOT_RND_PRINT_WAIT
+#undef BOT_RND_WAIT_LIMIT
+#undef BOT_RND_MIN_STACK
+#undef BOT_RPED_BASIC_CELL

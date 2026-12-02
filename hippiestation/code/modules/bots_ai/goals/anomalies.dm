@@ -6,6 +6,13 @@
 //    (reactive_armour_shell/attackby()): reactive armour, which goes to Security.
 //  - Not the vortex (it eats the floor under whoever goes near) nor the pyroclastic one (fire, and slimes out of it): those are left to
 //    burn out on their own, as most players do.
+//  - Three other jobs live further down this file, none of them Science's alone: space vines (every department, a few cutters at a time),
+//    the Brand Intelligence rogue vending machine (anybody with a heavy thing in hand, listening at the suspects the announcement named),
+//    and a traitor filling a plasma tank from a canister for a "28 moles of plasma" objective.
+//
+// Entry points: the "dealing with an anomaly" duty (Scientist, Research Director; urgent tier) starts stop_anomaly on an anomaly worth the
+// trouble, or anomaly_armour on a core it carries. The other duties (cut_vines, silence_machine, listen_for_rogue_machine) are named with
+// their sections below.
 
 /// Anomalies a scientist goes up to.
 GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/flux, /obj/effect/anomaly/grav, /obj/effect/anomaly/bluespace)))
@@ -14,12 +21,17 @@ GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/fl
 	var/anomalies_stopped = 0
 	var/anomaly_rest_until = 0
 
-/// An anomaly on this level that a scientist would go to, with nobody else already on it.
+/// An anomaly on this level that a scientist would go to, with nobody else already on it, and that it can walk to by doors its own ID opens.
+/// (bm5_ev1 run6, Jean Kovac and Skyler Voss: a flux anomaly in the engine room's shielding, "no path to the reinforced floor
+/// (Engineering)": each went to Technical Storage first and vended a signaller (setting off its motion alarm), then gave up on the walk,
+/// and again two minutes later. A player doesn't fetch the kit for an anomaly they can see they can't reach.)
 /datum/bot_brain/proc/anomaly_to_stop()
 	for(var/obj/effect/anomaly/A in GLOB.poi_list)
 		if(QDELETED(A) || A.z != my_z() || !is_type_in_typecache(A, GLOB.bot_anomalies_worth_it) || !A.aSignal || taken_by_another(A))
 			continue
 		if(gym_run && get_area(A) != get_area(owner))
+			continue
+		if(!can_walk_lawfully_to(A))
 			continue
 		return A
 	return null
@@ -223,6 +235,8 @@ GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/fl
 
 /// How many bots go at the vines at once.
 #define BOT_VINE_CUTTERS 4
+/// Half-second waits for a walk to a vine or to the rogue machine before the step gives up (max_clicks doesn't count waits).
+#define BOT_CHASE_WAITS 120
 /// And how far off they'll go for one.
 #define BOT_VINE_RANGE 45
 /// Once they're this many, everybody's business.
@@ -241,6 +255,7 @@ GLOBAL_LIST_EMPTY(bot_vine_reports)
 /datum/bot_brain
 	/// Not before this, after a go at the vines that came to nothing.
 	var/vine_rest_until = 0
+	/// When it next looks about for vines (every eight seconds).
 	var/next_vine_look = 0
 	/// Vines cut this round.
 	var/vines_cut = 0
@@ -393,11 +408,14 @@ GLOBAL_LIST_EMPTY(bot_vine_reports)
 	/// Hit, and not cut yet.
 	var/struck = FALSE
 	var/cut = 0
+	/// Waits spent walking to a vine (BOT_CHASE_WAITS).
+	var/chased = 0
 
 /datum/bot_step/paced/cut_vines/start(datum/bot_brain/bot)
 	vine = bot.current_goal?.target
 	struck = FALSE
 	cut = 0
+	chased = 0
 	return istype(vine) && !QDELETED(vine)
 
 /datum/bot_step/paced/cut_vines/do_click(datum/bot_brain/bot)
@@ -418,7 +436,7 @@ GLOBAL_LIST_EMPTY(bot_vine_reports)
 			if(!bot.pursue(vine, "follow", force = TRUE))
 				return FALSE
 		wait_for = 5
-		return TRUE
+		return ++chased < BOT_CHASE_WAITS
 	if(bot.pursuing_kind)
 		bot.stop_pursuit()
 	bot.owner.face_atom(vine)
@@ -469,6 +487,7 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 /datum/bot_brain
 	/// Until when it knows which machine it is, and which (a weakref): from hearing it, or off the radio.
 	var/rampant_known_until = 0
+	/// The rogue vending machine it knows of (weakref), if it knows.
 	var/datum/weakref/rampant_ref
 
 /obj/machinery/vending/speak(message)
@@ -571,6 +590,7 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/silence_machine(V))
 
+/// Goes at the rogue machine, if it cares, nothing's more urgent, fewer than BOT_RAMPANT_CUTTERS are on it and it has something heavy to hit it with.
 /datum/bot_brain/proc/put_down_rampant_machine()
 	var/obj/machinery/vending/V = rampant_machine()
 	if(!V || gone_loud() || owner.incapacitated() || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
@@ -600,9 +620,12 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 /datum/bot_step/paced/smash_machine
 	max_clicks = 90
 	var/obj/machinery/vending/machine
+	/// Waits spent walking after the machine (BOT_CHASE_WAITS): it rolls about.
+	var/chased = 0
 
 /datum/bot_step/paced/smash_machine/start(datum/bot_brain/bot)
 	machine = bot.current_goal?.target
+	chased = 0
 	return istype(machine) && !QDELETED(machine)
 
 /datum/bot_step/paced/smash_machine/do_click(datum/bot_brain/bot)
@@ -616,7 +639,7 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 			if(!bot.pursue(machine, "follow", force = TRUE))
 				return FALSE
 		wait_for = 5
-		return TRUE
+		return ++chased < BOT_CHASE_WAITS
 	if(bot.pursuing_kind)
 		bot.stop_pursuit()
 	bot.owner.face_atom(machine)
@@ -649,6 +672,8 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 	/// with somebody on the crew would otherwise start with the laser: try_shoot_at() fires the gun as it was left).
 	var/animal_shooting_until = 0
 
+/// Back on the stun setting once the time spent shooting animals with a lethal one is over (a later fight with somebody on the crew
+/// mustn't start with the laser).
 /datum/bot_brain/proc/stun_again_after_animals()
 	if(QDELETED(src) || QDELETED(owner) || owner.stat == DEAD || world.time < animal_shooting_until || !is_security_job())
 		return
@@ -896,8 +921,10 @@ GLOBAL_VAR_INIT(bot_rampant_announced_at, -10000)
 	max_clicks = 6
 	var/obj/machinery/portable_atmospherics/canister/can
 	var/obj/item/tank/internals/plasma/tank
+	/// The tank's plasma at the last look, to see it's still rising.
 	var/last_moles = 0
 	var/last_rise = 0
+	/// When it gives up waiting for the tank (ninety seconds from the start).
 	var/until = 0
 
 /datum/bot_step/paced/fill_plasma_tank/start(datum/bot_brain/bot)
@@ -953,3 +980,4 @@ GLOBAL_VAR_INIT(bot_rampant_announced_at, -10000)
 
 #undef BOT_PLASMA_FILL_MOLES
 #undef BOT_PLASMA_FILL_ENOUGH
+#undef BOT_CHASE_WAITS

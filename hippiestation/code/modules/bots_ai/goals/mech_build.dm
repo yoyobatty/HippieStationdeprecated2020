@@ -3,15 +3,25 @@
 //
 //  - The chassis and the four limbs and torso off the exosuit fabricator (the Ripley set, roundstart research), metal fed to it
 //    from the lab's stack if the stores can't cover a part.
-//  - The parts onto the chassis where it was printed (a chassis can't be picked up), any order.
+//  - The parts onto the chassis, any order, where it was printed (a chassis can't be picked up, only pulled): first dragged out to open
+//    floor in the lab if it came out in a nook (move_chassis, below).
 //  - Then each step the chassis asks for, read off its construction (mecha_construction_paths.dm: the examine text a player goes
 //    by): a wrench, a screwdriver, cable, the two Ripley boards from a circuit imprinter, a scanning module and a capacitor and a
 //    cell off a protolathe (or the lab's tables), metal for the plating, rods made from metal for the cockpit, a lit welder.
 //  - The mech stands where the chassis was, and a drill off the fabricator goes on it. One a shift; it's left in the lab for whoever
 //    wants it (goals/mech_pilot.dm takes it down to Lavaland).
+//
+// Entry point: the "building a Ripley" duty (Roboticist; priority 2). The build is one goal of staged steps; goals/mech_upgrade.dm
+// reuses it for the diamond drill.
 
 /// Before it tries again when the build couldn't go on (no metal, nothing to print with).
 #define BOT_RIPLEY_REST (10 MINUTES)
+/// Open sides (of four) a chassis wants where it's built: it comes out of the fabricator onto the tile south of it, often a nook, and is
+/// walled across it for good once the parts are on (the frame goes dense, mecha_construction_paths.dm). A roboticist on the far side of it in
+/// a dead end had no way out: bm5_ev1, "can't get past the Ripley chassis" 14 times in three runs, print_design/for_mech given up 8.
+#define BOT_CHASSIS_OPEN_SIDES 3
+/// How far from the nook it looks for room to build in, in tiles.
+#define BOT_CHASSIS_SEEK 8
 /// How far into the shift before a Roboticist starts on one: the medibots first.
 #define BOT_RIPLEY_AFTER (6 MINUTES)
 
@@ -67,6 +77,7 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 	lawful = TRUE
 	exclusive = TRUE //one at the fabricator
 	doing = "building a Ripley"
+	/// The chassis being built on, where it was printed (it can't be picked up).
 	var/obj/item/mecha_parts/chassis/chassis
 
 /datum/bot_goal/build_ripley/New(obj/machinery/mecha_part_fabricator/F)
@@ -99,6 +110,31 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 			return C
 	return null
 
+/// How many of a tile's four neighbours are open floor with nothing dense on it.
+/proc/bot_open_sides(turf/T)
+	. = 0
+	for(var/direction in GLOB.cardinals)
+		var/turf/next = get_step(T, direction)
+		if(next && isopenturf(next) && !is_blocked_turf(next, TRUE))
+			.++
+
+/// Somewhere in the lab to build the Ripley that isn't a nook, if the chassis sits in one: open floor, clear on all four sides, off the
+/// doors, nearest the chassis. Null if it's in the open already, or there's no such place.
+/datum/bot_brain/proc/open_spot_for_chassis(obj/item/mecha_parts/chassis/C)
+	var/turf/here = get_turf(C)
+	if(!here || bot_open_sides(here) >= BOT_CHASSIS_OPEN_SIDES)
+		return null
+	var/turf/best
+	var/best_dist
+	for(var/turf/open/T in range(BOT_CHASSIS_SEEK, here))
+		if(T == here || !in_robotics(T) || is_blocked_turf(T, TRUE) || bot_open_sides(T) < 4 || (locate(/obj/machinery/door) in range(1, T)))
+			continue
+		var/dist = get_dist(T, here)
+		if((!best || dist < best_dist) && can_walk_lawfully_to(T))
+			best = T
+			best_dist = dist
+	return best
+
 /// One of these lying in the lab, or by `near` (a lathe that printed it), that nobody else is after.
 /datum/bot_brain/proc/mech_part_lying(item_type, atom/near, amount = 1)
 	for(var/obj/item/I as anything in bot_instances_of(item_type))
@@ -114,14 +150,21 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 
 /// The build, one thing at a time, each look deciding the next: run again after every click, fetch and print.
 /datum/bot_step/work_on_ripley
+	/// Looks the step has made, a cap on a build that isn't getting anywhere.
 	var/actions = 0
+	/// Trips for parts so far; thirty fail the step (fetch()).
 	var/fetches = 0
+	/// Where the chassis stood: the finished mech stands there.
 	var/turf/built_at
 	/// A lathe it's had print something, so what's on its tile counts as the bot's.
 	var/obj/machinery/rnd/production/printed_at
+	/// Waits on the fabricator so far (a hundred and twenty one-second waits fail the step).
 	var/waits = 0
 	/// How far the chassis has got, as a number that only goes up.
 	var/best_progress = 0
+	/// The chassis has been looked at for a nook (open_spot_for_chassis()): once, before the first part.
+	var/placed = FALSE
+	/// Tries at getting a drill onto the mech; past three it goes without.
 	var/drill_goes = 0
 	var/clamp_goes = 0
 
@@ -129,6 +172,7 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay)
 	return GOAL_STEP_PENDING
 
+/// The timer's look: a runtime in it fails the step instead of freezing the bot.
 /datum/bot_step/work_on_ripley/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || !bot.on_this_step(src))
 		return
@@ -141,12 +185,14 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 	if(result != GOAL_STEP_PENDING)
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
+/// Runs a sub-goal (a part to take, somewhere to walk) and looks again after it: FAIL once there have been too many trips.
 /datum/bot_step/work_on_ripley/proc/fetch(datum/bot_brain/bot, datum/bot_goal/G)
 	if(++fetches > 30)
 		bot_log(bot, "RIPLEY: too many trips for parts, leaving it")
 		return GOAL_STEP_FAIL
 	return bot.suspend_goal_for(G) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
+/// A click with the item on the chassis or mech, walking up to it first.
 /datum/bot_step/work_on_ripley/proc/use(datum/bot_brain/bot, obj/item/I, atom/on)
 	if(!bot.owner.Adjacent(on))
 		return fetch(bot, new /datum/bot_goal/walk_up_to(on))
@@ -243,6 +289,14 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 	var/obj/item/mecha_parts/chassis/ripley/C = G.chassis
 	if(!C)
 		return print_at_fab(bot, F, "ripley_chassis")
+	// A chassis that came out in a nook is dragged out into the lab before a part goes on, once: it's walled across for good when it's
+	// whole, and whoever's on the wrong side of it is shut in
+	if(!placed && !C.density)
+		placed = TRUE
+		var/turf/spot = bot.open_spot_for_chassis(C)
+		if(spot)
+			bot_log(bot, "RIPLEY: the chassis is in a nook - moving it out to [bot_coord(spot)]")
+			return fetch(bot, new /datum/bot_goal/move_chassis(C, spot))
 	built_at = get_turf(C)
 	var/datum/component/construction/K = C.GetComponent(/datum/component/construction)
 	if(!K)
@@ -353,5 +407,75 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 /datum/bot_goal/print_design/for_mech/on_give_up(datum/bot_brain/bot)
 	return
 
+/// The chassis dragged out of a nook to open floor: to it, hold of it, to the spot with it in tow, and left there.
+/datum/bot_goal/move_chassis
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "moving the Ripley chassis out into the lab"
+	var/obj/item/mecha_parts/chassis/chassis
+	/// Where it's to stand.
+	var/turf/spot
+
+/datum/bot_goal/move_chassis/New(obj/item/mecha_parts/chassis/C, turf/where)
+	. = ..()
+	chassis = C
+	spot = where
+	target = C
+
+/datum/bot_goal/move_chassis/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(chassis) || !isturf(chassis.loc) || chassis.density)
+		target = null
+
+/datum/bot_goal/move_chassis/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/robotics/S = new
+	var/datum/bot_step/move_to/to_spot = new
+	to_spot.step_target = spot
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_chassis(), to_spot, new /datum/bot_step/paced/park_chassis())
+	return list(S)
+
+/datum/bot_step/grab_chassis/execute(datum/bot_brain/bot)
+	var/obj/item/mecha_parts/chassis/C = bot.current_goal?.target
+	if(QDELETED(C) || !bot.owner.Adjacent(C))
+		return GOAL_STEP_FAIL
+	bot.human_pause(C)
+	bot.owner.start_pulling(C)
+	return bot.owner.pulling == C ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+/// The chassis sat right on the spot: a pull leaves it a tile behind, so the last step is out of the way, or the pulled thing's own (the way
+/// the toxins lab puts a canister on its port).
+/datum/bot_step/paced/park_chassis
+	max_clicks = 12
+
+/datum/bot_step/paced/park_chassis/do_click(datum/bot_brain/bot)
+	var/datum/bot_goal/move_chassis/G = bot.current_goal
+	var/obj/item/mecha_parts/chassis/C = G?.chassis
+	if(!istype(G) || QDELETED(C) || !G.spot)
+		return FALSE
+	if(C.loc == G.spot)
+		bot.owner.stop_pulling()
+		return FALSE
+	if(bot.owner.pulling != C)
+		return FALSE
+	if(get_turf(bot.owner) == G.spot)
+		for(var/direction in GLOB.cardinals)
+			var/turf/next = get_step(bot.owner, direction)
+			if(next != C.loc && isopenturf(next) && !is_blocked_turf(next, TRUE))
+				bot.owner.Move(next, direction)
+				wait_for = 4
+				return TRUE
+		return FALSE
+	if(C.Adjacent(G.spot))
+		bot.owner.Move_Pulled(G.spot)
+		wait_for = 4
+		return TRUE
+	return FALSE
+
+/datum/bot_step/paced/park_chassis/finish(datum/bot_brain/bot)
+	var/datum/bot_goal/move_chassis/G = bot.current_goal
+	bot.owner.stop_pulling()
+	return (istype(G) && !QDELETED(G.chassis) && G.chassis.loc == G.spot) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
 #undef BOT_RIPLEY_REST
 #undef BOT_RIPLEY_AFTER
+#undef BOT_CHASSIS_OPEN_SIDES
+#undef BOT_CHASSIS_SEEK

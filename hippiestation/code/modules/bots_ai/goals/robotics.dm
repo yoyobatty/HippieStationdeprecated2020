@@ -8,6 +8,10 @@
 //    (bot_assembly/medbot/attackby(); the assembly has to be in a hand for the last step, not in a bag)
 //
 // One or two a shift, and none once the station has plenty. The medibot is left to get on with it.
+//
+// Entry point: the "robotics" duty (Roboticist; every 40-90 s) builds a medibot, then a cleanbot, from what the lab has on its tables,
+// BOT_ROBOTICS_PER_SHIFT a shift each. Also here (shared with other files): the goals take_item/exact and walk_up_to, the two fetches
+// nearly every errand in Science suspends itself for.
 
 /// Medibots about the station before Robotics stops making more.
 #define BOT_ROBOTICS_ENOUGH_MEDIBOTS 4
@@ -15,8 +19,11 @@
 #define BOT_ROBOTICS_ENOUGH_CLEANBOTS 3
 /// How many one roboticist builds in a shift.
 #define BOT_ROBOTICS_PER_SHIFT 3
+/// How long (ds) it watches the fabricator print a robot arm before giving up on it.
+#define BOT_ROBOTICS_PRINT_WAIT (90 SECONDS)
 
 /datum/bot_brain
+	/// Medibots and cleanbots it has built (BOT_ROBOTICS_PER_SHIFT is the most).
 	var/bots_built = 0
 	var/robotics_blocked_until = 0
 
@@ -123,7 +130,7 @@
 
 /datum/bot_goal/build_medibot/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/robotics/S = new
-	S.steps = list(new /datum/bot_step/stock_fabricator(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/print_robot_arm(), new /datum/bot_step/assemble_medibot())
+	S.steps = list(new /datum/bot_step/stock_fabricator(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/print_robot_arm(), new /datum/bot_step/assemble_robot/medibot())
 	return list(S)
 
 /datum/bot_goal/build_medibot/on_give_up(datum/bot_brain/bot)
@@ -212,6 +219,7 @@
 /datum/bot_step/paced/print_robot_arm
 	max_clicks = 200
 	var/started = FALSE
+	/// How long it has waited for the arm (ds).
 	var/waited = 0
 
 /datum/bot_step/paced/print_robot_arm/start(datum/bot_brain/bot)
@@ -229,7 +237,7 @@
 		// Printing: stood watching it, like anyone.
 		waited += 10
 		wait_for = 10
-		return waited < 900
+		return waited < BOT_ROBOTICS_PRINT_WAIT
 	if(F.being_built || !bot.owner.Adjacent(F))
 		return FALSE
 	var/datum/design/D = bot.robot_arm_design(F)
@@ -249,28 +257,37 @@
 /datum/bot_step/paced/print_robot_arm/finish(datum/bot_brain/bot)
 	return bot.medibot_needs_arm() ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
-/// The assembly itself, a part at a time. Runs again after each fetch, and picks up from whatever is in hand.
-/datum/bot_step/assemble_medibot
+/// An assembly built a part at a time (the medibot, the cleanbot): the step runs again after each fetch and picks up from whatever is in hand.
+/datum/bot_step/assemble_robot
+	/// Parts fetched so far; eight fail the step.
 	var/fetches = 0
 
-/datum/bot_step/assemble_medibot/proc/fetch(datum/bot_brain/bot, obj/item/part)
+/// Goes and takes the part (a sub-goal), and runs the step again after it.
+/datum/bot_step/assemble_robot/proc/fetch(datum/bot_brain/bot, obj/item/part)
 	if(!part || fetches >= 8)
 		return GOAL_STEP_FAIL
 	fetches++
 	return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(part)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 
-/datum/bot_step/assemble_medibot/proc/again(datum/bot_brain/bot)
+/datum/bot_step/assemble_robot/proc/again(datum/bot_brain/bot)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), rand(4, 8))
 	return GOAL_STEP_PENDING
 
-/datum/bot_step/assemble_medibot/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
+/// The timer's run of the step: a runtime in it fails the goal instead of freezing the bot.
+/datum/bot_step/assemble_robot/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return
-	var/result = execute(bot)
+	// A runtime in whatever the step touched ends it as a failure: uncaught, it killed the timer's chain and the roboticist stood frozen mid-goal
+	var/result
+	try
+		result = execute(bot)
+	catch(var/exception/e)
+		bot_log_exception(bot, "[type]", e)
+		result = GOAL_STEP_FAIL
 	if(result != GOAL_STEP_PENDING)
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
-/datum/bot_step/assemble_medibot/execute(datum/bot_brain/bot)
+/datum/bot_step/assemble_robot/medibot/execute(datum/bot_brain/bot)
 	var/obj/item/bot_assembly/medbot/assembly = bot.find_carried_tool(/obj/item/bot_assembly/medbot)
 	if(assembly)
 		var/needed = (assembly.build_step == ASSEMBLY_FIRST_STEP) ? /obj/item/healthanalyzer : /obj/item/assembly/prox_sensor
@@ -341,34 +358,16 @@
 
 /datum/bot_goal/build_cleanbot/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/robotics/S = new
-	S.steps = list(new /datum/bot_step/stock_fabricator(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/print_robot_arm(), new /datum/bot_step/assemble_cleanbot())
+	S.steps = list(new /datum/bot_step/stock_fabricator(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/print_robot_arm(), new /datum/bot_step/assemble_robot/cleanbot())
 	return list(S)
 
 /datum/bot_goal/build_cleanbot/on_give_up(datum/bot_brain/bot)
 	bot.robotics_blocked_until = world.time + 5 MINUTES
 
-/datum/bot_step/assemble_cleanbot
-	var/fetches = 0
+/datum/bot_step/assemble_robot/cleanbot
 	var/asked_bucket = FALSE
 
-/datum/bot_step/assemble_cleanbot/proc/fetch(datum/bot_brain/bot, obj/item/part)
-	if(!part || fetches >= 8)
-		return GOAL_STEP_FAIL
-	fetches++
-	return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(part)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
-
-/datum/bot_step/assemble_cleanbot/proc/again(datum/bot_brain/bot)
-	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), rand(4, 8))
-	return GOAL_STEP_PENDING
-
-/datum/bot_step/assemble_cleanbot/proc/carry_on(datum/bot_brain/bot, datum/bot_goal/goal)
-	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_goal != goal || bot.current_strategy?.steps?[bot.current_step_index] != src)
-		return
-	var/result = execute(bot)
-	if(result != GOAL_STEP_PENDING)
-		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
-
-/datum/bot_step/assemble_cleanbot/execute(datum/bot_brain/bot)
+/datum/bot_step/assemble_robot/cleanbot/execute(datum/bot_brain/bot)
 	var/obj/item/bot_assembly/cleanbot/assembly = bot.find_carried_tool(/obj/item/bot_assembly/cleanbot)
 	if(assembly)
 		var/obj/item/bodypart/l_arm/robot/arm = bot.find_carried_tool(/obj/item/bodypart/l_arm/robot)
@@ -422,3 +421,4 @@
 #undef BOT_ROBOTICS_ENOUGH_MEDIBOTS
 #undef BOT_ROBOTICS_ENOUGH_CLEANBOTS
 #undef BOT_ROBOTICS_PER_SHIFT
+#undef BOT_ROBOTICS_PRINT_WAIT

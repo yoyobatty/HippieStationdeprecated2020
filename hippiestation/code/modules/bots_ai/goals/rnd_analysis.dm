@@ -10,6 +10,11 @@
 //  - Hand-outs: what the tree unlocks for other departments gets printed at Science's protolathe and left on a table of theirs, once a
 //    shift each, with a word on the radio: the jaws of life, the hand drill and the experimental welder for Engineering, the advanced
 //    health analyzer, the compact defibrillator and a health HUD for Medbay, the diamond drill and the plasma cutter for Mining.
+//
+// Entry points: the "analysing for research" duty (Scientist, Research Director; a look every 40-90 s) takes a hand-out it carries
+// or finds waiting on the lathe to its department (science_handout), else puts something lying in Science that's worth points through
+// the analyzer (analyse_for_research), else prints the next hand-out due (print_design/handout). Hidden nodes: goals/science_evidence.dm
+// asks Security for what's in the evidence locker.
 
 /// Design id -> the area (and its subtypes) it goes to.
 GLOBAL_LIST_INIT(bot_science_handouts, list(
@@ -34,6 +39,7 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 	/obj/item/storage, /obj/item/flashlight, /obj/item/multitool, /obj/item/t_scanner, /obj/item/analyzer, /obj/item/healthanalyzer,
 	/obj/item/experi_scanner, /obj/item/slime_scanner, /obj/item/nanite_remote, /obj/item/nanite_scanner, /obj/item/disk/nanite_program)))
 
+/// The area type a printed hand-out is for (null for anything else): it's carried there and left on a table.
 /obj/item/var/bot_handout_for
 
 /datum/bot_brain

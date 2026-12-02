@@ -4,6 +4,9 @@
 // would. What it looks for is what a player finds lying about: a cyborg going past, crops left out, ore by the redemption machine,
 // an organ out of somebody, a canister of something exotic. Slimes it leaves be, behind their pen glass. Nothing it can't walk to by
 // doors its own ID opens.
+//
+// Entry point: the "the research experiments" duty (Scientist, Research Director; every 90-180 s, only with the experiment scanner on
+// them) starts scan_for_experiment on the nearest thing an unfinished experiment wants: one trip takes the next ones lying nearby too.
 
 /// How far it goes for something to scan.
 #define BOT_EXPERIMENT_REACH 50
