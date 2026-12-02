@@ -13,12 +13,19 @@
 
 /// Force at which something in somebody's hand is a reason to run from them.
 #define BOT_FIGHT_DANGEROUS_FORCE 15
+/// How far from a live tank bomb (a transfer valve) and from a live grenade is out of what it'll blow (bot_blast_radius())
+#define BOT_TANK_BOMB_RADIUS 22
+#define BOT_GRENADE_RADIUS 7
+/// How long keep_clear waits out a bomb it's getting away from: as long as a fuse runs for something counting down (a saboteur's is two
+/// minutes, goals/sabotage_bomb.dm), not long for anything else, and a moment first for the pin to come out
+#define BOT_KEEP_CLEAR_FUSE_WAIT (150 SECONDS)
+#define BOT_KEEP_CLEAR_IDLE_WAIT (20 SECONDS)
+#define BOT_KEEP_CLEAR_PIN_WAIT (2 SECONDS)
 
 /datum/bot_brain
 	/// When it next looks for something to hit with.
 	var/next_weapon_reach = 0
 
-/// How hard this hits in a bot's hands.
 /// A two-handed weapon in the active hand wielded before a swing at a thing, the other hand cleared for it (into the bag, or down):
 /// its force is half or less one-handed. An officer swung a fire axe one-handed at an alien egg for a minute (gym, 2026-11-29), and a
 /// greytider's smash spree did the same at every window. TRUE if it's ready to swing.
@@ -550,8 +557,8 @@
 	if(ishuman(A))
 		return bot_held_bomb(A) ? BOT_BOMB_RUN_FROM : 0 //somebody with one in their hands
 	if(istype(A, /obj/item/transfer_valve))
-		return 22
-	return istype(A, /obj/item/grenade) ? 7 : 0
+		return BOT_TANK_BOMB_RADIUS
+	return istype(A, /obj/item/grenade) ? BOT_GRENADE_RADIUS : 0
 
 // ---------------------------------------------------------------------------------------------
 // Somebody with a tank bomb in their hands
@@ -658,7 +665,7 @@ GLOBAL_LIST_EMPTY(bot_bomber_warned)
 
 /datum/bot_step/paced/keep_clear/do_click(datum/bot_brain/bot)
 	var/atom/A = thing_ref?.resolve()
-	if(QDELETED(A) || (!bot_live_explosive(A) && !bot_held_bomb(A) && world.time > started + 2 SECONDS)) //a moment for the pin to come out
+	if(QDELETED(A) || (!bot_live_explosive(A) && !bot_held_bomb(A) && world.time > started + BOT_KEEP_CLEAR_PIN_WAIT)) //a moment for the pin to come out
 		return FALSE
 	// By the clock: a wait isn't counted as a click (next_click(), goals/tend_hydroponics.dm), so max_clicks never ended this, and a tank
 	// bomb on a dead man's switch never goes off on a clock. Everybody who saw a traitor scientist carrying one stood where they'd run to
@@ -669,11 +676,11 @@ GLOBAL_LIST_EMPTY(bot_bomber_warned)
 	var/obj/item/transfer_valve/V = ishuman(A) ? bot_held_bomb(A) : A
 	var/obj/item/assembly/timer/fuse = istype(V) ? V.attached_device : null
 	var/counting_down = istype(A, /obj/item/grenade) || (istype(fuse) && fuse.timing)
-	if(world.time > started + (counting_down ? 150 SECONDS : 20 SECONDS))
+	if(world.time > started + (counting_down ? BOT_KEEP_CLEAR_FUSE_WAIT : BOT_KEEP_CLEAR_IDLE_WAIT))
 		return FALSE
 	// And they walk about with it. Back in sight and in reach of it, here isn't out of the way: this run ends, and the next look round
 	// (look_out_for_bombers()) starts another.
-	if(ishuman(A) && world.time > started + 2 SECONDS && get_dist(bot.owner, A) < BOT_BOMB_RUN_FROM && (A in view(BOT_SIGHT_RANGE, bot.owner)))
+	if(ishuman(A) && world.time > started + BOT_KEEP_CLEAR_PIN_WAIT && get_dist(bot.owner, A) < BOT_BOMB_RUN_FROM && (A in view(BOT_SIGHT_RANGE, bot.owner)))
 		return FALSE
 	wait_for = 10
 	return TRUE
@@ -692,4 +699,9 @@ GLOBAL_LIST_EMPTY(bot_bomber_warned)
 	return assign_goal(new /datum/bot_goal/run_from(foe))
 
 #undef BOT_FIGHT_DANGEROUS_FORCE
+#undef BOT_TANK_BOMB_RADIUS
+#undef BOT_GRENADE_RADIUS
+#undef BOT_KEEP_CLEAR_FUSE_WAIT
+#undef BOT_KEEP_CLEAR_IDLE_WAIT
+#undef BOT_KEEP_CLEAR_PIN_WAIT
 #undef BOT_FAUNA_KITE_RANGE
