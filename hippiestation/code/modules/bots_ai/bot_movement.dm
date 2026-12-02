@@ -219,6 +219,7 @@
 	pursuing_kind = kind
 	pursue_target = target
 	haul_load = state == BOT_STATE_GOAL ? owner.pulling : null
+	haul_regrabs = 0
 	haul_waiting_since = 0
 	last_stuck_turf = null
 	stuck_repeat_count = 0
@@ -889,8 +890,50 @@
 		bot_brain.pull_ended(pulling, caller)
 	return ..()
 
-/// What a goal's walk set off dragging (pursue()); the walk stops if it's lost on the way (do_step_next_node())
+/// What a goal's walk set off dragging (pursue()); the walk stops if it's lost on the way and can't be got back (do_step_next_node())
 /datum/bot_brain/var/atom/movable/haul_load
+
+/// How many times a walk goes back for what it was dragging and lost, and how far back it will turn for it
+#define BOT_HAUL_REGRABS 3
+#define BOT_HAUL_REGRAB_RANGE 3
+/// How many times this walk has gone back for its load (pursue() starts it again from nothing)
+/datum/bot_brain/var/haul_regrabs = 0
+
+/// What it was dragging came loose on the way (bumped in a crowd, a swap of places, a door in between: the pull holds only while what's
+/// dragged can follow on to the tile just left) and is lying close behind: it turns round, takes hold again and goes on, as a person does,
+/// where it used to count the walk as failed and the goal with it. A geneticist taking a monkey out of the pen lost hold five times in a
+/// minute and gave the job up each time (bm5_ev1 run9, Emery Haldane), and picked another monkey, and lost that one. A few tries a walk, a
+/// few tiles. Sleeps (it walks back at its own pace, and the grab is a click). TRUE if it has hold of it again.
+/datum/bot_brain/proc/go_back_for_load(atom/movable/lost)
+	if(haul_regrabs >= BOT_HAUL_REGRABS || QDELETED(lost) || QDELETED(owner) || !isturf(lost.loc) || lost.z != owner.z || lost.anchored)
+		return FALSE
+	if(get_dist(owner, lost) > BOT_HAUL_REGRAB_RANGE || owner.incapacitated() || !isturf(owner.loc) || state == BOT_STATE_COMBAT)
+		return FALSE
+	haul_regrabs++
+	bot_log(src, "let go of [lost], [get_dist(owner, lost)] tiles back - going back for it")
+	busy_clearing = TRUE
+	. = FALSE
+	for(var/tries in 1 to 6)
+		if(QDELETED(owner) || QDELETED(lost) || !isturf(lost.loc) || owner.incapacitated() || state == BOT_STATE_COMBAT)
+			break
+		if(owner.Adjacent(lost))
+			human_pause(lost)
+			if(QDELETED(lost) || !owner.Adjacent(lost))
+				continue
+			owner.face_atom(lost)
+			owner.start_pulling(lost)
+			if(owner.pulling == lost)
+				haul_load = lost
+				. = TRUE
+			break
+		var/turf/toward = get_step_towards(owner, lost)
+		if(!toward || !bot_step_towards(toward))
+			sleep(BOT_STEP_RETRY)
+			continue
+		sleep(max(1, owner.movement_delay()))
+	busy_clearing = FALSE
+	if(QDELETED(owner))
+		return FALSE
 
 /// Called when this bot's hold on AM ended by anything but its own hand (stop_pulling() above). Works out why from the call stack, and logs it
 /// a moment later (report_pull_lost()).
@@ -1047,6 +1090,11 @@
 	if(hauling_step && haul_load && owner.pulling != haul_load)
 		var/atom/movable/lost = haul_load
 		haul_load = null
+		if(go_back_for_load(lost))
+			schedule_step(BOT_STEP_WAIT) //hold of it again: on from where it is (the way is found again if it's off it)
+			return
+		if(QDELETED(owner))
+			return
 		bot_log(src, "let go of [lost] on the way - the walk stops here")
 		stop_pursuit()
 		hauling_step.lost_hold(src)
@@ -1330,6 +1378,8 @@
 	pursue_target = null
 
 #undef HAUL_WAIT
+#undef BOT_HAUL_REGRABS
+#undef BOT_HAUL_REGRAB_RANGE
 #undef BOT_STEP_WAIT
 #undef BOT_STEP_FLOAT_WAIT
 #undef BOT_STEP_RETRY
