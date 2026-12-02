@@ -1,8 +1,30 @@
-// Medical-role behavior: a bot doing the Doctor/CMO job notices injured crew while
-// wandering and goes to patch them up with whatever's in its first aid kit, instead of
-// only ever reacting when it personally gets attacked. Deliberately scoped to actual
-// medical jobs, not every bot - a cargo tech stopping to bandage someone would look
-// stranger than just leaving it to the people who signed up for it.
+// A doctor's day: the medical round (try_medical_round(), below) and everything in it but the chemist's work, surgery, cloning, blood and limbs
+// (their own files, goals/surgery.dm, cloning.dm, give_blood.dm, limb_replacement.dm).
+//
+// The player pathway, as a real doctor triages: look the machines over and let out whoever's done; shock the freshly dead with the wall
+// defibrillator (the body comes to the mount, not the paddles to the body); take somebody down to a sleeper or a cryo cell (epinephrine and
+// dressings first, the suit off if it's in the way); keep somebody in crit alive where they lie (the pen, dressings, CPR); walk up to the
+// wounded on their feet and bandage, patch or feed them what the kit has, or a pill the chemist made out of Medbay's fridge; and in the quiet,
+// wrench the canister on, switch the freezer on and load a beaker of cryoxadone in the cryo tubes. Deliberately scoped to the medical jobs
+// (is_medical_job()): a cargo tech stopping to bandage someone would look stranger than leaving it to the people who signed up for it.
+//
+// Entry points: try_medical_round(), asked from the wander loop every 5 to 15 s (next_medical_check_time, bot_brain.dm) and chained from each goal's
+// on_success() through continue_medical_round(); the called patient (bot_requests.dm) goes first. Each goal here picks its own target in resolve_target()
+// from what the bot has seen or been told (knows_of_casualty(), bot_knowledge.dm), and claims it (`exclusive`) so two doctors don't go for one patient.
+// Not here: patients seeking Medbay for themselves (goals/self_heal.dm), the chemist's work (goals/synthesize_medicine.dm).
+
+/// How far, in tiles, a doctor goes for somebody walking about hurt, or in crit on the floor.
+#define BOT_TREAT_RANGE 40
+/// How far it goes for somebody down to take to a machine, or a body for the paddles.
+#define BOT_DOWNED_RANGE 60
+/// How far from the bot a wall defibrillator is still worth the trip.
+#define BOT_DEFIB_RANGE 30
+/// Clicks in a row that leave a patient no better before the doctor stops, and times it goes after one who's walked on.
+#define BOT_TREAT_USELESS 3
+#define BOT_TREAT_CHASES 3
+/// A patient this far (or further) from where the doctor was headed was twelve tiles on: it asks them over the radio to stay, once.
+#define BOT_TREAT_FAR 12
+/// Whether this is a doctor's job (Medical Doctor, CMO, Geneticist, Virologist): the ones that go to patients on their own (goals/quiet_jobs.dm).
 /datum/bot_brain/proc/is_medical_job()
 	var/role = work_role()
 	return role == "Medical Doctor" || role == "Chief Medical Officer" || role == "Geneticist" || role == "Virologist" //goals/quiet_jobs.dm
@@ -28,6 +50,8 @@
 		return TRUE
 	return bot_needs_antitox(H) || patient_has_treatable_condition(H) //suffocating, short of blood, the brain, the eyes: goals/reaction_planner.dm
 
+/// How badly off a patient is, for choosing who to see to first: brute, burns, the other conditions' score (condition_score()), toxin when it needs
+/// treating, and 30 more for somebody who's down.
 /datum/bot_brain/proc/patient_injury_score(mob/living/carbon/human/H)
 	. = H.getBruteLoss() + H.getFireLoss() + condition_score(H)
 	if(bot_needs_antitox(H))
@@ -245,6 +269,7 @@
 /datum/bot_brain
 	/// A suit or helmet a doctor took off this bot to treat it, and where it was worn - put back on afterwards.
 	var/datum/weakref/set_aside_clothing
+	/// The slot that clothing was taken from.
 	var/set_aside_slot
 	/// Weakref of a patient -> world.time before which not to try treating them again (treat_patient/on_give_up()).
 	var/list/untreatable_patients
@@ -295,7 +320,9 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		stop_pursuit()
 
 /datum/bot_brain
+	/// The doctor on the way to this bot as a patient (wait_for_doctor()).
 	var/datum/weakref/awaited_doctor
+	/// How long it stays put for them (the await_doctor duty).
 	var/doctor_wait_until = 0
 
 /// Not a duty anyone goes looking for: it only keeps a patient where they are while the doctor walks over.
@@ -303,6 +330,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	name = "waiting for the doctor"
 	jobs = list()
 
+/// Holds a patient where they are while the doctor who's coming for them is still on the way (the 40 seconds of doctor_wait_until at most).
 /datum/bot_duty/await_doctor/keep_holding(datum/bot_brain/bot)
 	var/datum/bot_brain/doctor = bot.awaited_doctor?.resolve()
 	if(!doctor || world.time > bot.doctor_wait_until)
@@ -326,6 +354,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			seen[theirs.target] = TRUE
 	return seen
 
+/// The worst off patient on their feet that this doctor has seen or been told of, nobody else is already walking to, with a way to them by the doctor's
+/// own doors; the called one first. Somebody it can't reach is left two minutes and asked over the radio to come to Medbay (call_patient_in()).
 /datum/bot_goal/treat_patient/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/called = (world.time < bot.called_patient_until) ? bot.called_patient?.resolve() : null
 	var/list/seen_to = bot.patients_seen_to()
@@ -339,7 +369,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			continue
 		if(!bot.patient_needs_treatment(H))
 			continue
-		if(get_dist(bot.owner, H) > 40 && H != called)
+		if(get_dist(bot.owner, H) > BOT_TREAT_RANGE && H != called)
 			continue
 		if(H != called && !bot.knows_of_casualty(H))
 			continue //it's not seen them, nobody's said, and they're not on the monitor it's got in front of it (bot_knowledge.dm)
@@ -363,9 +393,11 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		LAZYSET(bot.untreatable_patients, WEAKREF(worst), world.time + 2 MINUTES)
 		bot.call_patient_in(worst)
 
+/// The walk to them and the treating.
 /datum/bot_goal/treat_patient/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/treat())
 
+/// A suit or helmet it took off them is put back on (by their own brain), and it's on to the next thing in the round.
 /datum/bot_goal/treat_patient/on_success(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = target
 	if(istype(patient) && patient.bot_brain?.set_aside_clothing)
@@ -377,10 +409,12 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	if(target)
 		LAZYSET(bot.untreatable_patients, WEAKREF(target), world.time + 3 MINUTES)
 
+/// Walk up to the patient, then treat them.
 /datum/bot_strategy/treat/New()
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/treat_patient())
 
+/// Always: the treating step checks the patient's still there.
 /datum/bot_strategy/treat/is_feasible(datum/bot_brain/bot)
 	return TRUE
 
@@ -399,6 +433,9 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	/// Whether it's had a look at them with the health analyzer it carries (goals/reaction_planner.dm: when it's more than cuts and burns).
 	var/scanned = FALSE
 
+/// One treatment, a click at a time. The patient's still there and still hurt (else it's done), within reach (else after them, up to three times, and
+/// asked to hold still), what the kit has for the worst of it (the suit off first if nothing else gets through it), the click, and a look at whether it helped.
+/// Three clicks that leave them no better and it stops. No supplies: a restock trip, once.
 /datum/bot_step/treat_patient/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
 	if(!istype(patient) || QDELETED(patient) || !bot.patient_needs_treatment(patient))
@@ -418,9 +455,9 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		// from them. Either way they were given up on the spot: 58 of a batch's 100 treatments given up. The first time, the doctor asks
 		// them over the radio to stay where they are, and goes on to where they are now.
 		var/dist = get_dist(bot.owner, patient)
-		var/far = dist > 12
-		if(chases >= 3 || patient.z != bot.owner.z || (far && (far_chases >= 1 || dist > 60)))
-			bot_log(bot, "couldn't get beside [patient] ([dist] tiles off[chases >= 3 ? ", after three tries" : ""])")
+		var/far = dist > BOT_TREAT_FAR
+		if(chases >= BOT_TREAT_CHASES || patient.z != bot.owner.z || (far && (far_chases >= 1 || dist > BOT_DOWNED_RANGE)))
+			bot_log(bot, "couldn't get beside [patient] ([dist] tiles off[chases >= BOT_TREAT_CHASES ? ", after [BOT_TREAT_CHASES] tries" : ""])")
 			return GOAL_STEP_FAIL
 		chases++
 		if(far)
@@ -465,7 +502,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	if(QDELETED(patient) || !bot.patient_needs_treatment(patient))
 		return GOAL_STEP_SUCCESS
 	useless_clicks = (patient.getBruteLoss() + patient.getFireLoss() + patient.getToxLoss() < hurt_before) ? 0 : useless_clicks + 1
-	if(useless_clicks >= 3)
+	if(useless_clicks >= BOT_TREAT_USELESS)
 		bot_log(bot, "nothing I'm doing is helping [patient] - leaving it")
 		return GOAL_STEP_FAIL
 	addtimer(CALLBACK(src, PROC_REF(continue_treat), bot), CLICK_CD_MELEE)
@@ -483,6 +520,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		return
 	stand_still_until = max(stand_still_until, world.time + duration)
 
+/// The next click, after the pause between two, if the goal's still on this step.
 /datum/bot_step/treat_patient/proc/continue_treat(datum/bot_brain/bot)
 	if(QDELETED(bot) || bot.state != BOT_STATE_GOAL || bot.current_strategy?.steps?[bot.current_step_index] != src)
 		return //goal moved on (succeeded/failed/replaced) while we were waiting - don't act on stale state
@@ -490,6 +528,10 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	if(result != GOAL_STEP_PENDING)
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
+/// What a medical bot does next, in the order a real doctor triages: the machines emptied, the dead revived, blood for the pale, the downed to a sleeper or
+/// a table, somebody in crit kept alive where they lie, the walking wounded, the cloner, the cryo tubes set up, and last the chemist's work (a doctor with
+/// nothing else on). A chemist goes straight to that. TRUE if it started a goal. Asked every 5 to 15 seconds from the wander loop (bot_brain.dm) and chained
+/// from each goal's on_success (continue_medical_round()).
 /datum/bot_brain/proc/try_medical_round()
 	if(is_medical_job())
 		// The prisoner it was called to, down in crit in front of it where Security's keeping them for a doctor: first aid there and then,
@@ -563,6 +605,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 #define BOT_REVIVE_TILE_TIME 3
 #define BOT_REVIVE_AT_MOUNT (10 SECONDS)
 
+/// The nearest wall-mounted defibrillator within 30 tiles that's powered and has its paddles in it.
 /datum/bot_brain/proc/find_reachable_defib_mount()
 	var/obj/machinery/defibrillator_mount/best
 	var/best_dist
@@ -574,7 +617,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		if(gym_run && get_area(M) != get_area(owner))
 			continue
 		var/dist = get_dist(owner, M)
-		if(dist > 30)
+		if(dist > BOT_DEFIB_RANGE)
 			continue
 		if(!best || dist < best_dist)
 			best = M
@@ -594,8 +637,11 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 
 /datum/bot_goal/revive_patient
 	exclusive = TRUE //one doctor to a body
+	/// The wall mount the paddles come from and the body goes to.
 	var/obj/machinery/defibrillator_mount/mount
 
+/// The nearest body the paddles will still take (their own check, no space suit on it, not bled out) that the doctor has come across, nobody else has, and
+/// there's time to get to, drag to the mount and shock inside the two minutes they're good for.
 /datum/bot_goal/revive_patient/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/defibrillator_mount/M = bot.find_reachable_defib_mount()
 	if(!M)
@@ -623,7 +669,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		if(H.blood_volume < BLOOD_VOLUME_SAFE && !(NOBLOOD in H.dna?.species?.species_traits))
 			continue
 		var/dist = get_dist(bot.owner, H)
-		if(dist > 60)
+		if(dist > BOT_DOWNED_RANGE)
 			continue
 		// Whether there's time: to the body, back to the mount with it, and the paddles on, inside what's left of the two minutes
 		if(world.time - H.timeofdeath + (dist + get_dist(H, M)) * BOT_REVIVE_TILE_TIME + BOT_REVIVE_AT_MOUNT > paddles.tlimit)
@@ -636,13 +682,16 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	target = best
 	mount = M
 
+/// Fetch the body to the mount, take the paddles down, shock.
 /datum/bot_goal/revive_patient/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/revive(mount))
 
+/// The paddles back on their mount, and on to the next thing in the round.
 /datum/bot_goal/revive_patient/on_success(datum/bot_brain/bot)
 	return_paddles(bot)
 	bot.continue_medical_round()
 
+/// The paddles back, the body let go of, and not tried again for two minutes (which for the paddles is for good: the cloner's next).
 /datum/bot_goal/revive_patient/on_give_up(datum/bot_brain/bot)
 	return_paddles(bot)
 	bot.owner.stop_pulling()
@@ -651,6 +700,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	if(istype(patient) && !QDELETED(patient) && patient.stat == DEAD)
 		LAZYSET(bot.unreachable_patients, patient, world.time + 2 MINUTES)
 
+/// Puts the paddles it's holding back on the mount.
 /datum/bot_goal/revive_patient/proc/return_paddles(datum/bot_brain/bot)
 	if(!mount || QDELETED(mount) || !mount.defib)
 		return
@@ -661,8 +711,10 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		paddles.snap_back()
 
 /datum/bot_strategy/revive
+	/// The wall mount the paddles come from and the body goes to.
 	var/obj/machinery/defibrillator_mount/mount
 
+/// To the body, hold of it, to the mount with it, the paddles down, and the shock.
 /datum/bot_strategy/revive/New(obj/machinery/defibrillator_mount/M)
 	. = ..()
 	mount = M
@@ -671,17 +723,21 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	// To the body, hold of it, to the mount with it, the paddles down, and the shock
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_body(M), to_mount, new /datum/bot_step/grab_paddles(M), new /datum/bot_step/defibrillate())
 
+/// The mount's still there.
 /datum/bot_strategy/revive/is_feasible(datum/bot_brain/bot)
 	return mount && !QDELETED(mount)
 
 /// The body taken hold of, for the mount.
 /datum/bot_step/grab_body
+	/// The mount the body's for (for the log).
 	var/obj/machinery/defibrillator_mount/mount
 
+/// Remembers the mount the body's for.
 /datum/bot_step/grab_body/New(obj/machinery/defibrillator_mount/M)
 	. = ..()
 	mount = M
 
+/// Takes hold of the dead patient to drag (a pull). Done at once if somebody has brought them round.
 /datum/bot_step/grab_body/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
 	if(!istype(patient) || QDELETED(patient))
@@ -701,12 +757,15 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	return GOAL_STEP_SUCCESS
 
 /datum/bot_step/grab_paddles
+	/// The mount the paddles hang on.
 	var/obj/machinery/defibrillator_mount/mount
 
+/// Remembers the mount the paddles hang on.
 /datum/bot_step/grab_paddles/New(obj/machinery/defibrillator_mount/M)
 	. = ..()
 	mount = M
 
+/// Both hands emptied, the paddles taken off the mount and wielded.
 /datum/bot_step/grab_paddles/execute(datum/bot_brain/bot)
 	if(!mount || QDELETED(mount) || !mount.defib || !mount.defib.paddles)
 		return GOAL_STEP_FAIL
@@ -726,6 +785,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	paddles.wield(bot.owner)
 	return paddles.wielded ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
+/// The shock: the body let go of (whoever holds it gets the shock too), help intent, the chest, and a click with the wielded paddles.
 /datum/bot_step/defibrillate/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
 	if(!istype(patient) || QDELETED(patient))
@@ -786,7 +846,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			if((istype(S) && S.occupant) || (istype(C) && C.occupant))
 				continue
 			var/dist = get_dist(patient, M)
-			if(dist <= 60)
+			if(dist <= BOT_DOWNED_RANGE)
 				by_dist[M] = dist
 		sortTim(by_dist, GLOBAL_PROC_REF(cmp_numeric_asc), associative = TRUE)
 		var/tries = 0
@@ -805,8 +865,11 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	// jobs_s2, the Chemist lay in crit in a room full of bad air for five minutes while three doctors "can't breathe and I'm not suited up"
 	// turned the rescue down, over and over, until it died
 	on_internals = TRUE
+	/// The sleeper, cryo cell or IV drip the patient's being taken to.
 	var/atom/machine_target
 
+/// The worst off patient who's down (in crit or out cold), on the floor, that nobody else is on the way to, and has anything left to treat, with a
+/// sleeper or cryo cell free to take them to (or, short of blood with a pack to take, a drip).
 /datum/bot_goal/escort_to_sleeper/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/best
 	var/best_score
@@ -815,7 +878,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			continue
 		if(H.stat == CONSCIOUS || H.stat == DEAD)
 			continue
-		if(get_dist(bot.owner, H) > 60)
+		if(get_dist(bot.owner, H) > BOT_DOWNED_RANGE)
 			continue
 		if(!isturf(H.loc) || (H.pulledby && H.pulledby != bot.owner) || bot.taken_by_another(H))
 			continue //in a machine already, being dragged in by somebody, or somebody's on their way
@@ -847,13 +910,16 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	target = best
 	machine_target = M
 
+/// Kit up for the air if it's bad, walk to them, take hold, walk to the machine, put them in.
 /datum/bot_goal/escort_to_sleeper/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/escort(machine_target))
 
+/// The patient let go of, and on to the next thing in the round.
 /datum/bot_goal/escort_to_sleeper/on_success(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	bot.continue_medical_round()
 
+/// The patient let go of; one it never got to is left two minutes and the carrying duty is told (cant_reach_casualty()).
 /datum/bot_goal/escort_to_sleeper/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 	// Never got to them: left a couple of minutes for somebody who can be reached (or another doctor). One doctor tried
@@ -868,8 +934,10 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	var/list/unreachable_patients
 
 /datum/bot_strategy/escort
+	/// The sleeper, cryo cell or IV drip the patient's being taken to.
 	var/atom/machine_target
 
+/// Kit up for the air, walk to the patient, take hold of them, walk to the machine, put them in.
 /datum/bot_strategy/escort/New(atom/M)
 	. = ..()
 	machine_target = M
@@ -878,9 +946,11 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	to_machine.step_target = M
 	steps = list(new /datum/bot_step/kit_up_for_air(), to_patient, new /datum/bot_step/grab_patient(), to_machine, new /datum/bot_step/load_patient(M))
 
+/// The machine's still there.
 /datum/bot_strategy/escort/is_feasible(datum/bot_brain/bot)
 	return machine_target && !QDELETED(machine_target)
 
+/// Takes hold of the patient to drag them. In crit, an epinephrine pen first, and bandaged until the sleeper will take over (bandage_for_sleeper()).
 /datum/bot_step/grab_patient/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
 	if(!istype(patient) || QDELETED(patient) || patient.stat == DEAD)
@@ -940,12 +1010,15 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		human_pause(patient)
 
 /datum/bot_step/load_patient
+	/// The sleeper, cryo cell or IV drip to put the patient in or beside.
 	var/atom/machine_target
 
+/// Remembers the machine (sleeper, cryo cell or drip) they're for.
 /datum/bot_step/load_patient/New(atom/M)
 	. = ..()
 	machine_target = M
 
+/// Puts the patient in the sleeper (opened first) or the cryo cell (opened first, switched on), with the sleeper's dose given; beside a drip they're just set down.
 /datum/bot_step/load_patient/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
 	if(!istype(patient) || QDELETED(patient) || QDELETED(machine_target))
@@ -1011,6 +1084,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 #define BOT_CRYO_SETUP_RADIUS 15
 #define BOT_CRYO_SETUP_REACH 40
 
+/// A canister standing on a free connector port within 15 tiles of a cryo cell, not yet wrenched on, that it can get to.
 /datum/bot_brain/proc/find_disconnected_cryo_canister()
 	for(var/obj/machinery/atmospherics/components/unary/cryo_cell/C as anything in bot_instances_of(/obj/machinery/atmospherics/components/unary/cryo_cell))
 		if(C.z != owner.z || get_dist(owner, C) > BOT_CRYO_SETUP_REACH + BOT_CRYO_SETUP_RADIUS) //nothing round this one can be in reach: skip the range() scan, 2.5 ms a time
@@ -1023,6 +1097,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 				return O
 	return null
 
+/// A freezer by a cryo cell that's off or not set to its coldest.
 /datum/bot_brain/proc/find_unset_cryo_freezer()
 	for(var/obj/machinery/atmospherics/components/unary/cryo_cell/C as anything in bot_instances_of(/obj/machinery/atmospherics/components/unary/cryo_cell))
 		if(C.z != owner.z || get_dist(owner, C) > BOT_CRYO_SETUP_REACH + BOT_CRYO_SETUP_RADIUS)
@@ -1036,6 +1111,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 				return F
 	return null
 
+/// A cryo cell with nothing in it, beaker or occupant, within reach.
 /datum/bot_brain/proc/find_empty_cryo_cell()
 	for(var/obj/machinery/atmospherics/components/unary/cryo_cell/C as anything in bot_instances_of(/obj/machinery/atmospherics/components/unary/cryo_cell))
 		if(C.z != owner.z || C.beaker || C.occupant)
@@ -1075,8 +1151,10 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 // electrified one.
 /datum/bot_goal/connect_cryo_canister
 	lawful = TRUE
+	/// The canister to wrench on.
 	var/obj/machinery/portable_atmospherics/canister/canister
 
+/// A disconnected canister by the cryo cells.
 /datum/bot_goal/connect_cryo_canister/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/portable_atmospherics/canister/C = bot.find_disconnected_cryo_canister()
 	if(!C)
@@ -1084,26 +1162,33 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	target = C
 	canister = C
 
+/// A wrench to hand, the walk, the wrenching.
 /datum/bot_goal/connect_cryo_canister/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/connect_canister(canister))
 
+/// On to the next thing in the round.
 /datum/bot_goal/connect_cryo_canister/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round()
 
 /datum/bot_strategy/connect_canister
+	/// The canister to wrench on.
 	var/obj/machinery/portable_atmospherics/canister/canister
 
+/// A wrench, the walk to the canister, the wrenching.
 /datum/bot_strategy/connect_canister/New(obj/machinery/portable_atmospherics/canister/C)
 	. = ..()
 	canister = C
 	steps = list(new /datum/bot_step/ensure_wrench(), new /datum/bot_step/move_to(), new /datum/bot_step/wrench_canister(C))
 
+/// The canister's still there.
 /datum/bot_strategy/connect_canister/is_feasible(datum/bot_brain/bot)
 	return canister && !QDELETED(canister)
 
 /datum/bot_step/ensure_wrench
+	/// Whether it's gone for a wrench already: once, not every look.
 	var/tried_fetch = FALSE
 
+/// A wrench it can use (a hand drill counts), fetched once if it has none.
 /datum/bot_step/ensure_wrench/execute(datum/bot_brain/bot)
 	if(bot.can_eventually_provide_tool(/obj/item/wrench)) //hand drill counts - see bot_tool_transform_pairs
 		return GOAL_STEP_SUCCESS
@@ -1114,12 +1199,15 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	return GOAL_STEP_FAIL
 
 /datum/bot_step/wrench_canister
+	/// The canister to wrench on.
 	var/obj/machinery/portable_atmospherics/canister/canister
 
+/// Remembers the canister.
 /datum/bot_step/wrench_canister/New(obj/machinery/portable_atmospherics/canister/C)
 	. = ..()
 	canister = C
 
+/// The wrench on the canister, which connects it to the port.
 /datum/bot_step/wrench_canister/execute(datum/bot_brain/bot)
 	if(!canister || QDELETED(canister) || canister.connected_port)
 		return GOAL_STEP_SUCCESS //already connected, by us or someone else
@@ -1135,8 +1223,10 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 
 /datum/bot_goal/activate_cryo_freezer
 	lawful = TRUE
+	/// The freezer to switch on.
 	var/obj/machinery/atmospherics/components/unary/thermomachine/freezer/freezer
 
+/// A freezer by the cryo cells that isn't on and cold.
 /datum/bot_goal/activate_cryo_freezer/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/atmospherics/components/unary/thermomachine/freezer/F = bot.find_unset_cryo_freezer()
 	if(!F)
@@ -1144,30 +1234,38 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	target = F
 	freezer = F
 
+/// The walk to it and the settings.
 /datum/bot_goal/activate_cryo_freezer/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/activate_freezer(freezer))
 
+/// On to the next thing in the round.
 /datum/bot_goal/activate_cryo_freezer/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round()
 
 /datum/bot_strategy/activate_freezer
+	/// The freezer to switch on.
 	var/obj/machinery/atmospherics/components/unary/thermomachine/freezer/freezer
 
+/// The walk to the freezer and its panel.
 /datum/bot_strategy/activate_freezer/New(obj/machinery/atmospherics/components/unary/thermomachine/freezer/F)
 	. = ..()
 	freezer = F
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/set_freezer_cold(F))
 
+/// The freezer's still there.
 /datum/bot_strategy/activate_freezer/is_feasible(datum/bot_brain/bot)
 	return freezer && !QDELETED(freezer)
 
 /datum/bot_step/set_freezer_cold
+	/// The freezer to switch on.
 	var/obj/machinery/atmospherics/components/unary/thermomachine/freezer/freezer
 
+/// Remembers the freezer.
 /datum/bot_step/set_freezer_cold/New(obj/machinery/atmospherics/components/unary/thermomachine/freezer/F)
 	. = ..()
 	freezer = F
 
+/// Switches the freezer on at its minimum temperature (the panel's own two settings, set directly).
 /datum/bot_step/set_freezer_cold/execute(datum/bot_brain/bot)
 	if(!freezer || QDELETED(freezer))
 		return GOAL_STEP_FAIL
@@ -1193,6 +1291,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	/// The cell it's for.
 	var/obj/machinery/atmospherics/components/unary/cryo_cell/cell
 
+/// An empty cryo cell and a beaker of cryoxadone to put in it. With no beaker the chemist's told Medbay's gone without, and it's not looked for again for two minutes.
 /datum/bot_goal/load_cryo_beaker/resolve_target(datum/bot_brain/bot)
 	if(world.time < bot.next_cryo_beaker_look)
 		return //it's looked, and there was none: not a look at every beaker in Medbay each time its round comes by
@@ -1208,15 +1307,19 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	cell = C
 	target = B
 
+/// Pick the beaker up, walk to the cell, put it in.
 /datum/bot_goal/load_cryo_beaker/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/deliver_beaker(cell))
 
+/// On to the next thing in the round.
 /datum/bot_goal/load_cryo_beaker/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round()
 
 /datum/bot_strategy/deliver_beaker
+	/// The cell the beaker's for.
 	var/obj/machinery/atmospherics/components/unary/cryo_cell/cell
 
+/// The walk to the beaker, picking it up, the walk to the cell, putting it in.
 /datum/bot_strategy/deliver_beaker/New(obj/machinery/atmospherics/components/unary/cryo_cell/C)
 	. = ..()
 	cell = C
@@ -1224,16 +1327,20 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	to_cell.step_target = C
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/pickup_item(), to_cell, new /datum/bot_step/load_beaker(C))
 
+/// The cell's still there.
 /datum/bot_strategy/deliver_beaker/is_feasible(datum/bot_brain/bot)
 	return cell && !QDELETED(cell)
 
 /datum/bot_step/load_beaker
+	/// The cell the beaker's for.
 	var/obj/machinery/atmospherics/components/unary/cryo_cell/cell
 
+/// Remembers the cell.
 /datum/bot_step/load_beaker/New(obj/machinery/atmospherics/components/unary/cryo_cell/C)
 	. = ..()
 	cell = C
 
+/// The beaker (wherever it's stowed) into the cryo cell. Done if somebody has seen to it.
 /datum/bot_step/load_beaker/execute(datum/bot_brain/bot)
 	if(!cell || QDELETED(cell) || cell.beaker || cell.occupant)
 		return GOAL_STEP_SUCCESS //already sorted, by us or someone else
@@ -1372,6 +1479,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	exclusive = TRUE //one to a casualty
 	doing = "keeping somebody alive"
 
+/// Somebody in crit on the floor that a doctor can do something for now (first_aid_for()), that no other medic has, nearest the called one first, and the
+/// doctor can walk to. Not exclusive when Security is keeping them for a doctor (the officer's claim stays).
 /datum/bot_goal/stabilise/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/best
 	var/best_score
@@ -1381,7 +1490,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			continue
 		if(bot.gym_run && get_area(H) != get_area(bot.owner))
 			continue
-		if(!bot.patient_needs_treatment(H) || get_dist(bot.owner, H) > 40)
+		if(!bot.patient_needs_treatment(H) || get_dist(bot.owner, H) > BOT_TREAT_RANGE)
 			continue //nobody Security's after until they're in cuffs, as for any patient
 		if(bot.another_medic_has(H) || LAZYACCESS(bot.unreachable_patients, H) > world.time)
 			continue
@@ -1410,17 +1519,21 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	// Morgan Vance). Not exclusive then: the officer's claim stays as it is, and a second doctor is kept off by stabilised_by_another().
 	exclusive = !bot.kept_for_a_doctor(best)
 
+/// The walk to them and the first aid.
 /datum/bot_goal/stabilise/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/stabilise/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/stabilise())
 	return list(S)
 
+/// The patient's still there.
 /datum/bot_strategy/stabilise/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
+/// On to the next thing in the round.
 /datum/bot_goal/stabilise/on_success(datum/bot_brain/bot)
 	bot.continue_medical_round()
 
+/// The patient isn't tried again for two minutes.
 /datum/bot_goal/stabilise/on_give_up(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = target
 	if(istype(patient) && !QDELETED(patient))
@@ -1429,14 +1542,19 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 /// The pen, the dressings, then CPR for as long as it's doing any good.
 /datum/bot_step/paced/stabilise
 	max_clicks = 12
+	/// Who's being kept alive.
 	var/mob/living/carbon/human/patient
+	/// Rounds of CPR so far (it stops at 40).
 	var/breaths = 0
+	/// Whether it has done anything for them yet: with nothing to do, the step's a failure.
 	var/did_something = FALSE
 
+/// Beside the patient to begin with.
 /datum/bot_step/paced/stabilise/start(datum/bot_brain/bot)
 	patient = bot.current_goal?.target
 	return istype(patient) && !QDELETED(patient) && bot.owner.Adjacent(patient)
 
+/// One bit of first aid: the pen, the dressings, or a round of CPR (up to 40, with a mask or visor taken off first), for as long as it's helping.
 /datum/bot_step/paced/stabilise/do_click(datum/bot_brain/bot)
 	if(QDELETED(patient) || patient.stat == DEAD || patient.stat == CONSCIOUS || patient.health > patient.crit_threshold || !isturf(patient.loc) || !bot.owner.Adjacent(patient))
 		return FALSE
@@ -1468,6 +1586,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	bot.use_item_on(with, patient)
 	return TRUE
 
+/// Done if it did anything for them.
 /datum/bot_step/paced/stabilise/finish(datum/bot_brain/bot)
 	if(!did_something)
 		return GOAL_STEP_FAIL
@@ -1479,3 +1598,9 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 #undef BOT_REVIVE_TILE_TIME
 #undef BOT_REVIVE_AT_MOUNT
 #undef BOT_CRYO_BEAKER_LOOK
+#undef BOT_TREAT_RANGE
+#undef BOT_DOWNED_RANGE
+#undef BOT_DEFIB_RANGE
+#undef BOT_TREAT_USELESS
+#undef BOT_TREAT_CHASES
+#undef BOT_TREAT_FAR

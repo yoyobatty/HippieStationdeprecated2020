@@ -166,6 +166,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 			return M
 	return null
 
+/// The Medbay machine a brew's stage needs: the heater (heat, cool), the pressure chamber, the centrifuge or the grinder. Null if there's none.
 /datum/bot_brain/proc/chem_machine_for(stage)
 	switch(stage)
 		if("heat", "cool")
@@ -186,6 +187,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 			return FALSE
 	return TRUE
 
+/// A finished knockout smoke grenade it's carrying (not the saboteur's, not one tied to a lance).
 /datum/bot_brain/proc/bot_ready_grenade()
 	for(var/obj/item/grenade/chem_grenade/G in owner.GetAllContents(/obj/item/grenade/chem_grenade))
 		if(G.stage == GRENADE_READY && !G.active && !bot_grenade_explosive(G) && !istype(G.loc, /obj/item/twohanded/spear/explosive)) //a saboteur's (goals/sabotage_grenades.dm) isn't for a fight, nor one tied to a lance
@@ -307,6 +309,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 				return FALSE
 	return FALSE
 
+/// A syringe it's carrying with nothing in it.
 /datum/bot_brain/proc/empty_syringe()
 	for(var/obj/item/reagent_containers/syringe/S in owner.GetAllContents(/obj/item/reagent_containers/syringe))
 		if(!S.reagents.total_volume)
@@ -318,8 +321,10 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 // ---------------------------------------------------------------------------------------------
 
 /datum/bot_strategy/brew
+	/// The goal it's the strategy of.
 	var/datum/bot_goal/synthesize_medicine/goal
 
+/// The steps of one brew, from its stages: a bag and a beaker, the parts a syringe or grenade needs, then each stage's walk and machine, and the ChemMaster and the fridge at the end for a pill.
 /datum/bot_strategy/brew/New(datum/bot_goal/synthesize_medicine/G, datum/bot_brain/bot)
 	. = ..()
 	goal = G
@@ -389,14 +394,19 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 		steps += to_fridge
 		steps += new /datum/bot_step/store_products(G.fridge)
 
+/// The dispenser and the ChemMaster are still there.
 /datum/bot_strategy/brew/is_feasible(datum/bot_brain/bot)
 	return goal.dispenser && !QDELETED(goal.dispenser) && goal.master && !QDELETED(goal.master)
 
 /// One machine, one job. What it says on the panel, done with the panel's own vars (ui_act(), lcasschem.dm and chem_heater.dm).
 /datum/bot_step/paced/run_chem_machine
+	/// The heater, pressure chamber or centrifuge.
 	var/obj/machinery/machine
+	/// What it's asked of the machine: "heat", "cool", "press" or "spin".
 	var/job
+	/// The temperature (K) or pressure (kPa) it's to reach.
 	var/value = 0
+	/// When it gives the machine up as too slow (BOT_CHEM_MACHINE_LIMIT after its beaker went in).
 	var/ends_at = 0
 	/// The heater set to just what it's after, not past it: for what goes off a few degrees on (superboom at 315 K). A number is how far
 	/// past (or short of) the value it's set, in kelvin: a planned recipe (goals/reaction_planner.dm) says what it can stand.
@@ -408,6 +418,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	/// Times it has stepped back up to the machine after being jostled off its spot (the lab's small and its chemists many).
 	var/step_backs = 0
 
+/// The machine, the stage ("heat", "cool", "press" or "spin"), the value it's to reach, and how far past it the machine's set.
 /datum/bot_step/paced/run_chem_machine/New(obj/machinery/M, stage, amount, set_exact = null)
 	. = ..()
 	machine = M
@@ -415,6 +426,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	exact = set_exact
 	value = stage == "press" ? CEILING(amount, 5) : amount //the gauge goes up in fives
 
+/// Whatever beaker is in the machine now.
 /datum/bot_step/paced/run_chem_machine/proc/machine_beaker()
 	var/obj/machinery/chem/C = machine
 	if(istype(C))
@@ -469,6 +481,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	ends_at = world.time + BOT_CHEM_MACHINE_LIMIT
 	return TRUE
 
+/// One look at the machine: waiting its turn, or back up to it if it's been knocked away, or whether the beaker's got where it's going (the screen's own reading).
 /datum/bot_step/paced/run_chem_machine/do_click(datum/bot_brain/bot)
 	if(queue_until)
 		if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)))
@@ -526,6 +539,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	wait_for = 1
 	return TRUE
 
+/// The machine off and the beaker out, a beat apart. A stage that stopped short, or ran out of time, is a failure.
 /datum/bot_step/paced/run_chem_machine/finish(datum/bot_brain/bot)
 	if(!loaded)
 		return GOAL_STEP_FAIL //never got its turn: what's in the machine is somebody else's, and not to be switched off or ejected
@@ -555,8 +569,10 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 
 /// A box of syringes, if it hasn't got any empty ones.
 /datum/bot_step/ensure_syringes
+	/// Whether it's fetched a box of syringes already (once).
 	var/tried_fetch = FALSE
 
+/// An empty syringe to put the brew in, from the bag or a box fetched once.
 /datum/bot_step/ensure_syringes/execute(datum/bot_brain/bot)
 	var/obj/item/reagent_containers/syringe/have = bot.empty_syringe()
 	if(have)
@@ -579,12 +595,15 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 /// From the beaker to as many syringes as there's stuff for, and into the bag.
 /datum/bot_step/paced/fill_syringes
 	max_clicks = 6
+	/// Syringes filled so far.
 	var/filled = 0
 
+/// Nothing filled yet.
 /datum/bot_step/paced/fill_syringes/start(datum/bot_brain/bot)
 	filled = 0
 	return TRUE
 
+/// One syringe filled from the beaker (a hand freed for it first), and put away again.
 /datum/bot_step/paced/fill_syringes/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
 	var/obj/item/reagent_containers/glass/beaker/B = bot.brew_beaker()
@@ -621,6 +640,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 				break
 	return TRUE
 
+/// Done if it filled any.
 /datum/bot_step/paced/fill_syringes/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
 	bot_log(bot, "filled [filled] syringe\s with [G.recipe["label"]]")
@@ -628,12 +648,15 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 
 /// What's left down the ChemMaster's drain, so the beaker's fit to use again.
 /datum/bot_step/rinse_beaker
+	/// The ChemMaster to rinse at.
 	var/obj/machinery/chem_master/master
 
+/// The ChemMaster to rinse the beaker at.
 /datum/bot_step/rinse_beaker/New(obj/machinery/chem_master/M)
 	. = ..()
 	master = M
 
+/// The leftovers down the ChemMaster's drain, then the beaker out, a beat between the two clicks.
 /datum/bot_step/rinse_beaker/execute(datum/bot_brain/bot)
 	if(QDELETED(master) || !master.beaker)
 		return GOAL_STEP_SUCCESS
@@ -658,11 +681,16 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 
 /// A case, a length of cable and a screwdriver, from wherever they can be had by the door.
 /datum/bot_step/ensure_grenade_parts
+	/// Whether it has gone for a case, a length of cable, a screwdriver or an electrical toolbox (each once).
 	var/tried_case = FALSE
+	/// Likewise for the cable.
 	var/tried_coil = FALSE
+	/// Likewise for the screwdriver.
 	var/tried_driver = FALSE
+	/// Likewise for an electrical toolbox, which has both.
 	var/tried_toolbox = FALSE
 
+/// A case (the lab's), a length of cable and a screwdriver, each put away as it comes; an electrical toolbox has both if nothing loose is to be had.
 /datum/bot_step/ensure_grenade_parts/execute(datum/bot_brain/bot)
 	// Each part put away as it comes (bag_brew_part()): left in the hand, the case went down for the cable and the beaker for the case.
 	for(var/obj/item/part in bot.owner.held_items)
@@ -708,12 +736,15 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 /// Wire the case, both beakers in, and the screwdriver to lock it. Then it's just a matter of pulling the pin.
 /datum/bot_step/paced/assemble_grenade
 	max_clicks = 8
+	/// The grenade case being put together.
 	var/obj/item/grenade/chem_grenade/case
 
+/// The case it's carrying.
 /datum/bot_step/paced/assemble_grenade/start(datum/bot_brain/bot)
 	case = bot.grenade_case()
 	return !!case
 
+/// One click: the cable on the case, then each beaker, then the screwdriver.
 /datum/bot_step/paced/assemble_grenade/do_click(datum/bot_brain/bot)
 	if(QDELETED(case) || case.stage == GRENADE_READY)
 		return FALSE
@@ -727,6 +758,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	bot.use_item_on(bot.find_carried_tool(/obj/item/screwdriver), case)
 	return TRUE
 
+/// Done if the grenade's ready; it's put away.
 /datum/bot_step/paced/assemble_grenade/finish(datum/bot_brain/bot)
 	if(QDELETED(case) || case.stage != GRENADE_READY)
 		return GOAL_STEP_FAIL
@@ -824,12 +856,15 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 /// goals/synthesize_medicine.dm, does the getting).
 /datum/bot_step/use_beaker
 	parent_type = /datum/bot_step/ensure_beaker
+	/// Which of the brew's beakers this is ("1", "2"...).
 	var/number
 
+/// Which of the brew's beakers this step is for.
 /datum/bot_step/use_beaker/New(N)
 	. = ..()
 	number = "[N]"
 
+/// Beaker N from here on: the one already numbered that, or an empty one (taken, rinsed, fetched or printed: ensure_beaker's fetch_one()).
 /datum/bot_step/use_beaker/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
 	if(!istype(G))
@@ -864,17 +899,21 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 
 /// One beaker into another, all of it, and the second one's worked on from there.
 /datum/bot_step/pour_beaker
+	/// The beaker poured out of.
 	var/from_number
+	/// The beaker poured into.
 	var/to_number
 	/// How much, or all of it if nothing's said (goals/reaction_planner.dm pours a measure).
 	var/units
 
+/// Which numbered beaker is poured into which, and how much (all of it if nothing's said).
 /datum/bot_step/pour_beaker/New(from_N, to_N, measure)
 	. = ..()
 	from_number = "[from_N]"
 	to_number = "[to_N]"
 	units = measure
 
+/// One beaker poured into the other, and the second is the one worked on from there.
 /datum/bot_step/pour_beaker/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/synthesize_medicine/G = bot.current_goal
 	var/obj/item/reagent_containers/glass/beaker/from = LAZYACCESS(G?.numbered_beakers, from_number)
