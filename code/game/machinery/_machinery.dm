@@ -610,6 +610,7 @@ Class Procs:
 /obj/machinery/proc/malfunction_act()
 	var/turf/T = get_turf(src)
 	visible_message("<span class='warning'>[src] sizzles and sparks!</span>")
+	bot_notice_sizzle(src) // hippie -- the bot crew steps out of the fire's reach (bots_ai/bot_hazards.dm)
 	playsound(T, 'sound/effects/light_flicker.ogg', 50)
 	playsound(T, 'sound/effects/sparks1.ogg', 100)
 	if(percussively_maintained)
