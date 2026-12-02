@@ -476,9 +476,9 @@ GLOBAL_LIST_EMPTY(bot_order_acked)
 /datum/bot_case/proc/passed_over_by(mob/living/carbon/human/officer)
 	return LAZYACCESS(passed_over, WEAKREF(officer)) > world.time
 
-/// What a search turns up on somebody being brigged: a charge for whatever they'd rather nobody had seen. It's evidence, so it goes
-/// in the cell locker with the rest of what's taken off them.
-/// What comes off a prisoner going into a cell: all but the jumpsuit and shoes, in the order they come off a person.
+/// What comes off a prisoner going into a cell: all but the jumpsuit and shoes, in the order they come off a person (hands, then the
+/// slots from the suit storage out to the neck), into the cell locker with the rest. Every officer goes through what's on them; only a
+/// thorough one (strictness 0.6 and up), a paranoid one, or one with somebody dangerous in front of it looks up the back as well.
 /datum/bot_brain/proc/everything_but_clothes(mob/living/carbon/human/P)
 	. = list()
 	for(var/obj/item/I in P.held_items)

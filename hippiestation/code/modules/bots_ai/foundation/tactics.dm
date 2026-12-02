@@ -18,6 +18,18 @@
 
 /// How far from its mark a tank is worth fetching
 #define BOT_TANK_FETCH 7
+/// How long the opener has to fetch a tank and use it on a mark, and to park one at the way out of where the mark is and wait: past that
+/// the strike goes ahead without it
+#define BOT_TANK_FETCH_TIME (45 SECONDS)
+#define BOT_TANK_AMBUSH_TIME (90 SECONDS)
+/// Welding a door shut behind it: the door has to have been passed this recently, a weld isn't made again inside this long, it needs this
+/// much fuel, and whoever's after it must be this many tiles back or out of sight (the weld takes four seconds)
+#define BOT_WELD_DOOR_WINDOW (2 SECONDS)
+#define BOT_WELD_GAP (30 SECONDS)
+#define BOT_WELD_FUEL 5
+#define BOT_WELD_FOE_DIST 5
+/// A barricade is only dragged across a door it ran through this recently
+#define BOT_BARRICADE_WINDOW (30 SECONDS)
 
 /// A fuel tank with fuel in it within `range` of A, the nearest
 /proc/bot_fuel_tank_near(atom/A, range)
@@ -223,7 +235,7 @@
 		return FALSE
 	stage = "fetch"
 	shoot_from = null
-	give_up_at = world.time + (ambush ? 90 SECONDS : 45 SECONDS)
+	give_up_at = world.time + (ambush ? BOT_TANK_AMBUSH_TIME : BOT_TANK_FETCH_TIME)
 	bot_log(bot, ambush ? "TACTIC: going to park [tank] at the way out of where [V] is" : "TACTIC: going to use [tank] on [V]")
 	return TRUE
 
@@ -324,6 +336,8 @@
 	return GOAL_STEP_SUCCESS
 
 #undef BOT_TANK_FETCH
+#undef BOT_TANK_FETCH_TIME
+#undef BOT_TANK_AMBUSH_TIME
 
 // ---------------------------------------------------------------------------------------------
 // Tier 2: welding a door shut behind it
@@ -354,7 +368,7 @@
 		return FALSE
 	var/turf/T = door_passed
 	door_passed = null
-	if(world.time > door_passed_at + 2 SECONDS || (welded_behind_at && world.time < welded_behind_at + 30 SECONDS) || !skill_at_least(BOT_SKILL_MID))
+	if(world.time > door_passed_at + BOT_WELD_DOOR_WINDOW || (welded_behind_at && world.time < welded_behind_at + BOT_WELD_GAP) || !skill_at_least(BOT_SKILL_MID))
 		return FALSE
 	var/datum/bot_goal/run_from/R = current_goal
 	if(!istype(R) || state != BOT_STATE_GOAL)
@@ -362,11 +376,11 @@
 	var/mob/living/foe = R.foe_ref?.resolve()
 	if(!isliving(foe) || foe.stat != CONSCIOUS || !(outmatched_by(foe) || fight_is_serious(foe)))
 		return FALSE
-	if(foe.z == owner.z && get_dist(owner, foe) < 5 && (foe in view(BOT_SIGHT_RANGE, owner)))
+	if(foe.z == owner.z && get_dist(owner, foe) < BOT_WELD_FOE_DIST && (foe in view(BOT_SIGHT_RANGE, owner)))
 		return FALSE //no time
 	var/obj/machinery/door/airlock/A = locate() in T
 	var/obj/item/weldingtool/W = find_carried_tool(/obj/item/weldingtool)
-	if(!A || A.welded || !owner.Adjacent(A) || !W || W.get_fuel() < 5 || (locate(/mob/living) in T))
+	if(!A || A.welded || !owner.Adjacent(A) || !W || W.get_fuel() < BOT_WELD_FUEL || (locate(/mob/living) in T))
 		return FALSE
 	// Not an airlock to space: welded behind it from outside it's the way back in gone (one ran out of Atmospherics' and welded it, Bot
 	// Shift found4)
@@ -416,7 +430,7 @@
 /datum/bot_brain/proc/try_barricade(datum/weakref/foe_ref)
 	if(QDELETED(owner) || owner.incapacitated() || state != BOT_STATE_WANDER || current_goal || !skill_at_least(BOT_SKILL_MID))
 		return FALSE
-	if(!fled_through || world.time > fled_through_at + 30 SECONDS)
+	if(!fled_through || world.time > fled_through_at + BOT_BARRICADE_WINDOW)
 		return FALSE
 	var/mob/living/foe = foe_ref?.resolve()
 	if(foe && foe.z == owner.z && (foe in view(BOT_SIGHT_RANGE, owner)))
@@ -566,3 +580,8 @@
 			continue //straight on from the door is where they'll walk
 		return P
 	return null
+#undef BOT_WELD_DOOR_WINDOW
+#undef BOT_WELD_GAP
+#undef BOT_WELD_FUEL
+#undef BOT_WELD_FOE_DIST
+#undef BOT_BARRICADE_WINDOW

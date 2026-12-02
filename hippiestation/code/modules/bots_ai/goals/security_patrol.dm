@@ -1259,7 +1259,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 /datum/bot_brain/proc/try_gear_up_sec_hud()
 	if(is_wearing_sec_hud() || world.time < next_sec_hud_check_time)
 		return FALSE
-	next_sec_hud_check_time = world.time + 1200 //one try every 2 minutes if the fetch fails
+	next_sec_hud_check_time = world.time + 2 MINUTES //one try every 2 minutes if the fetch fails
 	if(wear_sec_hud())
 		return FALSE //already had one on us - worn now, nothing to go fetch
 	var/datum/bot_goal/acquire_item_type/sec_hud/G = new()
@@ -2227,12 +2227,12 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		T.update_icon()
 		GLOB.bot_brig_sentences[T] = WEAKREF(P)
 	bot_set_criminal_status(P, "Incarcerated")
-	bot_note_on_record(P, "[station_time_timestamp()]: brigged in [T.name] for [sentence / 600] min, [crime], by [bot.owner.real_name].")
+	bot_note_on_record(P, "[station_time_timestamp()]: brigged in [T.name] for [sentence / (1 MINUTES)] min, [crime], by [bot.owner.real_name].")
 	bot_clear_wanted(P)
 	if(P.bot_brain)
 		P.bot_brain.last_charge = crime //what it says it's in for (bot_asks.dm)
-	bot_log(bot, "sentenced [P] to [sentence / 600] minute\s in [T.name] for [crime]")
-	bot_say(bot.owner, ":s [P.name] brigged in [T.name] for [sentence / 600] minute\s, charge: [bot_charge_line(crime)].")
+	bot_log(bot, "sentenced [P] to [sentence / (1 MINUTES)] minute\s in [T.name] for [crime]")
+	bot_say(bot.owner, ":s [P.name] brigged in [T.name] for [sentence / (1 MINUTES)] minute\s, charge: [bot_charge_line(crime)].")
 	if(severity >= BOT_CRIME_MURDER)
 		bot_open_case(P, crime, T, bot) //bot_law.dm
 	return GOAL_STEP_SUCCESS
