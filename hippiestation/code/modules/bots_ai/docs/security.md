@@ -14,6 +14,8 @@ next maintainer; the ones who did the work are in the commit messages. Everythin
   when hurt (`goals/security_tactics.dm`, `goals/security_armed.dm`, `foundation/gunfight.dm`). Somebody wanted for something small
   behind a door the officer's ID doesn't open isn't broken in on: the officer asks the AI on the radio and stands at the door, trying it
   every few seconds (`minor_arrest_at_door()`, `minor_door_wait_until`), till they come out or the lost-sight timeout gives them up.
+  With the armory open to Security, an officer waits at an armory door its ID doesn't open only while someone who can open it is
+  near (`bot_armory_door_keeper_near()`); otherwise it's a shut door like any other, and routes keep clear of it.
 - **The brig.** A cuffed prisoner is walked to a free cell; the officer swaps places so they are at the back, searches them, puts
   everything but their clothes in the cell's locker, dresses them in orange, uncuffs them (not if they went for an officer last time
   or are wanted for something serious), goes out and starts the timer the way `door_timer`'s own `ui_act()` does. Sentences are

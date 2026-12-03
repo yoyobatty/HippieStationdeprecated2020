@@ -346,6 +346,9 @@
 	var/datum/bot_strategy/case_work/S = new
 	var/datum/bot_step/paced/head_for_ruin/walk = new
 	walk.any_errand = TRUE
+	// To the spot: a walk that ended "no way on" two to six tiles short counted as there (a ruin's six), so a stranded miner's call for help
+	// (on_give_up()) never came, and its round went on (on_success()) from the rock face (found with the shelter dig-out, dd5b44d7)
+	walk.arrive_within = 1
 	S.steps = list(walk)
 	return list(S)
 

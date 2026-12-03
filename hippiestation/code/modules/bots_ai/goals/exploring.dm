@@ -509,6 +509,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/list/trodden
 	/// Walks tried from close by
 	var/near_tries = 0
+	/// How near the target counts as there when the walk ends: a ruin is looked over from six tiles off; a trek (goals/megafauna.dm
+	/// trek_to) is to the spot itself
+	var/arrive_within = 6
 
 /datum/bot_step/paced/head_for_ruin/start(datum/bot_brain/bot)
 	stuck = 0
@@ -672,7 +675,10 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 
 /datum/bot_step/paced/head_for_ruin/finish(datum/bot_brain/bot)
 	var/turf/spot = get_turf(bot.current_goal?.target)
-	return (spot && get_dist(bot.owner, spot) <= 6) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	var/turf/here = get_turf(bot.owner)
+	if(any_errand && spot && here && here.z != spot.z)
+		return GOAL_STEP_SUCCESS //a trek carried off by the shuttle on the way: home
+	return (spot && get_dist(bot.owner, spot) <= arrive_within) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// What's worth taking from a ruin: something that'd help, or sells, or is just good to have. Not rubbish, not the furniture.
 /proc/bot_ruin_loot(obj/item/I)

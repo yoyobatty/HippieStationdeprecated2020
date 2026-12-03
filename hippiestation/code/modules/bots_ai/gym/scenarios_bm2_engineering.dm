@@ -289,6 +289,32 @@
 	for(var/turf/shelf in markers["p"])
 		place("p", new /obj/item/stock_parts/matter_bin(shelf))
 
+/// None of the part to be had anywhere: the wreck's left ten minutes, not taken up and dropped again every three. An atmos tech took the same
+/// frame up and gave it up in the same instant every three minutes for a quarter of an hour (Bot Shift fixes_after_1202 run1, Harper Nwosu).
+/datum/bot_scenario/duty/machine_wreck/missing_part/none_anywhere
+	name = "rebuild: a machine that lost a part nobody has is left a good while, not taken up again every three minutes"
+	desc = "An autolathe's destroyed, one of its matter bins gone, and no other to be had. The engineer gives it up and leaves it ten minutes."
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/duty/machine_wreck/missing_part/none_anywhere/wreck(obj/machinery/M, turf/T)
+	M.deconstruct(FALSE)
+	for(var/obj/item/stock_parts/matter_bin/lost in T)
+		qdel(lost)
+
+/datum/bot_scenario/duty/machine_wreck/missing_part/none_anywhere/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/structure/frame/F = locate() in first_marker("M")
+	var/until = F ? LAZYACCESS(brain.machine_blocked, REF(F)) : 0
+	if(!bot_transcript_said("giving up on /datum/bot_goal/rebuild_machine") || !until)
+		return BOT_GYM_PENDING
+	var/rest = round((until - world.time) / 600, 0.1)
+	log_line("gave it up, left [rest] minutes")
+	if(until - world.time < 9 MINUTES)
+		fail_reason = "left only [rest] minutes with no part to be had"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/duty/machine_wreck/console
 	name = "rebuild: a destroyed computer's frame gets a new screen and is connected up"
 	desc = "A bomb broke a medical console apart: the computer frame has its board and no glass. The engineer fetches two sheets of glass and screws the monitor back on."
