@@ -48,7 +48,14 @@ For a casual reader and the next maintainer. Written for the 2026-12-01 bot revi
   `drive_mech_aboard` only call it parked on such a tile. The first tile aboard, just inside the Hippie shuttle's one door, shut the
   pilot out at Lavaland for twelve minutes (fixes_after_1202 run3).
 - Reflexes: `mind_fauna()` shoots wildlife and steps off goliath tentacles whatever the miner is doing (called from the brain's
-  per-second reflexes).
+  per-second reflexes). An accelerator put away is flat (it empties out of the hand and charges only in one), and the shot at an animal
+  (`try_shoot_at()`, `goals/anomalies.dm`) draws it and fires a second and a half later. With no player about, fauna stand still (AI
+  off): a goliath in the way on a long walk is shot, not walked into.
+- Treks over the rock (`trek_to`, `goals/megafauna.dm`: home for air, out of a shelter, away from a beast) are to the spot: within a
+  tile, or carried off by the shuttle. A ruin's walk counts six tiles off as there; a trek that ends "no way on" short gives up, so a
+  stranded miner calls for help.
+- Back from a space trip, the jetpack comes off and the backpack left in EVA goes back on (`take_back_bag()`): one walk to it, left
+  to run, not started again at every look.
 - Requests: `/datum/bot_request_kind/mining` (a radio line about materials) and the cargo request list (`bot_next_cargo_request()`).
 
 ### The mining round, in one place

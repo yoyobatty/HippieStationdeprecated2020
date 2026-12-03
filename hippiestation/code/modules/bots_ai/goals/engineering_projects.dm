@@ -33,6 +33,8 @@
 #define BOT_UPKEEP_SIGHT 7
 /// How long a thing an engineer couldn't get to, or gave up on, is let be.
 #define BOT_UPKEEP_REST (3 MINUTES)
+/// How long a wreck is left when a part it wants is nowhere to be had (rebuild_machine/on_give_up())
+#define BOT_UPKEEP_NO_PART_REST (10 MINUTES)
 /// How long there's no floor work after no metal, tile or welder could be had.
 #define BOT_FLOOR_REST (5 MINUTES)
 /// Between one click of a job and the next, in deciseconds (a paced step's wait_for): a person's input takes about this.
@@ -793,6 +795,8 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	var/result_name
 	/// It was a machine standing there cracked, which has to be taken apart first; the new one must come out sound
 	var/stood_broken = FALSE
+	/// A part it wants that's nowhere to be had (get_machine_parts): the wreck's left longer
+	var/missing_part
 
 /datum/bot_goal/rebuild_machine/New(atom/A, list/door_plan)
 	. = ..()
@@ -836,7 +840,9 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	if(stood_broken)
 		GLOB.bot_rebuilt_sites[site] = result_type //a cracked one that wouldn't come apart: not tried again
 	if(target)
-		LAZYSET(bot.machine_blocked, REF(target), world.time + BOT_UPKEEP_REST)
+		// A part that isn't to be had anywhere doesn't turn up in three minutes: an atmos tech took the same frame up and dropped it in
+		// the same instant every three minutes for a quarter of an hour (Bot Shift fixes_after_1202 run1, Harper Nwosu). Ten, then.
+		LAZYSET(bot.machine_blocked, REF(target), world.time + (missing_part ? BOT_UPKEEP_NO_PART_REST : BOT_UPKEEP_REST))
 
 /datum/bot_strategy/rebuild_machine/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -865,7 +871,11 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 		get.lawful = TRUE
 		get.avoid = G.site
 		get.doing = "getting [initial(wanted.name)] for the [G.result_name]"
-		return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+		if(bot.suspend_goal_for(get))
+			return GOAL_STEP_PENDING
+		G.missing_part = path
+		bot_log(bot, "no [initial(wanted.name)] to be had for the [G.result_name] at [bot_coord(G.site)]: leaving it a while")
+		return GOAL_STEP_FAIL
 	return GOAL_STEP_SUCCESS
 
 /// A fetch that doesn't take the parts of the wreck it's for (a bin from the frame's own pile is a bin short there)
@@ -2524,6 +2534,7 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	return (istype(F) && !QDELETED(F) && !bot_firealarm_trouble(F) && !F.panel_open) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 #undef BOT_UPKEEP_SIGHT
 #undef BOT_UPKEEP_REST
+#undef BOT_UPKEEP_NO_PART_REST
 #undef BOT_FLOOR_REST
 #undef BOT_CLICK_WAIT
 #undef BOT_APC_SAY_PERCENT

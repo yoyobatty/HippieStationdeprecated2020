@@ -62,7 +62,8 @@ known at once).
    `repair_windows`, `rebuild_walls` (repair_damage.dm); `patch_hull`; `reair_room`; `solars`; `fetch_for_engineers` (helpers);
    `repair_robots` (urgent); `circuitry` and `circuit_gadget`; `stuff_in_bin`. Each repair goal is `lawful` (the ID's doors only)
    and `exclusive` (one engineer per target), fetches what it lacks once each, and a thing it can't reach is let be for three or
-   five minutes.
+   five minutes. A wreck wanting a part that's nowhere to be had is let be ten (`rebuild_machine`'s `missing_part`,
+   `BOT_UPKEEP_NO_PART_REST`), and the log names the part.
 2. **An urgent duty that interrupts** whatever the bot is doing: `crystal_emergency` (a failing crystal), `engine_alarm` (the
    tesla's emitters down), `gravity` (the generator off), `raise_alert` (the heads, blue alert).
 3. **The brain's idle checks** (`bot_brain.dm`): `try_engineer_gear_round()` every 30-60 s, `try_cable_repair_round()`,

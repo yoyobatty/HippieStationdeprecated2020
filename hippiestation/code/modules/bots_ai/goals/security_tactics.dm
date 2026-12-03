@@ -454,6 +454,16 @@ GLOBAL_VAR_INIT(bot_armory_open_until, 0)
 /proc/bot_armory_open_for_security()
 	return world.time < GLOB.bot_armory_open_until
 
+/// Somebody whose ID opens this armory door, on their feet near it: the Warden or the Head of Security, who holds it for Security while the
+/// armory's open. With nobody there it stays shut, and an officer waiting on it (clear_one_blocker(), bot_items.dm) waited for good: one
+/// in Brig Control tried the door out five times a second, half a minute at a time, a minute and a half in all (Bot Shift fixes_after_1202b
+/// run4, Blake Ferreira). Without one it's a door like any other: tried, given up, and asked about from inside.
+/proc/bot_armory_door_keeper_near(obj/machinery/door/D)
+	for(var/mob/living/carbon/human/H in range(7, D))
+		if(H.stat == CONSCIOUS && !H.incapacitated() && D.check_access(H.get_idcard(TRUE)))
+			return TRUE
+	return FALSE
+
 /// Suit-wearers Security knows of (REF) -> when they were first known of (suit_at_large()).
 GLOBAL_LIST_EMPTY(bot_suit_seen_at)
 /// Until when the Head of Security's or the Captain's word has the armory open, red alert or not.

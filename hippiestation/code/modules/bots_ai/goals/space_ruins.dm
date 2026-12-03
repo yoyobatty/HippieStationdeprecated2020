@@ -603,7 +603,17 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 		back_from_space = FALSE
 		return FALSE
 	if(!owner.Adjacent(bag))
-		return pursue(bag, "item", force = TRUE)
+		// A walk over to it, once, and left to go on: a fresh pursue() every look started the route again before its first step, and two
+		// engineers stood 67 s and 83 s on one tile re-planning the walk to their backpacks (Bot Shift fixes_after_1202b run7, run11). A
+		// plain walk, not an "item" one, whose arrival picks the thing up: the bag into a hand, the jetpack still on its back.
+		if(pursuing_kind == "follow" && pursue_target == bag)
+			return TRUE
+		if(!pursue(bag, "follow", force = TRUE))
+			bot_log(src, "no way back to [bag] - leaving it where it is")
+			stashed_bag = null
+			back_from_space = FALSE
+			return FALSE
+		return TRUE
 	if(J.on)
 		J.cycle(owner)
 	human_pause(J)

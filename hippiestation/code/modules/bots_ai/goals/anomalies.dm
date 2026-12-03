@@ -684,6 +684,15 @@ GLOBAL_LIST_EMPTY(bot_rampant_known)
 		return ..()
 	var/obj/item/gun/G = ready_lethal_gun() || slime_gun() //a laser, an e-gun on its kill setting, anything firing bullets
 	if(!G)
+		// A kinetic accelerator put away empties (empty_if_not_held(), kinetic_accelerator.dm) and charges only in the hand (equipped()), so
+		// ready_lethal_gun() passes it over for its flat cell: drawn, it's ready in a second and a half. Never drawn, a miner on its way to
+		// a tendril walked into a goliath standing in its path 530 times in 86 s (Bot Shift fixes_after_1202 run2, Jamie Novak), and another
+		// for 88 s (head_37a7 run2, Avery Solano), its accelerator in its bag the whole time.
+		var/obj/item/gun/energy/kinetic_accelerator/KA = find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+		if(KA && !owner.is_holding(KA) && get_dist(owner, target) <= 3 && world.time >= next_taser_time && has_clear_shot(target) && ready_in_hand(KA))
+			bot_log(src, "drawing [KA] for [target]: it charges in the hand")
+			next_taser_time = world.time + KA.overheat_time
+			return TRUE
 		return FALSE //nothing it carries does it harm from here: its hands then
 	// The accelerator's bolt goes three tiles and stops (kinetic projectile range): a miner fired it 22 times at a goliath six and seven
 	// tiles off and never touched it (the tendril gym, 2026-11-29). Closer first: the fight closes in.

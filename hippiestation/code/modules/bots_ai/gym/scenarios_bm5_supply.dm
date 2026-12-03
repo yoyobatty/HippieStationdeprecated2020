@@ -1058,8 +1058,9 @@
 
 /// Bot Shift fixes_after_1202 run2 (Jamie Novak): on the way to a tendril a goliath stood in the miner's path, still (no player about, so its
 /// AI is off), and the miner walked into it 530 times over 86 seconds and never shot it. Both hands were full, its compact pickaxe in one and
-/// space cash from a ruin in the other, and the accelerator in its bag. Not reproduced: this and the tendril raid below (and the bag alone)
-/// shoot on the code of 2026-12-02, so they stand guard while what stopped the shot there is still open.
+/// space cash from a ruin in the other, and the accelerator in its bag, flat: one put away empties (empty_if_not_held()) and charges only
+/// in the hand, and the shot at an animal (try_shoot_at(), goals/anomalies.dm) passed a flat gun over. Reproduced in head_37a7 run2 (Avery
+/// Solano, 88 s): the kit's accelerator here is emptied as one put away after a fight is, with no reload under way to fill it again.
 /datum/bot_scenario/bm5_goliath_in_the_way_hands_full
 	name = "mining: a goliath stood in the way, both hands full and the accelerator in the bag, the miner frees a hand and shoots"
 	desc = "A tunnel with a goliath standing still in it between the miner and where it's going; a pick in one hand, cash in the other, the accelerator in the bag. Something goes away, the accelerator comes out, and the goliath is shot."
@@ -1077,6 +1078,13 @@
 	goliath = new(first_marker("y"))
 	goliath.toggle_ai(AI_OFF)
 	place("y", goliath)
+
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/post_spawn()
+	var/obj/item/gun/energy/kinetic_accelerator/KA = brain.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+	if(KA)
+		deltimer(KA.recharge_timerid) //the kit's own reload, under way since it was made, would fill it again in the bag
+		KA.overheat = FALSE
+		KA.empty() //flat in the bag, as one is after it's put away
 
 /datum/bot_scenario/bm5_goliath_in_the_way_hands_full/make_goal()
 	return new /datum/bot_goal/walk_up_to(first_marker("X"))
@@ -1120,5 +1128,88 @@
 	if(tendril)
 		qdel(tendril)
 		tendril = null
+	. = ..()
+
+/// head_for_ruin/finish() counted a walk within six tiles of its target as there: right for a ruin, looked over from that far, wrong for a
+/// trek (trek_to), which is to the spot. One that ended "no way on" two to six tiles short reported success, so its call for help when
+/// stranded (trek_to/on_give_up()) never came and the miner's round went on from the rock face (found with the shelter dig-out, dd5b44d7).
+/datum/bot_scenario/bm5_trek_short_is_not_there
+	name = "mining: a trek across the rock that ends short of where it was going, behind a wall it can't dig, isn't counted as there"
+	desc = "Off over the rock to a spot four tiles on, with a wall in the way that no pick goes through. It gets as close as it can and gives the trek up: not two tiles short and calling it arrived."
+	job = "Shaft Miner"
+	kit_backpack = list(/obj/item/pickaxe)
+	time_limit = 60 SECONDS
+	layout = list(
+		"#######",
+		"#B..#X#",
+		"#######")
+
+/datum/bot_scenario/bm5_trek_short_is_not_there/make_goal()
+	return new /datum/bot_goal/trek_to(first_marker("X"))
+
+/datum/bot_scenario/bm5_trek_short_is_not_there/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("goal /datum/bot_goal/trek_to succeeded"))
+		fail_reason = "counted as there at [bot_coord(get_turf(bot))], [get_dist(bot, first_marker("X"))] tiles short, behind the wall"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/trek_to"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Bot Shift fixes_after_1202b run7 and run11 (Reese Tanaka, Max Adeyemi): back aboard from a space trip, the jetpack on, the backpack left
+/// where it was swapped for it. take_back_bag() started the walk to it afresh at every look (pursue(), five times a second), each before the
+/// last one's first step, and the engineers stood 83 s and 67 s on one tile. Asked as often here. It passes on the old code too (a walk in
+/// the gym steps at once; one in a shift stops a moment first, and the next look started it again), so it stands guard on the walk and the
+/// bag going back on.
+/datum/bot_scenario/bm5_back_for_the_bag
+	name = "space: back aboard with the jetpack on, it walks over to the backpack it left and puts it back on"
+	desc = "Back from a trip out, a jetpack on its back and its backpack left on the floor down the room. Asked about the bag five times a second, as the exploring duty asks: it walks over, takes the jetpack off and wears the backpack again."
+	job = "Station Engineer"
+	time_limit = 30 SECONDS
+	layout = list(
+		"############",
+		"#B........K#",
+		"############")
+	var/obj/item/storage/backpack/bag
+	var/asking = TRUE
+
+/datum/bot_scenario/bm5_back_for_the_bag/post_spawn()
+	var/obj/item/old = bot.back
+	if(old)
+		bot.dropItemToGround(old)
+		qdel(old)
+	bag = new /obj/item/storage/backpack/industrial(first_marker("K"))
+	bot.equip_to_slot_or_del(new /obj/item/tank/jetpack/oxygen(bot), ITEM_SLOT_BACK)
+	brain.stashed_bag = WEAKREF(bag)
+	brain.back_from_space = TRUE
+	ask_again()
+
+/// The duty's look, five times a second
+/datum/bot_scenario/bm5_back_for_the_bag/proc/ask_again()
+	if(!asking || QDELETED(brain) || !brain.stashed_bag)
+		return
+	brain.take_back_bag()
+	addtimer(CALLBACK(src, PROC_REF(ask_again)), 2)
+
+/datum/bot_scenario/bm5_back_for_the_bag/make_goal()
+	return null
+
+/datum/bot_scenario/bm5_back_for_the_bag/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.back == bag)
+		asking = FALSE
+		log_line("the backpack's back on, [get_dist(bot, first_marker("K"))] tiles from where it lay")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5_back_for_the_bag/on_timeout()
+	asking = FALSE
+	fail_reason = "never got the backpack back on: at [bot_coord(get_turf(bot))], back [bot.back], [get_dist(bot, first_marker("K"))] tiles from it"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5_back_for_the_bag/release_run()
+	asking = FALSE
 	. = ..()
 

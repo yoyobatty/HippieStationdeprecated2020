@@ -954,3 +954,53 @@
 	fail_reason = "shut in a minute and never said the door's dead"
 	return BOT_GYM_FAIL
 
+/// Bot Shift fixes_after_1202b run4 (Blake Ferreira): the armory open to Security, an officer in Brig Control tried the door out (armory
+/// access, which it hasn't) five times a second, half a minute at a time: clear_one_blocker() waited for "the Warden holding it" and nobody
+/// was. Station-wide, for the global it sets (GLOB.bot_armory_open_until): run by name.
+/datum/bot_scenario/bm5sec_armory_door_nobody_holding
+	name = "security: the armory open and nobody holding its door, an officer doesn't stand trying it for good"
+	desc = "The armory's open to Security, the officer behind an armory door its ID doesn't open with nobody near to hold it, going out. It tries the door a few times and gives that way up, and the next walks keep clear of it (failed_blockers), not back at it stroll after stroll."
+	job = "Security Officer"
+	station_wide = TRUE
+	time_limit = 20 SECONDS
+	layout = list(
+		"#########",
+		"#B..D..X#",
+		"#########")
+	var/was_open_until
+
+/datum/bot_scenario/bm5sec_armory_door_nobody_holding/setup()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_ARMORY)
+
+/datum/bot_scenario/bm5sec_armory_door_nobody_holding/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG))
+	was_open_until = GLOB.bot_armory_open_until
+	GLOB.bot_armory_open_until = world.time + 5 MINUTES
+
+/datum/bot_scenario/bm5sec_armory_door_nobody_holding/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("X"))
+
+/datum/bot_scenario/bm5sec_armory_door_nobody_holding/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("giving up on /datum/bot_goal/walk_up_to"))
+		return BOT_GYM_PENDING
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	if(LAZYACCESS(brain.failed_blockers, A) <= world.time)
+		fail_reason = "gave the walk up, but the next one would go to the same door: it isn't down as one that won't open"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bm5sec_armory_door_nobody_holding/on_timeout()
+	var/tries = 0
+	for(var/line in transcript)
+		if(findtext(line, "obstruction check: door") && findtext(line, "is dense"))
+			tries++
+	fail_reason = "still at the door after [tries] tries"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5sec_armory_door_nobody_holding/release_run()
+	GLOB.bot_armory_open_until = was_open_until
+	. = ..()
+
