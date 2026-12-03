@@ -332,14 +332,23 @@ GLOBAL_LIST_EMPTY(bot_door_buttons_out_of_reach)
 	// scientists were shut in the lab for the last 26 minutes of the shift (Bot Shift fixes_after_1202 run4, 2026-12-02).
 	if(H.bot_brain.pathing_emag && !H.bot_brain.measuring_shut_in && !locked)
 		return . || (!welded && hasPower() && !(obj_flags & EMAGGED) && (!istype(src, /obj/machinery/door/airlock/external) || H.bot_brain.op_team)) //it stays open: not onto space, unless it's an operative in a hardsuit coming in from it
-	// The armory, open to Security at red alert (goals/security_tactics.dm): an officer goes through it, open or swung to.
-	if(!locked && bot_armory_open_for_security() && H.bot_brain.is_security_job() && bot_is_armory_door(src)) // the clock first: one read, and nearly always no
+	// The armory, open to Security at red alert (goals/security_tactics.dm): an officer goes through it, open, or swung to with somebody by
+	// it who can open it (the door it'll wait at, clear_one_blocker()). With nobody there it's a door like any other: routes went through
+	// Brig Control and the Armory to the guns and the lockdown panel with no Warden about, and officers gave up at the shut door, 14 of
+	// them in 12 Bot Shifts (blockers1).
+	if(!locked && bot_armory_open_for_security() && H.bot_brain.is_security_job() && bot_is_armory_door(src) && (!density || bot_armory_door_keeper_near(src))) // the clock first: one read, and nearly always no
+		return TRUE
+	// A one-way door (unres_sides: MetaStation's Medbay foyer, the way out of a department) opens to anybody from its free side (door.dm
+	// unrestricted_side()), shut or not. `to_dir` points from the door to the asker, as get_dir(src, M) there does.
+	if(!. && density && (to_dir & unres_sides) && !locked && !welded && hasPower())
 		return TRUE
 	if(.)
 		// Stood open, and not one this bot's ID opens: no following somebody in (pathing_no_tailgating). The doors it
 		// has just opened itself are another matter - that's what the button was for. This was missing, so nobody
 		// without Medbay access could walk through the Medbay doors they'd opened with the exit button: 1 try in 9 got out.
-		if(!density && H.bot_brain.pathing_no_tailgating && !emergency && !unres_sides && requiresID() && !check_access(ID) && !H.bot_brain.pressed_button_for(src) && !H.bot_brain.let_in_through(src))
+		// A one-way door is free from its free side only: from the other it's shut by the time the bot gets there, and "Medbay won't open
+		// for me" ended 36 walks in 12 Bot Shifts (mule3), all from the hall side of the foyer doors, every one of them stood open when planned.
+		if(!density && H.bot_brain.pathing_no_tailgating && !emergency && !(to_dir & unres_sides) && requiresID() && !check_access(ID) && !H.bot_brain.pressed_button_for(src) && !H.bot_brain.let_in_through(src))
 			return FALSE
 		return
 	if(!id_tag || welded || !to_dir || !hasPower())
@@ -416,6 +425,10 @@ GLOBAL_LIST_EMPTY(bot_door_buttons_out_of_reach)
 	// planned in one of them went through, and by the time the bot got there it was shut: "The Grey Tide Door won't open for me" (the bar's
 	// gate is named for the sign over it), ten refusals on drinks and meals in the 12 shifts of bm5_ev1.
 	if(. && !density && to_dir == dir && H.bot_brain.pathing_no_tailgating && !emergency && requiresID() && !check_access(ID))
+		return FALSE
+	// Its glass side, when the bot has just given up on it at the door (handle_blocker_failure(), bot_items.dm), as for an airlock above.
+	// The side it leaves open is still a way on to its tile.
+	if(density && to_dir == dir && LAZYACCESS(H.bot_brain.failed_blockers, src) > world.time)
 		return FALSE
 	if(. || !H.bot_brain.pathing_emag || H.bot_brain.measuring_shut_in)
 		return

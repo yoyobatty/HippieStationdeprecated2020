@@ -150,8 +150,7 @@ GLOBAL_LIST_INIT(bot_not_a_dish, typecacheof(list(/obj/item/reagent_containers/f
 	if(!H.Adjacent(who))
 		if(++step.actions > 90)
 			return GOAL_STEP_FAIL
-		bot.pursue(who, "follow")
-		return step.again(bot, 1 SECONDS)
+		return step.follow(bot, who) //gives up after three looks with no way to them
 	bot.stop_pursuit()
 	if(!bot.ready_in_hand(glass))
 		return GOAL_STEP_FAIL

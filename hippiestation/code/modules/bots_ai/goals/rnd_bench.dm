@@ -840,6 +840,10 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	if(M.z != bot.owner.z || get_dist(bot.owner, M) > BOT_BRPED_RANGE || !can_see(bot.owner, M, BOT_BRPED_RANGE))
 		if(!bot.pursuing_kind)
 			bot.pursue(M, "follow", force = TRUE) //not "goal": that one's arrival would end the step
+			// No way to anywhere it would be in range from: the machine is left (fit_upgrades on_give_up()). It was a search every half
+			// second till BOT_RND_WAIT_LIMIT: 223 of the repeated "no path" searches in 12 Bot Shifts (mule3).
+			if(bot.no_way_to(M))
+				return FALSE
 		wait_for = 5
 		walked += wait_for
 		return walked < BOT_RND_WAIT_LIMIT

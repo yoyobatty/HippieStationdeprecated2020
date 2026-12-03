@@ -162,8 +162,7 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 	if(dist > BOT_PIE_RANGE || !(mark in view(7, H)) || !bot.has_clear_shot(mark))
 		if(++step.actions > 60)
 			return GOAL_STEP_FAIL
-		bot.pursue(mark, "follow")
-		return step.again(bot, 1 SECONDS)
+		return step.follow(bot, mark) //gives up after three looks with no way to them
 	bot.stop_pursuit()
 	if(!bot.draw_with_beat(P)) //goals/engineering_projects.dm
 		return GOAL_STEP_FAIL

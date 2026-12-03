@@ -515,8 +515,7 @@ GLOBAL_LIST_INIT(bot_medal_deeds, list("hull_patched" = 5, "machines_upgraded" =
 	if(!H.Adjacent(who))
 		if(++step.actions > 120)
 			return GOAL_STEP_FAIL
-		bot.pursue(who, "follow")
-		return step.again(bot, 1 SECONDS)
+		return step.follow(bot, who) //gives up after three looks with no way to them
 	bot.stop_pursuit()
 	if(!bot.ready_in_hand(M))
 		return GOAL_STEP_FAIL

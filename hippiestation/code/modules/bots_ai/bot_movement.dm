@@ -29,6 +29,8 @@
 #define BOT_STEP_RETRY 2
 /// After those, how long before on_stuck_timeout() looks into why it isn't moving.
 #define BOT_STUCK_CHECK 10
+/// How long a walk with no way there is taken as still having none, from the same tile by the same rules (do_repath())
+#define BOT_NO_PATH_MEMO (5 SECONDS)
 
 /datum/bot_brain
 	var/list/current_path
@@ -84,6 +86,10 @@
 	// (bot_brain.dm) can log WHY a pursuit failed, not just that it did - see
 	// bot_log_verbose() below.
 	var/last_path_fail_reason
+	/// What the last walk found no way to, till a way to anything is found (no_way_to())
+	var/last_no_path_ref //REF(): not a hold on something that may be deleted
+	/// The walks just found to have no way, by start tile and rules -> until when that's taken as still so (do_repath())
+	var/list/no_path_memo
 	// Set while step_next_node() is inside try_clear_obstruction() (bot_items.dm), which
 	// can yield for real time - clear_one_blocker() -> climb_structure() runs a ~2s
 	// do_mob() channel, and seek_tool_for_obstacle() can suspend the current pursuit
@@ -347,6 +353,22 @@
 		return FALSE
 
 	var/obj/item/card/id/id_card = route_card()
+	// The same walk from the same tile by the same rules (reach_rules(): its card, its tools, the doors it has given up on) a moment after a
+	// search for it found nothing: nothing has changed, so nothing is searched. Errands that look again every second or so (a drink taken to
+	// somebody, a job round, following somebody) searched for the same person behind the same door over and over: 1,947 of the "no path"
+	// searches in 12 Bot Shifts (mule3) were one bot's third or more from one tile to one place inside two seconds of the log's clock.
+	// Somebody's kept by who they are, not the tile they're on: a janitor in a fight with somebody pacing a cell it couldn't get into searched
+	// afresh each step they took, 118 times in a minute of the log's clock (blockers2 run2, Cam Oyelaran).
+	var/memo_key = "[isliving(pursue_target) ? REF(pursue_target) : REF(destination)]|[REF(get_turf(owner))]|[pursuing_kind]|[pursuit_is_lawful()]|[isturf(pursue_target)][isliving(pursue_target)]|[reach_rules(FALSE, id_card, !can_path_through_space())]"
+	if(LAZYACCESS(no_path_memo, memo_key) > world.time)
+		current_path = null
+		last_path_fail_reason = "no path found in any pass a moment ago, from here, by the same rules (dist=[get_dist(owner, destination)], area=[get_area_name(destination)])"
+		last_no_path_ref = REF(pursue_target)
+		bot_log_verbose(src, "no path to [destination] @ [bot_coord(destination)] ([get_area_name(destination)]) - as a moment ago, not searched again")
+		if(pursuing_kind == "goal" && pursuit_is_lawful())
+			note_no_way_in(destination)
+		finish_pursuit(FALSE)
+		return FALSE
 	// can_path_through_space() (gear_up_eva.dm) logged explicitly here - a "no path"
 	// failure right next to a real space tile is ambiguous from the outside otherwise:
 	// looks identical whether simulated_only correctly excluded space (gear genuinely
@@ -467,6 +489,10 @@
 			return supersede_repath()
 		current_path = null
 		last_path_fail_reason = "no path found in any pass (dist=[get_dist(owner, destination)], area=[get_area_name(destination)])"
+		last_no_path_ref = REF(pursue_target)
+		if(LAZYLEN(no_path_memo) > 30)
+			no_path_memo.Cut()
+		LAZYSET(no_path_memo, memo_key, world.time + BOT_NO_PATH_MEMO)
 		bot_log(src, "no path to [destination] @ [bot_coord(get_turf(destination))] ([get_area_name(destination)])")
 		if(pursuing_kind == "goal" && pursuit_is_lawful())
 			note_no_way_in(destination)
@@ -475,8 +501,14 @@
 		return FALSE
 
 	last_path_fail_reason = null
+	last_no_path_ref = null
 	step_next_node()
 	return TRUE
+
+/// Whether the last walk to A found no way there (do_repath()), and none has been found to it since: for errands that look again every
+/// second or so, to stop asking.
+/datum/bot_brain/proc/no_way_to(atom/A)
+	return A && last_no_path_ref == REF(A)
 
 // Every open cardinal-adjacent turf to `dest`, closest-to-the-bot first - no
 // pathfinding involved, just a density/type check on each of the 4 neighbors (turf AND
@@ -1423,3 +1455,4 @@
 #undef BOT_STEP_FLOAT_WAIT
 #undef BOT_STEP_RETRY
 #undef BOT_STUCK_CHECK
+#undef BOT_NO_PATH_MEMO

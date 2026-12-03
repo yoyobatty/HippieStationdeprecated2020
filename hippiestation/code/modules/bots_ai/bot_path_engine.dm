@@ -242,9 +242,9 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 	var/list/penalties = (weighted && permissive) ? GLOB.path_engine_penalties : null
 	var/list/inert = GLOB.station_picture_inert
 	// whose answer is for one side only: windows and windoors face a way, an external airlock minds what's beyond it, and an airlock
-	// worked from a button (one with an id_tag) has the button on one side of it (bot_doors.dm). path_engine_one_side_types() has 1 for
-	// the first three and 2 for the other airlocks, which are only asked a side at a time when they have an id_tag: without one their
-	// CanAStarPass() never looks at the side. Anything else answers the same from every side, so it's asked once, firelocks and
+	// worked from a button (one with an id_tag) has the button on one side of it (bot_doors.dm), as a one-way door (unres_sides, Medbay's
+	// way out) has its free side. path_engine_one_side_types() has 1 for the first three and 2 for the other airlocks, which are only
+	// asked a side at a time when they have an id_tag or a free side: without either their CanAStarPass() never looks at the side. Anything else answers the same from every side, so it's asked once, firelocks and
 	// shutters too: their CanAStarPass() takes no side at all.
 	var/static/list/one_side = path_engine_one_side_types()
 	var/sided
@@ -359,7 +359,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 						continue // passed by bot_can_astar_pass_permissive(): their CanAStarPass() is !density
 					if(bits != 15)
 						sided = one_side[O.type]
-						if(!sided || (sided == 2 && !O:id_tag))
+						if(!sided || (sided == 2 && !O:id_tag && !O:unres_sides))
 							if(!bot_can_astar_pass_permissive(O, id, NORTH, caller))
 								bits |= 15
 						else
@@ -391,7 +391,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 								kind = (kind & 1) ? PATH_PICTURE_VOLATILE : kind
 								if(bits != 15)
 									sided = one_side[door.type]
-									if(!sided || (sided == 2 && !door:id_tag))
+									if(!sided || (sided == 2 && !door:id_tag && !door:unres_sides))
 										if(!door.CanAStarPass(id, NORTH, caller))
 											bits |= 15
 									else
@@ -410,7 +410,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 						kind = (kind & 1) ? PATH_PICTURE_VOLATILE : kind
 						if(bits != 15)
 							sided = one_side[O.type]
-							if(!sided || (sided == 2 && !O:id_tag))
+							if(!sided || (sided == 2 && !O:id_tag && !O:unres_sides))
 								if(!O.CanAStarPass(id, NORTH, caller))
 									bits |= 15
 							else

@@ -130,6 +130,8 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 	var/actions = 0
 	/// Tries at the stage's walk or fetch; more than six fails the step. The goal resets it between stages.
 	var/tries = 0
+	/// Looks running that found no way to who it's following (follow())
+	var/no_way = 0
 
 /datum/bot_step/staged/proc/again(datum/bot_brain/bot, delay = 5)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay)
@@ -158,6 +160,19 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 	if(++tries > 6)
 		return GOAL_STEP_FAIL
 	return bot.suspend_goal_for(new /datum/bot_goal/walk_up_to(A)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+
+/// After somebody (or something) that may move, as part of a stage: PENDING, looked at again in `delay`. FAIL at the third look running
+/// that found no way to them (a room its card doesn't open), as a player gives up on taking a drink to somebody behind a locked door. It
+/// was a route search every second to the stage's own limit, 60 to 120 of them: 851 of the repeated "no path" searches in 12 Bot Shifts
+/// (mule3) were drinks to go and deliveries.
+/datum/bot_step/staged/proc/follow(datum/bot_brain/bot, atom/A, delay = 1 SECONDS)
+	bot.pursue(A, "follow")
+	if(!bot.no_way_to(A))
+		no_way = 0
+	else if(++no_way >= 3)
+		bot_log(bot, "no way to [A] - leaving it")
+		return GOAL_STEP_FAIL
+	return again(bot, delay)
 
 /// Fetch an item lying somewhere into its hands or bag, as part of a stage.
 /datum/bot_step/staged/proc/fetch(datum/bot_brain/bot, obj/item/I)

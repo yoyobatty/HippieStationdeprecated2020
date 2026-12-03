@@ -987,7 +987,8 @@
 	if(!bot_transcript_said("giving up on /datum/bot_goal/walk_up_to"))
 		return BOT_GYM_PENDING
 	var/obj/machinery/door/airlock/A = first_placed("D")
-	if(LAZYACCESS(brain.failed_blockers, A) <= world.time)
+	// Down as one that won't open, or not a way for its routes in the first place (nobody near to open it, bot_doors.dm)
+	if(LAZYACCESS(brain.failed_blockers, A) <= world.time && A.CanAStarPass(bot.get_idcard(TRUE), get_dir(A, bot), bot))
 		fail_reason = "gave the walk up, but the next one would go to the same door: it isn't down as one that won't open"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS

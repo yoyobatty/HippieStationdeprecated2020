@@ -384,7 +384,9 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 		freeze_arena()
 		release_run()
 		return
-	if(brain && !QDELETED(brain.owner) && brain.state == BOT_STATE_WANDER && !brain.current_goal && goal_attempts < max_goal_attempts) //a body that's gone (the kill and vanish modes, or a blast) is nobody to give an errand
+	// Not while a finished goal's next link is a tick away (continue_goal_chain()), as handle_wander() waits too: the duty started twice at
+	// once, and the one that lost thought the round's printing was done (the keen engineer never printed the recharger's capacitor)
+	if(brain && !QDELETED(brain.owner) && brain.state == BOT_STATE_WANDER && !brain.current_goal && !brain.goal_chain_pending && goal_attempts < max_goal_attempts) //a body that's gone (the kill and vanish modes, or a blast) is nobody to give an errand
 		issue_goal()
 
 /// The forbidden tells this run showed, as text, or null.

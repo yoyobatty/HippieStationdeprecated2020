@@ -96,15 +96,27 @@ GLOBAL_LIST_EMPTY(bot_monster_called)
 		bot_tally("monsters called in")
 		bot_dispatch_security(get_turf(nearest), nearest.name, owner) //goals/security_tactics.dm
 	// Security, and somebody brave with something to hit it with, goes for it; anybody else gets clear
-	var/obj/item/weapon = owner.get_active_held_item()
-	var/armed = (weapon && weapon.force >= 10) || find_usable_gun()
-	if(is_security_job() || (armed && nerve >= 0.6) || playstyle == BOT_STYLE_HUNTER)
+	if(takes_on_monster())
 		bot_log(src, "MONSTER: going for \a [nearest] in [where]")
 		on_attacked(nearest, "stepped in", null)
 		return TRUE
 	if(nearest_dist <= 5 && !istype(current_goal, /datum/bot_goal/run_from))
 		return run_from(nearest, "\a [nearest.name]'s about") //only TRUE if it's off: a way out it couldn't find froze it where it stood, the tick ended here every two seconds
 	return FALSE
+
+/// Whether it goes for a monster rather than getting clear of it: Security, a hunter, or somebody brave with something to hit it with.
+/datum/bot_brain/proc/takes_on_monster()
+	var/obj/item/weapon = owner.get_active_held_item()
+	var/armed = (weapon && weapon.force >= 10) || find_usable_gun()
+	return is_security_job() || (armed && nerve >= 0.6) || playstyle == BOT_STYLE_HUNTER
+
+/// Wakes a creature nobody's playing whose AI is parked (AI_Z_OFF: no player's client on its level; AI_IDLE), as a player walking up to it
+/// would have: one that's off on purpose (AI_OFF: a gym's, an admin's) stays off. TRUE if it woke.
+/proc/bot_wake_creature(mob/living/simple_animal/S)
+	if(!istype(S) || S.ckey || S.stat == DEAD || !S.can_have_ai || (S.AIStatus != AI_Z_OFF && S.AIStatus != AI_IDLE))
+		return FALSE
+	S.toggle_ai(AI_ON)
+	return S.AIStatus == AI_ON
 
 /// Behind glass or a wall from this bot: a slime pen's gold-core monsters, a carp outside the window. It can see them, they can't get to it.
 /// In the w1b batch a Chief Engineer and a chemist stood frozen three minutes in Xenobiology, a monster in a pen in sight and no way to run

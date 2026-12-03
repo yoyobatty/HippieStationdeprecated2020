@@ -663,12 +663,15 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	var/simulated_only = !can_path_through_space()
 	begin_reach_scope()
 	. = FALSE
+	// As it will be once it has a screwdriver and a multitool: those are fetched after this, on the way (ensure_raid_tools)
+	pathing_assume_hack_kit = TRUE
 	for(var/turf/D in (adjacent_turf_candidates(T) + T))
 		if(length(bot_path_to(D, /turf/proc/bot_weighted_distance, /turf/proc/bot_reachable_permissive, id_card, simulated_only)))
 			. = TRUE
 			break
 		if(QDELETED(owner))
 			break
+	pathing_assume_hack_kit = FALSE
 	end_reach_scope()
 
 /datum/bot_goal/tide/raid/get_strategies(datum/bot_brain/bot)

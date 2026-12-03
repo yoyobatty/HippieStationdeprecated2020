@@ -161,6 +161,8 @@
 	var/datum/bot_goal/brig_prisoner/medevac/goal
 	var/until = 0
 	var/seen_to = FALSE
+	/// Where the prisoner was when there was no way to them
+	var/turf/no_way_at
 
 /datum/bot_step/paced/guard_in_medbay/New(datum/bot_goal/brig_prisoner/medevac/G)
 	. = ..()
@@ -177,8 +179,11 @@
 	if(!bot_prisoner_needs_medbay(P) && bot_bleed_rate(P) <= 0)
 		seen_to = TRUE
 		return FALSE
-	if(get_dist(bot.owner, P) > 2)
+	// Taken somewhere its card doesn't open (Surgery): it waits where it is till they're moved, not a search every look (25 of the
+	// repeated "no path" searches in 12 Bot Shifts, mule3)
+	if(get_dist(bot.owner, P) > 2 && !(bot.no_way_to(P) && get_turf(P) == no_way_at))
 		bot.pursue(P, "follow", force = TRUE)
+		no_way_at = bot.no_way_to(P) ? get_turf(P) : null
 	wait_for = 30
 	return TRUE
 

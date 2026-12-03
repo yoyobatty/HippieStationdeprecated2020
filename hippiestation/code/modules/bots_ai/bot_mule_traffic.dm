@@ -22,6 +22,8 @@
 #define BOT_MULE_GONE_BY 30
 /// Longest it waits behind one MULE before it's a blocker like any other (try_clear_obstruction()): one held up itself isn't going anywhere
 #define BOT_MULE_WAIT (8 SECONDS)
+/// The same, with room beside it to go round it (a wide hall): a moment, as a player waits for a cart, then round it
+#define BOT_MULE_ROUND_WAIT (2 SECONDS)
 /// Longest it stands aside for one MULE
 #define BOT_MULE_DODGE_TIME (20 SECONDS)
 /// After a stand-aside that ran out, how long that MULE is left to the old way (round it, or given up on)
@@ -133,7 +135,7 @@
 			schedule_step(max(2, owner.movement_delay()))
 			return TRUE
 		// On the next tile, or a corner the step cuts, driving on (ahead, or across): behind it till it's out of the way
-		if(mule_in_step(M, here, step_tile))
+		if(mule_in_step(M, here, step_tile) && !step_past_mule_corner(M, here, step_tile))
 			if(mule_smash_ready())
 				return FALSE
 			if(mule_waiting_on?.resolve() != M || world.time - mule_wait_last > 3 SECONDS)
@@ -148,7 +150,12 @@
 			if(mule_at != mule_wait_turf)
 				mule_wait_turf = mule_at
 				mule_wait_since = world.time
-			if(world.time - mule_wait_since >= BOT_MULE_WAIT)
+			// Room beside it (a wide hall): a moment, then round it (go_round(), bot_items.dm). It stood behind one stood still in the middle
+			// of the Cargo Bay for all of the wait before (gym "a MULE stood still on its way, in a wide hall").
+			var/wait = BOT_MULE_WAIT
+			if(mule_at == next_node && at + 2 <= current_path.len && !owner.pulling && round_tile(here, next_node, current_path[at + 2]))
+				wait = BOT_MULE_ROUND_WAIT
+			if(world.time - mule_wait_since >= wait)
 				return FALSE //it isn't going anywhere: a blocker like any other
 			schedule_step(2)
 			return TRUE
@@ -167,6 +174,19 @@
 	if(!(d & (d - 1))) //a straight step
 		return FALSE
 	return at == get_step(here, d & (NORTH|SOUTH)) || at == get_step(here, d & (EAST|WEST))
+
+/// A diagonal step with the MULE on one of its corners goes by the other (atom/movable/Move() tries both), unless the MULE's next tile is in
+/// the way of it and it's moving. Gone round a MULE stood still, the next step cut its corner, and the bot stood behind it for the rest of
+/// the 8 s wait (gym "a MULE stood still on its way, in a wide hall").
+/datum/bot_brain/proc/step_past_mule_corner(mob/living/simple_animal/bot/mulebot/M, turf/here, turf/step_tile)
+	var/turf/at = get_turf(M)
+	if(!at || at == step_tile || !step_goes(here, step_tile, at))
+		return FALSE
+	var/turf/next = length(M.path) ? M.path[1] : null
+	if(!next || get_dist(next, here) > 1 || get_dist(next, step_tile) > 1)
+		return TRUE
+	// Going that way next, but stood still the while it was waited on (held up, or finding its route again): past it as anything stood still
+	return mule_waiting_on?.resolve() == M && mule_wait_turf == at && world.time - mule_wait_since >= BOT_MULE_ROUND_WAIT
 
 /datum/bot_brain/proc/mule_gone_by(mob/living/simple_animal/bot/mulebot/M, turf/here)
 	if(!bot_mule_driving(M))
@@ -295,6 +315,7 @@
 #undef BOT_MULE_REFLEX_AHEAD
 #undef BOT_MULE_GONE_BY
 #undef BOT_MULE_WAIT
+#undef BOT_MULE_ROUND_WAIT
 #undef BOT_MULE_DODGE_TIME
 #undef BOT_MULE_DODGE_REST
 #undef BOT_MULE_SMASH_FORCE
