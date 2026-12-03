@@ -22,7 +22,9 @@ rulings (`project_bot_playstyles.md`).
 - A few Assistants (about one in twelve) pitch in on hull holes, windows and fires, and bring metal and glass to where an engineer
   is at work.
 - The AI answers doors, calls out wanted people it can see on camera, reports bodies and criticals on the crew monitor, calls fires,
-  breaches, low pressure and fights, and bolts a killer in a room. Cyborgs do their module's work (a medical one hurries to the
+  breaches, low pressure and fights, and bolts a killer in a room. It turns a satellite room's turrets off for somebody coming in whose
+  ID opens the room's doors (MiniSat access, or the door's own: MetaStation's Antechamber opens for engineers on their way to telecomms),
+  and back on half a minute after they've gone (the core's and the upload's stay on). Cyborgs do their module's work (a medical one hurries to the
   hurt, an engineering one patches the hull and mends windows, a janitor one cleans, a security one stops the wanted) and go to a
   charging station when they run low.
 - Rarer: a bot in a bin to escape (disposals), a Scientist building a motion alarm or a drone (circuits), a traitor's drone.
@@ -48,6 +50,7 @@ rulings (`project_bot_playstyles.md`).
 | `silicon.dm` | The AI and the cyborgs: bodies, the think loop, speech, doors, laws, a cyborg's walking and its module's jobs |
 | `silicon_work.dm` | The rest of a cyborg's work: posts and rounds, charging, hull and windows, fires, litter, lights, and the subverted |
 | `silicon_ai_watch.dm` | What the AI watches for between requests: fires, breaches, pressure, fights, the crew monitor, the shuttle |
+| `silicon_ai_turrets.dm` | The satellite's turrets: off for visitors with business there, back on after; a bot holds short of live ones |
 | `robot_repairs.dm` | A roboticist's welder on a cyborg or exosuit, and the cyborg's trip to Robotics |
 
 ## How a bot comes to do this work

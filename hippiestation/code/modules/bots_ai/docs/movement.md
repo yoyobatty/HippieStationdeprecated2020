@@ -20,9 +20,22 @@ whole area is the user's: a bot does what a player does with the same tools, at 
   radio for a door somebody else's ID opens (`let_out`: whoever answers opens it and only then says it's open), goes for a crowbar
   behind a firelock, and behind a dead door (emagged, or bolted with no power) says so for Engineering, one voice a door every ten
   minutes (`say_door_is_dead()`). Nobody answers a call about a door that won't open (`door_for()`, the AI's `door_near()`).
+- **MULEs.** A MULE on the move is walked behind when it's driving on ahead, and stepped out of the way of when it's coming (to the side, or
+  back to the nearest gap in a one-wide hall); the walk goes on once it's gone by (`mule_traffic()`, `bot_mule_traffic.dm`). Walking behind
+  one, the wait runs only while it stands still: one driving on slowly is followed to the end. A MULE on a corner its step cuts (a diagonal,
+  off the route after stepping aside) is waited on too (`mule_in_step()`). A bot stood in
+  a MULE's route with no walk on steps aside (`try_step_out_of_mule_route()`): a MULE shoves a person along in front of it. A traitor or
+  other antagonist on its own business, a powergamer chasing or running, or anybody in real danger smashes a MULE in its way with something
+  heavy (force 10 or more), a melee click apart (`smash_mule()`). A parked or stuck MULE is still walked round (`bot_parked_mule()`).
+- **The AI's turrets.** A walk whose next two tiles go into a room with AI turrets on (they shoot anybody who isn't a silicon, through an
+  open door too) holds short of the door for the AI to turn them off, asking once on the radio, and gives the walk up with no AI, or none
+  that does it within 15 seconds (`turret_hold()`, `goals/silicon_ai_turrets.dm`). Given up, that door is no way through for its routes for
+  3-6 minutes, as a door it couldn't get past is. In real danger where it stands (bad air, fire, choking) it goes on through and takes the
+  stun.
 - **Hands.** Every click comes a beat after the last (`human_pause()`, `hand_beat()`), a tool is drawn into the active hand before it is
   used (`ready_in_hand()`), and between jobs what is in the hands goes back in the bag or on the belt (`tidy_hands()`). Something set
-  down "for a moment" is gone back for, unless it can't be reached. Its own ID card, taken out of the PDA for a machine, is put back in the PDA
+  down "for a moment" is gone back for, unless it can't be reached. Something another person picks up during its reach, or takes out
+  of its hand while it goes to put it on, is theirs: never taken out of their hands or put on from there (`on_another()`). Its own ID card, taken out of the PDA for a machine, is put back in the PDA
   (`card_back_in_pda()`), where a door reads it, not in the bag. A route search (`can_path_through_space()` and its like) only
   looks: whatever it finds is done afterwards, as an input of its own. What it was dragging and lost on the way (a bump in a crowd, a
   swap of places) is gone back for, up to three times a walk, when it lies within three tiles: `go_back_for_load()`.
@@ -49,6 +62,7 @@ whole area is the user's: a bot does what a player does with the same tools, at 
 | `bot_doors.dm` | Doors the ID doesn't open: exit and access buttons, shut-in checks, vacuum doors, the card in the other hand, no tailgating |
 | `bot_breach.dm` | Getting through something physical when in danger: urgency, weapon choice, damage forecast, unwelding |
 | `bot_items.dm` | Clicks, carrying, stowing, tools, `clear_one_blocker()` (doors, crates, tables), `handle_blocker_failure()`, tool fetching |
+| `bot_mule_traffic.dm` | A MULE on the move: walked behind, stepped aside for (walking or stood still), or smashed by somebody in a hurry |
 | `bot_human.dm` | The human pace: pauses, hand beats, `ready_in_hand()`, `tidy_hands()`, walk pauses and corner overshoot |
 | `bot_hazards.dm` | Beams, tesla, radiation, glass, goliaths; slippery floors; drifting in space; floating in zero-g |
 | `bot_reflexes.dm` | Resisting, grudges and what handling does to a bot, knocked-out items |
@@ -70,8 +84,8 @@ whole area is the user's: a bot does what a player does with the same tools, at 
    response, contamination, console reads. Each calls `assign_goal()` with its goal; the goal's strategies pick how.
 3. **From other goals.** A goal that finds a tool missing suspends itself, runs `acquire_tool` and resumes (`seek_tool_for_obstacle()`).
    A walk that hits a door runs `clear_one_blocker()` from `step_next_node()`.
-4. **From requests.** Fire and atmosphere alarms push to the brain (`triggerAlarm()`); a radio call or a sighting teaches it of a fire
-   (`learn_of_fire()`).
+4. **From requests.** Fire and atmosphere alarms push to the brain (`triggerAlarm()`, heard only awake and alive); a radio call or a
+   sighting teaches it of a fire (`learn_of_fire()`).
 
 ## The main goals
 
@@ -120,6 +134,12 @@ Run any with `NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "<filter>" <runs>` after 
   kit taken off a piece at a time, the extinguisher's safety and spray a beat apart, a monkey that comes loose on a haul and is gone back for,
   and (on the station's own map, `MAP=hippiestation`) a geneticist taking a monkey out of the pen.
 - `scenarios_doors.dm`, `scenarios_breach.dm`, `scenarios_clear_way.dm`: doors, forcing things, shoving and climbing.
+- `scenarios_mule_traffic.dm` (`"mule: a MULE|mule: a traitor|mule: a bot stood"`): walked behind, stepped aside for in a hall with doorways
+  and in a one-wide hall (back to the gap), smashed by a traitor in a hurry, a bot stood in its route.
+- `scenarios_mule_traffic.dm` also: a MULE followed down a long hall for well over the wait's 8 s (`"followed to the end"`).
+- `scenarios_ai_turrets.dm`: a satellite room with its AI turrets on and no AI (held short, walk given up), choking with no AI (goes in),
+  and with an AI (station-wide, each by name alone: `"the AI turns"`, `"the AI lets an engineer"`), which turns them off for an engineer
+  with MiniSat access, or with only the access the room's door opens for, and back on after.
 - `scenarios_internals.dm`, `scenarios_jetpack.dm`, `scenarios_cold.dm`: tank, jetpack, heat and cold.
 - `scenarios_knowledge.dm`, `scenarios_human.dm`: what it knows, and the human pace (hands, walking, pauses).
 - `scenarios_griefing.dm`: the reflexes. Medical-side ones (`self patch`, `asking to be let in`) are in `scenarios_medical.dm`.
@@ -140,6 +160,10 @@ Filters worth running together after a change here: `"door|doctor: a patient beh
 - A MULEbot that is off, idle, blocked or with no route is a wall for route planning (`bot_parked_mule()`; its tile is volatile in the shared
   station picture, and the native engine asks the same proc), so bots walk round a stuck cart. In a one-wide corridor with no way round the
   walk now fails at once with "no path" instead of at the MULE. A player can't swap with, push or pull a MULE (harm intent, strong `move_resist`).
+  A MULE on the move is waited on or stepped aside for (above); a parked one in a one-wide corridor still ends the walk, even a traitor's in a
+  hurry: the route planner doesn't plan through a MULE it would smash.
+- With no AI aboard, a walk through a satellite room with its turrets on is given up each time it's tried; nobody with the panel's access
+  goes to turn them off at the panel.
 - No general brake on a bot that gives up four or five goals in a second at one place: the fixes above are for the causes found (a door it can't
   open, an item it can't walk to, a weapon behind the window, an alarm it can't reach).
 - A bot hauling something dense with somebody in its way waits up to twenty seconds for them to move (`HAUL_WAIT`, `bot_step_towards()`); the
