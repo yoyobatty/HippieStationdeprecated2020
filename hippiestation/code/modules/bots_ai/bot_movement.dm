@@ -253,7 +253,14 @@
 	// no path AND nothing driving it forward (no timer, no registered signal), since a
 	// rejected repath() call does neither. Deferring to next tick lets every outer call
 	// unwind first, so by the time this runs, it's a clean, ordinary repath().
-	if(busy_clearing || repathing)
+	// Inside a route search still under way: routed when that search is done (repath()'s end, repath_superseded). A repath() a tick on was
+	// turned away if the search hadn't finished by then, as when it ended on arrival at a locker and the click to open it took a moment
+	// (human_pause(), bot_human.dm): the walk out of a storeroom whose door had just been opened was left with no route and nothing walking
+	// it, the bot stood 24 s till the stall check gave the walk up (gym "let out of a storeroom into Brig Control").
+	if(repathing)
+		repath_superseded = TRUE
+		return TRUE
+	if(busy_clearing)
 		addtimer(CALLBACK(src, PROC_REF(repath)), 1)
 		return TRUE
 	return repath()
@@ -1215,6 +1222,10 @@
 		bot_log(src, "an emitter's firing across the way ahead - not going that way")
 		bot_tally("kept out of a beam")
 		finish_pursuit(FALSE)
+		return
+	// On to a running emitter's line of fire on the way to something: behind a shot, not into the next one (bot_hazards.dm)
+	if(beam_wait(next_node))
+		schedule_step(2)
 		return
 	// A goliath's tentacle showing on the next tile (goals/mining.dm): the walk waits for it to let go, a few deciseconds at a time. A miner
 	// that had stepped off one went straight back on to the one beside it on the way to its seam and was held, and beaten to death (bm_final

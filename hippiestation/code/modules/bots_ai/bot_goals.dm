@@ -638,7 +638,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 			bot_log(src, "there's a nanosuit loose - no [goal.type] for Security now")
 		return FALSE
 	// Turned down for the air there, now or a moment ago: said once, and then nothing wanted there is taken on for a minute (refused_for_air()).
-	if(!goal.braves_bad_air && (refused_for_air(goal.target) || in_bad_air(goal.target)) && !is_eva_ready() && !(goal.on_internals && can_kit_up_for(goal.target)))
+	if(!goal.braves_bad_air && (refused_for_air(goal.target) || in_bad_air(goal.target)) && !is_eva_ready() && !(goal.on_internals && can_kit_up_for(goal.target)) && !on_own_air_in(goal.target))
 		var/spot = REF(get_turf(goal.target))
 		if(world.time < LAZYACCESS(air_refusals, spot))
 			bot_log_verbose(src, "no air where [goal.target] is a moment ago - not doing [goal.type] yet")

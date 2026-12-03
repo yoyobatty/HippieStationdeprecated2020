@@ -384,6 +384,13 @@
 			mind_air_supply()
 		catch(var/exception/air_error)
 			bot_log_exception(src, "mind_air_supply", air_error)
+	// Badly hurt mid-job: broken off to see to itself (goals/self_heal.dm). The wander loop's own look never comes for a bot whose jobs
+	// chain one into the next.
+	if(world.time >= next_injury_look)
+		try
+			mind_injuries()
+		catch(var/exception/injury_error)
+			bot_log_exception(src, "mind_injuries", injury_error)
 
 	// TEMPORARY diagnostic wrap: an unexplained "Cannot execute 1.Copy()" (and an
 	// intermittent "Cannot execute null.incapacitated()") has shown up in server logs
@@ -1079,7 +1086,7 @@
 
 	if(prob(BOT_STROLL_ITEM_PERCENT))
 		var/atom/goal = find_item_goal()
-		if(goal)
+		if(goal && !kept_out_of(goal)) //a locker in the room it was just let out of: shut in again for a rummage
 			next_wander_time = world.time + BOT_STROLL_SPACING
 			bot_log(src, "going for [goal] @ [bot_coord(get_turf(goal))] ([get_area_name(goal)])")
 			pursue(goal, istype(goal, /obj/structure/closet) ? "locker" : "item")
@@ -1161,6 +1168,25 @@
 	wander_retry_count = wander_fail_streak ? 3 : 12
 	try_next_wander_candidate()
 
+/datum/bot_brain
+	/// The room it was last let out of (let_out/attend(), bot_requests.dm) or pried its way out of (/datum/bot_goal/pry_out,
+	/// goals/acquire_tool.dm), and until when its strolls keep out of it (kept_out_of())
+	var/list/let_out_of
+	var/let_out_of_until = 0
+
+/// Whether `A` is in the room it was let out of a moment ago, or at its edge (a locker against its wall): not somewhere to stroll or rummage
+/// for three minutes. Back in while the door stood open, it was shut in again (try_next_wander_candidate()).
+/datum/bot_brain/proc/kept_out_of(atom/A)
+	var/turf/T = get_turf(A)
+	if(!T || world.time >= let_out_of_until || !let_out_of)
+		return FALSE
+	if(let_out_of[T])
+		return TRUE
+	for(var/d in GLOB.cardinals)
+		if(let_out_of[get_step(T, d)])
+			return TRUE
+	return FALSE
+
 /// Picks the next stroll destination and sets off, or when the candidates have run out waits a while before the next try, longer the
 /// more times running that has happened (a prisoner in a cell with no way out was 1,073 route searches in one shift).
 /datum/bot_brain/proc/try_next_wander_candidate()
@@ -1171,9 +1197,29 @@
 		next_wander_time = world.time + min(rand(20, 40) * wander_fail_streak, 1 MINUTES)
 		return
 	wander_retry_count--
+	// Shut in (is_shut_in(), bot_doors.dm): about the tiles it can get to, as somebody waiting on a door does. Picked anywhere, nearly every
+	// candidate was out of reach: twelve failed routes a go, a traitor shut in six tiles of Engineering by the firelocks its own plasma
+	// fire brought down was at it for half an hour (Bot Shift watch3 run12, Frankie Dunmore; the Bot Watch's shut_in).
+	// Let out of one room into another it's shut in too (a storeroom off MetaStation's Brig Control, a lobby): not back into the first
+	// while the door it came out of stands open. A prisoner let out of Secure Gear Storage into Brig Control strolled straight back in,
+	// the door shut behind it, and it asked again: twelve doors opened for it in 24 minutes and it never left (Bot Shift watch6 run12,
+	// Sam Delacroix; the Bot Watch's shut_in).
+	// A pick it can't use (its own tile, a vending machine's, the room it was let out of) is another pick in here, not a stroll to anywhere
+	// on the station: that was out of reach, a route search for "no path" every time, 1,014 of them after 3,317 strolls in the room
+	// (Bot Shift watch6, twelve shifts).
+	if(is_shut_in() && LAZYACCESS(shut_in_region, get_turf(owner)) && length(shut_in_region) > 1)
+		var/turf/inside = pick(shut_in_region)
+		if(inside == get_turf(owner) || !is_wanderable_turf(inside) || kept_out_of(inside))
+			try_next_wander_candidate()
+			return
+		bot_log(src, "wandering to [inside] @ [bot_coord(inside)] ([get_area_name(inside)]), shut in here")
+		pursue(inside, "wander")
+		return
 	var/turf/T = prob(BOT_STROLL_POI_PERCENT) ? pick_poi_destination() : pick_local_destination()
 	if(!T)
 		T = pick_local_destination()
+	if(kept_out_of(T))
+		T = null
 	if(!T)
 		try_next_wander_candidate()
 		return

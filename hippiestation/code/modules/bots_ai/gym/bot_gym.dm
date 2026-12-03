@@ -466,6 +466,29 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 // The runner
 // ---------------------------------------------------------------------------------------------
 
+/// A 1-tick timer, to see the timers are keeping time (bot_gym_wait_for_timers())
+/datum/bot_gym_timer_probe
+	var/fired_at = 0
+
+/datum/bot_gym_timer_probe/proc/fire()
+	fired_at = world.time
+
+/// Waits till a timer set for the next tick fires in it. Just after the round starts, every timer set fired late together: in a
+/// scenario's first 1.6 s, a door's closing, a click's wait and a route search put off a tick all waited till then (a 1-tick timer
+/// set at 0 s fired at 1.625 s, one set at 1.2 s at 1.625 s too, and from 2 s on every one 0.1 s after). The old code's walk set
+/// off mid-click passed its scenario so: its put-off search came after the click.
+/proc/bot_gym_wait_for_timers()
+	var/started = world.time
+	var/deadline = world.time + 30 SECONDS
+	var/on_time = 0
+	while(world.time < deadline && on_time < 3)
+		var/datum/bot_gym_timer_probe/probe = new
+		var/set_at = world.time
+		addtimer(CALLBACK(probe, TYPE_PROC_REF(/datum/bot_gym_timer_probe, fire)), 1)
+		sleep(3)
+		on_time = (probe.fired_at && probe.fired_at - set_at <= 2) ? on_time + 1 : 0
+	log_world("BOT GYM: timers keeping time [DisplayTimeText(world.time - started, 0.1)] after the round started")
+
 /// Runs every scenario (optionally filtered by name substring), writes results, then shuts down.
 /proc/run_bot_gym(filter, runs = 1)
 	GLOB.bot_gym_running = TRUE
@@ -482,6 +505,7 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 	var/round_deadline = world.time + 3 MINUTES
 	while(SSticker.current_state < GAME_STATE_PLAYING && world.time < round_deadline)
 		sleep(1 SECONDS)
+	bot_gym_wait_for_timers()
 	log_world("BOT GYM: round state [SSticker.current_state], starting scenarios")
 	fdel(bot_gym_results_dir()) //a last run's transcripts
 	if(world.params["bot-gym-boot-profile"]) //what the boot cost, proc by proc (hippie_prof.dll, on from the profiler's init)

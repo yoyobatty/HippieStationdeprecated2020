@@ -35,6 +35,7 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
 | `bot_cold.dm` | The kitchen's cold room is cold, not no air: a trip in for the meat |
 | `bot_shuttle.dm` | The arrivals shuttle and the emergency shuttle count bots as people |
 | `bot_telemetry.dm` | What a bot's body does, written for the scanners in `tools/bot_gym` |
+| `bot_watch.dm` | The Bot Watch: live flags for bots who probably should be doing something (hurt with no care, bad air with no tank, a walk going nowhere, a worker idle for minutes, shut in, cuffed and left, somebody in crit nobody's treating, a call nobody's taken). game.log `BOT WATCH:` lines, the Debug verb Bot Watch, `tools/bot_gym/watch_report.py` over a batch; world param `bot-watch=off` |
 | `player_log.dm` | The same telemetry for one real player (`PLAYER_LOG_CKEY`), for the Turing judge |
 | `goals/leisure.dm` | A smoke, pets, the arcade, working out |
 | `goals/civilians.dm` | Clown and Mime shows, a desk to sit at, the Captain's disk and announcement, the morgue |
@@ -157,6 +158,47 @@ that cover this area: `dept:`, `brig:`, `bar:`, `cold room`, `mutation`, `virus`
   it as an errand with the door as its way (`dept: shut in a room too big`), and a let out no longer opens a windoor with a one-tile alcove
   behind it (Cargo's "Firefighting equipment") for the room's door (`bot_room_beyond()`, `dept: asked to let somebody out`). Still open:
   raiders without a screwdriver and multitool stay in (`goals/greytide.dm`).
+- A bolted airlock cycled from an access button (Hippie Station's Virology) is a door to ask about when shut in, and a helper whose ID works
+  the button presses it (`bot_button_worked()`, `doors_shutting_me_in()`, `let_out/attend()`): before, helpers opened doors inside the lab
+  (`watch found: somebody shut in Virology`, MAP=hippiestation). Shut in, a stroll stays in the tiles the bot can get to
+  (`try_next_wander_candidate()`, `watch found: shut in a room`).
+- A firelock down as well as the airlocks: the bot pries it with a crowbar of its own, and with none, the firelock goes in its call for
+  somebody with a crowbar to pry (`maybe_ask_to_be_let_out()`, `let_out/door_for()`, `let_out/attend()`). A Warden sat 25 minutes in
+  MetaStation's Virology airlock, the firelock down on the outer door, while helpers came and opened the inner one (Bot Shift watch6 run4;
+  `watch found: shut in the Virology airlock by a firelock`, MAP=metastation).
+- Let out of one room into another it's shut in too, a bot keeps out of the first for three minutes: no stroll, rummage or call back
+  into it (`let_out_of`, `kept_out_of()`, bot_brain.dm). A prisoner let out of Secure Gear Storage into MetaStation's Brig Control strolled
+  straight back in while the door stood open, twelve times in 24 minutes (Bot Shift watch6 run12; `watch found: let out of a storeroom into
+  Brig Control`, MAP=metastation). The same after prying its own way out past a firelock (`/datum/bot_goal/pry_out`): it strolled
+  straight back in three seconds after (`watch found: pried its own way out of a room`).
+- An airlock with a firelock down under it: whoever lets somebody out opens both, and doesn't take the call if it can't
+  (`let_out/helper_opens()`, `open_for()`). The Captain opened MetaStation's Shared Engineering Storage for an assistant with the firelock
+  still down, and the walk out had no way through (Bot Shift watch6 run12; `watch found: an airlock with its firelock down under it`).
+- Shut in behind a firelock with a crowbar in its pocket, a bot walks over and pries it (`try_pry_my_way_out()`, `/datum/bot_goal/pry_out`,
+  goals/acquire_tool.dm), not on to air it can't breathe (`firelock_safe_to_pry()`). Strolls don't plan through a shut firelock, and the
+  pry out was only for bots without a crowbar: the same Captain walked the room till the shift ended (`watch found: shut in behind a
+  firelock with a crowbar in its pocket`). No radio call while it's on its way out by itself. With none, it fetches one and goes straight
+  over to pry (`for_prying_out`, acquire_tool's `on_success()`): it stood with the crowbar till its next look round for a way out, 40-70 s.
+- Shut in, a stroll pick it can't use (its own tile, a vending machine's) is picked again in the room, not swapped for a stroll anywhere
+  on the station: those were out of reach, 1,014 "no path" route searches after 3,317 strolls in a room (Bot Shift watch6).
+- A walk started while a route search is still under way is routed when that search ends (`repath_superseded`, `pursue()`,
+  bot_movement.dm), not by a repath a tick on that the search turns away: a search that ended on arrival at a locker opens it with a click
+  that takes a moment, and a walk out started in that moment had no route and nothing walking it, 24 s till the stall check (`watch found:
+  a walk set off while it's opening a locker`).
+- The gym starts its scenarios once a timer set for the next tick fires in it (`bot_gym_wait_for_timers()`, gym/bot_gym.dm): just after
+  the round starts, every timer set in a scenario's first 1.6 s fired late, all together, so doors, clicks and searches put off a tick
+  were held up there, and a scenario could pass on that.
+- A line for a department's channel the bot's headset hasn't got goes out on the common channel, as a player's would (`bot_channel_line()`,
+  `bot_chat.dm`): an officer's ":m Can a doctor come?" went nowhere, and 36 of 38 prisoners kept in the Brig for a doctor got "No answer
+  from Medical" (`security: an officer's call for a doctor gets out`, MAP=hippiestation: the gym counts any call made in an arena as heard).
+- Air: the valve opens at the lungs' limit and shuts, and seek_air makes for, only air well inside it (`air_trouble()`, margins
+  `BOT_AIR_MARGIN_O2`/`_TEMP`, `goals/refill_internals.dm`). Air hovering at a limit had bots flick the valve 14 times a minute. The
+  "can't breathe" lines now say what's wrong with the air ("oxygen 15.2 kPa", "cold, 250 K").
+- On its tank, with plenty in it, in air that's bad only to breathe (`air_kit_for()` "mask": pressure and heat fine, no fire), a bot goes on
+  with what it's doing: it doesn't run off to find air or turn jobs there down (`on_own_air_in()`), and the mask going on doesn't send it
+  off before the valve's open. The valve shuts once the air's been good for 15 s (`BOT_INTERNALS_CLEAN_FOR`), not on the first good tile.
+  A traitor's plasma canister left a 0.05-0.3 kPa haze over half the station (Bot Shift watch4 run1): bots on their tanks dropped their
+  work, flicked the valve at every patch and emptied their emergency tanks in three minutes (`watch found: a thin plasma haze`).
 - Bots stand still more than the player: 39.9% of bot time in stills of 8 s or more against the player's 28.7% (bm5_after_1; 36.8% in bm5_ev1).
   Seated stills went from 8.3% to 14.8% of bot time and standing ones from 28.5% to 25.1%, the rest of the seated rise a relabel (the idle
   record counts the whole stretch). From the logs the desk sits are as many as before (955, 958) and 17% longer, the stroll sits 15% more

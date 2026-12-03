@@ -8,6 +8,10 @@ Reviewed 2026-12-01 (bm5, branch `bm5/medical`). Plain English first, the code n
   the wall defibrillator (the body is dragged to the mount, the paddles never leave it), drag the badly hurt to a sleeper (epinephrine and
   dressings first), keep somebody in crit alive where they lie, bandage the walking wounded, put the pale on an IV drip, clone what the paddles
   couldn't save, and in the quiet set up the cryo tubes. A doctor with a hurt patient the sleepers can't take uses the operating table.
+  A doctor goes to the people it knows of: seen, on a crew monitor in front of it, or called in. Anybody who comes across somebody down
+  in crit calls them in for Medical, as they do the dead (`call_in_downed()`, `bot_playstyles.dm`).
+- **Anybody badly hurt mid-job** (under half health, by `patient_needs_treatment()`) breaks the job off to see to itself (`mind_injuries()`,
+  `goals/self_heal.dm`): the wander loop's own look only comes between jobs.
 - **The Chemist** makes the medicine for Medbay's smart fridge, what a doctor or a crew member asked for, a few things for itself (heals,
   and by playstyle knockouts, lethals and grenades), and whatever Botany or a saboteur's plan calls for. A doctor only does that when there is no chemist aboard.
 - **A chemist works the way a player does:** an empty beaker (from its bag, a box on the table, the techfab, or a dirty one rinsed out at the

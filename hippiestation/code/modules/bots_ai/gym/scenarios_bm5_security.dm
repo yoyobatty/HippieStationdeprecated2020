@@ -1004,3 +1004,109 @@
 	GLOB.bot_armory_open_until = was_open_until
 	. = ..()
 
+/// Officers in for the armory's guns at red alert, through doors held open for them, shut in when they swung to: Lee Montague 82 s in the
+/// Armory and Micah Pemberton 79 s in Brig Control (fixes_after_1202b run5), Noel Abernathy 151 s in Brig Control (head_37a7 run6). Every
+/// stroll and errand went out at the same armory door, waited for "the Warden holding it", and the next walk did the same. Now a door
+/// nobody's near to hold is given up and kept clear of, so the officer counts as shut in and asks to be let out. Station-wide, for the
+/// global it sets (GLOB.bot_armory_open_until): run by name.
+/datum/bot_scenario/bm5sec_shut_in_the_armory
+	name = "security: an officer shut in behind the armory's door, the armory open and nobody near to hold it, asks to be let out"
+	desc = "The armory's open to Security, the officer in a room behind an armory door its ID doesn't open, nobody about who could open it, nothing to do. It tries the door on its way out, gives it up, and asks over the radio to be let out: not a fresh walk at the same door every few seconds."
+	job = "Security Officer"
+	station_wide = TRUE
+	time_limit = 90 SECONDS
+	layout = list(
+		"#########",
+		"#B..D...#",
+		"#########")
+	var/was_open_until
+
+/datum/bot_scenario/bm5sec_shut_in_the_armory/setup()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_ARMORY)
+
+/datum/bot_scenario/bm5sec_shut_in_the_armory/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG))
+	was_open_until = GLOB.bot_armory_open_until
+	GLOB.bot_armory_open_until = world.time + 5 MINUTES
+	brain.gym_scripted = FALSE
+	brain.gym_asks_out = TRUE
+	brain.next_shut_in_look = world.time + 15 SECONDS
+
+/datum/bot_scenario/bm5sec_shut_in_the_armory/make_goal()
+	return null
+
+/datum/bot_scenario/bm5sec_shut_in_the_armory/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	if(!A.density)
+		return BOT_GYM_PENDING
+	if(bot_transcript_said("called for a locked in"))
+		var/tries = 0
+		for(var/line in transcript)
+			if(findtext(line, "obstruction check: door") && findtext(line, "is dense"))
+				tries++
+		log_line("asked to be let out, [tries] tries at the door first")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec_shut_in_the_armory/on_timeout()
+	var/tries = 0
+	for(var/line in transcript)
+		if(findtext(line, "obstruction check: door") && findtext(line, "is dense"))
+			tries++
+	fail_reason = "never asked to be let out: [tries] tries at the door"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5sec_shut_in_the_armory/release_run()
+	GLOB.bot_armory_open_until = was_open_until
+	. = ..()
+
+/// Bot Shift watch1-3, found by the Bot Watch (crit_untreated): prisoners down in crit kept by the Brig's front door for a doctor, and in
+/// 36 of 38 "No answer from Medical". The officer asked on Medical's channel, ":m Can a doctor come?", and its headset hasn't got it: the
+/// line went nowhere, and no doctor ever heard. It goes out on the common channel now (bot_channel_line(), bot_chat.dm). On the station,
+/// for its telecomms (an arena's level has none, and the gym counts a call made there as heard whatever became of it): run by name.
+/datum/bot_scenario/bm5sec_doctor_call_gets_out
+	name = "security: an officer's call for a doctor gets out over the radio, its headset having no Medical channel"
+	desc = "An officer with a Security headset, in a hallway on the station, asks for a doctor for a prisoner. The line goes out over telecomms where Medical can hear it: not on a channel the headset hasn't got, and nowhere."
+	job = "Security Officer"
+	station_wide = TRUE
+	time_limit = 30 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/said_at = 0
+
+/datum/bot_scenario/bm5sec_doctor_call_gets_out/post_spawn()
+	if(bot.ears)
+		qdel(bot.ears)
+	bot.equip_to_slot_or_del(new /obj/item/radio/headset/headset_sec(bot), ITEM_SLOT_EARS)
+	var/area/hall = locate(/area/hallway/primary/central) in GLOB.sortedAreas
+	for(var/turf/open/T in hall)
+		if(!is_blocked_turf(T, TRUE) && !bot_turf_is_deadly(T))
+			bot.forceMove(T)
+			break
+
+/datum/bot_scenario/bm5sec_doctor_call_gets_out/make_goal()
+	return null
+
+/datum/bot_scenario/bm5sec_doctor_call_gets_out/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!istype(get_area(bot), /area/hallway/primary/central))
+		fail_reason = "setup: not in the station's hallway ([get_area_name(bot, TRUE)])"
+		return BOT_GYM_FAIL
+	if(!said_at)
+		said_at = world.time
+		bot_say(bot, ":m Pat Prisoner is down in cuffs in the Courtroom, just inside the front door. Can a doctor come? I'll let you in.")
+		return BOT_GYM_PENDING
+	if(GLOB.bot_radio_carried[REF(bot)] >= said_at)
+		log_line("the call got out over the radio")
+		return BOT_GYM_PASS
+	if(world.time > said_at + 8 SECONDS)
+		var/obj/item/radio/R = bot.ears
+		fail_reason = "the call never got out over the radio (its headset's channels: [istype(R) ? english_list(R.channels) : "no headset"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING

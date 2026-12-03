@@ -198,6 +198,74 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	var/turf/here = get_turf(owner)
 	return here && !GLOB.bot_hazard_turfs[here] && !is_shut_in()
 
+/// How long before an emitter's next shot is due a bot won't step on to its line of fire, on top of the time it takes to get across, and
+/// how long after a shot it waits for the beam to be gone down the line (deciseconds). Emitters fire on SSfastprocess, on time.
+#define BOT_BEAM_CROSS_BEFORE 5
+#define BOT_BEAM_CROSS_AFTER 3
+/// The longest it waits at the edge of a line of fire for its moment: then it goes across, as it always did.
+#define BOT_BEAM_WAIT_MAX (12 SECONDS)
+
+/datum/bot_brain
+	/// The tile on an emitter's line of fire it's waiting to step on to, and since when (beam_wait())
+	var/turf/beam_wait_at
+	var/beam_wait_since = 0
+
+/// About to step on to a running emitter's line of fire from outside it, on the way to something (a stroll turns back instead:
+/// beam_ahead()): it waits at the edge for a shot to go by and crosses behind it, as a person does, not into the next one. The
+/// routes to work go across the beams (the top of this file), and engineers setting the tesla up stepped on to them whenever their
+/// routes did: 131 beams taken in 60 Bot Shifts (watch1-5), two a shift. TRUE: wait a moment.
+/datum/bot_brain/proc/beam_wait(turf/next)
+	var/turf/here = get_turf(owner)
+	if(!here || !next || GLOB.bot_hazard_turfs[next] != BOT_HAZARD_BEAM || GLOB.bot_hazard_turfs[here])
+		beam_wait_at = null //on it, or nowhere near one: the next wait's a new one
+		return FALSE
+	// The time it takes to get across: the beam tiles in a row on its way, at its pace
+	var/tiles = 0
+	for(var/turf/T as anything in current_path)
+		if(tiles >= 6 || GLOB.bot_hazard_turfs[T] != BOT_HAZARD_BEAM)
+			break
+		tiles++
+	var/across = max(1, tiles) * max(1, owner.movement_delay())
+	var/obj/machinery/power/emitter/firing
+	for(var/obj/machinery/power/emitter/E as anything in bot_instances_of(/obj/machinery/power/emitter))
+		if(QDELETED(E) || !E.active || !E.powered || E.manual || E.z != next.z || !(E.x == next.x || E.y == next.y) || get_dir(E, next) != E.dir || get_dist(E, next) > BOT_HAZARD_BEAM_RANGE)
+			continue
+		if(world.time < E.last_shot + BOT_BEAM_CROSS_AFTER || world.time + across + BOT_BEAM_CROSS_BEFORE > E.last_shot + E.fire_delay)
+			firing = E
+			break
+	if(!firing)
+		beam_wait_at = null
+		return FALSE
+	// A new wait: at another tile, or one from a walk long since given up. The same tile is crossed again and again on an engine's
+	// errands, and a wait's start kept from the last time ran out the next one before it began.
+	if(beam_wait_at != next || world.time > beam_wait_since + BOT_BEAM_WAIT_MAX + 3 SECONDS)
+		beam_wait_at = next
+		beam_wait_since = world.time
+		bot_log(src, "waiting at [firing]'s line of fire for a shot to go by")
+		bot_tally("waited for a beam to go by")
+	return world.time <= beam_wait_since + BOT_BEAM_WAIT_MAX
+
+/// Switches an emitter on or off the way a player's click on it does (emitter/interact()): the log_game, investigate and admin lines
+/// that name who did it, and their prints on it. The bots set `active` themselves, and a traitor that switched off all four of the
+/// tesla's emitters left nothing in the engine's log but the field failing five minutes on (Bot Shift watch5 run9, Wren Gallagher:
+/// the ball got out and took the SMESes and the gravity generator). A lock is no matter to it, as before: the bots unlock the ones they
+/// start themselves.
+/datum/bot_brain/proc/switch_emitter(obj/machinery/power/emitter/E, on)
+	if(QDELETED(E) || E.active == on)
+		return TRUE
+	var/was_locked = E.locked
+	E.locked = FALSE
+	E.interact(owner)
+	E.locked = was_locked
+	if(E.active != on) //not welded down, or no cable under it, where a click does nothing: the switch as the bots had it
+		E.active = on
+		if(on) //the first shot a full delay off, as interact() has it
+			E.shot_number = 0
+			E.fire_delay = E.maximum_fire_delay
+		E.update_icon()
+		E.investigate_log("turned [on ? "ON" : "OFF"] by [key_name(owner)] at [AREACOORD(E)]", INVESTIGATE_SINGULO)
+	return E.active == on
+
 /// Whether an emitter's beam crosses this tile: nowhere to stroll to, or stand.
 /proc/bot_turf_in_beam(turf/T)
 	return GLOB.bot_hazard_turfs[T] == BOT_HAZARD_BEAM
@@ -254,7 +322,10 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 				if(is_blocked_turf(N, TRUE) || bot_turf_is_deadly(N))
 					continue
 				var/kind = GLOB.bot_hazard_turfs[N]
-				if(!isspaceturf(N) && kind != BOT_HAZARD_ZAP && kind != BOT_HAZARD_BALL && kind != BOT_HAZARD_RADS)
+				// Nor an emitter's line of fire: a tile a beam crosses is marked as the beam, not as the ball's reach, and the nearest
+				// floor out was the one in front of the tesla's south emitters. An engineer who'd looked in on the engine walked out on
+				// to it and took five beams there over a minute (Bot Shift watch5 run11, Charlie Vasquez).
+				if(!isspaceturf(N) && kind != BOT_HAZARD_ZAP && kind != BOT_HAZARD_BALL && kind != BOT_HAZARD_RADS && kind != BOT_HAZARD_BEAM)
 					return N
 				next += N
 		frontier = next
@@ -715,6 +786,9 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 
 // This file's own defines come off here, at the bottom, whichever part of the file they were for.
 #undef BOT_HAZARD_REFRESH
+#undef BOT_BEAM_CROSS_BEFORE
+#undef BOT_BEAM_CROSS_AFTER
+#undef BOT_BEAM_WAIT_MAX
 #undef BOT_HAZARD_BEAM_SEEN
 #undef BOT_HAZARD_BALL_RANGE
 #undef BOT_HAZARD_BEAM_RANGE

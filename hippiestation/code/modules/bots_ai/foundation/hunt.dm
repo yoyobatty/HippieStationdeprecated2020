@@ -138,7 +138,8 @@
 		if(centre && centre.z == H.z && get_dist(H, centre) > 2 && ++spot_tries <= 20)
 			if(bot.pursue_target != centre)
 				bot.pursue(centre, "follow", force = TRUE)
-			return step.again(bot, 5)
+			if(bot.pursue_target == centre) //no way there: a look round from here (below), not another try every half second
+				return step.again(bot, 5)
 		looked_at_centre = TRUE
 		spot_tries = 0
 		bot.stop_pursuit()
@@ -157,6 +158,12 @@
 					return step.again(bot, 2)
 				if(bot.pursue_target != spot)
 					bot.pursue(spot, "follow", force = TRUE)
+				// No way to it: on to the next. It asked for a way to it again every half second, twelve times, before it let it go: a
+				// traitor after somebody stood outside the Brig re-planning a walk to each cell's locker, a second and a half of the
+				// shift apiece, twenty-five plans in one second of the server's time (Bot Shift watch5 run9, Wren Gallagher).
+				if(bot.pursue_target != spot)
+					checked[spot] = TRUE
+					return step.again(bot, 2)
 				return step.again(bot, 5)
 			bot.stop_pursuit()
 			checked[spot] = TRUE
@@ -169,7 +176,9 @@
 	if(heading_for && get_dist(here, heading_for) > 1 && !visited[get_area(heading_for)])
 		if(bot.pursue_target != heading_for)
 			bot.pursue(heading_for, "follow", force = TRUE)
-		return step.again(bot, 5)
+		if(bot.pursue_target == heading_for)
+			return step.again(bot, 5)
+		// No way there: counted as looked at, on to the next likeliest (below)
 	if(heading_for)
 		visited[get_area(heading_for)] = TRUE
 		belief[get_area(heading_for)] *= 0.1

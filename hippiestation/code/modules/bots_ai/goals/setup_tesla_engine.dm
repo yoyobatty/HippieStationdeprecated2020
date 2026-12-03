@@ -984,10 +984,7 @@ GLOBAL_VAR_INIT(bot_cage_wait_over, FALSE)
 	E.state = 2 //EMITTER_WELDED
 	E.connect_to_network()
 	E.locked = FALSE
-	E.active = TRUE
-	E.shot_number = 0
-	E.fire_delay = E.maximum_fire_delay
-	E.update_icon()
+	bot.switch_emitter(E, TRUE) //bot_hazards.dm: as a player's click, logged with their name
 	bot_refresh_hazards() //bot_hazards.dm: its line of fire is out of bounds from now, not from the next redraw
 	bot.watch_emitter_fire()
 	bot_log(bot, "activated [E]")

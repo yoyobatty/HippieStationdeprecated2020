@@ -1175,3 +1175,35 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
 	if(bot.r_store == null)
 		bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+
+/// Bot Shift watch3 run12, a give-up loop: a cook with no room on it for a third thing made nothing with dough or cake batter in it for half an
+/// hour. Flour and water (or soy milk, flour and sugar) are mixed in a glass: three containers, two hands. Each fetch set one of the others
+/// down "for a moment" at the shelf, the plan fetched that one next, and round it went, 14 dishes given up for errands ("setting the flour
+/// sack down for a moment" 103 times). A mix is made at the prep table, so what's in the cook's hands for it goes down there first.
+/datum/bot_scenario/kitchen/stocked/burger_no_room
+	name = "kitchen engine: a burger with no bag and full pockets - the flour and the water go down on the prep table, and the bun's dough is mixed"
+	desc = "As the burger from raw stock, with no backpack and the cook's pockets full, so it can carry two things. The bun is a slice of rolled dough baked in the microwave, and the dough is flour and water poured into a glass: it lays what it has for the mix on the prep table before fetching the third, and the burger's made."
+	dish_name = "Burger"
+	time_limit = 300 SECONDS
+
+/datum/bot_scenario/kitchen/stocked/burger_no_room/post_spawn()
+	..()
+	if(bot.back)
+		qdel(bot.back)
+	if(bot.l_store == null)
+		bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	if(bot.r_store == null)
+		bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+
+/datum/bot_scenario/kitchen/stocked/burger_no_room/check()
+	var/set_down = 0
+	for(var/line in transcript)
+		if(findtext(line, "more errands than it's worth"))
+			fail_reason = "gave the burger up for errands"
+			return BOT_GYM_FAIL
+		if(findtext(line, "down for a moment"))
+			set_down++
+	if(set_down > 12)
+		fail_reason = "set things down for a moment [set_down] times"
+		return BOT_GYM_FAIL
+	return ..()

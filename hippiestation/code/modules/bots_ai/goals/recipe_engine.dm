@@ -130,6 +130,9 @@ GLOBAL_VAR_INIT(bot_cookbook_ready, FALSE)
 	var/volume = 0
 	/// How many of what it makes are wanted
 	var/count = 1
+	/// The way it's for: the innermost one that wanted it (engine_resolve_way()), so a fetch for a mix knows the mix is made at the prep table.
+	/// A "lay" carries the way whose parts go down.
+	var/datum/bot_way/for_way
 
 /datum/bot_cook_action/New(kind, desc)
 	. = ..()
@@ -685,6 +688,14 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 			if(!isturf(I.loc))
 				carried += I
 		working = carried
+	// A way made at the prep table (a mix, a cut, a craft) works from what's laid out on it as well as what's carried, under a machine's dish
+	// too: the bread's dough is mixed on the table, so the flour and the water put down there count. With only what's carried counted, a
+	// cook with two hands and no bag fetched flour, water and a glass round and round (bread_no_room below cook_drive)
+	else if(prep)
+		var/table_key = "working with [REF(prep)]"
+		if(!(table_key in memo))
+			memo[table_key] = engine_working_set(prep)
+		working = memo[table_key]
 	for(var/input in W.items)
 		var/r = engine_resolve_item(input, W.items[input] * runs, W.blacklist, working, prep, depth, visiting, memo)
 		if(isnull(r))
@@ -718,6 +729,9 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 		if(r != BOT_ENGINE_HAVE && !first)
 			first = r
 	engine_glass_allowed = before_allowed
+	var/datum/bot_cook_action/asked = first
+	if(istype(asked) && !asked.for_way)
+		asked.for_way = W //the innermost way to want it: one further in has already said
 	return first || BOT_ENGINE_HAVE
 
 /// How many of a kind of item the kitchen has in stock to be had: lying about it, in the closets (and the boxes in them), in the smartfridge,
@@ -1100,6 +1114,22 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		bot.goal_suspend_count = 0
 		if(bot.suspend_goal_for(lay))
 			return GOAL_STEP_PENDING
+	// The same for a step on the way that's made at the prep table, under a dish a machine finishes: dough for the microwave's bread is flour
+	// and water poured into a glass, three containers for two hands. Each fetch set one of the others down at the shelf, the plan fetched that
+	// one next, and round it went: watch3 run12 Kai Lindqvist gave up 14 dishes with dough or cake batter in them for errands in half an hour,
+	// "setting the flour sack down for a moment" 103 times. What's held for the mix goes down on the table, where the mix counts it.
+	var/datum/bot_way/at_table = A.for_way
+	if((A.kind == "fetch" || A.kind == "vend") && at_table && !at_table.machine_type && !bot.hand_free_for_pickup() && !bot.room_to_carry(null))
+		var/list/parts = bot.held_way_parts(at_table)
+		if(length(parts))
+			errands++
+			bot_log(bot, "[G.dish.name]: hands full - laying [english_list(parts)] out on the prep table for the [bot_cook_name_of(at_table.product)]")
+			var/datum/bot_cook_action/lay_parts = new("lay", "lay the parts out on the prep table")
+			lay_parts.for_way = at_table
+			var/datum/bot_goal/fetch_ingredient/kitchen_task/lay = new(lay_parts, G)
+			bot.goal_suspend_count = 0
+			if(bot.suspend_goal_for(lay))
+				return GOAL_STEP_PENDING
 	errands++
 	bot_log(bot, "[G.dish.name]: [A.desc]")
 	var/datum/bot_goal/fetch_ingredient/kitchen_task/T = new(A, G)
@@ -1261,6 +1291,26 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 				. += I
 				break
 
+/// What it's holding that a way made at the prep table uses: one of its items or tools, or a container with one of its fluids in it.
+/datum/bot_brain/proc/held_way_parts(datum/bot_way/W)
+	. = list()
+	for(var/obj/item/I in owner.held_items)
+		var/part = FALSE
+		for(var/part_type in W.items)
+			if(istype(I, part_type))
+				part = TRUE
+				break
+		for(var/tool in W.tools)
+			if(!part && ispath(tool) && istype(I, tool))
+				part = TRUE
+		if(!part && istype(I, /obj/item/reagent_containers) && I.reagents)
+			for(var/fluid in W.fluids + W.catalysts)
+				if(bot_engine_count_fluid(list(I), fluid))
+					part = TRUE
+					break
+		if(part)
+			. += I
+
 /// Lays what it's holding of the dish's parts down on the prep table, a click each (table/attackby() sets an item down on it).
 /datum/bot_step/paced/kt_lay
 	max_clicks = 4
@@ -1278,7 +1328,8 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/datum/bot_goal/fetch_ingredient/kitchen_task/G = bot.current_goal
 	if(!istype(G) || QDELETED(table) || !bot.owner.Adjacent(table))
 		return FALSE
-	for(var/obj/item/I as anything in bot.held_dish_parts(G.dish_goal.dish))
+	var/datum/bot_way/W = G.action?.for_way
+	for(var/obj/item/I as anything in (W ? bot.held_way_parts(W) : bot.held_dish_parts(G.dish_goal.dish)))
 		if(!bot.use_tool_on(I, table) || bot.is_carried(I))
 			return FALSE
 		laid++

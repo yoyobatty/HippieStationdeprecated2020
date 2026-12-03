@@ -122,6 +122,7 @@ GLOBAL_LIST_INIT(admin_verbs_fun, list(
 	/client/proc/admin_set_bot_skill, /* hippie -- bot skill dial (bots_ai/foundation/skill.dm) */
 	/client/proc/admin_toggle_bot_ai_log, /* hippie -- AI crew milestone 1 */
 	/client/proc/admin_toggle_bot_ai_verbose, /* hippie -- AI crew milestone 1 */
+	/client/proc/bot_watch_panel, /* hippie -- bots who probably should be doing something, flagged now (bots_ai/bot_watch.dm) */
 	/client/proc/admin_assign_captains_id_goal, /* hippie -- AI crew GOAP slice */
 	/client/proc/admin_bot_botany_project, /* hippie -- AI crew botany projects */
 	))

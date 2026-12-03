@@ -804,19 +804,42 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 /datum/bot_request_kind/let_out/proc/door_for(datum/bot_brain/bot, datum/bot_request/R)
 	var/mob/living/who = R.caller_ref?.resolve()
 	for(var/obj/machinery/door/D as anything in R.detail)
-		if(QDELETED(D) || !D.hasPower() || !D.allowed(bot.owner))
+		if(!helper_opens(bot, D) || !bot_room_beyond(D, who))
 			continue
-		if(!bot_room_beyond(D, who))
-			continue
-		var/obj/machinery/door/airlock/A = D
-		// Bolted, welded, or emagged and shut: an emagged airlock never opens again (open(), airlock.dm). Xenobiology's outer door, after a
-		// traitor's card: four bots came to open it 30 times for the two shut in there, each said "Door's open." at a shut door (Bot
-		// Shift fixes_after_1202 run4).
-		if(istype(A) && (A.locked || A.welded || (A.density && (A.obj_flags & EMAGGED))))
+		// Another door on the same tile, shut as well: a firelock come down under an airlock on an alarm. Opened with it (attend()), or
+		// that's no way through. The Captain opened Shared Engineering Storage's airlock for an assistant with the firelock on it still
+		// down, and the walk out had no way past it (Bot Shift watch6 run12, Kai Lindqvist; the Bot Watch's shut_in).
+		var/blocked = FALSE
+		for(var/obj/machinery/door/other in get_turf(D))
+			if(other != D && other.density && !helper_opens(bot, other))
+				blocked = TRUE
+				break
+		if(blocked)
 			continue
 		if(!D.density || bot.can_walk_lawfully_to(D))
 			return D
 	return null
+
+/// Whether this bot could get door D open for somebody: its ID or its tools, and the state the door's in (door_for()).
+/datum/bot_request_kind/let_out/proc/helper_opens(datum/bot_brain/bot, obj/machinery/door/D)
+	if(QDELETED(D))
+		return FALSE
+	// A firelock come down on an alarm (maybe_ask_to_be_let_out()): anybody with a crowbar on them pries it, power or none
+	// (try_to_crowbar()), not into a fire
+	var/obj/machinery/door/firedoor/F = D
+	if(istype(F))
+		return !F.density || (!F.welded && bot.can_eventually_provide_tool(/obj/item/crowbar) && !bot.firelock_too_hot(F))
+	if(!D.hasPower() || !D.allowed(bot.owner))
+		return FALSE
+	var/obj/machinery/door/airlock/A = D
+	// Bolted, welded, or emagged and shut: an emagged airlock never opens again (open(), airlock.dm). Xenobiology's outer door, after a
+	// traitor's card: four bots came to open it 30 times for the two shut in there, each said "Door's open." at a shut door (Bot
+	// Shift fixes_after_1202 run4). Bolted and cycled from an access button this ID works (Virology): opened from the button (attend()).
+	if(istype(A) && (A.welded || (A.density && (A.obj_flags & EMAGGED))))
+		return FALSE
+	if(istype(A) && A.locked && !(A.density && bot_access_button_for(A, bot.owner.get_idcard(TRUE), null)))
+		return FALSE
+	return TRUE
 
 /// Anybody but the caller, on their level, with one of the doors round them that its ID opens and it can walk up to.
 /datum/bot_request_kind/let_out/answered_by(datum/bot_brain/bot, datum/bot_request/R)
@@ -834,17 +857,12 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	var/mob/living/carbon/human/who = R.caller_ref?.resolve()
 	if(!D || !bot.owner.Adjacent(D))
 		return
-	if(D.density && !D.operating)
-		if(istype(D, /obj/machinery/door/window))
-			// Left open: a windoor shuts again two seconds after it's walked into, and somebody at the back of a cell can't get out in that
-			INVOKE_ASYNC(D, TYPE_PROC_REF(/obj/machinery/door/window, open))
-		else
-			bot.use_atom(D)
-			// Shut still, and not on its way open: it hasn't opened, whatever the ID says. Not a word that it's open, nor a hold of a
-			// shut door (Bot Shift fixes_after_1202 run4: "Door's open." 30 times at Xenobiology's sealed outer door).
-			if(!QDELETED(D) && D.density && !D.operating)
-				bot_log(bot, "[D] won't open - can't let [who || "somebody"] out that way")
-				return
+	// The other door on its tile first, a firelock down under the airlock: one of the two left shut is no way through (door_for())
+	for(var/obj/machinery/door/other in get_turf(D))
+		if(other != D && other.density && !other.operating && !open_for(bot, other, who))
+			return
+	if(!open_for(bot, D, who))
+		return
 	bot_log(bot, "opened [D] to let [who || "somebody"] out")
 	if(who && who != bot.owner && who.stat == CONSCIOUS && (who in view(6, bot.owner)))
 		bot.owner.face_atom(who)
@@ -861,6 +879,9 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		var/list/inside = theirs.shut_in_region
 		if(!inside && istype(D, /obj/machinery/door/window))
 			inside = bot_cell_region_of(D) //a cell's own tiles: the flood isn't sure to have had them down as shut in
+		if(inside) //not back in while the door's open, if it's shut in still on the far side (try_next_wander_candidate(), bot_brain.dm)
+			theirs.let_out_of = inside
+			theirs.let_out_of_until = world.time + 3 MINUTES
 		if(theirs.current_goal)
 			theirs.drop_goals("the door's open")
 		// Through that door may be only a lobby with another pair of doors beyond it (both Brigs'): it looks again once it's through and
@@ -902,6 +923,34 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 				theirs.let_in_door = REF(D)
 				theirs.let_in_until = world.time + 20 SECONDS
 				theirs.assign_goal(walk_out)
+
+/// Opens door D for `who` at the door, the way the door opens: FALSE if it didn't (attend() above).
+/datum/bot_request_kind/let_out/proc/open_for(datum/bot_brain/bot, obj/machinery/door/D, mob/living/who)
+	if(!D.density || D.operating)
+		return TRUE
+	var/obj/machinery/door/airlock/bolted = D
+	if(istype(D, /obj/machinery/door/window))
+		// Left open: a windoor shuts again two seconds after it's walked into, and somebody at the back of a cell can't get out in that
+		INVOKE_ASYNC(D, TYPE_PROC_REF(/obj/machinery/door/window, open))
+	else if(istype(D, /obj/machinery/door/firedoor))
+		// Pried with its crowbar, as on its own way through one (clear_one_blocker(), bot_items.dm: hot air past it looked at first)
+		if(!bot.clear_one_blocker(D) && !QDELETED(D) && D.density && !D.operating)
+			bot_log(bot, "couldn't get [D] open - can't let [who || "somebody"] out that way")
+			return FALSE
+	else if(istype(bolted) && bolted.locked)
+		// Bolted, and cycled from its access button or the console beside it (Virology): the button, as a player presses it. The
+		// controller opens it a moment later.
+		if(!bot.press_access_button(bolted))
+			bot_log(bot, "can't get at the button for [D] - can't let [who || "somebody"] out that way")
+			return FALSE
+	else
+		bot.use_atom(D)
+		// Shut still, and not on its way open: it hasn't opened, whatever the ID says. Not a word that it's open, nor a hold of a
+		// shut door (Bot Shift fixes_after_1202 run4: "Door's open." 30 times at Xenobiology's sealed outer door).
+		if(!QDELETED(D) && D.density && !D.operating)
+			bot_log(bot, "[D] won't open - can't let [who || "somebody"] out that way")
+			return FALSE
+	return TRUE
 
 /// Out through a door that's been opened for it, a moment after (see attend() above): what its look round in the meantime found with the door
 /// still shut is forgotten, as it is at the time of the opening, or the walk gives up on it ("no route", from the cache).
@@ -1037,8 +1086,11 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			var/turf/next = get_step(T, d)
 			if(!next || shut_in_region[next])
 				continue
+			// Bolted, and cycled from an access button (Virology's two doors, bot_button_worked()): somebody whose ID works the button
+			// can open it. Left out, a scientist shut in Virology was let out through the Break Room's door and Isolation A's, inside
+			// the lab, five times in twelve minutes (Bot Shift watch3 run11, Quinn Larsen; the Bot Watch's shut_in).
 			for(var/obj/machinery/door/airlock/D in next)
-				if(D.density && !D.welded && !D.locked && !(D.obj_flags & EMAGGED)) //an emagged one never opens again: nobody to ask (say_door_is_dead())
+				if(D.density && !D.welded && (!D.locked || bot_button_worked(D)) && !(D.obj_flags & EMAGGED)) //an emagged one never opens again: nobody to ask (say_door_is_dead())
 					. |= D
 					if(istype(get_area(get_step(next, d)), /area/hallway))
 						ways_out |= D
@@ -1077,7 +1129,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 				if(!AM.density || ismob(AM))
 					continue
 				var/obj/machinery/door/airlock/A = AM
-				if(istype(A) && !A.welded && !A.locked)
+				if(istype(A) && !A.welded && (!A.locked || bot_button_worked(A)))
 					continue //another one to ask about, when it comes to it
 				shut = TRUE
 				break
@@ -1141,6 +1193,12 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return FALSE
 	if(owner.handcuffed || owner.bot_life_sentence || is_in_active_cell(owner) || (!is_station_level(owner.z) && !gym_asks_out))
 		return FALSE //there on purpose, as far as anybody else is concerned (a Bot Gym arena isn't on a station level: a scenario about being shut in sets gym_asks_out)
+	// On its way out by itself: over to a firelock to pry, or after a crowbar to pry one with (try_pry_my_way_out(), goals/acquire_tool.dm).
+	// Not a call on the radio for somebody to come and open up as well: the next look round came while it walked over to the firelock,
+	// and "I can't get the door open from in here" went out with the crowbar in its hand (gym "with a crowbar in its pocket").
+	var/datum/bot_goal/acquire_tool/fetch = current_goal
+	if(istype(current_goal, /datum/bot_goal/pry_out) || (istype(fetch) && ispath(fetch.needed_tool_type, /obj/item/crowbar)))
+		return FALSE
 	// Sheltering from a radiation storm (goals/rad_storm.dm): in maintenance on purpose till it's passed. Four sheltering bots asked
 	// on the radio to be let out into it, and two were (round-14.43.45).
 	var/datum/weather/rad_storm/storm = bot_rad_storm(owner.z)
@@ -1156,14 +1214,29 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		bot_tally("shut in: pressed the button")
 		return TRUE
 	var/list/doors = doors_shutting_me_in()
+	// Not the door back into the room it was let out of a moment ago (kept_out_of(), bot_brain.dm)
+	for(var/obj/machinery/door/D as anything in doors.Copy())
+		if(kept_out_of(D))
+			doors -= D
 	// Broke in where it is: out the way it came in, not a call for somebody to open up (break_out_the_way_it_came(), goals/greytide.dm)
 	if(length(doors) && broke_in_lately())
 		return break_out_the_way_it_came(doors)
+	// A firelock down on it: a crowbar of its own first, the one in its pocket or one fetched (goals/acquire_tool.dm), before any call
+	var/obj/machinery/door/firedoor/firelock = firelock_shutting_me_in()
+	if(firelock && try_pry_my_way_out(TRUE))
+		return TRUE
 	if(!length(doors))
 		doors = stray_doors()
 		if(length(doors))
 			var/stuck_in = get_area_name(owner, TRUE)
 			return call_for(/datum/bot_request_kind/let_out, pick("I'm stuck in [stuck_in] with no maintenance access - could somebody let me out?", "Can somebody open up for me? I'm in [stuck_in] and my ID won't get me out.", "Anyone near [stuck_in]? I've no access to get out of here."), doors)
+	// With no crowbar to be had, the firelock goes in the call with the airlocks, for somebody with one (let_out/door_for()). The Warden
+	// went into MetaStation's Virology airlock for air with its outer door stood open, and the firelock on that door came down behind him;
+	// the call named only the inner airlock, whose console is in the lab nobody can get into but through that airlock: 21 calls in 25
+	// minutes, nobody to take one (Bot Shift watch6 run4, Nico Faulkner, the Bot Watch's shut_in). Not one down on air nobody can
+	// breathe (firelock_safe_to_pry()): that's holding back a breach.
+	if(firelock && firelock_safe_to_pry(firelock))
+		doors |= firelock
 	if(!length(doors))
 		return try_pry_my_way_out() || say_door_is_dead() //goals/acquire_tool.dm: a firelock down on it is nothing to ask for, it wants a crowbar
 	var/where = get_area_name(owner, TRUE)

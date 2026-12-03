@@ -88,6 +88,13 @@ in a live round).
 - **Start the tesla**: remove the stray singularity generator (behind a poddoor, by its button), SMES to full, assemble the
   accelerator part by part with the real tools, emitters, coils and rods wrenched (a rod shoved on to lattice is dragged back to
   the floor), field generators, then the accelerator once `containment_steady()` has held for 20 s; the shutters last.
+- **Emitters and their beams**: a bot switches an emitter through the emitter's own switch (`switch_emitter()`, `bot_hazards.dm`), so
+  the singulo investigate log, game.log and the admins see who turned it on or off and the prints are on it. They set `active`
+  themselves before, and a traitor that switched off the tesla's four emitters left nothing but "lost power" (Bot Shift watch5 run9:
+  the field failed five minutes on and the ball took the SMESes and gravity). The routes to work go across lines of fire (the top of
+  `bot_hazards.dm`): about to step on to one from outside it, a bot waits at the edge for a shot to go by and crosses behind it
+  (`beam_wait()`, 12 s at most), and the way out of a tesla's reach never ends on a beam (`bot_way_out_of_zap()`). 131 beams were taken
+  in the 60 shifts of watch1-5, two a shift, most on the tiles in front of Hippie Station's two south emitters.
 - **APC, machine, floor, door and the like**: read the thing's state before every click and do what a player does next
   (`apc_next_action()`, `machine_next_action()`, ...), so a job picks up wherever somebody left off. A click that isn't taking
   (the same one four times) is left.

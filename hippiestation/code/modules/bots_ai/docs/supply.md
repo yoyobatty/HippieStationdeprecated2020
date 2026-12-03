@@ -47,6 +47,9 @@ For a casual reader and the next maintainer. Written for the 2026-12-01 bot revi
   nobody out (`bot_shuttle_parking_ok()`: from each door on its own, every floor and the console still reached). `mech_aboard` and
   `drive_mech_aboard` only call it parked on such a tile. The first tile aboard, just inside the Hippie shuttle's one door, shut the
   pilot out at Lavaland for twelve minutes (fixes_after_1202 run3).
+- The Ripley's cockpit is open: on Lavaland its pilot is on mask and tank whatever the air reads as (`open_cockpit_internals()`,
+  `mech_pilot.dm`). Lavaland's air can carry miasma, which the breathable check doesn't weigh and which breeds disease breath by
+  breath: a pilot breathing it caught a flesh-eating virus and died of 229 brute with nobody near (fixes_after_1202 run1).
 - Reflexes: `mind_fauna()` shoots wildlife and steps off goliath tentacles whatever the miner is doing (called from the brain's
   per-second reflexes). An accelerator put away is flat (it empties out of the hand and charges only in one), and the shot at an animal
   (`try_shoot_at()`, `goals/anomalies.dm`) draws it and fires a second and a half later. With no player about, fauna stand still (AI

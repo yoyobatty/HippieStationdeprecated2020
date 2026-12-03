@@ -1213,3 +1213,84 @@
 	asking = FALSE
 	. = ..()
 
+/// Bot Shift fixes_after_1202 run1 (Toni Achebe): the Ripley's pilot out on Lavaland breathed the air through the open cockpit, its mask on
+/// and its tank in a pocket: the pilot's air check (mind_air_supply(), goals/mech_pilot.dm) opened the valve only in air that can't be
+/// breathed, and Lavaland's could, miasma and all. A flesh-eating virus inside a minute, 229 brute, dead in the outpost. Station-wide (it
+/// needs Lavaland): run by name with MAP=hippiestation.
+/datum/bot_scenario/bm5_open_cockpit_on_its_tank
+	name = "mining: the Ripley's pilot out on Lavaland breathes from its tank, not the air through the open cockpit"
+	desc = "In the Ripley on Lavaland's open ground, mask on and a tank in its pocket, the air out there breathable but carrying miasma. The valve's opened: nobody breathes Lavaland's air on purpose."
+	job = "Shaft Miner"
+	station_wide = TRUE
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/not_applicable
+	var/obj/mecha/working/ripley/ripley
+	/// Looks it's had in the cockpit with no tank on
+	var/breathing_outside = 0
+
+/datum/bot_scenario/bm5_open_cockpit_on_its_tank/post_spawn()
+	var/obj/docking_port/stationary/away = SSshuttle.getDock("mining_away")
+	var/turf/out
+	if(away)
+		for(var/turf/open/T in range(12, get_turf(away)))
+			var/area/A = T.loc
+			if(A.outdoors && !is_blocked_turf(T, TRUE) && !bot_turf_is_deadly(T))
+				out = T
+				break
+	if(!out)
+		not_applicable = TRUE
+		return
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen(bot), ITEM_SLOT_LPOCKET)
+	ripley = new /obj/mecha/working/ripley/mining_roundstart(out)
+	bot.forceMove(out)
+	ripley.moved_inside(bot)
+	// Its brain's own air check, as on a shift: a scripted gym bot's goes straight to manage_internals(), past the pilot's override
+	brain.gym_scripted = FALSE
+	brain.next_air_check_time = INFINITY
+
+/datum/bot_scenario/bm5_open_cockpit_on_its_tank/make_goal()
+	return null
+
+/datum/bot_scenario/bm5_open_cockpit_on_its_tank/check()
+	if(not_applicable)
+		log_line("not applicable: no Lavaland ground by the mining dock on this map")
+		return BOT_GYM_PASS
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.in_mech() != ripley)
+		fail_reason = breathing_outside ? "breathed the air through the open cockpit [breathing_outside] s, then climbed out" : "setup: not in the Ripley"
+		return BOT_GYM_FAIL
+	// Breathable by the check, and the miasma it doesn't weigh: set in the same tick as the check, since Lavaland's planetary turfs are
+	// filled back with Lavaland's own air (which is often not breathable, and then the old code opened the valve too)
+	var/turf/here = get_turf(ripley)
+	var/datum/gas_mixture/air = here.return_air()
+	air.parse_gas_string("o2=22;n2=82;miasma=4;TEMP=293.15")
+	if(!brain.air_is_breathable())
+		fail_reason = "setup: the air set isn't breathable by the check"
+		return BOT_GYM_FAIL
+	brain.mind_air_supply() //the pilot's air check, once a second as the brain makes it
+	if(bot.internal)
+		log_line("on [bot.internal], the air out there [brain.air_is_breathable() ? "breathable by the check" : "not breathable"]")
+		return BOT_GYM_PASS
+	if(++breathing_outside >= 3)
+		fail_reason = "breathed the air through the open cockpit [breathing_outside] s, miasma and all"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5_open_cockpit_on_its_tank/on_timeout()
+	fail_reason = "breathing Lavaland's air through the open cockpit: [brain.air_is_breathable() ? "breathable by the check, miasma and all" : "not breathable"]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5_open_cockpit_on_its_tank/release_run()
+	if(ripley)
+		if(ripley.occupant)
+			ripley.go_out()
+		qdel(ripley)
+		ripley = null
+	. = ..()
+

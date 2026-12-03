@@ -793,3 +793,53 @@
 	if(colleague?.bot_brain)
 		qdel(colleague.bot_brain) //gym bots outlive their run: an officer left thinking went on arresting people in the arenas after
 	return ..()
+
+/// Bot Shift watch2 run3, flagged by the Bot Watch (crit_untreated): an officer brought a pale prisoner to Medbay for a doctor and
+/// stayed by them, and the doctors turned the prisoner down as "already being seen to - leaving /datum/bot_goal/give_blood to them":
+/// the officer's escort held the claim on them (an exclusive goal's, assign_goal()). He went down and died there. Left at Medbay, the
+/// prisoner's the doctors' (leave_at_medbay, security_medevac.dm). First aid for somebody in crit was never held up (stabilise isn't
+/// exclusive for somebody kept for a doctor), so the test is the blood.
+/datum/bot_scenario/brigged/pale/doctor_takes_over
+	name = "brig: a pale prisoner the officer's left at Medbay is given blood by a doctor, with the officer still by them"
+	desc = "The pale prisoner taken to Medbay, the officer staying with them, and a doctor at hand with a pack of blood and a drip there. The doctor's round puts them on the drip: not left to the officer guarding them."
+	time_limit = 60 SECONDS
+	var/mob/living/carbon/human/doctor
+	var/arrived = 0
+
+/datum/bot_scenario/brigged/pale/doctor_takes_over/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(timer.timing)
+		fail_reason = "put them in the cell"
+		return BOT_GYM_FAIL
+	if(get_dist(prisoner, first_marker("M")) > 1 || bot.pulling == prisoner)
+		return BOT_GYM_PENDING
+	if(!arrived)
+		arrived = world.time
+		var/list/beside = list()
+		for(var/turf/open/T in orange(1, prisoner))
+			if(!is_blocked_turf(T, TRUE))
+				beside += T
+		if(length(beside) < 2)
+			fail_reason = "setup: no room beside the prisoner"
+			return BOT_GYM_FAIL
+		new /obj/machinery/iv_drip(beside[2]) //Medbay's drip
+		doctor = second_bot(beside[1], "Doc Tor") //a doctor at hand in Medbay, with a pack anybody can take (one it doesn't carry it has to know of)
+		doctor.mind.assigned_role = "Medical Doctor"
+		doctor.put_in_hands(new /obj/item/reagent_containers/blood/OMinus(doctor))
+	var/datum/bot_brain/D = doctor.bot_brain
+	if(!istype(D.current_goal, /datum/bot_goal/give_blood))
+		D.try_medical_round()
+	if(istype(D.current_goal, /datum/bot_goal/give_blood) && D.current_goal.target == prisoner)
+		log_line("the doctor's giving them blood, the officer [get_dist(bot, prisoner) <= 2 ? "still by them" : "gone"]")
+		return BOT_GYM_PASS
+	if(world.time > arrived + 10 SECONDS)
+		fail_reason = "the doctor left the prisoner to the officer guarding them ([D.current_goal ? "[D.current_goal.type] on [D.current_goal.target]" : "nothing"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/brigged/pale/doctor_takes_over/release_run()
+	qdel(doctor)
+	doctor = null
+	. = ..()
+
