@@ -363,6 +363,19 @@ GLOBAL_LIST_EMPTY(bot_door_buttons_out_of_reach)
 			return C
 	return null
 
+/// Whether a bolted airlock is one an access button or an airlock controller cycles (Hippie Station's Virology), for whoever's ID works
+/// it: a door to ask somebody to open, not a dead one (bot_access_button_for() for a given ID).
+/proc/bot_button_worked(obj/machinery/door/airlock/D)
+	if(!istype(D) || !D.id_tag || !D.hasPower())
+		return FALSE
+	for(var/obj/machinery/doorButtons/access_button/B in range(1, D))
+		if(B.idDoor == D.id_tag && !(B.stat & (NOPOWER|BROKEN)))
+			return TRUE
+	for(var/obj/machinery/doorButtons/airlock_controller/C in range(2, D))
+		if((C.interiorAirlock == D || C.exteriorAirlock == D) && !(C.stat & (NOPOWER|BROKEN)))
+			return TRUE
+	return FALSE
+
 /// The card it'll swipe at a door, if it's out on business that calls for one.
 /datum/bot_brain/proc/emag_for_doors()
 	return current_goal?.breaks_in ? find_carried_tool(/obj/item/card/emag) : null

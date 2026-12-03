@@ -186,9 +186,7 @@
 	bot.human_pause(part)
 	bot.telemetry_ui_action(part, "sabotage")
 	if(istype(part, /obj/machinery/power/emitter))
-		var/obj/machinery/power/emitter/E = part
-		E.active = FALSE
-		E.update_icon()
+		bot.switch_emitter(part, FALSE) //bot_hazards.dm: as a player's click, logged with their name
 	else if(istype(part, /obj/machinery/particle_accelerator/control_box))
 		var/obj/machinery/particle_accelerator/control_box/CB = part
 		// A press of its Add Strength button each time round, a beat apart, as a player clicks it up. It was a while() loop of add_strength(), which

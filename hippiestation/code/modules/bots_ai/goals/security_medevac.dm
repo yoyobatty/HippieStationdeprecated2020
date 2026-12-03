@@ -147,6 +147,10 @@
 		return GOAL_STEP_FAIL //lost hold of them on the way
 	bot_log(bot, "brought [P] to [get_area_name(P, TRUE)] for a doctor, and staying with them")
 	bot_tally("prisoners taken to Medbay")
+	// Theirs now: the claim on them (goal.exclusive, assign_goal()) goes, so a doctor's work on them isn't turned down as "already being
+	// seen to". Four doctors left a prisoner at -21 to the officer guarding him, and he died there (Bot Shift watch2 run3; the Bot Watch's
+	// crit_untreated). The officer stays with them all the same (guard_in_medbay).
+	bot.release_claim(goal)
 	bot_say(bot.owner, ":m [P.name] is [P.stat == CONSCIOUS ? "white as a sheet" : "down"][P.handcuffed ? " and in cuffs" : ""] - I've brought them to [get_area_name(P, TRUE)]. They need a doctor. I'll wait with them.")
 	return GOAL_STEP_SUCCESS
 
@@ -209,10 +213,16 @@
 /// stood with an officer for two and a half minutes (a median of 100 game seconds, 27 over two minutes) with nobody coming.
 #define BOT_CARE_NO_ANSWER (45 SECONDS)
 
-/// A doctor on their way to this prisoner, or near enough to be: somebody's taken the call for them, or a medic is in sight of them.
+/// A doctor on their way to this prisoner, or near enough to be: somebody's taken the call for them, a medic is at a job for them (gone for
+/// a drip, say), or a medic is in sight of them.
 /proc/bot_medical_coming_for(mob/living/carbon/human/P)
 	for(var/datum/bot_request/R as anything in GLOB.bot_requests)
 		if(R.caller_ref?.resolve() == P && istype(R.kind, /datum/bot_request_kind/medical) && R.taken_by && !QDELETED(R.taken_by.owner))
+			return TRUE
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(QDELETED(B) || QDELETED(B.owner) || B.owner.stat != CONSCIOUS || !bot_is_medic(B.owner))
+			continue
+		if(B.current_goal?.target == P || B.suspended_goal?.target == P)
 			return TRUE
 	for(var/mob/living/carbon/human/doc in view(8, P))
 		if(doc != P && doc.stat == CONSCIOUS && !doc.restrained() && bot_is_medic(doc))
@@ -328,6 +338,11 @@
 	if(!bot_prisoner_needs_medbay(P) && bot_bleed_rate(P) <= 0)
 		bot_log(bot, "[P]'s been seen to")
 		return FALSE
+	// On a drip a doctor's brought them: kept here till it's in, not walked off to a cell with the needle torn out (iv_drip/process())
+	if(bot_on_a_drip(P))
+		until = max(until, world.time + 20 SECONDS)
+		wait_for = 20
+		return TRUE
 	if(goal.patched < 8 && bot_bleed_rate(P) > 0 && bot.owner.Adjacent(P))
 		bot.aim_at_worst_wound(P) //treat_patient.dm
 		var/obj/item/I = bot.pick_treatment_item(P)
@@ -357,8 +372,10 @@
 				continue
 			if(bot_door_side(doorway, get_turf(doc)) == my_side)
 				continue //one on this side of it isn't waiting to come in
-			var/datum/bot_goal/answer_call/coming = doc.bot_brain?.current_goal
-			if(doc.bot_brain && !(istype(coming) && coming.request?.caller_ref?.resolve() == P))
+			// On the call for them, or back with what they need (a drip, give_blood)
+			var/datum/bot_goal/coming = doc.bot_brain?.current_goal
+			var/datum/bot_goal/answer_call/answering = coming
+			if(doc.bot_brain && !(istype(answering) && answering.request?.caller_ref?.resolve() == P) && coming?.target != P)
 				continue
 			if(!bot.owner.Adjacent(D))
 				var/turf/inside

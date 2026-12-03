@@ -226,25 +226,48 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 /// for the rest of the shift with "no path" to everywhere. The call to be let out only knows airlocks.
 /datum/bot_scenario/firelock_pocket
 	name = "shut in: behind a firelock that's down with no crowbar, it takes one from the toolbox and pries its way out"
-	desc = "A small room with a mechanical toolbox in it and a closed firelock in the one doorway, and the way on beyond. The bot has no crowbar, so no route through the firelock: it looks for one, takes the crowbar out of the toolbox, opens the firelock and walks out. It used to walk the room for ever."
+	desc = "A small room with a mechanical toolbox in it and a closed firelock in the one doorway, and the way on beyond. The bot has no crowbar, so no route through the firelock: it looks for one, takes the crowbar out of the toolbox, goes straight over and opens the firelock, and walks out. It used to walk the room for ever, and then stood with the crowbar till its next look round for a way out."
 	job = "Research Director"
 	time_limit = 60 SECONDS
 	layout = list(
 		"############",
 		"#T.B...F..G#",
 		"############")
+	var/obj/machinery/door/firedoor/firelock
+	var/looked = FALSE
+	/// When the crowbar was first on it
+	var/crowbar_at = 0
+
+/datum/bot_scenario/firelock_pocket/setup()
+	firelock = first_placed("F")
 
 /datum/bot_scenario/firelock_pocket/post_spawn()
 	give_job_id(list(ACCESS_RESEARCH))
 
-/// The look it takes now and then for a way out, then on to where it was going
+/// One look for a way out, as it takes now and then, and on to where it was going once the firelock's open. The pry has to follow from
+/// that one look: this used to look again each time a goal ended, which hid a bot standing with the crowbar till its next look, 40-70 s on
+/// (under load the looks ran out and it stood 35 s, the crowbar in its pocket).
 /datum/bot_scenario/firelock_pocket/issue_goal()
-	if(!QDELETED(brain) && hascall(brain, "try_pry_my_way_out"))
+	if(firelock && !QDELETED(firelock) && firelock.density)
+		if(looked || QDELETED(brain) || !hascall(brain, "try_pry_my_way_out"))
+			return
+		looked = TRUE
 		brain.is_shut_in(TRUE)
 		if(call(brain, "try_pry_my_way_out")())
 			log_line("shut in behind the firelock: off for a crowbar")
-			return
+		return
 	..()
+
+/datum/bot_scenario/firelock_pocket/check()
+	. = ..()
+	if(. != BOT_GYM_PENDING || !firelock || QDELETED(firelock) || !firelock.density)
+		return
+	if(!crowbar_at && (locate(/obj/item/crowbar) in bot.GetAllContents()))
+		crowbar_at = world.time
+		log_line("the crowbar's on it")
+	if(crowbar_at && world.time > crowbar_at + 10 SECONDS)
+		fail_reason = "stood [(world.time - crowbar_at) / 10] s with the crowbar, the firelock still shut"
+		return BOT_GYM_FAIL
 
 // ---------------------------------------------------------------------------------------------
 // A Curator with no books (bot_pursuits.dm pursuit_weights(), goals/quiet_jobs.dm bot_library_has_books())

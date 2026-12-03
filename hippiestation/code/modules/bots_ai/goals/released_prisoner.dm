@@ -23,6 +23,10 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 /// Notes when somebody was uncuffed in their cell, for bot_note_fought_uncuffing() to compare against if they go for an officer.
 /proc/bot_note_uncuffed_in_cell(mob/living/carbon/human/P)
 	GLOB.bot_uncuffed_at[WEAKREF(P)] = world.time
+	// Caught and processed: the raid it was on is over (broke_in_lately(), goals/greytide.dm). Let out of its cell half a minute later
+	// still counting as a raider, a greytider shut in Brig Control tried to hack its way out with no multitool, and never asked to be
+	// let out, for ten minutes (Bot Shift watch6 run12, Sam Delacroix; the Bot Watch's shut_in).
+	P.bot_brain?.broke_in_until = 0
 
 /// Somebody just uncuffed in a cell has gone for the officer: they stay cuffed next time
 /proc/bot_note_fought_uncuffing(mob/living/user)

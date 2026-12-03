@@ -628,9 +628,31 @@
 	// base's door and opening it again outside, and no running for air in the thing: short of air, the trip's over (goals/mining_mech.dm).
 	if(M && !M.enclosed && on_lavaland())
 		if(!owner.internal)
-			emergency_internals()
+			open_cockpit_internals()
 		return
 	return ..()
+
+/// The mask on and the tank's valve open, whatever the air out there reads as: Lavaland's isn't breathed on purpose (manage_internals()'s
+/// rule on foot), and half of rounds it carries miasma, which the breathable check doesn't weigh and which breeds disease breath by breath.
+/// This called emergency_internals(), which opens the valve only in air that can't be breathed: the Ripley's pilot breathed Lavaland's
+/// through the open cockpit, caught a flesh-eating virus inside a minute, and died of 229 brute with nobody near it (Bot Shift
+/// fixes_after_1202 run1, Toni Achebe). TRUE if it's on its tank.
+/datum/bot_brain/proc/open_cockpit_internals()
+	var/obj/item/clothing/mask/mask = internals_mask()
+	var/obj/item/tank/internals/tank = internals_tank()
+	if(!mask || !tank)
+		emergency_internals() //what it has, if the air's bad too
+		return !!owner.internal
+	if(owner.wear_mask != mask && !wear(mask, ITEM_SLOT_MASK))
+		return FALSE
+	if(tank.loc != owner)
+		return FALSE //in the bag: not to be dug out with the drill in hand; it goes on a belt or pocket before a trip (dress_for_lavaland())
+	tank.toggle_internals(owner)
+	if(owner.internal != tank)
+		return FALSE
+	internals_opened_at = world.time
+	bot_log(src, "out on Lavaland in an open cockpit - opened the valve on [tank] ([round(tank.air_contents.return_pressure())] kPa)")
+	return TRUE
 
 /// The z it's on, from inside an exosuit too (where its own z is 0: it isn't on the map, the exosuit is).
 /datum/bot_brain/proc/my_z()

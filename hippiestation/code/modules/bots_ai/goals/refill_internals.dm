@@ -454,6 +454,13 @@
 #define BOT_TANK_DRY 16
 /// A valve that was just opened stays open at least this long, so walking along a row of windows doesn't flick it on and off.
 #define BOT_INTERNALS_MIN_OPEN (5 SECONDS)
+/// And it's shut once the air's been fine for this long, not on the first good breath: a plasma leak's haze comes and goes in patches.
+#define BOT_INTERNALS_CLEAN_FOR (15 SECONDS)
+/// A tank with more than this in it (kPa at room temperature) is air of its own to go on working in a haze on: a quarter of an emergency tank.
+#define BOT_OWN_AIR_KPA 250
+/// How far inside the lungs' limits air has to be for the valve to shut again, or to make for it (air_trouble()): oxygen in kPa, heat in K
+#define BOT_AIR_MARGIN_O2 2
+#define BOT_AIR_MARGIN_TEMP 5
 /// How far to look for air when the tank is running out.
 #define BOT_AIR_SEARCH_RANGE 30
 
@@ -462,6 +469,10 @@
 	/// When the bot will next break off what it's doing over a low tank - a trip that didn't work out isn't retried at once.
 	var/next_air_trip_time = 0
 	var/internals_opened_at = 0
+	/// Since when the air it's stood in has been fine to breathe again, with the valve open (0: it isn't). emergency_internals().
+	var/internals_clean_since = 0
+	/// When it last put a mask on to breathe from its tank: the valve's opened a second after (emergency_internals()).
+	var/internals_mask_on_at = -1000
 	/// Canister -> world.time before it's worth trying again, see find_oxygen_canister().
 	var/list/failed_refill_canisters
 	/// world.time before a refill is looked for again, after one found no canister at all (out in space, say)
@@ -496,7 +507,15 @@
 	if(tank)
 		// Not between the bay and a shuttle full of air it can't breathe, at work in there on its tank (kit_up_for_air(), below)
 		var/working = on_internals_for_work && current_goal?.on_internals
-		if(!bot_tank_breathable(tank) || (air_is_breathable() && !in_the_flames() && !air_under_threat() && world.time >= internals_opened_at + BOT_INTERNALS_MIN_OPEN && !working))
+		// Shut once the air's been good for a while. A traitor's plasma canister left a thin haze over half the station, in patches: bots
+		// shut the valve on each good tile and opened it on the next, and walked their emergency tanks from 1013 kPa to 400 in three
+		// minutes, then stood in the plasma with nothing left (Bot Shift watch4 run1, flagged bad_air_no_tank 37 times).
+		var/clean = turf_air_is_breathable(get_turf(owner), TRUE) && !in_the_flames() && !air_under_threat()
+		if(!clean)
+			internals_clean_since = 0
+		else if(!internals_clean_since)
+			internals_clean_since = world.time
+		if(!bot_tank_breathable(tank) || (clean && world.time >= internals_clean_since + BOT_INTERNALS_CLEAN_FOR && world.time >= internals_opened_at + BOT_INTERNALS_MIN_OPEN && !working))
 			tank.toggle_internals(owner)
 			if(!owner.internal)
 				bot_log(src, "breathing the room's air again - closed the valve on [tank]")
@@ -508,6 +527,7 @@
 		for(var/obj/item/clothing/mask/M in owner.GetAllContents())
 			if((M.clothing_flags & MASKINTERNALS) && M != mask)
 				if(wear(M, ITEM_SLOT_MASK))
+					internals_mask_on_at = world.time
 					bot_log(src, "can't breathe - put on [M]")
 				return //the tank next time round, a second from now
 		return
@@ -526,30 +546,56 @@
 	tank.toggle_internals(owner)
 	if(owner.internal == tank)
 		internals_opened_at = world.time
-		bot_log(src, "can't breathe - opened the valve on [tank] ([round(tank.air_contents.return_pressure())] kPa)")
+		internals_clean_since = 0
+		bot_log(src, "can't breathe ([air_trouble(get_turf(owner)) || "a breath short"]) - opened the valve on [tank] ([round(tank.air_contents.return_pressure())] kPa)")
+
+/// Breathing from a tank with plenty in it, where the air's bad only to breathe (air_kit_for() says a mask: its pressure and heat are fine,
+/// and nothing's alight): a person on their tank in a plasma leak goes on with what they're doing. Bots dropped their work to "get out",
+/// found the haze all over, and turned down every job in it, "somewhere I can't breathe and I'm not suited up", with the mask on and the
+/// valve open (Bot Shift watch4 run1 and run10: a traitor's plasma canister, 0.05 to 0.3 kPa over half the station).
+/datum/bot_brain/proc/on_own_air_in(atom/A)
+	var/obj/item/tank/tank = owner.internal
+	if(!tank || !bot_tank_breathable(tank) || bot_tank_room_pressure(tank) <= BOT_OWN_AIR_KPA)
+		return FALSE
+	return air_kit_for(A) == "mask"
 
 /// Could this bot breathe the air on T without coming to harm? Oxygen, plasma, CO2 and temperature against
-/// its own lungs' limits, the ones check_breath() (lungs.dm) goes by.
-/datum/bot_brain/proc/turf_air_is_breathable(turf/open/T)
+/// its own lungs' limits, the ones check_breath() (lungs.dm) goes by. `margin`: well inside them (air_trouble()).
+/datum/bot_brain/proc/turf_air_is_breathable(turf/open/T, margin = FALSE)
+	return !air_trouble(T, margin)
+
+/// What's wrong with the air on T for this bot's lungs, in a word or two ("oxygen 14 kPa", "cold, 250 K"), or null if nothing is. With
+/// `margin`, air near a limit counts as wrong too. The valve's shut (emergency_internals()) and the air it makes for (find_breathable_turf())
+/// go by the margin, and the valve's opened at the limit itself: air hovering at a limit had bots open the valve, "find air" on the tile
+/// they stood on, shut it, and open it again a few seconds on, round after round (Bot Shift watch3: 14 times a minute for one officer,
+/// half a station at it in run6, its tank 917 to 789 kPa in a minute of it).
+/datum/bot_brain/proc/air_trouble(turf/open/T, margin = FALSE)
 	if(!istype(T))
-		return FALSE
+		return "no floor"
 	var/datum/gas_mixture/air = T.return_air()
 	var/total = air?.total_moles()
 	if(!total)
-		return FALSE
+		return "no air"
 	var/obj/item/organ/lungs/lungs = owner.getorganslot(ORGAN_SLOT_LUNGS)
 	if(!lungs)
-		return FALSE
+		return "no lungs"
 	var/per_mole = air.return_pressure() / total //partial pressure of a gas = its moles times this
-	if(air.moles[/datum/gas/oxygen] * per_mole < lungs.safe_oxygen_min)
-		return FALSE
-	if(lungs.safe_toxins_max && air.moles[/datum/gas/plasma] * per_mole > lungs.safe_toxins_max)
-		return FALSE
-	if(lungs.safe_co2_max && air.moles[/datum/gas/carbon_dioxide] * per_mole > lungs.safe_co2_max)
-		return FALSE
-	if(air.moles[/datum/gas/bz] * per_mole > lungs.BZ_trip_balls_min) //it puts people to sleep, and Lavaland's air can be full of it
-		return FALSE
-	return air.temperature > lungs.cold_level_1_threshold && air.temperature < lungs.heat_level_1_threshold
+	var/o2 = air.moles[/datum/gas/oxygen] * per_mole
+	if(o2 < lungs.safe_oxygen_min + (margin ? BOT_AIR_MARGIN_O2 : 0))
+		return "oxygen [round(o2, 0.1)] kPa"
+	var/plasma = air.moles[/datum/gas/plasma] * per_mole
+	if(lungs.safe_toxins_max && plasma > lungs.safe_toxins_max * (margin ? 0.5 : 1))
+		return "plasma [round(plasma, 0.01)] kPa"
+	var/co2 = air.moles[/datum/gas/carbon_dioxide] * per_mole
+	if(lungs.safe_co2_max && co2 > lungs.safe_co2_max * (margin ? 0.8 : 1))
+		return "CO2 [round(co2, 0.1)] kPa"
+	var/bz = air.moles[/datum/gas/bz] * per_mole
+	if(bz > lungs.BZ_trip_balls_min * (margin ? 0.5 : 1)) //it puts people to sleep, and Lavaland's air can be full of it
+		return "BZ [round(bz, 0.01)] kPa"
+	if(air.temperature <= lungs.cold_level_1_threshold + (margin ? BOT_AIR_MARGIN_TEMP : 0))
+		return "cold, [round(air.temperature)] K"
+	if(air.temperature >= lungs.heat_level_1_threshold - (margin ? BOT_AIR_MARGIN_TEMP : 0))
+		return "hot, [round(air.temperature)] K"
 
 /// Whether the air on its own tile can be breathed.
 /datum/bot_brain/proc/air_is_breathable()
@@ -709,7 +755,7 @@
 		var/dist = get_dist(here, T)
 		if(best && dist >= best_dist)
 			continue
-		if(T.active_hotspot || !turf_air_is_breathable(T) || is_blocked_turf(T, TRUE))
+		if(T.active_hotspot || !turf_air_is_breathable(T, TRUE) || is_blocked_turf(T, TRUE))
 			continue
 		if(istype(T.loc, /area/ai_monitored/turret_protected)) //good air, and stunned on the spot for the rest of the round
 			continue
@@ -735,7 +781,10 @@
 		if(!owner.internal)
 			internals_on_for_work() //its tank open again: the reflex above shut it while the cabin's air was still good (batch hj6)
 		return
-	if(!in_the_flames() && (turf_air_is_breathable(get_turf(owner)) || is_space_protected_without_boots() || working_on_internals_at(get_turf(owner))))
+	if(!in_the_flames() && (turf_air_is_breathable(get_turf(owner)) || is_space_protected_without_boots() || working_on_internals_at(get_turf(owner)) || on_own_air_in(get_turf(owner))))
+		return
+	// The mask's just gone on, and the valve's next: not off at a run in between, in air that wants no more than the mask
+	if(world.time < internals_mask_on_at + 3 SECONDS && air_kit_for(get_turf(owner)) == "mask")
 		return
 	next_air_trip_time = world.time + 3 SECONDS //a fire spreads faster than the ten this used to wait
 	bad_air_area = get_area(owner)
@@ -743,7 +792,7 @@
 	if(state == BOT_STATE_GOAL)
 		drop_goals("can't breathe here")
 	if(state == BOT_STATE_WANDER)
-		bot_log(src, "can't breathe here - getting out")
+		bot_log(src, "can't breathe here ([air_trouble(get_turf(owner)) || "on fire"]) - getting out")
 		stop_pursuit()
 		assign_goal(new /datum/bot_goal/seek_air())
 
@@ -1099,4 +1148,6 @@
 #undef BOT_TANK_RUNNING_OUT
 #undef BOT_TANK_DRY
 #undef BOT_INTERNALS_MIN_OPEN
+#undef BOT_INTERNALS_CLEAN_FOR
+#undef BOT_OWN_AIR_KPA
 #undef BOT_AIR_SEARCH_RANGE

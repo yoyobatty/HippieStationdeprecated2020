@@ -508,3 +508,37 @@
 		if(can_walk_lawfully_to(best))
 			return best
 	return null
+
+/// How hurt (health against max) it has to be to break off a job to see to itself (mind_injuries())
+#define BOT_HURT_BREAK_OFF 0.5
+
+/datum/bot_brain
+	/// When it next weighs breaking off what it's doing to see to its own hurts (mind_injuries())
+	var/next_injury_look = 0
+
+/// Badly hurt in the middle of a job: it breaks off and sees to itself, as anybody would before carrying on. try_self_heal_round() is
+/// only asked between jobs (the wander loop, bot_brain.dm), and a bot whose jobs chain one into the next never gets there: a janitor
+/// beaten to a third of its health mopped and changed lights for minutes on end (Bot Shift watch1 run4, Jude Marlowe, flagged by the Bot
+/// Watch as hurt_untreated, bot_watch.dm). Not in a fight, an arrest or a getaway, not while it's seeing to somebody else or already on
+/// its way to be seen to, not off on Lavaland's long walks, and a look every ten seconds. With nothing to heal with and nowhere to go,
+/// back to work, and not asked again for two minutes.
+/datum/bot_brain/proc/mind_injuries()
+	next_injury_look = world.time + 10 SECONDS
+	if(state != BOT_STATE_GOAL || !current_goal || gym_scripted || owner.stat != CONSCIOUS || owner.incapacitated() || owner.handcuffed || gone_loud())
+		return FALSE
+	if(owner.health > owner.maxHealth * BOT_HURT_BREAK_OFF || !patient_needs_treatment(owner) || bot_healing_in_blood(owner) || convalescing())
+		return FALSE
+	var/datum/bot_goal/G = current_goal
+	if(bot_watch_heals_self(G) || bot_watch_treats(G) || istype(G, /datum/bot_goal/run_from) || istype(G, /datum/bot_goal/shelter_from_storm) || istype(G, /datum/bot_goal/seek_air) || istype(G, /datum/bot_goal/refill_internals) || istype(G, /datum/bot_goal/trek_to) || istype(G, /datum/bot_goal/ride_mining_shuttle) || istype(G, /datum/bot_goal/mech_errand))
+		return FALSE
+	var/was = replacetext("[G.type]", "/datum/bot_goal/", "")
+	drop_goals("hurt - seeing to it first")
+	if(try_self_heal_round())
+		bot_log(src, "at [round(owner.health)] health - broke off [was] to see to it")
+		bot_tally("broke off a job to heal")
+		return TRUE
+	bot_log(src, "at [round(owner.health)] health, nothing to see to it with and nowhere to go - back to work")
+	next_injury_look = world.time + 2 MINUTES
+	return FALSE
+
+#undef BOT_HURT_BREAK_OFF

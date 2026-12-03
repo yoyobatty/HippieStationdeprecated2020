@@ -84,6 +84,8 @@ GLOBAL_LIST_INIT(bot_style_kits, list(
 		if(H.stat == DEAD)
 			note_body(H)
 			continue
+		if(!medic && H.stat != CONSCIOUS && H.health <= 0)
+			call_in_downed(H)
 		if(H.stat != CONSCIOUS || H.handcuffed || greytider || bot_is_officer(H) || bot_is_the_captain(H) || bot_means_well(H))
 			continue
 		var/obj/item/thing = bot_contraband_on(H)
@@ -310,6 +312,38 @@ GLOBAL_LIST_EMPTY(bot_bodies_reported)
 	if(assign_goal(new /datum/bot_goal/carry_casualty/body(H, spot)))
 		next_body_carry = world.time + 5 MINUTES
 		bot_log(src, "taking [H]'s body to Medbay")
+
+/// Somebody down in crit and alive, the first time it comes across them in a while: said on the radio, for Medical, as anybody does on
+/// finding somebody collapsed. Only the dead were called in (note_body()); a doctor only goes to somebody it knows of (knows_of_casualty(),
+/// bot_knowledge.dm), and a call puts them there (GLOB.bot_bodies_reported, between everybody, once in five minutes). In the 12 shifts of
+/// Bot Shift watch1 fourteen lay in crit with no doctor on them for a minute and a half or more (the Bot Watch's crit_untreated,
+/// bot_watch.dm), with one to three doctors idle on the level who'd never heard: six died there. Not by whoever's fighting them, a
+/// traitor or anybody gone loud, and not somebody already being carried, in a bed, or in Medbay. TRUE if it called it in.
+/datum/bot_brain/proc/call_in_downed(mob/living/carbon/human/H)
+	if(bot_traitor || op_team || bot_wizard || gone_loud() || owner.incapacitated() || owner.handcuffed || state == BOT_STATE_COMBAT || H == attacker)
+		return FALSE
+	if(H.pulledby || H.buckled || !isturf(H.loc) || bot_in_medbay(H))
+		return FALSE
+	var/datum/weakref/W = WEAKREF(H)
+	if((W in GLOB.bot_bodies_reported) && world.time < GLOB.bot_bodies_reported[W] + 5 MINUTES)
+		return FALSE
+	if(LAZYACCESS(downed_looked_at, W) > world.time)
+		return FALSE
+	LAZYSET(downed_looked_at, W, world.time + 2 MINUTES) //one roll in two minutes, not one a look
+	if(!prob(60 + sociability * 40))
+		return FALSE
+	GLOB.bot_bodies_reported[W] = world.time
+	var/where = get_area_name(H, TRUE)
+	bot_log(src, "found [H] down in crit in [where] - calling Medical")
+	bot_tally("downed called in")
+	if(!gym_scripted)
+		var/who = (H.name == H.real_name) ? H.first_name() : "somebody"
+		say_after_typing(pick(";Medic to [where]! [capitalize(who)]'s down.", ";Need a doctor in [where], [who]'s collapsed.", ";Medical, somebody's down in [where].[who == "somebody" ? "" : " It's [H.real_name]."]"))
+	return TRUE
+
+/datum/bot_brain
+	/// Somebody down it's looked at, and until when it leaves calling them in to others (call_in_downed()): weakref -> time
+	var/list/downed_looked_at
 
 /// A body to Medbay's door, for the doctors: the cloner, or the morgue (clone_body, goals/cloning.dm, takes it from there).
 /datum/bot_goal/carry_casualty/body

@@ -329,6 +329,136 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+// Layout letters: e the emitter, firing south across the corridor every two seconds; G the far end.
+/datum/bot_scenario/beam_on_stroll/crossing
+	name = "hazards: on its way across a running emitter's line of fire, it goes behind a shot, not into the next one"
+	desc = "Back and forth along a corridor an emitter fires across every two seconds. Engineers setting the tesla up stepped on to its beams whenever their routes went across them: 131 beams taken in 60 Bot Shifts (watch1-5), two a shift. It waits at the edge for a shot to go by, and goes across behind it."
+	layout = list(
+		"###########",
+		"#####e#####",
+		"#B.......G#",
+		"#.........#",
+		"###########")
+	time_limit = 70 SECONDS
+	var/turf/going_to
+	/// An errand's set off on: each one a moment after the last at random, so the walks don't keep time with the emitter's two seconds
+	var/setting_off = FALSE
+	var/crossings = 0
+	/// Steps on to the line of fire with the next shot about to come down it, or the last one still going down it
+	var/into_a_shot = 0
+	var/hits = 0
+
+/datum/bot_scenario/beam_on_stroll/crossing/setup()
+	..()
+	emitter.minimum_fire_delay = 20
+	emitter.maximum_fire_delay = 20
+
+/datum/bot_scenario/beam_on_stroll/crossing/post_spawn()
+	brain.next_wander_time = world.time + 10 MINUTES //the errands are all it does
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(crossed))
+	RegisterSignal(bot, COMSIG_ATOM_BULLET_ACT, PROC_REF(shot))
+	emitter.active = TRUE
+	lit = TRUE
+	bot_refresh_hazards()
+
+/datum/bot_scenario/beam_on_stroll/crossing/proc/crossed(datum/source, atom/old_loc)
+	SIGNAL_HANDLER
+	var/turf/was = get_turf(old_loc)
+	if(!was || bot.x != emitter.x || was.x == emitter.x || bot.y >= emitter.y)
+		return
+	crossings++
+	var/since = world.time - emitter.last_shot
+	var/till = emitter.last_shot + emitter.fire_delay - world.time
+	if(since < 2 || till < 3)
+		into_a_shot++
+		log_line("on to the line of fire [since] ds after a shot, [till] ds before the next")
+
+/datum/bot_scenario/beam_on_stroll/crossing/proc/shot(datum/source, obj/item/projectile/P)
+	SIGNAL_HANDLER
+	if(istype(P, /obj/item/projectile/beam/emitter))
+		hits++
+
+/datum/bot_scenario/beam_on_stroll/crossing/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(hits || into_a_shot)
+		fail_reason = "[hits] beam\s taken; [into_a_shot] of [crossings] steps on to the line of fire with a shot about to come down it or just gone"
+		return BOT_GYM_FAIL
+	if(crossings >= 16)
+		log_line("[crossings] times across, none into a shot")
+		return BOT_GYM_PASS
+	if(!setting_off && (!brain.pursuing_kind || get_dist(bot, going_to) <= 1))
+		setting_off = TRUE
+		addtimer(CALLBACK(src, PROC_REF(next_errand)), rand(1, 19))
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/beam_on_stroll/crossing/proc/next_errand()
+	setting_off = FALSE
+	if(result != BOT_GYM_PENDING || QDELETED(bot))
+		return
+	going_to = going_to == first_marker("G") ? first_marker("B") : first_marker("G")
+	brain.pursue(going_to, "follow", force = TRUE)
+
+/datum/bot_scenario/beam_on_stroll/crossing/on_timeout()
+	fail_reason = "only [crossings] times across in the time"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/beam_on_stroll/crossing/release_run()
+	if(bot)
+		UnregisterSignal(bot, COMSIG_ATOM_BULLET_ACT)
+	return ..()
+
+/// The way out of a tesla's reach, by itself: a corridor north out of the reach, through an emitter's line of fire on the tile before it.
+/datum/bot_scenario/beam_on_stroll/out_of_zap
+	name = "hazards: the way out of a tesla's reach doesn't end on an emitter's line of fire"
+	desc = "Stood in a running tesla's reach, the nearest floor out of it on an emitter's line of fire. A tile a beam crosses is marked as the beam, not the ball's reach, and the way out ended there: an engineer who'd looked in on the engine walked out on to the beam in front of the tesla's south emitters and took five beams over a minute (Bot Shift watch5 run11)."
+	layout = list(
+		"#####",
+		"#...#",
+		"##.##",
+		"##B##",
+		"##.##",
+		"##.##",
+		"##.##",
+		"#####")
+	time_limit = 10 SECONDS
+
+/datum/bot_scenario/beam_on_stroll/out_of_zap/setup()
+	return //no emitter: the map's marked by hand, for the one look
+
+/datum/bot_scenario/beam_on_stroll/out_of_zap/post_spawn()
+	return
+
+/// The bot's tile and the two south of it in the ball's reach, the one north on a beam: marked, looked at and put back in the one tick,
+/// since every arena shares the map and its redraw would wipe them (bot_refresh_hazards()).
+/datum/bot_scenario/beam_on_stroll/out_of_zap/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/here = get_turf(bot)
+	var/list/marks = list()
+	marks[here] = 7 //BOT_HAZARD_ZAP
+	marks[get_step(here, SOUTH)] = 7
+	marks[get_step(get_step(here, SOUTH), SOUTH)] = 7
+	marks[get_step(here, NORTH)] = 1 //BOT_HAZARD_BEAM
+	var/list/was = list()
+	for(var/turf/T as anything in marks)
+		was[T] = GLOB.bot_hazard_turfs[T]
+		GLOB.bot_hazard_turfs[T] = marks[T]
+	var/turf/out = bot_way_out_of_zap(here)
+	for(var/turf/T as anything in was)
+		if(was[T])
+			GLOB.bot_hazard_turfs[T] = was[T]
+		else
+			GLOB.bot_hazard_turfs -= T
+	if(!out)
+		fail_reason = "no way out found"
+		return BOT_GYM_FAIL
+	log_line("the way out ends at [out.x - here.x], [out.y - here.y] from it")
+	if(out == get_step(here, NORTH))
+		fail_reason = "the way out ends on the emitter's line of fire"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // Not a bot's doing, but the Bot Gym is where there's a world to try it in. Layout letter K: the camera.
 /datum/bot_scenario/camera_assembly
 	name = "cameras: a bomb on a camera's tile leaves what's inside it alone, and one that loses its assembly lets go of it"

@@ -27,6 +27,8 @@
 	var/list/cached_path
 	var/atom/cached_path_target
 	var/cached_path_cost = 0
+	/// Fetched to pry open a firelock that's shutting it in (try_pry_my_way_out()): off to pry it as soon as it has it
+	var/for_prying_out = FALSE
 
 /datum/bot_goal/acquire_tool/New(needed_tool_type)
 	. = ..()
@@ -463,6 +465,10 @@
 // hands, there's nothing left at that location to come back for.
 /// A closet or toolbox that gave it what it came for is remembered (ten at most) for next time.
 /datum/bot_goal/acquire_tool/on_success(datum/bot_brain/bot)
+	// The crowbar for the firelock in hand: straight over to pry it. It waited for its next look round for a way out, 40-70 s, the crowbar
+	// in its pocket all the while (gym "behind a firelock that's down with no crowbar", under load).
+	if(for_prying_out)
+		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, try_pry_my_way_out), TRUE))
 	if(!target || !(istype(target, /obj/structure/closet) || istype(target, /obj/item/storage/toolbox)))
 		return
 	if(target in bot.known_tool_sources)
@@ -544,16 +550,81 @@
 	return null
 
 /// Shut in behind a firelock with no crowbar to pry it with: off to find one, or a word on the radio if there's none to be had. TRUE if
-/// it's now on its way for one. Asked after maybe_ask_to_be_let_out() has looked at the airlocks.
-/datum/bot_brain/proc/try_pry_my_way_out()
+/// it's now on its way for one. Asked after maybe_ask_to_be_let_out() has looked at the airlocks. `quiet`: no word on the radio, the
+/// call to be let out that it's about to make says it (bot_requests.dm).
+/datum/bot_brain/proc/try_pry_my_way_out(quiet = FALSE)
 	var/obj/machinery/door/firedoor/F = firelock_shutting_me_in()
-	if(!F || can_eventually_provide_tool(/obj/item/crowbar) || state == BOT_STATE_GOAL || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
+	if(!F || state == BOT_STATE_GOAL || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
+		return FALSE
+	// A crowbar on it already: over to the firelock and pry it, as a person does. A stroll or an everyday errand doesn't plan a route
+	// through a shut firelock (the lawful route, bot_movement.dm), so a bot with one in its pocket walked the room till the shift ended:
+	// the Captain, a greytider, pried its way into MetaStation's Shared Engineering Storage to shove an assistant, the firelock came down
+	// again behind it, and the two walked the room together for the rest of the shift (Bot Shift watch6 run12, Frankie Dunmore and Kai
+	// Lindqvist; the Bot Watch's shut_in). Not on to air it can't breathe: a firelock down on a breach stays down.
+	if(can_eventually_provide_tool(/obj/item/crowbar))
+		if(!firelock_safe_to_pry(F))
+			return FALSE
+		bot_log(src, "shut in behind [F] - prying it open")
+		if(assign_goal(new /datum/bot_goal/pry_out(F)))
+			bot_tally("firelocks pried to get out")
+			return TRUE
 		return FALSE
 	bot_log(src, "shut in behind [F] with no crowbar on me - going to look for one")
-	if(assign_goal(new /datum/bot_goal/acquire_tool(/obj/item/crowbar)))
+	var/datum/bot_goal/acquire_tool/fetch = new /datum/bot_goal/acquire_tool(/obj/item/crowbar)
+	fetch.for_prying_out = TRUE
+	if(assign_goal(fetch))
 		bot_tally("firelock escapes")
 		return TRUE
-	if(!gym_scripted && world.time >= next_pry_out_call)
+	if(!quiet && !gym_scripted && world.time >= next_pry_out_call)
 		next_pry_out_call = world.time + 10 MINUTES
 		say_after_typing(";Anyone near [get_area_name(owner, TRUE)]? I'm shut in behind a firelock and I've nothing to pry it with.")
 	return FALSE
+
+/// Breathable air on the far side of firelock F from the tiles it's shut in among: not a firelock down on a breach (try_pry_my_way_out()).
+/datum/bot_brain/proc/firelock_safe_to_pry(obj/machinery/door/firedoor/F)
+	for(var/d in GLOB.cardinals)
+		var/turf/open/beyond = get_step(F, d)
+		if(!istype(beyond) || LAZYACCESS(shut_in_region, beyond))
+			continue
+		if(!turf_air_is_breathable(beyond))
+			return FALSE
+	return TRUE
+
+/// Over to a firelock that's shutting it in, pried open with the crowbar it has, and out through it (try_pry_my_way_out() above).
+/datum/bot_goal/pry_out
+	lawful = TRUE
+	doing = "prying a firelock open"
+
+/datum/bot_goal/pry_out/New(obj/machinery/door/firedoor/F)
+	. = ..()
+	target = F
+
+/datum/bot_goal/pry_out/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/pry_out/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/obj/machinery/door/firedoor/F = target
+	if(QDELETED(F))
+		return GOAL_STEP_FAIL
+	if(!F.density)
+		// Open: out through it, to the far side (walk_out_through_door(), bot_requests.dm, forgets the look that had it shut in)
+		var/list/inside = bot.shut_in_region
+		// And keeps out of the room three minutes, as one let out does (kept_out_of(), bot_brain.dm): out, it strolled straight back in through
+		// the firelock it had pried, three seconds after (full gym, under load), and in the shift the firelock came down behind it again.
+		if(inside)
+			bot.let_out_of = inside
+			bot.let_out_of_until = world.time + 3 MINUTES
+		for(var/d in GLOB.cardinals)
+			var/turf/beyond = get_step(F, d)
+			if(isopenturf(beyond) && !is_blocked_turf(beyond, TRUE) && !LAZYACCESS(inside, beyond))
+				addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, walk_out_through_door), beyond), 1)
+				break
+		return GOAL_STEP_SUCCESS
+	if(F.operating)
+		return step.again(bot, 5)
+	if(!bot.owner.Adjacent(F) || ++step.tries > 3)
+		return GOAL_STEP_FAIL
+	bot.clear_one_blocker(F)
+	return step.again(bot, 5)

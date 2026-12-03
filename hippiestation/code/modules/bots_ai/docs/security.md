@@ -15,7 +15,8 @@ next maintainer; the ones who did the work are in the commit messages. Everythin
   behind a door the officer's ID doesn't open isn't broken in on: the officer asks the AI on the radio and stands at the door, trying it
   every few seconds (`minor_arrest_at_door()`, `minor_door_wait_until`), till they come out or the lost-sight timeout gives them up.
   With the armory open to Security, an officer waits at an armory door its ID doesn't open only while someone who can open it is
-  near (`bot_armory_door_keeper_near()`); otherwise it's a shut door like any other, and routes keep clear of it.
+  near (`bot_armory_door_keeper_near()`); otherwise it's a shut door like any other, and routes keep clear of it. From inside too: an
+  officer in for the guns whose door swung to behind it counts as shut in and asks over the radio to be let out.
 - **The brig.** A cuffed prisoner is walked to a free cell; the officer swaps places so they are at the back, searches them, puts
   everything but their clothes in the cell's locker, dresses them in orange, uncuffs them (not if they went for an officer last time
   or are wanted for something serious), goes out and starts the timer the way `door_timer`'s own `ui_act()` does. Sentences are
@@ -24,7 +25,9 @@ next maintainer; the ones who did the work are in the commit messages. Everythin
   down or bleeding goes to Medbay, or is kept at the Brig's front door for a doctor if dangerous.
 - **In a cell, a prisoner sits it out** (`goals/prisoner.dm`): a word now and then, a pace round the cell. Hotheads and traitors try the
   window when no officer is looking. A rowdy prisoner is flashed from the cell's timer, batoned, recuffed and buckled to the bed
-  (`goals/brig_order.dm`). Let out, they collect their things from the locker (`goals/released_prisoner.dm`).
+  (`goals/brig_order.dm`). Let out, they collect their things from the locker (`goals/released_prisoner.dm`). A raider caught and
+  processed into a cell is a raider no more (`bot_note_uncuffed_in_cell()` clears `broke_in_until`): shut in somewhere after, it asks
+  to be let out like anybody, not off to hack the door it never came through (Bot Shift watch6 run12; `watch found: arrested on a raid`).
 - **The Warden** counts the armory now and then and calls in a short count, charges flat guns, shuts the armory's shutters as routine
   and opens the armory at red alert or when ordered (`goals/warden_armory.dm`, `goals/security_tactics.dm`).
 - **Red alert** is a plan between two heads at two keycard devices (`goals/red_alert.dm`).
@@ -93,10 +96,21 @@ next maintainer; the ones who did the work are in the commit messages. Everythin
 - **`brig_prisoner`** (`security_patrol.dm`): steps: walk to the prisoner, grab them (`grab_patient`), fetch the Brig's kit if they bleed,
   walk to the cell's deep tile, `process_prisoner` (phases: swap places; search; confiscate, orange, close the locker; patch up and
   uncuff, one action a second), walk to the timer, `start_sentence`. Other strategies: `take_to_prison` (a permabrig ruling),
-  `let_off` (no cell, small charge), `medevac` and `brig_care` (`security_medevac.dm`). In the cell an officer spends 20-30 s with a
+  `let_off` (no cell, small charge), `medevac` and `brig_care` (`security_medevac.dm`). Left at Medbay (`leave_at_medbay`), the
+  prisoner's claim is let go, so a doctor's blood or treatment isn't turned down as "already being seen to" with the officer still by
+  them (`brig: a pale prisoner the officer's left at Medbay is given blood`). `brig_care`'s call for a doctor goes out on the common
+  channel: an officer's headset has no Medical (`bot_channel_line()`, `bot_chat.dm`). A pale prisoner kept for a doctor
+  (`kept_for_a_doctor()`) is given blood where they're kept: the doctor wheels over the nearest drip it can get to, in Medbay or not
+  (`free_iv_drip_near()`), a medic at a job for them counts as coming (`bot_medical_coming_for()`), and the officer keeps them there
+  while the drip runs instead of walking them off with the needle in. Before, 11 of the 12 called for in Bot Shift watch4 went
+  unanswered: the doctor came, found nothing it could do there and left (`watch found: a pale prisoner Security's keeping...`,
+  `MAP=hippiestation`, by name). In the cell an officer spends 20-30 s with a
   prisoner: that is the number of things taken off a person at a person's pace, and the user's ruling (everything but their clothes).
   With no cell free and a holding cell on the map the strategy is the same walk to a tile in it, then `park_in_holding` (let go, say so).
 - **`respond_to_call`**: walk to the caller; answered from outside a cell with a sentence running.
+- **`search_for`** (`foundation/hunt.dm`): a hiding spot, the search's centre or a room with no way to it is let go on the first route
+  that fails, not planned again every half second, twelve times a locker (Bot Shift watch5 run9: a traitor outside the Brig, 25 plans
+  in a second of the server's time; `hunt: the nearest locker has no way to it`).
 - **`cell_order`**: flash from the timer first, in, baton, recuff, drag onto the bed and buckle. One officer to a prisoner.
 - **`armory_round`**: count the guns, call a short count, charge a flat gun at a recharger and rack it again.
 - **`traitor_kill/robust`** (`robust.dm`): `close_in` (jump, shoot, or run at them by what it has seen), `strike/robust`, then the mark's card

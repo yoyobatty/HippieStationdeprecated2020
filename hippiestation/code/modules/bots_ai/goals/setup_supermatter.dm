@@ -562,8 +562,7 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 		var/obj/machinery/power/emitter/E = A
 		if(E.active) //only ever picked while it's firing to stop it (sm_emitter_to_stop())
 			bot.telemetry_ui_action(E, "switch off")
-			E.active = FALSE
-			E.update_icon()
+			bot.switch_emitter(E, FALSE) //bot_hazards.dm: as a player's click, logged with their name
 			bot_log(bot, "switched off [E]: the crystal's losing integrity")
 			bot_tally("emitters off for the crystal")
 			return GOAL_STEP_SUCCESS
@@ -575,10 +574,7 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 			return GOAL_STEP_FAIL
 		bot.telemetry_ui_action(E, "switch on")
 		E.locked = FALSE
-		E.active = TRUE
-		E.shot_number = 0
-		E.fire_delay = E.maximum_fire_delay
-		E.update_icon()
+		bot.switch_emitter(E, TRUE) //bot_hazards.dm: as a player's click, logged with their name
 		bot_refresh_hazards() //bot_hazards.dm: its line of fire is out of bounds from now, not from the next redraw
 		bot.watch_emitter_fire()
 		bot_log(bot, "fired up [E]")

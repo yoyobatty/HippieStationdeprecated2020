@@ -92,6 +92,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 		GLOB.bot_telemetry_log = hippie_log_compressed("[GLOB.log_directory]/bot_telemetry.jsonl")
 		INVOKE_ASYNC(GLOBAL_PROC, GLOBAL_PROC_REF(bot_telemetry_loop))
 	telemetry_event("spawn", list("job" = owner?.mind?.assigned_role))
+	GLOB.bot_watch.start() //bot_watch.dm: bots who probably should be doing something, flagged as it happens
 
 /datum/bot_brain/Destroy()
 	GLOB.bot_brains -= src

@@ -317,3 +317,31 @@
 		fail_reason = "a low-skill bot cut them off"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/datum/bot_scenario/hunt/walled_off_locker
+	name = "hunt: the nearest locker has no way to it, so it goes on to the next one at once"
+	desc = "Mid skill. A murderer last seen by a locker walled off in a pocket with no way in, gone into one further along. It asked for a way to a spot it couldn't reach every half second, twelve times, before letting it go: a traitor after somebody re-planned a walk to each locked cell's locker in the Brig 25 times in a second of the server's time (Bot Shift watch5 run9)."
+	time_limit = 40 SECONDS
+	layout = list(
+		"################",
+		"#B.............#",
+		"#.......s......#",
+		"#......###.....#",
+		"#......#L#..h..#",
+		"#......###.....#",
+		"################")
+
+/datum/bot_scenario/hunt/walled_off_locker/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/no_ways = 0
+	for(var/line in transcript)
+		if(findtext(line, "no path"))
+			no_ways++
+	if(no_ways > 3)
+		fail_reason = "asked for a way to the walled-off locker [no_ways] times"
+		return BOT_GYM_FAIL
+	if(found())
+		log_line("found him; [no_ways] route\s with no way")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING

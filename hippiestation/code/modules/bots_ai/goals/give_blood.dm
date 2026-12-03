@@ -50,15 +50,26 @@
 			best_dist = dist
 	return best
 
-/// An IV drip in Medbay with nobody on it, the nearest to the patient
-/datum/bot_brain/proc/free_iv_drip_near(atom/A, reach = 25)
+/// Another doctor at giving this patient blood already (give_blood on them)
+/datum/bot_brain/proc/blood_on_its_way_from_another(mob/living/carbon/human/H)
+	for(var/datum/bot_brain/other as anything in GLOB.bot_brains)
+		if(other == src || QDELETED(other) || QDELETED(other.owner) || other.owner.stat != CONSCIOUS)
+			continue
+		var/datum/bot_goal/give_blood/theirs = other.current_goal
+		if(istype(theirs) && theirs.target == H)
+			return TRUE
+	return FALSE
+
+/// An IV drip in Medbay with nobody on it, the nearest to the patient. `anywhere`: one out of Medbay too (the Brig keeps one), if it can
+/// walk to it, for a patient Security's keeping for a doctor.
+/datum/bot_brain/proc/free_iv_drip_near(atom/A, reach = 25, anywhere = FALSE)
 	var/obj/machinery/iv_drip/best
 	var/best_dist
 	for(var/obj/machinery/iv_drip/D as anything in bot_instances_of(/obj/machinery/iv_drip))
-		if(QDELETED(D) || D.attached || D.anchored || D.z != A.z || !isturf(D.loc) || istype(D, /obj/machinery/iv_drip/saline) || !in_my_medbay(D))
+		if(QDELETED(D) || D.attached || D.anchored || D.z != A.z || !isturf(D.loc) || istype(D, /obj/machinery/iv_drip/saline) || !(anywhere || in_my_medbay(D)))
 			continue
 		var/dist = get_dist(A, D)
-		if(dist <= reach && (!best || dist < best_dist))
+		if(dist <= reach && (!best || dist < best_dist) && (!anywhere || in_my_medbay(D) || can_walk_lawfully_to(D)))
 			best = D
 			best_dist = dist
 	return best
@@ -81,12 +92,18 @@
 	only_down = TRUE
 
 /// The nearest patient in Medbay short of blood (down only, for the urgent kind) that isn't on a drip, with a pack they can take, a free drip and a way to all three.
+/// Or one Security's keeping for a doctor where they are (kept_for_a_doctor(): a dangerous prisoner doesn't leave Security, the user's
+/// ruling of 2026-11-05, "Med should come to heal"): the drip's wheeled over from Medbay, as a doctor does. A doctor who'd answered the
+/// call for a pale prisoner kept in the Courtroom found nothing it could do there and went, and the officer said "No answer from Medical"
+/// (Bot Shift watch4 run6, Parker Osei): 11 of 12 called for in watch4 went that way.
 /datum/bot_goal/give_blood/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient
 	var/best_dist
 	for(var/mob/living/carbon/human/H in GLOB.alive_mob_list)
-		if(H == bot.owner || H.z != bot.owner.z || !bot_needs_blood(H) || !bot.in_my_medbay(H) || bot_on_a_drip(H))
+		if(H == bot.owner || H.z != bot.owner.z || !bot_needs_blood(H) || !(bot.in_my_medbay(H) || bot.kept_for_a_doctor(H)) || bot_on_a_drip(H))
 			continue
+		if(bot.kept_for_a_doctor(H) && bot.blood_on_its_way_from_another(H))
+			continue //one drip to a patient
 		if(only_down && H.stat == CONSCIOUS)
 			continue
 		if(bot.gym_run && get_area(H) != get_area(bot.owner))
@@ -97,11 +114,15 @@
 			best_dist = dist
 	if(!patient)
 		return
+	// The officer keeping them holds the claim on them (kept_for_a_doctor()): taken for another medic at them, "already being seen to -
+	// leaving give_blood to them", as stabilise was. Not exclusive for them; blood_on_its_way_from_another() keeps it to one doctor.
+	exclusive = !bot.kept_for_a_doctor(patient)
 	pack = bot.blood_pack_for(patient)
 	if(!pack)
 		bot_log_verbose(bot, "give_blood: no pack [patient] ([patient.dna.blood_type]) can take in Medbay")
 		return
-	drip = bot.free_iv_drip_near(patient)
+	var/out_of_medbay = !bot.in_my_medbay(patient)
+	drip = bot.free_iv_drip_near(patient, out_of_medbay ? 255 : 25, out_of_medbay) //out of Medbay: whichever it can get to that's nearest them
 	if(!drip)
 		bot_log_verbose(bot, "give_blood: no free IV drip near [patient]")
 		return

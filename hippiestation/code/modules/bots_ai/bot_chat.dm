@@ -38,7 +38,25 @@ GLOBAL_VAR_INIT(bot_gym_paced, !!world.params["bot-gym-pacing"])
 /proc/bot_say_now(mob/living/carbon/human/H, line, in_character = FALSE)
 	if(QDELETED(H) || H.stat == DEAD || H.client || H.bot_brain?.logged_off) //a player took the body over while the line was being typed
 		return
+	line = bot_channel_line(H, line)
 	H.say(H.bot_brain ? H.bot_brain.in_own_words(line, in_character) : line) //bot_chatter.dm
+
+/// A line for a department's channel its headset doesn't have goes out on the common channel instead, as a player's would: a radio drops
+/// a line on a channel it hasn't got (talk_into_impl()), and nobody hears it. Security's ":m Can a doctor come? I'll let you in." for a
+/// prisoner down in the Brig (brig_care_wait, goals/security_medevac.dm) never got out: an officer's headset has only Security's channel.
+/// In Bot Shift watch1-3, 36 of the 38 prisoners kept for a doctor that way got "No answer from Medical", with doctors idle; the Bot
+/// Watch flagged them down in crit (crit_untreated, bot_watch.dm). A hand, the intercom, the department key and a faction's channel are
+/// left as they are.
+/proc/bot_channel_line(mob/living/carbon/human/H, line)
+	if(length(line) < 3 || copytext(line, 1, 2) != ":" || copytext(line, 3, 4) != " ")
+		return line
+	var/channel = GLOB.department_radio_keys[lowertext(copytext(line, 2, 3))]
+	if(!(channel in list(RADIO_CHANNEL_COMMAND, RADIO_CHANNEL_SCIENCE, RADIO_CHANNEL_MEDICAL, RADIO_CHANNEL_ENGINEERING, RADIO_CHANNEL_SECURITY, RADIO_CHANNEL_SUPPLY, RADIO_CHANNEL_SERVICE)))
+		return line
+	var/obj/item/radio/R = H.ears
+	if(istype(R) && R.channels?[channel])
+		return line
+	return ";" + copytext(line, 4)
 
 // Called through the bot_log() macro (~hippie_defines/bots_ai.dm), which only gets this far when the line is wanted.
 /proc/bot_log_line(datum/bot_brain/B, msg)
