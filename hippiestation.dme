@@ -3752,6 +3752,7 @@
 #include "hippiestation\code\modules\bots_ai\gym\scenarios_bot_watch.dm"
 #include "hippiestation\code\modules\bots_ai\gym\scenarios_bm5_medical.dm"
 #include "hippiestation\code\modules\bots_ai\gym\scenarios_bm5_service.dm"
+#include "hippiestation\code\modules\bots_ai\gym\scenarios_blockers.dm"
 #include "hippiestation\code\modules\cargo\order_ledger.dm"
 #include "hippiestation\code\modules\cargo\packs.dm"
 #include "hippiestation\code\modules\client\asset_cache.dm"

@@ -697,6 +697,10 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 /datum/bot_goal/proc/door_reason()
 	return "fix something"
 
+/// Who it says is at the door: "[this] here, at the door to [the room]".
+/datum/bot_goal/proc/door_asker()
+	return "Engineering"
+
 /// An AI up and able to work the doors.
 /proc/bot_ai_can_open_doors()
 	for(var/mob/living/silicon/ai/AI as anything in GLOB.ai_list)
@@ -774,7 +778,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 		bot.call_for(/datum/bot_request_kind/let_out, pick(
 			"Can somebody with access let me into [room?.name || "here"]? I need to [what] in there.",
 			"Anyone with access to [room?.name || "this room"]? Could you let me into it, I need to [what] in there.",
-			"Engineering here, at the door to [room?.name || "this room"]. Can someone let me into it? I need to [what]."), list(D))
+			"[bot.current_goal.door_asker()] here, at the door to [room?.name || "this room"]. Can someone let me into it? I need to [what]."), list(D))
 		wait_for = 10
 		return TRUE
 	if(!ai_will)
@@ -791,7 +795,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 		asks++
 		bot.say_after_typing(pick(
 			";AI, open this door please, I need to [what] in [room?.name || "there"].",
-			";AI, door please. Engineering, here to [what] in [room?.name || "there"].",
+			";AI, door please. [bot.current_goal.door_asker()], here to [what] in [room?.name || "there"].",
 			";AI, could you open up for me? I need to [what] in [room?.name || "there"]."))
 	wait_for = 10
 	return TRUE

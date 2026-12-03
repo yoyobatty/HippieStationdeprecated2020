@@ -1521,9 +1521,25 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 		if(near)
 			target = near
 
-/// One strategy, a plain walk there.
+/// A plain walk there; first, for a call from behind a door its card doesn't open with nowhere near the caller it may reach
+/// (resolve_target()), to the door to ask to be let in, as an officer does: the AI, then whoever's card opens it (ask_ai_for_door,
+/// goals/repair_damage.dm). It was the walk alone, through a door it had nothing to open with (could_force_door(), bot_items.dm), and
+/// the walk ended at that door: 94 calls in 12 Bot Shifts (mule3), Medbay's doors the most.
 /datum/bot_goal/respond_to_call/get_strategies(datum/bot_brain/bot)
-	return list(new /datum/bot_strategy/respond_to_call())
+	. = list()
+	if(target && !ask_door_step && !bot.can_walk_lawfully_to(target))
+		set_door_plan(bot.repair_doorstep(get_turf(target)))
+	if(ask_door_step)
+		var/datum/bot_strategy/respond_to_call/S = new
+		S.steps = steps_in() + S.steps
+		. += S
+	. += new /datum/bot_strategy/respond_to_call()
+
+/datum/bot_goal/respond_to_call/door_reason()
+	return "answer [caller_name]'s call"
+
+/datum/bot_goal/respond_to_call/door_asker()
+	return "Security"
 
 /datum/bot_strategy/respond_to_call/New()
 	. = ..()

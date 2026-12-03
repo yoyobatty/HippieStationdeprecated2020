@@ -61,9 +61,11 @@ GLOBAL_LIST_INIT(station_picture_inert, station_picture_inert_types())
 		/obj/machinery/power/terminal,
 		/obj/machinery/conveyor,
 	))
-	// and out again: kinds that can go dense where they stand
+	// and out again: kinds that can go dense where they stand. A mech chassis goes dense once its first part's in (mecha_construction_paths.dm
+	// spawn_result()), and no hook hears of that: the picture kept the tile open, routes went through a Ripley being built in Robotics, and
+	// 19 walks ended at it in 12 Bot Shifts (mule3)
 	for(var/type in typesof(/obj/item/powersink, /obj/item/target, /obj/item/mine, /obj/item/storage/pod, /obj/item/storage/secure/safe, \
-		/obj/item/gps/computer, /obj/effect/temp_visual/drakewall, /obj/effect/temp_visual/bfs))
+		/obj/item/gps/computer, /obj/effect/temp_visual/drakewall, /obj/effect/temp_visual/bfs, /obj/item/mecha_parts/chassis))
 		inert -= type
 	return inert
 

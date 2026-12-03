@@ -290,6 +290,10 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	exclusive = TRUE
 	braves_bad_air = TRUE //the cabin's own air
 	var/obj/mecha/working/ripley/mech
+	/// Looks in a row at somewhere drive_to() found no way to
+	var/no_way_looks = 0
+	/// Three of them: the errand's off (mech_errand/execute())
+	var/no_way = FALSE
 
 /datum/bot_goal/mech_errand/New(obj/mecha/working/ripley/R)
 	. = ..()
@@ -370,7 +374,9 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(bot.in_mech() != G.mech)
 		stage = "board"
 		return again(bot, 1)
-	return G.work(bot, src)
+	. = G.work(bot, src)
+	if(G.no_way)
+		return GOAL_STEP_FAIL
 
 /// Once aboard: the errand's own part. Returns GOAL_STEP_PENDING (via step.again()), SUCCESS or FAIL.
 /datum/bot_goal/mech_errand/proc/work(datum/bot_brain/bot, datum/bot_step/mech_errand/step)
@@ -418,7 +424,16 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(get_dist(mech, T) == 1 && !T.density)
 		bot.bot_step_towards(T)
 		return TRUE
-	return bot.pursue(T, "follow", force = TRUE)
+	. = bot.pursue(T, "follow", force = TRUE)
+	// No way there (do_repath() found none, or knew as much from a moment ago): three looks and the errand's off. The work went on asking
+	// every half second, parking, unloading and charging alike: Robin Castellanos (blockers1 run12) drove for a charger it couldn't get to
+	// for half a minute of the log's clock, a route search every five seconds of the shift's and a remembered "no" between them.
+	if(!bot.no_way_to(T))
+		no_way_looks = 0
+	else if(++no_way_looks >= 3)
+		no_way = TRUE
+		bot_log(bot, "MECH: no way to [T] - leaving it")
+		return FALSE
 
 // ---------------------------------------------------------------------------------------------
 // Out on the rock

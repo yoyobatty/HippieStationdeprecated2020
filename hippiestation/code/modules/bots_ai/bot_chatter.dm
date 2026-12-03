@@ -1117,12 +1117,15 @@ GLOBAL_LIST_INIT(bot_place_words, list(
 	var/until = 0
 	/// Where the leader was when it last set off for them: a new route only once they've moved on from there.
 	var/turf/heading_for
+	/// Times there's been no way to them
+	var/no_way = 0
 
 /// Picks how long it follows: 30 to 60 seconds for a stroll with a friend (short), 60 to 90 for somebody who asked.
 /datum/bot_step/paced/tag_along/start(datum/bot_brain/bot)
 	var/datum/bot_goal/tag_along/G = bot.current_goal
 	until = world.time + (istype(G) && G.short ? rand(300, 600) : rand(600, 900))
 	heading_for = null
+	no_way = 0
 	return TRUE
 
 /// A look every second: ends if it's been told to go, they're gone or dead, or the time's up; otherwise keeps within two tiles of them.
@@ -1140,9 +1143,14 @@ GLOBAL_LIST_INIT(bot_place_words, list(
 			bot.owner.face_atom(leader)
 		return TRUE
 	// Only a new route once they've moved on from where the last one led.
-	if(bot.pursuing_kind != "follow" || !heading_for || get_dist(heading_for, their_turf) > 2)
+	// Gone where it can't follow (through a door its card doesn't open): it waits for them to come back out where they went in, and
+	// the second time there's no way to them it's lost them. A walk that found no way was a new search a second (103 of the repeated
+	// "no path" searches in 12 Bot Shifts, mule3).
+	if((bot.pursuing_kind != "follow" && !bot.no_way_to(leader)) || !heading_for || get_dist(heading_for, their_turf) > 2)
 		heading_for = their_turf
 		bot.pursue(leader, "follow", force = TRUE)
+		if(bot.no_way_to(leader) && ++no_way >= 2)
+			return FALSE //lost them
 	return TRUE
 
 /// Stops, and says it ought to get back to it if it was still with them at the end.

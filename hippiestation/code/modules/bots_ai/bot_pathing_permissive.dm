@@ -284,7 +284,11 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	// the ordinary rules, plus over the furniture - no forcing doors, no breaking anything.
 	var/mob/living/carbon/human/walker = caller
 	// The last route search (foundation/clear_way.dm): something in the way that could be moved out of it.
-	if(istype(walker) && walker.bot_brain?.pathing_through_movables && O != walker.pulling && bot_movable_obstacle(O, walker))
+	// Not one it has just failed to get out of the way, or given up on (clear_way_past(), handle_blocker_failure()): this branch came before
+	// both, so every walk after a give-up planned through the same thing again. A portable flasher in a corridor: 80 give-ups in 12 Bot
+	// Shifts (mule3), the same bots back at it every few minutes.
+	if(istype(walker) && walker.bot_brain?.pathing_through_movables && O != walker.pulling && bot_movable_obstacle(O, walker) \
+		&& !(LAZYACCESS(walker.bot_brain.failed_blockers, O) > world.time) && !(LAZYACCESS(walker.bot_brain.clear_way_failed, O) > world.time))
 		return TRUE //not what it's dragging: walking into that is a push, and lets go of it
 	if(istype(walker) && walker.bot_brain?.pathing_climb_only)
 		if(O.CanAStarPass(ID, to_dir, caller))
@@ -349,7 +353,12 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 		if(A.welded && !can_unweld)
 			return FALSE
 		if(A.hasPower())
-			return TRUE
+			// Bolted: as before, a way through, and the bot fetches what it lacks at the door (handle_blocker_failure()). Shut and not its to
+			// open: a way through only for a bot that could get through it there (could_force_door()). One that couldn't refused at the door
+			// for good at the first try, with no fetching (door_refused_for_good()), so the walk across the station ended there.
+			if(A.locked || !istype(H) || !H.bot_brain)
+				return TRUE
+			return H.bot_brain.could_force_door(A, ID, to_dir)
 		// Unpowered: no hacking (the wires need power), but it still opens the way a player opens a dead
 		// door - by hand if it has the safety_mode emergency release (door.dm try_safety_unlock(), the
 		// arrivals dock airlocks), or with any crowbar (try_pry_door()). Bolts stop both. Treating every
@@ -489,7 +498,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 
 /// reach_key() without where it starts from.
 /datum/bot_brain/proc/reach_rules(adjacent, obj/item/card/id/id_card, simulated_only)
-	return "[adjacent]|[REF(id_card)]|[simulated_only]|[pathing_allow_climb]|[pathing_climb_only]|[pathing_no_tailgating]|[pathing_allow_smash_tables]|[pathing_through_movables]|[(owner && can_unweld()) ? 1 : 0]|[pathing_assume_nearby_weapons]|[breach_urgency()]|[pathing_emag ? 1 : 0]|[bot_may_jump_in(owner) ? 1 : 0]|[shut_in_result ? 1 : 0]|[length(vacuum_doors)]|[length(failed_blockers)]|[let_in_door_now()]" //a door just opened for it (bot_doors.dm) is other rules: a region from before it opened says there's no way in
+	return "[adjacent]|[REF(id_card)]|[simulated_only]|[pathing_allow_climb]|[pathing_climb_only]|[pathing_no_tailgating]|[pathing_allow_smash_tables]|[pathing_through_movables]|[(owner && can_unweld()) ? 1 : 0]|[pathing_assume_nearby_weapons]|[breach_urgency()]|[pathing_emag ? 1 : 0]|[bot_may_jump_in(owner) ? 1 : 0]|[shut_in_result ? 1 : 0]|[length(vacuum_doors)]|[length(failed_blockers)]|[let_in_door_now()]|[pathing_through_movables ? LAZYLEN(clear_way_failed) : 0]|[door_forcing_key()]" //a door just opened for it (bot_doors.dm) is other rules: a region from before it opened says there's no way in
 
 // A whole region, kept a little while. A failed search that wasn't cut short has visited everything reachable from where it began, and
 // from anywhere inside that, nothing outside it is reachable either: whatever such a tile reaches, the first one reached through it. So

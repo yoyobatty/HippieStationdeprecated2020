@@ -915,7 +915,10 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	// movement. Climbing again here would be a wasted ~2s do_mob() channel per tile.
 	var/obj/structure/S = O
 	if(istype(S) && S.climbable)
-		if(locate(/obj/structure/table) in get_turf(owner))
+		// Only a table lets somebody stood on a table on to it (table/CanPass()): a crate in the way is climbed like any other. Waved through
+		// as a table, an engineer who'd climbed over a toy box and a theatre table to an air alarm stood 8 minutes on the table, walking into
+		// the toy box (Bot Shift blockers4 run8, Micah Pemberton).
+		if(istype(S, /obj/structure/table) && (locate(/obj/structure/table) in get_turf(owner)))
 			return TRUE
 		// Armed: smash the table instead of climbing (a climb stuns and drops everything
 		// held). Falls through to climbing if the swing does nothing.
@@ -1245,6 +1248,62 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if((A && A.force >= BOT_STRONG_FORCE) || (B && B.force >= BOT_STRONG_FORCE))
 		return TRUE
 	return !!find_carried_tool(/obj/item/twohanded/fireaxe)
+
+/datum/bot_brain
+	/// Route searches as if it carried a screwdriver and a multitool: a raid picks what to break in for before it fetches them (could_break_in_to(), bot_departments.dm)
+	var/pathing_assume_hack_kit = FALSE
+	/// What it could force a shut door with (update_door_means()), worked out once a tick and goal: the route searches ask at every door
+	var/door_means_time = -1
+	var/datum/bot_goal/door_means_goal
+	var/door_means_hack = FALSE
+	var/door_means_strip = FALSE
+	var/door_means_pry = FALSE
+	var/door_means_emag = FALSE
+	var/door_means_force = 0
+
+/// What it carries that forces a door its ID doesn't open: the wires (screwdriver and multitool; the shielding kit for a command door), the jaws
+/// of life, a traitor's card, and the heaviest thing it could swing (try_smash_door()).
+/datum/bot_brain/proc/update_door_means()
+	if(door_means_time == world.time && door_means_goal == current_goal)
+		return
+	door_means_time = world.time
+	door_means_goal = current_goal
+	door_means_hack = can_eventually_provide_tool(/obj/item/screwdriver) && !!find_carried_tool(/obj/item/multitool)
+	door_means_strip = can_strip_security()
+	door_means_pry = can_eventually_provide_tool(/obj/item/crowbar/power)
+	door_means_emag = !!emag_for_doors()
+	var/force = 0
+	for(var/obj/item/I in owner.held_items)
+		if(I.force >= BOT_STRONG_FORCE)
+			force = max(force, I.force)
+	if(find_carried_tool(/obj/item/twohanded/fireaxe))
+		force = max(force, BOT_FIREAXE_FORCE)
+	door_means_force = force
+
+/// The means it has, for reach_rules(): a route found with one set doesn't hold for another.
+/datum/bot_brain/proc/door_forcing_key()
+	if(QDELETED(owner))
+		return ""
+	update_door_means()
+	return "[pathing_assume_hack_kit][door_means_hack][door_means_strip][door_means_pry][door_means_emag][door_means_force]"
+
+/// Whether a shut, powered, unbolted airlock that its ID doesn't open could be got through when it gets there on a walk off the books
+/// (clear_one_blocker()): a button or the armory (the door's own CanAStarPass(), bot_doors.dm), the jaws of life, a traitor's card, the wires
+/// (the shielding stripped first on a command door), or something heavy enough to break it. The route search off the books
+/// (bot_reachable_permissive()) planned through every such door without asking, and walked bots across the station to doors they had nothing
+/// to open with, where they gave up at the first buzz (door_refused_for_good()): 257 of the 474 door give-ups in 12 Bot Shifts (mule3),
+/// "nothing strong enough in hand to smash" Engineering Maintenance, Power Storage, the Brig.
+/datum/bot_brain/proc/could_force_door(obj/machinery/door/airlock/A, ID, to_dir)
+	if(A.CanAStarPass(ID, to_dir, owner))
+		return TRUE
+	update_door_means()
+	if(door_means_pry)
+		return TRUE
+	if(door_means_emag && !(A.obj_flags & EMAGGED) && (!istype(A, /obj/machinery/door/airlock/external) || op_team))
+		return TRUE
+	if(A.wires && (door_means_hack || pathing_assume_hack_kit) && (!A.security_level || door_means_strip))
+		return TRUE
+	return door_means_force >= max(BOT_STRONG_FORCE, A.damage_deflection)
 
 // Gets a carried fire axe into the ACTIVE hand and two-hand wielded (force 24; unwielded
 // it's only 5, useless for smashing). wield() (twohanded.dm) needs the other hand empty.
@@ -2113,6 +2172,12 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	if(locate(/obj/machinery/door) in T)
 		for(var/obj/machinery/door/D in T)
 			if(D.density)
+				// A windoor or a border firelock shuts one edge of its tile (windowdoor.dm CanPass()): stepped on to from another side, it's
+				// not in the way, and leaving by its edge is the next step's (real_move_blocker() below, CheckExit()). Read as shut, the
+				// Command Desk's windoor turned back everybody walking along the desk on MetaStation from the open side: "Command Desk won't
+				// open for me", 21 walks ended in 12 Bot Shifts (mule3).
+				if((D.flags_1 & ON_BORDER_1) && !(get_dir(T, here) & D.dir))
+					continue
 				bot_log_verbose(src, "obstruction check: door [D] @ [bot_coord(T)] is dense - clearing")
 				if(!clear_one_blocker(D))
 					return handle_blocker_failure(D)
@@ -2150,6 +2215,11 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		if(istype(station_bot, /mob/living/simple_animal/bot/mulebot) && smash_mule(station_bot))
 			return FALSE
 		if(istype(station_bot, /mob/living/simple_animal/bot/mulebot) || station_bot.anchored)
+			// Room beside it: walked round, as a player walks round a cart stood in a wide hall. One stood still on its way somewhere (finding
+			// its route again, or held up) isn't parked to the route search (bot_parked_mule()), so the route went through it, three tries in
+			// as many ticks and given up, the Cargo Bay wide open beside it (Bot Shift blockers4 run4, Parker Osei).
+			if(station_bot != pursue_target && go_round(station_bot, T))
+				return FALSE
 			bot_log_verbose(src, "obstruction check: [station_bot] won't be got past - another way round")
 			return handle_blocker_failure(station_bot)
 		var/old_intent = owner.a_intent
@@ -2179,7 +2249,11 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 			return FALSE
 		// Somebody walking on themselves isn't asked to step aside: the two swap places, as people do in a corridor (make_way_through(), bot_movement.dm;
 		// living.dm MobBump()). Asked, every pair of crew who met in a hall had one stop and say sorry: 1,600 bumps a shift (bm5_ev1 run8).
-		if(other && !other_busy && other.is_walking_on())
+		// Not with this one in a fight: it keeps to harm intent (make_way_through()), and a swap is help intent on both sides, so it never came.
+		if(other && !other_busy && !busy && other.is_walking_on())
+			return FALSE
+		// Room to go round them: a step beside them, as a player walks round somebody stood in a hall
+		if(person != pursue_target && person != attacker && go_round(person, T))
 			return FALSE
 		if(other && !other_busy)
 			var/turf/was = get_turf(person)
@@ -2190,8 +2264,79 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		if(LAZYACCESS(failed_blockers, person))
 			LAZYSET(failed_blockers, person, world.time + BOT_PERSON_BLOCK_REST) //a person moves on: a few seconds, not the minutes a locked door gets
 		return
+	// Some other creature in the way that the walk into it didn't swap with or push along (living/MobBump(): a pet on help intent swaps, a
+	// hostile one is on harm intent). It was "nothing bot AI knows how to clear" and the step was tried for ever: an exploring cook stood
+	// 502 seconds in the doorway of a space ruin, Kitty Den, its Cat Surgeon stood still in the way (Bot Shift blockers2 run7, Alex Reyes).
+	var/mob/living/creature = blocker
+	if(istype(creature) && isturf(creature.loc))
+		// A monster walked up to goes for whoever it is, as it does a player (goals/monster_response.dm). Its AI was parked: nobody's client on
+		// its level when it last looked (AI_Z_OFF), and the bot crew getting there later doesn't wake it (goals/ghost_roles.dm wakes only the idle).
+		// Woken, the fight is the ordinary one, gone for by whoever would go for a monster, or come to them when it comes at them.
+		if(bot_is_monster(creature))
+			if(bot_wake_creature(creature))
+				bot_log(src, "MONSTER: [creature] stood in my way at [bot_coord(T)] - it's woken up")
+			if(takes_on_monster())
+				bot_log(src, "MONSTER: going for [creature], it's in my way")
+				on_attacked(creature, "stepped in", null)
+				return FALSE
+		else if(creature != pursue_target && go_round(creature, T)) //not past a monster: it's woken, and it's given way to
+			return FALSE
+		. = handle_blocker_failure(creature)
+		if(LAZYACCESS(failed_blockers, creature))
+			LAZYSET(failed_blockers, creature, world.time + BOT_PERSON_BLOCK_REST) //a creature wanders off too
+		return
 	bot_log_verbose(src, "obstruction check: blocker [blocker] isn't an /obj - nothing bot AI knows how to clear")
 	return FALSE
+
+/// Whether a step from one tile to the next one, straight or diagonal, can be made with `shut` (somebody's tile) in the way. A diagonal step
+/// is two straight ones, by either corner (atom/movable/Move()): one corner that's open and gets it there will do.
+/datum/bot_brain/proc/step_goes(turf/from, turf/dest, turf/shut)
+	if(!from || !dest || dest.density || get_dist(from, dest) != 1)
+		return FALSE
+	if(from.x == dest.x || from.y == dest.y)
+		return !real_move_blocker(from, dest)
+	for(var/turf/corner in list(locate(dest.x, from.y, from.z), locate(from.x, dest.y, from.z)))
+		if(corner != shut && !corner.density && !real_move_blocker(from, corner) && !real_move_blocker(corner, dest))
+			return TRUE
+	return FALSE
+
+/// A step round somebody (or some creature) stood on the next tile of the walk: onto a free tile beside the bot that's next to where the
+/// way goes on after them, and that tile dropped from the route. Routes don't keep off people (the station picture has none in it), so
+/// one stood still in a hall was walked into, asked to move, and given up on after three tries, wide hall or not: 650 of the 918
+/// give-ups of 12 Bot Shifts were somebody in the way (blockers3), most of them standing still. TRUE if it stepped.
+/datum/bot_brain/proc/go_round(mob/living/blocker, turf/T)
+	if(owner.pulling || owner.buckled || length(current_path) < 2 || current_path[1] != T)
+		return FALSE //something in tow goes where the bot went (haul_waits_on()); T the last tile is where it's going, nothing to go round to
+	var/turf/here = get_turf(owner)
+	var/turf/best = round_tile(here, T, current_path[2])
+	if(!best)
+		return FALSE
+	owner.Move(best, get_dir(here, best))
+	if(get_turf(owner) != best)
+		return FALSE
+	bot_log_verbose(src, "obstruction check: round [blocker] at [bot_coord(T)], by [bot_coord(best)]")
+	current_path.Cut(1, 2) //their tile: the next step is the one after it, beside the bot now (or the tile it's on)
+	if(length(current_path) && current_path[1] == best)
+		current_path.Cut(1, 2)
+	return TRUE
+
+/// The free tile beside `here` to go round `T` (the tile somebody stands on) by, next to `after`, the walk's tile after theirs: null when
+/// there's no room. A straight step if there's one, on to `after` itself if it can.
+/datum/bot_brain/proc/round_tile(turf/here, turf/T, turf/after)
+	if(!here || !T || !after || after.z != here.z || get_dist(T, after) > 1)
+		return null
+	var/best_score
+	for(var/turf/open/S in orange(1, here))
+		if(S == T || get_dist(S, after) > 1 || S.density || (isspaceturf(S) && !isspaceturf(here)) || is_blocked_turf(S, TRUE) || bot_turf_is_deadly(S) || (locate(/mob/living) in S))
+			continue
+		// Both steps real ones, their tile shut: beside somebody stood in a doorway the way on is a diagonal into it, a wall at one corner
+		// and them at the other, and a bot that went round to there stood stuck against both (gym "let out of a room with a lobby")
+		if(!step_goes(here, S, T) || (S != after && !step_goes(S, after, T)))
+			continue
+		var/score = get_dist(S, after) * 10 + (get_dir(here, S) in GLOB.diagonals)
+		if(!. || score < best_score)
+			. = S
+			best_score = score
 
 
 // clear_one_blocker() failing doesn't necessarily mean the pursuit is doomed - it might

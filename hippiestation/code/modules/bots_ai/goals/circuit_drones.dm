@@ -24,6 +24,8 @@
 /// Between two looks for an armed drone in sight, and between two shouts about one.
 #define BOT_DRONE_LOOK_GAP (1 SECONDS)
 #define BOT_DRONE_SHOUT_GAP (20 SECONDS)
+/// How long the drone waits in the bag when there's no way to the target from where it is (a cell in the Brig).
+#define BOT_DRONE_NO_WAY_WAIT (30 SECONDS)
 
 /datum/bot_brain
 	/// The kind of drone it's going to send after its target ("delivery_drone" or "hunter_drone"), and since when.
@@ -37,6 +39,8 @@
 	/// Drones let go so far: two, then it does it itself.
 	var/drones_sent = 0
 	var/next_drone_look = 0
+	/// No way to the target from here (a cell in the Brig): the drone stays in the bag till then.
+	var/drone_no_way_until = 0
 	/// When it can next shout about one.
 	var/next_drone_shout = 0
 
@@ -168,6 +172,8 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 		return FALSE
 	var/obj/item/electronic_assembly/drone/made = carried_drone()
 	if(made)
+		if(world.time < drone_no_way_until)
+			return null
 		return new /datum/bot_goal/release_drone(made, V)
 	// Its payload, off the uplink: a minibomb for a delivery, the mini crossbow for a hunter. The crossbow is dearer; short of crystals,
 	// a delivery it is.
@@ -251,6 +257,12 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 	if(D in bot.owner.GetAllContents())
 		if(dist > BOT_DRONE_RELEASE_RANGE || !(V in view(BOT_DRONE_RELEASE_RANGE, bot.owner)))
 			bot.pursue(V, "follow")
+			// No way to them (a cell in the Brig): the drone waits a while in the bag. It was after them a search a second for the step's 150
+			// clicks, goal after goal: 71 of the 128 repeated "no path" lines of 12 Bot Shifts (blockers4 run2, Quinn Larsen).
+			if(bot.no_way_to(V))
+				bot_log(bot, "no way to [V] from here - the drone can wait")
+				bot.drone_no_way_until = world.time + BOT_DRONE_NO_WAY_WAIT
+				return FALSE
 			wait_for = 10
 			return TRUE
 		bot.stop_pursuit()
@@ -353,3 +365,4 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 #undef BOT_DRONE_RELEASE_RANGE
 #undef BOT_DRONE_LOOK_GAP
 #undef BOT_DRONE_SHOUT_GAP
+#undef BOT_DRONE_NO_WAY_WAIT

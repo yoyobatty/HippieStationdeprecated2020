@@ -117,6 +117,13 @@ GLOBAL_LIST_INIT(bot_round_machines, list(
 			tries = 0
 			return TRUE
 		bot.pursue(M, "follow", force = TRUE) //not "goal": that one's arrival ends the step (on_goal_pursuit_finished())
+		// No way to it at all (a Security Post in another department, for a Warden whose card doesn't open it): on to the next straight away.
+		// Four searches a stop, each found nothing, a round after round: 580 of the repeated "no path" searches in 12 Bot Shifts (mule3).
+		if(bot.no_way_to(M))
+			at++
+			tries = 0
+			wait_for = 2
+			return TRUE
 		wait_for = 10
 		return TRUE
 	bot.owner.face_atom(M)
