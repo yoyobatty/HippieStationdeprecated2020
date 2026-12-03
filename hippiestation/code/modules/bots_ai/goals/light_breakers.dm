@@ -138,6 +138,7 @@
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "putting the lights back on"
+	let_in_on_errand = TRUE //bot_doors.dm: the door the AI opens for it is its way in
 	/// Where to stand to ask the AI to open up, and the door: null if there's no asking to be done
 	var/turf/door_step
 	var/datum/weakref/door_ref
@@ -164,29 +165,72 @@
 		. += S
 	// Behind doors it doesn't open, or the way in turned out shut when it got there: to the door, and the AI is asked to open it, as
 	// a player asks
-	if(door_step && door_ref?.resolve())
+	var/obj/machinery/door/airlock/first = door_ref?.resolve()
+	if(door_step && first)
 		var/datum/bot_strategy/light_breaker/S = new
 		var/datum/bot_step/move_to/to_door = new
 		to_door.step_target = door_step
-		S.steps = list(to_door, new /datum/bot_step/paced/ask_ai_to_open(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/reset_light_breaker())
+		var/datum/bot_step/paced/ask_ai_to_open/ask = new
+		ask.asking_at = door_ref
+		S.steps = list(to_door, ask)
+		// The department's door gets it in, and the room's own is shut to it too (Cargo's front door, then the Quartermaster's
+		// Office): asked at in turn. Batch mule1 (2026-12-03, an AI aboard): the AI opened Cargo Office or the Morgue for engineer after
+		// engineer, who found the room's own door shut past it and gave the job up.
+		var/list/inner = bot.breaker_inner_door(target, first)
+		if(inner)
+			var/datum/bot_step/move_to/to_inner = new
+			to_inner.step_target = inner[1]
+			var/datum/bot_step/paced/ask_ai_to_open/ask_inner = new
+			ask_inner.asking_at = WEAKREF(inner[2])
+			S.steps += list(to_inner, ask_inner)
+		S.steps += list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/reset_light_breaker())
 		. += S
 
-/// At a door its ID doesn't open: asks the AI over the radio, with what it's for, and waits for that door to open. Twice at most, a
-/// little apart, then it gives the job up for now.
+/// The APC's room's own door past `first` (a door into its department), if its ID doesn't open that one either: list(the floor outside
+/// it, the door), or null. Null as well for a room with a door its ID opens, or none: the department's door is all it needs.
+/datum/bot_brain/proc/breaker_inner_door(obj/machinery/power/apc/A, obj/machinery/door/airlock/first)
+	var/area/room = get_area(A)
+	if(!room || get_area(first) == room)
+		return null
+	var/obj/item/card/id/I = route_card()
+	var/obj/machinery/door/airlock/best
+	var/turf/best_spot
+	for(var/obj/machinery/door/airlock/D in room)
+		if(QDELETED(D) || istype(D, /obj/machinery/door/airlock/external))
+			continue
+		if(D.check_access(I))
+			return null
+		for(var/direction in GLOB.cardinals)
+			var/turf/T = get_step(D, direction)
+			if(!isopenturf(T) || get_area(T) == room || is_blocked_turf(T, TRUE))
+				continue
+			if(!best || get_dist(D, first) < get_dist(best, first))
+				best = D
+				best_spot = T
+	return best ? list(best_spot, best) : null
+
+/// At a door its ID doesn't open: asks the AI over the radio, with what it's for, presses the door's request, and waits for that door to
+/// open. Twice at most on the radio, a little apart, then it gives the job up for now.
 /datum/bot_step/paced/ask_ai_to_open
 	max_clicks = 4
 	var/until = 0
 	var/asked_at = -INFINITY
 	var/asks = 0
+	var/pressed = FALSE
+	/// The door it asks at (a weakref): the goal's, or the room's own past it
+	var/datum/weakref/asking_at
 
 /datum/bot_step/paced/ask_ai_to_open/start(datum/bot_brain/bot)
 	until = world.time + 70 SECONDS
 	asked_at = -INFINITY
 	asks = 0
+	pressed = FALSE
 	return TRUE
 
 /// The door it's asking at, or null
 /datum/bot_step/paced/ask_ai_to_open/proc/door(datum/bot_brain/bot)
+	if(asking_at)
+		return asking_at.resolve()
 	var/datum/bot_goal/reset_light_breaker/G = bot.current_goal
 	return istype(G) ? G.door_ref?.resolve() : null
 
@@ -195,7 +239,15 @@
 	var/obj/machinery/door/airlock/D = door(bot)
 	if(world.time > until || !D || QDELETED(D) || !D.density)
 		return FALSE //open: in (another door near it, the one it came through, doesn't count)
-	if(asks < 2 && world.time > asked_at + 30 SECONDS)
+	var/radio = bot.radio_works()
+	// The door's request too (alt-click, hippiestation airlock.dm), a beat after asking, as ask_ai_for_door presses it (goals/repair_damage.dm):
+	// the AI hears it with no radio between them, and it spoke on the radio with no headset on before
+	if(!pressed && (asks || !radio) && world.time > asked_at + 5 SECONDS)
+		pressed = TRUE
+		bot.press_door_request()
+		wait_for = 10
+		return TRUE
+	if(radio && asks < 2 && world.time > asked_at + 30 SECONDS)
 		asked_at = world.time
 		asks++
 		var/area/room = get_area(bot.current_goal?.target)
@@ -210,6 +262,11 @@
 /datum/bot_step/paced/ask_ai_to_open/finish(datum/bot_brain/bot)
 	var/obj/machinery/door/airlock/D = door(bot)
 	if(D && !QDELETED(D) && !D.density)
+		// Its way in for the walk after (let_in_door_now(), bot_doors.dm), as ask_ai_for_door's (goals/repair_damage.dm): the route search
+		// keeps to the doors its own ID opens, and found "no path" in through the door the AI had just opened. Batch mule1 (2026-12-03, an
+		// AI aboard): 193 light breakers given up that way, the AI opening Cargo Office for engineer after engineer.
+		bot.let_in_door = REF(D)
+		bot.let_in_until = world.time + 20 SECONDS
 		bot_log(bot, "[D] opened for it: in to [bot.current_goal?.target]")
 		return GOAL_STEP_SUCCESS
 	bot_log(bot, "asked the AI to open [D || "the door"] for [bot.current_goal?.target] and nobody did")

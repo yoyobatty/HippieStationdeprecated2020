@@ -304,6 +304,7 @@
 			try_drift_back() //bot_hazards.dm: like putting itself out, not an errand
 			try_step_out_of_beam() //bot_hazards.dm
 			try_escape_zap() //bot_hazards.dm
+			try_step_out_of_mule_route() //bot_mule_traffic.dm
 			notice_open_canister() //foundation/threat_read.dm: getting out of a plasma leak, not an errand either
 			if(world.time >= next_air_check_time)
 				next_air_check_time = world.time + 10
@@ -351,6 +352,8 @@
 	if(try_step_out_of_beam()) //bot_hazards.dm
 		return
 	if(try_escape_zap()) //bot_hazards.dm
+		return
+	if(try_step_out_of_mule_route()) //bot_mule_traffic.dm: stood in a MULE's way
 		return
 	if(notice_open_canister()) //foundation/threat_read.dm
 		return

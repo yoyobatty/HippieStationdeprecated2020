@@ -27,7 +27,9 @@ Read this first if a bot says something odd, repeats itself, won't answer, or st
   riot. A chaos director starts a quarrel, brawl, pickpocket or riot every 3 to 7 minutes. The Clown throws pies, draws on the floor, leaves
   a banana skin and hides in lockers.
 - **Engineers and tripped lights.** An engineer who knows a room's lighting has been switched off (the shift notes say which department)
-  walks to each of its APCs and sets Lighting back to Auto, asking the AI to open doors its ID won't.
+  walks to each of its APCs and sets Lighting back to Auto, asking the AI to open doors its ID won't: on the radio and with the door's
+  request, at the department's door and then the room's own if that's shut to it too (Cargo's, then the Quartermaster's Office). A door
+  opened for it is its way in for that walk (`let_in_door`, `bot_doors.dm`).
 
 ## Files
 

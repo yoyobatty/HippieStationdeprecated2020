@@ -66,8 +66,11 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 		return
 	if(alarmsource && alarmsource.z != owner.z)
 		return
-	bot_log(src, "noticed an atmosphere alarm in [A.name] - heading over to check it")
-	try_contamination_round()
+	// Dead or out cold, it hears nothing and goes nowhere: a dead engineer "heading over" to five alarms (batch mule3 run12, 2026-12-03)
+	if(owner.stat != CONSCIOUS)
+		return
+	if(try_contamination_round())
+		bot_log(src, "noticed an atmosphere alarm in [A.name] - heading over to check it")
 
 // Deliberately a no-op - unlike the AI/drones/consoles (which show a running list of
 // active alarms that need to visibly clear), this bot doesn't track "which alarms are

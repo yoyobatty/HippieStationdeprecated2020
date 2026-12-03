@@ -937,6 +937,127 @@
 		return BOT_GYM_FAIL
 	return world.time > start_time + 15 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+// Behind a door the engineer's ID doesn't open, an AI aboard: it asks, the AI opens up, and it goes in. Batch mule1 (2026-12-03, an AI
+// aboard): the AI opened Cargo Office for engineer after engineer, each found "no path" in through the open door and gave the job up,
+// 193 times in twelve shifts. Station-wide, by name alone ("lights out behind a door"): an AI answers every arena.
+/datum/bot_scenario/duty/light_breaker/behind_door
+	name = "lights out behind a door its ID doesn't open: the AI opens up, and the engineer goes in and sets it to auto"
+	desc = "The same room behind a door that opens for Cargo, an engineer with Engineering access and an AI aboard, handed the job with the door to ask at (in a round the duty finds both: in the gym it looks only at the room the bot is in). The engineer asks the AI, the AI opens the door, and it goes in and puts the lighting back to auto, rather than find no way in through the open door and give the job up."
+	station_wide = TRUE
+	time_limit = 90 SECONDS
+	max_goal_attempts = 1
+	// Room enough outside (over BOT_SHUT_IN_TILES) that the bot isn't shut in: shut in, any open door is a way through, and the round's
+	// "no path" in through the door the AI had opened never showed here
+	layout = list(
+		"#############",
+		"#.......#####",
+		"#.......#####",
+		"#.......#####",
+		"#.......#####",
+		"#.......#####",
+		"#.......#####",
+		"#.......#####",
+		"#.......#####",
+		"#.......#####",
+		"#B......Dqqa#",
+		"#############")
+	var/mob/living/silicon/ai/ai
+	/// The dark room past the door: the door, its two tiles and the APC
+	var/area/room
+
+/datum/bot_scenario/duty/light_breaker/behind_door/setup()
+	..()
+	room = new /area/bot_gym_dark_room
+	for(var/turf/T as anything in markers["D"] + markers["q"] + markers["a"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		room.contents += T
+		T.change_area(old_area, room)
+	var/obj/machinery/door/airlock/door = locate() in first_marker("D")
+	door.req_access = list(ACCESS_CARGO)
+
+/// The job as the duty hands it over in a round: the APC, and the floor outside the door to ask the AI at
+/datum/bot_scenario/duty/light_breaker/behind_door/issue_goal()
+	goal_attempts++
+	var/turf/door_turf = first_marker("D")
+	var/obj/machinery/door/airlock/door = locate() in door_turf
+	var/datum/bot_goal/G = new /datum/bot_goal/reset_light_breaker(first_placed("a"), list(get_step(door_turf, WEST), door))
+	log_line("issuing goal [G.type] (attempt [goal_attempts]/[max_goal_attempts])")
+	if(!brain.assign_goal(G))
+		log_line("assign_goal refused")
+
+/datum/bot_scenario/duty/light_breaker/behind_door/post_spawn()
+	..()
+	ai = bot_make_silicon("AI") //goals/silicon.dm: as a round makes one, at the station's AI landmark
+	if(!ai)
+		return
+	var/datum/bot_silicon/ai/S = new(ai)
+	// An easygoing AI: a strict one (rolled at its first look) asks "What for?" at a pressed request, and the radio ask with the reason in
+	// it doesn't reach it from the gym's level
+	S.greeted = TRUE
+	S.strictness = 0.2
+
+/datum/bot_scenario/duty/light_breaker/behind_door/check()
+	if(!ai)
+		fail_reason = "no AI could be made"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("no path to"))
+		fail_reason = "found no way in through the door the AI opened"
+		return BOT_GYM_FAIL
+	return ..()
+
+/datum/bot_scenario/duty/light_breaker/behind_door/release_run()
+	if(!QDELETED(ai))
+		qdel(ai)
+	return ..()
+
+/// Two doors: the department's front door (Cargo's), a bit of its hall, then the dark room's own door (the Quartermaster's Office). The
+/// AI opens each in turn as it asks. Batch mule1 (2026-12-03): the AI opened Cargo Office or the Morgue for engineer after engineer, who
+/// found the room's own door shut past it and gave the job up. Station-wide, by name alone ("lights out behind two doors").
+/datum/bot_scenario/duty/light_breaker/behind_door/two_doors
+	name = "lights out behind two doors its ID doesn't open: the AI opens each as it asks, and the engineer sets it to auto"
+	desc = "Cargo's front door, a bit of hall, then the Quartermaster's Office door, neither opening for an engineer, an AI aboard. It asks at the first, goes through, asks at the second, and puts the lighting back to auto."
+	layout = list(
+		"###############",
+		"#.......#######",
+		"#.......#######",
+		"#.......#######",
+		"#.......#######",
+		"#.......#######",
+		"#.......#######",
+		"#.......#######",
+		"#.......#######",
+		"#.......#######",
+		"#B......Dppeqa#",
+		"###############")
+	var/area/hall
+
+/datum/bot_scenario/duty/light_breaker/behind_door/two_doors/setup()
+	..() //the front door, its two tiles and the APC in the dark room: the front door and the hall moved out to the department's hall
+	hall = new /area/bot_gym_department_hall
+	for(var/turf/T as anything in markers["D"] + markers["p"] + markers["e"])
+		var/area/old_area = T.loc
+		var/area/to_area = (T in markers["e"]) ? room : hall
+		old_area.contents -= T
+		to_area.contents += T
+		T.change_area(old_area, to_area)
+	var/obj/machinery/door/airlock/inner = new(first_marker("e"))
+	inner.req_access = list(ACCESS_QM)
+
+/// The department's hall between its front door and the dark room
+/area/bot_gym_department_hall
+	name = "Gym Department Hall"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/// The dark room's own area: an AI opens doors on the station, not in maintenance
+/area/bot_gym_dark_room
+	name = "Gym Dark Room"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
 // Coordinator, 2026-11-21: audit batch bm_final3 runs 2 and 4. A saboteur switched the loop off; the crystal was whole for minutes yet, the
 // emitters were to be stopped first, and with the suit only planned for a crystal losing integrity every engineer got "no path" to them.
 /datum/bot_scenario/suit_for_emitter/loop_off
@@ -1069,3 +1190,98 @@
 	bot.equip_to_slot_or_del(tank, ITEM_SLOT_SUITSTORE)
 	bot.internal = tank
 	bot.forceMove(first_marker("S"))
+
+/// Two engineers reach for one radiation suit (batch mule3 run12, 2026-12-03): the second took it out of the first one's hand, the first
+/// put it on anyway, and both wore it until a blast found it deleted on one of them ("The radiation suit taking damage after deletion").
+/// Somebody else who gets it first has it: the bot's reach comes too late, as a player's click would (on_another(), bot_items.dm).
+/datum/bot_scenario/one_suit_two_hands
+	name = "one suit, two hands: a radiation suit somebody else picks up first stays in their hand"
+	desc = "An engineer reaches for a radiation suit on the floor, and the man beside it picks it up during the reach. It doesn't come out of his hand."
+	job = "Station Engineer"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#Bk.#",
+		"#####")
+	var/mob/living/carbon/human/other
+	var/obj/item/clothing/suit/radiation/suit
+	var/reached_at
+
+/datum/bot_scenario/one_suit_two_hands/make_goal()
+	return null
+
+/datum/bot_scenario/one_suit_two_hands/post_spawn()
+	other = stand_in(first_marker("k"), "Perry Nakata")
+	suit = new(first_marker("k"))
+	reached_at = world.time
+	reach()
+
+/// The reach, and the other picking it up during its pause
+/datum/bot_scenario/one_suit_two_hands/proc/reach()
+	brain.next_click_time = world.time + 5 //a moment before the grab lands (human_pause())
+	INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, try_pickup_target), suit)
+	other.put_in_hands(suit)
+
+/datum/bot_scenario/one_suit_two_hands/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(suit))
+		fail_reason = "the suit's gone"
+		return BOT_GYM_FAIL
+	if(suit.loc == bot)
+		fail_reason = "took it out of [other]'s hand ([bot.wear_suit == suit ? "wearing it" : "holding it"]; his hand still holds it: [other.is_holding(suit)])"
+		return BOT_GYM_FAIL
+	if(world.time < reached_at + 2 SECONDS)
+		return BOT_GYM_PENDING
+	if(suit.loc == other && other.is_holding(suit) && bot.wear_suit != suit)
+		return BOT_GYM_PASS
+	fail_reason = "the suit's in [suit.loc]"
+	return BOT_GYM_FAIL
+
+/// The other way round: it has the suit in hand and goes to put it on, and somebody takes it out of its hand meanwhile
+/datum/bot_scenario/one_suit_two_hands/putting_on
+	name = "one suit, two hands: a radiation suit taken out of its hand as it goes to put it on isn't put on"
+	desc = "An engineer with a radiation suit in hand goes to put it on, and the man beside it takes the suit during the pause. It isn't put on from his hand."
+
+/datum/bot_scenario/one_suit_two_hands/putting_on/reach()
+	suit.forceMove(get_turf(bot))
+	bot.put_in_hands(suit)
+	brain.next_click_time = world.time + 5
+	INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, wear), suit, ITEM_SLOT_OCLOTHING)
+	if(bot.wear_suit == suit)
+		log_line("put on with no pause: nothing to take")
+		return
+	bot.temporarilyRemoveItemFromInventory(suit)
+	other.put_in_hands(suit)
+
+/// A dead engineer hears no alarms (batch mule3 run12, 2026-12-03: Emery Haldane, burned to death in Engineering, was "heading over" to
+/// five atmosphere alarms after). The station's alarm push goes to every engineer's brain (triggerAlarm(), respond_to_contamination.dm).
+/datum/bot_scenario/dead_hears_no_alarm
+	name = "a dead engineer hears no atmosphere alarm: no goal, no \"heading over\""
+	desc = "An engineer dies, and an atmosphere alarm goes off on its level. Nothing's taken up and nothing's said."
+	job = "Station Engineer"
+	time_limit = 5 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/rang_at
+
+/datum/bot_scenario/dead_hears_no_alarm/make_goal()
+	return null
+
+/datum/bot_scenario/dead_hears_no_alarm/post_spawn()
+	bot.death()
+	rang_at = world.time
+	brain.triggerAlarm("Atmosphere", arena_area, null, null)
+
+/datum/bot_scenario/dead_hears_no_alarm/check()
+	if(bot_transcript_said("heading over to check it"))
+		fail_reason = "heard it dead: \"heading over to check it\""
+		return BOT_GYM_FAIL
+	if(brain.current_goal)
+		fail_reason = "took up [brain.current_goal.type] dead"
+		return BOT_GYM_FAIL
+	if(world.time < rang_at + 2 SECONDS)
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS

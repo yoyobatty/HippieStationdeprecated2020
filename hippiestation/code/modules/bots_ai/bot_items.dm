@@ -398,11 +398,17 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(!I || QDELETED(I))
 		bot_log_verbose(src, "try_pickup_target: [I] is null or deleted")
 		return FALSE
+	if(on_another(I))
+		bot_log_verbose(src, "try_pickup_target: [I] is on [I.loc]")
+		return FALSE
 	if(get_dist(owner, get_turf(I)) > 1)
 		bot_log_verbose(src, "try_pickup_target: [I] is out of reach ([get_dist(owner, get_turf(I))] tiles)")
 		return FALSE
 	human_pause(I) //bot_human.dm - one pickup per click, not a handful in the same instant
 	if(QDELETED(I))
+		return FALSE
+	if(on_another(I)) //somebody else picked it up first: a player too late to it misses it
+		bot_log(src, "[I.loc] got [I] first")
 		return FALSE
 	// The pause sleeps, and the bot may have been walked on in the meantime (a new wander leg, the next
 	// step of a route) - telemetry caught items being taken from two and three tiles away. Out of reach
@@ -415,7 +421,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	make_room_for_item(wanted)
 	if(held_item_count() < held_before) //something put away or set down for it: an input of its own, and the pickup is the next (bot_human.dm)
 		hand_beat()
-		if(QDELETED(I) || get_dist(owner, get_turf(I)) > 1)
+		if(QDELETED(I) || get_dist(owner, get_turf(I)) > 1 || on_another(I))
 			return FALSE
 		owner.face_atom(get_turf(I))
 	// No hand free (both full with tools it keeps hold of, or one arm gone and the other full): stow_item() puts one thing away first, an
@@ -423,7 +429,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(I.loc != owner && I.loc?.loc != owner && !owner.handcuffed && (owner.mobility_flags & MOBILITY_PICKUP) && use_a_working_hand() && owner.get_active_held_item() && !hand_free_for_pickup())
 		if(put_away(owner.get_active_held_item()))
 			hand_beat()
-			if(QDELETED(I) || get_dist(owner, get_turf(I)) > 1)
+			if(QDELETED(I) || get_dist(owner, get_turf(I)) > 1 || on_another(I))
 				return FALSE
 			owner.face_atom(get_turf(I))
 	if(!stow_item(I))
@@ -433,6 +439,12 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	tidy_hands_at = max(tidy_hands_at, world.time + rand(20, 50)) //a look at it in hand before it's put away (tidy_hands(), bot_human.dm)
 	bot_log(src, "picked up [I]")
 	return TRUE
+
+/// In somebody else's hands or on them. Taken or put on from there, it leaves their slot still holding it: two engineers grabbed one
+/// radiation suit in the same moment, the second took it out of the first one's hand, the first put it on anyway, and both wore it
+/// until it burned (batch mule3 run12, "The radiation suit taking damage after deletion" when a blast hit the other).
+/datum/bot_brain/proc/on_another(obj/item/I)
+	return ismob(I?.loc) && I.loc != owner
 
 // Item-in-hand-on-atom interaction (emag, brute force, etc.) - melee_attack_chain()
 // is the same engine entry point real clicks funnel through, already used by other
@@ -1467,6 +1479,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 // this instead of calling equip_to_slot_if_possible() directly.
 /// Puts W on in `slot`, what was in that slot going in the bag first. Every equip goes through this: equip_to_slot_if_possible() refuses a slot that's taken.
 /datum/bot_brain/proc/equip_displacing(obj/item/W, slot)
+	if(on_another(W))
+		return FALSE
 	swap_out_worn(owner.get_item_by_slot(slot), W) //bot_human.dm - into the bag, not onto the floor
 	return owner.equip_to_slot_if_possible(W, slot, FALSE, TRUE, TRUE)
 
@@ -2132,6 +2146,9 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	// so the route round it is looked for after a try or two rather than walking into it for ever.
 	var/mob/living/simple_animal/bot/station_bot = blocker
 	if(istype(station_bot) && isturf(station_bot.loc))
+		// In a hurry on the wrong side of the law, or in real danger, with something heavy to hand: smashed out of the way (bot_mule_traffic.dm)
+		if(istype(station_bot, /mob/living/simple_animal/bot/mulebot) && smash_mule(station_bot))
+			return FALSE
 		if(istype(station_bot, /mob/living/simple_animal/bot/mulebot) || station_bot.anchored)
 			bot_log_verbose(src, "obstruction check: [station_bot] won't be got past - another way round")
 			return handle_blocker_failure(station_bot)

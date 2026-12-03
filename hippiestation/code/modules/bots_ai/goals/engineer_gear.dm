@@ -99,6 +99,8 @@
 	if(!ready_in_hand(I))
 		return FALSE
 	human_pause(owner)
+	if(QDELETED(I) || !owner.is_holding(I)) //taken out of its hand meanwhile (on_another(), bot_items.dm)
+		return FALSE
 	swap_out_worn(owner.get_item_by_slot(slot), I)
 	if(!owner.equip_to_slot_if_possible(I, slot, FALSE, TRUE, TRUE))
 		return FALSE

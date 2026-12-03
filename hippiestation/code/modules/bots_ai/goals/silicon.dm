@@ -336,6 +336,7 @@ GLOBAL_LIST_INIT(bot_borg_modules, list(/obj/item/robot_module/medical, /obj/ite
 	if(subverted())
 		return //no doors for the crew, no callouts, no bodies reported: only its law's people, when they ask (heard())
 	open_doors_for_those_shut_in()
+	watch_turret_visitors() //goals/silicon_ai_turrets.dm: the satellite's turrets off for crew with business there
 	run_sleepers() //bot_claims.dm
 	watch_the_cameras()
 	read_the_crew_monitor()

@@ -1090,6 +1090,12 @@
 	if(state == BOT_STATE_ARREST && world.time < minor_door_wait_until)
 		schedule_step(max(2, minor_door_wait_until - world.time))
 		return
+	// A MULE on the move ahead of it or coming at it (bot_mule_traffic.dm): walked behind, or stepped out of the way of
+	if(mule_traffic())
+		return
+	// Short of a room whose AI turrets are on (goals/silicon_ai_turrets.dm): held there for the AI to turn them off, not walked into
+	if(turret_hold())
+		return
 	// Climbing out of a pool (pool_main.dm) needs a dedicated ~2 second do_mob()
 	// channel (try_escape_pool(), bot_items.dm, called every process() tick while
 	// still swimming), and a do_mob() channel cancels the instant the user's state
@@ -1350,6 +1356,9 @@
 	// Letting somebody have the tile it was just swapped off (yields_tile()): a wait, not being stuck, and not a reason to reroute
 	if(yields_tile(expected_node))
 		schedule_step(BOT_STEP_WAIT)
+		return
+	// A MULE that came on to the tile as it stepped (bot_mule_traffic.dm): the same wait or step aside, not being stuck
+	if(mule_traffic())
 		return
 
 	// Fully mobile per every check above, yet the last attempt still didn't move it -
