@@ -1190,6 +1190,17 @@
 					LAZYSET(failed_areas, AR, world.time + BOT_STROLL_AREA_AVOID)
 				failed_wander_spot = get_turf(target)
 				bot_log(src, "couldn't reach [target] @ [bot_coord(get_turf(target))] in [AR], [room_it_is_in ? "trying another spot" : "avoiding it for a while"][last_path_fail_reason ? " ([last_path_fail_reason])" : ""]")
+				if(findtext(last_path_fail_reason, "no path found"))
+					if(stroll_pocket && world.time < stroll_pocket_until && stroll_pocket[get_turf(target)])
+						// The route search knows what the measure doesn't: a medic burnt in Port Maintenance had a pocket of 1,123 tiles
+						// past a firelock with fire beyond it, and five picks in it with no path in a row (Bot Shift blockers10 run12, Jo
+						// Sandoval). The search that found none keeps its region (known_out_of_reach() leaves out the rest); a second miss
+						// all the same and it's the station again, with no measuring for a minute.
+						if(++stroll_pocket_misses >= 2)
+							stroll_pocket = null
+							stroll_pocket_checked_at = world.time + 50 SECONDS
+					else
+						measure_stroll_pocket() //cut off somewhere too big to be shut in: the next picks are in here
 				try_next_wander_candidate()
 		if("item")
 			if(success)
@@ -1283,16 +1294,110 @@
 		bot_log(src, "wandering to [inside] @ [bot_coord(inside)] ([get_area_name(inside)]), shut in here")
 		pursue(inside, "wander")
 		return
-	var/turf/T = prob(BOT_STROLL_POI_PERCENT) ? pick_poi_destination() : pick_local_destination()
-	if(!T)
-		T = pick_local_destination()
-	if(kept_out_of(T))
-		T = null
+	// Cut off somewhere too big to count as shut in (is_shut_in()'s few dozen tiles): a pick that found no way there measured the tiles it
+	// can get to (measure_stroll_pocket()), and while it's in them its picks are among them. Between the firelocks a traitor's plasma fire
+	// brought down, a bot in a pocket of maintenance, a storeroom and a stretch of hallway picked across the station 238 times in four
+	// minutes of the log's clock, every pick a route search for "no path", and paced the three tiles its nearby picks reached (Bot Shift
+	// blockers9 run2, Jamie Novak).
+	var/list/pocket = stroll_pocket_here()
+	if(pocket)
+		var/turf/spot
+		for(var/i in 1 to 8) //no route searched for these: a few looks at once, not a pick of the twelve each
+			var/turf/T = pick(pocket)
+			if(T != get_turf(owner) && T != failed_wander_spot && is_wanderable_turf(T) && !kept_out_of(T) && wander_area_ok(get_area(T)) && !known_out_of_reach(T))
+				spot = T
+				break
+		if(!spot)
+			try_next_wander_candidate()
+			return
+		bot_log(src, "wandering to [spot] @ [bot_coord(spot)] ([get_area_name(spot)]), cut off here")
+		pursue(spot, "wander")
+		return
+	// Nor somewhere a search from here that found no way went everywhere it could without reaching (known_out_of_reach()): cut off from
+	// more of the station than a pocket holds, a bot behind a plasma fire's firelocks picked across the station 375 times, each a pick of
+	// the twelve spent on "no path" (Bot Shift blockers11 run2, Corey Ishikawa). A few looks for one, not a pick each.
+	var/turf/T
+	for(var/look in 1 to 4)
+		T = prob(BOT_STROLL_POI_PERCENT) ? pick_poi_destination() : pick_local_destination()
+		if(!T)
+			T = pick_local_destination()
+		if(kept_out_of(T) || (T && known_out_of_reach(T)))
+			T = null
+		if(T)
+			break
 	if(!T)
 		try_next_wander_candidate()
 		return
 	bot_log(src, "wandering to [T] @ [bot_coord(T)] ([get_area_name(T)])")
 	pursue(T, "wander")
+
+/// More tiles than this to get to is the station, or enough of it to stroll about as usual (measure_stroll_pocket()).
+#define BOT_STROLL_POCKET_TILES 1500
+/// How long a measured pocket keeps the strolls in it before the station is tried again.
+#define BOT_STROLL_POCKET_KEEP (1 MINUTES)
+
+/datum/bot_brain
+	/// The tiles it can get to (turf -> TRUE) when they're too many to be shut in among and too few to be the station: cut off by
+	/// firelocks, a breach, doors its ID doesn't open (measure_stroll_pocket()). Its strolls keep to them till stroll_pocket_until.
+	var/list/stroll_pocket
+	var/stroll_pocket_until = 0
+	/// When the pocket was last measured: once in a while, however many picks fail.
+	var/stroll_pocket_checked_at = -1000
+	/// Picks in the pocket that found no path all the same (on_pursuit_finished()): two and it's let go.
+	var/stroll_pocket_misses = 0
+
+/// The pocket its strolls keep to: while it's in it and the look stands, else null.
+/datum/bot_brain/proc/stroll_pocket_here()
+	if(!stroll_pocket || world.time >= stroll_pocket_until)
+		return null
+	if(!stroll_pocket[get_turf(owner)])
+		stroll_pocket = null //out of it: the station again
+		return null
+	return stroll_pocket
+
+/// Whether a search from where it stands that found no way, a few seconds ago, already went everywhere it could and never reached `T`
+/// (region_floods, bot_pathing_permissive.dm): a pocket pick there would be another search for "no path".
+/datum/bot_brain/proc/known_out_of_reach(turf/T)
+	var/turf/here = get_turf(owner)
+	for(var/rules in region_floods)
+		var/list/known = region_floods[rules]
+		if(world.time <= known[2] && path_region_has(known[1], here) == 1 && path_region_has(known[1], T) == 0)
+			return TRUE
+	return FALSE
+
+/// A stroll found no way to where it picked: the tiles it can walk to by doors its own ID opens, is_shut_in()'s flood (bot_doors.dm) out to
+/// BOT_STROLL_POCKET_TILES and on through hallways. Fewer than that is a pocket cut off from the rest of the station, and the strolls keep
+/// to it for BOT_STROLL_POCKET_KEEP (try_next_wander_candidate()). Measured at most every ten seconds.
+/datum/bot_brain/proc/measure_stroll_pocket()
+	if(world.time < stroll_pocket_checked_at + 10 SECONDS)
+		return
+	stroll_pocket_checked_at = world.time
+	var/turf/start = get_turf(owner)
+	if(!start || is_shut_in()) //shut in: its picks are among shut_in_region already
+		return
+	var/obj/item/card/id/id_card = route_card()
+	var/simulated_only = !can_path_through_space()
+	var/was = pathing_no_tailgating
+	pathing_no_tailgating = TRUE
+	measuring_shut_in = TRUE
+	var/region = PATH_ENGINE_FALLBACK
+	if(path_engine_takes_flood(/turf/proc/bot_reachable_strict))
+		region = path_engine_shut_in(owner, start, id_card, simulated_only, BOT_STROLL_POCKET_TILES, FALSE)
+	if(region == PATH_ENGINE_FALLBACK)
+		region = is_shut_in_dm(start, id_card, simulated_only, FALSE, BOT_STROLL_POCKET_TILES)
+	pathing_no_tailgating = was
+	measuring_shut_in = FALSE
+	var/list/tiles = region
+	if(!islist(tiles) || length(tiles) < 2)
+		stroll_pocket = null
+		return
+	stroll_pocket = tiles
+	stroll_pocket_until = world.time + BOT_STROLL_POCKET_KEEP
+	stroll_pocket_misses = 0
+	bot_log(src, "cut off: [length(tiles)] tiles I can get to from here - strolling about them for now")
+
+#undef BOT_STROLL_POCKET_TILES
+#undef BOT_STROLL_POCKET_KEEP
 
 /// The timer of the cell this turf is inside, running or not (bot_get_cell_interior(), goals/security_patrol.dm); null if it's in none.
 /datum/bot_brain/proc/cell_timer_at(turf/T)

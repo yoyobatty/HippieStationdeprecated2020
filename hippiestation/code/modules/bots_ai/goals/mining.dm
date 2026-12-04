@@ -274,10 +274,13 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			bot.mining_gear_blocked_until = world.time + BOT_MINER_GEAR_REST
 			return FALSE
 		return TRUE
+	// Up from a trip that came to nothing: not straight back down (note_trip_home()), nor dressed for it until the rest is over. Dressed
+	// first, it had the tank out of the bag into a hand, put it away between jobs (tidy_hands()), out again at the next look, 21 times in
+	// two rests (Bot Shift blockers9 run11, Avery Solano, 03:47:41 and 03:48:21).
+	if(bot.miner_resting())
+		return FALSE
 	if(!bot.ready_for_lavaland())
 		return bot.assign_goal(new /datum/bot_goal/dress_for_lavaland())
-	if(bot.miner_resting())
-		return FALSE //up from a trip that came to nothing: not straight back down (note_trip_home())
 	if(bot.mech_take_down()) //goals/mining_mech.dm: the Ripley aboard first, while the shuttle's in
 		return TRUE
 	// A tank under half is filled before it goes down: head_back_reason() sends a miner home at half, and up here it went down on anything
@@ -318,6 +321,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// z-level changes in two minutes, until it died (Bot Shift batch bm5_before_1 run12, Marlow Singh, 37:42-39:55).
 /datum/bot_brain/proc/note_trip_home()
 	megafauna_loot_home = FALSE //home with it: only the hunt duty cleared this, up to a minute on, and it sent the miner down and straight back up in the meantime
+	// The explorer's trip is over too. Only show_off_spoils() cleared its clock, with finds to show: home without any, a miner out exploring
+	// landed on its next mining trip with the clock long run out (explore_time_up()), and the exploring round sent it straight back up, twice
+	// in a row (Bot Shift blockers9 run11, Avery Solano: 20 s and 17 s down there).
+	exploring_since = 0
 	var/why = mining_home_reason
 	mining_home_reason = null
 	mining_home_said = null

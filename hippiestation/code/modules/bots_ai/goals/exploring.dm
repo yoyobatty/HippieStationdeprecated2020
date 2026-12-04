@@ -88,6 +88,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 						return TRUE
 		if(storm)
 			return FALSE //suited, it waits for the storm to pass
+		bot.exploring_since = bot.exploring_since || world.time //down on the mining round's ride: the trip clock starts here (cleared home, note_trip_home())
 		var/obj/effect/landmark/ruin/R = bot.explore_time_up() ? null : bot.ruin_to_explore()
 		if(!R)
 			if(!bot.explore_time_up())
@@ -129,6 +130,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			bot.explore_blocked_until = world.time + 5 MINUTES //none to be had: another time
 			return FALSE
 		return TRUE
+	if(bot.miner_resting()) //up from a trip that came to nothing: not straight back down (goals/mining.dm note_trip_home()), nor dressed for it yet (the mining round's look)
+		bot.explore_blocked_until = world.time + 2 MINUTES
+		return FALSE
 	if(!bot.ready_for_lavaland())
 		if(world.time < bot.mining_gear_blocked_until) //no mask or no tank to be had (dress_for_lavaland's on_give_up()): another time
 			bot.explore_blocked_until = world.time + 5 MINUTES
@@ -141,9 +145,6 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		if(bot.swap_to_fresh_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser())
 			return TRUE
 		bot.explore_blocked_until = world.time + 2 MINUTES //nowhere to fill it just now: not down there on what's left
-		return FALSE
-	if(bot.miner_resting()) //up from a trip that came to nothing: not straight back down (goals/mining.dm note_trip_home())
-		bot.explore_blocked_until = world.time + 2 MINUTES
 		return FALSE
 	if(!bot.exploring_since)
 		bot_say(bot.owner, pick(";Heading down to Lavaland, gonna check out a ruin.", "Off exploring. Back in a bit.", ";Anyone want anything from Lavaland?"))
@@ -505,6 +506,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/stuck = 0
 	/// Whether it has looked for the walkable ground nearest the ruin from where it stands now.
 	var/looked = FALSE
+	/// Steps by hand (or digs) to go before the next look, after one that found no way to the ground it saw (do_click()).
+	var/look_in = 0
 	/// Turf -> times it has stepped on to it on the way.
 	var/list/trodden
 	/// Walks tried from close by
@@ -516,6 +519,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 /datum/bot_step/paced/head_for_ruin/start(datum/bot_brain/bot)
 	stuck = 0
 	looked = FALSE
+	look_in = 0
 	near_tries = 0
 	trodden = list()
 	var/turf/spot = get_turf(bot.current_goal?.target)
@@ -546,12 +550,18 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		return TRUE
 	// Out of the shuttle and the outpost, round a wall, along a path: as far as the ground goes towards it, before the pick comes out.
 	// Every explorer stood at the shuttle's console with its walls on all sides and called it "no way on".
-	if(!looked)
+	// A look that found no way to the ground it saw is followed by a few steps by hand before the next. Looking again after every one, a
+	// miner just off the shuttle searched at each of its first 20 steps: the search remembered from inside the shuttle a moment
+	// before, its door shut then, still said there was no way out (region_floods, bot_pathing_permissive.dm), and the steps went fine
+	// (Bot Shift blockers9 run11, Avery Solano).
+	if(!looked && look_in <= 0)
 		looked = TRUE
 		var/turf/nearest = bot.nearest_walkable_toward(spot)
-		if(nearest && get_dist(nearest, spot) < get_dist(here, spot) - 2 && bot.pursue(nearest, "follow", force = TRUE))
-			wait_for = 10
-			return TRUE
+		if(nearest && get_dist(nearest, spot) < get_dist(here, spot) - 2)
+			if(bot.pursue(nearest, "follow", force = TRUE))
+				wait_for = 10
+				return TRUE
+			look_in = 8
 	var/obj/item/pickaxe/pick = bot.find_carried_tool(/obj/item/pickaxe)
 	var/x_off = spot.x - here.x
 	var/y_off = spot.y - here.y
@@ -576,6 +586,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 				wait_for = 5
 				stuck = 0
 				looked = FALSE
+				look_in--
 				return TRUE
 			if(!bot.ready_in_hand(pick) || !bot.use_tool_on(pick, next))
 				bot_log_verbose(bot, "head_for_ruin: [pick] wouldn't dig [next] at [bot_coord(next)] (in hand: [H.get_active_held_item()])")
@@ -589,6 +600,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			wait_for = rand(3, 6)
 			stuck = 0
 			looked = FALSE
+			look_in--
 			return TRUE
 		// Not back over ground it has been over twice already. With lava ahead and to the side, the best step from each of two tiles
 		// was the other: two explorers paced the same two tiles at the edge of a lava river for most of a minute, and one burned to
@@ -601,6 +613,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			wait_for = rand(2, 4)
 			stuck = 0
 			looked = FALSE
+			look_in--
 			return TRUE
 		// Walked into a shut door: the bump opens it, and the next step goes through. It took the next way round instead while the door
 		// slid open, and a miner digging out of its shelter turned off along the pod's wall from its own door (gym bm5_shelter_dig_out,
@@ -610,6 +623,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			stuck++
 			wait_for = 10
 			return TRUE
+	look_in = 0 //nowhere to step: a look before it calls it no way on
 	if(++stuck > 5)
 		bot_log(bot, "no way on to the ruin from [bot_coord(here)]")
 		return FALSE

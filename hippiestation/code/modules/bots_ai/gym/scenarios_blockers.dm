@@ -2025,3 +2025,912 @@
 		fail_reason = "never went for a tray (nothing tested)"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Cut off in a pocket too big to count as shut in (is_shut_in()'s few dozen tiles): the firelocks a traitor's plasma fire brought down round
+/// a stretch of maintenance, a storeroom and some hallway. Its strolls were picked across the station and beside it through the walls, 238
+/// route searches for "no path" in four minutes of the log's clock (Bot Shift blockers9 run2, Jamie Novak). The first pick that finds no way
+/// now measures the tiles it can get to, and the next ones are among them (measure_stroll_pocket(), bot_brain.dm).
+/datum/bot_scenario/blockers/stroll_cut_off_pocket
+	name = "blockers: cut off in a pocket too big to be shut in, its strolls keep to the pocket"
+	desc = "The bot in a two-wide room of 64 tiles, a sealed room through the wall on each side, where most of its nearby picks land. Five strolls: after the first pick that finds no way it picks among the tiles it can get to, not through the wall again and again."
+	time_limit = 60 SECONDS
+	layout = list(
+		"##################",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#.B#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"##################")
+	var/strolls = 0
+	var/next_stroll = 0
+
+/datum/bot_scenario/blockers/stroll_cut_off_pocket/make_goal()
+	return null //driven from check()
+
+/// Stroll picks that found no way there
+/datum/bot_scenario/blockers/stroll_cut_off_pocket/proc/no_ways()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "couldn't reach") && findtext(line, "no path found"))
+			.++
+
+/datum/bot_scenario/blockers/stroll_cut_off_pocket/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(no_ways() > 4)
+		fail_reason = "[no_ways()] stroll picks through the wall in [strolls] strolls"
+		return BOT_GYM_FAIL
+	var/idle = !brain.pursue_target
+	if((strolls >= 5 && idle) || world.time - start_time >= 50 SECONDS)
+		if(!no_ways())
+			fail_reason = "no pick went through the wall (nothing tested)"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	if(idle && world.time >= next_stroll)
+		strolls++
+		next_stroll = world.time + 2 SECONDS
+		brain.wander_fail_streak = 0 //a full stroll of twelve picks each time, as after one that got somewhere
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, begin_wander_pick))
+	return BOT_GYM_PENDING
+
+/// A walk to a ruin whose look finds no way to the ground it can see, though there is one: a search from inside the mining shuttle, its door
+/// shut then, was still remembered (region_floods, bot_pathing_permissive.dm) once the door had opened, and the miner looked again after
+/// each step it took by hand, a search for "no path" at each of its first 20 steps (Bot Shift blockers9 run11, Avery Solano). A failed look
+/// is now followed by a few steps before the next (head_for_ruin, goals/exploring.dm).
+/datum/bot_scenario/blockers/ruin_walk_stale_no_way
+	name = "blockers: off to a ruin with a no-way remembered from before a door opened, it walks a few steps before looking again"
+	desc = "An explorer in a room whose one door is welded shut: its search for a way out finds none, and that's remembered. The door is opened and it sets off for a ruin down the hall beyond (too big to count as a sealed pocket). Its first look finds no way (the remembered search); it walks on by hand a few steps before the next look, not searching again at every step till it's out of the room."
+	job = "Assistant"
+	time_limit = 60 SECONDS
+	layout = list(
+		"##################################################",
+		"#.........#....................p.................#",
+		"#.........#......................................#",
+		"#.........#......................................#",
+		"#.........#......................................#",
+		"#...B.....X...................................R..#",
+		"#.........#......................................#",
+		"#.........#......................................#",
+		"#.........#......................................#",
+		"#.........#......................................#",
+		"##################################################")
+	var/obj/effect/landmark/ruin/ruin
+	var/obj/machinery/door/airlock/door
+	var/phase = 0
+	var/phase_at = 0
+
+/datum/bot_scenario/blockers/ruin_walk_stale_no_way/setup()
+	ruin = new(first_marker("R"), null)
+	place("R", ruin)
+	door = locate(/obj/machinery/door/airlock) in first_marker("X")
+
+/datum/bot_scenario/blockers/ruin_walk_stale_no_way/make_goal()
+	return null //driven from check()
+
+/// Searches that found no way, all told
+/datum/bot_scenario/blockers/ruin_walk_stale_no_way/proc/no_paths()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "no path to"))
+			.++
+
+/datum/bot_scenario/blockers/ruin_walk_stale_no_way/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	switch(phase)
+		if(0) //a search out of the room while the door's welded: no way, remembered
+			if(!door)
+				fail_reason = "no door built"
+				return BOT_GYM_FAIL
+			phase = 1
+			phase_at = world.time
+			INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, pursue), first_marker("p"), "follow", TRUE)
+			return BOT_GYM_PENDING
+		if(1) //then the door's opened
+			if(world.time < phase_at + 1 SECONDS)
+				return BOT_GYM_PENDING
+			if(!no_paths())
+				if(world.time < phase_at + 20 SECONDS && get_turf(bot) == first_marker("B"))
+					return BOT_GYM_PENDING //a full gym's load: the search may take a while to come back
+				fail_reason = "the search with the door welded found no \"no path\" (nothing tested)"
+				return BOT_GYM_FAIL
+			phase = 2
+			phase_at = world.time
+			door.welded = FALSE
+			door.update_icon()
+			INVOKE_ASYNC(door, TYPE_PROC_REF(/obj/machinery/door, open))
+			return BOT_GYM_PENDING
+		if(2) //and it sets off for the ruin
+			if(world.time < phase_at + 1 SECONDS)
+				return BOT_GYM_PENDING
+			phase = 3
+			brain.set_pursuit(BOT_PURSUIT_EXPLORE, 10 MINUTES, "the gym")
+			INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/explore_ruin(ruin))
+			return BOT_GYM_PENDING
+	var/searches = no_paths() - 1 //not the one with the door welded
+	if(searches > 3)
+		fail_reason = "[searches] searches that found no way on its walk out of the room"
+		return BOT_GYM_FAIL
+	if(get_dist(bot, ruin) <= 6)
+		if(!searches)
+			fail_reason = "its look found the way at once (nothing tested)"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/ruin_walk_stale_no_way/Destroy()
+	QDEL_NULL(ruin)
+	return ..()
+
+/// An injector for somebody in a room it has no way into: a look every four seconds, for minutes, 15 route searches a minute for a way
+/// into the HoP's office (Bot Shift blockers9 run12, Pat Holloway). Told once on the radio now, and a look every 15 seconds
+/// (hand_over_injector, goals/powergame.dm).
+/datum/bot_scenario/blockers/injector_no_way_to_them
+	name = "blockers: an injector for somebody behind a door it can't get through, it looks for a way now and then, not every few seconds"
+	desc = "A geneticist picks up an injector for somebody stood in a room behind a welded airlock. There's no way to them: it says so and looks again every so often, not a route search every few seconds for as long as it waits."
+	job = "Geneticist"
+	time_limit = 50 SECONDS
+	layout = list(
+		"#############",
+		"#.......#...#",
+		"#.BI....X.P.#",
+		"#.......#...#",
+		"#############")
+	var/mob/living/carbon/human/who
+	var/obj/item/dnainjector/activator/injector
+
+/datum/bot_scenario/blockers/injector_no_way_to_them/setup()
+	who = stand_in(first_marker("P"), "Office Head")
+	injector = new(first_marker("I"))
+
+/datum/bot_scenario/blockers/injector_no_way_to_them/make_goal()
+	return new /datum/bot_goal/power_injector(who, injector)
+
+/// Route searches that found no way, and when the first was
+/datum/bot_scenario/blockers/injector_no_way_to_them/proc/no_paths()
+	. = list(0, null)
+	for(var/line in transcript)
+		if(findtext(line, "no path to"))
+			.[1]++
+			if(isnull(.[2]))
+				.[2] = text2num(copytext(line, 1, findtext(line, "s:")))
+	return .
+
+/datum/bot_scenario/blockers/injector_no_way_to_them/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/found = no_paths()
+	if(found[1] > 4)
+		fail_reason = "[found[1]] route searches for a way to them in [round((world.time - start_time) / 10 - found[2])] s"
+		return BOT_GYM_FAIL
+	if(!isnull(found[2]) && (world.time - start_time) / 10 >= found[2] + 30)
+		return BOT_GYM_PASS
+	if(world.time - start_time >= 40 SECONDS && isnull(found[2]))
+		fail_reason = "never looked for a way to them (nothing tested)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/injector_no_way_to_them/release_run()
+	if(!QDELETED(who))
+		qdel(who)
+	return ..()
+
+/// MetaStation's Medbay delivery tile (85,111): plastic flaps and a windoor on it, the MULE sets crates down there. Every shift on
+/// MetaStation the crate of glass sheets it brought stayed shut, Medbay's staff going for it and giving it up again: 14 give-ups in each of
+/// run4 and run12 of Bot Shift blockers9, 27 in blockers7, five bots four times each.
+/datum/bot_scenario/duty/crate_on_flaps_tile
+	name = "blockers: a crate set down on a delivery tile with plastic flaps and a windoor on it is unpacked, not given up on"
+	desc = "Medbay's delivery tile as on MetaStation: plastic flaps and a windoor facing maintenance (Cargo's access) on the tile the MULE set the crate on, a windoor beside it into the storeroom, an airlock below. The doctor starts in maintenance. It doesn't reach across the shut windoor from the maintenance side: it stands in the airlock's doorway, opens the crate and takes the glass out, as a player does."
+	duty_type = /datum/bot_duty/collect_delivery
+	job = "Medical Doctor"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#########",
+		"#########",
+		"#...Cn..#",
+		"#.B.D...#",
+		"#########")
+	var/obj/structure/closet/crate/crate
+
+/datum/bot_scenario/duty/crate_on_flaps_tile/setup()
+	arena_area.department = "medical"
+	var/turf/T = first_marker("C")
+	new /obj/structure/plasticflaps/opaque(T)
+	var/obj/machinery/door/window/mule_side = new /obj/machinery/door/window/northleft(T)
+	mule_side.setDir(WEST) //as mapped: facing maintenance, Cargo's access
+	set_access(mule_side, "50")
+	var/turf/beside = first_marker("n")
+	set_access(new /obj/machinery/door/window/westleft(beside), "5")
+	new /obj/structure/window/reinforced(beside)
+	set_access(locate(/obj/machinery/door/airlock) in first_marker("D"), "5")
+	crate = new(T)
+	crate.name = "glass sheets crate"
+	new /obj/item/stack/sheet/glass(crate, 20)
+	GLOB.bot_delivered_crates[crate] = list("medical", null)
+
+/datum/bot_scenario/duty/crate_on_flaps_tile/post_spawn()
+	var/obj/item/card/id/C = new(bot) //a doctor's: Medbay's doors (5), not the MULE slot's (50)
+	C.access = list(ACCESS_MEDICAL)
+	C.registered_name = bot.real_name
+	bot.equip_to_slot_or_del(C, ITEM_SLOT_ID)
+
+/datum/bot_scenario/duty/crate_on_flaps_tile/proc/set_access(obj/O, access_text)
+	O.req_access_txt = access_text
+	O.req_access = null //made again from the text when next asked (gen_access())
+
+/datum/bot_scenario/duty/crate_on_flaps_tile/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(LAZYACCESS(brain.unpack_blocked, REF(crate)))
+		fail_reason = "gave the crate up"
+		return BOT_GYM_FAIL
+	if(!(crate in GLOB.bot_delivered_crates) && crate.opened)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/crate_on_flaps_tile/on_timeout()
+	fail_reason = crate.opened ? "opened it but left it on the list" : "never opened the crate"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/crate_on_flaps_tile/release_run()
+	GLOB.bot_delivered_crates -= crate
+	return ..()
+
+/// A cook cut off from the kitchen by a breach went back to cooking as each two-minute rest of "no way in there" ran out, gave up again at
+/// once, and again: seven times in 18 minutes (Bot Shift blockers9 run6, Bailey Rourke; run2, Corey Ishikawa, shut in by a fire). The same
+/// room again soon after its rest ran out is let be twice as long, to eight minutes (note_no_way_in(), bot_movement.dm).
+/datum/bot_scenario/blockers/no_way_in_again_rests_longer
+	name = "blockers: no way into the same place again just after its rest ran out, it's let be longer the second time"
+	desc = "A cook sent for a rolling pin behind a door its ID doesn't open: no way, and the place is let be for two minutes. The two minutes run out and it's sent for the next pin there: no way again, and this time the place is let be for longer, not another two minutes."
+	job = "Cook"
+	time_limit = 30 SECONDS
+	layout = list(
+		"#########",
+		"#B..D..i#",
+		"#########")
+	var/list/pins = list()
+	var/phase = 0
+
+/datum/bot_scenario/blockers/no_way_in_again_rests_longer/setup()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_CAPTAIN)
+	for(var/i in 1 to 2)
+		pins += place("i", new /obj/item/kitchen/rollingpin(first_marker("i")))
+
+/datum/bot_scenario/blockers/no_way_in_again_rests_longer/make_goal()
+	return null //driven from check()
+
+/datum/bot_scenario/blockers/no_way_in_again_rests_longer/proc/give_ups()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/take_item"))
+			.++
+
+/datum/bot_scenario/blockers/no_way_in_again_rests_longer/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	switch(phase)
+		if(0)
+			phase = 1
+			INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/take_item/exact(pins[1]))
+			return BOT_GYM_PENDING
+		if(1)
+			if(!give_ups())
+				return BOT_GYM_PENDING
+			if(!length(brain.no_way_into))
+				fail_reason = "no place let be after the first no-way (nothing tested)"
+				return BOT_GYM_FAIL
+			for(var/key in brain.no_way_into) //its two minutes run out
+				brain.no_way_into[key] = world.time
+			phase = 2
+			INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/take_item/exact(pins[2]))
+			return BOT_GYM_PENDING
+	if(give_ups() < 2)
+		return BOT_GYM_PENDING
+	var/longest = 0
+	for(var/key in brain.no_way_into)
+		longest = max(longest, brain.no_way_into[key] - world.time)
+	if(longest <= 2 MINUTES)
+		fail_reason = "let be for [round(longest / 10)] s again, as the first time"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A raider arrested in the middle of smashing a grille in the port hallway was carried into the Brig, still counted as having broken in
+/// where it was (broke_in_lately(), goals/greytide.dm), and set off "the way it came" from there four times, with no way out, each given up
+/// at once (Bot Shift blockers9 run6, Ash Kowalski; four bots in the batch). It breaks out only of the room its raid was for.
+/datum/bot_scenario/blockers/raider_shut_in_elsewhere
+	name = "blockers: a raider shut in a room it didn't break into doesn't set off to break out the way it came"
+	desc = "Its raid was on the far side of the station a moment ago, and it's shut in a room whose door its ID doesn't open, taken there since. It didn't break in here: no setting off to break out the way it came. It asks to be let out, as anybody shut in does."
+	job = "Assistant"
+	time_limit = 15 SECONDS
+	layout = list(
+		"###########",
+		"#B..#....R#",
+		"#...D.....#",
+		"#...#.....#",
+		"###########")
+
+/datum/bot_scenario/blockers/raider_shut_in_elsewhere/setup()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_ARMORY)
+
+/datum/bot_scenario/blockers/raider_shut_in_elsewhere/post_spawn()
+	brain.gym_scripted = FALSE
+	brain.gym_asks_out = TRUE
+	brain.next_let_out_call = 0
+	brain.broke_in_until = world.time + 10 MINUTES //its raid
+	brain.greytider = TRUE
+	if("broke_in_spot" in brain.vars) //what the raid was for: over there (a build without the fix doesn't know where)
+		brain.vars["broke_in_spot"] = first_marker("R")
+
+/datum/bot_scenario/blockers/raider_shut_in_elsewhere/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/raider_shut_in_elsewhere/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(istype(brain.current_goal, /datum/bot_goal/tide/break_out) || bot_transcript_said("breaking out to"))
+		fail_reason = "set off to break out of a room it didn't break into"
+		return BOT_GYM_FAIL
+	brain.shut_in_checked_at = -1000
+	brain.maybe_ask_to_be_let_out()
+	for(var/datum/bot_request/R as anything in GLOB.bot_requests)
+		if(!QDELETED(R) && R.caller_ref?.resolve() == bot && istype(R.kind, /datum/bot_request_kind/let_out))
+			log_line("asked to be let out")
+			GLOB.bot_requests -= R //off the list, not deleted on it (as bot_watch/found/released_asks_out)
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/raider_shut_in_elsewhere/on_timeout()
+	fail_reason = "never asked to be let out"
+	return BOT_GYM_FAIL
+
+/// A doctor with both hands full and nowhere to put either went for four paper cups of a pile on one tile in turn, each "no hand free -
+/// leaving it" (Bot Shift blockers9 run2, Jamie Novak): what it left was let be one thing at a time. With its hands still full it looks for
+/// nothing more to pick up a while (hands_full_until, bot_items.dm).
+/datum/bot_scenario/blockers/hands_full_leaves_the_pile
+	name = "blockers: hands full with nowhere to put either, it doesn't go for one thing of a pile after another"
+	desc = "Both hands full, no bag, no belt, and a pile of screwdrivers beside it. It goes for one, has no hand for it, and leaves the pile be: not the next one, and the next."
+	job = "Assistant"
+	time_limit = 10 SECONDS
+	layout = list(
+		"######",
+		"#B.i.#",
+		"######")
+	var/tries = 0
+
+/datum/bot_scenario/blockers/hands_full_leaves_the_pile/setup()
+	for(var/i in 1 to 4)
+		place("i", new /obj/item/screwdriver(first_marker("i")))
+
+/datum/bot_scenario/blockers/hands_full_leaves_the_pile/post_spawn()
+	for(var/slot in list(ITEM_SLOT_BACK, ITEM_SLOT_BELT, ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET))
+		var/obj/item/worn = bot.get_item_by_slot(slot)
+		if(worn)
+			qdel(worn)
+	for(var/i in 1 to 2)
+		bot.put_in_hands(new /obj/item/extinguisher(bot))
+
+/datum/bot_scenario/blockers/hands_full_leaves_the_pile/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/hands_full_leaves_the_pile/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(tries < 4)
+		tries++
+		var/atom/goal = brain.find_item_goal()
+		if(!istype(goal, /obj/item/screwdriver))
+			if(tries == 1)
+				fail_reason = "nothing in the pile to go for at the start (nothing tested): [goal || "nothing"]"
+				return BOT_GYM_FAIL
+			return BOT_GYM_PENDING
+		log_line("going for [goal]")
+		brain.stroll_pickup(goal)
+		return BOT_GYM_PENDING
+	var/left = 0
+	for(var/line in transcript)
+		if(findtext(line, "no hand free for"))
+			left++
+	if(!left)
+		fail_reason = "never had no hand free (nothing tested)"
+		return BOT_GYM_FAIL
+	if(left > 1)
+		fail_reason = "went for [left] of the pile in turn, each left"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A cargo tech took five empty paper cups off a pile on one tile in two seconds, and four bots three or more each (Bot Shift blockers9
+/// run2, Robin Castellanos). An empty one is nothing to take on a stroll; a full one still is (is_useful_item(), bot_items.dm).
+/datum/bot_scenario/blockers/empty_paper_cups_left
+	name = "blockers: a stroll doesn't pick up empty paper cups"
+	desc = "A pile of empty paper cups beside it and its hands free: nothing there worth taking. A cup with water in it still is."
+	job = "Cargo Technician"
+	time_limit = 5 SECONDS
+	layout = list(
+		"#######",
+		"#B.q.k#",
+		"#######")
+
+/datum/bot_scenario/blockers/empty_paper_cups_left/setup()
+	for(var/i in 1 to 3)
+		place("q", new /obj/item/reagent_containers/food/drinks/sillycup(first_marker("q")))
+	var/obj/item/reagent_containers/food/drinks/sillycup/full = new(first_marker("k"))
+	full.reagents.add_reagent(/datum/reagent/water, 10)
+	place("k", full)
+
+/datum/bot_scenario/blockers/empty_paper_cups_left/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/empty_paper_cups_left/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!brain.is_useful_item(first_placed("k")))
+		fail_reason = "a cup with water in it not worth taking either (nothing tested)"
+		return BOT_GYM_FAIL
+	for(var/obj/item/cup as anything in placed["q"])
+		if(brain.is_useful_item(cup))
+			fail_reason = "an empty paper cup counted worth taking on a stroll"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A miner up from a trip that came to nothing rests a while before going down again (note_trip_home(), goals/mining.dm), and was dressed
+/// for the trip at every look meanwhile: the tank out of the bag into a hand, put away between jobs, out again, 21 times in two rests (Bot
+/// Shift blockers9 run11, Avery Solano). Resting, it isn't dressed for the mine; once the rest is over, it is.
+/datum/bot_scenario/blockers/resting_miner_not_dressed
+	name = "blockers: a miner resting up from a short trip isn't dressed for the mine until the rest is over"
+	desc = "A Shaft Miner at the station with everything for the trip but its tank on, in the rest after a trip that came to nothing. The mining round's look leaves it be; with the rest over, the next look dresses it."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/phase = 0
+
+/datum/bot_scenario/blockers/resting_miner_not_dressed/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/resting_miner_not_dressed/post_spawn()
+	var/turf/station_floor
+	var/list/station_zs = SSmapping.levels_by_trait(ZTRAIT_STATION)
+	if(length(station_zs))
+		for(var/turf/open/floor/T in block(locate(1, 1, station_zs[1]), locate(world.maxx, world.maxy, station_zs[1])))
+			if(!is_blocked_turf(T, TRUE) && T.air && T.air.return_pressure() > 90)
+				station_floor = T
+				break
+	if(station_floor)
+		bot.forceMove(station_floor)
+	brain.bot_traitor = TRUE //only so that it isn't taken for the mech miner (is_mech_miner()), as hurt_miner_stays_up
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	var/obj/item/storage/backpack/explorer/pack = new(bot)
+	bot.equip_to_slot_or_del(pack, ITEM_SLOT_BACK)
+	if(bot.back)
+		new /obj/item/tank/internals/emergency_oxygen(bot.back) //in the bag: not on it
+	bot.put_in_hands(new /obj/item/pickaxe(bot))
+	bot.put_in_hands(new /obj/item/gun/energy/kinetic_accelerator(bot))
+	bot.equip_to_slot_or_del(new /obj/item/t_scanner/adv_mining_scanner(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/survivalcapsule(bot), ITEM_SLOT_RPOCKET)
+	brain.mining_rest_until = world.time + 2 MINUTES
+
+/datum/bot_scenario/blockers/resting_miner_not_dressed/proc/dressed_lines()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "for /datum/bot_goal/dress_for_lavaland"))
+			.++
+
+/datum/bot_scenario/blockers/resting_miner_not_dressed/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_duty/mining/duty = bot_duty_of(/datum/bot_duty/mining)
+	switch(phase)
+		if(0)
+			if(!is_station_level(bot.z))
+				fail_reason = "setup: no station floor to stand it on"
+				return BOT_GYM_FAIL
+			if(brain.ready_for_lavaland())
+				fail_reason = "setup: dressed for the mine already (nothing tested)"
+				return BOT_GYM_FAIL
+			phase = 1
+			log_line("resting: the mining round's look returned [duty.try_start(brain)]")
+			return BOT_GYM_PENDING
+		if(1)
+			if(dressed_lines() || istype(brain.current_goal, /datum/bot_goal/dress_for_lavaland))
+				fail_reason = "dressed for the mine while resting up from a short trip"
+				return BOT_GYM_FAIL
+			if(brain.current_goal)
+				return BOT_GYM_PENDING
+			phase = 2
+			brain.mining_rest_until = 0
+			log_line("rested: the mining round's look returned [duty.try_start(brain)]")
+			return BOT_GYM_PENDING
+	if(dressed_lines() || istype(brain.current_goal, /datum/bot_goal/dress_for_lavaland))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/resting_miner_not_dressed/on_timeout()
+	fail_reason = phase < 2 ? "never got past the rest" : "not dressed for the mine once the rest was over (nothing tested)"
+	return BOT_GYM_FAIL
+
+/// Home from Lavaland without finds, a miner out exploring kept its explorer's trip clock (only show_off_spoils() cleared it), landed on
+/// its next mining trip with the clock long run out, and the exploring round sent it straight back up, twice (Bot Shift blockers9 run11,
+/// Avery Solano: 20 s and 17 s down there). Home, the clock is cleared (note_trip_home(), goals/mining.dm).
+/datum/bot_scenario/blockers/explorer_clock_cleared_home
+	name = "blockers: a miner out exploring, home without finds, starts its next trip with a fresh explorer's clock"
+	desc = "A Shaft Miner out exploring lands at the station with nothing found, its explorer's trip begun long ago. Home, that trip is over: the next one down starts its own clock."
+	job = "Shaft Miner"
+	time_limit = 5 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+
+/datum/bot_scenario/blockers/explorer_clock_cleared_home/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/explorer_clock_cleared_home/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	brain.exploring_since = 1 //its last explorer's trip began at the start of the round
+	brain.spoils = null
+	brain.note_trip_home()
+	if(brain.exploring_since)
+		fail_reason = "home without finds, its explorer's clock still running from [brain.exploring_since]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A pocket measured bigger than the route search will go (measure_stroll_pocket()'s flood knows nothing of the fire it walks past): a
+/// medic burnt in Port Maintenance had a pocket of 1,123 tiles past a firelock with fire beyond it, and five picks in it with no path in a
+/// row (Bot Shift blockers10 run12, Jo Sandoval). The search that found none keeps its region, and the next picks leave out what it showed
+/// out of reach (known_out_of_reach(), bot_brain.dm); a second miss and the pocket is let go.
+/datum/bot_scenario/blockers/stroll_pocket_overcounted
+	name = "blockers: a stroll pocket counted past where the route search goes, a pick there that finds no way isn't followed by more"
+	desc = "The bot in a two-wide room of 64 tiles with a sealed room of 320 through the wall on each side, its pocket counted as the whole arena. Three strolls: a pick in a sealed room finds no way, and the picks after it keep to where it can walk."
+	time_limit = 40 SECONDS
+	layout = list(
+		"##########################",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#.B#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"#..........#..#..........#",
+		"##########################")
+	var/strolls = 0
+	var/next_stroll = 0
+
+/datum/bot_scenario/blockers/stroll_pocket_overcounted/make_goal()
+	return null //driven from check()
+
+/datum/bot_scenario/blockers/stroll_pocket_overcounted/post_spawn()
+	if(!("stroll_pocket" in brain.vars)) //a build without pockets: its picks are about the arena anyway
+		return
+	var/list/everywhere = list()
+	for(var/turf/open/floor/T in arena_area)
+		everywhere[T] = TRUE
+	brain.vars["stroll_pocket"] = everywhere
+	brain.vars["stroll_pocket_until"] = world.time + 1 MINUTES
+	brain.vars["stroll_pocket_checked_at"] = world.time + 1 MINUTES //no measuring over it
+
+/// Stroll picks that found no way there
+/datum/bot_scenario/blockers/stroll_pocket_overcounted/proc/no_ways()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "couldn't reach") && findtext(line, "no path found"))
+			.++
+
+/datum/bot_scenario/blockers/stroll_pocket_overcounted/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(no_ways() > 2)
+		fail_reason = "[no_ways()] stroll picks with no way there in [strolls] strolls"
+		return BOT_GYM_FAIL
+	var/idle = !brain.pursue_target
+	if((strolls >= 3 && idle) || world.time - start_time >= 30 SECONDS)
+		if(!no_ways())
+			fail_reason = "no pick went into a sealed room (nothing tested)"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	if(idle && world.time >= next_stroll)
+		strolls++
+		next_stroll = world.time + 2 SECONDS
+		brain.wander_fail_streak = 0
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, begin_wander_pick))
+	return BOT_GYM_PENDING
+
+/// Two engineers went back for the same dead camera in the AI Satellite four and six times, each walk given up at the Antechamber's door
+/// with its turrets on and no AI to turn them off (Bot Shift blockers10 run2 Sasha Brennan, run10 Skyler Voss; blockers9 the same): the
+/// camera was let be three minutes. Behind turrets with no AI it's let be twenty (fix_camera/on_give_up(), goals/engineering_projects.dm).
+/datum/bot_scenario/ai_turrets/camera_behind_turrets
+	name = "turrets: a dead camera behind AI turrets with no AI aboard, given up on, is let be a long while, not three minutes"
+	desc = "The satellite room with its AI turret on and no AI aboard, a dead camera inside it, the engineer sent to mend it with its tools in hand. It gives the walk up short of the door, and the camera is let be for a long while: nothing about the turrets changes in three minutes."
+	time_limit = 30 SECONDS
+	kit_hands = list(/obj/item/screwdriver, /obj/item/wirecutters)
+	var/obj/machinery/camera/cam
+
+/datum/bot_scenario/ai_turrets/camera_behind_turrets/setup()
+	..()
+	cam = new(first_marker("G"))
+	cam.status = FALSE
+
+/datum/bot_scenario/ai_turrets/camera_behind_turrets/make_goal()
+	return new /datum/bot_goal/fix_camera(cam)
+
+/datum/bot_scenario/ai_turrets/camera_behind_turrets/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(shot())
+		fail_reason = "the turrets shot it (at [bot_coord(get_turf(bot))])"
+		return BOT_GYM_FAIL
+	var/gave_up = FALSE
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/fix_camera"))
+			gave_up = TRUE
+			break
+	if(!gave_up)
+		return BOT_GYM_PENDING
+	var/until = LAZYACCESS(brain.machine_blocked, REF(cam))
+	if(!until)
+		fail_reason = "the camera not let be at all"
+		return BOT_GYM_FAIL
+	if(until - world.time <= 5 MINUTES)
+		fail_reason = "the camera let be [round((until - world.time) / 600, 0.1)] min, turrets on and no AI"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/ai_turrets/camera_behind_turrets/release_run()
+	if(!QDELETED(cam))
+		qdel(cam)
+	..()
+
+/// Bot Shift blockers11 run3: Terry Mwangi, stood on the pool's jump board in Fitness, gave up "can't get past JumpBoard" 48 times in four
+/// seconds. Nobody walks off the board's end (/obj/structure/pool/Rboard/CheckExit(), pool_main.dm), but the board isn't dense, so every route
+/// planned from it went that way. The route rules know the board now (bot_board_blocks_exit(), bot_pathing_permissive.dm, and the native
+/// engine's pass in bot_path_engine.dm).
+/datum/bot_scenario/blockers/jump_board_end
+	name = "blockers: a bot on the pool's jump board steps off its side, not its end"
+	desc = "A room with a jump board facing east, the bot stood on it and sent to a spot east of it. Nobody walks off the board's end, so it steps off the board's side and goes round, rather than walking into the end and giving up."
+	time_limit = 20 SECONDS
+	layout = list(
+		"#########",
+		"#.......#",
+		"#.B..G..#",
+		"#.......#",
+		"#########")
+	var/set_off = FALSE
+
+/datum/bot_scenario/blockers/jump_board_end/setup()
+	place("J", new /obj/structure/pool/Rboard(first_marker("B")))
+
+/datum/bot_scenario/blockers/jump_board_end/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/jump_board_end/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!set_off)
+		set_off = TRUE
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, pursue), first_marker("G"), "wander")
+		return BOT_GYM_PENDING
+	if(bot_transcript_said("can't get past JumpBoard"))
+		fail_reason = "walked into the board's end and gave up"
+		return BOT_GYM_FAIL
+	if(get_turf(bot) == first_marker("G"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Cut off from more of the station than a pocket holds (measure_stroll_pocket() counts up to 1,500 tiles), its strolls were picked anywhere as
+/// usual: behind a plasma fire's firelocks a bot picked 375 spots it had no path to, each one of its twelve picks (Bot Shift blockers11 run2,
+/// Corey Ishikawa). A pick a search from where it stands has just shown out of reach isn't taken (known_out_of_reach(), bot_brain.dm).
+/datum/bot_scenario/blockers/stroll_pocket_overcounted/no_pocket
+	name = "blockers: a stroll with no pocket measured doesn't pick where a search from here just found no way"
+	desc = "The same strip between two sealed rooms, no pocket measured, as for a bot cut off from more than a pocket holds. Three strolls: a pick in a sealed room finds no way, and the picks after it keep to where it can walk."
+
+/datum/bot_scenario/blockers/stroll_pocket_overcounted/no_pocket/post_spawn()
+	if("stroll_pocket_checked_at" in brain.vars)
+		brain.vars["stroll_pocket_checked_at"] = world.time + 1 MINUTES //no pocket measured over it
+
+/// Bot Shift blockers13 run5, Ash Kowalski: a Ripley driving home on Lavaland pressed on a legion stood in its way for three minutes, giving up
+/// and walking into it again every half second. Lavaland's fauna aren't monsters to the crew on foot (bot_is_monster()), so it was neither
+/// gone for nor got past, and from inside an exosuit nothing in the way was looked at. A mech gives it the drill, as one cornered by the
+/// wildlife does (try_clear_obstruction(), bot_items.dm).
+/datum/bot_scenario/blockers/mech_fauna_in_way
+	name = "blockers: a Ripley with a legion stood in its way gives it the drill and drives on"
+	desc = "A miner in a Ripley in a one-wide corridor, a legion stood still in it, the way on past it. The legion gets the drill and the Ripley drives on, rather than pressing on it and giving up again and again."
+	job = "Shaft Miner"
+	time_limit = 40 SECONDS
+	layout = list(
+		"###########",
+		"#BY..K...G#",
+		"###########")
+	var/obj/mecha/working/ripley/ripley
+	var/mob/living/simple_animal/hostile/asteroid/hivelord/legion/legion
+
+/datum/bot_scenario/blockers/mech_fauna_in_way/setup()
+	ripley = new /obj/mecha/working/ripley/mining_roundstart(first_marker("Y"))
+	legion = new(first_marker("K"))
+	legion.move_resist = MOVE_FORCE_OVERPOWERING //nowhere to push it, as on the rock path
+	legion.toggle_ai(AI_OFF) //stood still
+
+/datum/bot_scenario/blockers/mech_fauna_in_way/post_spawn()
+	bot.forceMove(get_turf(ripley))
+	ripley.moved_inside(bot)
+
+/datum/bot_scenario/blockers/mech_fauna_in_way/make_goal()
+	return null //driven from check()
+
+/datum/bot_scenario/blockers/mech_fauna_in_way/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!brain.in_mech())
+		fail_reason = "out of the Ripley"
+		return BOT_GYM_FAIL
+	if(get_turf(ripley) == first_marker("G"))
+		return BOT_GYM_PASS
+	if(!brain.pursuing_kind)
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, pursue), first_marker("G"), "goal", TRUE)
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/mech_fauna_in_way/on_timeout()
+	fail_reason = "the Ripley at [bot_coord(get_turf(ripley))], [QDELETED(legion) || legion.stat == DEAD ? "the legion dead" : "the legion still stood in its way"]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/blockers/mech_fauna_in_way/release_run()
+	if(bot && brain?.in_mech())
+		ripley.go_out()
+	if(!QDELETED(ripley))
+		qdel(ripley)
+	if(!QDELETED(legion))
+		qdel(legion)
+	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Walled in beside the tesla, the tank run dry
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift blockers13 run11, Pat Holloway: a Chief Engineer walled in on a tile in the tesla's reach (a radiation collector set down
+/// beside it, a field generator on the other side, space on the other two) with its tank run dry. Every way to air crossed a tile of
+/// space, no route would cross space on an empty tank (may_cross_space(), goals/gear_up_eva.dm), and it suffocated there.
+/datum/bot_scenario/blockers/space_hop_empty_tank
+	name = "blockers: suited with its tank empty, a tile of space from the door to air, it crosses and gets to air"
+	desc = "In a space suit and helmet with its breath mask, the tank empty, on a floor open to space (B), a tile of space (S) between it and the airlock (D) to a room with air. It pushes off across the space, opens the door and goes through to the air. No route would cross space on an empty tank, and it stood there."
+	time_limit = 30 SECONDS
+	layout = list(
+		"##########",
+		"#.....####",
+		"#.....####",
+		"#G....DSB#",
+		"#.....####",
+		"#.....####",
+		"##########")
+
+/datum/bot_scenario/blockers/space_hop_empty_tank/setup()
+	var/turf/open/start = first_marker("B")
+	start.air.parse_gas_string("TEMP=2.7")
+	SSair.add_to_active(start)
+
+/datum/bot_scenario/blockers/space_hop_empty_tank/post_spawn()
+	qdel(bot.head)
+	qdel(bot.wear_suit)
+	qdel(bot.wear_mask)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space(bot), ITEM_SLOT_HEAD)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/oxygen/empty(bot), ITEM_SLOT_SUITSTORE)
+	if(brain.eva_tank())
+		fail_reason = "the test isn't testing: there's air in its tank"
+
+/datum/bot_scenario/blockers/space_hop_empty_tank/make_goal()
+	return new /datum/bot_goal/seek_air
+
+/datum/bot_scenario/blockers/space_hop_empty_tank/check()
+	if(fail_reason || bot_lost())
+		return BOT_GYM_FAIL
+	// Through the door is the test: the room's air goes out to space while the door stands open, a little or a lot as the air sim has it
+	var/turf/open/here = get_turf(bot)
+	if(istype(here) && here.x < first_marker("D").x)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// The same Chief Engineer was sent for the floor out of the tesla's reach every tenth of a second, a route search each time, with no
+/// route there (try_escape_zap(), bot_hazards.dm). Here it stands in the ball's ring, marked by hand a moment at a time, and the floors
+/// out of it are past a tile of space it has no suit for. Each is tried once, then left for a while (no_way_out_to()).
+/datum/bot_scenario/blockers/zap_no_way_out
+	name = "blockers: in the tesla's reach with no way out it can walk, it isn't sent for the same floor every moment"
+	desc = "Stood in a tesla ball's ring (its tile and the one east of it, marked by hand), the floors out of it past a tile of space (S) it has no suit for. Each floor out is tried once, not asked for again at every look: at most two tries in eight looks."
+	time_limit = 15 SECONDS
+	layout = list(
+		"#######",
+		"#G.SB.#",
+		"#######")
+	var/looks = 0
+
+/datum/bot_scenario/blockers/zap_no_way_out/make_goal()
+	return null
+
+/// Its tile and the one east of it marked as the ball's ring (2, BOT_HAZARD_BALL), looked at once, and put back in the same tick: every
+/// arena shares the map, whose redraw would wipe them (bot_refresh_hazards()), and the bot's own looks shouldn't see them.
+/datum/bot_scenario/blockers/zap_no_way_out/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/here = get_turf(bot)
+	var/list/marks = list()
+	marks[here] = 2
+	marks[get_step(here, EAST)] = 2
+	var/list/was = list()
+	for(var/turf/T as anything in marks)
+		was[T] = GLOB.bot_hazard_turfs[T]
+		GLOB.bot_hazard_turfs[T] = marks[T]
+	INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, try_escape_zap))
+	for(var/turf/T as anything in was)
+		if(was[T])
+			GLOB.bot_hazard_turfs[T] = was[T]
+		else
+			GLOB.bot_hazard_turfs -= T
+	if(++looks < 8)
+		return BOT_GYM_PENDING
+	var/tries = 0
+	for(var/line in transcript)
+		if(findtext(line, "getting out to"))
+			tries++
+	if(!tries)
+		fail_reason = "never sent for a floor out (the test isn't testing)"
+		return BOT_GYM_FAIL
+	if(tries > 2)
+		fail_reason = "sent for a floor out it has no way to [tries] times in eight looks"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

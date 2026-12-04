@@ -231,7 +231,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 	// What doesn't change over it
 	var/may_jump = bot_may_jump_in(caller)
 	var/mob/living/carbon/human/H = caller
-	var/space_ok = istype(H) && H.bot_brain && H.bot_brain.is_space_protected_without_boots()
+	var/space_ok = istype(H) && H.bot_brain && H.bot_brain.may_cross_space()
 	var/list/trapdoors
 	var/list/field_turfs
 	var/list/generator_turfs
@@ -355,6 +355,8 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 							var/obj/machinery/door/firedoor/F = O
 							if(F.density && F.welded)
 								penalty += BOT_PENALTY_WELDED
+					if(istype(O, /obj/structure/pool/Rboard)) // bot_board_blocks_exit()
+						exits |= O.dir
 					if(!O.density && !O.astar_always_asks)
 						continue // passed by bot_can_astar_pass_permissive(): their CanAStarPass() is !density
 					if(bits != 15)
@@ -400,6 +402,8 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 												bits |= dir
 							else if((kind & 1) && !inert[door.type])
 								kind = PATH_PICTURE_VOLATILE
+							if(istype(door, /obj/structure/pool/Rboard)) // bot_board_blocks_exit()
+								exits |= door.dir
 						else if((kind & 1) && ismob(AM))
 							var/mob/lying = AM
 							if(lying.buckled)

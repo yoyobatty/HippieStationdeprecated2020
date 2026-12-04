@@ -34,6 +34,8 @@
 #define BOT_SET_DOWN_SIGHT 5
 /// What it couldn't get back to is left lying, and not picked up on a stroll, this long.
 #define BOT_LET_GO_REST (10 MINUTES)
+/// Both hands full and nowhere to put either at a stroll's pick-up: nothing more is looked for to pick up this long, while they stay full.
+#define BOT_HANDS_FULL_REST (2 MINUTES)
 /// A doctor shut out of Security asks on the radio no oftener than this.
 #define BOT_KNOCK_REST (30 SECONDS)
 
@@ -356,6 +358,10 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	// picked one up and set it down again eleven times in a minute in Port Engineering (Bot Shift blockers7 run3, Morgan Vance).
 	if(is_type_in_typecache(I, GLOB.bot_bag_rubbish) && !(istype(I, /obj/item/reagent_containers/food/drinks/soda_cans) && I.reagents?.total_volume))
 		return FALSE
+	// Nor an empty paper cup: a cargo tech took five off a pile on one tile in two seconds, and four bots three or more each
+	// (Bot Shift blockers9 run2, Robin Castellanos; 28 cups taken in the batch).
+	if(istype(I, /obj/item/reagent_containers/food/drinks/sillycup) && !I.reagents?.total_volume)
+		return FALSE
 	return would_take_on_a_stroll(I)
 
 /// A radio or a bit of clothing seen on a stroll is only worth picking up if it's one it'd use: a headset with none on, gloves, glasses, a
@@ -378,6 +384,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 // itself (opened on arrival by try_open_locker(), then re-scanned next wander tick).
 /// Something worth picking up within 5-6 tiles on a stroll: a useful item on the floor first, else a shut locker to look in (not a brig's, nor one in a cell in use). Null if there's nothing.
 /datum/bot_brain/proc/find_item_goal()
+	if(world.time < hands_full_until && !hand_free_for_pickup())
+		return null //its hands were full with nowhere to put either a moment ago (stroll_pickup()), and still are
 	var/looked = 0
 	for(var/obj/item/I in oview(5, owner))
 		if(++looked > BOT_GLANCE_ITEMS_MAX)
@@ -403,6 +411,11 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /// down what it carries. Both hands full and nowhere to put either, it leaves the thing where it is and doesn't come back for it a while
 /// (let_go_of). An assistant set down the toolbelt it had just broken into Engineering for, to take a squashed mouse it came across,
 /// went back for the belt, set the mouse down for it, and round again eleven times in a minute (Bot Shift blockers7 run3, Morgan Vance).
+/// Nor does it go looking for anything else to pick up while its hands stay full (hands_full_until): the "leave it" was per thing, and a
+/// doctor went for four paper cups of a pile on one tile in turn, each left (Bot Shift blockers9 run2, Jamie Novak; 82 of the batch's 310
+/// "no hand free" came within a few seconds of the same bot's last).
+/datum/bot_brain/var/hands_full_until = 0
+
 /datum/bot_brain/proc/stroll_pickup(obj/item/I)
 	if(!istype(I) || QDELETED(I))
 		return FALSE
@@ -414,6 +427,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(!hand_free_for_pickup())
 		bot_log(src, "no hand free for [I] - leaving it")
 		LAZYSET(let_go_of, WEAKREF(I), world.time + BOT_LET_GO_REST)
+		hands_full_until = world.time + BOT_HANDS_FULL_REST
 		return FALSE
 	return try_pickup_target(I)
 
@@ -621,9 +635,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		return FALSE
 	if(!C.opened && !C.locked)
 		use_atom(C)
-	if(C.opened)
-		note_opened_locker(C)
-	return C.opened
+	return C.opened //noted to shut after by the closet's open() (bot_knowledge.dm)
 
 /// A locker or crate it opened, to shut again after (shut_my_lockers()): secure ones anywhere, and any in a department or a public room.
 /// Maintenance junk is left as found, open or not, as players do.
@@ -994,9 +1006,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(istype(C) && !C.opened && !C.locked && !C.welded && C.can_open(owner))
 		bot_log(src, "opening [C] to get past it")
 		human_pause(C)
-		C.open(owner)
-		if(C.opened)
-			note_opened_locker(C)
+		C.open(owner) //noted to shut after by open() (bot_knowledge.dm)
 		if(!C.density)
 			return TRUE
 	// Something that could be moved out of the way (a locked locker, a canister, a fuel tank, a crate behind a crate): pushed along,
@@ -2180,6 +2190,15 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	// From inside an exosuit there are no hands for a door: it opens to the pilot's ID when the exosuit walks into it (mecha/Bump()). This
 	// went on to find a door it thought it had to hack, and drove the Ripley off to a tool vendor for a screwdriver (Bot Shift, 2026-11-12).
 	if(in_mech())
+		// A creature stood on the next tile gets the drill, as a mech cornered by the wildlife does (steer_clear(), goals/mining_mech.dm). A
+		// Ripley driving home on Lavaland pressed on a legion stood in its way for three minutes, a give-up and a fresh walk into it every
+		// half second (Bot Shift blockers13 run5, Ash Kowalski). Not go_round(): that steps the pilot's own legs, out of the exosuit.
+		var/turf/ahead = current_path[1]
+		for(var/mob/living/simple_animal/hostile/beast in ahead)
+			if(beast.density && beast.stat != DEAD && !("neutral" in beast.faction) && !("station" in beast.faction) && world.time >= owner.next_move) //a click when the last one's done (fight_in_reach())
+				bot_log(src, "MECH: [beast] stood in my way at [bot_coord(ahead)] - the drill")
+				fight_in_reach(beast)
+				break
 		return FALSE
 	var/turf/here = get_turf(owner)
 	var/turf/T = current_path[1]
@@ -2598,4 +2617,5 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 #undef BOT_SET_DOWN_RANGE
 #undef BOT_SET_DOWN_SIGHT
 #undef BOT_LET_GO_REST
+#undef BOT_HANDS_FULL_REST
 #undef BOT_KNOCK_REST

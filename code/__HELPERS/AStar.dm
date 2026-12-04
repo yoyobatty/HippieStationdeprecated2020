@@ -124,19 +124,60 @@ Actual Adjacent procs :
 
 /// Searches run, searches that found no path, and the turfs each kind opened - the Bot Shift report
 /// (hippiestation/code/modules/bots_ai/gym/bot_shift.dm) shows what pathfinding cost a shift.
-GLOBAL_LIST_INIT(astar_tally, list("searches" = 0, "failed" = 0, "turfs" = 0, "failed_turfs" = 0))
+/// "waited": searches that waited for a slot (astar_take_slot()), "wait_ds" the deciseconds they waited in all, "wait_ds_max" the longest wait.
+GLOBAL_LIST_INIT(astar_tally, list("searches" = 0, "failed" = 0, "turfs" = 0, "failed_turfs" = 0, "waited" = 0, "wait_ds" = 0, "wait_ds_max" = 0))
+
+/// Searches waiting for one of SSpathfinder.mobs's slots, first come first: their place in line -> world.time each last looked
+GLOBAL_LIST_EMPTY(astar_waiting)
+GLOBAL_VAR_INIT(astar_next_place, 0)
+
+/// A slot for a search, in turn. A search with no slot free waited in stoplag(), which sleeps twice as long each time it wakes to a busy
+/// server, and took whatever slot was free when it woke, as did every search just begun: under load a search could wait minutes while
+/// later ones went past it. In a full Bot Gym two bots' 7-tile routes took 29 and 127 seconds to come back (2026-12-04). Now one that
+/// finds others waiting gets in line behind them, they look every tick, and as many from the front of the line as there are slots free
+/// take them: in a full gym's 4,400 searches, 53 over 5 seconds and the longest 127 s before, none over 5 seconds and the longest 3 s
+/// after (tools/bot_gym/search_waits.py). A place whose search stopped looking (its proc gone) is let go after 5 seconds, so the line
+/// never stalls behind it; one let go that's still looking goes to the back.
+/proc/astar_take_slot(caller)
+	var/datum/flowcache/slots = SSpathfinder.mobs
+	var/list/line = GLOB.astar_waiting
+	if(slots.lcount - slots.run > length(line)) //a slot for it and for everybody waiting
+		return slots.getfree(caller)
+	var/place = "[++GLOB.astar_next_place]"
+	line[place] = world.time
+	var/waited_from = world.time
+	while(TRUE)
+		sleep(world.tick_lag)
+		line[place] = world.time
+		while(line[1] != place && world.time - line[line[1]] > 5 SECONDS)
+			line.Cut(1, 2)
+		if(line.Find(place) <= slots.lcount - slots.run)
+			. = slots.getfree(caller)
+			if(.)
+				line -= place
+				break
+	var/list/tally = GLOB.astar_tally
+	var/waited = world.time - waited_from
+	tally["waited"]++
+	tally["wait_ds"] += waited
+	tally["wait_ds_max"] = max(tally["wait_ds_max"], waited)
+
+/// Lets a search's slot go when it ends, if it still has it. A search over 15 seconds has its slot let go for it (/datum/flowcache/toolong()),
+/// and letting it go again when it ended counted the slots in use down once too many (more searches at once than there are slots, and
+/// getfree() looping over a full list), or let go of another search's slot taken since. `held` is the slot's timer when the search took it.
+/proc/astar_let_go(datum/flowcache/slots, l, held)
+	if(held && slots.flow[l] == held)
+		slots.found(l)
 // hippie end
 
 //wrapper that returns an empty list if A* failed to find a path
 //explored: optional list, see AStar()
 /proc/get_path_to(caller, end, dist, maxnodes, maxnodedepth = 30, mintargetdist, adjacent = /turf/proc/reachableTurftest, id=null, turf/exclude=null, simulated_only = TRUE, list/explored)
-	var/l = SSpathfinder.mobs.getfree(caller)
-	while(!l)
-		stoplag(3)
-		l = SSpathfinder.mobs.getfree(caller)
+	var/l = astar_take_slot(caller) // hippie -- in turn (astar_take_slot())
+	var/held = SSpathfinder.mobs.flow[l] // hippie -- the slot's timer, astar_let_go()
 	var/list/path = AStar(caller, end, dist, maxnodes, maxnodedepth, mintargetdist, adjacent,id, exclude, simulated_only, explored)
 
-	SSpathfinder.mobs.found(l)
+	astar_let_go(SSpathfinder.mobs, l, held) // hippie -- was SSpathfinder.mobs.found(l)
 	if(!path)
 		path = list()
 	return path
@@ -146,8 +187,9 @@ GLOBAL_LIST_INIT(astar_tally, list("searches" = 0, "failed" = 0, "turfs" = 0, "f
 	while(!l)
 		stoplag(3)
 		l = SSpathfinder.circuits.getfree(caller)
+	var/held = SSpathfinder.circuits.flow[l] // hippie -- the slot's timer, astar_let_go()
 	var/list/path = AStar(caller, end, dist, maxnodes, maxnodedepth, mintargetdist, adjacent,id, exclude, simulated_only)
-	SSpathfinder.circuits.found(l)
+	astar_let_go(SSpathfinder.circuits, l, held) // hippie -- was SSpathfinder.circuits.found(l)
 	if(!path)
 		path = list()
 	return path
