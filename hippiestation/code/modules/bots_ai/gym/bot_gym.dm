@@ -324,6 +324,11 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 	brain.nerve = 0.5
 	brain.temper = 0.5
 	brain.greytider = FALSE
+	// Never apex by chance: roll_skill() (foundation/skill.dm) makes a hunter, robust or paranoid bot apex now and then, and an apex bot breaks
+	// out of a room calm or not (breaks_out()) and knows a killer by the bodies' records (killer_to_name()). Scenarios about anybody else failed
+	// on the odd roll: in two full gyms of 2026-12-04, a calm bot broke "the only window" and a bot that never saw the killing grouped up against
+	// the killer. One about an apex bot says so (skill_override).
+	brain.skill = min(brain.skill, BOT_SKILL_APEX - 0.05)
 	post_spawn()
 	return TRUE
 

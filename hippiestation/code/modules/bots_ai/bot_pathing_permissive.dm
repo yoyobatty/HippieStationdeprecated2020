@@ -118,10 +118,10 @@ GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 			return TRUE
 	return FALSE
 
-/// Whether `caller` may plan a route across the open space tile T: only a bot dressed for space (is_space_protected_without_boots()) and with something to push off.
+/// Whether `caller` may plan a route across the open space tile T: only a bot dressed for space (may_cross_space(), gear_up_eva.dm) and with something to push off.
 /proc/bot_turf_crossable_without_boots(turf/T, caller)
 	var/mob/living/carbon/human/H = caller
-	if(!istype(H) || !H.bot_brain || !H.bot_brain.is_space_protected_without_boots())
+	if(!istype(H) || !H.bot_brain || !H.bot_brain.may_cross_space())
 		return FALSE
 	return bot_turf_has_pushoff_backup(T)
 
@@ -206,6 +206,14 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 		return FALSE
 	return !bot_turf_has_active_field(T) && !bot_link_blocked_strict(T, caller, ID)
 
+/// Nobody walks off the end of the pool's jump board (/obj/structure/pool/Rboard/CheckExit(), pool_main.dm): it's not dense, so the route rules
+/// let a step that way by, and the walk was refused it every time. A bot stood on the board in Fitness gave up "can't get past JumpBoard" 48
+/// times in four seconds, planning the same step after each (Bot Shift blockers11 run3 Terry Mwangi). The native engine asks the same in its
+/// own pass (path_engine_rounds(), bot_path_engine.dm).
+/proc/bot_board_blocks_exit(turf/from, dir)
+	var/obj/structure/pool/Rboard/board = locate() in from
+	return board && board.dir == dir
+
 /// LinkBlockedWithAccess() (AStar.dm) and bot_turf_has_seated_mob() together, with the same answers: one pass over each turf's
 /// contents instead of four. Asked for every neighbour of every tile a search opens, two million times a shift.
 /turf/proc/bot_link_blocked_strict(turf/T, caller, ID)
@@ -220,6 +228,8 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 		for(var/obj/machinery/door/window/W in src)
 			if(!W.CanAStarPass(ID, adir))
 				return TRUE
+	if(bot_board_blocks_exit(src, adir))
+		return TRUE
 	var/rdir = ((adir & MASK_ODD)<<1)|((adir & MASK_EVEN)>>1)
 	for(var/atom/movable/AM as anything in T)
 		if(isobj(AM))
@@ -269,6 +279,8 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 		for(var/obj/machinery/door/window/W in src)
 			if(!W.CanAStarPass(ID, adir) && !bot_can_break_through(W, caller))
 				return TRUE
+	if(bot_board_blocks_exit(src, adir))
+		return TRUE
 	for(var/obj/O in T)
 		if(!bot_can_astar_pass_permissive(O, ID, rdir, caller))
 			return TRUE

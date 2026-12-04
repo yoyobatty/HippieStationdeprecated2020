@@ -2057,7 +2057,7 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	var/header = "BOT SHIFT  [bot_shift_clock(length)] shift on [SSmapping.config?.map_name], [length(members)] bots - [failures] failure\s, [warnings] warning\s\n"
 	header += "Took [bot_shift_duration(real_seconds * 10)] of real time ([speed()]x). [bot_gym_load_text(load)]\n"
 	// What sets the server load, and so how fast a shift can run: a search that finds nothing opens every turf it can reach.
-	header += "Pathfinding: [pathfinding["searches"]] searches opened [pathfinding["turfs"]] turfs; [pathfinding["failed"]] found no route and opened [pathfinding["failed_turfs"]] of them.\n"
+	header += "Pathfinding: [pathfinding["searches"]] searches opened [pathfinding["turfs"]] turfs; [pathfinding["failed"]] found no route and opened [pathfinding["failed_turfs"]] of them; [pathfinding["waited"]] waited for a slot, [round(pathfinding["wait_ds"] / 10, 0.1)] s in all, the longest [round(GLOB.astar_tally["wait_ds_max"] / 10, 0.1)] s (astar_take_slot()).\n"
 	header += "Subsystems: [subsystem_text()]\n"
 	header += "Chaos: [GLOB.bot_chaos.report()]\n"
 	header += "Playstyles: [bot_playstyle_report()]\n"

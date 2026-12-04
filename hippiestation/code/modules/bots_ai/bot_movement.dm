@@ -175,6 +175,8 @@
 /datum/bot_brain
 	/// Places an everyday errand lately found no way into -> until when errands there are let be (no_way_in_lately()).
 	var/list/no_way_into
+	/// The same places -> how long that was (note_no_way_in() makes the next one longer)
+	var/list/no_way_into_rest
 
 /// What a place is, for no_way_into: the room, but not maintenance (one area in pieces, doors between them) nor the room it's in
 /// (a way it can't get across its own room is something in the way, not a locked door). A Bot Gym arena is all one room: the tile.
@@ -192,10 +194,22 @@
 /// An everyday errand found no way there: errands in the same room are let be for two minutes. Turning each one down after a few
 /// tries only rested that one thing, and a room is full of them: a botanist cut off from Hydroponics by bad air went for one tray
 /// after another and gave up 76 times, an engineer outside Engineering 72 times on the supermatter's kit.
+/// The same room again soon after its rest ran out: twice as long, to eight minutes. A cook cut off from the kitchen by a breach went back to
+/// cooking as each two minutes ran out, gave up again at once, and again, seven times in 18 minutes (Bot Shift blockers9 run6, Bailey Rourke;
+/// run2, Corey Ishikawa, shut in by a fire).
 /datum/bot_brain/proc/note_no_way_in(atom/destination)
 	var/key = no_way_key(destination)
-	if(key)
-		LAZYSET(no_way_into, key, world.time + 2 MINUTES)
+	if(!key)
+		return
+	var/rest = 2 MINUTES
+	var/last_until = LAZYACCESS(no_way_into, key)
+	if(last_until)
+		if(world.time < last_until)
+			return //let be already
+		if(world.time < last_until + 3 MINUTES)
+			rest = min((LAZYACCESS(no_way_into_rest, key) || 2 MINUTES) * 2, 8 MINUTES)
+	LAZYSET(no_way_into, key, world.time + rest)
+	LAZYSET(no_way_into_rest, key, rest)
 
 /// Whether an everyday errand at A is one it lately found no way into: the room, for two minutes (note_no_way_in()).
 /datum/bot_brain/proc/no_way_in_lately(atom/A)
@@ -416,7 +430,8 @@
 	// resort, not just what happened to be geometrically closest.
 	// A mob is reached from where the game lets a hand reach it (Adjacent()), not from any tile beside it: the cow behind its pen's border
 	// windows and Ian sat on the HoP's desk windoor were walked up to on the glass side, and the petting failed there every time.
-	var/atom/movable/reach_mob = (isliving(pursue_target) && isturf(pursue_target.loc)) ? pursue_target : null
+	// The same for a thing on a tile: a crate on a delivery tile whose windoor faces the maintenance side was walked up to there (adjacent_turf_candidates()).
+	var/atom/movable/reach_mob = (ismovable(pursue_target) && isturf(pursue_target.loc)) ? pursue_target : null
 	var/list/adjacent_candidates = adjacent_turf_candidates(destination, reach_mob)
 	bot_log_verbose(src, "adjacent fallback candidates: [adjacent_candidates.len ? english_list(adjacent_candidates) : "none"]")
 
@@ -579,7 +594,8 @@
 // genuinely open candidate, even though the turf itself isn't dense) and a plain
 // distance sort, so this is effectively free to call. See do_repath()'s comment for why
 // every candidate gets tried instead of just the nearest.
-/// With reach (a mob on dest), only the tiles it could be reached from by hand: not across a border window or a shut windoor.
+/// With reach (what's on dest to be reached: a mob, a crate), only the tiles it could be reached from by hand: not across a border window
+/// or a shut windoor.
 /datum/bot_brain/proc/adjacent_turf_candidates(turf/dest, atom/movable/reach)
 	var/list/candidates = list()
 	var/list/dists = list()
@@ -587,9 +603,15 @@
 	// Adjacent(): across a table, not round a wall). The cautery in Hippie's and Box's Surgery is on the table in the corner, with
 	// a table either side of it: a player takes it across the corner, and to a bot there was "no way to it by its own doors", so no
 	// operation there could ever have its tools.
-	for(var/corners in 0 to 1)
-		if(corners && length(candidates))
+	// With neither, a doorway beside it, stood in with the door open, as a player reaches what's only to be reached from there.
+	// MetaStation's Medbay delivery tile has plastic flaps and a windoor facing the maintenance side (Cargo's access), a windoor into the
+	// storeroom beside it, and an airlock below: a crate the MULE set down there was gone for from maintenance, across the shut windoor,
+	// and given up on, every shift, 14 to 27 times a shift (Bot Shift blockers7-9).
+	for(var/tier in 0 to (reach ? 2 : 1))
+		if(tier && length(candidates))
 			break
+		var/corners = tier == 1
+		var/doorway = tier == 2
 		for(var/d in (corners ? GLOB.diagonals : GLOB.cardinals))
 			var/turf/neighbor = get_step(dest, d)
 			if(!neighbor || neighbor == get_turf(owner))
@@ -601,16 +623,23 @@
 			if(bot_turf_has_active_field(neighbor))
 				continue //an active containment field/generator shocks on every step or bump attempt (bot_pathing_permissive.dm) - never a genuinely open candidate
 			var/blocked = FALSE
+			var/has_door = FALSE
 			for(var/atom/movable/AM in neighbor)
 				if(!AM.density)
 					continue
+				// An airlock it can open, in the doorway tier
+				if(doorway && !has_door && istype(AM, /obj/machinery/door/airlock))
+					var/obj/machinery/door/airlock/door = AM
+					if(!door.locked && !door.welded && door.hasPower() && door.check_access(route_card()))
+						has_door = TRUE
+						continue
 				// Somebody standing there moves, or swaps places. Counted as in the way, a machine with one tile free beside it
 				// couldn't be reached while they were: the Booze-O-Mat is one, and a bartender with Pun Pun behind the bar went minutes without a glass.
 				var/mob/living/stood_there = AM
 				if(!istype(stood_there) || stood_there.buckled)
 					blocked = TRUE
 					break
-			if(blocked)
+			if(blocked || (doorway && !has_door))
 				continue
 			if(corners && !dest.Adjacent(neighbor))
 				continue

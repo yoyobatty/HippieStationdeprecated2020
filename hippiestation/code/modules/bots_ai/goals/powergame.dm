@@ -430,6 +430,10 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 /// Over to whoever asked (they may have moved), and down at their feet with a word.
 /datum/bot_step/paced/hand_over_injector
 	max_clicks = 60
+	/// Looks in a row that found no way to them
+	var/no_ways = 0
+	/// Whether it has told them on the radio that it can't get to them
+	var/told = FALSE
 
 /// Over to whoever asked (hand_over pursuit), then put down at their feet with a word.
 /datum/bot_step/paced/hand_over_injector/do_click(datum/bot_brain/bot)
@@ -442,9 +446,18 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 		if(bot.pursuing_kind != "hand_over" || bot.pursue_target != who)
 			// No way to them just now (in an office its card doesn't open): another look in a few seconds, as a player waits for them to
 			// come out, not a route asked for every second (Bot Shift blockers6 run12, Remy Thackeray, 16 in a row for the HoP in his office).
+			// Told once on the radio, and then a look every 15 seconds, for a couple of minutes: a look every four, a geneticist searched
+			// for a way into the HoP's office 15 times a minute (Bot Shift blockers9 run12, Pat Holloway).
 			if(!bot.pursue(who, "hand_over", force = TRUE) && bot.no_way_to(who))
-				wait_for = 4 SECONDS
+				if(++no_ways > 8)
+					bot_log(bot, "no way to [who] for a couple of minutes - keeping [I] for now")
+					return FALSE
+				if(!told)
+					told = TRUE
+					bot.say_after_typing(";" + pick("[who.first_name()], can't get in where you are - your injector's with me in [get_area_name(bot.owner, TRUE)].", "Got your injector, [who.first_name()]. Can't get to you, come and find me."))
+				wait_for = 15 SECONDS
 				return TRUE
+			no_ways = 0
 		wait_for = 1 SECONDS
 		return TRUE
 	bot.stop_pursuit()

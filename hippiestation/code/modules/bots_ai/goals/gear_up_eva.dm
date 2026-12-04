@@ -321,11 +321,7 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 // every call would flood the log for no benefit.
 /// Suit and helmet, mask and a tank on it, and air to spare: it can live in vacuum, only without the grip magboots give.
 /datum/bot_brain/proc/is_space_protected_without_boots()
-	var/obj/item/clothing/suit/space/hardsuit/suit = owner.wear_suit
-	if(istype(suit) ? !suit.suittoggled : !in_plain_space_suit())
-		return FALSE
-	var/mask_type = get_job_mask_type()
-	if(mask_type && !istype(owner.wear_mask, mask_type))
+	if(!space_suited())
 		return FALSE
 	if(!eva_tank())
 		return FALSE
@@ -334,6 +330,27 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 	if(low_air_stay_in)
 		return FALSE
 	return TRUE
+
+/// Suit and helmet sealed, and the mask its job wears: dressed against the vacuum, whatever is left in its tank.
+/datum/bot_brain/proc/space_suited()
+	var/obj/item/clothing/suit/space/hardsuit/suit = owner.wear_suit
+	if(istype(suit) ? !suit.suittoggled : !in_plain_space_suit())
+		return FALSE
+	var/mask_type = get_job_mask_type()
+	if(mask_type && !istype(owner.wear_mask, mask_type))
+		return FALSE
+	return TRUE
+
+/// Whether its routes may cross open space with something beside it to push off (bot_turf_crossable_without_boots(), the path engine's
+/// space_ok): fit for the vacuum (is_space_protected_without_boots()), or suited with its tank empty where it can't breathe already, when
+/// the vacuum between it and air costs it nothing more. A Chief Engineer was walled in on a tile by the tesla (a radiation collector set
+/// down beside it, a field generator on the other side, space on the two left) with its tank run dry, one tile of space from the floor;
+/// every way out crossed space, which an empty tank ruled out, and it suffocated there two minutes later asking for the way out every
+/// tenth of a second (Bot Shift blockers13 run11, Pat Holloway).
+/datum/bot_brain/proc/may_cross_space()
+	if(is_space_protected_without_boots())
+		return TRUE
+	return space_suited() && !turf_air_is_breathable(get_turf(owner))
 
 // Every get_path_to() call in this module defaults to simulated_only=TRUE (AStar.dm),
 // which excludes actual space turfs from pathing UNCONDITIONALLY - regardless of

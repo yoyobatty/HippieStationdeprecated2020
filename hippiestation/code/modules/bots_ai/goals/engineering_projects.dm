@@ -1568,7 +1568,11 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 
 /datum/bot_goal/fix_camera/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.machine_blocked, REF(target), world.time + BOT_UPKEEP_REST)
+		// Given up at the AI's turrets with no AI to turn them off (turret_hold(), goals/silicon_ai_turrets.dm): that won't be any different
+		// in three minutes. Two engineers went back for the same camera in the AI Satellite four and six times, each walk given up at the
+		// Antechamber's door (Bot Shift blockers10 run2 Sasha Brennan, run10 Skyler Voss; blockers9 the same).
+		var/behind_turrets = findtext(bot.last_path_fail_reason, "the turrets in") && !bot_ai_can_open_doors()
+		LAZYSET(bot.machine_blocked, REF(target), world.time + (behind_turrets ? 20 MINUTES : BOT_UPKEEP_REST))
 
 /datum/bot_strategy/fix_camera/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)

@@ -287,7 +287,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		return TRUE //on its way out
 	if(hazard == BOT_HAZARD_ZAP && (state != BOT_STATE_WANDER || current_goal || (pursuing_kind && length(current_path))))
 		return FALSE
-	var/turf/out = bot_way_out_of_zap(here)
+	var/turf/out = bot_way_out_of_zap(here, src)
 	if(!out)
 		return FALSE
 	if(state == BOT_STATE_GOAL)
@@ -295,11 +295,36 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	bot_log(src, "in the tesla's reach at [bot_coord(here)] with nothing to do here - getting out to [bot_coord(out)]")
 	bot_tally("got away from the tesla")
 	pursue(out, "flames", force = TRUE)
+	note_no_way_out(out, here)
 	return TRUE
 
+/datum/bot_brain
+	/// Ways out of a hazard (try_escape_zap(), try_escape_radiation()) it was sent for from no_way_out_from and found no route to -> until when
+	var/list/no_way_out_until
+	var/turf/no_way_out_from
+
+/// After the walk out of a hazard to `out` was asked for from `here`: no route, so not that floor again from here for a while.
+/datum/bot_brain/proc/note_no_way_out(turf/out, turf/here)
+	if(length(current_path) || get_turf(owner) != here)
+		return
+	if(here != no_way_out_from || LAZYLEN(no_way_out_until) > 30)
+		no_way_out_until = null
+		no_way_out_from = here
+	LAZYSET(no_way_out_until, out, world.time + 20 SECONDS) //as long as a failed search's region is kept (BOT_REGION_FLOOD_TTL)
+
+/// Whether a floor out of a hazard is one it can't get to from where it stands, as far as it knows: a walk there from here found no
+/// route a moment ago (note_no_way_out()), or a search that found no way showed it outside the reach of here (known_out_of_reach()).
+/datum/bot_brain/proc/no_way_out_to(turf/out)
+	if(get_turf(owner) == no_way_out_from && LAZYACCESS(no_way_out_until, out) > world.time)
+		return TRUE
+	return known_out_of_reach(out)
+
 /// The nearest floor out of every ball's reach (and the crystal's), by the way air goes: through space too, which the floor round a
-/// tesla's cage usually is, though it isn't somewhere to stop.
-/proc/bot_way_out_of_zap(turf/from)
+/// tesla's cage usually is, though it isn't somewhere to stop. With `bot`, passed over: a floor a search of its that found no way, a
+/// moment ago, showed it can't get to from here (no_way_out_to()). A Chief Engineer walled in on a tile in the tesla's
+/// reach was sent for the same floor every tenth of a second, a route search each time (Bot Shift blockers13 run11, Pat Holloway);
+/// with nothing it can get to, it's left for the region's twenty seconds.
+/proc/bot_way_out_of_zap(turf/from, datum/bot_brain/bot)
 	if(!isturf(from))
 		return null
 	var/list/seen = list()
@@ -325,7 +350,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 				// Nor an emitter's line of fire: a tile a beam crosses is marked as the beam, not as the ball's reach, and the nearest
 				// floor out was the one in front of the tesla's south emitters. An engineer who'd looked in on the engine walked out on
 				// to it and took five beams there over a minute (Bot Shift watch5 run11, Charlie Vasquez).
-				if(!isspaceturf(N) && kind != BOT_HAZARD_ZAP && kind != BOT_HAZARD_BALL && kind != BOT_HAZARD_RADS && kind != BOT_HAZARD_BEAM)
+				if(!isspaceturf(N) && kind != BOT_HAZARD_ZAP && kind != BOT_HAZARD_BALL && kind != BOT_HAZARD_RADS && kind != BOT_HAZARD_BEAM && !bot?.no_way_out_to(N))
 					return N
 				next += N
 		frontier = next
@@ -376,7 +401,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		return FALSE
 	if(pursuing_kind == "flames" && pursue_target && GLOB.bot_hazard_turfs[get_turf(pursue_target)] != BOT_HAZARD_RADS)
 		return TRUE //on its way out
-	var/turf/out = bot_way_out_of_rads(here)
+	var/turf/out = bot_way_out_of_rads(here, src)
 	if(!out)
 		return FALSE
 	switch(state)
@@ -389,6 +414,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	bot_log(src, "too close to the crystal with nothing on against it - getting out to [bot_coord(out)]")
 	bot_tally("got away from the crystal")
 	pursue(out, "flames", force = TRUE)
+	note_no_way_out(out, here)
 	return TRUE
 
 /datum/bot_brain
@@ -410,8 +436,9 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	bot_log(src, "IRRADIATED: [round(owner.radiation)] rads at [bot_coord(get_turf(owner))] in [get_area_name(owner, TRUE)], [crystal_at]; radioactive about: [length(sources) ? english_list(sources) : "nothing"]")
 	bot_tally("irradiated")
 
-/// The nearest floor out of the crystal's reach that can be walked to.
-/proc/bot_way_out_of_rads(turf/open/from)
+/// The nearest floor out of the crystal's reach that can be walked to. With `bot`, not one a search of its just showed it can't get to
+/// from here (bot_way_out_of_zap()).
+/proc/bot_way_out_of_rads(turf/open/from, datum/bot_brain/bot)
 	if(!istype(from))
 		return null
 	var/list/seen = list()
@@ -426,7 +453,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 				seen[N] = TRUE
 				if(isspaceturf(N) || is_blocked_turf(N, TRUE) || bot_turf_is_deadly(N))
 					continue
-				if(GLOB.bot_hazard_turfs[N] != BOT_HAZARD_RADS && GLOB.bot_hazard_turfs[N] != BOT_HAZARD_BALL)
+				if(GLOB.bot_hazard_turfs[N] != BOT_HAZARD_RADS && GLOB.bot_hazard_turfs[N] != BOT_HAZARD_BALL && !bot?.no_way_out_to(N))
 					return N
 				next += N
 		frontier = next

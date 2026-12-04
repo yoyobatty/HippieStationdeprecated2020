@@ -152,12 +152,12 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 /datum/bot_goal/tide/on_give_up(datum/bot_brain/bot)
 	bot.trouble_until = world.time + BOT_TIDE_HEAT
 	if(is_break_in)
-		bot.broke_in_until = world.time + BOT_TIDE_GETAWAY
+		bot.note_break_in(target)
 
 /datum/bot_goal/tide/on_success(datum/bot_brain/bot)
 	bot.trouble_until = world.time + BOT_TIDE_HEAT
 	if(is_break_in)
-		bot.broke_in_until = world.time + BOT_TIDE_GETAWAY
+		bot.note_break_in(target)
 
 /datum/bot_strategy/tide/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -165,13 +165,31 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 /datum/bot_brain
 	/// Until when it broke in where it is (a raid or a spree has just ended): shut in there, it breaks out (break_out_the_way_it_came()) and doesn't ask to be let out.
 	var/broke_in_until = 0
+	/// What the break-in was for: the tile of the thing raided or smashed (note_break_in()). Where it breaks out of, and nowhere else.
+	var/turf/broke_in_spot
 	/// When it may next try to break out.
 	var/next_break_out = 0
 
-/// Whether it broke into where it is: a raid or a spree has just ended (broke_in_until), or one is under way.
+/// A raid or a spree has ended, at `target`: a break-in for BOT_TIDE_GETAWAY, out of the room `target` is in.
+/datum/bot_brain/proc/note_break_in(atom/target)
+	broke_in_until = world.time + BOT_TIDE_GETAWAY
+	broke_in_spot = get_turf(target) || get_turf(owner)
+
+/// Whether it broke into where it is: a raid or a spree has just ended (broke_in_until) in the room it's in, or one is under way.
+/// Not somewhere else it's been taken since: a raider arrested in the middle of smashing a grille in the port hallway was carried into the
+/// Brig, still counted as having broken in where it was, and set off "the way it came" from there four times with no way out, each given up
+/// at once (Bot Shift blockers9 run6, Ash Kowalski; four bots in the batch).
 /datum/bot_brain/proc/broke_in_lately()
 	var/datum/bot_goal/tide/G = current_goal
-	return world.time < broke_in_until || (istype(G) && G.is_break_in)
+	if(istype(G) && G.is_break_in)
+		return TRUE
+	if(world.time >= broke_in_until)
+		return FALSE
+	if(!broke_in_spot) //not known where (set from outside, as some Bot Gym scenarios do): where it is
+		return TRUE
+	if(LAZYACCESS(shut_in_region, broke_in_spot))
+		return TRUE
+	return !gym_run && get_area(broke_in_spot) == get_area(owner) //a Bot Gym arena is all one room: the tiles it's shut in among, above
 
 /// Shut in where it broke in: out again the way it came, as a goal of its own (not lawful, so a door its ID won't open is hacked or forced, as getting in was),
 /// and not a call on the radio, which is owning up (maybe_ask_to_be_let_out(), bot_requests.dm: a bartender raiding Engineering for gloves stood 306 s in

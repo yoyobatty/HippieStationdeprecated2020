@@ -15,7 +15,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/__DEFINES/rust_g.dm (rust-g 7.0.0's file as released; was a cut-down copy. The SQL defines moved out of ~hippie_defines/sql.dm into it)
 ## code/__DEFINES/tgs.dm (TGS DMAPI 7.4.0, the upstream file as released; was 5.2.7)
 ## code/__HELPERS/\_logging.dm
-## code/__HELPERS/AStar.dm
+## code/__HELPERS/AStar.dm (astar_tally; get_path_to() takes a search slot in turn, astar_take_slot(), and lets it go only while it still has it, astar_let_go())
 ## code/__HELPERS/game.dm (get_hearers_in_view(): radios found once, a hearer added once, each tile and range remembered for the tick; get_mobs_in_radio_ranges() doesn't ask a radio with nobody but radios in reach; a remembered list skips mobs deleted since; the memo is a global let go of by a timer once its tick is over, clear_hearers_memo())
 ## code/__HELPERS/icon_smoothing.dm (SMOOTH_GROUP_POOL_WATER, MAX_S_TURF 41: pool water edges, pool_water_look.dm)
 ## code/__HELPERS/icons.dm
