@@ -457,7 +457,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 
 /// Goes back for what was knocked out of its hand (for BOT_KNOCKED_ITEM_MEMORY): a step or three for what's worth it, takes it back if it's in reach, and holds a grudge against whoever picked it up.
 /datum/bot_brain/proc/try_recover_knocked_item()
-	if(world.time > knocked_away_at + BOT_KNOCKED_ITEM_MEMORY)
+	if(!length(knocked_away) || world.time > knocked_away_at + BOT_KNOCKED_ITEM_MEMORY)
 		knocked_away = null
 		return FALSE
 	var/datum/weakref/ref = knocked_away[1]

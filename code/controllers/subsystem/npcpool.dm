@@ -22,6 +22,9 @@ SUBSYSTEM_DEF(npcpool)
 	while(currentrun.len)
 		var/mob/living/simple_animal/SA = currentrun[currentrun.len]
 		--currentrun.len
+		if(QDELETED(SA)) // hippie -- a creature deleted the hard way left a null: it stopped every tick here, the creatures behind it with it (as SSidlenpcpool does); one deleted earlier in this run is still on its copy (a MULE drew itself with no wires)
+			GLOB.simple_animals[AI_ON] -= SA
+			continue
 
 		if(!SA.ckey && !SA.notransform)
 			if(SA.stat != DEAD)

@@ -296,6 +296,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 
 /// Back for what it set down and walked off from, once it's between jobs with a hand free. TRUE while it's on its way or picking it up.
 /datum/bot_brain/proc/go_back_for_set_down()
+	if(!set_down_items)
+		return FALSE
 	if(owner.get_active_held_item() && owner.get_inactive_held_item())
 		return FALSE
 	// Sat down, it goes back for it once it's up. A walk started from the chair goes nowhere: a Head of Personnel sat at the desk with a
@@ -350,6 +352,10 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	// Not what it left behind between jobs for want of room (tidy_away(), bot_human.dm): picked up on the next stroll, it'd be down again after
 	if(!istype(I) || I.anchored || !is_type_in_typecache(I, GLOB.bot_useful_items) || already_carries_matching_tool(I) || let_go_recently(I))
 		return FALSE
+	// Not rubbish (goals/clear_bag.dm), bar a can with something in it: a squashed mouse is a "food" item named "mouse", and an assistant
+	// picked one up and set it down again eleven times in a minute in Port Engineering (Bot Shift blockers7 run3, Morgan Vance).
+	if(is_type_in_typecache(I, GLOB.bot_bag_rubbish) && !(istype(I, /obj/item/reagent_containers/food/drinks/soda_cans) && I.reagents?.total_volume))
+		return FALSE
 	return would_take_on_a_stroll(I)
 
 /// A radio or a bit of clothing seen on a stroll is only worth picking up if it's one it'd use: a headset with none on, gloves, glasses, a
@@ -392,6 +398,24 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		else
 			return C
 	return null
+
+/// A stroll's pick-up (find_item_goal()): a hand freed only by putting something away (the belt, the bag, a pocket), never by setting
+/// down what it carries. Both hands full and nowhere to put either, it leaves the thing where it is and doesn't come back for it a while
+/// (let_go_of). An assistant set down the toolbelt it had just broken into Engineering for, to take a squashed mouse it came across,
+/// went back for the belt, set the mouse down for it, and round again eleven times in a minute (Bot Shift blockers7 run3, Morgan Vance).
+/datum/bot_brain/proc/stroll_pickup(obj/item/I)
+	if(!istype(I) || QDELETED(I))
+		return FALSE
+	if(!hand_free_for_pickup())
+		for(var/obj/item/held in list(owner.get_inactive_held_item(), owner.get_active_held_item()))
+			if(put_away(held))
+				hand_beat() //bot_human.dm: putting it away is a click of its own
+				break
+	if(!hand_free_for_pickup())
+		bot_log(src, "no hand free for [I] - leaving it")
+		LAZYSET(let_go_of, WEAKREF(I), world.time + BOT_LET_GO_REST)
+		return FALSE
+	return try_pickup_target(I)
 
 /// Picks I up as a player does (a click on it, a free hand made first), one that's wanted displacing what's in the hands. TRUE if it's carried afterwards.
 /datum/bot_brain/proc/try_pickup_target(obj/item/I, wanted = FALSE)
@@ -2252,6 +2276,12 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		// Not with this one in a fight: it keeps to harm intent (make_way_through()), and a swap is help intent on both sides, so it never came.
 		if(other && !other_busy && !busy && other.is_walking_on())
 			return FALSE
+		// In cuffs with nobody leading them: walked into, they're moved past (living.dm MobBump(): "restrained people in most cases", on
+		// help intent, which make_way_through() bot_movement.dm puts on), as a player gets past a prisoner left stood in a doorway. They
+		// were walked into three times and given up on: an officer that had lost hold of a cuffed rioter in a cell door gave up on its
+		// way out past him eight times in a second (Bot Shift blockers4 run6, Drew Halvorsen).
+		if(state != BOT_STATE_COMBAT && person != pursue_target && swaps_past_prisoner(person, T))
+			return FALSE
 		// Room to go round them: a step beside them, as a player walks round somebody stood in a hall
 		if(person != pursue_target && person != attacker && go_round(person, T))
 			return FALSE
@@ -2260,7 +2290,9 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 			other.walked_into_by(owner) //bot_chatter.dm: a step aside, if it has nothing pressing
 			if(get_turf(person) != was)
 				return FALSE
+		person_in_the_way_at = world.time //on_pursuit_finished(), bot_brain.dm: a stroll given up here isn't its room's fault
 		. = handle_blocker_failure(person)
+		person_in_the_way_at = 0
 		if(LAZYACCESS(failed_blockers, person))
 			LAZYSET(failed_blockers, person, world.time + BOT_PERSON_BLOCK_REST) //a person moves on: a few seconds, not the minutes a locked door gets
 		return
@@ -2270,7 +2302,8 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	var/mob/living/creature = blocker
 	if(istype(creature) && isturf(creature.loc))
 		// A monster walked up to goes for whoever it is, as it does a player (goals/monster_response.dm). Its AI was parked: nobody's client on
-		// its level when it last looked (AI_Z_OFF), and the bot crew getting there later doesn't wake it (goals/ghost_roles.dm wakes only the idle).
+		// its level when it last looked (AI_Z_OFF). The bot crew getting to its level wakes it now (wake_parked_creatures(), goals/ghost_roles.dm);
+		// this is for one parked anyway.
 		// Woken, the fight is the ordinary one, gone for by whoever would go for a monster, or come to them when it comes at them.
 		if(bot_is_monster(creature))
 			if(bot_wake_creature(creature))
@@ -2287,6 +2320,20 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		return
 	bot_log_verbose(src, "obstruction check: blocker [blocker] isn't an /obj - nothing bot AI knows how to clear")
 	return FALSE
+
+/// Whether a step on to `T` swaps places with `person`, in cuffs (living.dm MobBump()): nobody else leading them, nor them leading
+/// anybody in cuffs, nobody buckled, and a straight step (no swap mid-diagonal).
+/datum/bot_brain/proc/swaps_past_prisoner(mob/living/carbon/human/person, turf/T)
+	if(!person.restrained() || person.buckled || person.has_buckled_mobs() || owner.buckled)
+		return FALSE
+	if(person.pulledby && person.pulledby != owner)
+		return FALSE
+	var/mob/led = person.pulling
+	if(ismob(led) && led.restrained())
+		return FALSE
+	if(HAS_TRAIT(person, TRAIT_NOMOBSWAP) || HAS_TRAIT(owner, TRAIT_NOMOBSWAP) || person.move_resist > owner.move_force)
+		return FALSE
+	return (get_dir(get_turf(owner), T) in GLOB.cardinals) && get_dist(owner, T) == 1
 
 /// Whether a step from one tile to the next one, straight or diagonal, can be made with `shut` (somebody's tile) in the way. A diagonal step
 /// is two straight ones, by either corner (atom/movable/Move()): one corner that's open and gets it there will do.
@@ -2509,8 +2556,18 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		return null
 	// What's under the floor (lighting, cables, pipes: no_cross_checks, hippiestation/code/game/atoms_movable.dm) never has a say,
 	// and turf/Enter() and turf/Exit() don't ask it either: half of what's on a tile, a proc call apiece before every step.
+	var/standing_here = owner.loc == here
 	for(var/atom/movable/AM in here)
 		if(AM == owner || AM.no_cross_checks)
+			continue
+		// A window's CheckExit() reads the way out from where the mover stands (get_dir(O.loc, target), window.dm), right for the step
+		// it's about to take and wrong for one asked about from a tile it isn't on (the step after the next, step_goes()): the glass on
+		// the east side of Hydroponics' cow pen corner read as open, so the way round a cow in the pen's windoor went out through it, and
+		// the bot stood stuck against the glass and gave up, 24 times (Bot Shift blockers5 run1, Jo Sandoval). An edge thing is read
+		// from its own tile then, as a step from there would find it.
+		if(!standing_here && (AM.flags_1 & ON_BORDER_1))
+			if(AM.density && get_dir(here, T) == AM.dir && !(owner.pass_flags & PASSGLASS))
+				return AM
 			continue
 		if(!AM.CheckExit(owner, T))
 			return AM

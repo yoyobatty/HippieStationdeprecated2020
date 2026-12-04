@@ -36,6 +36,10 @@
 	var/list/current_path
 	var/pursuing_kind
 	var/atom/pursue_target
+	/// One more for each walk pursue() begins. A walk given up at something in its way, and another begun to the same place from inside that
+	/// step (a stroll's next pick, the same spot), read as the same walk by its kind and target: the step went on, found the old route gone,
+	/// and ended the new walk as arrived (do_step_next_node()), the stroll's search left with no target (Bot Shift blockers5, 13 in 12 shifts).
+	var/pursuit_serial = 0
 	var/stuck_timer_id // a step too far off for SSbot_steps' ring goes on a timer (schedule_step())
 	/// SSbot_steps' tick for its next walk step, 0 for none (schedule_step(), subsystem/bot_steps.dm)
 	var/step_due = 0
@@ -48,6 +52,10 @@
 	var/pathing_allow_climb = TRUE
 	/// Until when this bot stays where it is because somebody asked it to (hold_still_for()).
 	var/stand_still_until = 0
+	/// REF() of the person it's stood waiting on to move out of its way (person_hold()), so it says so once
+	var/person_held_for
+	/// world.time while a walk is being ended for somebody stood in the way, for on_pursuit_finished() (bot_brain.dm): not the room's fault
+	var/person_in_the_way_at = 0
 	// Set around the climbing pass when it's run for a stroll or an everyday errand (a bot hemmed in by
 	// furniture, see is_hemmed_in()): over a table, yes - through a locked door or a window, still no.
 	var/pathing_climb_only = FALSE
@@ -229,7 +237,8 @@
 		owner_turf = get_turf(owner)
 	pursuing_kind = kind
 	pursue_target = target
-	haul_load = state == BOT_STATE_GOAL ? owner.pulling : null
+	pursuit_serial++
+	haul_load =state == BOT_STATE_GOAL ? owner.pulling : null
 	haul_regrabs = 0
 	haul_waiting_since = 0
 	last_stuck_turf = null
@@ -500,9 +509,63 @@
 		finish_pursuit(FALSE)
 		return FALSE
 
+	// Somebody it gave up on getting past a moment ago (handle_blocker_failure(): a person's few seconds in failed_blockers) still stood on
+	// the way. The route search doesn't see people, so the walk went straight back into them: a janitor on its rounds gave up on Ray
+	// Dubois, stood in a doorway, and set off the same way into him four more times in as many seconds (Bot Shift blockers7 run1, Sage
+	// Whitlock). No way there until they move or the few seconds are up, as a person waits a moment or goes somewhere else.
+	// That's a stroll's way: it goes somewhere else. A walk it has to make keeps its route and waits short of them (person_hold()).
+	var/mob/living/in_the_way = (pursuing_kind == "wander" || pursuing_kind == "item") && still_in_the_way(current_path)
+	if(in_the_way)
+		current_path = null
+		last_path_fail_reason = "[in_the_way] still in the way"
+		last_no_path_ref = REF(pursue_target)
+		bot_log(src, "[in_the_way] still in the way to [destination] @ [bot_coord(destination)] - not that way yet")
+		person_in_the_way_at = world.time
+		finish_pursuit(FALSE)
+		person_in_the_way_at = 0
+		return FALSE
+
 	last_path_fail_reason = null
 	last_no_path_ref = null
 	step_next_node()
+	return TRUE
+
+/// Somebody it gave up on getting past in the last few seconds (failed_blockers, BOT_PERSON_BLOCK_REST) who still stands on `path`: not
+/// the one it's walking to or fighting, never in an arrest, where the chase goes its own way, and in a fight only for the chase itself
+/// (person_hold()). Not the station's bots: a MULE given up on rests minutes, drives on, and has its own traffic rules
+/// (bot_mule_traffic.dm). Null if there's nobody.
+/datum/bot_brain/proc/still_in_the_way(list/path)
+	if(!LAZYLEN(failed_blockers) || !length(path) || state == BOT_STATE_ARREST || (state == BOT_STATE_COMBAT && pursuing_kind != "combat") || pursuing_kind == "flames")
+		return null
+	for(var/mob/living/L in failed_blockers)
+		if(failed_blockers[L] <= world.time || L == pursue_target || L == attacker || !isturf(L.loc) || istype(L, /mob/living/simple_animal/bot))
+			continue
+		if(L.loc in path)
+			return L
+	return null
+
+/// On a walk it has to make (an errand, after somebody), a step or two short of somebody it gave up on getting past a moment ago who still
+/// stands in the way (still_in_the_way()): it waits where it is for them to move, as a person does behind somebody in a narrow hall, till
+/// the few seconds it gives them are up (then it walks into them again, and they're asked or gone round). Sent back into them at once, it
+/// gave up again at once, every two seconds: an errand used up its tries on a doorman who walked off at six (scenario "an errand's walk
+/// stopped by somebody in a one-wide hall waits for them"). Not in danger where it stands, nor on a stroll (do_repath() sends that elsewhere),
+/// nor getting away from something (it bumps and tries to get round them, as it did). In a fight, the chase waits as well: it bumped them,
+/// gave up and set off into them again, eleven times a second, three of the crowd in a maintenance brawl on the one tile between it and the
+/// one it was after (Bot Shift blockers9 run6, Lee Montague).
+/datum/bot_brain/proc/person_hold()
+	var/static/list/getting_away = typecacheof(list(/datum/bot_goal/run_from, /datum/bot_goal/seek_air, /datum/bot_goal/evacuate, /datum/bot_goal/hide_in_locker))
+	if(!LAZYLEN(failed_blockers) || !length(current_path) || pursuing_kind == "wander" || pursuing_kind == "item" || get_urgency() >= BOT_URGENCY_EMERGENCY || is_type_in_typecache(current_goal, getting_away))
+		person_held_for = null
+		return FALSE
+	var/at = current_path.Find(get_turf(owner))
+	var/mob/living/L = at < length(current_path) && still_in_the_way(current_path.Copy(at + 1, min(at + 3, length(current_path) + 1)))
+	if(!L)
+		person_held_for = null
+		return FALSE
+	if(person_held_for != REF(L))
+		person_held_for = REF(L)
+		bot_log(src, "waiting for [L] to move out of the way")
+	schedule_step(clamp(failed_blockers[L] - world.time, 1, 5))
 	return TRUE
 
 /// Whether the last walk to A found no way there (do_repath()), and none has been found to it since: for errands that look again every
@@ -856,7 +919,9 @@
 	if(state == BOT_STATE_COMBAT || owner.a_intent == INTENT_HELP && !(locate(/mob/living/carbon/human) in next_node))
 		return
 	for(var/mob/living/carbon/human/H in next_node)
-		if(H == owner || H == attacker || H == pursue_target || H.bot_brain?.attacker == owner)
+		if(H == owner || H == pursue_target)
+			return
+		if((H == attacker || H.bot_brain?.attacker == owner) && !H.restrained()) //a prisoner in cuffs is no fight: moved past like anybody (swaps_past_prisoner(), bot_items.dm)
 			return
 		owner.a_intent = INTENT_HELP
 		if(H.bot_brain && H.bot_brain.state != BOT_STATE_COMBAT)
@@ -1128,6 +1193,9 @@
 	// Short of a room whose AI turrets are on (goals/silicon_ai_turrets.dm): held there for the AI to turn them off, not walked into
 	if(turret_hold())
 		return
+	// Somebody it couldn't get past a moment ago still stood a step or two ahead: waited on, not walked into again at once
+	if(person_hold())
+		return
 	// Climbing out of a pool (pool_main.dm) needs a dedicated ~2 second do_mob()
 	// channel (try_escape_pool(), bot_items.dm, called every process() tick while
 	// still swimming), and a do_mob() channel cancels the instant the user's state
@@ -1196,6 +1264,7 @@
 	// structure).
 	var/expected_kind = pursuing_kind
 	var/atom/expected_target = pursue_target
+	var/expected_serial = pursuit_serial
 	var/turf/before_clear = get_turf(owner)
 	busy_clearing = TRUE
 	// In soft crit it can drag itself along, but it can't use a tool on anything in its way.
@@ -1217,7 +1286,7 @@
 	// Touching it here - even just to check whether it's empty - would misread the new
 	// pursuit's in-progress state as this one having instantly arrived. Bail out
 	// entirely and let the new pursuit's own machinery drive it.
-	if(pursuing_kind != expected_kind || pursue_target != expected_target)
+	if(pursuit_serial != expected_serial || pursuing_kind != expected_kind || pursue_target != expected_target)
 		bot_log_verbose(src, "step_next_node: pursuit was replaced during obstruction-clearing (now [pursuing_kind]/[pursue_target]) - abandoning this call")
 		return
 

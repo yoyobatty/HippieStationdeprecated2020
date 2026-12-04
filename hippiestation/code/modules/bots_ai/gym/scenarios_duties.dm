@@ -24,7 +24,7 @@
 	C.registered_name = bot.real_name
 	C.assignment = job
 	C.access = access || list()
-	C.registered_account = new /datum/bank_account(bot.real_name, SSjob.GetJob(job))
+	C.registered_account = new /datum/bank_account(bot.real_name, SSjob.GetJob(job) || SSjob.GetJob("Assistant")) //a job the station has none of: payday read its pay from nothing
 	C.registered_account.adjust_money(500) //a few paychecks in
 	bot.equip_to_slot_or_del(C, ITEM_SLOT_ID)
 	return C

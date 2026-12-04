@@ -796,7 +796,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 		if(!(closets_key in memo))
 			memo[closets_key] = engine_closets()
 		for(var/obj/structure/closet/C as anything in memo[closets_key])
-			if(C.opened || !kitchen_usable(C) || (C.locked && !C.allowed(owner)))
+			if(QDELETED(C) || C.opened || !kitchen_usable(C) || (C.locked && !C.allowed(owner))) //a locker cleared away since it was listed
 				continue
 			for(var/obj/item/reagent_containers/RC in C)
 				if(RC.is_drainable())

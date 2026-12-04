@@ -36,6 +36,12 @@
 #define BOT_COMBAT_CALM_DOWN 80
 /// How far a bot sees (the default client view radius) - see can_see_target()
 #define BOT_SIGHT_RANGE 7
+/// After no way to where it's chasing, how long till combat_chase() looks for one there again
+#define BOT_CHASE_LOOK_GAP (3 SECONDS)
+/// How long a fight goes on with its foe in sight and no way to them before it's let go (handle_combat())
+#define BOT_COMBAT_NO_WAY_PATIENCE (20 SECONDS)
+/// And how long after that they aren't gone for again on sight (no_way_foe)
+#define BOT_NO_WAY_FOE_REST (1 MINUTES)
 
 // Idle ladder timings, in deciseconds, kept here so the numbers can be read and tuned in one place (handle_wander()).
 /// How soon a department round (medical, atmospherics, botany...) is looked at again: 5-15 s, each on its own clock so two don't land together.
@@ -93,6 +99,10 @@
 	var/wander_retry_count = 0
 	/// Times running that no stroll anywhere has worked out.
 	var/wander_fail_streak = 0
+	/// A stroll's picks were cut short for somebody stood in the way: when they run out, a moment's wait, not the long one (try_next_wander_candidate())
+	var/stroll_waits_on_person = FALSE
+	/// The spot the last stroll couldn't get to: not the next pick in a room it's shut in (try_next_wander_candidate())
+	var/turf/failed_wander_spot
 	/// Area -> world.time it's worth trying as a stroll's destination again: where it couldn't get to, BOT_STROLL_AREA_AVOID ago.
 	var/list/area/failed_areas
 	/// When it next thinks of one of its own objectives (try_personal_objective(), bot_playstyles.dm).
@@ -133,6 +143,13 @@
 	/// When combat_chase() began finding no way to where it was going (0: it has one), and when it last looked
 	var/chase_no_route_since = 0
 	var/chase_no_route_last = 0
+	/// Where combat_chase() last found no way to, and when it looks for one there again (BOT_CHASE_LOOK_GAP)
+	var/turf/chase_no_route_turf
+	var/chase_next_look = 0
+	/// Somebody it gave up a fight with for want of a way to them (handle_combat()), and till when it doesn't go for them again on sight
+	var/datum/weakref/no_way_foe
+	var/turf/no_way_foe_turf
+	var/no_way_foe_until = 0
 	var/last_hit_by_attacker = 0
 	// When this bot last radioed security about being attacked (see bot_call_security(), goals/security_patrol.dm)
 	var/next_assault_report_time = 0
@@ -311,6 +328,8 @@
 				manage_internals()
 			if(opened_lockers)
 				shut_my_lockers() //bot_items.dm: like tidying its hands, part of finishing a job, not an errand
+			if(stashed_bag && back_from_space)
+				take_back_bag() //goals/space_ruins.dm: the end of a trip out, as above
 		return
 	if(owner.stat == DEAD)
 		// Not PROCESS_KILL: a bot brought back with the defibrillator (goals/treat_patient.dm) has to pick up where it
@@ -364,6 +383,11 @@
 	if(knocked_away && try_recover_knocked_item()) //bot_reflexes.dm: back for what was knocked out of its hands
 		return
 	if(set_down_items && state == BOT_STATE_WANDER && go_back_for_set_down()) //bot_items.dm
+		return
+	// Back aboard, the backpack left for the jetpack is gone for first, and swapped back on as it gets there (goals/space_ruins.dm). Only
+	// the exploring duty's look did it, now and then: the walk over was left at the bag, and a stroll or an errand took it off again before
+	// the next look, back and forth for four minutes of a shift (Bot Shift blockers7 run11, Rowan Kessler).
+	if(stashed_bag && back_from_space && state == BOT_STATE_WANDER && take_back_bag())
 		return
 	if(length(GLOB.blob_cores) && dodge_blob()) //goals/blob.dm: off its edge, whatever else is going on
 		return
@@ -626,7 +650,14 @@
 		// them between decisions): it holds where it is with the gun on them, not walks up to them because this one look came mid-shot.
 		if(!(find_usable_gun() && has_clear_shot(attacker) && (try_strafe(attacker) || world.time < next_taser_time)))
 			owner.a_intent = INTENT_HARM
-			combat_chase(attacker)
+			// In sight and no way to them (behind glass, in a room its card doesn't open): a while of trying, then it lets them be and
+			// goes about its business, called in as they were, rather than stood at the glass for good. A suit isn't gone for again on
+			// sight for a minute (look_out_for_trouble(), bot_witness.dm), which sent it straight back to the same pane.
+			if(!combat_chase(attacker) && chase_blocked_for() >= BOT_COMBAT_NO_WAY_PATIENCE)
+				no_way_foe = WEAKREF(attacker)
+				no_way_foe_turf = get_turf(attacker)
+				no_way_foe_until = world.time + BOT_NO_WAY_FOE_REST
+				disengage_combat("no way to get at them")
 	else
 		try_strafe(attacker) //apex/combat.dm: across their line of fire after a shot
 
@@ -705,11 +736,20 @@
 		target_turf = side
 	if(pursuing_kind == "combat" && pursue_target == target && combat_path_turf && get_dist(combat_path_turf, target_turf) <= 1)
 		return TRUE
+	// No way to where they were a moment ago: another look in a few seconds, as a player tries the doors again, not a route search every
+	// look. A clown stood at the Brig's glass with an operative in a Syndicate suit behind it asked for a way in 400 times a minute (Bot
+	// Shift blockers5 run2, Redshirt McBeat).
+	if(world.time < chase_next_look && chase_no_route_turf && get_dist(chase_no_route_turf, target_turf) <= 1)
+		chase_no_route_last = world.time
+		return FALSE
 	combat_path_turf = target_turf
 	. = pursue(target, "combat", force = TRUE)
 	if(.)
 		chase_no_route_since = 0
+		chase_no_route_turf = null
 		return TRUE
+	chase_no_route_turf = target_turf
+	chase_next_look = world.time + BOT_CHASE_LOOK_GAP
 	// No way there at all: shut in a cell or a room with no door. A hunt kept asking for a route to where its mark was, twice a second,
 	// until the goal's watchdog let go three minutes on; the steps now see how long it's been (chase_blocked_for()). A run of tries more
 	// than ten seconds apart starts the count again.
@@ -717,6 +757,11 @@
 		chase_no_route_since = world.time
 	chase_no_route_last = world.time
 	return FALSE
+
+/// Let go of a fight for want of a way to them (handle_combat()), and they're still about where there was none: not gone for again on sight
+/// for a while. Out of there, or come at it, they are (on_attacked() doesn't ask).
+/datum/bot_brain/proc/no_way_to_foe(mob/living/who)
+	return world.time < no_way_foe_until && no_way_foe?.resolve() == who && get_dist(who, no_way_foe_turf) <= 2
 
 /// How long combat_chase() has been finding no way to where it's going, in a run of tries.
 /datum/bot_brain/proc/chase_blocked_for()
@@ -1121,8 +1166,20 @@
 				next_wander_time = world.time + wander_dwell_time()
 			else if(success)
 				wander_fail_streak = 0
+				stroll_waits_on_person = FALSE
+				failed_wander_spot = null
 				if(!try_sit_down())
 					next_wander_time = world.time + wander_dwell_time()
+			else if(person_in_the_way_at == world.time)
+				// Somebody stood on the way there (walked into and given up on, or still_in_the_way(), bot_movement.dm), not the spot or its
+				// room: no room written off. Two more picks, as they may stand in only one way out, then a moment's wait for them to move
+				// (try_next_wander_candidate()). Stood beside it in a hall, every pick went through them, all twelve in the one instant,
+				// each a route search and each room written off for minutes: the Theatre, the Service Hallway and six more in 20 ms (Bot
+				// Shift blockers9 run2, Grabby).
+				person_in_the_way_at = 0 //read: a later pick that finds no way is that pick's own trouble
+				stroll_waits_on_person = TRUE
+				wander_retry_count = min(wander_retry_count, 2)
+				try_next_wander_candidate()
 			else
 				var/area/AR = get_area(target)
 				// Not the room it's standing in: a spot it can't get to there (behind a counter, in a pocket of furniture) is that spot's trouble, and
@@ -1131,11 +1188,12 @@
 				var/room_it_is_in = AR && AR == get_area(owner)
 				if(AR && !room_it_is_in)
 					LAZYSET(failed_areas, AR, world.time + BOT_STROLL_AREA_AVOID)
+				failed_wander_spot = get_turf(target)
 				bot_log(src, "couldn't reach [target] @ [bot_coord(get_turf(target))] in [AR], [room_it_is_in ? "trying another spot" : "avoiding it for a while"][last_path_fail_reason ? " ([last_path_fail_reason])" : ""]")
 				try_next_wander_candidate()
 		if("item")
 			if(success)
-				try_pickup_target(target)
+				stroll_pickup(target) //bot_items.dm: nothing it carries set down for it
 			else
 				bot_log(src, "couldn't reach item [target] @ [bot_coord(get_turf(target))][last_path_fail_reason ? " ([last_path_fail_reason])" : ""]")
 				try_next_wander_candidate()
@@ -1169,6 +1227,7 @@
 	snack_vendor = null
 	next_wander_time = world.time + BOT_STROLL_SPACING //spacing only - how long to linger is decided on arrival (wander_dwell_time())
 	wander_retry_count = wander_fail_streak ? 3 : 12
+	stroll_waits_on_person = FALSE
 	try_next_wander_candidate()
 
 /datum/bot_brain
@@ -1194,6 +1253,12 @@
 /// more times running that has happened (a prisoner in a cell with no way out was 1,073 route searches in one shift).
 /datum/bot_brain/proc/try_next_wander_candidate()
 	if(wander_retry_count <= 0)
+		// The picks ran out on somebody stood in the way (on_pursuit_finished()): a moment's wait for them to move, not the long one
+		if(stroll_waits_on_person)
+			stroll_waits_on_person = FALSE
+			next_wander_time = world.time + rand(2 SECONDS, 4 SECONDS)
+			bot_log(src, "somebody's in the way - waiting a moment")
+			return
 		// Every candidate failed - try again shortly rather than freezing, and less and less often if it goes on: somewhere
 		// with no way out, like a brig cell, a prisoner went through 1,073 route searches in one shift, a tenth of the crew's.
 		wander_fail_streak++
@@ -1212,7 +1277,7 @@
 	// (Bot Shift watch6, twelve shifts).
 	if(is_shut_in() && LAZYACCESS(shut_in_region, get_turf(owner)) && length(shut_in_region) > 1)
 		var/turf/inside = pick(shut_in_region)
-		if(inside == get_turf(owner) || !is_wanderable_turf(inside) || kept_out_of(inside))
+		if(inside == get_turf(owner) || inside == failed_wander_spot || !is_wanderable_turf(inside) || kept_out_of(inside))
 			try_next_wander_candidate()
 			return
 		bot_log(src, "wandering to [inside] @ [bot_coord(inside)] ([get_area_name(inside)]), shut in here")
@@ -1711,6 +1776,9 @@ GLOBAL_LIST_INIT(bot_snack_vendors, typecacheof(list(
 )))
 
 #undef BOT_WANDER_AREA_TRIES
+#undef BOT_CHASE_LOOK_GAP
+#undef BOT_COMBAT_NO_WAY_PATIENCE
+#undef BOT_NO_WAY_FOE_REST
 #undef BOT_ROUND_LOOK_GAP
 #undef BOT_STROLL_SPACING
 #undef BOT_STROLL_AREA_AVOID

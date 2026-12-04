@@ -603,6 +603,10 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 		back_from_space = FALSE
 		return FALSE
 	if(!owner.Adjacent(bag))
+		// Sat down (a desk), it goes for it once it's up: a walk from the chair goes nowhere. A cargo technician sat at the Delivery Office
+		// desk with the walk to its backpack set for 156 s of the shift (Bot Shift blockers7 run11, Rowan Kessler).
+		if(owner.buckled)
+			return FALSE
 		// A walk over to it, once, and left to go on: a fresh pursue() every look started the route again before its first step, and two
 		// engineers stood 67 s and 83 s on one tile re-planning the walk to their backpacks (Bot Shift fixes_after_1202b run7, run11). A
 		// plain walk, not an "item" one, whose arrival picks the thing up: the bag into a hand, the jetpack still on its back.

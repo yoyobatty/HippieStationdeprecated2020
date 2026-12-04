@@ -132,6 +132,10 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 	var/tries = 0
 	/// Looks running that found no way to who it's following (follow())
 	var/no_way = 0
+	/// The last walk or fetch: what for (its REF), from where, and when (too_soon_again())
+	var/went_for
+	var/turf/went_from
+	var/went_at = 0
 
 /datum/bot_step/staged/proc/again(datum/bot_brain/bot, delay = 5)
 	addtimer(CALLBACK(src, PROC_REF(carry_on), bot, bot.current_goal), delay)
@@ -155,8 +159,25 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 		return GOAL_STEP_FAIL
 	return bot.current_goal.staged_work(bot, src)
 
+/// Back at a walk or a fetch for the same thing from the tile the last one set off from, inside two seconds: that one was given up on its
+/// first steps (somebody stood in a doorway, a door that didn't open). The next waits a moment, as a person waits for the way to clear.
+/// Walked again at once, an officer gave up at a cuffed prisoner in a cell door eight times in a second, all six of its tries and more
+/// (Bot Shift blockers4 run6, Drew Halvorsen).
+/datum/bot_step/staged/proc/too_soon_again(datum/bot_brain/bot, atom/A)
+	var/turf/here = get_turf(bot.owner)
+	var/key = REF(A)
+	if(key == went_for && here == went_from && world.time < went_at + 2 SECONDS)
+		went_at = 0
+		return TRUE
+	went_for = key
+	went_from = here
+	went_at = world.time
+	return FALSE
+
 /// Walk to something, as part of a stage: PENDING while it's on its way.
 /datum/bot_step/staged/proc/go_to(datum/bot_brain/bot, atom/A)
+	if(too_soon_again(bot, A))
+		return again(bot, 2 SECONDS)
 	if(++tries > 6)
 		return GOAL_STEP_FAIL
 	return bot.suspend_goal_for(new /datum/bot_goal/walk_up_to(A)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
@@ -176,6 +197,8 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 
 /// Fetch an item lying somewhere into its hands or bag, as part of a stage.
 /datum/bot_step/staged/proc/fetch(datum/bot_brain/bot, obj/item/I)
+	if(too_soon_again(bot, I))
+		return again(bot, 2 SECONDS)
 	if(++tries > 6)
 		return GOAL_STEP_FAIL
 	return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(I)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL

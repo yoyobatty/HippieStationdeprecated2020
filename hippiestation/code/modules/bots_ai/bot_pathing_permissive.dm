@@ -396,6 +396,12 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	// so a calm bot would plan through a window with a screwdriver (bot_breach.dm).
 	if(!caller.bot_brain)
 		return FALSE
+	// Not one it has just given up on at the door (handle_blocker_failure(), bot_items.dm), as for an airlock: the search's guess at a weapon
+	// that would do (any it carries) isn't the door's own test (try_smash_door() wants a strong one), so the next search planned through
+	// it again. A traitor shut in a Brig cell with a seclite gave up at the cell door 74 times in a minute (Bot Shift blockers7 run3,
+	// Vic Sorrento).
+	if(LAZYACCESS(caller.bot_brain.failed_blockers, O) > world.time)
+		return FALSE
 	return caller.bot_brain.can_breach_now(O)
 
 

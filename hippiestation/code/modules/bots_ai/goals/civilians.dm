@@ -400,6 +400,7 @@ GLOBAL_LIST_INIT(bot_captain_greetings, list(
 	bot_log(bot, "has the nuclear disk")
 
 /datum/bot_goal/acquire_item_type/secure_disk/on_give_up(datum/bot_brain/bot)
+	..()
 	bot.captain_blocked_until = world.time + 5 MINUTES
 
 /datum/bot_goal/captain_announce
