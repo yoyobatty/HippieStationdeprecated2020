@@ -753,6 +753,12 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 
 /datum/bot_goal/tend_tray/on_give_up(datum/bot_brain/bot)
 	bot.rest_tray(target, 2 MINUTES)
+	// No way to the tray at all (shut in somewhere, its ID lost, just out of the Brig): the whole round waits, not the one tray, as the
+	// bay is all behind the same doors. Resting one tray, it went on to the next: a botanist shut in Science's security post gave up 43
+	// times in eight minutes, three others 41, 23 and 12 times (Bot Shift blockers8 run4 Terry Mwangi, run1, run8, run11).
+	if(bot.no_way_to(target))
+		bot.next_botany_check_time = max(bot.next_botany_check_time, world.time + 2 MINUTES)
+		bot_log(bot, "no way to the bay - leaving the trays for now")
 
 /datum/bot_strategy/tend_tray/New()
 	. = ..()

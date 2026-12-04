@@ -923,7 +923,7 @@ GLOBAL_LIST_EMPTY(bot_planners)
 		for(var/n in S.others)
 			var/datum/bot_chem_sim/other = S.others[n]
 			for(var/datum/chemical_reaction/C in other.stray)
-				strays += "[bot_reagent_name(C.results[1])] in beaker [n]"
+				strays += "[length(C.results) ? bot_reagent_name(C.results[1]) : "nothing"] in beaker [n]"
 		notes += "x15 [base >= BOT_PLAN_SPLIT_ALL_PART ? "all split, measures" : "branches split, measures"]: [S.overflowed ? "overflow, " : ""][length(strays) ? "stray [jointext(strays, ", ")], " : ""]made [round(S.amounts[reagent] || 0, 0.1)]u"
 	var/list/tried = list()
 	for(var/cycles in list(1, 3, 5, 10, 15, 20))

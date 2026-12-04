@@ -342,6 +342,8 @@ GLOBAL_LIST_INIT(bot_trespass_lines, list(
 
 /// Takes them on, as if they'd hit it. They're the one who started it, as far as anybody coming along later can tell.
 /datum/bot_brain/proc/step_in_against(mob/living/carbon/human/assailant)
+	if(no_way_to_foe(assailant)) //behind glass it couldn't get past a moment ago (handle_combat(), bot_brain.dm)
+		return
 	bot_log(src, "stepping in against [assailant]")
 	bot_tally("stepped in")
 	bot_record_aggression(assailant, owner)

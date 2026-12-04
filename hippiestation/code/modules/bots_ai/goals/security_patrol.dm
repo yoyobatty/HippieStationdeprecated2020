@@ -2088,24 +2088,25 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		bot_log(bot, "lost hold of [P] on the way to the cell")
 		return GOAL_STEP_FAIL
 	var/list/interior = bot_get_cell_interior(goal.cell_timer)
+	// Lost its card on the way in (goals/security_custody.dm), or in here with the work started: nothing to book them with. The prisoner
+	// stays cuffed where they are, the officer goes out of the cell to the timer, and asks for another officer there: standing in the cell
+	// it's the one that counts as occupying it, and a colleague can find no free cell to take the prisoner to. Looked at before the first
+	// action only, a card gone after it left the officer at the cell's locked locker, trying it every second for good.
+	if(!bot.can_work_cell(goal.cell_timer) && !goal.then_medbay)
+		// The cell's door's shut behind it and isn't one it can open: nowhere to go out to. It asks for somebody to take the prisoner
+		// over at once, and, shut in, for the door to be opened (the shut-in path, bot_requests.dm: other officers answer it).
+		if(bot.locked_in_cell(goal.cell_timer))
+			bot_log(bot, "no ID, and [goal.cell_timer.name]'s door is shut on me - asking to be let out")
+			bot.hand_over_prisoner(P, "no ID")
+			bot.next_shut_in_look = 0
+			bot.next_let_out_call = 0
+			bot.shut_in_checked_at = -1000
+			return GOAL_STEP_FAIL
+		goal.handing_over = TRUE
+		bot_log(bot, "no ID to book [P] with - out of the cell first, then asking for another officer")
+		return GOAL_STEP_SUCCESS
 	switch(phase)
 		if(0)
-			// Lost its card on the way in (goals/security_custody.dm): nothing to book them with. The prisoner stays cuffed where they are, the
-			// officer goes out of the cell to the timer, and asks for another officer there: standing in the cell it's the one that counts as
-			// occupying it, and a colleague can find no free cell to take the prisoner to.
-			if(!bot.can_work_cell(goal.cell_timer) && !goal.then_medbay)
-				// The cell's door's shut behind it and isn't one it can open: nowhere to go out to. It asks for somebody to take the prisoner
-				// over at once, and, shut in, for the door to be opened (the shut-in path, bot_requests.dm: other officers answer it).
-				if(bot.locked_in_cell(goal.cell_timer))
-					bot_log(bot, "no ID, and [goal.cell_timer.name]'s door is shut on me - asking to be let out")
-					bot.hand_over_prisoner(P, "no ID")
-					bot.next_shut_in_look = 0
-					bot.next_let_out_call = 0
-					bot.shut_in_checked_at = -1000
-					return GOAL_STEP_FAIL
-				goal.handing_over = TRUE
-				bot_log(bot, "no ID to book [P] with - out of the cell first, then asking for another officer")
-				return GOAL_STEP_SUCCESS
 			// Swap so the prisoner is deepest in the cell. Restrained mobs swap
 			// with a help-intent mob (living/MobBump()) - the same thing that
 			// happens when a player walks into someone they're escorting.
@@ -2155,6 +2156,12 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 				if(locker.locked)
 					locker.togglelock(bot.owner, TRUE)
 				locker.open(bot.owner)
+				if(locker.opened)
+					return schedule(bot)
+				// Locked to its card, or stuck: their things stay on the floor by it, and they stay in their own clothes. It was tried again
+				// every second for good.
+				bot_log(bot, "can't open [locker] - [P]'s things stay on the floor")
+				phase = 3
 				return schedule(bot)
 			if(locker?.opened && bot.owner.Adjacent(locker) && bot.dress_in_orange(P, get_turf(locker))) //bot_law.dm, a piece a go
 				return schedule(bot)

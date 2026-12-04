@@ -19,6 +19,17 @@
 		return FALSE
 	return braves_bad_air || !bot.in_bad_air(source) || bot.is_eva_ready()
 
+/// No way to the one it went for (do_repath() found none, in a maintenance room its card doesn't open, which the room's "no way in" memory
+/// leaves out): that one's let be a couple of minutes and the next look picks another (can_stand_at()). It was picked again until the fourth
+/// failure in a row (note_give_up()), each a route search: Harper Nwosu went for one emergency firesuit four times, then the next one four,
+/// then the next three (Bot Shift blockers6 run11).
+/datum/bot_goal/acquire_item_type/on_give_up(datum/bot_brain/bot)
+	if(!target || !bot.no_way_to(target))
+		return
+	var/key = give_up_key()
+	if(LAZYACCESS(bot.give_up_rests, key) < world.time + 2 MINUTES) //not cut short if note_give_up() just set a longer one
+		LAZYSET(bot.give_up_rests, key, world.time + 2 MINUTES)
+
 /// Whether this one, lying about, is what's wanted. Kinds the game files under the type that nobody would take for one aren't
 /// (bot_counts_as(), bot_knowledge.dm).
 /datum/bot_goal/acquire_item_type/proc/will_do(obj/item/I)

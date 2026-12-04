@@ -866,7 +866,7 @@
 	for(var/datum/bot_request/R as anything in GLOB.bot_requests)
 		if(!QDELETED(R) && R.caller_ref?.resolve() == bot && istype(R.kind, /datum/bot_request_kind/let_out))
 			log_line("asked to be let out")
-			qdel(R)
+			GLOB.bot_requests -= R //off the list, not deleted on it: the hard delete left a null that every later look through the calls ran into
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 

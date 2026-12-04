@@ -434,11 +434,15 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 /// assailant) lets anything the bot destroyed be garbage collected - held here, every one was hard-deleted.
 /// The bot stays: start() may still be using it, and gym bots are never deleted.
 /datum/bot_scenario/proc/release_run()
+	// What it listened to is let go of first: emptied below as a list holding atoms, signal_procs lost its cyborg while the cyborg
+	// still listed the scenario, and the cyborg's next line ran into it ("bad index" in _SendSignal(), a janitor cyborg's "No harm done.")
+	for(var/datum/target as anything in signal_procs?.Copy())
+		UnregisterSignal(target, signal_procs[target])
 	for(var/varname in vars)
 		var/value = vars[varname]
 		if(varname != "bot" && isatom(value))
 			vars[varname] = null
-		else if(islist(value) && varname != "vars" && varname != "markers" && varname != "placed") // a scenario's own list of what it made (blobs_at_start): held, every one of them was hard-deleted (2026-11-30)
+		else if(islist(value) && varname != "vars" && varname != "markers" && varname != "placed" && varname != "signal_procs") // a scenario's own list of what it made (blobs_at_start): held, every one of them was hard-deleted (2026-11-30)
 			var/list/L = value
 			for(var/thing in L)
 				if(isatom(thing))

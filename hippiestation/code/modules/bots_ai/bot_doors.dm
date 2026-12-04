@@ -67,8 +67,8 @@ GLOBAL_VAR_INIT(bot_door_button_cache_size, -1)
 	return TRUE
 
 /// Whether there's a way to A (or to stand beside it) that keeps to doors this bot's ID opens: no hacking, no
-/// breaking in, no climbing over the counter.
-/datum/bot_brain/proc/can_walk_lawfully_to(atom/A)
+/// breaking in, no climbing over the counter. Shut in somewhere, a door somebody has left open counts as its way out, unless `strict`.
+/datum/bot_brain/proc/can_walk_lawfully_to(atom/A, strict = FALSE)
 	var/turf/T = get_turf(A)
 	if(!T || QDELETED(owner))
 		return FALSE
@@ -77,7 +77,7 @@ GLOBAL_VAR_INIT(bot_door_button_cache_size, -1)
 	var/obj/item/card/id/id_card = route_card()
 	begin_reach_scope()
 	. = FALSE
-	pathing_no_tailgating = !is_shut_in()
+	pathing_no_tailgating = strict || !is_shut_in()
 	for(var/turf/D in (list(T) + adjacent_turf_candidates(T)))
 		if(length(bot_path_to(D, /turf/proc/Distance_cardinal, /turf/proc/bot_reachable_strict, id_card, !can_path_through_space())))
 			. = TRUE

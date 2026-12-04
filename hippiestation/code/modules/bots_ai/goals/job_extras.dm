@@ -615,6 +615,7 @@ GLOBAL_VAR_INIT(bot_bounty_hold_until, 0)
 	bot.continue_bounty_work()
 
 /datum/bot_goal/acquire_item_type/bounty/on_give_up(datum/bot_brain/bot)
+	..()
 	had = null
 	if(GLOB.bot_bounty_plan)
 		GLOB.bot_bounty_plan.fails++

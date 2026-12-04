@@ -48,6 +48,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/controllers/subsystem/mapping.dm (Lavaland and the space ruin levels held for the lobby build; ruins moved to seed_startup_ruins())
 ## code/controllers/subsystem/machines.dm (fire() walks its run by index and cuts it once; idle machines go to sleep and their power is charged through their area, hippiestation/code/game/machinery/machine_sleep.dm)
 ## code/controllers/subsystem/mobs.dm
+## code/controllers/subsystem/npcpool.dm (fire() skips and drops a null or deleted creature in its run, as SSidlenpcpool's already did nulls)
 ## code/controllers/subsystem/stickyban.dm
 ## code/controllers/subsystem/throwing.dm (finalize() calls end_flight(): glide, look and landing, hippiestation/code/modules/throwing/throw_flight.dm)
 ## code/controllers/subsystem/ticker.dm (the round waits for the lobby build)

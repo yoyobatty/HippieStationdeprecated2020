@@ -22,6 +22,21 @@
 /mob/living/simple_animal/bot/mulebot/proc/mulebot_travelling()
 	return mode == BOT_DELIVER || mode == BOT_GO_HOME || mode == BOT_BLOCKED
 
+/// No route from nowhere, nor to nowhere: process_bot() asks for one a moment later (spawn), and by then the MULE could be deleted, off
+/// the map, or with no destination left. Each stack_traced "Invalid A* start or destination" (Bot Gym, as arenas were cleared).
+/mob/living/simple_animal/bot/mulebot/calc_path(turf/avoid = null)
+	if(QDELETED(src) || !isturf(loc) || !target)
+		path = list()
+		return
+	return ..()
+
+/// Not on a MULE deleted since: handle_automated_action() spawns its next steps two ticks apart, and one deleted in between went on with
+/// its wires gone, "Cannot execute null.is cut()" in update_icon() (Bot Gym, twice a full gym, as arenas were cleared).
+/mob/living/simple_animal/bot/mulebot/process_bot()
+	if(QDELETED(src))
+		return
+	return ..()
+
 /// One more step, out of turn, once the door it bumped has opened
 /mob/living/simple_animal/bot/mulebot/proc/step_after_door()
 	if(QDELETED(src) || !on || client || !has_power() || !mulebot_travelling())

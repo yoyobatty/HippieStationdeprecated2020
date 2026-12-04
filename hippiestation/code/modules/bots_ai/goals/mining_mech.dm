@@ -207,7 +207,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(!box)
 		var/obj/structure/ore_box/spare = spare_ore_box(R)
 		return spare ? assign_goal(new /datum/bot_goal/mech_get_box(R, spare)) : FALSE
-	if(bot_mech_cell_share(R) < BOT_MECH_READY_CELL && !bot_mech_on_charger(R) && !bot_aboard_mining_shuttle(R))
+	if(bot_mech_cell_share(R) < BOT_MECH_READY_CELL && !bot_mech_on_charger(R) && !bot_aboard_mining_shuttle(R) && bot_mech_charger_near(R, pilot = src))
 		return assign_goal(new /datum/bot_goal/mech_to_charger(R))
 	if(in_mech() && !bot_aboard_mining_shuttle(R))
 		climb_out_of_mech() //parked: on foot for the rest of the round's business
@@ -262,10 +262,11 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 /proc/bot_mech_on_charger(obj/mecha/M)
 	return istype(get_turf(M), /turf/open/floor/mech_bay_recharge_floor)
 
-/// The nearest charger floor with its port beside it, powered.
-/proc/bot_mech_charger_near(atom/A, range = 40)
-	var/turf/best
-	var/best_dist
+/// The nearest charger floor with its port beside it, powered. With a pilot, the nearest it can get to by its own doors: MetaStation's
+/// nearest to the ore machine is Robotics' mech bay, and a miner's card doesn't open it. The unload errand drove for it, found no way, and
+/// left the Ripley on the ore machine's input, given up on; the charge errand after it did the same (Bot Shift blockers6 run12, Cam Oyelaran).
+/proc/bot_mech_charger_near(atom/A, range = 40, datum/bot_brain/pilot)
+	var/list/chargers = list()
 	for(var/obj/machinery/mech_bay_recharge_port/P in range(range, get_turf(A)))
 		if(P.stat & (NOPOWER|BROKEN))
 			continue
@@ -275,11 +276,16 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 		var/obj/mecha/on_it = locate() in F
 		if(on_it && on_it != A) //the one asking is welcome on it
 			continue
-		var/dist = get_dist(A, F)
-		if(!best || dist < best_dist)
-			best = F
-			best_dist = dist
-	return best
+		chargers[F] = get_dist(A, F)
+	while(length(chargers))
+		var/turf/best
+		for(var/turf/F as anything in chargers)
+			if(!best || chargers[F] < chargers[best])
+				best = F
+		if(!pilot || pilot.can_walk_lawfully_to(best))
+			return best
+		chargers -= best
+	return null
 
 // ---------------------------------------------------------------------------------------------
 // The Ripley's errands: in, a drive and whatever's at the end of it, a look at a time
@@ -662,10 +668,10 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 				return GOAL_STEP_FAIL
 			return clamp_up(bot, step, box)
 		if("park")
-			var/turf/charger = bot_mech_charger_near(mech)
+			var/turf/charger = bot_mech_on_charger(mech) ? get_turf(mech) : bot_mech_charger_near(mech, pilot = bot)
 			if(!charger || bot_mech_on_charger(mech))
 				bot.climb_out_of_mech()
-				bot_log(bot, "MECH: [mech] parked[charger ? " on the charger" : " (no charger free)"], cell [round(bot_mech_cell_share(mech) * 100)]%")
+				bot_log(bot, "MECH: [mech] parked[charger ? " on the charger" : " (no charger free that I can get to)"], cell [round(bot_mech_cell_share(mech) * 100)]%")
 				return GOAL_STEP_SUCCESS
 			return drive_to(bot, charger) ? step.again(bot, 5) : step.again(bot, 10)
 	return GOAL_STEP_FAIL
@@ -676,7 +682,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	doing = "putting the Ripley on charge"
 
 /datum/bot_goal/mech_to_charger/work(datum/bot_brain/bot, datum/bot_step/mech_errand/step)
-	var/turf/charger = bot_mech_charger_near(mech)
+	var/turf/charger = bot_mech_on_charger(mech) ? get_turf(mech) : bot_mech_charger_near(mech, pilot = bot)
 	if(!charger || bot_mech_on_charger(mech))
 		bot.climb_out_of_mech()
 		return charger ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
@@ -698,7 +704,12 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(box in mech.cargo)
 		bot_log(bot, "MECH: [box] loaded")
 		return GOAL_STEP_SUCCESS
-	if(QDELETED(box) || !isturf(box.loc) || ++step.tries > 40)
+	if(QDELETED(box) || !isturf(box.loc))
+		return GOAL_STEP_FAIL
+	// The looks while it's under way to the box don't count: a box across the station is a drive of more than forty half-second looks, and
+	// the fetch was given up twenty seconds into it, again and again, the Ripley driven to and fro through the halls with walkers giving up
+	// on getting past it (Bot Shift blockers6 run12, Cam Oyelaran). No way there is drive_to()'s to say.
+	if(!bot.pursuing_kind && ++step.tries > 40)
 		return GOAL_STEP_FAIL
 	return clamp_up(bot, step, box)
 

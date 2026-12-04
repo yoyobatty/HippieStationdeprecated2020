@@ -96,6 +96,21 @@
 		reference.pipe_engine_forget()
 	return ..()
 
+/// A pipe laid next to one that has no network yet (still in SSair's rebuild queue, laid the same tick): that one's build takes the new
+/// piece in as it goes along the pipes, so there's nothing to add it to now. It read null.addMember(): 41 times in a Bot Gym, which lays
+/// a scenario's pipes in one go. One with no network that isn't waiting for one still gets the error.
+/obj/machinery/atmospherics/pipe/addMember(obj/machinery/atmospherics/A)
+	if(!parent && rebuilding)
+		return
+	return ..()
+
+/// The same for a machine on the pipes (a pump) laid the same tick: its CRASH("null.addMember() called by ...") is for one that isn't
+/// waiting for its networks.
+/obj/machinery/atmospherics/components/addMember(obj/machinery/atmospherics/A)
+	if(rebuilding && !returnPipenet(A))
+		return
+	return ..()
+
 /// A canister off its connector: its air isn't the network's any more, and it's deleted with the canister
 /obj/machinery/portable_atmospherics/disconnect()
 	var/datum/pipeline/net = connected_port?.parents[1]

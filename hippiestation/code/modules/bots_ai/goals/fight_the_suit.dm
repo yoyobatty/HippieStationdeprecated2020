@@ -178,7 +178,7 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 /// Goes for it. With cable and metal on it and no bola, one made first if it's not right on top of it (two seconds, goals/crafting.dm).
 /// With nothing to hit it with and a toolbox or extinguisher close by, that first.
 /datum/bot_brain/proc/take_on_the_suit(mob/living/carbon/human/suit)
-	if(busy_with_suit(suit))
+	if(busy_with_suit(suit) || no_way_to_foe(suit)) //behind glass it couldn't get past a moment ago (handle_combat(), bot_brain.dm)
 		return
 	// A hothead with a spear and an explosive grenade on it ties the one to the other: an explosive lance (goals/crafting.dm)
 	if(get_dist(owner, suit) >= 3 && temper >= 0.6 && find_carried_tool(/obj/item/twohanded/spear) && !find_carried_tool(/obj/item/twohanded/spear/explosive) && bot_ready_bomb_grenade())

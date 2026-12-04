@@ -100,6 +100,43 @@ GLOBAL_VAR_INIT(bot_crew_by_z_at, -100)
 	if(AIStatus == AI_IDLE && FindTarget(ListTargets(), 1))
 		toggle_ai(AI_ON)
 
+// That keeps a creature from parking while the bot crew is about, but one parked before any of them got there stayed parked: only a
+// client arriving on the level woke it (mob/living/update_z()). Lavaland's fauna, parked from the round's start, stood like statues for
+// the miners, and a space ruin's Cat Surgeon stood in the Kitty Den's doorway for 502 seconds while an exploring cook walked into it
+// (Bot Shift blockers2 run7, Alex Reyes). A bot getting to a level now wakes them as a player does. A shuttle (shuttle/on_move.dm), a
+// teleport, drifting off the edge of space and a ride in a mech or a locker all go through onTransitZ().
+/// Not for one already deleted: it went back on the list of creatures the NPC pool runs (GLOB.simple_animals), which kept it from being
+/// collected, and the hard delete left a null there that stopped the pool's tick at it, every tick, for every creature behind it (a
+/// deleted MULE still looking for routes from nowhere, then "Cannot read null.ckey" 52 times in one Bot Gym server).
+/mob/living/simple_animal/toggle_ai(togglestatus)
+	if(QDELETED(src))
+		return
+	return ..()
+
+/mob/living/carbon/human/onTransitZ(old_z, new_z)
+	. = ..()
+	if(bot_brain && new_z && stat != DEAD)
+		bot_brain.wake_parked_creatures(new_z)
+
+/// Wakes the creatures nobody's playing that parked themselves on a level (AI_Z_OFF) for want of a player there, as update_z() does when
+/// a player's client gets there. A Bot Gym bot only wakes those in its own arena: the gym's level holds every arena.
+/datum/bot_brain/proc/wake_parked_creatures(z)
+	if(!islist(SSidlenpcpool.idle_mobs_by_zlevel) || z > length(SSidlenpcpool.idle_mobs_by_zlevel))
+		return
+	var/list/parked = SSidlenpcpool.idle_mobs_by_zlevel[z]
+	var/woke = 0
+	for(var/i in length(parked) to 1 step -1) //backwards: a creature woken takes itself off the list
+		var/mob/living/simple_animal/SA = parked[i]
+		if(QDELETED(SA))
+			parked -= SA
+			continue
+		if(gym_run && !gym_run.in_arena(get_turf(SA)))
+			continue
+		SA.toggle_ai(AI_ON)
+		woke++
+	if(woke)
+		bot_log(src, "MONSTER: [woke] creature\s nobody's playing woke as I got to level [z]")
+
 /// Space beside the hull, near somebody of the crew: where something coming in from space shows up so as to find anybody.
 /proc/bot_space_near_crew()
 	var/list/crew = list()

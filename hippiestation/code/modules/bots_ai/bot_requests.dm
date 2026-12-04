@@ -317,6 +317,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	if(world.time < GLOB.bot_globals_forget_time)
 		return
 	GLOB.bot_globals_forget_time = world.time + 1 MINUTES
+	listclearnulls(GLOB.bot_requests) //one deleted the hard way while still listed
 	for(var/datum/bot_request/R as anything in GLOB.bot_requests.Copy())
 		if(world.time > R.made + BOT_REQUEST_LIFETIME)
 			GLOB.bot_requests -= R
@@ -816,7 +817,10 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 				break
 		if(blocked)
 			continue
-		if(!D.density || bot.can_walk_lawfully_to(D))
+		// By its own doors (strict): shut in itself, a door somebody had left open counted as its way, and was shut by the time it got there.
+		// A clown that had broken into Port Engineering said "I've got Rowan's door" and gave it up at the first door, 0.7 s later (Bot
+		// Shift blockers5 run3, Uncool Ulrich).
+		if(!D.density || bot.can_walk_lawfully_to(D, strict = TRUE))
 			return D
 	return null
 

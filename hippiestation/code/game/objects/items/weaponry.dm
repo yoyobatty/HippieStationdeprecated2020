@@ -188,7 +188,7 @@
 /obj/item/brick/throw_impact(atom/hit_atom)
 	. = ..()
 	if(!.)
-		if(istype(hit_atom, /obj/structure/window) && durability)
+		if(istype(hit_atom, /obj/structure/window) && durability && !QDELETED(hit_atom)) //..()'s hit may have broken it already
 			var/obj/structure/window/W = hit_atom
 			W.take_damage(throwforce*10, BRUTE, "melee", 0)
 			durability -= 1

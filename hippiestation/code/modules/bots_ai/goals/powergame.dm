@@ -440,7 +440,11 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 		return FALSE
 	if(get_dist(bot.owner, who) > 1)
 		if(bot.pursuing_kind != "hand_over" || bot.pursue_target != who)
-			bot.pursue(who, "hand_over", force = TRUE)
+			// No way to them just now (in an office its card doesn't open): another look in a few seconds, as a player waits for them to
+			// come out, not a route asked for every second (Bot Shift blockers6 run12, Remy Thackeray, 16 in a row for the HoP in his office).
+			if(!bot.pursue(who, "hand_over", force = TRUE) && bot.no_way_to(who))
+				wait_for = 4 SECONDS
+				return TRUE
 		wait_for = 1 SECONDS
 		return TRUE
 	bot.stop_pursuit()

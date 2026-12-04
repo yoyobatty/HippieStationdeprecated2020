@@ -458,9 +458,14 @@ GLOBAL_VAR_INIT(bot_armory_open_until, 0)
 /// armory's open. With nobody there it stays shut, and an officer waiting on it (clear_one_blocker(), bot_items.dm) waited for good: one
 /// in Brig Control tried the door out five times a second, half a minute at a time, a minute and a half in all (Bot Shift fixes_after_1202b
 /// run4, Blake Ferreira). Without one it's a door like any other: tried, given up, and asked about from inside.
+/// One of the bot crew is that only while it's at it (open_armory, hold_armory): about its own business nearby, it doesn't open the door,
+/// and an officer the Warden had let into Brig Control waited at the shut door to get out for 83 s, the Warden a few tiles off, its
+/// minute and a half at the door up (Bot Shift blockers9 run2, Lee Montague and Parker Osei).
 /proc/bot_armory_door_keeper_near(obj/machinery/door/D)
 	for(var/mob/living/carbon/human/H in range(7, D))
 		if(H.stat == CONSCIOUS && !H.incapacitated() && D.check_access(H.get_idcard(TRUE)))
+			if(H.bot_brain && !(istype(H.bot_brain.current_goal, /datum/bot_goal/open_armory) && H.bot_brain.current_goal.target == D))
+				continue
 			return TRUE
 	return FALSE
 

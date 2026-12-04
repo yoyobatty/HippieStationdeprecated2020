@@ -352,6 +352,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 			breach_kit_cache = null
 			var/datum/bot_goal/fetch_breach_weapon/fetch = new
 			fetch.target = source
+			fetch.braves_bad_air = breach_braves_bad_air()
 			return suspend_goal_for(fetch)
 	return swing_at_blocker(W, O, choice[3])
 
@@ -417,6 +418,16 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 
 /// target is preset by try_breach(): a loose item, or an extinguisher cabinet.
 /datum/bot_goal/fetch_breach_weapon
+
+/// Whether the fetch of something to break out with goes where the air's bad. When the goal it's for does (getting to air, a fire, getting
+/// out), or the bot's stood in bad air already: the toolbox four tiles off in the same airless room was turned down as "somewhere I can't
+/// breathe", the way out with it, and a doctor shut in the Gateway gave up on getting to air every two seconds (Bot Shift blockers6
+/// run12, Parker Osei).
+/datum/bot_brain/proc/breach_braves_bad_air()
+	if(current_goal?.braves_bad_air)
+		return TRUE
+	var/turf/open/here = get_turf(owner)
+	return istype(here) && !turf_air_is_breathable(here)
 
 /datum/bot_goal/fetch_breach_weapon/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
@@ -493,6 +504,7 @@ GLOBAL_VAR_INIT(bot_urgency_shadow, ("bot-urgency-shadow" in world.params))
 				bot_log(src, "no way to [dest] except through [O] - fetching [bot_breach_kit_weapon(source)] to break it ([bot_urgency_name(get_urgency())])")
 				var/datum/bot_goal/fetch_breach_weapon/fetch = new
 				fetch.target = source
+				fetch.braves_bad_air = breach_braves_bad_air()
 				return suspend_goal_for(fetch)
 	return FALSE
 
