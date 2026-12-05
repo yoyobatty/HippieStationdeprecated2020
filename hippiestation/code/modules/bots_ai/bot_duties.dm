@@ -200,6 +200,8 @@ GLOBAL_VAR(bot_trouble_found)
 	if(current_goal)
 		bot_log(src, "dropping [current_goal.type] - [reason]")
 		telemetry_event("goal_end", list("goal" = bot_telemetry_short(current_goal.type), "result" = "dropped"))
+		if(istype(current_goal.target, /obj/machinery/computer/card))
+			take_own_card_out_of_console() //bot_hopping.dm: half way through a job at the ID console, its own card is in it
 	stop_pursuit()
 	release_claim(current_goal)
 	release_claim(suspended_goal)
