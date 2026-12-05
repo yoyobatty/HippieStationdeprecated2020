@@ -632,3 +632,71 @@
 		fail_reason = "still at the door after 100 s with nobody called"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A paced step that was asleep in a click when its goal was dropped (tend_hydroponics.dm paced/continue_clicks())
+// ---------------------------------------------------------------------------------------------
+
+/// A click, a second's wait on a timer, and then a click that takes a moment (a search for a mark, a pause) and has nothing more to do.
+/datum/bot_step/paced/bm8_slow_click
+	var/clicked_once = FALSE
+
+/datum/bot_step/paced/bm8_slow_click/do_click(datum/bot_brain/bot)
+	if(!clicked_once)
+		clicked_once = TRUE
+		wait_for = 10
+		return TRUE
+	sleep(15)
+	return FALSE
+
+/datum/bot_goal/bm8_slow_click
+	doing = "a job with a slow click in it"
+
+/datum/bot_goal/bm8_slow_click/resolve_target(datum/bot_brain/bot)
+	target = bot.owner
+
+/datum/bot_goal/bm8_slow_click/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/bm8_test/S = new
+	S.steps = list(new /datum/bot_step/paced/bm8_slow_click())
+	return list(S)
+
+// Fin1205b run3, Blake Ferreira, a traitor stalking the Captain: the stalk step was in a click (a search for the mark) when a locked-in call
+// was answered and "dropping traitor_kill/lift - the door's open" put a walk in its place. The click came back, the step ended with SUCCESS
+// and advance_goal_step() gave that to whatever the bot was on: the strike step began under the walk_up_to goal ("undefined proc or verb
+// victim()", and "undefined variable sword", the timer chain gone).
+/datum/bot_scenario/paced_step_wakes_after_its_goal_is_dropped
+	name = "goals: a paced step that wakes after its goal was dropped doesn't end the goal that took its place"
+	desc = "An engineer is on a goal whose step waits a second and then makes a click that takes a second and a half. An urgent duty drops the goal during that click and starts another. The first step's SUCCESS came back to the second goal, which ended as done in the tick."
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/datum/bot_goal/second
+	var/swapped_at = 0
+
+/datum/bot_scenario/paced_step_wakes_after_its_goal_is_dropped/issue_goal()
+	if(swapped_at)
+		return //the scenario's own once: the gym's re-issue after the goal is gone would hide the bug
+	INVOKE_ASYNC(src, PROC_REF(play_it))
+
+/datum/bot_scenario/paced_step_wakes_after_its_goal_is_dropped/proc/play_it()
+	INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/bm8_slow_click())
+	sleep(14) //the timer went at 10: the click is a few tenths in
+	brain.drop_goals("something can't wait")
+	second = new /datum/bot_goal/bm8_wait()
+	swapped_at = world.time
+	if(!brain.assign_goal(second))
+		fail_reason = "the second goal wasn't taken on"
+
+/datum/bot_scenario/paced_step_wakes_after_its_goal_is_dropped/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(fail_reason)
+		return BOT_GYM_FAIL
+	if(!swapped_at)
+		return BOT_GYM_PENDING
+	if(brain.current_goal != second)
+		fail_reason = "the goal that took the dropped one's place was ended [round((world.time - swapped_at) / 10, 0.1)] s in: the dropped step's result landed on it"
+		return BOT_GYM_FAIL
+	return world.time >= swapped_at + 30 ? BOT_GYM_PASS : BOT_GYM_PENDING
