@@ -153,7 +153,7 @@
 		if(!bot.fab_can_print(fab, R))
 			return FALSE
 		return bot.print_for_duty(fab, R, 1, type)
-	if(bot_parts_to_collect(fab))
+	if(bot_print_rped_takes(fab, rped, bot.owner)) //goals/rnd_bench.dm
 		var/datum/bot_goal/collect_prints/collect = new(fab)
 		collect.chain_duty = type
 		return bot.assign_goal(collect)

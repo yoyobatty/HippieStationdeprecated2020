@@ -511,6 +511,55 @@
 		brain.gym_scripted = TRUE
 	return BOT_GYM_PENDING
 
+/// Being booked, or serving with the timer running: no call to be let out, and nobody opens the cell on one (bot_requests.dm
+/// maybe_ask_to_be_let_out(), let_out door_for())
+/datum/bot_scenario/brigged/shut_in_no_radio/serving
+	name = "brig: a prisoner being booked doesn't call to be let out, and nobody lets one out once the timer's running"
+	desc = "Bot Shift fin1205b run6, Sam Delacroix: being booked into Cell 3 it called out that it couldn't get the door open, the Warden took the call, and by the time it was at the door the timer had started: it let the prisoner out. Here, with an officer booking the cook, the cook makes no call; and with the timer running, the officer outside has no door to open for one."
+	time_limit = 10 SECONDS
+
+/datum/bot_scenario/brigged/shut_in_no_radio/serving/check()
+	if(world.time < next_ask)
+		return BOT_GYM_PENDING
+	var/datum/bot_request_kind/let_out/K = locate() in GLOB.bot_request_kinds
+	var/datum/bot_request/R = new
+	R.kind = K
+	R.caller_ref = WEAKREF(bot)
+	R.detail = list(cell_door)
+	if(K.door_for(colleague.bot_brain, R) != cell_door)
+		fail_reason = "setup: the officer has no door to open for somebody not serving"
+		return BOT_GYM_FAIL
+	// Being booked: the officer's claim on the cook, with the brig goal on it, for the one look
+	var/datum/bot_brain/booker = colleague.bot_brain
+	var/datum/bot_goal/was_on = booker.current_goal
+	var/datum/bot_goal/brig_prisoner/G = new
+	G.prisoner = bot
+	G.target = bot
+	booker.current_goal = G
+	GLOB.bot_work_claims[REF(bot)] = booker
+	brain.gym_scripted = FALSE
+	brain.next_let_out_call = 0
+	brain.shut_in_checked_at = -1000
+	brain.maybe_ask_to_be_let_out()
+	brain.gym_scripted = TRUE
+	GLOB.bot_work_claims -= REF(bot)
+	booker.current_goal = was_on
+	qdel(G)
+	if(bot_transcript_said("called out loud") || bot_transcript_said("called for a"))
+		fail_reason = "called to be let out while being booked"
+		return BOT_GYM_FAIL
+	// Serving: the timer running. Marked running for the one look, not started and ended: an ended sentence sets the Brig's release going,
+	// and the officers in the arenas beside this one went off to it.
+	timer.timing = TRUE
+	GLOB.bot_brig_sentences[timer] = WEAKREF(bot)
+	var/opens = K.door_for(colleague.bot_brain, R)
+	timer.timing = FALSE
+	GLOB.bot_brig_sentences -= timer
+	if(opens)
+		fail_reason = "the officer would open the cell for a prisoner serving"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /area/hallway/bot_gym
 	name = "Hallway (gym)"
 	requires_power = FALSE

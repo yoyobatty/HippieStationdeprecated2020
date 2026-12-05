@@ -958,6 +958,9 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 			L.failures += 2
 			return null
 		return new /datum/bot_goal/botany_project_errand/hack_seed_vendor(V)
+	if(!can_afford_from(V, L.species)) //bot_knowledge.dm: broke, the line waits for payday
+		L.failures += 2
+		return null
 	return new /datum/bot_goal/botany_project_errand/buy_project_seeds(V, L.species, L.trays_wanted)
 
 /// An empty tray, or a young ordinary crop to dig out, that isn't one of the line's already.

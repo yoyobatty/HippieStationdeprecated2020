@@ -106,6 +106,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(produce >= BOT_BOTANY_BAG_FULL && assign_goal(new /datum/bot_goal/stock_produce()))
 		return TRUE
 	var/obj/machinery/hydroponics/H = pick_tray_to_tend()
+	// Shut in (is_shut_in(), bot_doors.dm) where the bay can't be got to: not set off for, given up and looked at again two minutes later. A
+	// botanist in the Brig went for the trays and a cultivator that way for twenty minutes (fin1205b run2, Jesse Okafor).
+	if(H && is_shut_in() && !can_walk_lawfully_to(H))
+		next_botany_check_time = max(next_botany_check_time, world.time + 2 MINUTES)
+		return FALSE
 	// After a round of the bay a botanist takes a breather (note_tray_visit()): a tray whose plant is dying still brings it back, the rest waits.
 	if(H && world.time < botany_rest_until && last_tray_score < BOT_BOTANY_URGENT)
 		H = null

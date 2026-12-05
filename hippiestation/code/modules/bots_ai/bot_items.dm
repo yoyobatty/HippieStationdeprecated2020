@@ -235,7 +235,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		active = owner.get_active_held_item()
 		inactive = owner.get_inactive_held_item()
 	if(traitor_keeps_hold_of(active))
-		if(!put_away(inactive, allow_equip = FALSE) && (wanted || !bot_keeps_in_hand(inactive)) && !(is_tool_or_toolbox(inactive) && !wanted))
+		if(!put_away(inactive, allow_equip = FALSE) && (wanted || !bot_keeps_in_hand(inactive)) && !((is_tool_or_toolbox(inactive) || bot_kept_for_work(inactive)) && !wanted))
 			set_down(inactive)
 		return
 	if(bot_stows_by_wearing(inactive) && owner.equip_to_appropriate_slot(inactive))
@@ -252,8 +252,11 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(is_tool_or_toolbox(inactive))
 		// The other hand might not be: a scientist with a screwdriver in one and a radiation suit in the other, and a full bag, couldn't take a wrench.
 		if(!is_tool_or_toolbox(active))
-			if(!put_away(active, allow_equip = FALSE) && (wanted || !bot_keeps_in_hand(active)))
-				set_down(active)
+			if(!put_away(active, allow_equip = FALSE))
+				if(bot_kept_for_work(active) && !wanted)
+					put_away(inactive, allow_equip = FALSE) //the tool in the bag, if it'll go, rather than the mop on the floor
+				else if(wanted || !bot_keeps_in_hand(active))
+					set_down(active)
 			return
 		// Both hands tools, and what's being picked up is what the errand is for (`wanted`, pickup_item): one tool goes down for it,
 		// and it's back for that after (go_back_for_set_down()). A chemist with a welder and wirecutters in its hands and a full bag
@@ -261,8 +264,17 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		if(wanted && !put_away(inactive, allow_equip = FALSE))
 			set_down(inactive)
 		return
-	if(!put_away(inactive, allow_equip = FALSE) && (wanted || !bot_keeps_in_hand(inactive)))
-		set_down(inactive)
+	if(!put_away(inactive, allow_equip = FALSE))
+		if(bot_kept_for_work(inactive) && !wanted)
+			put_away(active, allow_equip = FALSE) //the other hand's load in the bag, if it'll go, rather than the mop on the floor
+		else if(wanted || !bot_keeps_in_hand(inactive))
+			set_down(inactive)
+
+/// A job's own work kit, kept hold of for a pick-up nothing sent it for (make_room_for_item()): a janitor's mop. It won't go in a bag, and a
+/// janitor that set its mop down in Medbay Storage for a burn patch, a crowbar in its other hand, never had a hand free to go back for it:
+/// every mess for three minutes after was "nowhere to get a mop" (Bot Shift fin1205b run8, Remy Thackeray).
+/proc/bot_kept_for_work(obj/item/I)
+	return istype(I, /obj/item/mop)
 
 /// Never put down on the floor to free a hand: a weapon or traitor kit, which anybody could walk off with. The Warden confiscated an
 /// energy sword in Engineering, set it down "for a moment" two seconds later to take a crowbar it passed, and went off on a call; the
@@ -362,7 +374,29 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	// (Bot Shift blockers9 run2, Robin Castellanos; 28 cups taken in the batch).
 	if(istype(I, /obj/item/reagent_containers/food/drinks/sillycup) && !I.reagents?.total_volume)
 		return FALSE
+	// Nor somebody else's ID that's spoken for: its owner in sight, or left out for the HoP. A Head of Personnel handed a scientist's card
+	// back at the window and took it up again on its next stroll a moment later; the Warden took it off the HoP, and the scientist went the
+	// rest of the shift with no ID, trying for an R&D console it had no way into 13 times (Bot Shift fin1205c run1, Devon Whitfield).
+	if(bot_card_spoken_for(I, owner))
+		return FALSE
 	return would_take_on_a_stroll(I)
+
+/// An ID (or a PDA with one in it) that isn't `me`'s own and has somebody to go to: its owner alive and in sight, or a card left out for the HoP
+/// (bot_hopping.dm). A lost one with nobody about is still a find, picked up and given back (about_my_card()).
+/proc/bot_card_spoken_for(obj/item/I, mob/living/me)
+	var/obj/item/card/id/card = I
+	if(istype(I, /obj/item/pda))
+		var/obj/item/pda/P = I
+		card = P.id
+	if(!istype(card) || !card.registered_name || card.registered_name == me.real_name)
+		return FALSE
+	for(var/datum/bot_transfer/T as anything in GLOB.bot_transfers)
+		if(T.card == card && !T.done)
+			return TRUE
+	for(var/mob/living/carbon/human/H in view(7, me))
+		if(H != me && H.stat != DEAD && H.real_name == card.registered_name)
+			return TRUE
+	return FALSE
 
 /// A radio or a bit of clothing seen on a stroll is only worth picking up if it's one it'd use: a headset with none on, gloves, glasses, a
 /// mask, shoes or a tie for an empty slot. Any radio and any clothing were picked up: desk radios, spare headsets, satchels' worth of
@@ -2282,6 +2316,12 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	if(istype(person) && isturf(person.loc))
 		// Dragging something and they stand in the way: the walk waits for them to move (bot_step_towards()), and that wait isn't a failure to get past
 		if(haul_waits_on(T, person))
+			return FALSE
+		// A prisoner being led along, or whoever is leading them: nobody pushes past them (living.dm MobBump()), and they're on their way
+		// somewhere. The walk waits for them to pass (escort_waits_on(), bot_movement.dm), as it waits behind somebody hauling. An officer
+		// walked into a colleague's prisoner in the Holding Cell's doorway three times in a twentieth of a second and gave up taking his own
+		// prisoner to the cells (Bot Shift fin1205b run10, Corey Ishikawa).
+		if(escort_waits_on(person))
 			return FALSE
 		// In a fight or an arrest, held up behind somebody on its own side: it waits there, as the second officer behind a colleague does
 		// (scenario "the second officer stops behind a colleague on the spot short of a dangerous man"), no asking them to move

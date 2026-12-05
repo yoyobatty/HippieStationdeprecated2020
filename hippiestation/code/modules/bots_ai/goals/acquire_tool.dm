@@ -544,8 +544,11 @@
 			var/turf/next = get_step(T, d)
 			if(!next || shut_in_region[next])
 				continue
+			// One it can get a hand to from in here (T.Adjacent(): not across a shut windoor). The firelock in the kitchen's counter on
+			// MetaStation, between two windoors on a reinforced table, was the way out of Hydroponics: the walk to pry it found nowhere to
+			// stand, and was given up four times running (Bot Shift fin1205b run6, Parker Osei).
 			for(var/obj/machinery/door/firedoor/F in next)
-				if(F.density && !F.welded && !F.operating && !firelock_too_hot(F))
+				if(F.density && !F.welded && !F.operating && !firelock_too_hot(F) && T.Adjacent(F))
 					return F
 	return null
 

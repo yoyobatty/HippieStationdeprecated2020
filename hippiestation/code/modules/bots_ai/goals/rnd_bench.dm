@@ -651,6 +651,15 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 				return part
 	return null
 
+/// A print sat on the fabricator's tile that the RPED takes (asked of the RPED), or null: one it won't take waits there till the round's
+/// fitting makes room. Engineering's round went to collect a pico-manipulator into a full RPED, was refused, and printed another two minutes
+/// later, over and over (fin1205b run11, Harper Nwosu): only Science's bench asked first.
+/proc/bot_print_rped_takes(obj/machinery/M, obj/item/storage/part_replacer/rped, mob/user)
+	var/obj/item/stock_parts/waiting = bot_parts_to_collect(M)
+	if(waiting && rped && SEND_SIGNAL(rped, COMSIG_TRY_STORAGE_CAN_INSERT, waiting, user, TRUE))
+		return waiting
+	return null
+
 /// How many of a thing are sat on a machine's tile.
 /proc/bot_prints_waiting(obj/machinery/M, build_path)
 	. = 0
@@ -738,8 +747,11 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	var/datum/bot_duty/duty = bot_duty_of(chain_duty)
 	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
+/// The bench rests. Not the two minutes when it's only that it couldn't hold the RPED just then: on fire off a burning lathe, it dropped the
+/// RPED to roll, and the round sat out two minutes for it (the full_rped gym's time-outs).
 /datum/bot_goal/collect_prints/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
+	var/held_off = bot.owner.on_fire || !(bot.owner.mobility_flags & MOBILITY_PICKUP)
+	bot.rnd_bench_blocked_until = world.time + (held_off ? 15 SECONDS : BOT_RND_GIVE_UP_REST)
 
 /datum/bot_step/paced/gather_print
 	max_clicks = 30
@@ -1325,7 +1337,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 				bot.call_for(/datum/bot_request_kind/upgrades, "Science, could you upgrade the machines in [get_area_name(M, TRUE)]? [pick("They could do with it.", "Better parts would help.", "Whenever you're free.")]")
 			return FALSE
 		return bot.print_for_department(fab, D, 1)
-	if(bot_parts_to_collect(fab))
+	if(bot_print_rped_takes(fab, rped, bot.owner))
 		var/datum/bot_goal/collect_prints/collect = new(fab)
 		collect.chain_duty = type
 		return bot.assign_goal(collect)
@@ -1344,8 +1356,10 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 			if(!fab.stored_research.researched_designs[id])
 				bot.telemetry_ui_action(fab, "sync")
 				fab.update_research()
-			var/amount = min(to_print[id], max(1, bot_rped_room(rped) - bot_prints_waiting(fab, /obj/item/stock_parts)))
-			if(bot.print_for_department(fab, part, amount))
+			// Only as much as the RPED will take, as Science's bench: one printed regardless with no room left waited on the tile, wouldn't go
+			// in, and was printed again
+			var/room_left = bot_rped_room(rped) - bot_prints_waiting(fab, /obj/item/stock_parts)
+			if(room_left >= 1 && bot.print_for_department(fab, part, min(to_print[id], room_left)))
 				return TRUE
 		bot.upgrade_round_fitting = TRUE
 	var/obj/machinery/next = bot.next_in_round(rped)

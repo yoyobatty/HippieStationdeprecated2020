@@ -409,12 +409,36 @@
 
 /datum/bot_scenario/duty/hopper/post_spawn()
 	..()
+	give_job_id(list())
 	brain.set_playstyle(BOT_STYLE_HOPPER)
 
 /datum/bot_scenario/duty/hopper/check()
 	if(brain.work_role() == "Medical Doctor" && brain.is_medical_job())
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// No card: a new one first, not somebody else's job with no way through its doors.
+/datum/bot_scenario/duty/hopper/no_card
+	name = "hopper: with no card it doesn't take up a job nobody's on"
+	desc = "Bot Shift fin1205b run7, Pogo: its card went down with its PDA in a fight, and with no card it took up Cargo, and went for supply consoles it had no way to, seven times in seven minutes. Nobody's healing and there's no HoP, as in the first: with no card it stays as it is."
+
+/datum/bot_scenario/duty/hopper/no_card/post_spawn()
+	..()
+	qdel(bot.get_idcard(FALSE))
+
+/datum/bot_scenario/duty/hopper/no_card/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.get_idcard(FALSE))
+		fail_reason = "setup: it has a card"
+		return BOT_GYM_FAIL
+	if(brain.work_role() != job)
+		fail_reason = "took up [brain.work_role()] with no card"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/hopper/no_card/on_timeout()
+	return BOT_GYM_PASS
 
 /// Only a very competent one touches the engine, and only with the power going.
 /datum/bot_scenario/duty/hopper/engine

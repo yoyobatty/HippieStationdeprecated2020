@@ -20,12 +20,13 @@
 /datum/bot_brain/proc/uses_slips()
 	return skill_at_least(BOT_SKILL_MID) || owner.mind?.assigned_role == "Clown" || greytider
 
-/// Something it carries that puts people down: a peel, a bar of soap.
+/// Something it carries that puts people down: a peel, a bar of soap. Not one with its ID in it: the clown's PDA is slippery, and a clown
+/// threw it down in a fight with its card inside, and was off to the HoP for a new one (fin1205b run7, Pogo).
 /datum/bot_brain/proc/carried_slip()
 	if(world.time < no_slip_until)
 		return null
 	for(var/obj/item/I in owner.GetAllContents())
-		if(I.datum_components && I.GetComponent(/datum/component/slippery))
+		if(I.datum_components && I.GetComponent(/datum/component/slippery) && !I.GetID())
 			return I
 	no_slip_until = world.time + 10 SECONDS
 	return null

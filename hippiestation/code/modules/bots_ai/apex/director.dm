@@ -37,14 +37,16 @@
 
 /// Roughly where somebody is: a tile within BOT_DIRECTOR_SLOP of them, open floor if it can be, and never their own tile (the ruling: "never
 /// the tile itself"; one throw in forty-nine used to land on it, and so did the fall-back when six throws found no open floor). Six
-/// throws, then any open tile beside them, and their own only if they're walled in on all sides.
+/// throws, then any open tile beside them, and their own only if they're walled in on all sides. A throw lands in the room they're in: one
+/// over a wall (the Courtroom for an officer in a Brig cell, fin1205b run1) sent a killer at a room nobody was in.
 /proc/bot_director_rough_turf(mob/living/Q)
 	var/turf/at = get_turf(Q)
 	if(!at)
 		return null
+	var/area/room = get_area(at)
 	for(var/i in 1 to 6)
 		var/turf/near = locate(clamp(at.x + rand(-BOT_DIRECTOR_SLOP, BOT_DIRECTOR_SLOP), 1, world.maxx), clamp(at.y + rand(-BOT_DIRECTOR_SLOP, BOT_DIRECTOR_SLOP), 1, world.maxy), at.z)
-		if(near && near != at && !near.density && !isspaceturf(near))
+		if(near && near != at && !near.density && !isspaceturf(near) && get_area(near) == room)
 			return near
 	var/list/beside = list()
 	for(var/turf/T in orange(1, at))

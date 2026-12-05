@@ -902,6 +902,39 @@
 		return FALSE
 	return !haul_waiting_since || world.time - haul_waiting_since < HAUL_WAIT
 
+/// Waiting on a prisoner being led past, or whoever is leading them (escort_waits_on()): since when, and when they were last in the way.
+/datum/bot_brain/var/escort_waiting_since = 0
+/datum/bot_brain/var/escort_seen_at = 0
+#define BOT_ESCORT_WAIT (10 SECONDS)
+
+/// Somebody leading a prisoner along, or being led, on the next tile: nobody pushes past them (living.dm MobBump()), and they're on their
+/// way somewhere. try_clear_obstruction() (bot_items.dm) waits on them for BOT_ESCORT_WAIT, a wait and not a failure to get past; after
+/// that they're in the way like anybody stood there. TRUE while it waits.
+/datum/bot_brain/proc/escort_waits_on(mob/living/person)
+	if(!bot_escort_in_way(person, owner))
+		return FALSE
+	if(!escort_waiting_since || world.time - escort_seen_at > 3 SECONDS)
+		escort_waiting_since = world.time
+		bot_log(src, "[person] [person.pulledby && person.pulledby != owner ? "is being led along by [person.pulledby]" : "is leading [person.pulling] along"] - waiting for them to pass")
+	escort_seen_at = world.time
+	return world.time - escort_waiting_since < BOT_ESCORT_WAIT
+
+/// step_next_node(), on_stuck_timeout(): still waiting on an escort on `T` (escort_waits_on()).
+/datum/bot_brain/proc/escort_holds_up(turf/T)
+	if(!T || !escort_waiting_since || world.time - escort_waiting_since >= BOT_ESCORT_WAIT || world.time - escort_seen_at > 3 SECONDS)
+		return FALSE
+	for(var/mob/living/L in T)
+		if(L != owner && bot_escort_in_way(L, owner))
+			return TRUE
+	return FALSE
+
+/// `person` is leading somebody in restraints, or is in restraints and led by somebody other than `me`: MobBump() (living.dm) lets nobody push past.
+/proc/bot_escort_in_way(mob/living/person, mob/living/me)
+	if(person.pulledby && person.pulledby != me && person.restrained())
+		return TRUE
+	var/mob/led = person.pulling
+	return ismob(led) && led != me && led.restrained()
+
 /// Somebody on the tile who'd be swapped with: on their feet (a body lying there is walked over, and what's dragged follows on)
 /datum/bot_brain/proc/haul_blocker(turf/next_node)
 	for(var/mob/living/L in next_node)
@@ -1453,6 +1486,8 @@
 		schedule_step(BOT_STEP_WAIT) //somebody in the way of what's in tow: wait on them
 	else if(yields_tile(next_node))
 		schedule_step(BOT_STEP_WAIT) //letting somebody have the tile it was just swapped off (bot_step_towards()): a wait, not stuck
+	else if(escort_holds_up(next_node))
+		schedule_step(BOT_STEP_WAIT) //a prisoner being led past (escort_waits_on()): a wait, not stuck
 	else if(world.time < floating_until)
 		schedule_step(BOT_STEP_FLOAT_WAIT) //floating with nothing to push off (float_without_a_hold(), bot_hazards.dm): a wait, not stuck
 	else if(quick_step_retries < BOT_QUICK_STEP_RETRIES)
@@ -1502,7 +1537,7 @@
 	recover_dropped_tools(get_turf(owner))
 
 	// Letting somebody have the tile it was just swapped off (yields_tile()): a wait, not being stuck, and not a reason to reroute
-	if(yields_tile(expected_node))
+	if(yields_tile(expected_node) || escort_holds_up(expected_node))
 		schedule_step(BOT_STEP_WAIT)
 		return
 	// A MULE that came on to the tile as it stepped (bot_mule_traffic.dm): the same wait or step aside, not being stuck

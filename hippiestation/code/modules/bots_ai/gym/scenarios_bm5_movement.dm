@@ -917,3 +917,43 @@
 	for(var/obj/structure/window/W in get_turf(bot))
 		qdel(W)
 	. = ..()
+
+/// A dead alarm still showing what it read before the power went (goals/respond_to_contamination.dm find_contaminated_air_alarm()).
+/datum/bot_scenario/dead_alarm_passed_over
+	name = "atmos: an air alarm with no power is passed over for one that works"
+	desc = "Bot Shift fin1205b run5, Jean Kovac: in a fire, a Chief Engineer pried its way into the Captain's Office twice for an alarm still showing severe from before its power went, and could do nothing with it. Here a dead alarm reading severe is nearer and a live one farther: it goes to the live one and leaves the dead one be."
+	job = "Atmospheric Technician"
+	layout = list(
+		"###########",
+		"#B.d....a.#",
+		"###########")
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/dead_alarm_passed_over/setup()
+	for(var/turf/T in markers["a"])
+		place("a", new /obj/machinery/airalarm/gym_severe(T))
+	for(var/turf/T in markers["d"])
+		var/obj/machinery/airalarm/gym_severe/dead = new(T)
+		dead.stat |= NOPOWER
+		dead.danger_level = 2
+		place("d", dead)
+
+/datum/bot_scenario/dead_alarm_passed_over/post_spawn()
+	give_job_id(list(ACCESS_ATMOSPHERICS))
+
+/datum/bot_scenario/dead_alarm_passed_over/make_goal()
+	return new /datum/bot_goal/clean_contamination()
+
+/datum/bot_scenario/dead_alarm_passed_over/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/airalarm/dead = first_placed("d")
+	if(!(dead.stat & NOPOWER))
+		fail_reason = "setup: the dead alarm has power"
+		return BOT_GYM_FAIL
+	for(var/line in transcript) //its own dead alarm only: the arenas side by side have alarms of their own
+		if(findtext(line, "giving up on /datum/bot_goal/clean_contamination") && findtext(line, "@ ([dead.x],[dead.y],[dead.z])"))
+			fail_reason = "went for the dead alarm and gave it up"
+			return BOT_GYM_FAIL
+	var/obj/machinery/airalarm/live = first_placed("a")
+	return live.mode == 8 ? BOT_GYM_PASS : BOT_GYM_PENDING //AALARM_MODE_CONTAMINATED

@@ -146,6 +146,10 @@ GLOBAL_VAR(bot_power_out_drill)
 /datum/bot_duty/cover_short_handed/try_start(datum/bot_brain/bot)
 	if(world.time < bot.next_hop_time)
 		return FALSE
+	// Not with no card: a new one first (its lost-ID call), then a transfer. A clown whose card went down with its PDA in a fight took up
+	// Cargo with no card at all, and went for supply consoles it had no way to, seven times in seven minutes (fin1205b run7, Pogo).
+	if(!bot.route_card())
+		return FALSE
 	// Not from down on Lavaland or out of a mech, nor the one miner who works the Ripley (goals/mining_mech.dm): the Ripley's pilot took up
 	// Chemistry with 99 ore in the box, out on the rock, and the next miner along found no Ripley at the dock (Bot Shift, 2026-11-12)
 	if(bot.on_lavaland() || bot.in_mech() || GLOB.bot_mech_miner?.resolve() == bot)

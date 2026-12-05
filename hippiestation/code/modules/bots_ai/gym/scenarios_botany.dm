@@ -88,6 +88,34 @@
 	var/obj/machinery/hydroponics/H = first_placed("H")
 	return H.waterlevel >= 60 ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Shut in away from the bay (goals/tend_hydroponics.dm try_botany_round()): no tray gone for and given up on.
+/datum/bot_scenario/botany/water_tray/shut_in
+	name = "botanist shut in away from the bay doesn't set off for the trays"
+	desc = "Bot Shift fin1205b run2: a botanist in the Brig went for the trays and a cultivator, gave up and went again two minutes later, for twenty minutes (Jesse Okafor). The thirsty tray again, behind a Brig door the botanist can't open: it leaves the trays be."
+	time_limit = 30 SECONDS
+	layout = list(
+		"############",
+		"#B..#.u.H.K#",
+		"#...D......#",
+		"############")
+
+/datum/bot_scenario/botany/water_tray/shut_in/setup()
+	..()
+	for(var/obj/machinery/door/airlock/A in placed["D"])
+		A.req_access = list(ACCESS_BRIG)
+
+/datum/bot_scenario/botany/water_tray/shut_in/botany_check()
+	if(bot_transcript_said("/datum/bot_strategy/tend_tray") || bot_transcript_said("giving up on /datum/bot_goal/botany_supply"))
+		fail_reason = "set off for the bay it can't get to"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/water_tray/shut_in/on_timeout()
+	if(!brain.is_shut_in())
+		fail_reason = "SETUP: it isn't shut in"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/botany/plant_empty_bay
 	name = "botanist plants an empty bay"
 	desc = "Three empty trays and a MegaSeed Servitor. Buy a few different packets in one trip and plant all three, not the same crop everywhere."

@@ -635,6 +635,12 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	for(var/kind in list(/obj/item/reagent_containers/pill/patch/styptic, /obj/item/reagent_containers/pill/patch/silver_sulf))
 		var/want = BOT_POWER_PATCHES - (kind == /obj/item/reagent_containers/pill/patch/styptic ? have[1] : have[2])
 		for(var/i in 1 to want)
+			// A hand for it before it's vended: none free with what's in them kept hold of (make_room_for_item(), bot_items.dm), and it'd
+			// be left by the machine
+			if(!bot.hand_free_for_pickup())
+				bot.make_room_for_item()
+				if(!bot.hand_free_for_pickup())
+					break
 			var/obj/item/patch = bot.vend_from(V, kind)
 			if(!patch || !bot.try_pickup_target(patch))
 				break

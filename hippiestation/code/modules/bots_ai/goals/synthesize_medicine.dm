@@ -848,6 +848,14 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	var/dose_cap = (made && made.overdose_threshold) ? max(vol_each, made.overdose_threshold * 0.8) : form_max
 	vol_each = max(vol_each, min(CEILING(in_buffer / 5, 1), form_max, dose_cap))
 	var/produce_amount = clamp(round(in_buffer / max(vol_each, 1)), 1, 5) //the "create" button makes one to five at a go
+	// The whole buffer in the batch, split evenly, as the window's "auto" does. Rounded down to whole doses, what was over stayed in the buffer and
+	// went down the drain as somebody's leftovers before the next batch: 5u of every 45u of tricordrazine, nine drains in 36 s (Bot Shift fin1205b
+	// run7, Jean Kovac). One pill more, and smaller, if the split would come to too much in each.
+	var/dose_most = min(form_max, dose_cap)
+	if(in_buffer / produce_amount > dose_most && produce_amount < 5)
+		produce_amount++
+	if(in_buffer / produce_amount <= dose_most)
+		vol_each = in_buffer / produce_amount
 	var/turf/here = master.drop_location()
 	var/list/there_before = list()
 	for(var/obj/item/reagent_containers/C in here)
@@ -866,7 +874,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 				qdel(P)
 				continue
 			fresh += P
-	bot_log(bot, "made [produce_amount] of [vol_each]u from [round(in_buffer, 0.1)]u in the buffer: [fresh.len] with something in them[empty ? ", [empty] empty (thrown away)" : ""]")
+	bot_log(bot, "made [produce_amount] of [round(vol_each, 0.1)]u from [round(in_buffer, 0.1)]u in the buffer: [fresh.len] with something in them[empty ? ", [empty] empty (thrown away)" : ""]")
 	// Carried onward to the fridge (store_products): only what it got hold of. Everything made was on the list, and what it couldn't carry
 	// was looked for at the fridge from across the room ("isn't on me and is out of reach").
 	var/list/produced = bot.gather_products(fresh)
