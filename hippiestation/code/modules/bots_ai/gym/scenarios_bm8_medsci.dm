@@ -306,3 +306,70 @@
 	rounds++
 	bot.bot_brain.assign_goal(new /datum/bot_goal/empty_machine())
 	return BOT_GYM_PENDING
+
+/// Bot Shift bm8a: a geneticist with a monkey in tow, bound for the DNA scanner, met another monkey of the pen stood on the one tile in
+/// front of it. The walk waited on it ("waiting for them to move"), and the look ahead before each step counted it as three failures to get
+/// past in a fifteenth of a second and gave research up: 33 give-ups in 12 shifts (run5 Toni Achebe, run1, run4, run10).
+/datum/bot_scenario/duty/genetics/monkey_in_front_of_the_scanner
+	name = "genetics: a monkey stood in front of the scanner, the geneticist waits with its own in tow"
+	desc = "The scanner sits in a nook with one tile in front of it, across the room from the monkey. Once the geneticist is on its way with the monkey in tow, another monkey stands on that tile and stays put for twelve seconds. The geneticist waits with its monkey, then puts it in the scanner. No giving up on the monkey in the way."
+	layout = list(
+		"##########",
+		"#Bq......#",
+		"#........#",
+		"#......#n#",
+		"#......GY#",
+		"##########")
+	/// the monkey that comes to stand in front of the scanner: out of the world (nobody's to pick it) until then
+	var/mob/living/carbon/monkey/in_the_way
+	/// when it came
+	var/hauling_at
+
+/datum/bot_scenario/duty/genetics/monkey_in_front_of_the_scanner/setup()
+	. = ..()
+	in_the_way = new(null)
+	RegisterSignal(first_placed("q"), COMSIG_MOVABLE_MOVED, PROC_REF(subject_moved))
+
+/// The monkey to go in the scanner moved: once it's in tow, the other one comes and stands in front of the scanner. The bot is quick, so
+/// check() would see it only once it's in.
+/datum/bot_scenario/duty/genetics/monkey_in_front_of_the_scanner/proc/subject_moved(mob/living/carbon/monkey/subject)
+	SIGNAL_HANDLER
+	var/turf/n = first_marker("n")
+	if(hauling_at || !bot || bot.pulling != subject || get_turf(bot) == n || get_turf(subject) == n || QDELETED(in_the_way))
+		return
+	hauling_at = world.time
+	in_the_way.forceMove(n)
+	in_the_way.Immobilize(30 SECONDS)
+	log_line("a monkey comes and stands in front of the scanner")
+
+/datum/bot_scenario/duty/genetics/monkey_in_front_of_the_scanner/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("can't get past the monkey"))
+		fail_reason = "gave up on the monkey in front of the scanner"
+		return BOT_GYM_FAIL
+	var/obj/machinery/dna_scannernew/S = first_placed("Y")
+	if(!S)
+		fail_reason = "the scanner is gone"
+		return BOT_GYM_FAIL
+	if(hauling_at && world.time - hauling_at > 12 SECONDS && !QDELETED(in_the_way) && get_turf(in_the_way) == first_marker("n"))
+		in_the_way.SetImmobilized(0)
+		in_the_way.forceMove(first_marker("B"))
+		log_line("the monkey in front of the scanner wanders off")
+	if(!S.occupant)
+		return BOT_GYM_PENDING
+	if(!hauling_at)
+		fail_reason = "the monkey went in before the other one came"
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("waiting for them to move"))
+		fail_reason = "the monkey went in, but it never waited on the one in the way"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/genetics/monkey_in_front_of_the_scanner/release_run()
+	var/subject = first_placed("q")
+	if(subject)
+		UnregisterSignal(subject, COMSIG_MOVABLE_MOVED)
+	if(!QDELETED(in_the_way))
+		qdel(in_the_way)
+	return ..()
