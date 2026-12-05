@@ -198,6 +198,7 @@
 /// cooking as each two minutes ran out, gave up again at once, and again, seven times in 18 minutes (Bot Shift blockers9 run6, Bailey Rourke;
 /// run2, Corey Ishikawa, shut in by a fire).
 /datum/bot_brain/proc/note_no_way_in(atom/destination)
+	note_cardless_no_way()
 	var/key = no_way_key(destination)
 	if(!key)
 		return
@@ -210,6 +211,32 @@
 			rest = min((LAZYACCESS(no_way_into_rest, key) || 2 MINUTES) * 2, 8 MINUTES)
 	LAZYSET(no_way_into, key, world.time + rest)
 	LAZYSET(no_way_into_rest, key, rest)
+
+/datum/bot_brain
+	/// Everyday errands (goal types) it set off on with no ID on it at all and found no way in -> until when it leaves that kind of errand
+	/// alone: a person with no card stops trying every department's doors one after another (note_cardless_no_way()).
+	var/list/cardless_rests
+
+/// An everyday errand found no way in, and it has no ID on it at all (not worn, not in a hand, not in a PDA): that kind of errand is let
+/// be for five minutes, or until it holds a card again (assign_goal()). A Scientist whose ID was lost at the HoP's desk set off for the
+/// Robotics, Core and Experimentor R&D consoles in turn, 13 times in ten minutes, each given up at the first step; every room it had no way
+/// into was let be on its own (note_no_way_in()), and there are more rooms than that (Bot Shift fin1205c run1, Devon Whitfield).
+/datum/bot_brain/proc/note_cardless_no_way()
+	if(!had_a_card || route_card() || !current_goal?.lawful || current_goal.never_rests)
+		return
+	if(LAZYACCESS(cardless_rests, current_goal.type) > world.time)
+		return
+	LAZYSET(cardless_rests, current_goal.type, world.time + 5 MINUTES)
+	bot_log(src, "no ID on me and no way in for [current_goal.type] - none of that till I've a card")
+
+/// Whether this goal is one it found no way in for while it had no card, and still hasn't one (note_cardless_no_way()).
+/datum/bot_brain/proc/cardless_rest_on(datum/bot_goal/goal)
+	if(!cardless_rests || !goal.lawful || goal.never_rests || !had_a_card)
+		return FALSE
+	if(route_card())
+		cardless_rests = null //it's got one again
+		return FALSE
+	return world.time < LAZYACCESS(cardless_rests, goal.type)
 
 /// Whether an everyday errand at A is one it lately found no way into: the room, for two minutes (note_no_way_in()).
 /datum/bot_brain/proc/no_way_in_lately(atom/A)
