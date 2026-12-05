@@ -655,6 +655,9 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	if(goal.lawful && !goal.never_rests && no_way_in_lately(goal.target)) //bot_movement.dm
 		bot_log_verbose(src, "no way into where [goal.target] is a minute ago - not trying [goal.type] there yet")
 		return FALSE
+	if(cardless_rest_on(goal)) //bot_movement.dm: no ID on it, and that kind of errand found no way in lately
+		bot_log_verbose(src, "no ID on me and [goal.type] found no way in a moment ago - not trying it for [goal.target]")
+		return FALSE
 	if(goal.exclusive)
 		if(taken_by_another(goal.target))
 			bot_log_verbose(src, "[goal.target] is already being seen to - leaving [goal.type] to them")
