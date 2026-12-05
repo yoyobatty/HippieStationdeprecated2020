@@ -499,6 +499,16 @@
 	bot_log(src, "no water to be had for the mop")
 	return FALSE
 
+/// Whether it could take a stain up this minute: a mop in hand or one it can get to, and water for it. (The duty's try_start() asks the
+/// same a piece at a time. The round's look about, the calls it takes and the rounds it starts ask this too, so that none of them sees a
+/// stain it can do nothing about: Bot Shift fin1205c run5, the janitor Blake Ferreira had dropped her mop on the floor of a maintenance corridor
+/// (a loot grab, acquire_item_type) and had no way back to it: 38 rounds in forty minutes each ended the moment a stain came in sight, to be
+/// followed by another round, and 11 calls over the radio taken ("On my way to Dormitories with the mop") with no mop; three tiles mopped in all.)
+/datum/bot_brain/proc/janitor_can_mop()
+	if(!find_carried_tool(/obj/item/mop) && !janitor_can_get_mop())
+		return FALSE
+	return janitor_has_water()
+
 /// Off to the mess with the mop and nothing else in its hands: the bucket back in the bag once the mop's wet, and what's still in them
 /// from another job (a welder, a first-aid kit, the light replacer) away, a thing at a time. The bucket went round in the other hand from
 /// the first dunk to the last stroke, and something from the job before in a sixth of it: both hands full in two thirds of the janitor's
@@ -751,6 +761,12 @@
 /datum/bot_brain/proc/start_janitor_patrol()
 	if(!(is_station_level(owner.z) || gym_run) || owner.bot_life_sentence || is_in_active_cell(owner))
 		return FALSE
+	// No mop to be had and no water for it, and no replacer with tubes in it: a round has nothing it could do on finding something, and a
+	// stain in sight would end it at once, again and again. Not before the mop turns up or three minutes are out.
+	var/obj/item/lightreplacer/replacer = find_carried_tool(/obj/item/lightreplacer)
+	if(!(replacer && replacer.uses > 0) && !janitor_can_mop())
+		janitor_next_patrol = world.time + 3 MINUTES
+		return FALSE
 	var/list/stops = janitor_patrol_stops()
 	janitor_next_patrol = world.time + 30 SECONDS //if it comes to nothing
 	if(!length(stops))
@@ -802,7 +818,8 @@
 	// every few seconds, it takes a look at every stain on the station.
 	if(world.time >= next_look && bot.janitor_look_about())
 		next_look = world.time + 25
-		if(bot.pick_mess() || bot.pick_dead_light())
+		// Only what the duty will go on to do something about (a mess with no mop to be had was "seen" and the round ended on it, every round).
+		if(bot.pick_dead_light() || (bot.janitor_can_mop() && bot.pick_mess()))
 			bot_log(bot, "saw something to clean on my round")
 			return FALSE
 	var/turf/stop = G.stops[at]
@@ -825,6 +842,11 @@
 	bot.pursue(stop, "follow", force = TRUE)
 	wait_for = 8
 	return TRUE
+
+/// A janitor with no mop it can get to, or no water, leaves a call about a mess for the next one (bot_requests.dm: it said "I've got the mess in
+/// Engineering" and didn't, 11 times in a shift, and kept the others from it; fin1205c run5 Blake Ferreira).
+/datum/bot_request_kind/janitor/answered_by(datum/bot_brain/bot, datum/bot_request/R)
+	return ..() && bot.janitor_can_mop()
 
 #undef BOT_JANITOR_REACH
 #undef BOT_JANITOR_PATROL_STOPS
