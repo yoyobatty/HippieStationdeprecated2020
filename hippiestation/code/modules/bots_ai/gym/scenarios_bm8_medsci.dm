@@ -122,7 +122,7 @@
 		return BOT_GYM_PENDING
 	if(world.time < gave_up_at + 2 SECONDS)
 		return BOT_GYM_PENDING
-	if(call(brain, "find_surgery_patient")())
+	if(call(brain, "find_surgery_patient")() == patient) //not another scenario's patient, with the runs of the gym going at once
 		fail_reason = "the operation ended for want of tools and the same patient was picked for it again at once"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
