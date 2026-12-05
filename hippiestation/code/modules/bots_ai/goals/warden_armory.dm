@@ -26,7 +26,16 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 /// The station's armory, or the gym arena it's tested in.
 /datum/bot_brain/proc/my_armory()
 	if(gym_run)
-		return get_area(owner)
+		// The gym's: the arena itself, or a stand-in room inside it when the scenario has the armory behind shutters and the Warden in
+		// the corridor outside (a Warden in the room's area is "in the armory" and would count it from where it stands)
+		var/area/here = get_area(owner)
+		if(here.bot_armory_stand_in)
+			return here
+		for(var/turf/T in range(8, owner))
+			var/area/near = T.loc
+			if(near.bot_armory_stand_in)
+				return near
+		return here
 	for(var/area/ai_monitored/security/armory/A in GLOB.sortedAreas)
 		if(A.z == my_z())
 			return A
