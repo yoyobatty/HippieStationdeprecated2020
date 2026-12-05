@@ -127,3 +127,70 @@
 /datum/bot_scenario/bm8core/cardless_no_way_in/on_timeout()
 	fail_reason = phase == 2 ? "with a card on it again it still wouldn't set off for the second pin" : "never gave up the first errand (nothing tested)"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// A lifer dressed in orange
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205b and fin1205c: 8 of the "looked robotic: equip_without_holding" flags in the two batches were on prisoners taken to the
+/// Prison Wing. strip_prisoner's last click put the orange jumpsuit and shoes on them straight from the locker (equip_to_slot_or_del), which no
+/// player can do; the brig's own process (dress_in_orange()) picks each piece up and puts it on them by the strip menu. A brain on the
+/// prisoner is how the tell is seen, as it is on a station's.
+/datum/bot_goal/brig_prisoner/bm8_lifer
+	var/turf/gym_deep_turf
+	var/obj/structure/closet/secure_closet/brig/gym_locker
+
+/datum/bot_goal/brig_prisoner/bm8_lifer/resolve_target(datum/bot_brain/bot)
+	for_life = TRUE
+	deep_turf = gym_deep_turf
+	prison_locker = gym_locker
+	target = prisoner
+
+/datum/bot_scenario/bm8core/lifer_dressed
+	name = "core: a lifer is dressed in orange a piece at a time from the strip menu, not from the locker straight on"
+	desc = "An officer with a cuffed lifer at the prison locker. It strips them, then picks up the orange jumpsuit and the shoes and puts each on them, as the brig's own process does; the prisoner never has clothes put on them out of the locker or off the floor."
+	job = "Security Officer"
+	time_limit = 90 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"############",
+		"#B.C...L..G#",
+		"############")
+	var/mob/living/carbon/human/prisoner
+	var/datum/bot_brain/prisoner_brain
+	var/obj/structure/closet/secure_closet/brig/locker
+
+/datum/bot_scenario/bm8core/lifer_dressed/setup()
+	locker = place("L", new /obj/structure/closet/secure_closet/brig(first_marker("L")))
+	locker.locked = FALSE
+	locker.update_icon()
+
+/datum/bot_scenario/bm8core/lifer_dressed/post_spawn()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG))
+	prisoner = stand_in(first_marker("C"), "Pat Lifer")
+	prisoner.handcuffed = new /obj/item/restraints/handcuffs(prisoner)
+	prisoner.update_handcuffed()
+	prisoner_brain = new(prisoner)
+	prisoner_brain.gym_run = src
+	prisoner_brain.gym_scripted = TRUE
+
+/datum/bot_scenario/bm8core/lifer_dressed/make_goal()
+	var/datum/bot_goal/brig_prisoner/bm8_lifer/G = new
+	G.prisoner = prisoner
+	G.gym_deep_turf = first_marker("G")
+	G.gym_locker = locker
+	return G
+
+/datum/bot_scenario/bm8core/lifer_dressed/check()
+	if(bot_lost() || QDELETED(prisoner))
+		return BOT_GYM_FAIL
+	if(LAZYACCESS(prisoner_brain.telemetry_flags, "equip_without_holding"))
+		fail_reason = "the prisoner had clothes put on them from the locker or the floor, not from the officer's hands"
+		return BOT_GYM_FAIL
+	if(istype(prisoner.w_uniform, /obj/item/clothing/under/rank/prisoner) && istype(prisoner.shoes, /obj/item/clothing/shoes/sneakers/orange))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm8core/lifer_dressed/on_timeout()
+	fail_reason = "the lifer was never put in orange (in [prisoner?.w_uniform || "no jumpsuit"], [prisoner?.shoes || "no shoes"])"
+	return BOT_GYM_FAIL

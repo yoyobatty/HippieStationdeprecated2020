@@ -838,8 +838,13 @@ GLOBAL_VAR(bot_law_drill_verdict)
 /datum/bot_step/paced/strip_prisoner/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.prisoner
 	var/obj/structure/closet/locker = goal.prison_locker
-	if(QDELETED(P) || QDELETED(locker) || !length(to_take))
+	if(QDELETED(P) || QDELETED(locker))
 		return FALSE
+	// All off them: then into orange, a piece to a click, picked up and put on them by the strip menu (dress_in_orange(), above). The last click
+	// used to put the jumpsuit and shoes on them straight from the locker, which no player can do, and 8 of the "looked robotic:
+	// equip_without_holding" flags of Bot Shift fin1205b and fin1205c were the prisoners it dressed.
+	if(!length(to_take))
+		return bot.dress_in_orange(P, get_turf(locker))
 	var/obj/item/I = to_take[1]
 	to_take.Cut(1, 2)
 	if(!QDELETED(I) && (I in P.GetAllContents()) && P.transferItemToLoc(I, get_turf(locker), TRUE))
@@ -852,12 +857,6 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	var/obj/structure/closet/locker = goal.prison_locker
 	if(QDELETED(P) || QDELETED(locker))
 		return GOAL_STEP_SUCCESS
-	var/obj/item/clothing/under/rank/prisoner/orange = locate() in get_turf(locker)
-	if(orange)
-		P.equip_to_slot_or_del(orange, ITEM_SLOT_ICLOTHING)
-	var/obj/item/clothing/shoes/sneakers/orange/shoes = locate() in get_turf(locker)
-	if(shoes)
-		P.equip_to_slot_or_del(shoes, ITEM_SLOT_FEET)
 	locker.close(bot.owner)
 	return GOAL_STEP_SUCCESS
 
