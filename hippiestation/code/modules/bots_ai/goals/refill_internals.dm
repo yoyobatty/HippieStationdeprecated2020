@@ -26,9 +26,15 @@
 #define BOT_CANISTER_SPARE_KPA 20
 /// Oxygen in a tank's gas, as a share, from which it can be breathed (bot_tank_breathable()).
 #define BOT_TANK_BREATHABLE_O2 0.15
+/// Oxygen in a canister's gas, as a share, from which it's a canister of oxygen to fill a tank from (canister_holds_oxygen()).
+#define BOT_CANISTER_PURE_O2 0.9
 /// A canister that failed it, or a search that found none, is let alone this long (find_oxygen_canister(), try_refill_internals_round()).
 #define BOT_CANISTER_RETRY_MIN (2 MINUTES)
 #define BOT_CANISTER_RETRY_MAX (3 MINUTES)
+/// The longest a canister that keeps failing is left alone: each failure in a row doubles the rest, up to this
+#define BOT_CANISTER_RETRY_CAP (12 MINUTES)
+/// How much fuller another tank has to be than the one it's wearing before it's worth putting on in its place
+#define BOT_TANK_SWAP_GAIN 100
 #define BOT_NO_CANISTER_REST (1 MINUTES)
 
 /// The jobs that watch their tank: the EVA jobs, miners, operatives, explorers, and anybody on Lavaland.
@@ -49,6 +55,15 @@
 /// Pure oxygen only: air would need the tank's own pressure setting reworked.
 /datum/bot_brain/proc/is_oxygen_canister(obj/machinery/portable_atmospherics/canister/C)
 	return istype(C, /obj/machinery/portable_atmospherics/canister/oxygen)
+
+/// Whether what's in the canister is plain oxygen, whatever its label says. One wrenched onto a connector port shares its air with the pipes it's
+/// on (datum_pipeline.dm), and the oxygen one in the Toxins Mixing Lab had been the scientists' feed for a plasma burn: an Atmospheric Technician
+/// filled his emergency tank from it, put it on, and died eighteen seconds later of toxin and suffocation with the tank at 456 kPa (Bot Shift
+/// fin1205b run10, Kit Brannigan). A player reads the gas off the canister before he fills a tank from one that isn't his own.
+/datum/bot_brain/proc/canister_holds_oxygen(obj/machinery/portable_atmospherics/canister/C)
+	var/datum/gas_mixture/air = C.air_contents
+	var/total = air?.total_moles()
+	return total && air.moles[/datum/gas/oxygen] / total >= BOT_CANISTER_PURE_O2
 
 // "if it's a viable thing to do" - a bot has no business pulling its own tank out of
 // commission (and briefly breathing nothing at all - internal gets nulled the instant
@@ -115,7 +130,7 @@
 	var/obj/machinery/portable_atmospherics/canister/best
 	var/best_dist
 	for(var/obj/machinery/portable_atmospherics/canister/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister))
-		if(!is_oxygen_canister(C))
+		if(!is_oxygen_canister(C) || !canister_holds_oxygen(C))
 			continue
 		if((C.stat & BROKEN) || C.holding)
 			continue //already got someone/something else's tank in it
@@ -231,8 +246,8 @@
 		var/obj/item/tank/internals/worn = owner.get_item_by_slot(slot)
 		if(istype(worn) && worn != best && (!low || worn.air_contents.return_pressure() < low.air_contents.return_pressure()))
 			low = worn
-	if(low && low.air_contents.return_pressure() >= best.air_contents.return_pressure())
-		return FALSE
+	if(low && low.air_contents.return_pressure() + BOT_TANK_SWAP_GAIN > best.air_contents.return_pressure())
+		return FALSE //not worth it: two tanks running down side by side were swapped for each other every few seconds (fin1205c run4, Wren Gallagher)
 	if(!low && best.loc == owner && !owner.is_holding(best))
 		return FALSE //nothing to swap for: it's wearing the fullest already
 	if(low)
@@ -288,11 +303,17 @@
 	target = bot.find_oxygen_canister()
 	if(lawful && target && !bot.can_walk_lawfully_to(target))
 		target = null
+	// None to be had: a goal with no target is never started, so on_give_up() never gets to say so, and the rounds asked again every few
+	// seconds, 560 times in a shift for a miner whose tank sat at 151 kPa with no canister anywhere it could get to (Bot Shift fin1205b run1,
+	// Val Castillo)
+	if(!target)
+		bot.no_refill_canister_until = world.time + BOT_NO_CANISTER_REST
 
 /datum/bot_goal/refill_internals/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/refill_internals())
 
 /datum/bot_goal/refill_internals/on_success(datum/bot_brain/bot)
+	bot.failed_refill_streaks = null //one worked: the ones that didn't get their short rests again
 	bot.continue_refill_internals_round()
 
 // No cooldown on giving up, same reasoning as fight_fire's goal - a canister that's genuinely out of reach just gets
@@ -305,7 +326,12 @@
 		bot.stranded_refill_tank = WEAKREF(tank)
 		bot_log(bot, "had to leave [tank] in [C] - will come back for it")
 	else if(target && !retrieve_only)
-		LAZYSET(bot.failed_refill_canisters, target, world.time + rand(BOT_CANISTER_RETRY_MIN, BOT_CANISTER_RETRY_MAX)) //try a different one next - see find_oxygen_canister()
+		// Try a different one next - see find_oxygen_canister(). The same one failing again is left alone twice as long: a canister across a wall
+		// the bot can't get through was tried every two or three minutes, on Lavaland's far side of the rock, until the tank was dry (fin1205c
+		// run4, Wren Gallagher: three of six give-ups on the one canister).
+		var/fails = LAZYACCESS(bot.failed_refill_streaks, target) + 1
+		LAZYSET(bot.failed_refill_streaks, target, fails)
+		LAZYSET(bot.failed_refill_canisters, target, world.time + min(rand(BOT_CANISTER_RETRY_MIN, BOT_CANISTER_RETRY_MAX) * (2 ** min(fails - 1, 3)), BOT_CANISTER_RETRY_CAP))
 	else if(!target && !retrieve_only)
 		bot.no_refill_canister_until = world.time + BOT_NO_CANISTER_REST // none it could get to: not again every few seconds
 	// Nearly out, in air it can't breathe, and that canister no good: to air first, not the next canister and the next. A miner aboard the
@@ -367,6 +393,9 @@
 	if(C.holding != tank)
 		if(C.holding)
 			bot_log(bot, "[C] already has a tank in it - can't refill from here")
+			return GOAL_STEP_FAIL
+		if(!bot.canister_holds_oxygen(C)) //what it held when the walk set off isn't all it holds now: a loop's gas comes and goes
+			bot_log(bot, "[C] isn't oxygen in there - not filling my tank from it")
 			return GOAL_STEP_FAIL
 		bot.owner.internal = null //about to leave the mob's inventory anyway (life.dm nulls this the instant it does) - clear it up front rather than let a stray life tick do it
 		bot.owner.update_internals_hud_icon(0)
@@ -475,6 +504,8 @@
 	var/internals_mask_on_at = -1000
 	/// Canister -> world.time before it's worth trying again, see find_oxygen_canister().
 	var/list/failed_refill_canisters
+	/// The same canisters -> how many times in a row it failed (what its rest is doubled for), until a refill works
+	var/list/failed_refill_streaks
 	/// world.time before a refill is looked for again, after one found no canister at all (out in space, say)
 	var/no_refill_canister_until = 0
 	/// In good air with the tank nearly empty: no routes across space until it's refilled. Only out where the tank
@@ -618,10 +649,18 @@
 	var/obj/item/tank/tank = owner.internal
 	if(tank)
 		var/dry = breathable && tank.air_contents.return_pressure() < BOT_TANK_DRY
-		if(!dry && (need_tank || world.time < internals_opened_at + BOT_INTERNALS_MIN_OPEN))
+		// Shut once the air's been fine for a while, not on the first good tile (emergency_internals() does the same): along a hull
+		// with space beside it, or through a breached room, it was open, shut, open again every few seconds, 13 to 53 times a shift
+		// for an engineer, a miner or an atmos tech, and a quarter of the tank went on it (Bot Shift fin1205b run10).
+		if(need_tank)
+			internals_clean_since = 0
+		else if(!internals_clean_since)
+			internals_clean_since = world.time
+		if(!dry && (need_tank || world.time < internals_opened_at + BOT_INTERNALS_MIN_OPEN || world.time < internals_clean_since + BOT_INTERNALS_CLEAN_FOR))
 			return
 		tank.toggle_internals(owner)
 		if(!owner.internal)
+			internals_clean_since = 0 //the next time it's open starts a count of its own
 			bot_log(src, "the air's fine here - closed the valve on [tank] ([round(tank.air_contents.return_pressure())] kPa left)")
 			telemetry_event("internals", list("tank" = "[tank]", "on" = FALSE, "kpa" = round(tank.air_contents.return_pressure())))
 		return
@@ -638,6 +677,7 @@
 	tank.toggle_internals(owner)
 	if(owner.internal == tank)
 		internals_opened_at = world.time
+		internals_clean_since = 0
 		bot_log(src, "opened the valve on [tank] and started breathing from it ([round(tank.air_contents.return_pressure())] kPa)")
 		telemetry_event("internals", list("tank" = "[tank]", "on" = TRUE, "kpa" = round(tank.air_contents.return_pressure())))
 
@@ -692,7 +732,7 @@
 	if(try_tank_dispenser(TRUE))
 		bot_log(src, "[tank] is down to [left] kPa out here - a fresh one from the dispenser")
 		return
-	if(suspend_goal_for(new /datum/bot_goal/refill_internals()))
+	if(world.time >= no_refill_canister_until && suspend_goal_for(new /datum/bot_goal/refill_internals()))
 		bot_log(src, "[tank] is down to [left] kPa out here - going to refill it")
 		return
 	// No canister it can get to: a fresh tank from a rack or a locker instead (the maintenance racks on Hippie Station have emergency
@@ -746,7 +786,44 @@
 	bot_tally("dug home for air")
 	return TRUE
 
-/// The nearest floor with air on it that the bot could stand on.
+/// Air it set off for and found no way to -> until when it looks elsewhere (note_air_unreachable()). Keyed by the room, but the tile in
+/// maintenance, in the room it stands in, and in a Bot Gym arena (one room): a room behind a window or a weld is all out of reach, one
+/// tile of a long hall is not. A Security Officer in a cold, thin-aired pocket of the Experimentation Lab set off for the same floor tile
+/// behind a window 88 times in 33 minutes (Bot Shift fin1205c run12, Jamie Novak), the nearest by the tape measure every time.
+/datum/bot_brain
+	var/list/air_unreachable
+	/// The same places -> how long that rest was (the next is twice as long if it fails again soon after)
+	var/list/air_unreachable_rest
+	/// Trips for air that came to nothing in a row, with no air reached in between: the wait before the next one grows with them
+	var/air_give_ups = 0
+
+/datum/bot_brain/proc/air_fail_key(turf/T)
+	if(gym_run || istype(T.loc, /area/maintenance) || T.loc == get_area(owner))
+		return T
+	return T.loc
+
+/// The trip for air to T came to nothing (seek_air gave up): that room's let be for a minute, two if it fails again soon after, up to eight.
+/datum/bot_brain/proc/note_air_unreachable(turf/T)
+	if(!T)
+		return
+	var/list/stale = air_unreachable ? air_unreachable.Copy() : null
+	for(var/old_key in stale) //the stale ones go
+		if(air_unreachable[old_key] < world.time)
+			LAZYREMOVE(air_unreachable, old_key)
+			LAZYREMOVE(air_unreachable_rest, old_key)
+	var/key = air_fail_key(T)
+	var/rest = 1 MINUTES
+	var/last_until = LAZYACCESS(air_unreachable, key)
+	if(last_until)
+		rest = min((LAZYACCESS(air_unreachable_rest, key) || 1 MINUTES) * 2, 8 MINUTES)
+	LAZYSET(air_unreachable, key, world.time + rest)
+	LAZYSET(air_unreachable_rest, key, rest)
+
+/// How long to wait before another trip for air, after that many that came to nothing: twenty seconds, doubling to three minutes.
+/datum/bot_brain/proc/air_retry_wait()
+	return min(20 SECONDS * (2 ** clamp(air_give_ups - 1, 0, 4)), 3 MINUTES)
+
+/// The nearest floor with air on it that the bot could stand on, that it hasn't lately found no way to (note_air_unreachable()).
 /datum/bot_brain/proc/find_breathable_turf()
 	var/turf/here = get_turf(owner)
 	var/turf/best
@@ -754,6 +831,8 @@
 	for(var/turf/open/floor/T in RANGE_TURFS(BOT_AIR_SEARCH_RANGE, here))
 		var/dist = get_dist(here, T)
 		if(best && dist >= best_dist)
+			continue
+		if(air_unreachable && LAZYACCESS(air_unreachable, air_fail_key(T)) > world.time)
 			continue
 		if(T.active_hotspot || !turf_air_is_breathable(T, TRUE) || is_blocked_turf(T, TRUE))
 			continue
@@ -794,7 +873,9 @@
 	if(state == BOT_STATE_WANDER)
 		bot_log(src, "can't breathe here ([air_trouble(get_turf(owner)) || "on fire"]) - getting out")
 		stop_pursuit()
-		assign_goal(new /datum/bot_goal/seek_air())
+		if(!assign_goal(new /datum/bot_goal/seek_air()) && !find_breathable_turf())
+			air_give_ups++
+			next_air_trip_time = world.time + (in_the_flames() ? 10 SECONDS : air_retry_wait()) //nowhere to go: not a scan of the whole neighbourhood every three seconds
 
 /datum/bot_brain
 	/// The room it last couldn't breathe in.
@@ -819,13 +900,22 @@
 /// No way out of the bad air at all (shut in, or an island of floor in the vacuum): a little while before it tries again, on internals
 /// if it has them, while what it does when shut in (bot_requests.dm, goals/disposals.dm) gets its turn. A Head of Security shut in a
 /// Chemistry with no air set off for the nearest air and gave up at the end of the route search 268 times in eighteen minutes.
+/// The air it set off for is let be for a while, and it goes for the next nearest at once if there is one, where it used to wait twenty
+/// seconds and pick the same floor again.
 /datum/bot_goal/seek_air/on_give_up(datum/bot_brain/bot)
-	if(!bot.in_the_flames())
-		bot.next_air_trip_time = world.time + 20 SECONDS
+	bot.note_air_unreachable(get_turf(target))
+	bot.air_give_ups++
+	var/other_air = bot.find_breathable_turf()
+	if(other_air)
+		bot.next_air_trip_time = world.time + 3 SECONDS
+	else
+		bot.next_air_trip_time = world.time + (bot.in_the_flames() ? 10 SECONDS : bot.air_retry_wait())
+		bot_log(bot, "no way to any air I know of - staying put a while")
 
 /// Out of it: that room's off its strolls for a few minutes, and it gets its breath back before going anywhere. An officer got out
 /// of a breached Brig Desk, picked somewhere to wander to on the far side of it and walked straight back in, 263 times in a shift.
 /datum/bot_goal/seek_air/on_success(datum/bot_brain/bot)
+	bot.air_give_ups = 0
 	if(bot.bad_air_area && bot.bad_air_area != get_area(bot.owner))
 		LAZYSET(bot.failed_areas, bot.bad_air_area, world.time + 3 MINUTES)
 	for(var/area/A as anything in bot.bad_air_areas) //the stale ones go
@@ -1142,8 +1232,11 @@
 #undef BOT_TANK_REFILL_TO
 #undef BOT_CANISTER_SPARE_KPA
 #undef BOT_TANK_BREATHABLE_O2
+#undef BOT_CANISTER_PURE_O2
 #undef BOT_CANISTER_RETRY_MIN
 #undef BOT_CANISTER_RETRY_MAX
+#undef BOT_CANISTER_RETRY_CAP
+#undef BOT_TANK_SWAP_GAIN
 #undef BOT_NO_CANISTER_REST
 #undef BOT_TANK_RUNNING_OUT
 #undef BOT_TANK_DRY

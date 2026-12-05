@@ -397,7 +397,9 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		return FALSE
 	if(bot.owner.nutrition >= BOT_NUTRITION_ENOUGH)
 		return FALSE
-	if(!bot.ready_in_hand(food))
+	// paced: what it bought is put in the bag by the pickup that took it off the tray, and the first bite draws it a beat later, not in the same
+	// instant (20 of the 48 instant_swaps in a Bot Shift run were here and at drink_up)
+	if(!bot.ready_in_hand(food, TRUE))
 		return FALSE
 	if(bot.owner.is_mouth_covered())
 		if(bites || !bot.uncover_mouth_for(food))
@@ -501,7 +503,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 /datum/bot_step/paced/drink_up/do_click(datum/bot_brain/bot)
 	if(QDELETED(drink) || !drink.reagents?.total_volume || gulps >= 20)
 		return FALSE
-	if(!bot.ready_in_hand(drink))
+	if(!bot.ready_in_hand(drink, TRUE)) //paced, as eat_food's
 		return FALSE
 	if(!drink.is_drainable())
 		bot.toggle_in_hand(drink) //a can: pull the tab
