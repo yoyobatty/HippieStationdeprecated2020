@@ -88,8 +88,17 @@ GLOBAL_LIST_INIT(bot_quarrel_comebacks, list(
 /// Arranges one incident from the menu (a quarrel, a brawl, a pickpocket, a riot, mouthing off, and at mayhem the accidents), the first that can
 /// happen, and sets up the next one, closer together at chaos 2. Stops when the shuttle's on its way.
 /datum/bot_chaos/proc/next_incident()
-	if(!SSticker.IsRoundInProgress() || !EMERGENCY_IDLE_OR_RECALLED)
+	if(!SSticker.IsRoundInProgress())
 		running = FALSE
+		return
+	if(!EMERGENCY_IDLE_OR_RECALLED)
+		// Nothing arranged while it's on its way, but a shuttle that's only been called can still be recalled (an admin or a player can: no bot
+		// does): the director looks again in a minute and carries on if it has been. It stopped for good the first time the shuttle was called,
+		// and a recall left the rest of the shift with no incidents at all. Once it has docked or left there's nothing to wait for.
+		if(SSshuttle.emergency?.mode == SHUTTLE_CALL)
+			addtimer(CALLBACK(src, PROC_REF(next_incident)), 1 MINUTES)
+		else
+			running = FALSE
 		return
 	addtimer(CALLBACK(src, PROC_REF(next_incident)), rand(BOT_CHAOS_GAP_MIN, BOT_CHAOS_GAP_MAX) / GLOB.bot_chaos_level)
 	var/list/menu = list("quarrel" = 5, "brawl" = 3, "pickpocket" = 3, "riot" = 2, "mouth off" = 3)

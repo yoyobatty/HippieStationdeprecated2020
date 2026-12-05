@@ -27,6 +27,16 @@
 #define BOT_HOLD_PATIENCE (12 SECONDS)
 /// The same person asking again within this is the same call.
 #define BOT_REQUEST_REPEAT (30 SECONDS)
+/// How long a call on the radio to open some doors is the call for those doors: anybody else coming to the same trouble within this has heard it
+/// and doesn't make it again (call_for()). The same as the time a bot keeps quiet between its own calls.
+#define BOT_LET_OUT_ASKED_FOR (2 MINUTES)
+/// How soon a bot that held its tongue because the doors had been asked for looks again, in case nobody came.
+#define BOT_LET_OUT_RECHECK (30 SECONDS)
+/// The furthest a Security door can be from a patient shut in behind Security's doors and still be the door a doctor goes to ask to be let in at
+/// (doorstep_nearest()). Any further and it's another part of Security altogether.
+#define BOT_DOORSTEP_REACH 15
+/// How long after a doctor has told the radio it can't get to somebody the next doctor that can't doesn't say it again.
+#define BOT_CANT_REACH_SAID_FOR (10 MINUTES)
 
 /// Open calls (/datum/bot_request), newest last. Expired ones are dropped as new ones are made, and once a minute (bot_forget_deleted_globals()).
 GLOBAL_LIST_EMPTY(bot_requests)
@@ -75,6 +85,10 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 	var/doing = "answering a call"
 	/// Whether the answerer walks to the spot as an errand of its own (answer_call), or only bears it in mind.
 	var/walks_there = TRUE
+	/// Whether what attend() says is the answer: there's no "On my way." / "Let me see." in front of it. The HoP asked for a new card or for
+	/// access said "Let me see." and then "Ok give me a minute and i'll have a card for you" three seconds on, five times in ten minutes
+	/// (Bot Shift fin1205c run1, Emery Haldane): two replies to one question.
+	var/answers_itself = FALSE
 	/// Whether it matters where the caller is (an order at the bar doesn't: the drink goes on the bar).
 	var/needs_place = TRUE
 	/// Whether it's still answered with the shuttle on its way, while there's time.
@@ -362,6 +376,12 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 /datum/bot_brain
 	/// When this bot may next put a call of its own out.
 	var/next_call_time = 0
+	/// Calls for a new ID made in a row without one coming, when the last was, and until when it doesn't ask again because the HoP said it
+	/// couldn't make one (call_for()). Bot Shift fin1205c run1: Devon Whitfield, Sasha Brennan and Kai Lindqvist each called for a new ID every five
+	/// minutes for the whole shift, six or seven times, with the same words and the HoP saying "Sorry, I couldn't get a card made" or nothing at all.
+	var/new_id_asks = 0
+	var/new_id_last_ask = 0
+	var/no_new_id_until = 0
 	/// A patient who called for a medic and this bot answered - seen to first (treat_patient/resolve_target()).
 	var/datum/weakref/called_patient
 	/// Until when called_patient is who it sees to first.
@@ -391,7 +411,17 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	if(is_shut_in())
 		var/turf/there = get_turf(R.place)
 		if(!there || !LAZYACCESS(shut_in_region, there))
-			return FALSE
+			// Not a tile of the room, but one with a machine on it that the room's tiles reach to: a sleeper, a cryo tube, a locker with somebody
+			// shut in it. Asked for heals from inside a sleeper in the same shut-in room, nobody in there took it up (Bot Gym, "call: somebody in a
+			// sleeper asking for heals gets it run" failing since the shut-in rule: the machine's own tile isn't open floor, so it was never in the region).
+			var/within = FALSE
+			if(there)
+				for(var/turf/beside as anything in get_adjacent_open_turfs(there))
+					if(LAZYACCESS(shut_in_region, beside))
+						within = TRUE
+						break
+			if(!within)
+				return FALSE
 	return TRUE
 
 /// The rest of can_take_call(), none of which costs anything: its own arena, not given up on already, somewhere to go, and free to go.
@@ -434,11 +464,17 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		if(!assign_goal(new /datum/bot_goal/answer_call(R)))
 			LAZYOR(R.failed_by, src)
 			return FALSE
+		// No way there: the walk's first step finds that out inside assign_goal(), and the goal is given up (on_give_up(): "I can't get to you")
+		// before it comes back. The call isn't this bot's then: it went on to mark it taken (so nobody else ever came for it, and still_open()
+		// said no) and to say "On my way to Secondary Starboard Maintenance for Jamie." a moment after "Can't get in there" (Skyler Voss, Medical
+		// Doctor, four times for the one man, Bot Shift fin1205c run12).
+		if(src in R.failed_by)
+			return FALSE
 	R.taken_by = src
 	LAZYADD(R.takers, owner.real_name) //goals/team_repairs.dm
 	var/mob/living/who = R.caller_ref?.resolve()
 	bot_log(src, "taking a [R.kind.name] call from [who || "somebody"] ([isarea(R.place) ? "[R.place]" : get_area_name(R.place, TRUE)])")
-	if(who != owner)
+	if(who != owner && !R.kind.answers_itself)
 		say_ack_after_typing(R, bot_radio_prefix(R.radio_freq) + R.kind.ack_for(src, R)) //bot_claims.dm: not if somebody else has it by then
 	if(!R.kind.walks_there)
 		R.kind.attend(src, R)
@@ -454,16 +490,23 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		bot_offer_team(R)
 		return
 	var/turf/there = isarea(R.place) ? null : get_turf(R.place)
-	var/datum/bot_brain/best
-	var/best_dist
+	var/list/candidates = list() //brain -> how far it is
 	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
 		if(QDELETED(B) || QDELETED(B.owner) || !B.can_take_call(R))
 			continue
-		var/dist = there ? get_dist(B.owner, there) : 0
-		if(!best || dist < best_dist)
-			best = B
-			best_dist = dist
-	best?.take_call(R)
+		candidates[B] = there ? get_dist(B.owner, there) : 0
+	// The nearest first. One that finds there's no way to them doesn't take it (take_call() says FALSE): the next nearest is asked, as a
+	// doctor with a way in is as good as one without. The nearest used to be the only one asked, and it left the call marked as taken.
+	while(length(candidates))
+		var/datum/bot_brain/best
+		for(var/datum/bot_brain/B as anything in candidates)
+			if(!best || candidates[B] < candidates[best])
+				best = B
+		candidates -= best
+		if(QDELETED(best) || QDELETED(best.owner) || !R.still_open())
+			continue
+		if(best.take_call(R))
+			return
 
 /// Something a bot heard that might be a call. TRUE if it was one (answered or not): nothing else to say to it.
 /datum/bot_brain/proc/heard_call(mob/living/talker, lower_msg, radio_freq, named)
@@ -517,8 +560,11 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	// Shut in is asked about on its own clock: one call for a medic used to keep a prisoner let out at the end of their sentence quiet
 	// for five minutes about the Brig door they couldn't open, and they bled to death behind it (play5f run6).
 	var/let_out = ispath(kind_type, /datum/bot_request_kind/let_out)
+	var/new_id = ispath(kind_type, /datum/bot_request_kind/new_id)
 	if((let_out ? world.time < next_let_out_call : world.time < next_call_time) || gym_scripted || QDELETED(owner) || owner.stat != CONSCIOUS || gone_loud())
 		return FALSE
+	if(new_id && world.time < no_new_id_until)
+		return FALSE //the HoP told it no card could be made: asking again in five minutes was the same question to the same answer
 	var/datum/bot_request_kind/kind = locate(kind_type) in GLOB.bot_request_kinds
 	if(!kind || bot_open_request_from(owner, kind))
 		return FALSE
@@ -541,9 +587,23 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			next_let_out_call = world.time + 1 MINUTES
 			return press_door_request() || call_out_loud(kind, line, detail)
 		return FALSE
+	// Somebody has asked for these doors a moment ago: a person who hears that doesn't ask again. Five officers stood outside one cuffed cook's
+	// room each radioed "Kitchen, open up please: I've got Terry Mwangi cuffed in there and my ID won't get me in." every two minutes: twelve
+	// calls in five minutes for one door (Bot Shift fin1205c run4). It looks again in half a minute, in case nobody came.
+	if(let_out && let_out_already_asked(detail))
+		next_let_out_call = world.time + BOT_LET_OUT_RECHECK
+		bot_log(src, "somebody has already called about [length(detail)] of those doors: not calling again")
+		return FALSE
 	if(let_out)
 		next_let_out_call = world.time + 2 MINUTES
 		next_call_time = max(next_call_time, world.time + 1 MINUTES)
+	else if(new_id)
+		// Five minutes, then ten, then twenty for each after: somebody who's asked the HoP twice and still hasn't a card stops pestering for a while.
+		if(world.time > new_id_last_ask + 30 MINUTES)
+			new_id_asks = 0
+		next_call_time = world.time + 5 MINUTES * (1 << min(new_id_asks, 2))
+		new_id_asks++
+		new_id_last_ask = world.time
 	else
 		next_call_time = world.time + 5 MINUTES
 	var/datum/bot_request/R = bot_new_request(kind, owner, FREQ_COMMON, kind.walks_there ? owner : get_turf(owner))
@@ -558,6 +618,21 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	//bot_radio.dm: offered once it's had time to be heard, if it was
 	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_offer_if_heard), R, owner, said_at), rand(25, 50))
 	return TRUE
+
+/// Whether somebody else has called on the radio for one of these doors (call_for(), a list of them) within BOT_LET_OUT_ASKED_FOR, and the call
+/// got out and hasn't been taken off the books: whoever's coming for it opens them for this bot as well.
+/datum/bot_brain/proc/let_out_already_asked(list/doors)
+	if(!islist(doors) || !length(doors))
+		return FALSE
+	for(var/datum/bot_request/R as anything in GLOB.bot_requests)
+		if(!istype(R.kind, /datum/bot_request_kind/let_out) || R.unheard || world.time > R.made + BOT_LET_OUT_ASKED_FOR || !islist(R.detail))
+			continue
+		if(R.caller_ref?.resolve() == owner)
+			continue
+		for(var/door in doors)
+			if(door in R.detail)
+				return TRUE
+	return FALSE
 
 /// Shut in with no radio and no airlock's request to press (a Brig cell, its headset in the locker with the rest of its things): the call out
 /// loud, for whoever's in earshot, and the nearest of them who can take it does. Nobody in earshot: it's said, and nothing's on the books.
@@ -657,11 +732,17 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	S.steps += list(new /datum/bot_step/move_to(), new /datum/bot_step/attend_call())
 	return list(S)
 
-/// The bit of corridor outside the department's airlock nearest to A
+/// The bit of corridor outside the department's airlock nearest to A, if there's one within BOT_DOORSTEP_REACH of it. Skyler Voss, a doctor, was
+/// called to Elliot Mbeki down in cuffs inside MetaStation's Customs; the way to Customs' own door wasn't one it could plan, so the search took the
+/// next Security door it could walk to: Medbay's own checkpoint, forty tiles from Customs. It stood in Medbay Storage radioing "Security, I'm at your
+/// door for the prisoner. Let me in?" at a door nobody was behind for 75 seconds, then gave the call up, and went on to the same at other calls
+/// (Bot Shift fin1205c run12). A door that far from the patient is nothing to do with them: no door, and the call is given up at once.
 /datum/bot_brain/proc/doorstep_nearest(atom/A, department)
 	var/list/spots = list()
 	for(var/obj/machinery/door/airlock/D as anything in bot_instances_of(/obj/machinery/door/airlock))
 		if(QDELETED(D) || D.z != owner.z || istype(D, /obj/machinery/door/airlock/external) || bot_department_of(get_area(D)) != department)
+			continue
+		if(get_dist(D, A) > BOT_DOORSTEP_REACH)
 			continue
 		for(var/direction in GLOB.cardinals)
 			var/turf/T = get_step(D, direction)
@@ -732,6 +813,14 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		// down (goals/carry_casualty.dm)
 		if(istype(request.kind, /datum/bot_request_kind/medical) && ishuman(who) && who.stat != DEAD)
 			bot_note_stranded(who)
+			// Said once for them: Jamie Novak called every five minutes from Secondary Starboard Maintenance, and the doctor said "I can't get to you.
+			// Can somebody bring them out to Medbay?" (or one of the other two ways of saying it) each time, four times in twenty minutes; Remy
+			// Thackeray and Frankie Dunmore from the Brig the same (Bot Shift fin1205c run12). Whoever hears it has heard it.
+			var/datum/weakref/stranded = WEAKREF(who)
+			var/said_at = GLOB.bot_stranded_asked[stranded]
+			if(said_at && world.time < said_at + BOT_CANT_REACH_SAID_FOR)
+				return
+			GLOB.bot_stranded_asked[stranded] = world.time
 			bot.say_after_typing(bot_radio_prefix(request.radio_freq) + pick("I can't get to you. Can somebody bring them out to Medbay?", "Can't get in there. Somebody with access, bring them to Medbay?", "No way through to you from here. Can anyone get them out to us?"))
 			return
 		bot.say_after_typing(bot_radio_prefix(request.radio_freq) + pick("I can't get to you.", "Can't get in there, sorry.", "No way through to you from here."))
@@ -1400,5 +1489,9 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 
 #undef BOT_REQUEST_LIFETIME
 #undef BOT_REQUEST_REPEAT
+#undef BOT_LET_OUT_ASKED_FOR
+#undef BOT_LET_OUT_RECHECK
+#undef BOT_DOORSTEP_REACH
+#undef BOT_CANT_REACH_SAID_FOR
 #undef BOT_HOLD_PATIENCE
 #undef BOT_ROOM_BEYOND_TILES
