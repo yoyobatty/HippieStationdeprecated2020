@@ -672,3 +672,55 @@
 		"#B.....N#",
 		"#########")
 	goal_type = /datum/bot_goal/have_meal
+
+// ---------------------------------------------------------------------------------------------
+// The tank it breathes from, in hand, when something else is drawn
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205c run9, Remy Thackeray (Shaft Miner) on Lavaland: belt and pockets full, the oxygen tank it breathed from in one hand and
+/// a looted spear in the other. Each rock on the way to a ruin drew the pickaxe, and ready_in_hand() put the active hand's load away: the
+/// tank, whose valve the bag or the floor cuts off. It couldn't breathe, took the tank out and opened the valve again: 408 instant swaps.
+/datum/bot_scenario/bm8core/breathing_tank_kept_in_hand
+	name = "core: a miner drawing its pickaxe with its open tank in one hand and a flashlight in the other keeps the tank in hand"
+	desc = "Mask on, the valve of the oxygen tank in its active hand open, a flashlight in the other hand, and a compact pickaxe in the bag. It draws the pickaxe: the flashlight goes, the tank stays in hand and on."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/obj/item/tank/internals/oxygen/tank
+	var/obj/item/pickaxe/mini/pick
+	var/drawn = FALSE
+
+/datum/bot_scenario/bm8core/breathing_tank_kept_in_hand/post_spawn()
+	brain.being_issued_kit = TRUE //the setup's own hand-outs aren't the bot's tells
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	pick = new(get_turf(bot))
+	bot.equip_to_slot_or_del(pick, ITEM_SLOT_BACKPACK)
+	tank = new(get_turf(bot))
+	bot.put_in_active_hand(tank)
+	tank.toggle_internals(bot)
+	bot.put_in_inactive_hand(new /obj/item/flashlight(get_turf(bot)))
+	brain.being_issued_kit = FALSE
+	brain.telemetry_last_pickup_time = 0 //nor is the setup's last pickup a burst with the bot's first
+
+/datum/bot_scenario/bm8core/breathing_tank_kept_in_hand/make_goal()
+	return null
+
+/datum/bot_scenario/bm8core/breathing_tank_kept_in_hand/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!drawn)
+		drawn = TRUE
+		if(bot.internal != tank || bot.get_active_held_item() != tank || !bot.get_inactive_held_item() || !(pick in bot.GetAllContents()))
+			fail_reason = "setup: tank open [bot.internal == tank], in the active hand [bot.get_active_held_item() == tank], pickaxe carried [(pick in bot.GetAllContents())]"
+			return BOT_GYM_FAIL
+		brain.ready_in_hand(pick)
+	if(!(pick in bot.held_items))
+		fail_reason = "never got the pickaxe in hand"
+		return BOT_GYM_FAIL
+	if(!(tank in bot.held_items))
+		fail_reason = "put away the tank it breathes from for the pickaxe (now in [tank.loc]), cutting off its air"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

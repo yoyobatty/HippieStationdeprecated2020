@@ -86,6 +86,12 @@
 	var/held_before = paced ? held_item_count() : 0
 	if(owner.get_active_held_item() && !owner.get_inactive_held_item() && other_hand_works())
 		owner.swap_hand() //the other hand is free - use it rather than putting something away
+	// The tank it breathes from stays in hand, and the other hand's load is what goes (tidy_hands() keeps it too): in the bag, or on the
+	// floor, the valve's cut off. A Shaft Miner with its belt and pockets full, its oxygen tank in one hand and a looted spear in the other,
+	// put the tank away to draw its pickaxe for each rock on the way to a ruin, couldn't breathe, took it out and opened it again: 408
+	// times in one trip (Bot Shift fin1205c run9, Remy Thackeray).
+	else if(owner.internal && owner.get_active_held_item() == owner.internal && owner.get_inactive_held_item() && owner.get_inactive_held_item() != I && other_hand_works())
+		owner.swap_hand()
 	if(owner.get_active_held_item())
 		stow_item(owner.get_active_held_item())
 	if(owner.get_active_held_item())
