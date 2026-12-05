@@ -589,3 +589,20 @@
 		return BOT_GYM_FAIL
 	log_line("looked for a canister [asked] time\s")
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A cigarette lit: the pack put away, then the lighter
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205b: 105 of the 874 instant_swap tells in the 12 shifts were at light_cigarette: the pack let go of and the lighter in the hand
+/// in the same instant, which no hand does (the telemetry's tell, a pickup within two deciseconds of a drop). The same scenario as the smoker's
+/// own (gym/scenarios_leisure.dm), failing on the tell.
+/datum/bot_scenario/duty/leisure/smoke/core_one_input_at_a_time
+	name = "core: lighting a cigarette, the pack is put away and the lighter drawn a beat later, not in the same instant"
+	desc = "A pack and a lighter in the bag. It lights up, and the lighter is not in its hand the moment the pack leaves it."
+
+/datum/bot_scenario/duty/leisure/smoke/core_one_input_at_a_time/check()
+	. = ..()
+	if(. == BOT_GYM_PASS && bot_transcript_said("tell: instant_swap"))
+		fail_reason = "the lighter was drawn in the same instant the pack was put away (instant_swap)"
+		return BOT_GYM_FAIL
