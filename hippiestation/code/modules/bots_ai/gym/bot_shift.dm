@@ -1755,6 +1755,23 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 		if(member.brain && (member.job in jobs))
 			. += member.brain.shows_put_on
 
+/// When the station went to red alert before any show had been put on (null: it didn't, or one had been). Shows are a pastime, and the crew's
+/// pastimes are put off while the station's in trouble (bot_station_in_trouble(), the user's ruling of 2026-11-10); the crew never lowers
+/// the alert, so a clown or mime that hadn't yet by then is silenced for the rest of the shift: fin1205c runs 6, 10 and 11, red alert at
+/// about 4 minutes, no show; the other nine had theirs by 2:15 to 7:55 (three of them with a red alert after it).
+/datum/bot_shift_check/a_show/var/red_alert_at
+
+/datum/bot_shift_check/a_show/poll()
+	..()
+	if(isnull(done_at) && isnull(red_alert_at) && GLOB.security_level >= SEC_LEVEL_RED)
+		red_alert_at = shift.elapsed()
+
+/// SKIP, not FAIL, when the red alert came with the clown and mime still five minutes or more short of the deadline.
+/datum/bot_shift_check/a_show/outcome()
+	if(isnull(done_at) && !isnull(red_alert_at) && red_alert_at <= deadline - 5 MINUTES)
+		return "SKIP"
+	return ..()
+
 /datum/bot_shift_check/a_show/done()
 	return shows() >= 1
 
@@ -1765,6 +1782,8 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	. = ..()
 	if(!isnull(done_at))
 		. += " - [shows()] by the end"
+	else if(!isnull(red_alert_at))
+		. += " - not judged: red alert at [bot_shift_clock(red_alert_at)], and the crew's pastimes stop for it"
 
 // --- Everyone ---
 
