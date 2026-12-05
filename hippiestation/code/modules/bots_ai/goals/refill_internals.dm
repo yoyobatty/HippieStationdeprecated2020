@@ -644,10 +644,18 @@
 	var/obj/item/tank/tank = owner.internal
 	if(tank)
 		var/dry = breathable && tank.air_contents.return_pressure() < BOT_TANK_DRY
-		if(!dry && (need_tank || world.time < internals_opened_at + BOT_INTERNALS_MIN_OPEN))
+		// Shut once the air's been fine for a while, not on the first good tile (emergency_internals() does the same): along a hull
+		// with space beside it, or through a breached room, it was open, shut, open again every few seconds, 13 to 53 times a shift
+		// for an engineer, a miner or an atmos tech, and a quarter of the tank went on it (Bot Shift fin1205b run10).
+		if(need_tank)
+			internals_clean_since = 0
+		else if(!internals_clean_since)
+			internals_clean_since = world.time
+		if(!dry && (need_tank || world.time < internals_opened_at + BOT_INTERNALS_MIN_OPEN || world.time < internals_clean_since + BOT_INTERNALS_CLEAN_FOR))
 			return
 		tank.toggle_internals(owner)
 		if(!owner.internal)
+			internals_clean_since = 0 //the next time it's open starts a count of its own
 			bot_log(src, "the air's fine here - closed the valve on [tank] ([round(tank.air_contents.return_pressure())] kPa left)")
 			telemetry_event("internals", list("tank" = "[tank]", "on" = FALSE, "kpa" = round(tank.air_contents.return_pressure())))
 		return
@@ -664,6 +672,7 @@
 	tank.toggle_internals(owner)
 	if(owner.internal == tank)
 		internals_opened_at = world.time
+		internals_clean_since = 0
 		bot_log(src, "opened the valve on [tank] and started breathing from it ([round(tank.air_contents.return_pressure())] kPa)")
 		telemetry_event("internals", list("tank" = "[tank]", "on" = TRUE, "kpa" = round(tank.air_contents.return_pressure())))
 
