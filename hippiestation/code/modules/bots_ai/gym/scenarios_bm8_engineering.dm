@@ -593,3 +593,42 @@
 	machine_type = /obj/machinery/vending/cola/red
 
 
+
+// ---------------------------------------------------------------------------------------------
+// At a door asking to be let in, with no call to be made (goals/repair_damage.dm ask_ai_for_door)
+// ---------------------------------------------------------------------------------------------
+
+/// No AI, and the call for somebody with access can't go out: its last let-in call was a minute ago. The wait for somebody walking over
+/// was ninety seconds on a call nobody heard.
+/datum/bot_scenario/duty/wall/behind_door/no_ai/no_call_to_make
+	name = "repairs: at a door to be let in with no AI and no call to be made, it doesn't wait ninety seconds for somebody who was never called"
+	desc = "The locked room with no AI aboard, and the engineer's last call to be let in was a minute ago, so it can't make another yet. It stood at the door the full ninety seconds of the wait for somebody to come."
+	time_limit = 200 SECONDS
+	var/at_door = 0
+	station_wide = TRUE //no AI anywhere for it: another arena's AI, by name and alone, would be asked
+
+/datum/bot_scenario/duty/wall/behind_door/no_ai/no_call_to_make/post_spawn()
+	..()
+	brain.next_let_out_call = world.time + 2 MINUTES
+
+/datum/bot_scenario/duty/wall/behind_door/no_ai/no_call_to_make/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_goal/G = brain.current_goal
+	if(!at_door && G?.ask_door_step)
+		at_door = world.time //the goal that's to get it in is on: the walk to the door is a few seconds of it
+	if(bot_transcript_said("called for a locked in"))
+		fail_reason = "a call went out, so this proved nothing"
+		return BOT_GYM_FAIL
+	if(!at_door)
+		return BOT_GYM_PENDING
+	if(bot_transcript_said("and nobody did"))
+		var/waited = world.time - at_door
+		if(waited > 40 SECONDS)
+			fail_reason = "stood at the door [round(waited / 10)] s before giving up with nobody called"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	if(world.time > at_door + 100 SECONDS)
+		fail_reason = "still at the door after 100 s with nobody called"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
