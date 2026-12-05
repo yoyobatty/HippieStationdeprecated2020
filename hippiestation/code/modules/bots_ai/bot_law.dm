@@ -153,6 +153,12 @@ GLOBAL_VAR(bot_in_command)
 	var/datum/weakref/last_ref = GLOB.bot_in_command
 	if(boss != bot.owner || last_ref?.resolve() == boss)
 		return FALSE
+	// In the gym, whoever took command in another arena isn't this one's: with other HoP scenarios on the same server, "no Captain seen yet"
+	// skipped its first-minute wait and claimed command (gym "the HoP doesn't claim command", run with the other HoP scenarios)
+	if(last_ref && bot.gym_run)
+		var/mob/living/last = last_ref.resolve()
+		if(!last || !bot.gym_run.in_arena(get_turf(last)))
+			last_ref = null
 	// Nobody's been in command yet and the shift is minutes old: the Captain's only not at the Bridge yet, and nobody who'd just walked
 	// in says "the Captain's gone". The HoS took command in the first minute of a shift and the Captain said "I'm back in command" ten
 	// seconds later (shift batch gen1116f, 2026-11-16).
