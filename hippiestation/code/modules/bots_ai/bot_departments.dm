@@ -606,6 +606,16 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	/// they'd fetch the tools on the way, found none to fetch, and gave up at the route search each time (Bot Shift ev1204 run3, Val
 	/// Castillo: 10 give-ups in 25 minutes).
 	var/raid_kit_out_of_reach_until = 0
+	/// Raids that gave up since the last one that got something. The memory above and raid_unreachable lasts ten minutes the first time, twenty
+	/// the second, forty after (raid_memory_lasts()): at ten each time, it had run out just as the bot got round to it again, and it picked the
+	/// same gloves behind the same door, found nothing to get in with, and gave up in 35 ms, four times in a shift (Bot Shift fin1205c run1,
+	/// Robin Castellanos, the Bartender: 08:46:55, 08:47:41, 08:48:31, 08:48:54; 14 give-ups in the run, 12 in the batch as a whole).
+	var/raid_gave_up = 0
+
+/// How long what a raid found out (no way to the gloves, no kit to be had) is kept: 10 minutes, then 20, then 40, for a bot whose last raids all
+/// gave up. One that gets something starts again from ten (raid on_success()).
+/datum/bot_brain/proc/raid_memory_lasts()
+	return 10 MINUTES * (1 << min(raid_gave_up, 2))
 
 /datum/bot_goal/tide/raid/New(wanted)
 	. = ..()
@@ -729,12 +739,12 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	// it's off: the place is left alone for a while, and so are other places only a hacked door leads to (raid_kit_out_of_reach_until).
 	var/datum/bot_goal/tide/raid/R = bot.current_goal
 	if(istype(R) && R.target && !(bot.can_eventually_provide_tool(/obj/item/screwdriver) && bot.find_carried_tool(/obj/item/multitool)))
-		bot.raid_kit_out_of_reach_until = world.time + 10 MINUTES
+		bot.raid_kit_out_of_reach_until = world.time + bot.raid_memory_lasts()
 		if(!bot.could_break_in_to(R.target))
 			bot_log(bot, "no screwdriver and multitool to be had, and no way to [R.target] without them - leaving it be")
 			var/turf/T = get_turf(R.target)
 			if(T)
-				LAZYSET(bot.raid_unreachable, T, world.time + 10 MINUTES)
+				LAZYSET(bot.raid_unreachable, T, world.time + bot.raid_memory_lasts())
 			return GOAL_STEP_FAIL
 	return GOAL_STEP_SUCCESS
 
@@ -742,12 +752,14 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	. = ..()
 	var/turf/T = get_turf(target)
 	if(T && get_dist(bot.owner, T) > 2) //never got near it: no way there, as far as it can tell
-		LAZYSET(bot.raid_unreachable, T, world.time + 10 MINUTES)
+		LAZYSET(bot.raid_unreachable, T, world.time + bot.raid_memory_lasts())
+	bot.raid_gave_up++ //after the memory above is set: the first give-up is remembered for ten minutes, the second for twenty
 
 /datum/bot_goal/tide/raid/on_success(datum/bot_brain/bot)
 	..()
 	bot_log(bot, "got the [item_type] by breaking in")
 	bot_tally("raids")
+	bot.raid_gave_up = 0
 	bot.things_looted++
 	if(ispath(item_type, /obj/item/clothing/gloves/color/yellow))
 		bot.equip_insulated_gloves()
@@ -801,11 +813,16 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 /// One of the two doors a cycling airlock's console works (/obj/machinery/doorButtons/airlock_controller: Xenobiology, Virology). The
 /// console bolts the door it opens, so it looked like a department bolted open, and a strict Research Director "put it right": bolts
 /// up and shut, the console's cycle never finished, and it stood between the two doors 760 s (Bot Shift batch w3a, 2026-11-30).
+///
+/// Any console of that kind, not only one within four tiles: Hippie's Virology console is five tiles off its exterior door, which every strict
+/// bot of the department then took for a door bolted open and put right (bolts up and shut) each time somebody pressed the access button
+/// for it: 40 times in one shift, four bots, 25 seconds apart (Bot Shift fin1205c run5, Drew Halvorsen and the rest at "Virology Exterior
+/// Airlock"; six of the twelve runs had it).
 /proc/bot_cycled_airlock(obj/machinery/door/airlock/A)
 	if(!A.id_tag)
 		return FALSE
-	for(var/obj/machinery/doorButtons/airlock_controller/C in range(4, A))
-		if(C.interiorAirlock == A || C.exteriorAirlock == A)
+	for(var/obj/machinery/doorButtons/airlock_controller/C as anything in bot_instances_of(/obj/machinery/doorButtons/airlock_controller))
+		if(!QDELETED(C) && (C.interiorAirlock == A || C.exteriorAirlock == A))
 			return TRUE
 	return FALSE
 
