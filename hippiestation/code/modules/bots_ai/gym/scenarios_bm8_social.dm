@@ -195,6 +195,29 @@
 	qdel(transfer)
 	return ..()
 
+/// A crowbar in hand and no bag: at the console the crowbar is set down and the card comes out of the PDA a beat later, not in the same
+/// instant (card_in_hand(), bot_hopping.dm: 65 instant_swaps at the ID console in a 12-shift batch, bm8a). The transfer is made.
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/hands_full
+	name = "asks: a HoP with a crowbar in hand and no bag sets it down and takes its card out a beat later, then makes the transfer"
+	desc = "The HoP, its ID in its PDA, a crowbar in one hand and no bag, goes to the console with somebody's card. Making room for its own card and taking it out of the PDA are two moves, a beat apart. The card comes out as a Cook's."
+	kit_hands = list(/obj/item/crowbar)
+	forbidden_tells = list("tool_not_in_hand", "item_teleport", "equip_without_holding", "remote_pickup", "not_facing_target", "instant_swap")
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/hands_full/post_spawn()
+	..()
+	qdel(bot.back)
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/hands_full/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// Done once the cards are out of the console and put away (each a move of its own after the job's set), not when the job's set
+	if(transfer.done && other.assignment == "Cook" && !console.scan && !console.modify && !(other in bot.held_items) && !(own in bot.held_items))
+		return BOT_GYM_PASS
+	if(world.time > start_time + 35 SECONDS)
+		fail_reason = "no transfer made (the card says [other.assignment])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
 /datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL

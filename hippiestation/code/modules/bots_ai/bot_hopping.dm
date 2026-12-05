@@ -111,7 +111,14 @@ GLOBAL_VAR(bot_power_out_drill)
 		return null
 	if(is_carried(card) && (owner.get_active_held_item() == card || owner.get_inactive_held_item() == card))
 		return card
+	var/held_before = held_item_count()
 	make_hand_free()
+	// What went to make room is one input and the card out of the PDA the next, a beat later (hand_beat(), bot_human.dm): the Head of
+	// Personnel set down what it held and had its card out in the same instant at the ID console, 65 instant_swaps in a 12-shift batch (bm8a)
+	if(held_item_count() < held_before || world.time - telemetry_last_release_time < 2)
+		hand_beat()
+		if(QDELETED(card) || owner.get_idcard(FALSE) != card)
+			return null
 	var/obj/item/pda/P = card.loc
 	if(istype(P))
 		P.id = null
@@ -436,7 +443,7 @@ GLOBAL_VAR(bot_power_out_drill)
 /// The console's own buttons (card.dm Topic()): both cards in, log in, assign, both cards out. Whatever they could already open
 /// stays on the card: nobody loses the way home.
 /datum/bot_step/paced/reassign_card
-	max_clicks = 5
+	max_clicks = 8
 	var/datum/bot_transfer/transfer
 	var/obj/item/card/id/own
 
@@ -454,6 +461,11 @@ GLOBAL_VAR(bot_power_out_drill)
 	var/obj/machinery/computer/card/C = bot.current_goal.target
 	if(QDELETED(C) || !bot.owner.Adjacent(C) || !transfer.card)
 		return FALSE
+	if(transfer.done)
+		if(!bot.id_console_cards_away_click(C, own, transfer.card))
+			return FALSE
+		wait_for = rand(4, 8)
+		return TRUE
 	if(!C.scan)
 		return bot.use_item_on(own, C) && C.scan == own
 	if(!C.modify)
@@ -466,15 +478,12 @@ GLOBAL_VAR(bot_power_out_drill)
 		bot.telemetry_ui_action(C, "access")
 		C.modify.access |= transfer.add_access
 		playsound(C, 'sound/machines/terminal_prompt_confirm.ogg', 50, 0)
-		C.eject_id_modify(bot.owner)
-		C.eject_id_scan(bot.owner)
-		bot.wear_card(own)
-		bot.put_away(transfer.card)
-		transfer.done = TRUE
+		transfer.done = TRUE //the cards come out on the next clicks
 		bot_log(bot, "HOP: gave [transfer.who] access to [transfer.access_names]")
 		bot.note_paperwork("[transfer.who]: access to [transfer.access_names]") //goals/hop_paperwork.dm
 		bot_tally("access given")
-		return FALSE
+		wait_for = rand(4, 8)
+		return TRUE
 	var/datum/job/J = SSjob.GetJob(transfer.job)
 	if(!J)
 		return FALSE
@@ -483,28 +492,46 @@ GLOBAL_VAR(bot_power_out_drill)
 	if(C.modify.registered_account)
 		C.modify.registered_account.account_job = J
 	playsound(C, 'sound/machines/terminal_prompt_confirm.ogg', 50, 0)
-	C.eject_id_modify(bot.owner)
-	C.eject_id_scan(bot.owner)
-	bot.wear_card(own)
-	bot.put_away(transfer.card)
-	transfer.done = TRUE
+	transfer.done = TRUE //the cards come out on the next clicks
 	bot_log(bot, "HOPPER: made [transfer.who] a [transfer.job]")
 	bot.note_paperwork("[transfer.who]: transferred to [transfer.job]") //goals/hop_paperwork.dm
 	bot_tally("transfers")
-	return FALSE
+	wait_for = rand(4, 8)
+	return TRUE
 
 /datum/bot_step/paced/reassign_card/finish(datum/bot_brain/bot)
-	if(transfer?.done)
-		return GOAL_STEP_SUCCESS
+	// Cut short (out of reach, out of clicks): both back out, before anything else
 	var/obj/machinery/computer/card/C = bot.current_goal?.target
-	if(istype(C) && bot.owner.Adjacent(C)) //both back out, before anything else
+	if(istype(C) && bot.owner.Adjacent(C))
 		if(C.modify == transfer?.card)
 			C.eject_id_modify(bot.owner)
 		if(C.scan == own)
 			C.eject_id_scan(bot.owner)
-	if(own?.loc != bot.owner.wear_id)
+	if(own && own.loc != bot.owner.wear_id)
 		bot.wear_card(own)
+	if(transfer?.done)
+		if(transfer.card && (transfer.card in bot.owner.held_items))
+			bot.put_away(transfer.card)
+		return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
+
+/// After the change at the ID console, one move of putting the cards away, as a player clicks them out: the other card out, its own card
+/// out, its own card back in its PDA or on its chest, the other card in the bag. TRUE if it made one, FALSE when there's nothing left to do.
+/// All four in the tick the change was made were 65 instant_swaps at the console in a 12-shift batch (bm8a).
+/datum/bot_brain/proc/id_console_cards_away_click(obj/machinery/computer/card/C, obj/item/card/id/own, obj/item/card/id/other)
+	if(other && C.modify == other)
+		C.eject_id_modify(owner)
+		return TRUE
+	if(own && C.scan == own)
+		C.eject_id_scan(owner)
+		return TRUE
+	if(own && (own in owner.held_items))
+		wear_card(own)
+		return TRUE
+	if(other && (other in owner.held_items))
+		put_away(other)
+		return TRUE
+	return FALSE
 
 /datum/bot_step/hand_back_card
 	var/datum/bot_transfer/transfer
@@ -765,7 +792,14 @@ GLOBAL_LIST_EMPTY(bot_new_ids_promised)
 			return GOAL_STEP_SUCCESS
 	for(var/obj/item/storage/box/ids/box in bot.owner.GetAllContents())
 		var/obj/item/card/id/card = locate(/obj/item/card/id) in box
-		if(card && SEND_SIGNAL(box, COMSIG_TRY_STORAGE_TAKE, card, bot.owner.drop_location()) && bot.owner.put_in_hands(card))
+		if(!card)
+			continue
+		// The box just taken up, and a card out of it the next move, a beat later: in the same instant it was an instant_swap and a
+		// pickup_burst in every new-ID gym run (asks: "lost their ID asks the HoP")
+		bot.hand_beat()
+		if(QDELETED(card) || QDELETED(box) || card.loc != box || !(box in bot.owner.GetAllContents()))
+			return GOAL_STEP_FAIL
+		if(SEND_SIGNAL(box, COMSIG_TRY_STORAGE_TAKE, card, bot.owner.drop_location()) && bot.owner.put_in_hands(card))
 			G.blank = card
 			bot.put_away(card)
 			bot.put_away(box)
@@ -780,7 +814,7 @@ GLOBAL_LIST_EMPTY(bot_new_ids_promised)
 
 /// The console's buttons, as for a transfer: its own card and the blank in, the name and the job typed, both out.
 /datum/bot_step/paced/make_new_card
-	max_clicks = 5
+	max_clicks = 8
 	var/obj/item/card/id/own
 	var/done = FALSE
 
@@ -797,6 +831,11 @@ GLOBAL_LIST_EMPTY(bot_new_ids_promised)
 	var/mob/living/carbon/human/who = G?.who_ref?.resolve()
 	if(QDELETED(C) || QDELETED(G.blank) || !who || !bot.owner.Adjacent(C))
 		return FALSE
+	if(done) //the cards out and away a click at a time (id_console_cards_away_click())
+		if(!bot.id_console_cards_away_click(C, own, G.blank))
+			return FALSE
+		wait_for = rand(4, 8)
+		return TRUE
 	if(!C.scan)
 		return bot.use_item_on(own, C) && C.scan == own
 	if(!C.modify)
@@ -812,18 +851,14 @@ GLOBAL_LIST_EMPTY(bot_new_ids_promised)
 	G.blank.access = J.get_access()
 	G.blank.update_label()
 	playsound(C, 'sound/machines/terminal_prompt_confirm.ogg', 50, 0)
-	C.eject_id_modify(bot.owner)
-	C.eject_id_scan(bot.owner)
-	bot.wear_card(own)
-	bot.put_away(G.blank)
-	done = TRUE
+	done = TRUE //the cards come out on the next clicks
 	bot_log(bot, "HOP: made [who] a new [G.job] ID")
 	bot_tally("new IDs made")
-	return FALSE
+	wait_for = rand(4, 8)
+	return TRUE
 
 /datum/bot_step/paced/make_new_card/finish(datum/bot_brain/bot)
-	if(done)
-		return GOAL_STEP_SUCCESS
+	// Cut short (out of reach, out of clicks): both back out
 	var/datum/bot_goal/print_new_id/G = bot.current_goal
 	var/obj/machinery/computer/card/C = G?.target
 	if(istype(C) && bot.owner.Adjacent(C))
@@ -833,6 +868,10 @@ GLOBAL_LIST_EMPTY(bot_new_ids_promised)
 			C.eject_id_scan(bot.owner)
 	if(own && own.loc != bot.owner.wear_id)
 		bot.wear_card(own)
+	if(done)
+		if(istype(G) && G.blank && (G.blank in bot.owner.held_items))
+			bot.put_away(G.blank)
+		return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
 
 /// Into their hands if there's one free, at their feet if not.
