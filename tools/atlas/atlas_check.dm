@@ -154,6 +154,9 @@ GLOBAL_VAR_INIT(atlas_check_out, "data/atlas/check.txt")
 	// 7: doors that go (foundation/atlas_levels.dm): an airlock and a firelock destroyed, nothing of them left in the atlas, the rooms joined
 	ac_log("\n== doors that go (an airlock and a firelock destroyed)")
 	ac_doors_gone(station_z[1])
+	// 8: a ship's airlocks eaten while Lavaland is surveyed again
+	ac_log("\n== a ship's airlocks eaten (the Free Golem Ship on Lavaland, one bite at a time while the atlas looks at it again)")
+	ac_ship_eaten()
 	ac_log("done")
 
 /proc/ac_doors_gone(z)
@@ -195,6 +198,110 @@ GLOBAL_VAR_INIT(atlas_check_out, "data/atlas/check.txt")
 				left++
 	var/list/doorways = atlas_department_doorways("security", z)
 	ac_log("after: [left] references to destroyed doors left in the atlas; the two sides are spaces [M.space_of[a_tile]] and [M.space_of[b_tile]] ([M.space_of[a_tile] == M.space_of[b_tile] ? "one space now" : "still two"]); Security's doorways read [length(doorways)]")
+
+/// Batch atl_after2 run5: 17 of the Free Golem Ship's airlocks hard deleted on Lavaland, where swarmers eat a bite at a time
+/// (swarmer.dm DisIntegrate(): SSexplosions.lowobj). The ship is loaded mid-Lavaland and surveyed, then its airlocks are bitten in turns
+/// while a survey that takes in the whole outdoors runs over ticks. After: what's left of them in the atlas, and each one's reference
+/// count next to an airlock the atlas never knew. With EXTRA_DM=tools/gc_hunt/gc_hunt.dm the first one held is searched for.
+/proc/ac_ship_eaten()
+	var/list/mining = SSmapping.levels_by_trait(ZTRAIT_MINING)
+	var/z = length(mining) && mining[1]
+	var/datum/tactical_map/M = z && GLOB.tactical_maps["[z]"]
+	if(!M?.atlas_built)
+		ac_log("no Lavaland atlas")
+		return
+	var/datum/map_template/ruin/ship = SSmapping.lava_ruins_templates["Free Golem Ship"]
+	if(!ship)
+		ac_log("no Free Golem Ship template")
+		return
+	var/turf/center = locate(round(world.maxx / 2), round(world.maxy / 2), z)
+	ship.load(center, TRUE)
+	var/list/block = ship.get_affected_turfs(center, TRUE)
+	var/x1 = world.maxx
+	var/y1 = world.maxy
+	var/x2 = 1
+	var/y2 = 1
+	for(var/turf/B as anything in block)
+		x1 = min(x1, B.x)
+		y1 = min(y1, B.y)
+		x2 = max(x2, B.x)
+		y2 = max(y2, B.y)
+	atlas_resurvey_coords(list(x1, y1, x2, y2), z)
+	var/list/doors = list()
+	var/known = 0
+	var/paired = 0
+	for(var/turf/B as anything in block)
+		for(var/obj/machinery/door/airlock/A in B)
+			doors += A
+			var/datum/atlas_doorway/W = M.doorways[A]
+			known += !!W
+			paired += !!W?.pair
+	var/list/control = list(new /obj/machinery/door/airlock/titanium(locate(2, 2, z)))
+	ac_log("loaded at ([x1],[y1])-([x2],[y2]): [length(doors)] airlocks, [known] of them doorways in the atlas, [paired] in a cycling pair")
+	INVOKE_ASYNC(GLOBAL_PROC, GLOBAL_PROC_REF(atlas_resurvey_coords), list(x1 - 2, y1 - 2, x2 + 2, y2 + 2), z) //the outdoors reaches in: all of it again, over ticks
+	var/bites = 0
+	var/deadline = world.time + 2 MINUTES
+	var/during = 0
+	while(world.time < deadline)
+		var/left = 0
+		for(var/obj/machinery/door/airlock/A as anything in doors)
+			if(QDELETED(A))
+				continue
+			left++
+			SSexplosions.lowobj += A
+			bites++
+			sleep(1)
+			if(QDELETED(A) && M.atlas_building) //eaten with this bite
+				during++
+		if(!left)
+			break
+	qdel(control[1])
+	sleep(5 SECONDS) //the surveys each destroyed door's tile asks for
+	var/eaten = 0
+	for(var/obj/machinery/door/airlock/A as anything in doors)
+		if(QDELETED(A)) //not += QDELETED(): that's the time it was deleted
+			eaten++
+	var/in_atlas = 0
+	for(var/obj/machinery/door/D as anything in M.doorways)
+		var/datum/atlas_doorway/X = M.doorways[D]
+		if(QDELETED(D) || !X || QDELETED(X.door) || (X.pair && QDELETED(X.pair)))
+			in_atlas++
+	for(var/datum/atlas_space/S as anything in M.spaces)
+		for(var/datum/atlas_doorway/X as anything in S?.doorways)
+			if(QDELETED(X.door) || (X.pair && QDELETED(X.pair)))
+				in_atlas++
+	var/list/counts = list()
+	var/obj/machinery/door/airlock/held
+	var/control_refs = 0
+	for(var/obj/machinery/door/airlock/C as anything in control) //held the same way as the others: a list and a loop's var
+		control_refs = refcount(C)
+	for(var/obj/machinery/door/airlock/A as anything in doors)
+		var/n = refcount(A)
+		counts += "[n]"
+		if(n > control_refs && !held)
+			held = A
+	ac_log("[eaten] of [length(doors)] eaten in [bites] bites, [during] of them while a survey was running; [in_atlas] references to them left in the atlas")
+	ac_log("reference counts: [jointext(counts, " ")]; the airlock the atlas never knew: [control_refs]")
+	// Spaces and doorways the atlas has let go of but that are still alive: a space and its doorways point at each other
+	var/dead_doorways = 0
+	for(var/datum/atlas_doorway/W)
+		if(W.door && (W.door in doors))
+			dead_doorways++
+	var/alive = 0
+	for(var/datum/atlas_space/S)
+		alive++
+	var/listed = 0
+	for(var/key in GLOB.tactical_maps)
+		var/datum/tactical_map/L = GLOB.tactical_maps[key]
+		for(var/datum/atlas_space/S as anything in L.spaces)
+			if(S)
+				listed++
+	ac_log("doorways still pointing at the eaten airlocks: [dead_doorways]; atlas spaces alive [alive], of them in the atlas [listed]")
+	if(held)
+		var/finder = text2path("/proc/gh_find")
+		if(finder)
+			call(finder)(held)
+			ac_log("what holds [held.name] (refcount [refcount(held)]): data/ref_stall.txt")
 
 /proc/ac_rooms(list/station_z)
 	var/started = TICK_USAGE_REAL
