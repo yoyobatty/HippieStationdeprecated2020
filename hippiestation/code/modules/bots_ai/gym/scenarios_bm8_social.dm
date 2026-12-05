@@ -528,3 +528,66 @@
 /datum/bot_scenario/chat/bm8soc_unreachable_call/next_one/on_timeout()
 	fail_reason = first?.taken_by ? "the call was left marked as taken by the doctor that couldn't get there, and the paramedic who could was never asked" : "the paramedic never got to the patient"
 	return BOT_GYM_FAIL
+
+/// Bot Shift bm8a run5: a raider with no ID bolted three command doors open on its way into the Captain's Office (dropping bolts so it
+/// stays open) and then counted all three as shut behind it: open, and its ID doesn't open them, so going through was following
+/// somebody in. It was "shut in", hacked its way further in, into the Captain's Quarters, to get out, and strolled the office for twenty
+/// minutes (Ollie Strand). Bolted open, a door can't shut: it's the way out.
+/datum/bot_scenario/raider_shut_in/back_the_way_it_came/bolted_open
+	name = "social: a raider counts a door it bolted open behind it as its way out, not as shut"
+	desc = "Between two command airlocks its ID doesn't open, a raid just ended, set off from the hallway beyond the far one. The far one stands open, bolted. A step across the room, then it isn't shut in: no strolls round the room it's in, no breaking out, no call for somebody to open up."
+	layout = list(
+		"####################",
+		"#..D.Bk.....Dhhhhho#",
+		"#############hhhhhh#",
+		"#############hhhhhh#",
+		"#############hhhhhh#",
+		"#############hhhhhh#",
+		"#############hhhhhh#",
+		"#############hhhhhh#",
+		"#############hhhhhh#",
+		"#############hhhhhh#",
+		"#############hhhhhh#",
+		"#############hhhhhh#",
+		"####################")
+	time_limit = 30 SECONDS
+	max_goal_attempts = 1
+
+/datum/bot_scenario/raider_shut_in/back_the_way_it_came/bolted_open/setup()
+	..()
+	var/obj/machinery/door/airlock/far
+	for(var/obj/machinery/door/airlock/A in placed["D"])
+		if(!far || A.x > far.x)
+			far = A
+	far.density = FALSE
+	far.set_opacity(FALSE)
+	far.locked = TRUE
+	far.update_icon()
+	far.air_update_turf(TRUE)
+	var/area/hallway/bot_gym/hall = new
+	for(var/turf/T as anything in markers["h"] + markers["o"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		hall.contents += T
+		T.change_area(old_area, hall)
+	GLOB.sortedAreas |= hall //made now, not at round start: path_engine_send_hubs() looks for hallways there
+	GLOB.path_engine_hubs_told_at = null //the engine hears of hallways every 5 minutes (path_engine_tell_hubs()): this one now
+
+/datum/bot_scenario/raider_shut_in/back_the_way_it_came/bolted_open/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("k"))
+
+/datum/bot_scenario/raider_shut_in/back_the_way_it_came/bolted_open/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("shut in here") || bot_transcript_said("shut in where it broke in"))
+		fail_reason = "counted the door it bolted open as shut: shut in"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("called for a locked in"))
+		fail_reason = "radioed for somebody to let it out"
+		return BOT_GYM_FAIL
+	if(world.time - start_time < 10 SECONDS)
+		return BOT_GYM_PENDING
+	if(brain.is_shut_in(TRUE))
+		fail_reason = "shut in, the bolted door counted as shut"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
