@@ -367,3 +367,109 @@
 			return BOT_GYM_FAIL
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A miner shut off from the shuttle isn't dressed for the ride again and again (goals/mining.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift batch fin1205b run4, Reese Tanaka: new to Shaft Miner and with no way to the shuttle's console for a few minutes, she was dressed
+/// for the mine 39 times: the oxygen tank out of the bag into a hand, "put the oxygen tank away" when she wandered, out again at the next look.
+/// On the station map (MAP=hippiestation tools/bot_gym/run_bot_gym.sh "isn't dressed for a ride" 1): the mining dock and its shuttle.
+/datum/bot_scenario/miner_cut_off_not_dressed
+	name = "supply: a miner who has found no way to the mining shuttle isn't dressed for a ride it can't take"
+	desc = "A Shaft Miner at the mining dock with its tank in its bag, and the way to the shuttle's console found shut a moment ago. The mining round's look leaves it be. Once the way is open, the next look dresses it."
+	job = "Shaft Miner"
+	time_limit = 20 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/phase = 0
+	var/not_applicable = FALSE
+	var/setup_problem
+
+/datum/bot_scenario/miner_cut_off_not_dressed/make_goal()
+	return null
+
+/datum/bot_scenario/miner_cut_off_not_dressed/post_spawn()
+	var/area/dock_area = GLOB.areas_by_type[/area/quartermaster/miningdock]
+	if(!dock_area || !SSshuttle.getDock("mining_home") || !bot_mining_shuttle())
+		not_applicable = TRUE
+		return
+	var/turf/open/start
+	for(var/turf/open/floor/T in dock_area)
+		if(!is_blocked_turf(T, TRUE) && !(locate(/obj/docking_port) in T))
+			start = T
+			break
+	if(!start)
+		setup_problem = "setup: no floor in the mining dock"
+		return
+	bot.forceMove(start)
+	brain.bot_traitor = TRUE //only so that it isn't taken for the mech miner (is_mech_miner())
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	var/obj/item/storage/backpack/explorer/pack = new(bot)
+	bot.equip_to_slot_or_del(pack, ITEM_SLOT_BACK)
+	if(bot.back)
+		new /obj/item/tank/internals/emergency_oxygen(bot.back) //in the bag: not on it
+	bot.put_in_hands(new /obj/item/pickaxe(bot))
+	bot.put_in_hands(new /obj/item/gun/energy/kinetic_accelerator(bot))
+	bot.equip_to_slot_or_del(new /obj/item/t_scanner/adv_mining_scanner(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/survivalcapsule(bot), ITEM_SLOT_RPOCKET)
+	brain.ores_delivered = 50
+	var/atom/console = bot_mining_shuttle_at("mining_home") ? bot_mining_shuttle_console() : bot_mining_dock_console(bot.z)
+	var/key = console ? brain.no_way_key(console) : null
+	if(!key)
+		setup_problem = "setup: no console to have found no way to"
+		return
+	LAZYSET(brain.no_way_into, key, world.time + 10 MINUTES)
+
+/datum/bot_scenario/miner_cut_off_not_dressed/proc/dressed_lines()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "for /datum/bot_goal/dress_for_lavaland"))
+			.++
+
+/datum/bot_scenario/miner_cut_off_not_dressed/check()
+	if(not_applicable)
+		log_line("not applicable: this map has no mining dock")
+		return BOT_GYM_PASS
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 3 SECONDS)
+		return BOT_GYM_PENDING
+	var/datum/bot_duty/mining/duty = bot_duty_of(/datum/bot_duty/mining)
+	if(phase == 0)
+		if(brain.state == BOT_STATE_GOAL || brain.current_goal)
+			if(istype(brain.current_goal, /datum/bot_goal/dress_for_lavaland))
+				fail_reason = "dressed for a ride it had just found no way to"
+				return BOT_GYM_FAIL
+			return BOT_GYM_PENDING
+		if(brain.ready_for_lavaland())
+			fail_reason = "setup: dressed for the mine already (nothing tested)"
+			return BOT_GYM_FAIL
+		phase = 1
+		var/started = duty.try_start(brain)
+		log_line("no way to the console: the mining round's look returned [started], goal [brain.current_goal?.type || "none"]")
+		if(dressed_lines() || istype(brain.current_goal, /datum/bot_goal/dress_for_lavaland))
+			fail_reason = "dressed for a ride it had just found no way to"
+			return BOT_GYM_FAIL
+		brain.no_way_into = null //the way is open again
+		return BOT_GYM_PENDING
+	if(phase == 1)
+		if(brain.state == BOT_STATE_GOAL || brain.current_goal)
+			if(istype(brain.current_goal, /datum/bot_goal/dress_for_lavaland))
+				return BOT_GYM_PASS
+			return BOT_GYM_PENDING
+		var/started = duty.try_start(brain)
+		log_line("the way open: the mining round's look returned [started], goal [brain.current_goal?.type || "none"]")
+		if(dressed_lines() || istype(brain.current_goal, /datum/bot_goal/dress_for_lavaland))
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/miner_cut_off_not_dressed/on_timeout()
+	fail_reason = phase < 1 ? "never got to the look" : "not dressed for the ride once the way was open (nothing tested)"
+	return BOT_GYM_FAIL
