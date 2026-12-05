@@ -112,3 +112,71 @@
 		fail_reason = "with a load handed in it still didn't go for the tendril (the scenario's own setup)"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A mask taken off to eat goes back on (goals/eat_and_drink.dm cover_mouth_again()) and a miner with none gets one (goals/mining.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift batch fin1205c run8, Robin Castellanos: the explorer gas mask came off at the vending machine in the mining base for the cheesie
+/// honkers, both hands full (the GPS and the snack) and the bag full, so it fell to the floor; nothing put it back on, the miner went out on
+/// the rock and home with none, and dress_for_lavaland found no mask to put on four times and gave up (a 28 minute loop, 9 tries for 1 done).
+/// A gas mask on, a GPS in one hand, no bag to put anything in, a burger on the table: the mask is on again once the burger's eaten.
+/datum/bot_scenario/duty/meal/masked/hands_full
+	name = "supply: a bot that took its mask off to eat with both hands full puts it back on after"
+	desc = "As the hungry bot in a gas mask, but a GPS in one hand and no bag: the mask has nowhere to go but the floor when it comes off. Once the burger's eaten the mask is on its face again, not lying where it fell."
+
+/datum/bot_scenario/duty/meal/masked/hands_full/post_spawn()
+	..()
+	qdel(bot.back)
+	bot.put_in_hands(new /obj/item/gps(bot))
+
+/datum/bot_scenario/duty/meal/masked/hands_full/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/have_meal"))
+		fail_reason = "gave up on the meal"
+		return BOT_GYM_FAIL
+	if(!brain.meals_eaten || brain.state != BOT_STATE_WANDER || brain.current_goal)
+		return BOT_GYM_PENDING
+	if(!istype(bot.wear_mask, /obj/item/clothing/mask/gas/explorer))
+		fail_reason = "ate with the mask off and never put it back on (mask [bot.wear_mask || "none"]; one lying in its tile: [locate(/obj/item/clothing/mask/gas/explorer) in get_turf(bot) ? "yes" : "no"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A miner with no mask anywhere on it (lost, not just taken off) fetches one from the emergency closet rather than give up on dressing.
+/datum/bot_scenario/miner_mask_fetched
+	name = "supply: a miner with no mask anywhere on it fetches one to dress for Lavaland"
+	desc = "A Shaft Miner with a tank on its belt and no mask, an emergency closet with a breath mask in it across the room. dress_for_lavaland goes and gets the mask and puts it on, rather than give up for lack of one."
+	job = "Shaft Miner"
+	time_limit = 40 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"###########",
+		"#B.......L#",
+		"###########")
+
+/datum/bot_scenario/miner_mask_fetched/setup()
+	var/obj/structure/closet/emcloset/closet = place("L", new /obj/structure/closet/emcloset(first_marker("L")))
+	for(var/atom/movable/stuff in closet)
+		qdel(stuff)
+	new /obj/item/clothing/mask/breath(closet)
+
+/datum/bot_scenario/miner_mask_fetched/post_spawn()
+	qdel(bot.wear_mask)
+	for(var/obj/item/clothing/mask/M in bot.GetAllContents())
+		qdel(M)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen/engi(bot), ITEM_SLOT_BELT)
+
+/datum/bot_scenario/miner_mask_fetched/make_goal()
+	return new /datum/bot_goal/dress_for_lavaland()
+
+/datum/bot_scenario/miner_mask_fetched/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(istype(bot.wear_mask, /obj/item/clothing/mask) && brain.ready_for_lavaland())
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/miner_mask_fetched/on_timeout()
+	fail_reason = "never got a mask on (mask [bot.wear_mask || "none"], goal [brain.current_goal?.type || "none"])"
+	return BOT_GYM_FAIL
