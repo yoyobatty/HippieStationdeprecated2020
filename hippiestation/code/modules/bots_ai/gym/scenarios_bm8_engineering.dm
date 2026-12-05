@@ -558,3 +558,38 @@
 	desc = "The same wait for heal pills from Chemistry."
 	goal_type = /datum/bot_goal/await_activator/pills
 	rung = "heals"
+
+// ---------------------------------------------------------------------------------------------
+// A cracked vending machine still standing (goals/engineering_projects.dm rebuild_machine)
+// ---------------------------------------------------------------------------------------------
+
+// Fin1205c: "rebuild_machine failed (target: the Getmore Chocolate Corp @ nonexistent location)", Pwr Game Vendor, Space Cola Vendor (the bar's
+// cola/random and snack/random machines): the engineer took the cracked vendor apart, picked up its board and its restocking unit, and the
+// job was called failed in the same breath. The plain one below is the control: it worked.
+/datum/bot_scenario/duty/machine_wreck/cracked_vendor
+	name = "rebuild: a cracked vending machine still standing is taken apart and put back, not left in pieces"
+	desc = "A snack vendor that stands with its screen cracked. The engineer opens the panel, takes it apart, and puts the frame, board, parts and restocking unit together again."
+	machine_type = /obj/machinery/vending/snack
+
+/datum/bot_scenario/duty/machine_wreck/cracked_vendor/wreck(obj/machinery/M, turf/T)
+	M.obj_break("bomb") //cracked, and still standing
+
+/// Done is the goal's own word for it, not the machine standing there (it stands there cracked from the start).
+/datum/bot_scenario/duty/machine_wreck/cracked_vendor/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/rebuild_machine"))
+		fail_reason = "gave the job up, the machine is [machine_back(first_marker("M"), machine_type) ? "standing" : "in pieces"]"
+		return BOT_GYM_FAIL
+	for(var/obj/machinery/M in first_marker("M"))
+		if(!QDELETED(M) && (M.stat & BROKEN))
+			return BOT_GYM_PENDING //not yet taken apart and put together
+	return (bot_transcript_said("goal /datum/bot_goal/rebuild_machine succeeded") && machine_back(first_marker("M"), machine_type)) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// One of the brands a "random" vendor comes up as: the board builds the kind's base type, so what comes out isn't the type that stood there.
+/datum/bot_scenario/duty/machine_wreck/cracked_vendor/brand
+	name = "rebuild: a cracked vending machine of one of the brands comes out as the kind's base machine, and that's the job done"
+	desc = "A cola vendor of the Space Cola brand, cracked. Its board builds the plain cola vendor. The engineer put it back and called the job failed, because what stood there was not the brand it had been."
+	machine_type = /obj/machinery/vending/cola/red
+
+
