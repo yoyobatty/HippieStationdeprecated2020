@@ -615,15 +615,23 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 // Departments
 // ---------------------------------------------------------------------------------------------
 
+/// Rooms of a department's that anybody walks into: the Courtroom is Security's, and its doors on to the corridor are no front door of
+/// Security's (MetaStation's were taken for two, atlas self-check 2026-12-05).
+GLOBAL_LIST_INIT(atlas_public_rooms, typecacheof(list(/area/security/courtroom)))
+
 /// Whether a space belongs to `department` (bot_department_of() of the area most of it's in), or to rooms of `area_type` when given
 /proc/atlas_space_in(datum/atlas_space/S, department, area_type)
 	if(!S?.main_area)
 		return FALSE
-	return area_type ? istype(S.main_area, area_type) : bot_department_of(S.main_area) == department
+	if(area_type)
+		return istype(S.main_area, area_type)
+	return !GLOB.atlas_public_rooms[S.main_area.type] && bot_department_of(S.main_area) == department
 
 /// Somewhere anybody may stand: not a department's, not maintenance (a corridor, a lobby, a public room)
 /proc/atlas_space_public(datum/atlas_space/S)
-	return S?.main_area && !bot_department_of(S.main_area) && !istype(S.main_area, /area/maintenance) && !istype(S.main_area, /area/space) && !istype(S.main_area, /area/shuttle)
+	if(!S?.main_area || istype(S.main_area, /area/maintenance) || istype(S.main_area, /area/space) || istype(S.main_area, /area/shuttle))
+		return FALSE
+	return GLOB.atlas_public_rooms[S.main_area.type] || !bot_department_of(S.main_area)
 
 /// The airlocks into a department from somewhere public, on level z: each a doorway with the department's space on one side and a public one
 /// on the other (atlas_doorstep() for the tile outside). The old guess wanted a hallway tile beside the airlock (/area/hallway): a department
