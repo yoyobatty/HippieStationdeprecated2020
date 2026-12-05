@@ -341,7 +341,7 @@ GLOBAL_LIST_INIT(bot_claim_words, list("on it", "i'm on it", "im on it", "i got 
 		wait_for = 15
 		return TRUE
 	var/chem = bot_sleeper_dose(S, H)
-	if(chem && S.is_operational() && S.inject_chem(chem, bot.owner))
+	if(chem && S.is_operational() && bot_sleeper_inject(S, chem, bot.owner, bot)) //goals/medical_rounds.dm
 		var/datum/reagent/R = chem
 		doses++
 		idle_since = 0
@@ -407,7 +407,7 @@ GLOBAL_LIST_INIT(bot_claim_words, list("on it", "i'm on it", "im on it", "i got 
 		if(world.time < running_sleepers[R])
 			continue
 		var/chem = bot_sleeper_dose(S, H)
-		if(chem && S.inject_chem(chem, owner))
+		if(chem && bot_sleeper_inject(S, chem, owner, null)) //goals/medical_rounds.dm
 			var/datum/reagent/C = chem
 			note("gave [H] [initial(C.name)] in [S]")
 			running_sleepers[R] = world.time + BOT_AI_DOSE_GAP

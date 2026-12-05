@@ -76,7 +76,7 @@
 	if(H.stat != DEAD && H.health < H.maxHealth * BOT_SLEEPER_DONE)
 		var/obj/machinery/sleeper/S = M
 		var/chem = istype(S) ? bot_sleeper_dose(S, H) : null
-		if(chem && S.inject_chem(chem, bot.owner))
+		if(chem && bot_sleeper_inject(S, chem, bot.owner, bot))
 			var/datum/reagent/R = chem
 			bot.telemetry_ui_action(S, "inject")
 			bot_log(bot, "gave [H] [initial(R.name)] in [S]")
@@ -93,12 +93,37 @@
 		bot_say(bot.owner, pick("You're good to go.", "All patched up. Off you go.", "There, good as new.", "That's you done."))
 	return GOAL_STEP_SUCCESS
 
+/obj/machinery/sleeper
+	/// A dose off its panel was seen not to go in (bot_sleeper_inject()): its buttons are scrambled, and nobody doses from it while they are.
+	var/bot_panel_wrong = FALSE
+
+/// A dose off a sleeper's panel, and a look at the panel after it: what's in the occupant shows there. An emagged sleeper's buttons are
+/// scrambled (Sleeper.dm scramble_chem_buttons(): the bicaridine button gives morphine) and the button's own chem never goes up, so it's
+/// never "in them already": a doctor going round pressed the same wrong button every round, 10u of something else each time, with nothing
+/// to stop it (found reading the code, 2026-12-05; no bot emags a sleeper, a player can). The first dose that doesn't show is the last
+/// from that panel until it's mended. bot is null for the AI (bot_claims.dm), which reads the same panel.
+/proc/bot_sleeper_inject(obj/machinery/sleeper/S, chem, mob/living/user, datum/bot_brain/bot)
+	var/mob/living/carbon/occupant = S.occupant
+	if(!istype(occupant) || !occupant.reagents)
+		return FALSE
+	var/before = occupant.reagents.get_reagent_amount(chem)
+	if(!S.inject_chem(chem, user))
+		return FALSE
+	S.bot_panel_wrong = occupant.reagents.get_reagent_amount(chem) <= before
+	if(S.bot_panel_wrong && bot)
+		var/datum/reagent/R = chem
+		bot_log(bot, "the [initial(R.name)] button of [S] put something else in [occupant] - leaving its panel alone")
+		bot_say(bot.owner, pick("Somebody's been at this sleeper's panel. The buttons don't give what they say.", "This sleeper's panel is scrambled. Nobody use it."))
+	return TRUE
+
 /// The sleeper's medicine for whoever's in it, by what's worst with them: epinephrine for somebody in crit (the one it gives whatever
 /// their state), pentetic acid against radiation and antitoxin for poisoning once the sleeper's upgraded for them, something for their
 /// breathing, then bicaridine or kelotane, the worse first. Null if it's in them already or the sleeper doesn't do it. A doctor used to
 /// put in bicaridine or kelotane at random, whatever was wrong.
 /proc/bot_sleeper_dose(obj/machinery/sleeper/S, mob/living/carbon/human/H)
 	if(!istype(S) || !istype(H) || H.stat == DEAD || !H.reagents)
+		return null
+	if(S.bot_panel_wrong && S.scrambled_chems) //bot_sleeper_inject(): a dose that didn't show; mended, it's used again
 		return null
 	var/list/wanted = list()
 	if(H.health <= 0)
