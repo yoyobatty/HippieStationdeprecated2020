@@ -151,7 +151,50 @@ GLOBAL_VAR_INIT(atlas_check_out, "data/atlas/check.txt")
 	// 6: what rooms are for (foundation/atlas_rooms.dm), next to the area types the jobs name
 	ac_log("\n== rooms by what's in them, against the area type a job names")
 	ac_rooms(station_z)
+	// 7: doors that go (foundation/atlas_levels.dm): an airlock and a firelock destroyed, nothing of them left in the atlas, the rooms joined
+	ac_log("\n== doors that go (an airlock and a firelock destroyed)")
+	ac_doors_gone(station_z[1])
 	ac_log("done")
+
+/proc/ac_doors_gone(z)
+	var/datum/tactical_map/M = atlas(z)
+	var/obj/machinery/door/airlock/door
+	var/datum/atlas_doorway/W
+	for(var/obj/machinery/door/airlock/D in M.doorways) // a plain airlock between two small rooms
+		var/datum/atlas_doorway/X = M.doorways[D]
+		if(X?.a && X.b && !X.pair && !X.cycled_by && !X.outside && !istype(D, /obj/machinery/door/airlock/external) && length(X.a.tiles) < 150 && length(X.b.tiles) < 150)
+			door = D
+			W = X
+			break
+	var/obj/machinery/door/firedoor/firelock
+	for(var/datum/atlas_space/S in M.spaces)
+		if(length(S.firelocks))
+			firelock = S.firelocks[1]
+			break
+	if(!door)
+		ac_log("no plain airlock between two small rooms")
+		return
+	var/a_tile = W.a_tile
+	var/b_tile = W.b_tile
+	ac_log("[door.name] [ac_where(door)]: the spaces either side are [M.space_of[a_tile]] ([length(W.a.tiles)] tiles) and [M.space_of[b_tile]] ([length(W.b.tiles)] tiles); firelock [firelock ? "[firelock.name] [ac_where(firelock)]" : "none"]")
+	qdel(door)
+	door = null
+	W = null
+	if(firelock)
+		qdel(firelock)
+		firelock = null
+	sleep(3 SECONDS) // the tile's survey is a tick after, spread over ticks
+	var/left = 0
+	for(var/D in M.doorways)
+		var/datum/atlas_doorway/X = M.doorways[D]
+		if(!D || !X || QDELETED(X.door) || (X.pair && QDELETED(X.pair)))
+			left++
+	for(var/datum/atlas_space/S in M.spaces)
+		for(var/obj/machinery/door/firedoor/F as anything in S.firelocks)
+			if(QDELETED(F))
+				left++
+	var/list/doorways = atlas_department_doorways("security", z)
+	ac_log("after: [left] references to destroyed doors left in the atlas; the two sides are spaces [M.space_of[a_tile]] and [M.space_of[b_tile]] ([M.space_of[a_tile] == M.space_of[b_tile] ? "one space now" : "still two"]); Security's doorways read [length(doorways)]")
 
 /proc/ac_rooms(list/station_z)
 	var/started = TICK_USAGE_REAL

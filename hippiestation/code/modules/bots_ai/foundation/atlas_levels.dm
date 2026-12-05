@@ -57,3 +57,56 @@ GLOBAL_VAR_INIT(atlas_resurvey_ms, 0)
 /datum/bot_brain/proc/atlas_for_arrival(z)
 	if(z && !gym_run && !SSmapping.level_trait(z, ZTRAIT_RESERVED) && !SSmapping.level_trait(z, ZTRAIT_CENTCOM)) //not the shuttles' transit space
 		atlas(z)
+
+// ---------------------------------------------------------------------------------------------
+// Doors that go
+// ---------------------------------------------------------------------------------------------
+
+/// A door destroyed (blown up, taken apart) comes out of the atlas. The atlas held on to it, so it couldn't be garbage collected: 95 hard
+/// deletes costing 4.4 s in one shift (batch atl_after run4, qdel.log), and the doorway list was left with an empty key: "Cannot read
+/// null.outside" in atlas_department_doorways(). Its tile is surveyed again a tick later, when it's gone: the rooms either side may be
+/// one space now.
+/obj/machinery/door/Destroy()
+	atlas_forget_door(src)
+	return ..()
+
+/obj/machinery/doorButtons/airlock_controller/Destroy()
+	atlas_forget_controller(src)
+	return ..()
+
+/proc/atlas_forget_door(obj/machinery/door/D)
+	var/turf/T = get_turf(D)
+	if(!T)
+		return
+	var/datum/tactical_map/M = GLOB.tactical_maps["[T.z]"]
+	if(!M?.atlas_built)
+		return
+	var/datum/atlas_doorway/W = M.doorways[D]
+	if(W)
+		M.doorways -= D
+		W.a?.doorways -= W
+		W.b?.doorways -= W
+		W.door = null
+		W.not_a_way = TRUE //a plan that still has it (a bot's route, a department's doorways) finds no way through
+		W.cycled_by = null
+		if(W.pair)
+			var/datum/atlas_doorway/P = M.doorways[W.pair]
+			if(P?.pair == D)
+				P.pair = null
+			W.pair = null
+	if(istype(D, /obj/machinery/door/firedoor))
+		for(var/datum/atlas_space/S in M.spaces)
+			if(S.firelocks)
+				LAZYREMOVE(S.firelocks, D)
+	if(W || istype(D, /obj/machinery/door/firedoor))
+		addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(atlas_resurvey_coords), list(T.x, T.y, T.x, T.y), T.z), 1)
+
+/proc/atlas_forget_controller(obj/machinery/doorButtons/airlock_controller/C)
+	var/turf/T = get_turf(C)
+	var/datum/tactical_map/M = T && GLOB.tactical_maps["[T.z]"]
+	if(!M?.atlas_built)
+		return
+	for(var/D in M.doorways)
+		var/datum/atlas_doorway/W = M.doorways[D]
+		if(W?.cycled_by == C)
+			W.cycled_by = null
