@@ -285,9 +285,17 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 /datum/bot_goal/await_activator
 	lawful = TRUE
 	doing = "waiting for Genetics"
+	/// The ladder's rung this wait is for (power_rests).
+	var/power_rung = "genes"
 
 /datum/bot_goal/await_activator/resolve_target(datum/bot_brain/bot)
 	target = get_turf(bot.owner)
+
+/// Nobody came: the next ask is further off each time (8, 16, 30 minutes: grown_rest(), bot_goals.dm), not eight minutes flat. A bot stood
+/// 90 seconds in a corridor with nobody coming, once more every eight minutes (fin1205c: 21 give-ups of this wait over the 12 runs, one bot's three).
+/datum/bot_goal/await_activator/on_give_up(datum/bot_brain/bot)
+	. = ..()
+	LAZYSET(bot.power_rests, power_rung, world.time + bot.grown_rest("await [power_rung]", BOT_POWER_RUNG_REST))
 
 /datum/bot_goal/await_activator/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
@@ -666,10 +674,12 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 /// Stood waiting for Chemistry: a heal pill put down beside it is picked up.
 /datum/bot_goal/await_activator/pills
 	doing = "waiting for Chemistry"
+	power_rung = "heals"
 
 /// Stopped waiting: the call's off. Left open, a chemist whose card couldn't get to them (heal_chems/answered_by(), below) would take it
 /// up to three minutes on, once whoever asked had come out into a hallway, and bring pills to somebody who'd stopped waiting for them.
 /datum/bot_goal/await_activator/pills/on_give_up(datum/bot_brain/bot)
+	. = ..()
 	for(var/datum/bot_request/R as anything in GLOB.bot_requests.Copy())
 		if(istype(R.kind, /datum/bot_request_kind/heal_chems) && R.caller_ref?.resolve() == bot.owner)
 			GLOB.bot_requests -= R
