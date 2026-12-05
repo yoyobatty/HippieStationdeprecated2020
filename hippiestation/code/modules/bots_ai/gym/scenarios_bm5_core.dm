@@ -670,12 +670,14 @@
 
 /datum/bot_scenario/bm5core/stock_up/post_spawn()
 	brain.set_playstyle(BOT_STYLE_POWERGAMER)
+	brain.being_issued_kit = TRUE //the scenario dresses it: not the bot's own equip (equip_without_holding)
 	bot.equip_to_slot_or_del(new /obj/item/clothing/gloves/color/yellow, ITEM_SLOT_GLOVES)
 	for(var/path in list(/obj/item/crowbar, /obj/item/flashlight, /obj/item/storage/firstaid/regular, /obj/item/assembly/flash/handheld))
 		new path(bot.back)
 	if(slots_taken)
 		bot.equip_to_slot_or_del(new /obj/item/storage/belt/security, ITEM_SLOT_BELT)
 		bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath, ITEM_SLOT_MASK)
+	brain.being_issued_kit = FALSE
 
 /datum/bot_scenario/bm5core/stock_up/issue_goal()
 	return
