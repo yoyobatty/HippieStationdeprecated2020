@@ -202,3 +202,51 @@
 		fail_reason = "never went for the fitting at all, so this proved nothing"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Gear that's nowhere to be had (goals/engineer_gear.dm)
+// ---------------------------------------------------------------------------------------------
+
+// Fin1205c run10: the Chief Engineer's cloak was burned in the blast and there was no other, and Ollie Strand went for it four times in 21
+// minutes, through the emergency toolbox and the emergency closet and every closet on the way, the check coming round every 30-60 s.
+/datum/bot_scenario/gear_none_to_be_had
+	name = "engineer gear: gloves that are nowhere to be had are looked for once, not every minute"
+	desc = "A station engineer with no insulated gloves and none anywhere in the room. It looks for them once and then leaves it for a good while."
+	job = "Station Engineer"
+	layout = list(
+		"#########",
+		"#B......#",
+		"#########")
+	time_limit = 300 SECONDS
+	var/next_check = 0
+
+/// The gym's bot does nothing between goals, so the idle check that bot_brain.dm makes every 30-60 s is made here, at the same rate; what's
+/// judged is what it does with it (try_engineer_gear_round()).
+/datum/bot_scenario/gear_none_to_be_had/issue_goal()
+	if(world.time < next_check)
+		return
+	next_check = world.time + rand(300, 600)
+	if(brain.try_engineer_gear_round())
+		log_line("the gear check set it going")
+
+/// How many times it set off for the gloves.
+/datum/bot_scenario/gear_none_to_be_had/proc/trips()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "going to get insulated gloves to wear"))
+			.++
+
+/datum/bot_scenario/gear_none_to_be_had/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/went = trips()
+	if(went > 1)
+		fail_reason = "went looking for gloves that weren't there [went] times in [round((world.time - start_time) / 10)] s"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/gear_none_to_be_had/on_timeout()
+	if(!trips())
+		fail_reason = "never went looking for the gloves, so this proved nothing"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

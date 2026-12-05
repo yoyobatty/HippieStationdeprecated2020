@@ -7,9 +7,16 @@
 // engineer_gear_wanted() lists isn't worn yet. Each item is one /datum/bot_step/wear_item: worn already, carried (put on), or fetched
 // with acquire_tool (the goal waits) and put on when back. wear() is also what other goals call to put a thing on.
 
+/// How long an engineer leaves a piece of gear alone once there was none to be found.
+#define BOT_GEAR_NONE_REST (20 MINUTES)
+
 /datum/bot_brain
 	/// When engineer_gear_wanted() was last checked: the round-start gear check is made once in a while, not every tick.
 	var/next_engineer_gear_check_time = 0
+	/// Gear type -> until when it isn't looked for again, after a trip that found none. The check came round every 30-60 s and sent the Chief
+	/// Engineer for the cloak the blast had burned, each time through the station's closets and toolboxes for nothing (fin1205c run10,
+	/// Ollie Strand: four trips in 21 minutes).
+	var/list/gear_none_until
 
 /// Whether this bot's job is one that works live power: Station Engineer or Chief Engineer.
 /datum/bot_brain/proc/is_power_engineer_job()
@@ -43,7 +50,7 @@
 /datum/bot_brain/proc/try_engineer_gear_round()
 	var/list/wanted = engineer_gear_wanted()
 	for(var/item_type in wanted)
-		if(!is_wearing(item_type, wanted[item_type]))
+		if(!is_wearing(item_type, wanted[item_type]) && LAZYACCESS(gear_none_until, item_type) <= world.time)
 			return assign_goal(new /datum/bot_goal/engineer_gear())
 	return FALSE
 
@@ -58,6 +65,8 @@
 	S.steps = list()
 	var/list/wanted = bot.engineer_gear_wanted()
 	for(var/item_type in wanted)
+		if(LAZYACCESS(bot.gear_none_until, item_type) > world.time)
+			continue
 		var/datum/bot_step/wear_item/W = new
 		W.item_type = item_type
 		W.slot = wanted[item_type]
@@ -84,11 +93,13 @@
 	var/obj/item/path = item_type
 	if(fetch_attempted)
 		bot_log(bot, "couldn't find [initial(path.name)] anywhere I can get to")
+		LAZYSET(bot.gear_none_until, item_type, world.time + BOT_GEAR_NONE_REST)
 		return GOAL_STEP_FAIL
 	fetch_attempted = TRUE
 	bot_log(bot, "going to get [initial(path.name)] to wear")
 	if(bot.suspend_goal_for(new /datum/bot_goal/acquire_tool(item_type)))
 		return GOAL_STEP_PENDING
+	LAZYSET(bot.gear_none_until, item_type, world.time + BOT_GEAR_NONE_REST) //nowhere to look: the same as having looked
 	return GOAL_STEP_FAIL
 
 /// Puts on a worn item the way a player does: in hand first, then onto the body. Whatever was in
