@@ -246,8 +246,16 @@
 	if(istype(built_in) && built_in.suit && built_in.suit == patient.wear_suit)
 		covering = patient.wear_suit
 	var/slot = (covering == patient.head) ? ITEM_SLOT_HEAD : ITEM_SLOT_OCLOTHING
+	// A nanosuit can't be taken off by anyone else (TRAIT_NODROP): fin1205c had doctors say "that nanosuit has to come off" and strip at it 14 times, 11 of
+	// them stopping at once on "it appears to be stuck" (run6: Lee Montague, three times in a minute at Toni Achebe). Nothing's said or tried.
+	if(HAS_TRAIT(covering, TRAIT_NODROP))
+		bot_log(src, "[patient]'s [covering.name] won't come off")
+		return FALSE
 	bot_say(owner, pick("Hold still, [patient.first_name()] - that [covering.name] has to come off.", "I can't treat you through that [covering.name]. Hold still."))
 	bot_log(src, "taking [patient]'s [covering.name] off to get at the wound")
+	// Asked to hold still, as the walk up does (treat_patient/execute()): the strip stops the moment they step off, and a patient on the
+	// move broke it within a fraction of a second in fin1205c (run5 Drew Halvorsen at Sam Delacroix's hardsuit, 20 ms after he began).
+	patient.bot_brain?.hold_still_for(covering.strip_delay + 6 SECONDS)
 	human_pause(patient)
 	if(QDELETED(patient) || QDELETED(covering) || !owner.Adjacent(patient))
 		return FALSE
