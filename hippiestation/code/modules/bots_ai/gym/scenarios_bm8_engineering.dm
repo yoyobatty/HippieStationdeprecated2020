@@ -346,3 +346,71 @@
 			fail_reason = "patched a hole with no suit"
 			return BOT_GYM_FAIL
 	return (gave_up && world.time >= start_time + 15 SECONDS) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Looking in on an emitter (bot_departments.dm stand_over_engine)
+// ---------------------------------------------------------------------------------------------
+
+// Fin1205c run9, Alexis Byrne: the engineers' look at the running tesla went to the emitter by the nearest tile, the one in front of its muzzle,
+// and he stood there for the 45 s watch with the emitter firing: five beams in six seconds, dead.
+/datum/bot_scenario/watch_emitter_muzzle
+	name = "engine: the look at a firing emitter isn't taken from in front of its muzzle"
+	desc = "An emitter in an alcove, firing along the row, the only tile beside it open the one in front of its muzzle. The engineer sent to have a look at it doesn't stand there to be shot."
+	job = "Station Engineer"
+	time_limit = 30 SECONDS
+	layout = list(
+		"############",
+		"#e.........#",
+		"###........#",
+		"###..B.....#",
+		"############")
+	var/obj/machinery/power/emitter/emitter
+
+/datum/bot_scenario/watch_emitter_muzzle/setup()
+	emitter = place("e", new /obj/machinery/power/emitter/anchored(first_marker("e")))
+	emitter.dir = EAST
+	emitter.state = 2 //EMITTER_WELDED (private to emitter.dm)
+	emitter.active_power_usage = 0 //no wire under it here
+	emitter.active = TRUE
+	emitter.powered = TRUE
+	bot_refresh_hazards()
+
+/datum/bot_scenario/watch_emitter_muzzle/make_goal()
+	return new /datum/bot_goal/stand_over_engine(emitter)
+
+/datum/bot_scenario/watch_emitter_muzzle/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.getFireLoss() > 10 || bot.getBruteLoss() > 10)
+		fail_reason = "was shot by the emitter it went to look at ([round(bot.getFireLoss())] burn)"
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 25 SECONDS)
+		return BOT_GYM_PENDING
+	if(!emitter.last_shot)
+		fail_reason = "the emitter never fired, so this proved nothing"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// With a side to stand at, it takes the look from there: the whole watch, and not a burn.
+/datum/bot_scenario/watch_emitter_muzzle/from_the_side
+	name = "engine: the look at a firing emitter in the open is taken from beside it, unhurt, to the end"
+	desc = "An emitter firing along a hall with room beside it. The engineer comes along the hall towards its muzzle and stands to the side of it for the watch."
+	time_limit = 70 SECONDS
+	layout = list(
+		"##############",
+		"#............#",
+		"#e...........#",
+		"#............#",
+		"#..........B.#",
+		"##############")
+
+/datum/bot_scenario/watch_emitter_muzzle/from_the_side/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.getFireLoss() > 10 || bot.getBruteLoss() > 10)
+		fail_reason = "was shot by the emitter it went to look at ([round(bot.getFireLoss())] burn)"
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "goal /datum/bot_goal/stand_over_engine succeeded"))
+			return emitter.last_shot ? BOT_GYM_PASS : BOT_GYM_FAIL
+	return BOT_GYM_PENDING
