@@ -36,6 +36,12 @@
 /// (BOT_HAZARD_BALL_RANGE) was all there was: a Chief Engineer who had started the tesla floated five tiles from it with nothing to
 /// do for most of a minute and was zapped to death, burn 77 (install_check3, 2026-11-30).
 #define BOT_HAZARD_ZAP 7
+/// A room with a hole in the hull: for a bot that's seen the hole or been told of it (foundation/atlas_seen.dm), on its way about its day
+/// with no suit on. Nobody else knows it's there.
+#define BOT_HAZARD_SPACED 8
+/// A room bigger than this with a hole in it (a hallway) is out of bounds only this far round the hole.
+#define BOT_HAZARD_SPACED_ROOM 300
+#define BOT_HAZARD_SPACED_NEAR 8
 /// How far a tesla ball's zaps reach (tesla_zap(src, 7, ...) in energy_ball.dm process())
 #define BOT_HAZARD_ZAP_RANGE 7
 /// The crystal's power from which its radiation counts, and how far out it does then: two tiles at 150, five at about 900, six at the most.
@@ -80,6 +86,9 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		return !caller.bot_brain?.heat_proof()
 	if(hazard == BOT_HAZARD_GLASS)
 		return !caller.shoes
+	if(hazard == BOT_HAZARD_SPACED)
+		var/datum/bot_brain/knows = caller.bot_brain
+		return knows && knows.route_danger_in(T.loc) && knows.keeps_off_spaced()
 	if(hazard == BOT_HAZARD_RADS)
 		if(bot_rad_suited(caller))
 			return FALSE
@@ -168,8 +177,34 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 			for(var/turf/T as anything in RANGE_TURFS(BOT_HAZARD_GOLIATH_RANGE, G))
 				if(!hazards[T])
 					hazards[T] = BOT_HAZARD_GOLIATH
+	// The floor of a room with a hole in the hull. Only a bot that knows of the hole keeps out (bot_steps_into_hazard()).
+	if(length(GLOB.bot_hull_breaches))
+		bot_mark_spaced_rooms(hazards)
 	station_picture_list_changed(GLOB.bot_hazard_turfs, hazards) // a hazard tile is asked about every search (station_picture.dm)
 	GLOB.bot_hazard_turfs = hazards
+
+/// The floor of each room with a hole in the hull (GLOB.bot_hull_breaches): a big room's (a hallway's) only round the hole.
+/proc/bot_mark_spaced_rooms(list/hazards)
+	var/list/done = list()
+	for(var/turf/hole as anything in GLOB.bot_hull_breaches)
+		if(!isspaceturf(hole))
+			continue
+		var/area/A = hole.loc
+		if(!A || done[A])
+			continue
+		var/list/floor = list()
+		for(var/turf/open/T in A)
+			if(T.z == hole.z && !isspaceturf(T))
+				floor += T
+		if(length(floor) > BOT_HAZARD_SPACED_ROOM)
+			for(var/turf/open/T as anything in RANGE_TURFS(BOT_HAZARD_SPACED_NEAR, hole))
+				if(T.loc == A && !isspaceturf(T) && !hazards[T])
+					hazards[T] = BOT_HAZARD_SPACED
+			continue //another hole in it may be far off: looked at on its own
+		done[A] = TRUE
+		for(var/turf/T as anything in floor)
+			if(!hazards[T])
+				hazards[T] = BOT_HAZARD_SPACED
 
 /// The floor a slime could get to, which is the floor of its pen if the doors are shut: wherever the air goes, a few tiles out.
 /// Scientists stroll round their department, and a stroll into a pen let the slime out to feed: three died of it in one batch,

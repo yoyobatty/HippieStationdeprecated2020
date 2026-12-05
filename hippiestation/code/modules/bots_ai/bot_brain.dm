@@ -1448,6 +1448,10 @@
 	var/area/A = get_area(T)
 	if(istype(A, /area/shuttle))
 		return FALSE
+	// Nor into a room it's seen open to space, on fire or with a fight in it, or been told is, a while since (foundation/atlas_seen.dm)
+	if(LAZYLEN(dangers_known) || LAZYLEN(fires_known))
+		if(danger_known_in(A))
+			return FALSE
 	// The AI's turrets stun whoever walks in, then keep them stunned: a captain with the access to stroll into the
 	// upload lay there being shot for the rest of the round, 165 times.
 	if(istype(A, /area/ai_monitored/turret_protected))

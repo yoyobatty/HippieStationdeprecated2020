@@ -83,13 +83,13 @@
 /// rooms that aren't called hallways (the atlas self-check, 2026-12-05).
 /datum/bot_scenario/atlas_crate_to_lobby
 	name = "atlas: a crate for a department whose door opens on to a room, not a hallway, is taken to that door"
-	desc = "The crate Medical ordered, in a room with Medical's airlock in its far wall and no hallway anywhere. The cargo technician takes it to the airlock and leaves it outside."
+	desc = "The crate Medical ordered, in a room with Medical's airlock in its far wall (q) and no hallway anywhere. The cargo technician takes it to the airlock and leaves it outside."
 	job = "Cargo Technician"
 	time_limit = 60 SECONDS
 	layout = list(
 		"#################",
-		"#B.K.......Dmmmm#",
-		"#..........#mmmm#",
+		"#B.K.......Dqqqq#",
+		"#..........#qqqq#",
 		"#################")
 	var/obj/structure/closet/crate/crate
 	var/pack_type
@@ -104,7 +104,7 @@
 	door = first_placed("D")
 	var/area/bot_gym/medbay = new
 	medbay.department = "medical"
-	for(var/turf/T as anything in markers["m"])
+	for(var/turf/T as anything in markers["q"]) //q: m is a mouse
 		var/area/old_area = T.loc
 		old_area.contents -= T
 		medbay.contents += T
@@ -129,4 +129,53 @@
 
 /datum/bot_scenario/atlas_crate_to_lobby/release_run()
 	GLOB.bot_cargo_deliveries -= pack_type
+	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// A hole in the hull, seen (foundation/atlas_seen.dm, bot_hazards.dm BOT_HAZARD_SPACED)
+// ---------------------------------------------------------------------------------------------
+
+/// The short way to where it's going is through a room with a hole in the hull, and it can see the hole through the window. It goes the long
+/// way round. The route search used to know nothing of holes in the hull: a bot walked into the room, found no air, turned back and
+/// went to find some, and only kept out of the room once it had (path_crosses_bad_air(), goals/refill_internals.dm).
+/datum/bot_scenario/atlas_seen_hole
+	name = "atlas: the short way is through a room it can see is open to space, it goes the long way round"
+	desc = "An assistant, and where it's going on the far side of a room (q) with a hole in the floor (S), seen through the window in front of it, the room's door beside that. The long way round is the corridor below. It never sets foot in the room."
+	job = "Assistant"
+	time_limit = 60 SECONDS
+	layout = list(
+		"###############",
+		"#..Dqqqqqqq#..#",
+		"#B.WqqqSqqqD.G#",
+		"#..Wqqqqqqq#..#",
+		"#.###########.#",
+		"#.............#",
+		"###############")
+	var/area/bot_gym/room
+	var/went_in = FALSE
+
+/datum/bot_scenario/atlas_seen_hole/setup()
+	room = new
+	for(var/turf/T as anything in markers["q"] + markers["S"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		room.contents += T
+		T.change_area(old_area, room)
+	bot_note_breach(first_marker("S"))
+
+/datum/bot_scenario/atlas_seen_hole/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("G"))
+
+/datum/bot_scenario/atlas_seen_hole/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(get_area(bot) == room)
+		fail_reason = "walked into the room with the hole in it"
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("G")) <= 1)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/atlas_seen_hole/release_run()
+	GLOB.bot_hull_breaches -= first_marker("S")
 	return ..()
