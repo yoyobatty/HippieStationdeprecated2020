@@ -748,6 +748,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		return GOAL_STEP_FAIL
 	if(bot.owner.pulling == patient)
 		return GOAL_STEP_SUCCESS
+	if(!bot.drag_out_of_the_pool(patient))
+		return GOAL_STEP_FAIL
 	if(!patient.can_be_pulled(bot.owner, 0, bot.owner.move_force))
 		return GOAL_STEP_FAIL
 	bot.owner.start_pulling(patient)
@@ -944,6 +946,34 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 /datum/bot_strategy/escort/is_feasible(datum/bot_brain/bot)
 	return machine_target && !QDELETED(machine_target)
 
+/// Somebody in the pool dragged up onto the dry floor at its edge, as a player does it (dragging them onto the tile with the mouse: pool_main.dm
+/// MouseDrop_T(), two seconds): nothing living that's in the water can be pulled over the edge (/turf/open/floor/CanPass()), so a pull took one
+/// step and let go. In fin1205c run5 eight doctors in turn took hold of Jude Marlowe's body in the pool and let go again, over thirty times (the
+/// cloner, the morgue, the walk to Medbay), and in run3 the same with Max Adeyemi at the poolside. TRUE if they're out of the water, or never
+/// were in it; FALSE if they can't be got out from where the bot stands. Sleeps (the drag takes its two seconds).
+/datum/bot_brain/proc/drag_out_of_the_pool(mob/living/carbon/body)
+	if(!istype(body) || QDELETED(body) || !istype(get_turf(body), /turf/open/pool))
+		return TRUE
+	if(QDELETED(owner) || owner.incapacitated() || !isturf(owner.loc) || !owner.Adjacent(body))
+		return FALSE
+	// Dry floor within the bot's reach and touching the body: the bank by it, or the tile the bot stands on
+	var/turf/open/floor/bank
+	for(var/turf/open/floor/F in range(1, owner))
+		if(istype(F, /turf/open/pool) || F.density || get_dist(F, body) > 1 || is_blocked_turf(F, TRUE))
+			continue
+		if(!bank || F != get_turf(owner))
+			bank = F
+	if(!bank)
+		bot_log(src, "no dry floor by [body] to bring them up onto")
+		return FALSE
+	bot_log(src, "bringing [body] up out of the pool")
+	owner.face_atom(body)
+	human_pause(body)
+	if(QDELETED(body) || QDELETED(owner) || !owner.Adjacent(body))
+		return FALSE
+	bank.MouseDrop_T(body, owner)
+	return !QDELETED(body) && !istype(get_turf(body), /turf/open/pool)
+
 /// Takes hold of the patient to drag them. In crit, an epinephrine pen first, and bandaged until the sleeper will take over (bandage_for_sleeper()).
 /datum/bot_step/grab_patient/execute(datum/bot_brain/bot)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
@@ -973,6 +1003,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	if(seat?.anchored && bot.owner.Adjacent(seat))
 		bot_log(bot, "getting [patient] up off [seat] first")
 		seat.user_unbuckle_mob(patient, bot.owner)
+	if(!bot.drag_out_of_the_pool(patient))
+		return GOAL_STEP_FAIL
 	if(!patient.can_be_pulled(bot.owner, 0, bot.owner.move_force))
 		bot_log_verbose(bot, "grab_patient: [patient].can_be_pulled() refused - anchored=[patient.anchored], throwing=[patient.throwing], patient move_resist=[patient.move_resist], bot move_force=[bot.owner.move_force]")
 		return GOAL_STEP_FAIL
