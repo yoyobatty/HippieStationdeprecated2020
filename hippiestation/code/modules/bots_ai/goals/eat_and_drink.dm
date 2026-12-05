@@ -367,7 +367,30 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		suit.ToggleHelmet()
 	else
 		swap_out_worn(cover, null)
+		if(owner.head != cover && owner.wear_mask != cover)
+			LAZYADD(mouth_covers_off, WEAKREF(cover)) //put back on when it's done (cover_mouth_again())
 	return owner.head != cover && owner.wear_mask != cover
+
+/datum/bot_brain
+	/// What it took off its face for a meal or a drink (uncover_mouth_for()), the last one off last: weakrefs, put back on when it's done.
+	var/list/mouth_covers_off
+
+/// Back on with what came off for the meal, as a person does it (the last off is the first back on). A miner's gas mask came off at the
+/// vending machine in the mining base with both hands full, so it fell to the floor, was never put on again, and the miner went out on the
+/// rock and home with none: dress_for_lavaland found no mask to put on, gave up four times and the miner stood about the station for 28
+/// minutes with its job undone (Bot Shift batch fin1205c run8, Robin Castellanos).
+/datum/bot_brain/proc/cover_mouth_again()
+	var/list/was_off = mouth_covers_off
+	mouth_covers_off = null
+	for(var/i in length(was_off) to 1 step -1)
+		var/datum/weakref/ref = was_off[i]
+		var/obj/item/clothing/cover = ref?.resolve()
+		if(QDELETED(cover) || QDELETED(owner) || owner.incapacitated())
+			continue
+		var/slot = istype(cover, /obj/item/clothing/mask) ? ITEM_SLOT_MASK : ITEM_SLOT_HEAD
+		if(owner.get_item_by_slot(slot))
+			continue //something else is on there now
+		wear(cover, slot) //goals/engineer_gear.dm; out of reach (it has walked off) and it stays where it is
 
 /datum/bot_step/paced/eat_food/do_click(datum/bot_brain/bot)
 	if(QDELETED(food) || !food.reagents?.total_volume || bites >= 40)
@@ -408,6 +431,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	if(!QDELETED(food) && (food in bot.owner.held_items))
 		bot.put_away(food, allow_equip = FALSE)
 	food = null
+	bot.cover_mouth_again()
 	bot.dispose_of_leftovers()
 	return bites ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
@@ -510,6 +534,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		if(!bar_top || !bot.use_tool_on(drink, bar_top))
 			bot.put_away(drink, allow_equip = FALSE)
 	drink = null
+	bot.cover_mouth_again()
 	bot.dispose_of_leftovers()
 	return gulps ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 

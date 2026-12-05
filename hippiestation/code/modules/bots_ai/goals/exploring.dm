@@ -88,6 +88,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 						return TRUE
 		if(storm)
 			return FALSE //suited, it waits for the storm to pass
+		if(bot.miner_ore_first())
+			return FALSE //a miner digs first: the mining round has it (goals/mining.dm), and the ruin waits for its first load at the machine
 		bot.exploring_since = bot.exploring_since || world.time //down on the mining round's ride: the trip clock starts here (cleared home, note_trip_home())
 		var/obj/effect/landmark/ruin/R = bot.explore_time_up() ? null : bot.ruin_to_explore()
 		if(!R)
@@ -110,6 +112,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	// Except on a quiet shift (goals/low_pop.dm): exploring Lavaland is what one is for, the user's own way of playing one (2026-11-09).
 	if(!bot.is_miner() && !bot.low_pop_lavaland())
 		return bot.try_space_ruin()
+	if(bot.miner_ore_first())
+		return FALSE //the mining round sends it down for ore; the ruin is for after its first load
 	if(world.time < GLOB.bot_lavaland_done_until)
 		bot.pick_pursuit("nothing left to explore down there") //maintenance is still there for an explorer (maint_crawl), or something else
 		return FALSE
