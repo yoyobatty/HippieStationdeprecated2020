@@ -87,18 +87,31 @@
 	var/obj/machinery/autolathe/L = bot.current_goal?.target
 	if(!istype(L))
 		return GOAL_STEP_FAIL
-	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_disk_print), L), TRUE)
+	var/datum/bot_goal/traitor_download/download = bot.current_goal
+	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_disk_print), L, istype(download) ? download.objective : null), TRUE)
 	return GOAL_STEP_SUCCESS
 
 /// An autolathe_print goal for a technology disk, which fetches its own sheets (a goal suspended for another can't suspend again). FALSE if it already has one.
-/datum/bot_brain/proc/start_disk_print(obj/machinery/autolathe/L)
+/datum/bot_brain/proc/start_disk_print(obj/machinery/autolathe/L, datum/objective/download/O)
 	if(QDELETED(L) || carried_tech_disk())
 		return FALSE
-	var/datum/bot_goal/autolathe_print/G = new(L, /obj/item/disk/tech_disk)
+	var/datum/bot_goal/autolathe_print/tech_disk/G = new(L, /obj/item/disk/tech_disk)
+	G.objective = O
 	G.lawful = FALSE
 	G.breaks_in = TRUE //the only autolathe is behind Cargo's door on both maps
 	G.doing = "on an errand"
 	return assign_goal(G)
+
+/// The disk print for a download objective. Given up (no way to the lathe, no sheets for it), the objective's left BOT_DOWNLOAD_RETRY, as the
+/// download's own give-up leaves it: the download had "succeeded" in handing over to the print, and was taken up again at once, the same lathe,
+/// the same give-up, every few seconds (Bot Shift fin1205b run10, Kai Lindqvist).
+/datum/bot_goal/autolathe_print/tech_disk
+	var/datum/objective/download/objective
+
+/datum/bot_goal/autolathe_print/tech_disk/on_give_up(datum/bot_brain/bot)
+	. = ..()
+	if(objective)
+		LAZYSET(bot.objectives_parked, objective, world.time + BOT_DOWNLOAD_RETRY)
 
 /// After a copy at a console, the objective is left BOT_DOWNLOAD_AGAIN: the tree has to have grown before it counts for more.
 /datum/bot_goal/traitor_download/on_success(datum/bot_brain/bot)

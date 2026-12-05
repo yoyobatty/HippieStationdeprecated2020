@@ -843,3 +843,60 @@
 	doctor = null
 	. = ..()
 
+
+/// A slip it carries, but not the one with its card in it (foundation/slips.dm carried_slip()).
+/datum/bot_scenario/slip_keeps_card
+	name = "slips: a clown on the run drops a peel in the way, never its PDA with its card in it"
+	desc = "Bot Shift fin1205b run7, Pogo: in a fight the clown threw its PDA down in a foe's way, its card inside, and was off to the HoP for a new one. Here the clown has its PDA, card in, and somebody three tiles off coming its way: it keeps the PDA. Given a bar of soap, it drops that."
+	job = "Clown"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#######",
+		"#B..k.#",
+		"#######")
+	var/obj/item/pda/clown/pda
+	var/obj/item/card/id/card
+	var/mob/living/carbon/human/foe
+	var/obj/item/soap/peel
+	var/stage = 0
+
+/datum/bot_scenario/slip_keeps_card/setup()
+	foe = stand_in(first_marker("k"), "Gym Foe")
+
+/datum/bot_scenario/slip_keeps_card/post_spawn()
+	pda = new(bot)
+	card = new(pda)
+	card.registered_name = bot.real_name
+	card.assignment = job
+	pda.id = card
+	bot.equip_to_slot_or_del(pda, ITEM_SLOT_ID)
+
+/datum/bot_scenario/slip_keeps_card/make_goal()
+	return null
+
+/datum/bot_scenario/slip_keeps_card/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	switch(stage)
+		if(0)
+			if(!brain.uses_slips())
+				fail_reason = "setup: not the sort to use a slip"
+				return BOT_GYM_FAIL
+			brain.try_slip_trap(foe)
+			stage = 1
+		if(1)
+			if(bot.wear_id != pda || pda.id != card)
+				fail_reason = "the PDA with its card in it went down in the foe's way"
+				return BOT_GYM_FAIL
+			peel = new(bot)
+			bot.put_in_hands(peel)
+			brain.next_slip_trap = 0
+			brain.no_slip_until = 0
+			brain.try_slip_trap(foe)
+			stage = 2
+		if(2)
+			if(isturf(peel.loc))
+				return BOT_GYM_PASS
+			fail_reason = "kept the soap too"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PENDING

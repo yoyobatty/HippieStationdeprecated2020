@@ -78,6 +78,33 @@
 			return BOT_GYM_FAIL
 	return length(poured()) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// The one glass source is one it's resting from (bot_goals.dm goal_type_resting_on()): no drink started that can't get a glass.
+/datum/bot_scenario/duty/bar/glass_source_resting
+	name = "bartender doesn't start a drink for a glass from a Booze-O-Mat it's leaving alone"
+	desc = "Bot Shift fin1205b run11: fetching a glass from the Booze-O-Mat had failed often enough that it was leaving that alone for a while, but the bar round still counted it as where the glass would come from: a drink started every few seconds and was given up at its first step, a glass it wasn't going to fetch (Sam Delacroix). The Booze-O-Mat is the only glass, and resting: no drink is started."
+	layout = list(
+		"###########",
+		"#O.b.s.t..#",
+		"#B........#",
+		"###########")
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/duty/bar/glass_source_resting/post_spawn()
+	..()
+	var/obj/machinery/vending/boozeomat/V = first_placed("O")
+	LAZYSET(brain.give_up_rests, "[/datum/bot_goal/fetch_glass] [REF(V)]", world.time + 10 MINUTES)
+
+/datum/bot_scenario/duty/bar/glass_source_resting/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/mix_drink"))
+		fail_reason = "started a drink with no glass to be had, and gave it up"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bar/glass_source_resting/on_timeout()
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/duty/bar/dispensers_flat
 	name = "bartender doesn't mix a drink at dispensers that have run flat"
 	desc = "The bar's dispensers have poured all their cells will give. It walked over, put a glass in, got nothing, and gave the drink up, every time it came round."

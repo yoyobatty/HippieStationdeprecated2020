@@ -391,7 +391,7 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	// silver and a desk's glass went that way in one shift.
 	var/aboard = bot_supply_shuttle_crates()
 	// Not while somebody's loading a bounty's things aboard (goals/job_extras.dm): it's off with them and the sale counts them.
-	if(bot_supply_shuttle_docked() && !aboard && S.canMove() && world.time >= GLOB.bot_bounty_hold_until)
+	if(bot_supply_shuttle_docked() && !aboard && S.canMove() && world.time >= GLOB.bot_bounty_hold_until && console_in_reach(bot))
 		return bot.assign_goal(new /datum/bot_goal/work_cargo_console("send"))
 	// Crates aboard in air it can't go into with what it has or can get (crate_in_bad_air()): Engineering's to see to, on the radio.
 	var/air_call = (aboard && !length(bot.crates_on_shuttle())) ? bot.supply_shuttle_air_call(aboard) : null
@@ -400,12 +400,22 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 		bot_log(bot, "crates on the supply shuttle in air I can't work in")
 		bot.say_after_typing(air_call)
 	// Something on order and the shuttle idle at CentCom: call it in. Saving up for somebody's crate, it comes in for the empties too.
-	if(bot_supply_shuttle_away() && (length(SSshuttle.shoppinglist) || (GLOB.bot_cargo_saving_for && bot.empty_crate_to_return())))
+	if(bot_supply_shuttle_away() && (length(SSshuttle.shoppinglist) || (GLOB.bot_cargo_saving_for && bot.empty_crate_to_return())) && console_in_reach(bot))
 		return bot.assign_goal(new /datum/bot_goal/work_cargo_console("call"))
 	// Nothing on order: think about ordering.
-	if(!length(SSshuttle.shoppinglist) && (!GLOB.bot_cargo_last_order || world.time >= GLOB.bot_cargo_last_order + BOT_CARGO_ORDER_GAP || bot_next_cargo_request()) && bot.pick_supply_pack())
+	if(!length(SSshuttle.shoppinglist) && (!GLOB.bot_cargo_last_order || world.time >= GLOB.bot_cargo_last_order + BOT_CARGO_ORDER_GAP || bot_next_cargo_request()) && bot.pick_supply_pack() && console_in_reach(bot))
 		return bot.assign_goal(new /datum/bot_goal/work_cargo_console("order"))
 	return FALSE
+
+/// A supply console it can walk to by doors its own ID opens, the nearest first. One it can't (its ID lost, shut in) is left two
+/// minutes, not set off for and given up: a cargo hand who'd lost its card went for the two consoles by turns, seven times in seven
+/// minutes (fin1205b run7, Pogo). Only looked at when there's console work to go for: the path search isn't free.
+/datum/bot_duty/cargo/proc/console_in_reach(datum/bot_brain/bot)
+	var/obj/machinery/computer/cargo/console = bot.find_cargo_console()
+	while(console && !bot.can_walk_lawfully_to(console))
+		LAZYSET(bot.cargo_blocked, console, world.time + 2 MINUTES)
+		console = bot.find_cargo_console()
+	return console
 
 /datum/bot_brain/proc/continue_cargo_round()
 	var/datum/bot_duty/cargo/duty = bot_duty_of(/datum/bot_duty/cargo)

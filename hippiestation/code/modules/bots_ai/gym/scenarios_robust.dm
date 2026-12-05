@@ -128,6 +128,52 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+/// Hurt, with no heal to be had (goals/robust.dm no_heal_until): it fights on, rather than dropping each kill the moment it closes in.
+/datum/bot_scenario/duty/traitor/robust_hurt_no_heal
+	name = "robust: hurt with no heal to be had, it fights on rather than dropping the kill at every go"
+	desc = "Bot Shift fin1205b run2: a traitor at half health, shut in the Brig, broke off one kill after another the moment it closed in (off to heal), and looked over every NanoMed on the station three times a second for a heal it couldn't get (Jesse Okafor). Hurt past where it would go to heal, with no NanoMed, no sleeper and nothing in the bag, its mark across the room: it goes for them and lands blows."
+	time_limit = 40 SECONDS
+	kit_hands = list(/obj/item/kitchen/knife)
+	layout = list(
+		"#########",
+		"#B.....k#",
+		"#########")
+	var/mob/living/carbon/human/victim
+
+/datum/bot_scenario/duty/traitor/robust_hurt_no_heal/setup()
+	for(var/turf/T in markers["k"])
+		victim = new(T)
+		place("k", victim)
+		victim.equipOutfit(/datum/outfit/bot_gym)
+
+/datum/bot_scenario/duty/traitor/robust_hurt_no_heal/post_spawn()
+	..()
+	brain.set_playstyle(BOT_STYLE_ROBUST)
+	brain.traitor_shopped = TRUE
+	set_kill_objective(victim)
+	bot.adjustBruteLoss(bot.maxHealth * (1 - brain.health_to_run_at()) + 10)
+
+/datum/bot_scenario/duty/traitor/robust_hurt_no_heal/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/dropped = 0
+	var/looked = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/traitor_kill"))
+			dropped++
+		if(findtext(line, "couldn't find a target for /datum/bot_goal/patch_up"))
+			looked++
+	if(dropped > 1)
+		fail_reason = "dropped the kill [dropped] times"
+		return BOT_GYM_FAIL
+	if(looked > 2)
+		fail_reason = "looked for a NanoMed [looked] times in [DisplayTimeText(world.time - start_time)]"
+		return BOT_GYM_FAIL
+	if(bot.health > bot.maxHealth * brain.health_to_run_at())
+		fail_reason = "SETUP: it isn't hurt enough to go and heal"
+		return BOT_GYM_FAIL
+	return victim.health < victim.maxHealth ? BOT_GYM_PASS : BOT_GYM_PENDING
+
 /datum/bot_scenario/duty/stand_in
 	name = "with the heads all dead, a crewman takes an ID off a body and calls the shuttle"
 	desc = "The console only takes a head's ID, and the only one left is on the Captain's corpse. The shift's over either way: somebody has to do it."

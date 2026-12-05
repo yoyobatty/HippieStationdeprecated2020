@@ -373,6 +373,8 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 			if(is_botany_supply_blocked("hack"))
 				return null
 			return new /datum/bot_goal/botany_project_errand/hack_seed_vendor(V)
+		if(!can_afford_from(V, species)) //bot_knowledge.dm: broke is broke, and a walk to be turned down is a failure of the project's
+			return null
 		return new /datum/bot_goal/botany_project_errand/buy_project_seeds(V, species)
 	for(var/obj/machinery/hydroponics/H in P.lab_trays)
 		if(H.myseed && !H.dead && H.myseed.type == species)

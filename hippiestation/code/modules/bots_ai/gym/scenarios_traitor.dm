@@ -299,3 +299,52 @@
 		fail_reason = "attacked with a witness standing right there"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 25 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// A mark behind a door it can't open (goals/traitor.dm traitor_kill on_give_up()): each go that comes to nothing parks the objective longer.
+/datum/bot_scenario/duty/traitor/kill_parked_longer
+	name = "traitor: a mark it can't get at is left longer after each go that comes to nothing"
+	desc = "Bot Shift fin1205b run12: a lawyer after an officer in Brig Control, a door its ID didn't open, went for them every two minutes, four times in seven (Morgan Vance). Its mark is behind a Brig door, in sight through the window. It gives them up; the two minutes are run out for it; it gives them up again, and this time leaves them longer."
+	time_limit = 60 SECONDS
+	layout = list(
+		"###########",
+		"#.........#",
+		"#B........#",
+		"#.........#",
+		"####wwDww##",
+		"#.....k...#",
+		"###########")
+	var/mob/living/carbon/human/victim
+	var/datum/objective/assassinate/objective
+	var/give_ups_seen = 0
+
+/datum/bot_scenario/duty/traitor/kill_parked_longer/setup()
+	for(var/obj/machinery/door/airlock/A in placed["D"])
+		A.req_access = list(ACCESS_BRIG)
+		A.locked = TRUE //bolted: an emag off the uplink would open a door that's only shut to its ID
+		A.update_icon()
+	victim = stand_in(first_marker("k"), "Officer Mark")
+
+/datum/bot_scenario/duty/traitor/kill_parked_longer/post_spawn()
+	..()
+	set_kill_objective(victim)
+	objective = antag.objectives[length(antag.objectives)]
+
+/datum/bot_scenario/duty/traitor/kill_parked_longer/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/give_ups = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/traitor_kill"))
+			give_ups++
+	if(give_ups == give_ups_seen)
+		return BOT_GYM_PENDING
+	give_ups_seen = give_ups
+	var/park = LAZYACCESS(brain.objectives_parked, objective) - world.time
+	if(give_ups == 1)
+		log_line("parked for [DisplayTimeText(park)] after the first go - running it out")
+		brain.objectives_parked[objective] = world.time
+		return BOT_GYM_PENDING
+	if(park < 3 MINUTES)
+		fail_reason = "parked for [DisplayTimeText(max(park, 0))] after the second go, no longer than the first"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

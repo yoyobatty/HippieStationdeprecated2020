@@ -177,3 +177,50 @@
 		fail_reason = "threw the melon but the acid didn't burn anyone"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+/// Bot Shift fin1205b run4, Sasha Brennan and Corey Ishikawa: two broke botanists, 33 and 34 cr on the card, set off for a pack of fly amanita
+/// on the hacked MegaSeed four times each and were turned down every time. Contraband costs even the machine's own department (vend_from(),
+/// goals/tend_hydroponics.dm), and the price the bot knew left that out (can_afford_from(), bot_knowledge.dm). A direct check.
+/datum/bot_scenario/botany_broke_contraband
+	name = "botany: a broke botanist doesn't set off for a contraband seed pack it can't pay for"
+	desc = "A hacked MegaSeed, 34 cr on the botanist's card. Fly amanita (contraband, 50 cr even to Service) isn't a pack it can afford; wheat (free to Service) is. The project's way to fly amanita isn't the walk to buy it."
+	job = "Botanist"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#######",
+		"#B.s..#",
+		"#######")
+
+/datum/bot_scenario/botany_broke_contraband/setup()
+	var/obj/machinery/vending/hydroseeds/V = place("s", new /obj/machinery/vending/hydroseeds(first_marker("s")))
+	V.extended_inventory = TRUE
+	V.onstation = TRUE //a gym arena isn't on the station's level, and off the station a vendor's free
+
+/datum/bot_scenario/botany_broke_contraband/post_spawn()
+	var/obj/item/card/id/C = give_job_id(list(ACCESS_HYDROPONICS))
+	C.registered_account.adjust_money(34 - C.registered_account.account_balance)
+
+/datum/bot_scenario/botany_broke_contraband/make_goal()
+	return null
+
+/datum/bot_scenario/botany_broke_contraband/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/vending/hydroseeds/V = first_placed("s")
+	if(brain.can_afford_from(V, /obj/item/seeds/amanita))
+		fail_reason = "takes 34 cr to pay for a 50 cr contraband pack"
+		return BOT_GYM_FAIL
+	if(!brain.can_afford_from(V, /obj/item/seeds/wheat))
+		fail_reason = "takes an ordinary pack from its own department's machine to cost more than it has"
+		return BOT_GYM_FAIL
+	if(brain.find_seed_vendor_for(/obj/item/seeds/amanita) != V)
+		log_line("another arena's MegaSeed came first: the project's goal isn't checked")
+		return BOT_GYM_PASS
+	var/datum/bot_goal/G = brain.obtain_species_goal(/obj/item/seeds/amanita)
+	var/buys = istype(G, /datum/bot_goal/botany_project_errand/buy_project_seeds)
+	if(G)
+		qdel(G)
+	if(buys)
+		fail_reason = "set off to buy fly amanita it can't pay for"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

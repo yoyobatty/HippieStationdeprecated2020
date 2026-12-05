@@ -1269,6 +1269,32 @@
 /datum/bot_scenario/disposals_prank/deathtrap/fight/make_goal()
 	return null
 
+/// A fight that broke into a goal (a traitor_kill's strike) goes back to that goal once it's off, and assign_goal() turns the bin down
+/// then: called off and turned down, handle_combat() went on with nobody to fight, "Cannot read null.stat" three times in half a second
+/// (Bot Shift fin1205c run3, Perry Nakata). With a goal behind the fight, the bin isn't tried and the fight goes on.
+/datum/bot_scenario/disposals_prank/deathtrap/fight/goal_behind
+	name = "deathtrap: a fight that broke into a goal isn't called off for the bin"
+	desc = "The trap's set and the traitor has somebody down, but the fight came in the middle of a goal it'll go back to: try_deathtrap_on() leaves the fight as it is."
+
+/datum/bot_scenario/disposals_prank/deathtrap/fight/goal_behind/post_spawn()
+	..()
+	brain.vars["deathtrap_ready"] = FALSE //the check below asks try_deathtrap_on() itself, before the fight's own tick can
+
+/datum/bot_scenario/disposals_prank/deathtrap/fight/goal_behind/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.attacker != victim)
+		fail_reason = "setup: not in the fight with [victim]"
+		return BOT_GYM_FAIL
+	var/datum/bot_goal/old = brain.current_goal
+	brain.current_goal = new /datum/bot_goal
+	var/took = brain.try_deathtrap_on(victim)
+	brain.current_goal = old
+	if(took || brain.attacker != victim)
+		fail_reason = "the fight was called off for the bin with a goal to go back to (attacker now [brain.attacker || "nobody"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // Re-airing a room (goals/atmos_reair.dm)
 // ---------------------------------------------------------------------------------------------

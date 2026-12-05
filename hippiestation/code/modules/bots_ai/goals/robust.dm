@@ -39,6 +39,10 @@
 #define BOT_ROBUST_REST (1 MINUTES)
 /// The same, for somebody it couldn't get to at all (a door that won't open for it, between them): longer, nothing's changed in a minute.
 #define BOT_ROBUST_BLOCKED_REST (4 MINUTES)
+/// How long it waits about for somebody to come back out of a room it can't follow them into (an officer into the Brig, behind the
+/// checkpoint desk, through a maintenance door), as near as it got. A traitor went for four officers by turns, each given up on the moment
+/// they stepped through a door and tried again a minute later, 22 times in 27 minutes (fin1205b run1, Blake Ferreira).
+#define BOT_ROBUST_WAIT_OUT (30 SECONDS)
 /// Goes at the same route in a row from the same tile, with no step taken, before it decides there's no way through to them. A traitor
 /// went on at a Head of Security's door that wouldn't open for it, at the officers inside, for 14 minutes (bm5_ev1 run9, Wren Gallagher).
 #define BOT_ROBUST_STUCK_TRIES 8
@@ -100,6 +104,10 @@
 	var/list/robust_rested
 	/// Tried a NanoMed and got nothing: not again before this.
 	var/next_nanomed_try = 0
+	/// patch_up() found no way to heal (shut in the Brig, nothing in the bag): until then it isn't asked again, and a fight isn't broken off
+	/// to heal. A traitor at half health in the Brig gave up one kill after another the moment it closed in ("off to heal"), and looked over
+	/// every NanoMed on the station three times a second for the heal it couldn't get (fin1205b run2, Jesse Okafor).
+	var/no_heal_until = 0
 
 /// What it still does once it's gone loud: the Syndicate's business, staying alive, and getting off the station. Most job duties are in the
 /// urgent tier as well (a job that's never finished would otherwise starve the rest), so the tier alone doesn't tell them apart.
@@ -458,10 +466,17 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 /// the player did it: three brute patches, stuck on where they stood, and back to it. Three of every four trips to a sleeper came to nothing.
 /datum/bot_brain/proc/patch_up()
 	if(pick_treatment_item(owner, TRUE))
-		return try_self_heal_round()
-	if(world.time >= next_nanomed_try && assign_goal(new /datum/bot_goal/patch_up()))
+		. = try_self_heal_round()
+	else if(world.time < no_heal_until)
+		return FALSE
+	else if(world.time >= next_nanomed_try && assign_goal(new /datum/bot_goal/patch_up()))
 		return TRUE
-	return try_seek_medbay_healing()
+	else
+		if(world.time >= next_nanomed_try && state != BOT_STATE_GOAL)
+			next_nanomed_try = world.time + BOT_ROBUST_REST //none it can get to: not looked for again every tick
+		. = try_seek_medbay_healing()
+	if(!.)
+		no_heal_until = world.time + BOT_ROBUST_REST
 
 /// The nearest NanoMed (wall or standing) it can get to, for a patch or a heal between fights.
 /datum/bot_brain/proc/find_nanomed()
@@ -556,6 +571,8 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 	/// When it last set a walk off, and how many walks in a row have ended inside BOT_ROBUST_QUICK_END of that
 	var/last_walk_at = 0
 	var/quick_ends = 0
+	/// Since when they've been somewhere it can't follow them (BOT_ROBUST_WAIT_OUT), 0 while it can
+	var/out_of_reach_since = 0
 
 /datum/bot_step/paced/close_in/start(datum/bot_brain/bot)
 	give_up_at = world.time + BOT_ROBUST_CHASE
@@ -564,6 +581,7 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 	same_start_tries = 0
 	last_walk_at = 0
 	quick_ends = 0
+	out_of_reach_since = 0
 	return TRUE
 
 /datum/bot_step/paced/close_in/do_click(datum/bot_brain/bot)
@@ -584,16 +602,45 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 		return TRUE
 	// Only by what it's seen (foundation/hunt.dm): them, where they just were, or a search for them
 	var/atom/go = bot.mark_whereabouts(G, V)
+	if(!go && out_of_reach_since) //out of sight in the room it saw them go into: no search, it knows where they went
+		if(world.time - out_of_reach_since <= BOT_ROBUST_WAIT_OUT)
+			bot.idle_fidget()
+			wait_for = 2 SECONDS
+			return TRUE
+		bot_log(bot, "no way to [V], in [get_area_name(V, TRUE)] - leaving them for now")
+		var/datum/bot_goal/traitor_kill/robust/waited_out = G
+		if(istype(waited_out))
+			waited_out.no_way_in = TRUE
+		return FALSE
 	if(!go)
 		if(bot.search_for_mark(G, V))
 			wait_for = 10
 			return TRUE
 		return FALSE
 	if(go == V)
-		go = bot.cut_off_point(V) || V //running across in front of it: to where they'll be (foundation/hunt.dm)
+		//running across in front of it: to where they'll be (foundation/hunt.dm), unless that's through a door it can't open
+		var/turf/ahead = bot.cut_off_point(V)
+		if(ahead && (ahead == bot.pursue_target || bot.can_walk_lawfully_to(ahead)))
+			go = ahead
 	if(bot.pursuing_kind != "follow" || bot.pursue_target != go)
+		// Gone where it can't follow (a room this ID doesn't open): it waits about where it is, near enough to see them come out, a
+		// while. Further off than it can see, or still in there after the wait, they're left alone for longer than after a lost chase.
 		if(!bot.can_walk_lawfully_to(go))
-			return FALSE
+			if(!out_of_reach_since)
+				out_of_reach_since = world.time
+				bot.stop_pursuit()
+				if(get_dist(bot.owner, go) <= BOT_SIGHT_RANGE)
+					bot_log(bot, "[V] has gone where it can't follow, in [get_area_name(go, TRUE)] - waiting for them to come out")
+			if(get_dist(bot.owner, go) > BOT_SIGHT_RANGE || world.time - out_of_reach_since > BOT_ROBUST_WAIT_OUT)
+				bot_log(bot, "no way to [V], in [get_area_name(go, TRUE)] - leaving them for now")
+				var/datum/bot_goal/traitor_kill/robust/shut_out = G
+				if(istype(shut_out))
+					shut_out.no_way_in = TRUE
+				return FALSE
+			bot.idle_fidget()
+			wait_for = 2 SECONDS
+			return TRUE
+		out_of_reach_since = 0
 		var/turf/here = get_turf(bot.owner)
 		if(here == last_start)
 			if(++same_start_tries >= BOT_ROBUST_STUCK_TRIES) //nothing it's tried has moved it: the way's shut
@@ -633,8 +680,8 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 	var/mob/living/V = G?.victim()
 	if(QDELETED(V) || V.stat == DEAD || !isturf(V.loc))
 		return FALSE
-	if(bot.owner.health <= bot.owner.maxHealth * bot.health_to_run_at() && V.stat == CONSCIOUS)
-		return FALSE //off to heal: bot.keep_going() sees to it
+	if(bot.owner.health <= bot.owner.maxHealth * bot.health_to_run_at() && V.stat == CONSCIOUS && world.time >= bot.no_heal_until)
+		return FALSE //off to heal: bot.keep_going() sees to it. With no heal to be had (no_heal_until), it fights on.
 	if(!bot.owner.Adjacent(V))
 		var/atom/go = bot.mark_whereabouts(G, V) //foundation/hunt.dm
 		if(!go)
@@ -1068,6 +1115,7 @@ GLOBAL_LIST_INIT(bot_confession_words, list(
 #undef BOT_ROBUST_CHASE
 #undef BOT_ROBUST_REST
 #undef BOT_ROBUST_BLOCKED_REST
+#undef BOT_ROBUST_WAIT_OUT
 #undef BOT_ROBUST_STUCK_TRIES
 #undef BOT_ROBUST_QUICK_END
 #undef BOT_ROBUST_QUICK_ENDS

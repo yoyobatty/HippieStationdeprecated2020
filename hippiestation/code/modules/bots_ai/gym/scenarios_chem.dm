@@ -78,6 +78,23 @@
 	name = "chem: tricordrazine"
 	label = "tricordrazine"
 
+/// Bot Shift fin1205b run7, Jean Kovac: 45u of tricordrazine made into two 20u pills, 5u left in the ChemMaster's buffer, drained before the next
+/// batch as somebody's leftovers, nine times in 36 s. The batch takes the whole buffer, split evenly (produce_medicine, goals/synthesize_medicine.dm).
+/datum/bot_scenario/chem_brew/tricordrazine/buffer_used_up
+	name = "chem: tricordrazine pills take all that's in the ChemMaster's buffer, none left over to drain"
+	desc = "A batch of tricordrazine whose amount isn't a whole number of doses: the pills split the buffer evenly, as the window's auto does, and nothing is left in the buffer."
+
+/datum/bot_scenario/chem_brew/tricordrazine/buffer_used_up/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("produced")) //(the line the batch ends with)
+		return BOT_GYM_PENDING
+	var/obj/machinery/chem_master/master = first_placed("M")
+	if(master.reagents.total_volume >= 0.5)
+		fail_reason = "left [round(master.reagents.total_volume, 0.1)]u in the buffer"
+		return BOT_GYM_FAIL
+	return ..()
+
 /// Somebody's beaker, full, left in the dispenser: out and set down, its own in, the batch made. It used to dispense into
 /// the full one, be refused, give up, and leave its own half-made batch in the machine for the next chemist.
 /datum/bot_scenario/chem_brew/left_beaker

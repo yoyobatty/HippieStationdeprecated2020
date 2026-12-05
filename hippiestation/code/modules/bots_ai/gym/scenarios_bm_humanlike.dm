@@ -1221,3 +1221,53 @@
 		fail_reason = "didn't go for the unit in reach ([S || "none"])"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Its old body behind a door it has no card for (goals/cloning.dm reclaim_belongings try_start())
+/datum/bot_scenario/duty/reclaim_shut_off
+	name = "cloned: its old body behind a door it can't open is gone for once, then waited on, not given up again and again"
+	desc = "Bot Shift fin1205b run7, Jean Kovac: fresh out of the cloner with no card, it set off for its old body in Genetics and gave up for no way there, four times in three minutes. Here the body is behind a door its card doesn't open, and the wait between goes is run out for it every few seconds: it goes once, and then only looks for a way."
+	duty_type = /datum/bot_duty/reclaim_belongings
+	job = "Assistant"
+	time_limit = 20 SECONDS
+	layout = list(
+		"##########",
+		"#B...D.k.#",
+		"##########")
+	var/mob/living/carbon/human/body
+	var/next_rerun = 0
+
+/datum/bot_scenario/duty/reclaim_shut_off/setup()
+	for(var/obj/machinery/door/airlock/A in placed["D"])
+		A.req_access = list(ACCESS_CAPTAIN)
+	body = stand_in(first_marker("k"), "Old Body")
+	body.equip_to_slot_or_del(new /obj/item/clothing/gloves/color/black(body), ITEM_SLOT_GLOVES)
+
+/datum/bot_scenario/duty/reclaim_shut_off/post_spawn()
+	..()
+	brain.old_body = body
+	brain.reclaim_tries = 0
+	brain.next_reclaim_time = 0
+
+/datum/bot_scenario/duty/reclaim_shut_off/proc/give_ups()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/reclaim_belongings"))
+			.++
+
+/datum/bot_scenario/duty/reclaim_shut_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(give_ups() > 1)
+		fail_reason = "set off for its old body and gave up [give_ups()] times, with no way to it"
+		return BOT_GYM_FAIL
+	if(world.time >= next_rerun) //the 45 s between goes and the goal's rest, run out
+		next_rerun = world.time + 3 SECONDS
+		brain.next_reclaim_time = 0
+		brain.give_up_rests = null
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/reclaim_shut_off/on_timeout()
+	if(!give_ups())
+		fail_reason = "never went for its old body (nothing tested)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

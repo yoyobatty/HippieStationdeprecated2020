@@ -370,6 +370,67 @@
 	GLOB.bot_cargo_strays -= crate
 	return ..()
 
+/// The supply office of the arena's own: find_cargo_console() takes only one in Cargo.
+/area/quartermaster/bot_gym_office
+	name = "Bot Gym supply office"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/datum/bot_scenario/duty/cargo_console_shut_off
+	name = "cargo: a supply console it has no way to is left alone, not set off for and given up"
+	desc = "Bot Shift fin1205b run7, Pogo: with no card it was covering Cargo, and went for the two supply consoles by turns, giving each up at once for no path, seven times in seven minutes. The console is behind a Cargo door and the bot has no card. An order's due: it looks, finds no way to it, and leaves it."
+	duty_type = /datum/bot_duty/cargo
+	job = "Cargo Technician"
+	time_limit = 30 SECONDS
+	layout = list(
+		"##########",
+		"#B...Dqqq#",
+		"#....#qqq#",
+		"##########")
+	var/obj/machinery/computer/cargo/console
+	var/saved_balance
+	var/saved_last_order
+
+/datum/bot_scenario/duty/cargo_console_shut_off/setup()
+	for(var/obj/machinery/door/airlock/A in placed["D"])
+		A.req_access = list(ACCESS_CARGO)
+	var/area/office = new /area/quartermaster/bot_gym_office
+	for(var/turf/T as anything in markers["q"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		office.contents += T
+		T.change_area(old_area, office)
+	console = new(first_marker("q"))
+	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
+	if(budget)
+		saved_balance = budget.account_balance
+		budget.account_balance = 50000 //an order's affordable: the round gets as far as the console
+	saved_last_order = GLOB.bot_cargo_last_order
+	GLOB.bot_cargo_last_order = 0
+
+/datum/bot_scenario/duty/cargo_console_shut_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/work_cargo_console"))
+			fail_reason = "set off for the console and gave it up"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/cargo_console_shut_off/on_timeout()
+	if(!(LAZYACCESS(brain.cargo_blocked, console) > world.time))
+		fail_reason = "never looked at the console (setup?)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/cargo_console_shut_off/release_run()
+	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
+	if(budget && !isnull(saved_balance))
+		budget.account_balance = saved_balance
+	GLOB.bot_cargo_last_order = saved_last_order
+	return ..()
+
 /// rc-sweep=1: from 2:00 every requests console on the station sends a test message to Cargo Bay, one a second, and the ones that get
 /// no answer from the message server are named. On Box Station none could: its map had the bare message server, which calibrates for
 /// 15 minutes and isn't linked to the network, where the other maps have the preset.

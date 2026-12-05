@@ -2021,8 +2021,10 @@
 		return BOT_GYM_FAIL
 	if(world.time - start_time < 15 SECONDS)
 		return BOT_GYM_PENDING
-	if(!tray_give_ups())
-		fail_reason = "never went for a tray (nothing tested)"
+	// None at all is better still: shut in (its corner is a few tiles), the round looks for a way first and leaves the trays be
+	// (goals/tend_hydroponics.dm try_botany_round(), fin1205b run2).
+	if(!tray_give_ups() && !brain.is_shut_in())
+		fail_reason = "never went for a tray, and not shut in (nothing tested)"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
@@ -2500,6 +2502,55 @@
 		if(brain.is_useful_item(cup))
 			fail_reason = "an empty paper cup counted worth taking on a stroll"
 			return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A Head of Personnel handed a scientist's card back at the window and took it up again on its next stroll a moment later, with the
+/// scientist stood there; the Warden took it off the HoP, and the scientist went the rest of the shift with no ID (Bot Shift fin1205c run1,
+/// Devon Whitfield). Somebody else's card is no find while they're in sight or it's left out for the HoP (bot_card_spoken_for(), bot_items.dm).
+/datum/bot_scenario/blockers/card_owner_in_sight
+	name = "blockers: a stroll leaves somebody's ID alone with them in sight, or left out for the HoP"
+	desc = "Three ID cards on the floor by it: one its owner is stood beside, one left out for the HoP to change, and one nobody's about for. Only the last is worth picking up."
+	job = "Head of Personnel"
+	time_limit = 5 SECONDS
+	layout = list(
+		"###########",
+		"#B.k.p.n.a#",
+		"###########")
+
+/datum/bot_scenario/blockers/card_owner_in_sight/setup()
+	var/obj/item/card/id/C = new(first_marker("k"))
+	C.registered_name = "Devon Ownerby"
+	place("k", C)
+	var/obj/item/card/id/lost = new(first_marker("n"))
+	lost.registered_name = "Lee Nowhere"
+	place("n", lost)
+	var/obj/item/card/id/left = new(first_marker("a"))
+	left.registered_name = "Sam Waiting"
+	place("a", left)
+
+/datum/bot_scenario/blockers/card_owner_in_sight/post_spawn()
+	stand_in(first_marker("p"), "Devon Ownerby")
+
+/datum/bot_scenario/blockers/card_owner_in_sight/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/card_owner_in_sight/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!brain.is_useful_item(first_placed("n")))
+		fail_reason = "a lost ID with nobody about not worth picking up either (nothing tested)"
+		return BOT_GYM_FAIL
+	if(brain.is_useful_item(first_placed("k")))
+		fail_reason = "picked up Devon Ownerby's ID with Devon stood beside it"
+		return BOT_GYM_FAIL
+	// Made and gone in this one check: a transfer left in the list would send other arenas' HoPs after it
+	var/datum/bot_transfer/T = new(first_placed("a"), "Cook", null)
+	var/taken = brain.is_useful_item(first_placed("a"))
+	T.done = TRUE
+	GLOB.bot_transfers -= T
+	if(taken)
+		fail_reason = "picked up a card left out for the HoP"
+		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
 /// A miner up from a trip that came to nothing rests a while before going down again (note_trip_home(), goals/mining.dm), and was dressed
@@ -3241,3 +3292,115 @@
 		fail_reason = "left the cell by its door, not the trapdoor, at [here.x],[here.y]"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Bot Shift fin1205b run10, Corey Ishikawa: on his way into the Brig for his own prisoner, an officer walked into a colleague's prisoner,
+/// cuffed and being led through the Holding Cell's doorway, three times in a twentieth of a second, and gave the walk up. Nobody pushes
+/// past a prisoner being led (living.dm MobBump()), and they're on their way: the walk waits on them (escort_waits_on(), bot_movement.dm).
+/datum/bot_scenario/blockers/escort_in_doorway
+	name = "blockers: a prisoner being led through a doorway is waited on, not given up on"
+	desc = "A one-wide doorway with a man in cuffs stood in it, held by somebody just past it. The bot walks to the far side through the doorway. After five seconds the two walk on out of the way. The bot waits on them in the doorway, and gets there without giving the walk up."
+	max_goal_attempts = 1
+	time_limit = 25 SECONDS
+	layout = list(
+		"###########",
+		"#B........#",
+		"#.........#",
+		"#####p#####",
+		"#....k....#",
+		"#.........#",
+		"#....G....#",
+		"###########")
+	var/mob/living/carbon/human/leader
+	var/mob/living/carbon/human/prisoner
+	var/steps_left = 3
+
+/datum/bot_scenario/blockers/escort_in_doorway/post_spawn()
+	prisoner = stand_in(first_marker("p"), "Pat Cuffed")
+	prisoner.handcuffed = new /obj/item/restraints/handcuffs(prisoner)
+	prisoner.update_handcuffed()
+	leader = stand_in(first_marker("k"), "Lee Escort")
+	leader.start_pulling(prisoner)
+	gym_after(5 SECONDS, CALLBACK(src, PROC_REF(walk_on)))
+
+/// The two walk on east, out of the way, a step at a time
+/datum/bot_scenario/blockers/escort_in_doorway/proc/walk_on()
+	if(result != BOT_GYM_PENDING || QDELETED(leader) || steps_left-- <= 0)
+		return
+	log_line("the escort walks on")
+	step(leader, EAST)
+	gym_after(5, CALLBACK(src, PROC_REF(walk_on)))
+
+/datum/bot_scenario/blockers/escort_in_doorway/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(prisoner.pulledby != leader && steps_left > 0)
+		fail_reason = "setup: the prisoner isn't held"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/gym_reach"))
+		fail_reason = "gave the walk up at the prisoner in the doorway"
+		return BOT_GYM_FAIL
+	if(get_turf(bot) == first_marker("G"))
+		if(!bot_transcript_said("waiting for them to pass"))
+			fail_reason = "got there without meeting them in the doorway: the test's timing is off"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Bot Shift fin1205b run6, Parker Osei: shut in Hydroponics by a fire's firelocks, a roboticist took the firelock in the kitchen's counter
+/// (a reinforced table between two windoors) for the way out. Nowhere beside it to stand and pry it from, the walk there was given up four
+/// times running. A firelock counts only if it can be reached by hand from in here (firelock_shutting_me_in(), goals/acquire_tool.dm). A
+/// direct check, with a plain firelock in a doorway for the other half (firelock_shut_in/plain).
+/datum/bot_scenario/blockers/firelock_shut_in
+	name = "blockers: shut in, a firelock in a counter between two windoors isn't taken for the way out"
+	desc = "A room whose only way out is a counter: a reinforced table, a shut windoor on each side, a firelock down. Shut in, the bot doesn't take that firelock for one it could pry its way out through."
+	time_limit = 10 SECONDS
+	layout = list(
+		"#######",
+		"#.....#",
+		"#..B..#",
+		"#.....#",
+		"###k###",
+		"#.....#",
+		"#######")
+	/// The counter's windoors, or a plain doorway's firelock alone
+	var/counter = TRUE
+
+/datum/bot_scenario/blockers/firelock_shut_in/setup()
+	var/turf/T = first_marker("k")
+	if(counter)
+		new /obj/structure/table/reinforced(T)
+		for(var/side in list(NORTH, SOUTH))
+			var/obj/machinery/door/window/W = new /obj/machinery/door/window/eastleft(T)
+			W.setDir(side)
+			W.req_access = list(ACCESS_CAPTAIN)
+	var/obj/machinery/door/firedoor/F = place("k", new /obj/machinery/door/firedoor(T))
+	F.close()
+
+/datum/bot_scenario/blockers/firelock_shut_in/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/firelock_shut_in/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/firedoor/F = first_placed("k")
+	if(world.time < start_time + 2 SECONDS || F.operating)
+		return BOT_GYM_PENDING //the firelock coming down
+	if(!F.density)
+		fail_reason = "setup: the firelock isn't down"
+		return BOT_GYM_FAIL
+	if(!brain.is_shut_in())
+		fail_reason = "setup: not shut in"
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/firedoor/found = brain.firelock_shutting_me_in()
+	if(counter && found)
+		fail_reason = "took the counter's firelock for the way out"
+		return BOT_GYM_FAIL
+	if(!counter && found != F)
+		fail_reason = "didn't take the doorway's firelock for the way out"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/blockers/firelock_shut_in/plain
+	name = "blockers: shut in, a firelock down in a plain doorway is taken for the way out"
+	desc = "As the counter, but the doorway holds only the firelock: that one is a way out to pry."
+	counter = FALSE

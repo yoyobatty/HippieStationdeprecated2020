@@ -798,6 +798,12 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 /datum/bot_brain/proc/goal_is_resting(datum/bot_goal/goal)
 	return give_up_rests && !goal.never_rests && world.time < LAZYACCESS(give_up_rests, goal.give_up_key())
 
+/// goal_is_resting() for a goal of goal_type on target, before there's a goal to ask: a finder passes over what that goal would be turned down
+/// on. A bartender started a drink every few seconds for a glass from the Booze-O-Mat it was resting from, and gave each up at its first step
+/// (fin1205b run11, Sam Delacroix).
+/datum/bot_brain/proc/goal_type_resting_on(goal_type, atom/target)
+	return give_up_rests && world.time < LAZYACCESS(give_up_rests, "[goal_type] [REF(target)]")
+
 /// Back to wandering (or to the fight it was in before the goal), the walk stopped and the claim let go. A goal parked for a tool fetch is resumed.
 /datum/bot_brain/proc/end_goal()
 	// The goal that just ended may still have an active pursuit in flight (a move_to

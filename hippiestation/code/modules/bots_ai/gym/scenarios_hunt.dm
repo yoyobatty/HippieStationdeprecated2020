@@ -224,6 +224,77 @@
 	return BOT_GYM_PASS
 
 // ---------------------------------------------------------------------------------------------
+// A mark behind a door the killer can't open (goals/robust.dm close_in, BOT_ROBUST_WAIT_OUT)
+// ---------------------------------------------------------------------------------------------
+
+/// The mark in a room with a Brig door, seen through its window. The killer has no ID.
+/datum/bot_scenario/shut_out_mark
+	time_limit = 40 SECONDS
+	kit_hands = list(/obj/item/kitchen/knife)
+	layout = list(
+		"###########",
+		"#.........#",
+		"#B........#",
+		"#.....o...#",
+		"####wwDww##",
+		"#.....k...#",
+		"###########")
+	var/mob/living/carbon/human/mark
+	/// When the goal was handed over
+	var/goal_at = 0
+
+/datum/bot_scenario/shut_out_mark/setup()
+	for(var/obj/machinery/door/airlock/A in placed["D"])
+		A.req_access = list(ACCESS_BRIG)
+
+/datum/bot_scenario/shut_out_mark/post_spawn()
+	mark = stand_in(first_marker("k"), "Officer Mark")
+
+/datum/bot_scenario/shut_out_mark/make_goal()
+	if(!goal_at)
+		goal_at = world.time
+	return new /datum/bot_goal/traitor_kill/robust(null, mark)
+
+/datum/bot_scenario/shut_out_mark/proc/gave_up()
+	return bot_transcript_said("giving up on /datum/bot_goal/traitor_kill/robust")
+
+/datum/bot_scenario/shut_out_mark/waits
+	name = "hunt: a robust killer waits for its mark to come out of a room it can't get into"
+	desc = "A traitor went for four officers by turns, giving each up the moment they stepped through a door it couldn't open (the Brig, the checkpoint, maintenance) and trying again a minute later: 22 give-ups in 27 minutes, nobody hurt (Bot Shift fin1205b run1, Blake Ferreira). Its mark is behind a Brig door, in sight through the window, and comes out eight seconds in: it waits for them, and goes for them when they do."
+
+/datum/bot_scenario/shut_out_mark/waits/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(gave_up())
+		fail_reason = "gave up on them while they were behind the door"
+		return BOT_GYM_FAIL
+	if(goal_at && isturf(mark.loc) && mark.loc != first_marker("o") && world.time > goal_at + 8 SECONDS && get_area(mark) == get_area(first_marker("k")) && mark.health >= mark.maxHealth)
+		log_line("the mark comes out")
+		mark.forceMove(first_marker("o"))
+	if(mark.health < mark.maxHealth)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/shut_out_mark/stays_in
+	name = "hunt: a robust killer whose mark stays shut in gives up after a wait and leaves them alone for longer"
+	desc = "The same, but the mark stays in. It gives them up after the wait, not at once, and leaves them alone for the longer rest (BOT_ROBUST_BLOCKED_REST), not the minute after a lost chase."
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/shut_out_mark/stays_in/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!gave_up())
+		return BOT_GYM_PENDING
+	if(world.time < goal_at + 25 SECONDS)
+		fail_reason = "gave up on them [DisplayTimeText(world.time - goal_at)] in, without waiting"
+		return BOT_GYM_FAIL
+	var/rest = LAZYACCESS(brain.robust_rested, WEAKREF(mark)) - world.time
+	if(rest < 3 MINUTES)
+		fail_reason = "left them alone for [DisplayTimeText(max(rest, 0))], not the longer rest"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
 // Cutting a runner off (foundation/hunt.dm cut_off_point())
 // ---------------------------------------------------------------------------------------------
 // The decision itself: a gym bot runs ten tiles a second and catches anybody it chases at once, so it's asked straight out where it would

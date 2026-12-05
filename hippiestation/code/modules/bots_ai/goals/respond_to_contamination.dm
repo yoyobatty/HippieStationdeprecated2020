@@ -127,6 +127,10 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 			continue
 		if(AA.danger_level < 2 || bot_air_meant_to_be_bad(AA) || is_failed_atmos_part(AA))
 			continue
+		// Not a dead one: its reading is the last it took before the power went, and its mode runs nothing. A Chief Engineer in a fire pried
+		// its way into the Captain's Office for one, twice, and couldn't so much as unlock it (fin1205b run5, Jean Kovac).
+		if(AA.stat & (NOPOWER|BROKEN))
+			continue
 		var/dist = get_dist(bot_turf, AA)
 		if(!best || dist < best_dist)
 			best = AA
@@ -144,7 +148,7 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 			continue
 		if(AA.mode != 8) //AALARM_MODE_CONTAMINATED
 			continue
-		if(AA.danger_level > 0 || is_failed_atmos_part(AA))
+		if(AA.danger_level > 0 || is_failed_atmos_part(AA) || (AA.stat & (NOPOWER|BROKEN)))
 			continue
 		return AA
 	return null
@@ -215,6 +219,7 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 	if(!AA || QDELETED(AA))
 		return GOAL_STEP_FAIL
 	if(!bot.owner.Adjacent(AA))
+		bot_log(bot, "not next to [AA] at [bot_coord(get_turf(AA))] - can't reach the panel")
 		return GOAL_STEP_FAIL
 	// What a player does: looks at it, and if the panel is locked, alt-clicks it with the ID (togglelock(): only an ID the alarm is set for). Without
 	// that ID it can't touch the mode (a Station Engineer's card doesn't open Atmospherics' alarms): it says so once, to Engineering, and leaves the
@@ -227,7 +232,8 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 	var/was_locked = AA.locked
 	if(was_locked)
 		if(AA.stat & (NOPOWER|BROKEN))
-			return GOAL_STEP_FAIL //dead: nothing to unlock
+			bot_log(bot, "[AA] is dead - nothing to unlock")
+			return GOAL_STEP_FAIL
 		AA.togglelock(bot.owner)
 		if(AA.locked)
 			bot_log(bot, "[AA] is locked and my ID doesn't open it")

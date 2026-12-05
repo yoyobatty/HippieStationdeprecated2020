@@ -1159,9 +1159,16 @@
 	if(!length(stock))
 		fail_reason = "no seeds kept: the potency-60 plant bore nothing"
 		return BOT_GYM_FAIL
-	var/obj/item/seeds/first = stock[1]
-	if(first.potency != 60) //the one piece it bore gives a few seeds and the rest are made up from the next best: the best come first
-		fail_reason = "its best seed is potency [first.potency]: the plant that bore nothing was left out"
+	//the one piece it bore gives a few seeds and the rest are made up from the next best: the best come first
+	//planting takes a seed out of the stock, and under load the check can come after the potency-60 one is in a tray: look there too
+	var/best = 0
+	for(var/obj/item/seeds/S in stock)
+		best = max(best, S.potency)
+	for(var/obj/machinery/hydroponics/H in L.vars["trays"])
+		if(H.myseed)
+			best = max(best, H.myseed.potency)
+	if(best != 60)
+		fail_reason = "its best seed is potency [best]: the plant that bore nothing was left out"
 		return BOT_GYM_FAIL
 	log_line("SWEEP no-yield mutant: diethylamine, then a harvest, and its seeds are the stock")
 	return BOT_GYM_PASS

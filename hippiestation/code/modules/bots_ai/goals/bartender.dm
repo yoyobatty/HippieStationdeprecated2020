@@ -115,14 +115,14 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G as anything in bot_instances_of(/obj/item/reagent_containers/food/drinks/drinkingglass))
 		if(!isturf(G.loc) || !in_bar(G) || G.reagents.total_volume || istype(G, /obj/item/reagent_containers/food/drinks/drinkingglass/shotglass) || !knows_of_in_room(G)) //what it knows of, or can see round the bar (bot_knowledge.dm)
 			continue
-		if(LAZYACCESS(bar_blocked, G.loc) <= world.time)
+		if(LAZYACCESS(bar_blocked, G.loc) <= world.time && !goal_type_resting_on(/datum/bot_goal/fetch_glass, G))
 			glasses[G] = get_dist(owner, G)
 	. = nearest_reachable_bar_thing(glasses)
 	if(.)
 		return
 	var/list/vendors = list()
 	for(var/obj/machinery/vending/boozeomat/V as anything in bot_instances_of(/obj/machinery/vending/boozeomat))
-		if(!in_bar(V) || V.panel_open || (V.stat & (BROKEN|NOPOWER)) || LAZYACCESS(bar_blocked, V.loc) > world.time || !length(vendor_stock(V, list(/obj/item/reagent_containers/food/drinks/drinkingglass))))
+		if(!in_bar(V) || V.panel_open || (V.stat & (BROKEN|NOPOWER)) || LAZYACCESS(bar_blocked, V.loc) > world.time || !length(vendor_stock(V, list(/obj/item/reagent_containers/food/drinks/drinkingglass))) || goal_type_resting_on(/datum/bot_goal/fetch_glass, V))
 			continue
 		vendors[V] = get_dist(owner, V)
 	return nearest_reachable_bar_thing(vendors)

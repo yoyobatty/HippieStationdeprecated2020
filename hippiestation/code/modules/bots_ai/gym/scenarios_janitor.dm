@@ -291,3 +291,41 @@
 		fail_reason = "the light fixture is gone"
 		return BOT_GYM_FAIL
 	return fixture.status == LIGHT_OK ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Bot Shift fin1205b run8, Remy Thackeray: stocking up on patches at the NanoMed, a mop in one hand and a crowbar in the other, a janitor set
+/// the mop down for a burn patch and walked off with both hands full, never back for it: every mess for three minutes after was given up,
+/// "nowhere to get a mop". An errand's own pick-up may set the mop down; a stock-up of patches may not (make_room_for_item(), bot_items.dm).
+/datum/bot_scenario/janitor_stock_up_keeps_mop
+	name = "janitor: stocking up on patches with a mop and a crowbar in its hands and a full bag, it keeps hold of the mop"
+	desc = "A power gamer's stock-up at a NanoMed, mop in one hand, crowbar in the other, no room in the bag. It goes without the patches rather than set the mop down."
+	job = "Janitor"
+	time_limit = 20 SECONDS
+	max_goal_attempts = 1
+	kit_hands = list(/obj/item/crowbar, /obj/item/mop)
+	kit_backpack = list(/obj/item/extinguisher, /obj/item/extinguisher, /obj/item/extinguisher, /obj/item/extinguisher, /obj/item/extinguisher, /obj/item/extinguisher, /obj/item/extinguisher)
+	layout = list(
+		"#######",
+		"#B.n..#",
+		"#######")
+
+/datum/bot_scenario/janitor_stock_up_keeps_mop/setup()
+	place("n", new /obj/machinery/vending/medical(first_marker("n")))
+
+/datum/bot_scenario/janitor_stock_up_keeps_mop/post_spawn()
+	give_job_id(list(ACCESS_JANITOR, ACCESS_MEDICAL))
+
+/datum/bot_scenario/janitor_stock_up_keeps_mop/make_goal()
+	return new /datum/bot_goal/patch_up/power(first_placed("n"))
+
+/datum/bot_scenario/janitor_stock_up_keeps_mop/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("setting the mop down"))
+		fail_reason = "set the mop down for a patch"
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("POWER: got") && !bot_transcript_said("giving up on /datum/bot_goal/patch_up/power"))
+		return BOT_GYM_PENDING
+	if(!(locate(/obj/item/mop) in bot.held_items))
+		fail_reason = "the mop isn't in hand after"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

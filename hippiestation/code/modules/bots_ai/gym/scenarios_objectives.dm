@@ -40,3 +40,40 @@
 	if(disk && length(disk.stored_research.researched_nodes) >= length(SSresearch.science_tech.researched_nodes))
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// Bot Shift fin1205b run10, Kai Lindqvist: the only lathe for the disk an autolathe there was no way to. The download "succeeded" in handing
+/// over to the print, the print was given up, and the download was taken up again at once, the same lathe, every few seconds. A disk print
+/// given up leaves the objective for a while, as the download's own give-up does (autolathe_print/tech_disk, goals/traitor_objectives.dm).
+/datum/bot_scenario/duty/traitor/download/lathe_walled_off
+	name = "traitor: the only lathe for a technology disk is an autolathe it can't get to, the download is left for a while, not tried again and again"
+	desc = "A download objective, no protolathe, and an autolathe walled in. The disk print is given up once, and the objective left; it used to be taken up and given up every few seconds."
+	time_limit = 30 SECONDS
+	layout = list(
+		"##########",
+		"#B.....###",
+		"#......#a#",
+		"#......###",
+		"##########")
+
+/datum/bot_scenario/duty/traitor/download/lathe_walled_off/setup()
+	place("a", new /obj/machinery/autolathe(first_marker("a")))
+
+/datum/bot_scenario/duty/traitor/download/lathe_walled_off/proc/print_give_ups()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/autolathe_print"))
+			.++
+
+/datum/bot_scenario/duty/traitor/download/lathe_walled_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(print_give_ups() > 1)
+		fail_reason = "gave the disk print up [print_give_ups()] times"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/traitor/download/lathe_walled_off/on_timeout()
+	if(!print_give_ups())
+		fail_reason = "never went for the autolathe"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

@@ -613,6 +613,38 @@
 	fail_reason = R ? "still holding the RPED" : "the RPED isn't on the table"
 	return BOT_GYM_FAIL
 
+/// The department's RPED full, and a print on the techfab it won't take (goals/rnd_bench.dm bot_print_rped_takes()): it isn't gone to collect.
+/datum/bot_scenario/duty/department_upgrades/rped_full
+	name = "upgrades: an engineer whose RPED is full doesn't go to collect a print it won't take"
+	desc = "Bot Shift fin1205b run11: Engineering's round went to put a pico-manipulator off the techfab into an RPED that was full, was refused, gave the round up, and two minutes later printed another and did the same, for eleven minutes (Harper Nwosu). Only Science's bench asked the RPED first. The RPED on the techfab holds fifty parts, a nano-manipulator waits beside it: it's left there."
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/duty/department_upgrades/rped_full/setup()
+	..()
+	var/turf/T = first_marker("y")
+	var/obj/item/storage/part_replacer/R = new(T)
+	for(var/i in 1 to 49)
+		new /obj/item/stock_parts/matter_bin(R)
+	new /obj/item/stock_parts/capacitor/adv(R)
+	new /obj/item/stock_parts/manipulator/nano(T)
+
+/datum/bot_scenario/duty/department_upgrades/rped_full/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/collect_prints") || bot_transcript_said("wouldn't take"))
+		fail_reason = "went to put a print into the full RPED"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/department_upgrades/rped_full/on_timeout()
+	var/obj/item/storage/part_replacer/R = locate() in first_marker("y")
+	if(!R)
+		R = locate() in bot.held_items
+	if(!R || length(R.contents) < 50)
+		fail_reason = "SETUP: the RPED isn't full ([R ? length(R.contents) : "none"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /// An APC that's on the grid as far as anyone can tell: an arena has no grid to power it.
 /obj/machinery/power/apc/bot_gym_on_grid
 

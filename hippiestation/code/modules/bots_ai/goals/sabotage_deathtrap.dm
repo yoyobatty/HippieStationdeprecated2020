@@ -121,7 +121,7 @@
 				return TRUE
 	return FALSE
 
-/// In a fight with somebody now down, stunned or cuffed, nobody else about: the fight's off and they're binned. TRUE if it's on that.
+/// In a fight with somebody now down, stunned or cuffed, nobody else about: the fight's off and they're binned. TRUE if it's on that (or the fight was called off for it).
 /datum/bot_brain/proc/try_deathtrap_on(mob/living/carbon/human/H)
 	if(!is_bot_traitor() || H.stat == DEAD || !isturf(H.loc) || H.buckled)
 		return FALSE
@@ -129,10 +129,18 @@
 		return FALSE
 	if(watched_by_anyone(list(H)))
 		return FALSE
+	// A fight that broke into a goal (a traitor_kill's strike) goes back to that goal once it's off, and assign_goal() turns the bin down
+	// with a goal on: disengaged and turned down, the fight went on with nobody to fight, a runtime three times in half a second (Bot
+	// Shift fin1205c run3, Perry Nakata). The goal it's on sees to them.
+	if(current_goal)
+		return FALSE
 	var/obj/machinery/disposal/bin/B = bin_for(H) //goals/disposals.dm
 	if(!B)
 		return FALSE
 	disengage_combat("into the trap with them")
 	bot_log(src, "DEATHTRAP: [H] is down - into [B] with them")
+	if(!assign_goal(new /datum/bot_goal/stuff_in_bin(H, B)))
+		bot_log(src, "DEATHTRAP: couldn't start on binning [H]")
+		return TRUE //the fight's off either way: handle_combat() has no attacker to go on with
 	bot_tally("deathtrap victims binned")
-	return assign_goal(new /datum/bot_goal/stuff_in_bin(H, B))
+	return TRUE

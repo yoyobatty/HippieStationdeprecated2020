@@ -221,14 +221,21 @@ GLOBAL_LIST_INIT(bot_kinds_in_name_only, list(
 	var/datum/bank_account/account = C?.registered_account
 	if(!account)
 		return FALSE
+	// The record vend_from() would press (vendor_stock(), goals/tend_hydroponics.dm): contraband on a hacked machine costs even its own
+	// department's staff. Two broke botanists, 34 cr on the card, set off for a 50 cr pack of fly amanita four times each and were turned
+	// down every time (Bot Shift fin1205b run4, Sasha Brennan, Corey Ishikawa).
+	var/list/records = vendor_stock(V, list(product))
+	var/datum/data/vending_product/R = length(records) ? records[1] : null
+	if(!R)
+		for(var/datum/data/vending_product/listed as anything in V.product_records)
+			if(listed.product_path == product)
+				R = listed
+				break
+	if(R && (R in V.hidden_records))
+		return account.account_balance >= (R.custom_premium_price || V.extra_price)
 	if(account.account_job && account.account_job.paycheck_department == V.payment_department)
 		return TRUE
-	var/price = V.default_price
-	for(var/datum/data/vending_product/R as anything in V.product_records)
-		if(R.product_path == product)
-			price = R.custom_price || V.default_price
-			break
-	return account.account_balance >= price
+	return account.account_balance >= (R?.custom_price || V.default_price)
 
 /datum/bot_strategy/buy_item/New(item_type)
 	. = ..()

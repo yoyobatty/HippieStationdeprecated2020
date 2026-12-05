@@ -368,6 +368,14 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 	if(!isturf(holder) && !istype(holder, /obj/structure/bodycontainer) && !istype(holder, /obj/structure/closet))
 		bot.old_body = null
 		return FALSE
+	// No way to it after the first go (that one asked to be let in, on_give_up()): looked at again now and then for a way, a door opened for
+	// it, not set off for and given up each time. A fresh clone with no card gave up on its body in Genetics four times in three minutes
+	// (fin1205b run7, Jean Kovac; run4, Drew Halvorsen).
+	if(bot.reclaim_tries && !bot.can_walk_lawfully_to(bot.old_body))
+		bot.next_reclaim_time = world.time + BOT_RECLAIM_GAP
+		if(++bot.reclaim_tries >= BOT_RECLAIM_TRIES)
+			bot.old_body = null
+		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/reclaim_belongings())
 
 /datum/bot_goal/reclaim_belongings

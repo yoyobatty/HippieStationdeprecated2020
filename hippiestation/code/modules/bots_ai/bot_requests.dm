@@ -843,6 +843,10 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 /// The door of the caller's room this bot would open: one its ID opens, that it can walk up to, and that leads somewhere (bot_room_beyond()).
 /datum/bot_request_kind/let_out/proc/door_for(datum/bot_brain/bot, datum/bot_request/R)
 	var/mob/living/who = R.caller_ref?.resolve()
+	// Not a prisoner out of their cell, whoever's asking: being booked, or serving with the timer running. An officer let a prisoner out of
+	// Cell 3 the moment the timer started, on the call they'd made while being booked (fin1205b run6, Sam Delacroix).
+	if(ishuman(who) && (bot.brigged_by_another(who) || bot.is_in_active_cell(who)))
+		return null
 	for(var/obj/machinery/door/D as anything in R.detail)
 		if(!helper_opens(bot, D) || !bot_room_beyond(D, who))
 			continue
@@ -1236,6 +1240,10 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return FALSE
 	if(owner.handcuffed || owner.bot_life_sentence || is_in_active_cell(owner) || (!is_station_level(owner.z) && !gym_asks_out))
 		return FALSE //there on purpose, as far as anybody else is concerned (a Bot Gym arena isn't on a station level: a scenario about being shut in sets gym_asks_out)
+	// Being booked: uncuffed in the cell a moment before the officer starts the timer. "I can't get the door open from in here" went out
+	// then, and another officer came and let the prisoner out of Cell 3 (fin1205b run6, Sam Delacroix).
+	if(brigged_by_another(owner))
+		return FALSE
 	// On its way out by itself: over to a firelock to pry, or after a crowbar to pry one with (try_pry_my_way_out(), goals/acquire_tool.dm).
 	// Not a call on the radio for somebody to come and open up as well: the next look round came while it walked over to the firelock,
 	// and "I can't get the door open from in here" went out with the crowbar in its hand (gym "with a crowbar in its pocket").

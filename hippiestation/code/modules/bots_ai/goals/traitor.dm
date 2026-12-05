@@ -779,9 +779,13 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	S.steps = list(new /datum/bot_step/traitor_arm(), new /datum/bot_step/paced/stalk(), new /datum/bot_step/paced/strike())
 	return list(S)
 
-/// Parks the objective BOT_TRAITOR_PARK and puts the sword away.
+/// Parks the objective and puts the sword away: BOT_TRAITOR_PARK, and longer for each go in a row that's come to nothing, as a steal does. A
+/// lawyer after an officer in Brig Control, a door it couldn't open, went for them every two minutes (fin1205b run12, Morgan Vance).
 /datum/bot_goal/traitor_kill/on_give_up(datum/bot_brain/bot)
-	LAZYSET(bot.objectives_parked, objective, world.time + BOT_TRAITOR_PARK)
+	var/fails = LAZYACCESS(bot.objective_fails, objective) + 1
+	if(objective)
+		LAZYSET(bot.objective_fails, objective, fails)
+	LAZYSET(bot.objectives_parked, objective, world.time + BOT_TRAITOR_PARK * min(fails, BOT_TRAITOR_PARK_STEPS))
 	bot.put_sword_away(sword)
 
 /datum/bot_strategy/traitor_kill/is_feasible(datum/bot_brain/bot)
