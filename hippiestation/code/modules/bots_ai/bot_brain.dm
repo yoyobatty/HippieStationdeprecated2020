@@ -1222,12 +1222,14 @@
 				stroll_pickup(target) //bot_items.dm: nothing it carries set down for it
 			else
 				bot_log(src, "couldn't reach item [target] @ [bot_coord(get_turf(target))][last_path_fail_reason ? " ([last_path_fail_reason])" : ""]")
+				note_stroll_pick_failed(target) //bot_items.dm
 				try_next_wander_candidate()
 		if("locker")
 			if(success)
 				try_open_locker(target)
 			else
 				bot_log(src, "couldn't reach locker [target] @ [bot_coord(get_turf(target))][last_path_fail_reason ? " ([last_path_fail_reason])" : ""]")
+				note_stroll_pick_failed(target) //bot_items.dm
 				try_next_wander_candidate()
 		if("goal")
 			on_goal_pursuit_finished(target, success)

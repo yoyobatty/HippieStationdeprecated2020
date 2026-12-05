@@ -491,3 +491,48 @@
 		return BOT_GYM_FAIL
 	log_line("opened the valve [opened] time\s, [bot.internal ? "still open" : "shut"] at the end")
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A stroll's pick that it found no way to
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205b run10, Dana Petrov (Scientist): set off for the same pair of science goggles in R&D 89 times in two minutes of the log's
+/// clock, each a route search for "no path found"; others nine times for one locker. A stroll's pick-up or locker that it found no way to is
+/// let be for a while now (note_stroll_pick_failed(), bot_items.dm). Here a crowbar and a locker in a room the other side of a window, and the
+/// stroll's own choice (find_item_goal()) asked for once a second, as handle_wander() does on 25% of its strolls.
+/datum/bot_scenario/bm8core/stroll_pick_unreachable
+	name = "core: a crowbar and a locker it strolled for and found no way to aren't set off for again a moment later"
+	desc = "A crowbar on the floor and a locker in a room it can see into through a window and has no way to. It sets off for each once, finds no way, and leaves them be."
+	time_limit = 25 SECONDS
+	layout = list(
+		"#########",
+		"#B..W.cL#",
+		"#########")
+	var/picks = 0
+
+/datum/bot_scenario/bm8core/stroll_pick_unreachable/make_goal()
+	return null
+
+/datum/bot_scenario/bm8core/stroll_pick_unreachable/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!brain.pursuing_kind)
+		var/atom/goal = brain.find_item_goal()
+		if(goal)
+			picks++
+			brain.pursue(goal, istype(goal, /obj/structure/closet) ? "locker" : "item")
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm8core/stroll_pick_unreachable/on_timeout()
+	var/failed = 0
+	for(var/line in transcript)
+		if(findtext(line, "couldn't reach item") || findtext(line, "couldn't reach locker"))
+			failed++
+	if(!failed)
+		fail_reason = "setup: it never set off for either (nothing tested)"
+		return BOT_GYM_FAIL
+	if(failed > 2)
+		fail_reason = "set off for what it had no way to [failed] times in 25 s (picked [picks] times)"
+		return BOT_GYM_FAIL
+	log_line("set off for what it had no way to [failed] time\s")
+	return BOT_GYM_PASS
