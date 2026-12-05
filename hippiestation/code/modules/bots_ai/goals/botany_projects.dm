@@ -601,8 +601,9 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 
 /// Takes the box of plant data disks out of a Hydroponics locker (or loose disks off a table).
 /datum/bot_brain/proc/get_disks_goal()
+	glance_at_items()
 	for(var/obj/item/disk/plantgene/D as anything in bot_instances_of(/obj/item/disk/plantgene))
-		if(isturf(D.loc) && !D.gene && !D.read_only && botany_in_reach(D))
+		if(isturf(D.loc) && !D.gene && !D.read_only && botany_in_reach(D) && knows_of(D)) //a disk it has seen, or the map put there (bot_knowledge.dm): not any lying anywhere in the bay
 			return new /datum/bot_goal/botany_project_errand/botany_pickup(D)
 	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet))
 		if(!botany_in_reach(C) || (C.locked && !C.allowed(owner)))
