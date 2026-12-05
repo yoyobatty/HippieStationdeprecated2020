@@ -1038,7 +1038,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		var/list/held_before = list()
 		for(var/obj/item/H in owner.held_items)
 			held_before += H
-		S.climb_structure(owner)
+		var/climbed = S.climb_structure(owner)
 		// Wait out the climb stun RIGHT HERE and pick everything back up before the bot
 		// takes another step. This used to be a delayed timer that gave up if the bot had
 		// already wandered off - and the pursuit resumed walking the instant the stun
@@ -1050,6 +1050,12 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			sleep(2)
 			waited_for_grip += 2
 		recover_dropped_tools(get_turf(owner), held_before)
+		// Not over it (a windoor on the table shut on its side, somebody stood on it): a failure to get past it like any other, three and the
+		// walk is given up (handle_blocker_failure()). Counted as cleared, a Warden put behind Robotics' delivery desk climbed at the table
+		// 76 times in 7 minutes, never getting on it (batch atl_after run2, Cam Oyelaran).
+		if(!climbed)
+			bot_log(src, "couldn't get over [S]")
+			return FALSE
 		return TRUE
 	// A crate or a locker in the way: open, it's no obstacle (an open closet isn't dense), and that's how anybody gets past one. A
 	// security officer that had climbed on to a table in a maintenance corner stood there for ten minutes, the crate between it
