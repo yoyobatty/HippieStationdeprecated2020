@@ -251,9 +251,12 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 /// wedges waiting there aren't what the crew is to be offered.
 /datum/bot_brain/proc/dishes_on_counter()
 	. = 0
+	var/obj/structure/table/laid_out = engine_prep_table()
+	if(laid_out == engine_serving_table())
+		laid_out = null
 	for(var/obj/item/reagent_containers/food/snacks/F in kitchen_census())
 		if(!QDELETED(F) && isturf(F.loc) && is_edible_now(F) && (locate(/obj/structure/table) in F.loc))
-			if(engine_prep && engine_prep != engine_serving && F.loc == engine_prep.loc)
+			if(laid_out && F.loc == laid_out.loc)
 				continue
 			.++
 

@@ -391,7 +391,7 @@ GLOBAL_LIST_EMPTY(bot_ways_by_path)
 /// A bowl, a tool or a carton on the prep table is still a source when it's wanted in hand (the other callers pass no `counted`).
 /datum/bot_brain/proc/engine_source_for_item(path, list/blacklist, obj/structure/table/prep, list/counted)
 	var/datum/bot_cook_source/S
-	var/obj/structure/table/serving = engine_serving || find_serving_table()
+	var/obj/structure/table/serving = engine_serving_table() || find_serving_table()
 	var/atom/best
 	var/best_dist
 	var/list/census = kitchen_census() //goals/cook.dm
@@ -470,7 +470,7 @@ GLOBAL_LIST_EMPTY(bot_ways_by_path)
 /// Where the cook would get a reagent from: a container of it lying in the kitchen, in a closet, on sale; or the sink, for water.
 /datum/bot_brain/proc/engine_source_for_fluid(reagent_path, obj/structure/table/prep)
 	var/datum/bot_cook_source/S
-	var/obj/structure/table/serving = engine_serving || find_serving_table()
+	var/obj/structure/table/serving = engine_serving_table() || find_serving_table()
 	var/atom/best
 	var/best_dist
 	for(var/obj/item/reagent_containers/RC in kitchen_census()) //goals/cook.dm
@@ -553,7 +553,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	. = list()
 	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet/secure_closet/freezer))
 		. += C
-	var/obj/structure/table/prep = engine_plan_prep && !QDELETED(engine_plan_prep) ? engine_plan_prep : (engine_prep && !QDELETED(engine_prep) ? engine_prep : find_prep_table())
+	var/obj/structure/table/prep = engine_plan_prep_table() || engine_prep_table() || find_prep_table()
 	for(var/obj/structure/closet/crate/C in kitchen_census()) //goals/cook.dm
 		if(!QDELETED(C) && (!prep || get_dist(C, prep) <= 6)) //one that's been brought up to the prep table, not one that's sat in the corner of the room it was left in
 			. += C
@@ -582,14 +582,24 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	var/list/engine_missing_all
 	/// Counts the plans worked out, so a memo from one plan isn't read in the next.
 	var/engine_plan_id = 0
-	/// The prep table the plan in hand is for
-	var/obj/structure/table/engine_plan_prep
+	/// The prep table the plan in hand is for. These three tables are weak references: a table taken apart mid-shift was kept (and used, as
+	/// a serving table that wasn't there) by a strong one till the cook's next dish (engine_serving_table() and the others give it back, or null).
+	var/datum/weakref/engine_plan_prep_ref
 	/// While a way is being planned: the reagents it pours, so a glass with some of them left in it is one to use again
 	var/list/engine_glass_allowed
 	/// The table this cook is serving on, for as long as it's on a dish: the one that has fewest plates changes as it works
-	var/obj/structure/table/engine_serving
+	var/datum/weakref/engine_serving_ref
 	/// And the one it's laying ingredients out on
-	var/obj/structure/table/engine_prep
+	var/datum/weakref/engine_prep_ref
+
+/datum/bot_brain/proc/engine_plan_prep_table()
+	return engine_plan_prep_ref?.resolve()
+
+/datum/bot_brain/proc/engine_serving_table()
+	return engine_serving_ref?.resolve()
+
+/datum/bot_brain/proc/engine_prep_table()
+	return engine_prep_ref?.resolve()
 
 /// Whether the kitchen has a machine of a kind that works: not broken, not dirty, not unplugged. One that somebody else is using this minute
 /// is still one (the cook waits its turn); find_kitchen_machine() (goals/cook.dm) is the one that's free now.
@@ -913,7 +923,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 	bot_cookbook_init()
 	engine_missing = null
 	engine_missing_all = null
-	engine_plan_prep = prep
+	engine_plan_prep_ref = WEAKREF(prep)
 	engine_plan_id++ //what's worked out for one dish (its blacklist, what's carried) isn't for the next: only what the kitchen has is shared in a memo
 	var/list/working = engine_working_set(prep)
 	var/datum/bot_way/W = dish.way
@@ -967,8 +977,8 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 /datum/bot_goal/cook_dish/cook_recipe/resolve_target(datum/bot_brain/bot)
 	counter = bot.find_serving_table()
 	prep = bot.find_prep_table()
-	bot.engine_serving = counter
-	bot.engine_prep = prep
+	bot.engine_serving_ref = WEAKREF(counter)
+	bot.engine_prep_ref = WEAKREF(prep)
 	target = (counter && prep) ? counter : null
 
 /datum/bot_goal/cook_dish/cook_recipe/get_strategies(datum/bot_brain/bot)
@@ -2214,8 +2224,11 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 /// Dishes out on the kitchen's tables by what they are.
 /datum/bot_brain/proc/engine_dishes_out()
 	. = list()
+	var/obj/structure/table/laid_out = engine_prep_table()
+	if(laid_out == engine_serving_table())
+		laid_out = null
 	for(var/obj/item/reagent_containers/food/snacks/F in kitchen_census()) //goals/cook.dm
-		if(!QDELETED(F) && isturf(F.loc) && is_edible_now(F) && (locate(/obj/structure/table) in F.loc) && !(engine_prep && engine_prep != engine_serving && F.loc == engine_prep.loc))
+		if(!QDELETED(F) && isturf(F.loc) && is_edible_now(F) && (locate(/obj/structure/table) in F.loc) && !(laid_out && F.loc == laid_out.loc))
 			.[F.type] = (.[F.type] || 0) + 1
 
 /// What to cook next, as a goal: a dish somebody asked for, and failing that something the kitchen can make, chosen the way a cook does -
