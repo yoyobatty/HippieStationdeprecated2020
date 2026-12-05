@@ -194,3 +194,43 @@
 /datum/bot_scenario/bm8core/lifer_dressed/on_timeout()
 	fail_reason = "the lifer was never put in orange (in [prisoner?.w_uniform || "no jumpsuit"], [prisoner?.shoes || "no shoes"])"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// No hand that works
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205c run7, Cam Oyelaran (Scientist): one arm lost to the experimentor's fireball and the other hurt past use, he went for a
+/// boiled egg, a scanning module, the R&D consoles and a vending machine in turn, and gave up on every one at "no hand that works": 14 give-ups
+/// in ten minutes. Here both arms gone and a rolling pin on the floor two steps off.
+/datum/bot_scenario/bm8core/no_hands
+	name = "core: with no hand that works it isn't set off for something it would have to pick up"
+	desc = "Both arms gone, and an errand for a rolling pin lying two steps away. The errand is turned down at once (no hand that works), not walked to and given up at the pick-up."
+	time_limit = 12 SECONDS
+	max_goal_attempts = 2
+	layout = list(
+		"#######",
+		"#B..i.#",
+		"#######")
+	var/obj/item/kitchen/rollingpin/pin
+
+/datum/bot_scenario/bm8core/no_hands/setup()
+	pin = place("i", new /obj/item/kitchen/rollingpin(first_marker("i")))
+
+/datum/bot_scenario/bm8core/no_hands/post_spawn()
+	for(var/zone in list(BODY_ZONE_L_ARM, BODY_ZONE_R_ARM))
+		var/obj/item/bodypart/arm = bot.get_bodypart(zone)
+		arm?.dismember()
+
+/datum/bot_scenario/bm8core/no_hands/make_goal()
+	return new /datum/bot_goal/take_item/exact(pin)
+
+/datum/bot_scenario/bm8core/no_hands/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/take_item"))
+		fail_reason = "set off for the rolling pin with no hand to take it in, and gave it up"
+		return BOT_GYM_FAIL
+	if(bot.has_active_hand() || brain.other_hand_works())
+		fail_reason = "setup: it still has a hand (nothing tested)"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 6 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING

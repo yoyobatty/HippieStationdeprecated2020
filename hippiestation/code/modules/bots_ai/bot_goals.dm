@@ -655,6 +655,15 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	if(goal.lawful && !goal.never_rests && no_way_in_lately(goal.target)) //bot_movement.dm
 		bot_log_verbose(src, "no way into where [goal.target] is a minute ago - not trying [goal.type] there yet")
 		return FALSE
+	// Both arms gone or hurt past use: nothing that wants a hand is set off for (a meal, a part, a console), as a person with no hands doesn't.
+	// A Scientist who lost an arm to the experimentor's fireball, the other hurt past use, went for a boiled egg, a scanning module, the R&D
+	// consoles and a vending machine in turn and gave up on every one at "no hand that works", 14 times in ten minutes (Bot Shift fin1205c
+	// run7, Cam Oyelaran). What it does about its arms (self_heal, seek_medbay_healing) isn't an everyday errand and is let through.
+	if(goal.lawful && !goal.never_rests && !use_a_working_hand())
+		if(world.time >= next_keep_clear_note)
+			next_keep_clear_note = world.time + 1 MINUTES
+			bot_log(src, "no hand that works - not doing [goal.type]")
+		return FALSE
 	if(cardless_rest_on(goal)) //bot_movement.dm: no ID on it, and that kind of errand found no way in lately
 		bot_log_verbose(src, "no ID on me and [goal.type] found no way in a moment ago - not trying it for [goal.target]")
 		return FALSE
