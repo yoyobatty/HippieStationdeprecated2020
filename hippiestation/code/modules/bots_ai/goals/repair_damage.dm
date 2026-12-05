@@ -785,11 +785,16 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	var/ai_will = bot_ai_can_open_doors() && (!bot_ai_restricted_area(room) || (bot.owner.mind?.assigned_role in GLOB.command_positions))
 	if(!called && (!ai_will || world.time > started + BOT_DOOR_AI_WAIT))
 		called = TRUE
-		until = max(until, world.time + BOT_DOOR_CALL_PATIENCE) //somebody walking over from wherever they are
-		bot.call_for(/datum/bot_request_kind/let_out, pick(
+		// The call may not go out (call_for(): its last let-in call was under two minutes ago, no radio, nobody of the trade about): the wait
+		// for somebody walking over from wherever they are is only for a call that was made. Fin1205c run5, Sam Delacroix: 1m26s at a
+		// second door, two minutes short of its first let-in call, on a call it had never made. With no AI to ask either, nothing's left to wait for.
+		if(bot.call_for(/datum/bot_request_kind/let_out, pick(
 			"Can somebody with access let me into [room?.name || "here"]? I need to [what] in there.",
 			"Anyone with access to [room?.name || "this room"]? Could you let me into it, I need to [what] in there.",
-			"[bot.current_goal.door_asker()] here, at the door to [room?.name || "this room"]. Can someone let me into it? I need to [what]."), list(D))
+			"[bot.current_goal.door_asker()] here, at the door to [room?.name || "this room"]. Can someone let me into it? I need to [what]."), list(D)))
+			until = max(until, world.time + BOT_DOOR_CALL_PATIENCE) //somebody walking over from wherever they are
+		else if(!ai_will)
+			return FALSE
 		wait_for = 10
 		return TRUE
 	if(!ai_will)
