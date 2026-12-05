@@ -303,6 +303,11 @@
 	target = bot.find_oxygen_canister()
 	if(lawful && target && !bot.can_walk_lawfully_to(target))
 		target = null
+	// None to be had: a goal with no target is never started, so on_give_up() never gets to say so, and the rounds asked again every few
+	// seconds, 560 times in a shift for a miner whose tank sat at 151 kPa with no canister anywhere it could get to (Bot Shift fin1205b run1,
+	// Val Castillo)
+	if(!target)
+		bot.no_refill_canister_until = world.time + BOT_NO_CANISTER_REST
 
 /datum/bot_goal/refill_internals/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/refill_internals())
@@ -727,7 +732,7 @@
 	if(try_tank_dispenser(TRUE))
 		bot_log(src, "[tank] is down to [left] kPa out here - a fresh one from the dispenser")
 		return
-	if(suspend_goal_for(new /datum/bot_goal/refill_internals()))
+	if(world.time >= no_refill_canister_until && suspend_goal_for(new /datum/bot_goal/refill_internals()))
 		bot_log(src, "[tank] is down to [left] kPa out here - going to refill it")
 		return
 	// No canister it can get to: a fresh tank from a rack or a locker instead (the maintenance racks on Hippie Station have emergency

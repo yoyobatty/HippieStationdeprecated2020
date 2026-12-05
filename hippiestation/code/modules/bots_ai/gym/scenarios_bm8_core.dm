@@ -536,3 +536,56 @@
 		return BOT_GYM_FAIL
 	log_line("set off for what it had no way to [failed] time\s")
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A tank running low and no canister anywhere
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205b run1, Val Castillo (Shaft Miner): a tank at 151 kPa with no oxygen canister it could get to, and the refill goal asked
+/// for 560 times in a shift ("couldn't find a target for /datum/bot_goal/refill_internals"), several a second at the worst. A goal with no
+/// target is never started, so its on_give_up() never set the minute's rest (no_refill_canister_until). Here an engineer with a tank drained
+/// to a tenth of what it held, and no canister in the room.
+/datum/bot_scenario/bm8core/refill_none_to_be_had
+	name = "core: a tank run low and no canister to refill it from isn't asked about every few seconds"
+	desc = "An engineer with an emergency tank drained to a tenth, in a room with no canister. It looks for one, finds none, and looks again no sooner than a minute on."
+	job = "Station Engineer"
+	time_limit = 70 SECONDS
+	layout = list(
+		"#######",
+		"#B....#",
+		"#.....#",
+		"#######")
+	var/obj/item/tank/tank
+	var/drained = FALSE
+
+/datum/bot_scenario/bm8core/refill_none_to_be_had/post_spawn()
+	brain.gym_scripted = FALSE
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	tank = new /obj/item/tank/internals/emergency_oxygen/engi(bot)
+	bot.equip_to_slot_or_del(tank, ITEM_SLOT_LPOCKET)
+
+/datum/bot_scenario/bm8core/refill_none_to_be_had/make_goal()
+	return null
+
+/datum/bot_scenario/bm8core/refill_none_to_be_had/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// it notes how full the tank is when it first looks, then the tank is let down: low by the half-way mark
+	if(!drained && world.time > start_time + 4 SECONDS && !QDELETED(tank))
+		drained = TRUE
+		tank.air_contents.remove_ratio(0.9)
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm8core/refill_none_to_be_had/on_timeout()
+	var/asked = 0
+	for(var/line in transcript)
+		if(findtext(line, "couldn't find a target for /datum/bot_goal/refill_internals"))
+			asked++
+	if(!asked)
+		fail_reason = "setup: it never looked for a canister (nothing tested)"
+		return BOT_GYM_FAIL
+	if(asked > 2)
+		fail_reason = "looked for a canister [asked] times in 70 s with none to be had"
+		return BOT_GYM_FAIL
+	log_line("looked for a canister [asked] time\s")
+	return BOT_GYM_PASS
