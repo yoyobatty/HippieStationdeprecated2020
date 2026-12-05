@@ -372,7 +372,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	if(pursuing_kind && length(current_path))
 		return FALSE //on its way through
 	for(var/turf/open/out as anything in here.atmos_adjacent_turfs)
-		if(GLOB.bot_hazard_turfs[out] || isspaceturf(out) || is_blocked_turf(out, TRUE) || bot_turf_is_deadly(out))
+		if(GLOB.bot_hazard_turfs[out] || isspaceturf(out) || is_blocked_turf(out, TRUE) || bot_sidestep_is_unsafe(here, out))
 			continue
 		bot_log(src, "stood in an emitter's line of fire at [bot_coord(here)] - out of it")
 		bot_tally("stepped out of a beam")

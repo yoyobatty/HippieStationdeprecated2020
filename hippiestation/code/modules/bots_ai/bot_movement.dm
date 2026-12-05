@@ -984,7 +984,7 @@
 	var/turf/best
 	for(var/direction in GLOB.cardinals)
 		var/turf/open/T = get_step(here, direction)
-		if(!istype(T) || T.density || SSpathfinder.space_type_cache[T.type] || bot_turf_borders_space(T) || is_blocked_turf(T, TRUE))
+		if(!istype(T) || T.density || SSpathfinder.space_type_cache[T.type] || bot_turf_borders_space(T) || is_blocked_turf(T, TRUE) || bot_sidestep_is_unsafe(here, T))
 			continue
 		if(!best || get_dist(T, space) > get_dist(best, space))
 			best = T
@@ -1081,7 +1081,7 @@
 	if(!after)
 		return FALSE
 	for(var/turf/T in orange(1, here))
-		if(T == next_node || T == behind || get_dist(T, after) > 1 || T.density || isspaceturf(T) || is_blocked_turf(T))
+		if(T == next_node || T == behind || get_dist(T, after) > 1 || T.density || isspaceturf(T) || is_blocked_turf(T) || bot_sidestep_is_unsafe(here, T))
 			continue
 		if(owner.Move(T, get_dir(here, T)))
 			if(current_path[1] == next_node)
