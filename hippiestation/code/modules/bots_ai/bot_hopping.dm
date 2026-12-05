@@ -612,6 +612,7 @@ GLOBAL_LIST_EMPTY(bot_new_ids_promised)
 	ack_lines = list("Hang on.", "Sure, one sec.", "Let me see.")
 	walks_there = FALSE
 	needs_place = FALSE
+	answers_itself = TRUE //consider_new_id() always says something: "Hang on." in front of "No problem, a new card coming up." was two answers
 	doing = "seeing to a new ID"
 	precedence = 2 //before "access": "new id with engineering access" is a new card first
 

@@ -336,6 +336,7 @@ GLOBAL_LIST_INIT(bot_access_refused, list("armory", "armoury", "captain", "capta
 	strong_words = list("more access", "extra access", "access to", "all access", "upgrade my id", "id upgrade", "change my id", "add access", "give me access", "get access", "need access", "my access")
 	walks_there = FALSE
 	needs_place = FALSE
+	answers_itself = TRUE //consider_access_request() always says something
 	doing = "seeing to somebody's access"
 
 /datum/bot_request_kind/access/read_details(datum/bot_request/R, lower_msg)

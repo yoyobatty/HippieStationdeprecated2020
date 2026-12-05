@@ -27,6 +27,11 @@
 #define BOT_HOLD_PATIENCE (12 SECONDS)
 /// The same person asking again within this is the same call.
 #define BOT_REQUEST_REPEAT (30 SECONDS)
+/// How long a call on the radio to open some doors is the call for those doors: anybody else coming to the same trouble within this has heard it
+/// and doesn't make it again (call_for()). The same as the time a bot keeps quiet between its own calls.
+#define BOT_LET_OUT_ASKED_FOR (2 MINUTES)
+/// How soon a bot that held its tongue because the doors had been asked for looks again, in case nobody came.
+#define BOT_LET_OUT_RECHECK (30 SECONDS)
 
 /// Open calls (/datum/bot_request), newest last. Expired ones are dropped as new ones are made, and once a minute (bot_forget_deleted_globals()).
 GLOBAL_LIST_EMPTY(bot_requests)
@@ -75,6 +80,10 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 	var/doing = "answering a call"
 	/// Whether the answerer walks to the spot as an errand of its own (answer_call), or only bears it in mind.
 	var/walks_there = TRUE
+	/// Whether what attend() says is the answer: there's no "On my way." / "Let me see." in front of it. The HoP asked for a new card or for
+	/// access said "Let me see." and then "Ok give me a minute and i'll have a card for you" three seconds on, five times in ten minutes
+	/// (Bot Shift fin1205c run1, Emery Haldane): two replies to one question.
+	var/answers_itself = FALSE
 	/// Whether it matters where the caller is (an order at the bar doesn't: the drink goes on the bar).
 	var/needs_place = TRUE
 	/// Whether it's still answered with the shuttle on its way, while there's time.
@@ -438,7 +447,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	LAZYADD(R.takers, owner.real_name) //goals/team_repairs.dm
 	var/mob/living/who = R.caller_ref?.resolve()
 	bot_log(src, "taking a [R.kind.name] call from [who || "somebody"] ([isarea(R.place) ? "[R.place]" : get_area_name(R.place, TRUE)])")
-	if(who != owner)
+	if(who != owner && !R.kind.answers_itself)
 		say_ack_after_typing(R, bot_radio_prefix(R.radio_freq) + R.kind.ack_for(src, R)) //bot_claims.dm: not if somebody else has it by then
 	if(!R.kind.walks_there)
 		R.kind.attend(src, R)
@@ -541,6 +550,13 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			next_let_out_call = world.time + 1 MINUTES
 			return press_door_request() || call_out_loud(kind, line, detail)
 		return FALSE
+	// Somebody has asked for these doors a moment ago: a person who hears that doesn't ask again. Five officers stood outside one cuffed cook's
+	// room each radioed "Kitchen, open up please: I've got Terry Mwangi cuffed in there and my ID won't get me in." every two minutes: twelve
+	// calls in five minutes for one door (Bot Shift fin1205c run4). It looks again in half a minute, in case nobody came.
+	if(let_out && let_out_already_asked(detail))
+		next_let_out_call = world.time + BOT_LET_OUT_RECHECK
+		bot_log(src, "somebody has already called about [length(detail)] of those doors: not calling again")
+		return FALSE
 	if(let_out)
 		next_let_out_call = world.time + 2 MINUTES
 		next_call_time = max(next_call_time, world.time + 1 MINUTES)
@@ -558,6 +574,21 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	//bot_radio.dm: offered once it's had time to be heard, if it was
 	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_offer_if_heard), R, owner, said_at), rand(25, 50))
 	return TRUE
+
+/// Whether somebody else has called on the radio for one of these doors (call_for(), a list of them) within BOT_LET_OUT_ASKED_FOR, and the call
+/// got out and hasn't been taken off the books: whoever's coming for it opens them for this bot as well.
+/datum/bot_brain/proc/let_out_already_asked(list/doors)
+	if(!islist(doors) || !length(doors))
+		return FALSE
+	for(var/datum/bot_request/R as anything in GLOB.bot_requests)
+		if(!istype(R.kind, /datum/bot_request_kind/let_out) || R.unheard || world.time > R.made + BOT_LET_OUT_ASKED_FOR || !islist(R.detail))
+			continue
+		if(R.caller_ref?.resolve() == owner)
+			continue
+		for(var/door in doors)
+			if(door in R.detail)
+				return TRUE
+	return FALSE
 
 /// Shut in with no radio and no airlock's request to press (a Brig cell, its headset in the locker with the rest of its things): the call out
 /// loud, for whoever's in earshot, and the nearest of them who can take it does. Nobody in earshot: it's said, and nothing's on the books.
@@ -1400,5 +1431,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 
 #undef BOT_REQUEST_LIFETIME
 #undef BOT_REQUEST_REPEAT
+#undef BOT_LET_OUT_ASKED_FOR
+#undef BOT_LET_OUT_RECHECK
 #undef BOT_HOLD_PATIENCE
 #undef BOT_ROOM_BEYOND_TILES
