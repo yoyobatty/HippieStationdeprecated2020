@@ -2148,6 +2148,7 @@
 	..()
 	bot.put_in_hands(new /obj/item/gun/energy/kinetic_accelerator(bot))
 	brain.nerve = 0.8
+	brain.ores_delivered = 50 //a miner whose first load is in (miner_ore_first(), goals/mining.dm): ore comes before a tendril
 
 /datum/bot_scenario/duty/tendril_raid/check()
 	if(world.time > next_note)

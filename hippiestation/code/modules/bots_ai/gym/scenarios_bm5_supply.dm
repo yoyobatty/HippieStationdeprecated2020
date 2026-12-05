@@ -733,6 +733,7 @@
 /datum/bot_scenario/miner_low_tank_stays_up/explorer/post_spawn()
 	..()
 	brain.pursuit = BOT_PURSUIT_EXPLORE
+	brain.ores_delivered = 50 //its first load is in (miner_ore_first(), goals/mining.dm), or the exploring round has nothing to say about the tank
 	brain.duties = null //worked out again, with the exploring duty
 
 /datum/bot_scenario/miner_low_tank_stays_up/explorer/check()

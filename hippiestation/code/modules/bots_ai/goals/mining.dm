@@ -73,6 +73,12 @@
 #define BOT_MINER_SHORT_TRIP (2 MINUTES)
 /// head_back_reason()'s answer for a tank under half.
 #define BOT_MINER_TANK_LOW "its tank is under half"
+/// A miner's first load comes before anything bold (a ruin, a tendril): until it has handed that in at the machine, or the shift is this old
+/// (ore too far or too thin to ever make a load), see miner_ore_first(). Bot Shift batches fin1205b and fin1205c: the lone Shaft Miner of every
+/// shift was out exploring a ruin in its first minute (it's the first bot made, so the test run's explorer), and 7 of 12 in fin1205c were dead
+/// or sent home before a single ore reached the machine: Max Adeyemi 2:51, Bailey Rourke 8:37 and 8:43 (a goliath and watchers at the
+/// same ruin), Sasha Brennan 8:53, Robin Castellanos found every ruin walled off and rode home with nothing dug.
+#define BOT_MINER_FIRST_LOAD_BY (25 MINUTES)
 /// What it rests up at the station after a trip cut short: this, doubled for each short trip in a row, up to the longest.
 #define BOT_MINER_REST_BASE (2 MINUTES)
 #define BOT_MINER_REST_LONGEST (8 MINUTES)
@@ -128,6 +134,14 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 
 /datum/bot_brain/proc/is_miner()
 	return work_role() == "Shaft Miner"
+
+/// A miner that hasn't yet handed in a load of ore: its job comes first, and ruins and tendrils wait for a first load at the machine (the
+/// explore and tendril duties ask), as they would for a player who has just got their kit and the points to show for it. Lifted once the
+/// first load is in, or the shift is 25 minutes old (BOT_MINER_FIRST_LOAD_BY) so that a miner that can't find ore isn't kept from the rest.
+/datum/bot_brain/proc/miner_ore_first()
+	if(!is_miner() || ores_delivered >= BOT_MINER_LOAD)
+		return FALSE
+	return world.time < SSticker.round_start_time + BOT_MINER_FIRST_LOAD_BY
 
 /datum/bot_brain/proc/on_lavaland()
 	return is_mining_level(my_z()) //from inside an exosuit its own z is 0 (goals/mech_pilot.dm), and the Ripley's pilot is out there too

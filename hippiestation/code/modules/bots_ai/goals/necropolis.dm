@@ -65,6 +65,8 @@
 		return FALSE
 	if(bot.nerve < BOT_TENDRIL_NERVE && bot.playstyle != BOT_STYLE_POWERGAMER && !bot.is_apex())
 		return FALSE
+	if(bot.miner_ore_first())
+		return FALSE //its first load comes before a tendril (goals/mining.dm): fin1205c run3 Bailey Rourke raided one in her first minute, 0 ore dug
 	var/obj/structure/spawner/lavaland/T = bot.tendril_to_raid()
 	if(!T)
 		return FALSE
