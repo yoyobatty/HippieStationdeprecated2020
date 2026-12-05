@@ -177,10 +177,30 @@ GLOBAL_LIST_INIT(bot_violent_combat_verbs, list(
 /proc/bot_get_wanted_entry(mob/living/carbon/human/H)
 	return GLOB.bot_security_wanted[WEAKREF(H)]
 
+/// How long after coming off the list somebody still counts as having just been in Security's hands
+#define BOT_JUST_RELEASED (30 SECONDS)
+
 /// Takes this person off Security's wanted list: sentenced, let go, or dead. Their security record is a separate thing
 /// (bot_set_criminal_status()).
 /proc/bot_clear_wanted(mob/living/carbon/human/H)
-	GLOB.bot_security_wanted -= WEAKREF(H)
+	var/datum/weakref/ref = WEAKREF(H)
+	if(GLOB.bot_security_wanted[ref])
+		for(var/old in GLOB.bot_wanted_cleared) //what's long forgotten
+			if(world.time > GLOB.bot_wanted_cleared[old] + BOT_JUST_RELEASED)
+				GLOB.bot_wanted_cleared -= old
+		GLOB.bot_wanted_cleared[ref] = world.time
+	GLOB.bot_security_wanted -= ref
+
+/// weakref -> when somebody who was wanted came off the list (sentenced, let go): see bot_just_released().
+GLOBAL_LIST_EMPTY(bot_wanted_cleared)
+
+/// Taken off the wanted list a moment ago, by an officer who'd just had them cuffed and stunned. A victim's call to Security is typed out a
+/// second or two after the blow, and by then a search that found nothing had let them go: fin1205b run10, Ollie Strand was stunned and
+/// cuffed by the Warden for a rumoured energy sword, searched and let go, and radioed in the Warden for "Kidnapping"; the HoS booked Riley
+/// Osei, who had done her job, into Cell 2 for ten minutes (the longest stand in a cell of the batch, 614 s).
+/proc/bot_just_released(mob/living/carbon/human/H)
+	var/when = GLOB.bot_wanted_cleared[WEAKREF(H)]
+	return when && world.time < when + BOT_JUST_RELEASED
 
 /// Wanted either way a player's Security would see it: an entry here, or "*Arrest*" on their security record (set by a human
 /// officer, a records console or another bot).
@@ -2429,7 +2449,7 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	// In Security's hands, an officer's stun or flash is the arrest, not an assault: wanted goes off the record once the sentence
 	// starts, so a prisoner who went for the Warden as the cuffs came off, got flashed, and then called the Warden in for it had the HoS
 	// arrest her and put her in the same cell (bm5_ev1 run6, Corey Ishikawa and Sasha Brennan).
-	if(bot_is_officer(H) && !officer_out_of_line(H, what_done) && (owner.handcuffed || bot_serving_sentence(owner)))
+	if(bot_is_officer(H) && !officer_out_of_line(H, what_done) && (owner.handcuffed || bot_serving_sentence(owner) || bot_just_released(owner)))
 		return
 	var/we_started = GLOB.bot_recent_aggression["[REF(owner)]>[REF(H)]"]
 	var/they_started = GLOB.bot_recent_aggression["[REF(H)]>[REF(owner)]"]
@@ -2459,3 +2479,4 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 #undef BOT_ARREST_RETRY_REST
 #undef BOT_ARREST_NO_PATH_REST
 #undef BOT_SELF_DEFENSE_WINDOW
+#undef BOT_JUST_RELEASED
