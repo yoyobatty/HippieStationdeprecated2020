@@ -348,7 +348,10 @@ GLOBAL_LIST_EMPTY(bot_door_buttons_out_of_reach)
 		// without Medbay access could walk through the Medbay doors they'd opened with the exit button: 1 try in 9 got out.
 		// A one-way door is free from its free side only: from the other it's shut by the time the bot gets there, and "Medbay won't open
 		// for me" ended 36 walks in 12 Bot Shifts (mule3), all from the hall side of the foyer doors, every one of them stood open when planned.
-		if(!density && H.bot_brain.pathing_no_tailgating && !emergency && !(to_dir & unres_sides) && requiresID() && !check_access(ID) && !H.bot_brain.pressed_button_for(src) && !H.bot_brain.let_in_through(src))
+		// Bolted open isn't following anybody in: it can't shut. A raider with no ID bolted its way into the Captain's Office through three
+		// doors and counted all three as shut behind it, so it was "shut in", hacked its way deeper into the Captain's Quarters to get out, and
+		// strolled the office for 20 minutes (Bot Shift bm8a run5, Ollie Strand; ~2,300 "shut in here" strolls a 12-shift batch).
+		if(!density && !locked && H.bot_brain.pathing_no_tailgating && !emergency && !(to_dir & unres_sides) && requiresID() && !check_access(ID) && !H.bot_brain.pressed_button_for(src) && !H.bot_brain.let_in_through(src))
 			return FALSE
 		return
 	if(!id_tag || welded || !to_dir || !hasPower())
