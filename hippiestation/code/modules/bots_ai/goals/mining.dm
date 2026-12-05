@@ -547,6 +547,14 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /datum/bot_step/dress_for_lavaland
 	/// It's been for a tank on this try
 	var/fetched_tank = FALSE
+	/// And for a mask
+	var/fetched_mask = FALSE
+
+/// A mask to breathe through, lying about or in a locker or a vendor: what a miner with none on it or in its bag goes for (the emergency
+/// closets in maintenance have them).
+/datum/bot_goal/acquire_item_type/breathing_mask
+	item_type = /obj/item/clothing/mask/breath
+	doing = "getting a mask to breathe through"
 
 /// Suit on if it carries one, mask on, then a tank to a place on the body (belt, pocket, suit storage), or carried in a hand valve open if it's big.
 /// SUCCESS when ready_for_lavaland(), FAIL when no mask or tank can be had.
@@ -562,7 +570,18 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			if(M.clothing_flags & MASKINTERNALS)
 				spare = M
 				break
-		if(!spare || !bot.wear(spare, ITEM_SLOT_MASK))
+		if(!spare)
+			// None on it, in its bag or in its hands: lost on the way (the one it had taken off to eat lay where it fell, fin1205c run8), so one
+			// from a closet or a rack, once a try, as it goes for a tank. It gave up on the spot before, "isn't working - leaving it alone for 5
+			// minutes", then ten, and stood about the station in its jumpsuit.
+			if(fetched_mask)
+				bot_log(bot, "no mask on me to breathe through and none to be had")
+				return GOAL_STEP_FAIL
+			fetched_mask = TRUE
+			var/datum/bot_goal/acquire_item_type/breathing_mask/get = new
+			get.lawful = TRUE
+			return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+		if(!bot.wear(spare, ITEM_SLOT_MASK))
 			return GOAL_STEP_FAIL
 	if(bot.ready_for_lavaland()) //a tank on it already: one in a hand doesn't count
 		return GOAL_STEP_SUCCESS
