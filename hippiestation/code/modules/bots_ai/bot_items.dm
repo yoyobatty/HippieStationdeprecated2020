@@ -164,7 +164,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	return !istype(I, /obj/item/reagent_containers/glass/bucket)
 
 /// Puts I away the way a person does: picked up if it's lying here, worn if it's clothing, else into the belt, the bag or a pocket. TRUE if it's carried afterwards. Picking up clothing puts it on: why wear() and ready_in_hand() exist.
-/datum/bot_brain/proc/stow_item(obj/item/I)
+/// paced: from code that can sleep (try_pickup_target()), something picked up is put away a beat after it's in the hand (hand_beat()).
+/datum/bot_brain/proc/stow_item(obj/item/I, paced = FALSE)
 	if(!I || QDELETED(I))
 		return FALSE
 	// Not already on the bot: pick it up first. A player can't clip something to their belt
@@ -188,6 +189,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			return FALSE
 		if(QDELETED(I)) // a stack that merged into the one in hand: it's all there now (it went on to put the empty piece away)
 			return TRUE
+		// Taken up is one input and put away the next, a beat later (beat_after_taking(), bot_human.dm)
+		if(paced && !beat_after_taking(I)) // let go of in the beat (knocked down, taken): carried or not, as it is now
+			return !QDELETED(I) && (I.loc == owner || I.loc?.loc == owner)
 	if(bot_stows_by_wearing(I) && owner.equip_to_appropriate_slot(I))
 		return TRUE
 	// equip_to_appropriate_slot() only WEARS an item into an empty slot - it can't put
@@ -518,7 +522,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			if(QDELETED(I) || get_dist(owner, get_turf(I)) > 1 || on_another(I))
 				return FALSE
 			owner.face_atom(get_turf(I))
-	if(!stow_item(I))
+	if(!stow_item(I, TRUE)) //paced: put away a beat after it is in the hand
 		bot_log_verbose(src, "try_pickup_target: stow_item([I]) failed - active=[owner.get_active_held_item()], inactive=[owner.get_inactive_held_item()], dist=[get_dist(owner, I)], active_hand_index=[owner.active_hand_index], held_items=[owner.held_items], mobility_pickup=[owner.mobility_flags & MOBILITY_PICKUP], I.loc=[I.loc], I.anchored=[I.anchored], I.item_flags=[I.item_flags]")
 		return FALSE
 	LAZYREMOVE(set_down_items, I) //in hand again: where it goes down next is no longer "for a moment"

@@ -504,7 +504,8 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 			if(!bot.owner.put_in_hands(I))
 				break
 			fridge.update_icon()
-			bot.put_away(I, allow_equip = FALSE)
+			if(bot.beat_after_taking(I)) //bot_human.dm: in the hand a beat before it goes in the bag
+				bot.put_away(I, allow_equip = FALSE)
 			taken++
 		if(taken)
 			bot_log(bot, "took [taken] [G.ingredient_type] out of [fridge]")
