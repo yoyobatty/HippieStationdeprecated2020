@@ -2298,7 +2298,12 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 			var/obj/item/restraints/handcuffs/cuffs = P.handcuffed
 			// Still bleeding with nothing to patch them with: not left in a cell no doctor's ID opens. Off to a doctor in their cuffs
 			// instead, or kept by Security's front door for one if they're dangerous (brig_prisoner on_success(), security_medevac.dm).
-			if(cuffs && told_medical && !goal.then_medbay && bot_bleeding_out(P))
+			// Not again for one who's been kept there for a doctor already and none came (brig_care_wait): fin1205c run3, 08:48:48 to
+			// 08:49:07, Jamie Novak took the bleeding traitor Perry Nakata to the front door, waited, took them to the cell, found it had nothing
+			// to patch them with, and took them back to the door, five times over about six game minutes, until a doctor happened by.
+			var/care_tried = LAZYACCESS(bot.brig_care_tried, P)
+			var/waited_for_doctor = care_tried && world.time < care_tried + 5 MINUTES && bot_prisoner_dangerous(P)
+			if(cuffs && told_medical && !goal.then_medbay && !waited_for_doctor && bot_bleeding_out(P))
 				bot_log(bot, "[P] is still bleeding and I've nothing to patch them with - to a doctor in the cuffs, no sentence yet")
 				goal.then_medbay = TRUE
 			if(cuffs && goal.then_medbay)

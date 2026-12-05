@@ -202,3 +202,38 @@
 		fail_reason = "the man the Warden had cuffed and let go reported the Warden to Security"
 		return BOT_GYM_FAIL
 	return world.time > blow_at + 12 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Kept for a doctor once, not again and again
+// ---------------------------------------------------------------------------------------------
+
+/// How many lines of the officer's transcript say this
+/datum/bot_scenario/proc/bm8_transcript_count(text)
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, text))
+			.++
+
+/datum/bot_scenario/fixes1112/doors/brig/nobody_comes/bleeding
+	name = "brig: a bleeding prisoner nobody came for is put in a cell after the one wait, not taken back to the door again"
+	desc = "fin1205c run3 (Hippie Station), 08:48:48 to 08:49:07: Jamie Novak kept the cuffed, bleeding traitor Perry Nakata by the front door for a doctor, got no answer, took them to the cell, found nothing in its hands to patch them with, and took them back to the door for another wait, five times over about six game minutes until a doctor happened by. The wait's end means into a cell: it is not asked for a second time."
+	time_limit = 150 SECONDS
+
+/datum/bot_scenario/fixes1112/doors/brig/nobody_comes/bleeding/post_spawn()
+	..()
+	prisoner.apply_damage(25, BRUTE, BODY_ZONE_L_LEG) //a limb with 20 brute or more bleeds (blood.dm), and the officer has nothing to patch it with
+
+/datum/bot_scenario/fixes1112/doors/brig/nobody_comes/bleeding/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	keep_pale()
+	if(bm8_transcript_count("keeping them by the front door for Medical") >= 2)
+		fail_reason = "took the prisoner back to the front door for a second wait for a doctor, after the first got no answer"
+		return BOT_GYM_FAIL
+	if(timer.timing)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/fixes1112/doors/brig/nobody_comes/bleeding/on_timeout()
+	fail_reason = "[bm8_transcript_count("keeping them by the front door for Medical")] wait(s) for a doctor, and no sentence started at the time limit"
+	return BOT_GYM_FAIL
