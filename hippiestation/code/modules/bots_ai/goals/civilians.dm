@@ -151,7 +151,7 @@ GLOBAL_LIST_INIT(bot_clown_lines, list(
 		bot_say(bot.owner, line)
 		return TRUE
 	done += "honk [length(done)]"
-	if(!bot.ready_in_hand(horn))
+	if(!bot.ready_in_hand(horn, TRUE)) //paced: the snack set down and the horn drawn a beat apart, not in one instant
 		return FALSE
 	bot.toggle_in_hand(horn)
 	return TRUE

@@ -321,10 +321,12 @@
 /// Turns an item in hand on or off (welder, baton, extinguisher safety) the way a player does:
 /// in the active hand, then use it in hand.
 /datum/bot_brain/proc/toggle_in_hand(obj/item/I)
-	if(!ready_in_hand(I))
+	// paced: it sleeps for the click anyway, so a hand emptied for it and the draw are a beat apart (a crowbar put away and the welder
+	// drawn in one instant at a shielded airlock: 16 instant_swaps in a 12-shift batch, bm8a)
+	if(!ready_in_hand(I, TRUE))
 		return FALSE
 	human_pause(I)
-	if(!ready_in_hand(I)) //the pause sleeps, and a fight doesn't wait: an officer's baton could be back on the belt by now
+	if(!ready_in_hand(I, TRUE)) //the pause sleeps, and a fight doesn't wait: an officer's baton could be back on the belt by now
 		return FALSE
 	telemetry_shortcut("attack_self", I, null)
 	I.attack_self(owner)
