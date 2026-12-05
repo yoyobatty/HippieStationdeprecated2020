@@ -417,7 +417,8 @@
 	if(QDELETED(barricade))
 		return FALSE
 	var/obj/item/heaviest = bot.heaviest_smasher()
-	if(!heaviest || !bot.ready_in_hand(heaviest))
+	// paced: the other hand's load put away and the smasher taken up a beat apart (27 instant_swaps in a 12-shift batch, bm8a)
+	if(!heaviest || !bot.ready_in_hand(heaviest, TRUE))
 		bot_log(bot, "nothing to break [barricade] up with")
 		return FALSE
 	if(clicks == 0)
@@ -432,9 +433,10 @@
 		return GOAL_STEP_FAIL
 	var/got = 0
 	for(var/obj/item/stack/sheet/mineral/wood/W in where)
-		bot.free_hand_for(W)
-		if(bot.owner.put_in_hands(W))
-			got += W.get_amount()
-			bot.put_away(W, allow_equip = FALSE)
+		var/amount = W.get_amount()
+		if(bot.take_in_hand(W)) //goals/take_item.dm: a hand made free and the planks taken a beat apart, not in one instant
+			got += amount
+			if(!QDELETED(W))
+				bot.put_away(W, allow_equip = FALSE)
 	bot_log(bot, "broke up a barricade: [got] planks")
 	return got ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
