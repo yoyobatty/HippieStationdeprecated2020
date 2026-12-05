@@ -400,7 +400,17 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	if(is_shut_in())
 		var/turf/there = get_turf(R.place)
 		if(!there || !LAZYACCESS(shut_in_region, there))
-			return FALSE
+			// Not a tile of the room, but one with a machine on it that the room's tiles reach to: a sleeper, a cryo tube, a locker with somebody
+			// shut in it. Asked for heals from inside a sleeper in the same shut-in room, nobody in there took it up (Bot Gym, "call: somebody in a
+			// sleeper asking for heals gets it run" failing since the shut-in rule: the machine's own tile isn't open floor, so it was never in the region).
+			var/within = FALSE
+			if(there)
+				for(var/turf/beside as anything in get_adjacent_open_turfs(there))
+					if(LAZYACCESS(shut_in_region, beside))
+						within = TRUE
+						break
+			if(!within)
+				return FALSE
 	return TRUE
 
 /// The rest of can_take_call(), none of which costs anything: its own arena, not given up on already, somewhere to go, and free to go.
