@@ -143,6 +143,36 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+/// Had enough before the burger's done: the rest goes in its bag, and the mask comes back out a beat later, not in the same instant.
+/// cover_mouth_again() took the mask up in the instant the leftovers or the cup were put away: 381 of the 383 instant_swaps in have_meal and
+/// have_drink in a 12-shift batch (bm8a), most of the rise from 848 to 951.
+/datum/bot_scenario/duty/meal/masked/leftovers
+	name = "supply: a bot that's had enough puts the rest of its burger away, and its mask back on a beat after"
+	desc = "As the hungry bot in a gas mask, with a burger too big to finish: after a bite or two it's had enough, the rest goes in the bag, and the mask goes back on. Putting the burger away and taking the mask up are two moves, a beat apart."
+	forbidden_tells = list("tool_not_in_hand", "item_teleport", "equip_without_holding", "remote_pickup", "not_facing_target", "instant_swap")
+	var/full_volume
+	var/filled_up = FALSE
+
+/datum/bot_scenario/duty/meal/masked/leftovers/setup()
+	..()
+	dish.reagents.add_reagent(/datum/reagent/consumable/nutriment, 20)
+	full_volume = dish.reagents.total_volume
+
+/datum/bot_scenario/duty/meal/masked/leftovers/check()
+	// What's eaten takes minutes to count (goals/eat_and_drink.dm), so after the first bite the test fills it up: over BOT_NUTRITION_ENOUGH
+	if(!filled_up && !QDELETED(dish) && bot.is_holding(dish) && dish.reagents.total_volume < full_volume)
+		filled_up = TRUE
+		bot.set_nutrition(450)
+	. = ..()
+	if(. != BOT_GYM_PASS)
+		return
+	if(QDELETED(dish))
+		fail_reason = "ate the whole burger: nothing left over to put away"
+		return BOT_GYM_FAIL
+	if(!istype(bot.wear_mask, /obj/item/clothing/mask/gas/explorer))
+		fail_reason = "put the rest of the burger away and never put the mask back on (mask [bot.wear_mask || "none"])"
+		return BOT_GYM_FAIL
+
 /// A miner with no mask anywhere on it (lost, not just taken off) fetches one from the emergency closet rather than give up on dressing.
 /datum/bot_scenario/miner_mask_fetched
 	name = "supply: a miner with no mask anywhere on it fetches one to dress for Lavaland"

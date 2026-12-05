@@ -104,10 +104,11 @@
 
 /// Puts on a worn item the way a player does: in hand first, then onto the body. Whatever was in
 /// that slot goes into the bag, not onto the floor (the CE's black gloves, a hard hat...).
-/datum/bot_brain/proc/wear(obj/item/I, slot)
+/// paced: taken up a beat after anything let go of this instant (ready_in_hand()), for a caller that has just put something down.
+/datum/bot_brain/proc/wear(obj/item/I, slot, paced = FALSE)
 	if(owner.get_item_by_slot(slot) == I)
 		return TRUE //on already: picking it up put it straight on (stow_item(), bot_items.dm)
-	if(!ready_in_hand(I))
+	if(!ready_in_hand(I, paced))
 		return FALSE
 	human_pause(owner)
 	if(QDELETED(I) || !owner.is_holding(I)) //taken out of its hand meanwhile (on_another(), bot_items.dm)
