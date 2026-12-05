@@ -48,6 +48,16 @@
 	sleep(wait)
 	next_click_time = max(next_click_time, world.time + click_interval())
 
+/// Before something just taken into a hand is put away: a beat, if the taking was this instant. Taken up (off the floor, out of a
+/// machine or a fridge) is one input and put away (a click on the bag) the next; in one instant the thing went into the bag without
+/// ever being seen in a hand: 63% of the 11,976 pickups followed by a put-away in a 12-shift batch were under 0.2 s apart (bm8a,
+/// tools/bot_gym/hand_gaps.py --pair pickup,unequip). TRUE if it's still in its hands to put away. Sleeps.
+/datum/bot_brain/proc/beat_after_taking(obj/item/I)
+	if(world.time - telemetry_last_pickup_time >= 2)
+		return TRUE
+	hand_beat()
+	return !QDELETED(I) && (I in owner.held_items)
+
 /// How long a beat is, in ds: 0.2-0.4 s for an apex bot, 0.3-0.6 s below. For a step that waits it out itself (wait_for).
 /datum/bot_brain/proc/hand_beat_length()
 	return is_apex() ? rand(2, 4) : rand(3, 6)

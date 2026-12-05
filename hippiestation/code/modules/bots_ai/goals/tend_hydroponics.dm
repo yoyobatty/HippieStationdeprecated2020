@@ -466,7 +466,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(!owner.put_in_hands(I))
 		return FALSE
 	bot_log(src, "picked up [I]")
-	put_away_botany(I)
+	if(beat_after_taking(I)) //bot_human.dm: in the hand a beat before it goes in the bag (vending, seeds off the extractor)
+		put_away_botany(I)
 	return TRUE
 
 /// The carried seed to plant next: whichever crop the bay has least of, so the kitchen gets a mix.
@@ -1418,7 +1419,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		return FALSE
 	F.update_icon()
 	bot_log(src, "took a pack of [best.plantname] seeds back out of [F]")
-	put_away_botany(best)
+	if(beat_after_taking(best)) //bot_human.dm
+		put_away_botany(best)
 	return TRUE
 
 #undef BOT_TRAY_WEED_LIMIT
