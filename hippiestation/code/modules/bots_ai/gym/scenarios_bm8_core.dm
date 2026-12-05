@@ -438,3 +438,56 @@
 
 /datum/bot_scenario/refill_internals/bm8_tainted_canister/on_timeout()
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// The valve, opened and shut as the air comes and goes
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205b run10 (and every shift of both batches): engineers, miners and atmos techs on their tanks shut the valve on the first good
+/// tile and opened it on the next, along a hull with space beside it or through a breached room, 13 to 53 times a shift apiece, Wren
+/// Gallagher's emergency tank from 1013 kPa down to 486 in a few minutes of it. emergency_internals() shut it only once the air had been fine for
+/// a while (BOT_INTERNALS_CLEAN_FOR); manage_internals(), the one the working jobs go by, didn't. Here a room whose oxygen goes a little under what
+/// lungs need and a little over it, once a second, and an engineer with a mask and a tank on it.
+/datum/bot_scenario/bm8core/valve_in_patches
+	name = "core: on its tank in air that comes and goes, an engineer keeps the valve open, not shut and open again"
+	desc = "A room whose oxygen goes a little under and a little over what lungs need, back and forth each second, and an engineer with a mask and an emergency tank. It opens the valve once and leaves it open."
+	job = "Station Engineer"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#######",
+		"#B....#",
+		"#.....#",
+		"#######")
+	var/flip = FALSE
+
+/datum/bot_scenario/bm8core/valve_in_patches/post_spawn()
+	brain.gym_scripted = FALSE
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen/engi(bot), ITEM_SLOT_LPOCKET)
+
+/datum/bot_scenario/bm8core/valve_in_patches/make_goal()
+	return null
+
+/datum/bot_scenario/bm8core/valve_in_patches/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	flip = !flip
+	// 15.6 kPa of oxygen and 16.8: a lung's limit is 16
+	for(var/turf/open/T in get_area(bot))
+		var/datum/gas_mixture/air = T.return_air()
+		air.parse_gas_string(flip ? "o2=15.6;n2=88.4;TEMP=293.15" : "o2=16.8;n2=87.2;TEMP=293.15")
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm8core/valve_in_patches/on_timeout()
+	var/opened = 0
+	for(var/line in transcript)
+		if(findtext(line, "opened the valve"))
+			opened++
+	if(!opened)
+		fail_reason = "setup: it never opened the valve (nothing tested)"
+		return BOT_GYM_FAIL
+	if(opened > 2)
+		fail_reason = "opened the valve [opened] times in 40 s, shutting it in between"
+		return BOT_GYM_FAIL
+	log_line("opened the valve [opened] time\s, [bot.internal ? "still open" : "shut"] at the end")
+	return BOT_GYM_PASS
