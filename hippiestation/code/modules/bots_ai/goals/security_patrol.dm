@@ -1628,8 +1628,14 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 	var/obj/machinery/door/window/brigdoor/door = locate() in T.targets
 	if(!door)
 		return null
-	var/list/interior = bot_floor_behind_brigdoor(door)
-	GLOB.bot_brig_cell_interiors[T] = interior
+	// The atlas's cell (foundation/atlas.dm): the whole space behind the door. Not kept until the atlas is up: the flood below is a guess (30 tiles
+	// at most, 4 from the door) a cell bigger than that would be cut short by.
+	var/list/interior = atlas_cell_tiles(door)
+	var/settled = interior || atlas_doorway_of(door) //the atlas has looked at this door; where it says it's no cell, the guess stands
+	if(!interior)
+		interior = bot_floor_behind_brigdoor(door)
+	if(settled)
+		GLOB.bot_brig_cell_interiors[T] = interior
 	return interior
 
 /// The floor behind a brig windoor (the flood fill above): a cell's inside for its timer, or a cell with no timer, like Meta's
@@ -1681,8 +1687,12 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 /proc/bot_holding_interior(obj/machinery/door/window/brigdoor/door)
 	var/list/interior = GLOB.bot_holding_cell_interiors[REF(door)]
 	if(!interior)
-		interior = bot_floor_behind_brigdoor(door)
-		GLOB.bot_holding_cell_interiors[REF(door)] = interior
+		interior = atlas_cell_tiles(door) //the atlas's; the guess below is kept only once the atlas has looked at the door
+		var/settled = interior || atlas_doorway_of(door)
+		if(!interior)
+			interior = bot_floor_behind_brigdoor(door)
+		if(settled)
+			GLOB.bot_holding_cell_interiors[REF(door)] = interior
 	return interior
 
 /// Where somebody with no cell to go to waits, cuffed, for one to come free (find_holding_spot(), waiting_in_holding(), park_in_holding):

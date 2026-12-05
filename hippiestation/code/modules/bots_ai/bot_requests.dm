@@ -1228,7 +1228,8 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 			for(var/obj/machinery/door/airlock/D in next)
 				if(D.density && !D.welded && (!D.locked || bot_button_worked(D)) && !(D.obj_flags & EMAGGED)) //an emagged one never opens again: nobody to ask (say_door_is_dead())
 					. |= D
-					if(istype(get_area(get_step(next, d)), /area/hallway))
+					var/turf/beyond = get_step(next, d)
+					if(istype(get_area(beyond), /area/hallway) || atlas_space_public(atlas_space_at(beyond))) //or anywhere public (foundation/atlas.dm)
 						ways_out |= D
 	if(length(ways_out)) //and not the door to Brig Control, which only gets it further in
 		return ways_out
