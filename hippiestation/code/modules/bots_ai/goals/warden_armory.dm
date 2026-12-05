@@ -26,16 +26,9 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 /// The station's armory, or the gym arena it's tested in.
 /datum/bot_brain/proc/my_armory()
 	if(gym_run)
-		// The gym's: the arena itself, or a stand-in room inside it when the scenario has the armory behind shutters and the Warden in
-		// the corridor outside (a Warden in the room's area is "in the armory" and would count it from where it stands)
-		var/area/here = get_area(owner)
-		if(here.bot_armory_stand_in)
-			return here
-		for(var/turf/T in range(8, owner))
-			var/area/near = T.loc
-			if(near.bot_armory_stand_in)
-				return near
-		return here
+		// The gym's: the arena itself, or the stand-in room a scenario has made for it when the armory is behind shutters and the Warden
+		// in the corridor outside (a Warden in the room's area is "in the armory" and would count it from where it stands)
+		return gym_run.armory_room || get_area(owner)
 	for(var/area/ai_monitored/security/armory/A in GLOB.sortedAreas)
 		if(A.z == my_z())
 			return A
@@ -51,6 +44,9 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 
 /// A gym arena that stands for the armory (the real one's an /area/ai_monitored/security/armory, which an arena can't be)
 /area/var/bot_armory_stand_in = FALSE
+
+/// The room a gym scenario has built to be the armory, apart from the area the Warden starts in (my_armory())
+/datum/bot_scenario/var/area/armory_room
 
 /proc/bot_is_armory_area(area/A)
 	return istype(A, /area/ai_monitored/security/armory) || A?.bot_armory_stand_in
