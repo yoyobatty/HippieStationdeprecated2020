@@ -180,3 +180,51 @@
 /datum/bot_scenario/miner_mask_fetched/on_timeout()
 	fail_reason = "never got a mask on (mask [bot.wear_mask || "none"], goal [brain.current_goal?.type || "none"])"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// A Ripley held up by somebody who won't move (goals/mech_pilot.dm mech_held_up_by())
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205c run8, Robin Castellanos: the Ripley, sent for an ore box, drove into a one-wide hall with a Cargo drill's stand-in
+/// standing in it, and pressed the pedal against them for 90 seconds (the walk watchdog), five times over: the walk gave up after three
+/// stuck steps, the drive set off again at once, and the log said "blocked: Glenn Asker" every five seconds. A person in the way of a
+/// Ripley is spoken to, and after a moment the pilot gets out and goes on foot, where a walk swaps places with them. Letters: Y the Ripley
+/// (its own box taken out), q the ore box, s the stand-in.
+/datum/bot_scenario/blockers/mech_box_far/held_up_by_somebody
+	name = "supply: a Ripley held up by somebody who won't move gets its pilot out to go on foot"
+	desc = "A miner in a Ripley sent for an ore box down a one-wide hall, with somebody stood in it who never moves. The pilot says so, and within half a minute climbs out; it isn't left pressing the pedal against them."
+	time_limit = 60 SECONDS
+	layout = list(
+		"############",
+		"#BY...s...q#",
+		"############")
+	var/mob/living/carbon/human/in_the_way
+	var/said_so = FALSE
+
+/datum/bot_scenario/blockers/mech_box_far/held_up_by_somebody/setup()
+	..()
+	in_the_way = new(first_marker("s"))
+	in_the_way.real_name = "Glenn Asker"
+	in_the_way.name = in_the_way.real_name
+
+/datum/bot_scenario/blockers/mech_box_far/held_up_by_somebody/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!said_so)
+		for(var/line in transcript)
+			if(findtext(line, "MECH:") && findtext(line, "climbing out to go on foot"))
+				said_so = TRUE
+				break
+	// Out of it after having been held up by them: a pass. Out of it for any other reason first isn't what's looked for.
+	if(said_so && !brain.in_mech())
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/mech_box_far/held_up_by_somebody/on_timeout()
+	fail_reason = "[brain.in_mech() ? "still in the Ripley" : "out of the Ripley"] at [get_dist(R, in_the_way)] tiles from the person in the way, never climbed out because of them"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/blockers/mech_box_far/held_up_by_somebody/release_run()
+	if(!QDELETED(in_the_way))
+		qdel(in_the_way)
+	. = ..()

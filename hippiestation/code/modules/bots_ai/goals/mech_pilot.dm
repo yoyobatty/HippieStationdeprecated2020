@@ -17,6 +17,11 @@
 #define BOT_MECH_PARK_RANGE 20
 /// How far out it'll drive for a ruin.
 #define BOT_MECH_RUIN_RANGE 200
+/// How long a pilot sits held up by somebody on the next tile before it says so, and before it climbs out to go on foot (where a walk swaps
+/// places with them). A Ripley can't push past a person. Bot Shift fin1205c run8, Robin Castellanos: a stand-in stood in a one-wide hall
+/// and the Ripley pressed against it for the 90 seconds the walk watchdog allows, five times over, the drive given up and set off again.
+#define BOT_MECH_EXCUSE_ME (4 SECONDS)
+#define BOT_MECH_GIVE_WAY_WAIT (15 SECONDS)
 
 /// The exosuit it's in, or null.
 /datum/bot_brain/proc/in_mech()
@@ -41,6 +46,8 @@
 		return TRUE
 	M.setDir(d) //facing it first, so the press is a step and not a turn (a turn costs a step's wait of its own)
 	. = M.relaymove(owner, d)
+	if(.)
+		mech_held_up_since = 0
 	// A flat cell: a pilot gets out and goes on foot, or leaves it. It sat in a Ripley with 10 charge and pressed the pedal for 13 minutes,
 	// "wouldn't step: no charge" every five seconds of them (gen1116f run9).
 	if(!. && M.can_move < world.time && !M.state && !M.has_charge(M.step_energy_drain))
@@ -48,6 +55,8 @@
 		bot_tally("climbed out of a flat mech")
 		climb_out_of_mech()
 		return FALSE
+	if(!. && M.can_move < world.time && !M.state)
+		mech_held_up_by(M, next_node)
 	if(!. && world.time >= next_mech_step_note)
 		next_mech_step_note = world.time + 5 SECONDS
 		// What's on it, by name: "something on it" held a Ripley up for seven minutes with nothing to say what (fixes_after_1202b run5)
@@ -57,6 +66,37 @@
 				on_it = "[AM] ([AM.type]) on it"
 				break
 		bot_log(src, "MECH: [M] wouldn't step to [bot_coord(next_node)]: [M.can_move >= world.time ? "still moving" : (!M.has_charge(M.step_energy_drain) ? "no charge ([M.get_charge()])" : (M.state ? "maintenance" : "blocked: [next_node.density ? "wall" : on_it]"))]")
+
+/datum/bot_brain
+	/// Since when it's been pressing the pedal against the same person, and who (a weakref)
+	var/mech_held_up_since = 0
+	var/datum/weakref/mech_held_up_who
+
+/// The step to next_node didn't happen and the exosuit's fit to move: somebody standing there holds it up. A word after a moment, as a pilot
+/// says "excuse me", and out and on foot once they've not moved for a quarter minute (a walk swaps places with them, and the Ripley is
+/// left for a while, as for a flat cell).
+/datum/bot_brain/proc/mech_held_up_by(obj/mecha/M, turf/next_node)
+	var/mob/living/in_way
+	for(var/mob/living/L in next_node)
+		if(L != owner && L.density)
+			in_way = L
+			break
+	if(!in_way)
+		mech_held_up_since = 0
+		return
+	if(!mech_held_up_since || mech_held_up_who?.resolve() != in_way)
+		mech_held_up_since = world.time
+		mech_held_up_who = WEAKREF(in_way)
+		return
+	var/held = world.time - mech_held_up_since
+	if(held >= BOT_MECH_GIVE_WAY_WAIT)
+		bot_log(src, "MECH: [in_way] hasn't moved out of [M]'s way in [round(held / 10)]s - climbing out to go on foot")
+		bot_tally("climbed out of a mech held up by somebody")
+		mech_held_up_since = 0
+		LAZYSET(mech_given_up_until, REF(M), world.time + 2 MINUTES) //mining_mech.dm: not climbed straight back into (climb_into_mech())
+		climb_out_of_mech()
+	else if(held >= BOT_MECH_EXCUSE_ME)
+		coming_through(in_way)
 
 /datum/bot_brain/proc/mech_step_later(obj/mecha/M, d)
 	if(QDELETED(M) || owner?.loc != M)
@@ -70,6 +110,8 @@
 		return TRUE
 	if(QDELETED(M) || M.occupant || !owner.Adjacent(M) || in_mech())
 		return FALSE
+	if(LAZYACCESS(mech_given_up_until, REF(M)) > world.time)
+		return FALSE //got out of it a moment ago (held up, a flat cell, an errand given up on): the drive isn't picked up again at once
 	telemetry_ui_action(M, "climb in")
 	M.MouseDrop_T(owner, owner)
 	if(M.occupant != owner)
