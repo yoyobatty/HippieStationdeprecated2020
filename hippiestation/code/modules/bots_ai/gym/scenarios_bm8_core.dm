@@ -606,3 +606,69 @@
 	if(. == BOT_GYM_PASS && bot_transcript_said("tell: instant_swap"))
 		fail_reason = "the lighter was drawn in the same instant the pack was put away (instant_swap)"
 		return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// A drink or a snack from a machine: bought, put in the bag, drawn a beat later
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205c run1: 20 of the 48 instant_swaps were at have_meal/eat_food and have_drink/drink_up. What a machine puts on its tray is
+/// picked up and put in the bag (the botany pickup, take_botany_item()), and the first gulp or bite draws it from the bag a click later, one to
+/// three deciseconds on: a thing put away and the next one taken, which no hand does (the telemetry's tell, a pickup within two deciseconds of
+/// a drop). A third of the buys make it, so this buys eight in a row.
+/datum/bot_scenario/bm8core/buys_one_input_at_a_time
+	name = "core: a drink from the machine is put in the bag and drawn a beat later, not in the same instant"
+	desc = "A hot drinks machine and a bot that buys eight cups one after another. Whatever it puts away on the way to a gulp, the cup is not drawn in the same instant."
+	time_limit = 200 SECONDS
+	layout = list(
+		"#########",
+		"#B.....H#",
+		"#########")
+	/// What it buys, and how many it drinks of it.
+	var/goal_type = /datum/bot_goal/have_drink
+	var/want = 8
+	var/asked = 0
+
+/datum/bot_scenario/bm8core/buys_one_input_at_a_time/setup()
+	for(var/turf/T in markers["H"])
+		place("H", new /obj/machinery/vending/coffee(T))
+	for(var/turf/T in markers["N"])
+		place("N", new /obj/machinery/vending/snack(T))
+
+/datum/bot_scenario/bm8core/buys_one_input_at_a_time/post_spawn()
+	give_job_id()
+	// Pockets full, as a crewman's are (a PDA, a pen): with one free the cup goes in it and is drawn from it, which the telemetry doesn't count
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/lighter(bot), ITEM_SLOT_RPOCKET)
+
+/datum/bot_scenario/bm8core/buys_one_input_at_a_time/make_goal()
+	return null
+
+/datum/bot_scenario/bm8core/buys_one_input_at_a_time/proc/bought()
+	return goal_type == /datum/bot_goal/have_drink ? brain.drinks_drunk : brain.meals_eaten
+
+/datum/bot_scenario/bm8core/buys_one_input_at_a_time/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("tell: instant_swap"))
+		fail_reason = "a cup or a snack was drawn in the same instant something was put away (instant_swap), after [bought()] bought"
+		return BOT_GYM_FAIL
+	if(bought() >= want && !brain.current_goal)
+		return BOT_GYM_PASS
+	if(!brain.current_goal && asked <= bought() && asked < want)
+		asked++
+		bot.set_nutrition(150)
+		brain.assign_goal(new goal_type())
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm8core/buys_one_input_at_a_time/on_timeout()
+	fail_reason = "setup: only [bought()] of [want] bought and eaten or drunk in the time (nothing tested)"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm8core/buys_one_input_at_a_time/snacks
+	name = "core: a snack from the machine is put in the bag and drawn a beat later, not in the same instant"
+	desc = "A snack machine and a bot that buys eight snacks one after another. Whatever it puts away on the way to a bite, the snack is not drawn in the same instant."
+	layout = list(
+		"#########",
+		"#B.....N#",
+		"#########")
+	goal_type = /datum/bot_goal/have_meal
