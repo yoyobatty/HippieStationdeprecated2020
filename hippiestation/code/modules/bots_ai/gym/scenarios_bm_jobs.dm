@@ -1175,6 +1175,10 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 
 /datum/bot_scenario/janitor_patrol/setup()
 	stain = new /obj/effect/decal/cleanable/blood/splatter(first_marker("s"))
+	// A mop and a bucket of water at its feet: a janitor with nothing to clean with goes on no rounds for stains (goals/janitor.dm start_janitor_patrol(), bm8)
+	new /obj/item/mop(first_marker("B"))
+	var/obj/item/reagent_containers/glass/bucket/pail = new(first_marker("B"))
+	pail.reagents.add_reagent(/datum/reagent/water, 50)
 
 /datum/bot_scenario/janitor_patrol/make_goal()
 	return null
