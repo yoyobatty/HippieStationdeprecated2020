@@ -237,3 +237,68 @@
 /datum/bot_scenario/fixes1112/doors/brig/nobody_comes/bleeding/on_timeout()
 	fail_reason = "[bm8_transcript_count("keeping them by the front door for Medical")] wait(s) for a doctor, and no sentence started at the time limit"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// The Warden's armory round with the shutters down (goals/warden_armory.dm armory_round, fin1205c)
+// ---------------------------------------------------------------------------------------------
+
+/// The armory's shutters shut (the Warden's routine keeps them so), the Warden in the corridor, a rack with a gun on it in the room behind.
+/// The base type gives the shutters, a button outside (o) and one inside, and the room as the armory's stand-in; the Warden is handed the
+/// armory round itself (a duty, so the round's own pick of where to go is what is judged). The hall is over 60 tiles on purpose: a bot
+/// in a smaller place is "shut in" by the shutters, and one that is shut in plans a way through a shutter with its button in reach
+/// (CanAStarPass(), bot_doors.dm), which a Warden at large never does: to it, shut shutters are a wall.
+/datum/bot_scenario/duty/panel/armory_shutters/round
+	name = "warden: an armory round with the shutters down presses the button and goes in to count, not 'no way to the floor'"
+	desc = "fin1205c (Hippie Station), 15 of the Warden's 65 armory rounds in 12 shifts ended in 'no way to the floor - leaving it' (run1 Charlie Vasquez three times, run3 Noel Abernathy twice, Dana Petrov and others), the same target each time: (115,177), the armory's doorway, where the shutters and the armory's airlock stand. The round took the first tile of the armory it could get beside, and that was the doorway, so it walked to the shut shutters, found no way onto them and gave up; nothing in it ever pressed the button, though the header of warden_armory.dm says the round opens them for a reason of its own. The Warden here is outside with the shutters down: it presses the button, goes in and counts."
+	time_limit = 60 SECONDS
+	layout = list(
+		"###########################",
+		"#B.................########",
+		"#..................########",
+		"#................o.pqqqqqq#",
+		"#..................########",
+		"###########################")
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/armory_round")
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/setup()
+	..()
+	// As Hippie Station builds its armory's doorway: the shutters, a firedoor and the armory's glass airlock (access 3) on the one tile
+	var/turf/doorway = first_marker("p")
+	var/obj/machinery/door/airlock/security/glass/lock = place("p", new /obj/machinery/door/airlock/security/glass(doorway))
+	lock.name = "Armory"
+	lock.req_access = list(ACCESS_ARMORY)
+	place("p", new /obj/machinery/door/firedoor(doorway))
+	armory_room = room //what the round takes for the armory (my_armory()): the Warden's own area is the corridor
+	var/list/inside = markers["q"]
+	var/obj/structure/rack/rack = place("q", new /obj/structure/rack(inside[length(inside)]))
+	new /obj/item/gun/energy/e_gun(rack.loc)
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/post_spawn()
+	..()
+	give_job_id(list(ACCESS_ARMORY, ACCESS_SECURITY, ACCESS_BRIG)) //a Warden's card opens the armory's airlock, not its shutters
+	INVOKE_ASYNC(first_placed("p"), TYPE_PROC_REF(/obj/machinery/door, close)) //they stand open until the routine shuts them
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/issue_goal()
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	if(!D.density || D.operating)
+		return //the round is asked for once they are down
+	return ..()
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("ARMORY: first count"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/on_timeout()
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	fail_reason = "never counted the armory: the shutters were [D.density ? "still down" : "up"] at the time limit[bot_transcript_said("no way to") ? ", and the round had given up with \"no way to ...\"" : ""] ([goal_attempts] rounds started)"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/release_run()
+	var/list/counts = GLOB.vars["bot_armory_counts"]
+	counts -= REF(room)
