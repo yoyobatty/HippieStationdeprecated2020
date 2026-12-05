@@ -578,8 +578,11 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	return bot.owner.pulling == thing ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// It's got to be sat right on the port: a pull leaves it a tile behind, so the last step is out of the way, or the pulled thing's own.
+/// A click that has to wait (the pull, the step out of the way) counts toward max_clicks here (a paced step counts only the ones that don't
+/// wait): with somebody stood on the port the pull was tried every 0.4 s for ever, three minutes until the step was called dead (fin1205c
+/// run4, Sage Whitlock "froze for 3m 0s" on park_on_port, Blake Ferreira stood on the port talking).
 /datum/bot_step/paced/park_on_port
-	max_clicks = 12
+	max_clicks = 30
 	var/obj/machinery/portable_atmospherics/thing
 	var/obj/machinery/atmospherics/components/unary/portables_connector/port
 
@@ -600,17 +603,22 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 			var/turf/next = get_step(bot.owner, direction)
 			if(next != thing.loc && isopenturf(next) && !is_blocked_turf(next, TRUE))
 				bot.owner.Move(next, direction)
+				clicks++
 				wait_for = 4
 				return TRUE
 		return FALSE
 	if(thing.Adjacent(spot))
 		bot.owner.Move_Pulled(spot)
+		clicks++
 		wait_for = 4
 		return TRUE
 	return FALSE
 
 /datum/bot_step/paced/park_on_port/finish(datum/bot_brain/bot)
-	return thing.loc == get_turf(port) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	if(thing.loc == get_turf(port))
+		return GOAL_STEP_SUCCESS
+	bot_log(bot, "couldn't get [thing] onto [port] - something's in the way")
+	return GOAL_STEP_FAIL
 
 // ---------------------------------------------------------------------------------------------
 // Working the machines
