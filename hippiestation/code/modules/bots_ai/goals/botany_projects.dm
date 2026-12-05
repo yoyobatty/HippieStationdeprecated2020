@@ -22,6 +22,7 @@
 // handle_combat() (bot_fighting.dm) calls try_botany_weapon() to arm itself with what it made.
 
 #define BOT_PROJECT_KEEP 2 //creations kept for self-defence before any go on the counter
+#define BOT_PROJECT_STALL 3 MINUTES //no new creation in this long while the plant is "growing": what it holds is what there is
 #define BOT_PROJECT_COUNTER_MAX 3 //how many to leave out for people at once
 #define BOT_MUTATION_TRAYS 2 //lab trays growing the parent species in parallel
 
@@ -215,6 +216,10 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	/// Errands given up on - enough of them and the project is dropped.
 	var/failures = 0
 	var/started
+	/// How many creations it carried when it last looked, and when that last changed: a plant that has stopped bearing is told by what
+	/// the botanist holds not growing (botany_project_next_goal()).
+	var/made_last = -1
+	var/made_changed_at = 0
 
 /datum/botany_project/New(datum/botany_recipe/R)
 	. = ..()
@@ -333,7 +338,13 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	// Show it off once there's some to spare - or when this is all there's going to be. A tree
 	// still bearing (a mutation can leave it yielding one or two) is worth another harvest first.
 	var/made = length(carried_creations(R))
-	if(made && (made > BOT_PROJECT_KEEP || !growing))
+	if(made != P.made_last)
+		P.made_last = made
+		P.made_changed_at = world.time
+	// A perennial plant whose yield has gone to nothing (the stats shift at every harvest) is harvested again and again for no tomato and
+	// stays "growing" for good: the creations in hand, no more in BOT_PROJECT_STALL, are all there are going to be (Bot Gym "mutates
+	// bluespace tomatoes, two hops from the shelf" timed out at 580 s with two in the bag and the plant harvested twenty times).
+	if(made && (made > BOT_PROJECT_KEEP || !growing || world.time - P.made_changed_at >= BOT_PROJECT_STALL))
 		return new /datum/bot_goal/botany_project_errand/show_off_creation()
 	if(growing)
 		return null //the tray round harvests it
@@ -1161,6 +1172,7 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	return TRUE
 
 #undef BOT_PROJECT_KEEP
+#undef BOT_PROJECT_STALL
 #undef BOT_PROJECT_COUNTER_MAX
 #undef BOT_MUTATION_TRAYS
 
