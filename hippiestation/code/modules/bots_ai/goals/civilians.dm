@@ -561,6 +561,8 @@ GLOBAL_LIST_INIT(bot_captain_greetings, list(
 	bot.human_pause(body)
 	if(QDELETED(body) || !bot.owner.Adjacent(body) || body.pulledby)
 		return GOAL_STEP_FAIL
+	if(!bot.drag_out_of_the_pool(body)) //treat_patient.dm: nothing in the water can be pulled over the edge
+		return GOAL_STEP_FAIL
 	bot.owner.face_atom(body)
 	bot.telemetry_event("pull", list("target" = "[body]"))
 	bot.owner.start_pulling(body)

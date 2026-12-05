@@ -126,3 +126,35 @@
 		fail_reason = "the operation ended for want of tools and the same patient was picked for it again at once"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Somebody down in the pool (goals/treat_patient.dm grab_patient(), drag_out_of_the_pool())
+// ---------------------------------------------------------------------------------------------
+
+/// fin1205c run5: Jude Marlowe died in the pool, and eight doctors in turn took hold of the body, took a step and "let go of Jude Marlowe, 2 tiles
+/// back - going back for it", over 30 times in all (clone_body, carry_casualty, morgue_body); run3 did the same with Max Adeyemi, drowning at the
+/// poolside. Nothing living that's in the water can be pulled over the edge (/turf/open/floor/CanPass(), pool_main.dm): a player drags them onto the
+/// dry floor with the mouse (MouseDrop_T()), two seconds, and then pulls them away.
+/datum/bot_scenario/duty/carry_casualty/in_the_pool
+	name = "a body in the pool is dragged up onto the poolside, then out to Medbay"
+	desc = "Somebody out cold in the middle of the pool, with a colleague who can get to them. Nobody can pull a body over the edge of the water: the colleague drags them up onto the dry floor by the edge, as a player does, and then takes them to Medbay's door."
+	layout = list(
+		"##############",
+		"#B..........G#",
+		"#....qqq.....#",
+		"#....qCq.....#",
+		"#............#",
+		"##############")
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/duty/carry_casualty/in_the_pool/setup()
+	for(var/turf/T in markers["q"])
+		T.ChangeTurf(/turf/open/pool)
+	for(var/turf/T in markers["C"])
+		T.ChangeTurf(/turf/open/pool)
+
+/datum/bot_scenario/duty/carry_casualty/in_the_pool/post_spawn()
+	..()
+	casualty.swimming = TRUE
+	if(!istype(casualty.loc, /turf/open/pool))
+		log_line("casualty isn't in the water: [casualty.loc]")
