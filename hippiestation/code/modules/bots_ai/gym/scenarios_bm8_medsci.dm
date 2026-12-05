@@ -178,6 +178,7 @@
 	duty_type = /datum/bot_duty/rnd_analysis
 	job = "Scientist"
 	time_limit = 60 SECONDS
+	station_wide = TRUE //one run, named on its own: what's been handed out and what's researched is the game's, shared with the other hand-out scenario's runs
 	layout = list(
 		"############",
 		"#B.k....h..#",
@@ -185,11 +186,9 @@
 		"############")
 
 /datum/bot_scenario/duty/science_handout_keyed_lathe/setup()
-	// Only this one is due: the rest of the list is marked as handed out already
-	GLOB.bot_science_handouts_given = list()
-	for(var/id in GLOB.bot_science_handouts)
-		if(id != "health_hud")
-			GLOB.bot_science_handouts_given[id] = TRUE
+	// The game's list of what's been handed out is left as it is, this one's mark alone cleared (the hand-out scenario of
+	// scenarios_bm_perf.dm resets the whole list for its runs)
+	GLOB.bot_science_handouts_given["health_hud"] = FALSE
 	SSresearch.science_tech.research_node_id("integrated_HUDs", TRUE, FALSE)
 	for(var/turf/T in markers["k"])
 		var/obj/machinery/rnd/production/protolathe/department/science/L = place("k", new /obj/machinery/rnd/production/protolathe/department/science(T))
@@ -201,13 +200,6 @@
 		L.update_research()
 		for(var/mat in list(MAT_METAL, MAT_GLASS))
 			L.materials?.mat_container?.insert_amount(MINERAL_MATERIAL_AMOUNT * 10, mat)
-
-/// The runs of a scenario go at once in one world, and the list of what's been handed out this shift is the game's: the first to take the
-/// hand-out on would leave the others with nothing due.
-/datum/bot_scenario/duty/science_handout_keyed_lathe/issue_goal()
-	if(!goal_attempts)
-		GLOB.bot_science_handouts_given["health_hud"] = FALSE
-	..()
 
 /datum/bot_scenario/duty/science_handout_keyed_lathe/check()
 	if(bot_lost())
