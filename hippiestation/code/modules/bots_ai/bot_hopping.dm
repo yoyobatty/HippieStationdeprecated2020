@@ -93,8 +93,16 @@ GLOBAL_VAR(bot_power_out_drill)
 	var/obj/item/card/id/held = owner.get_idcard(TRUE)
 	var/obj/item/card/id/worn = owner.get_idcard(FALSE)
 	if(!held || !worn)
+		if(held || worn)
+			had_a_card = TRUE
 		return held || worn
+	had_a_card = TRUE
 	return length(worn.access) > length(held.access) ? worn : held
+
+/datum/bot_brain
+	/// It has had an ID on it at some point (route_card() saw one): from then on, having none is something it has lost (note_cardless_no_way()).
+	/// A Bot Gym bot starts with none and never has been without.
+	var/had_a_card = FALSE
 
 /// Its card in its hand, out of the PDA if it's in one. Null if it hasn't got one.
 /datum/bot_brain/proc/card_in_hand()

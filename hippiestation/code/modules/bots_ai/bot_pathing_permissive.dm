@@ -135,6 +135,12 @@ GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 /proc/bot_steps_into_pool(turf/from, turf/T)
 	return istype(T, /turf/open/pool) && !istype(from, /turf/open/pool)
 
+/// Whether a free step off the way it's walking, to go round somebody, out of a beam or back from space, to `T` is one nobody takes: into pool
+/// water from dry floor (a fall, six seconds on its back and drowning: pool_main.dm Entered()), or onto lava, a chasm or an open trapdoor.
+/// Twelve crew fell into the Fitness pool in 24 Bot Shifts going round somebody stood on the poolside, and three drowned (bm8 core).
+/proc/bot_sidestep_is_unsafe(turf/from, turf/T)
+	return bot_steps_into_pool(from, T) || bot_turf_is_deadly(T)
+
 /// Making an arrest or in a fight: in after them, lowered into the water off the side (do_step_next_node(), bot_movement.dm). Anybody in
 /// the pool used to be out of Security's reach (the user, 2026-11-04). Only after somebody who's in the water themselves, though: any chase
 /// used to be let through it, and two officers after a man stood on the poolside were routed across a corner of it on a tie with the dry

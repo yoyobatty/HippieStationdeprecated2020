@@ -196,7 +196,7 @@
 	next_forget_time = world.time + 1 MINUTES
 	GLOB.bot_toxins?.forget_deleted()
 	bot_forget_deleted_globals()
-	for(var/list/memory in list(failed_blockers, failed_tool_targets, known_tool_sources, failed_engine_parts, failed_atmos_parts, set_down_items, door_button_presses, door_buttons_out_of_reach, busy_doors, breach_kit_cache, vendor_blocked, vacuum_doors, clear_way_failed, failed_refill_canisters))
+	for(var/list/memory in list(failed_blockers, failed_tool_targets, known_tool_sources, failed_engine_parts, failed_atmos_parts, set_down_items, door_button_presses, door_buttons_out_of_reach, busy_doors, breach_kit_cache, vendor_blocked, vacuum_doors, clear_way_failed, failed_refill_canisters, failed_refill_streaks, morgue_blocked, unweld_rested, science_blocked))
 		for(var/datum/thing in memory.Copy())
 			if(QDELETED(thing))
 				memory -= thing
@@ -1222,12 +1222,14 @@
 				stroll_pickup(target) //bot_items.dm: nothing it carries set down for it
 			else
 				bot_log(src, "couldn't reach item [target] @ [bot_coord(get_turf(target))][last_path_fail_reason ? " ([last_path_fail_reason])" : ""]")
+				note_stroll_pick_failed(target) //bot_items.dm
 				try_next_wander_candidate()
 		if("locker")
 			if(success)
 				try_open_locker(target)
 			else
 				bot_log(src, "couldn't reach locker [target] @ [bot_coord(get_turf(target))][last_path_fail_reason ? " ([last_path_fail_reason])" : ""]")
+				note_stroll_pick_failed(target) //bot_items.dm
 				try_next_wander_candidate()
 		if("goal")
 			on_goal_pursuit_finished(target, success)

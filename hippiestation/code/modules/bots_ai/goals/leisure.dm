@@ -70,6 +70,11 @@
 	if(!istype(cig))
 		return GOAL_STEP_FAIL
 	bot.put_away(pack, allow_equip = FALSE)
+	// The pack put away is an input, and the lighter drawn the next, a beat on (hand_beat(), bot_human.dm): 105 smokes in the 12 shifts of
+	// Bot Shift fin1205b drew it in the instant the pack went (the telemetry's instant_swap)
+	bot.hand_beat()
+	if(QDELETED(bot.owner) || QDELETED(lighter) || QDELETED(cig) || bot.owner.wear_mask != cig)
+		return GOAL_STEP_FAIL
 	if(!lighter.lit)
 		bot.toggle_in_hand(lighter)
 	bot.use_item_on(lighter, bot.owner) //lighter/attack(): held to the cigarette
