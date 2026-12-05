@@ -228,3 +228,71 @@
 	if(!QDELETED(in_the_way))
 		qdel(in_the_way)
 	. = ..()
+
+// ---------------------------------------------------------------------------------------------
+// A space trip that never got to its ruin rests before the next (goals/space_ruins.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift batch fin1205c run7, Skyler Voss (and Avery Solano, Casey Nakamura, Reese Tanaka, Ollie Strand, Emery Haldane in the same
+/// batch): suited up, out across the station's edge to the level of ruins, "no way across space" (that level is rock a jetpack can't dig
+/// through), "couldn't get to the ruin - heading back", and on the spot the next ruin, suited up again: five trips in two minutes of the
+/// shift's clock, each one crossing a ruin off and none having got anywhere. A trip that missed now puts the next off, longer for each
+/// miss in a row. The gym asks the goal's end directly, as the trip's ending does.
+/datum/bot_scenario/ruin_missed_rests
+	name = "exploring: a trip that never got to its ruin puts the next one off, longer each time"
+	desc = "Two trips in a row that missed their ruin. After the first the explore duty is held off for minutes, after the second for longer."
+	job = "Assistant"
+	time_limit = 20 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"################",
+		"#B............R#",
+		"################")
+	var/phase = 0
+	var/obj/effect/landmark/ruin/ruin
+	var/obj/effect/landmark/ruin/ruin_two
+
+/datum/bot_scenario/ruin_missed_rests/setup()
+	ruin = new(first_marker("R"), null)
+	place("R", ruin)
+	ruin_two = new(first_marker("R"), null)
+
+/datum/bot_scenario/ruin_missed_rests/post_spawn()
+	brain.set_pursuit(BOT_PURSUIT_JOB, 10 MINUTES, "the gym")
+
+/datum/bot_scenario/ruin_missed_rests/make_goal()
+	return null
+
+/datum/bot_scenario/ruin_missed_rests/release_run()
+	GLOB.bot_ruins_explored -= ruin
+	GLOB.bot_ruins_explored -= ruin_two
+	qdel(ruin_two)
+	return ..()
+
+/datum/bot_scenario/ruin_missed_rests/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 3 SECONDS || brain.state == BOT_STATE_GOAL || brain.current_goal)
+		return BOT_GYM_PENDING
+	if(phase != 0)
+		return BOT_GYM_PENDING
+	phase = 1
+	brain.explore_blocked_until = 0
+	var/datum/bot_goal/explore_ruin/space/trip = new(ruin)
+	trip.missed = TRUE
+	trip.on_success(brain)
+	var/first_rest = brain.explore_blocked_until - world.time
+	log_line("the first trip that missed: the explore duty rests [round(first_rest / 10)] s")
+	if(first_rest < 2 MINUTES)
+		fail_reason = "a trip that never got to its ruin set the next one off at once (rest [round(first_rest / 10)] s)"
+		return BOT_GYM_FAIL
+	brain.explore_blocked_until = 0
+	var/datum/bot_goal/explore_ruin/space/trip_two = new(ruin_two)
+	trip_two.missed = TRUE
+	trip_two.on_success(brain)
+	var/second_rest = brain.explore_blocked_until - world.time
+	log_line("the second in a row: the explore duty rests [round(second_rest / 10)] s")
+	if(second_rest <= first_rest)
+		fail_reason = "the second miss in a row rested no longer than the first ([round(second_rest / 10)] s against [round(first_rest / 10)] s)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
