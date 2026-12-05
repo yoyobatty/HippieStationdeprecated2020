@@ -312,3 +312,63 @@
 /datum/bot_scenario/chat/hop_new_id/box_empty/on_timeout()
 	fail_reason = "the second to ask wasn't told there are no cards: [length(spoken()) ? "said [jointext(spoken(), " / ")]" : "said nothing"]"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// A doctor called in behind Security's doors (bot_requests.dm doorstep_nearest())
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205c run12 (MetaStation): Skyler Voss, a doctor, answered a call to Elliot Mbeki down in cuffs inside Customs. The way to Customs'
+/// own door wasn't one it could plan, so doorstep_nearest() took the next Security door it could walk to, Medbay's own checkpoint, forty tiles from
+/// Customs, and it stood in Medbay Storage for 75 seconds saying "Security, I'm at your door for the prisoner. Let me in?".
+/datum/bot_scenario/fixes1112/doors/bm8soc_doctor_far_door
+	name = "call: a doctor who can't get to the patient's own door doesn't ask a Security door across the station to let it in"
+	desc = "A patient in a small Security room whose door opens on a hallway of its own that the doctor can't get to, and a second Security door right by the doctor that leads to somewhere else in Security, twenty-odd tiles from the patient. The doctor's ID opens neither. Before the fix it went to the second door and radioed to be let in for a prisoner nobody there had; now it gives the call up (the patient is no concern of that door)."
+	job = "Medical Doctor"
+	time_limit = 40 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"########################################",
+		"#B.........#############################",
+		"#..........#############################",
+		"#..........#sssssssssssssss#hhhhh#qqqqq#",
+		"#..........asssssssssssssss#hhhhhbqqqqq#",
+		"#..........#sssssssssssssss#hhhhh#qqqqq#",
+		"#..........#############################",
+		"#..........#############################",
+		"########################################")
+	var/mob/living/carbon/human/patient
+	var/area/bot_gym/fixes1112_sec/sec
+
+/datum/bot_scenario/fixes1112/doors/bm8soc_doctor_far_door/setup()
+	sec = move_into(new /area/bot_gym/fixes1112_sec, list("a", "b", "s", "q"))
+	airlock_on("a", list(ACCESS_BRIG), "Checkpoint Door")
+	airlock_on("b", list(ACCESS_BRIG), "Customs Door")
+
+/datum/bot_scenario/fixes1112/doors/bm8soc_doctor_far_door/post_spawn()
+	give_job_id(list(ACCESS_MEDICAL))
+	patient = stand_in(first_marker("q"), "Pat Prisoner")
+	patient.apply_damage(30, BRUTE, BODY_ZONE_CHEST)
+
+/datum/bot_scenario/fixes1112/doors/bm8soc_doctor_far_door/make_goal()
+	var/datum/bot_request_kind/medical/kind = locate() in GLOB.bot_request_kinds
+	return new /datum/bot_goal/answer_call(bot_new_request(kind, patient, FREQ_MEDICAL, get_turf(patient)))
+
+/datum/bot_scenario/fixes1112/doors/bm8soc_doctor_far_door/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("let me in?") || bot_transcript_said("at Security's door"))
+		fail_reason = "went to a Security door [get_dist(first_placed("a"), patient)] tiles from the patient and asked to be let in there"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/answer_call"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/fixes1112/doors/bm8soc_doctor_far_door/on_timeout()
+	fail_reason = "neither asked to be let in nor gave the call up"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/fixes1112/doors/bm8soc_doctor_far_door/release_run()
+	for(var/datum/bot_request/R as anything in GLOB.bot_requests.Copy())
+		if(R.caller_ref?.resolve() == patient)
+			GLOB.bot_requests -= R
+	return ..()
