@@ -406,3 +406,35 @@
 	if(!QDELETED(who))
 		qdel(who)
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// An oxygen canister with the toxins loop's plasma in it
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205b run10, Kit Brannigan: an Atmospheric Technician filled his emergency tank from the "o2 canister" in the Toxins Mixing Lab,
+/// put it back on, opened the valve and was dead eighteen seconds on of toxin and suffocation (35 and 158) with the tank still at 456 kPa. A
+/// canister wrenched onto a connector port shares its air with the pipes it is on (datum_pipeline.dm), and that one had just been the scientists'
+/// oxygen feed for the plasma burn: a type of oxygen canister by its label, plasma by its contents. Only a canister of plain oxygen is one to fill from.
+/datum/bot_scenario/refill_internals/bm8_tainted_canister
+	name = "core: it doesn't fill its tank from an oxygen canister that has plasma in it"
+	desc = "An engineer's tank is down to 30% and the only canister near is an oxygen one with as much plasma as oxygen in it. The tank stays out of it."
+	time_limit = 25 SECONDS
+	job = "Atmospheric Technician"
+
+/datum/bot_scenario/refill_internals/bm8_tainted_canister/setup()
+	..()
+	canister.air_contents.moles[/datum/gas/plasma] = canister.air_contents.moles[/datum/gas/oxygen]
+
+/datum/bot_scenario/refill_internals/bm8_tainted_canister/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(tank.loc == canister || canister.holding == tank)
+		fail_reason = "put its tank into a canister half full of plasma"
+		return BOT_GYM_FAIL
+	if(tank.air_contents.moles[/datum/gas/plasma] > 0.01)
+		fail_reason = "its tank has plasma in it"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 15 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/refill_internals/bm8_tainted_canister/on_timeout()
+	return BOT_GYM_PASS
