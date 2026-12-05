@@ -29,6 +29,18 @@ GLOBAL_LIST_EMPTY(tactical_maps)
 /proc/tactical_maps_at_roundstart()
 	for(var/z in SSmapping.levels_by_trait(ZTRAIT_STATION))
 		INVOKE_ASYNC(GLOBAL_PROC, GLOBAL_PROC_REF(tactical_map), z)
+	// The atlas (atlas.dm) of the station and the mining level, after the tactical map of each
+	for(var/z in SSmapping.levels_by_trait(ZTRAIT_STATION) | SSmapping.levels_by_trait(ZTRAIT_MINING))
+		INVOKE_ASYNC(GLOBAL_PROC, GLOBAL_PROC_REF(atlas_at_roundstart), z)
+
+/proc/atlas_at_roundstart(z)
+	if(world.params["bot-atlas"] == "off")
+		return
+	var/datum/tactical_map/M = GLOB.tactical_maps["[z]"]
+	if(!M)
+		M = new(z)
+		GLOB.tactical_maps["[z]"] = M
+	M.atlas_build()
 
 /datum/controller/subsystem/ticker/Initialize(timeofday)
 	. = ..()
