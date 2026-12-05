@@ -14,7 +14,7 @@
 		"bar" = list(/obj/machinery/chem_dispenser/drinks, /obj/machinery/vending/boozeomat),
 		"hydroponics" = list(/obj/machinery/hydroponics/constructable, /obj/machinery/seed_extractor, /obj/machinery/biogenerator, /obj/machinery/vending/hydroseeds),
 		"medbay" = list(/obj/machinery/sleeper, /obj/machinery/clonepod),
-		"chemistry" = list(/obj/machinery/chem_master),
+		"chemistry" = list(/obj/machinery/chem_master, /obj/machinery/chem_heater),
 		"lab" = list(/obj/machinery/rnd/production/protolathe, /obj/machinery/rnd/destructive_analyzer),
 		"robotics" = list(/obj/machinery/mecha_part_fabricator),
 		"surgery" = list(/obj/structure/table/optable),
@@ -26,7 +26,9 @@
 /// How many of its fixtures a role needs: two hydroponics trays could be anybody's pot plants, and one tray stands in some bars.
 /// A kitchen two: a microwave-less break room with a fridge of snacks isn't one, and Hippie's Hydroponics has a processor of its own.
 /// A bar two: the Captain's Quarters and a maintenance den have a Booze-O-Mat each (Meta).
-GLOBAL_LIST_INIT(atlas_role_needs, list("hydroponics" = 3, "kitchen" = 2, "bar" = 2))
+/// A medbay two: the Brig and Arrivals have a sleeper each (Hippie). Chemistry two: Xenobiology and the Testing Lab have a ChemMaster each.
+/// A morgue three: the Brig, Robotics, the Chapel Office and the Detective's have a tray each (both maps).
+GLOBAL_LIST_INIT(atlas_role_needs, list("hydroponics" = 3, "kitchen" = 2, "bar" = 2, "medbay" = 2, "chemistry" = 2, "morgue" = 3))
 
 /// type -> role, built from atlas_role_rules(). A subtype that's another room's is left to that room: the Condimaster is a ChemMaster.
 GLOBAL_LIST_INIT(atlas_role_of_type, atlas_role_type_cache())
