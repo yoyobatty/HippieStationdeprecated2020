@@ -414,3 +414,90 @@
 		if(findtext(line, "goal /datum/bot_goal/stand_over_engine succeeded"))
 			return emitter.last_shot ? BOT_GYM_PASS : BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A powergamer's trip to the nanite chamber (goals/powergame.dm try_power_nanites(), get_nanites)
+// ---------------------------------------------------------------------------------------------
+
+/// A scientist's own exclusive job that never ends: it can't be dropped for a call.
+/datum/bot_goal/bm8_wait/busy
+	exclusive = TRUE
+	doing = "a job that can't be left"
+
+// Fin1205c, 12 runs: 20 of the 38 trips to the nanite chamber ended "nobody to put nanites in me" at the bot's first word, a call it couldn't make
+// (one had gone out in the last five minutes, or the radio was dead after one nobody heard): it had walked there, climbed in and sat.
+/datum/bot_scenario/powergame_nanites/no_call_to_make
+	name = "powergame: a powergamer that can't ask Science just now doesn't walk to the chamber and climb in to sit"
+	desc = "A powergamer with no nanites whose last call on the radio was a minute ago, so it can't make another yet. It set off for the chamber, got in, and gave up at once with nobody asked."
+	time_limit = 30 SECONDS
+	var/started_at = 0
+
+/datum/bot_scenario/powergame_nanites/no_call_to_make/post_spawn()
+	..()
+	brain.next_call_time = world.time + 5 MINUTES //its last call was a minute ago
+
+/datum/bot_scenario/powergame_nanites/no_call_to_make/issue_goal()
+	if(started_at)
+		return
+	started_at = world.time
+	INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, try_power_nanites))
+
+/datum/bot_scenario/powergame_nanites/no_call_to_make/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!started_at)
+		return BOT_GYM_PENDING
+	if(bot_transcript_said("/datum/bot_goal/get_nanites") || istype(brain.current_goal, /datum/bot_goal/get_nanites))
+		fail_reason = "set off for the nanite chamber with no call to make"
+		return BOT_GYM_FAIL
+	if(world.time < started_at + 15 SECONDS)
+		return BOT_GYM_PENDING //try_power_nanites() may sleep in its route check: the rung's rest isn't what it will be till it's done
+	var/rest = LAZYACCESS(brain.power_rests, "nanites") - world.time
+	if(rest > 3 MINUTES || rest < 20 SECONDS)
+		fail_reason = "the rung's rest is [round(rest / 600, 0.1)] minutes: not the short look-again it should be (it may not have got as far as the call check)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Nobody comes, twice: the second wait is put off for longer than the first.
+/datum/bot_scenario/powergame_nanites/nobody_comes
+	name = "powergame: nobody in Science comes for the nanites, and the next try is put off longer each time"
+	desc = "A powergamer in the nanite chamber and a scientist who is stuck on a job of its own and can't come. It gives up, and the next time round (the rest run out) it gives up again; the second rest has to be longer than the first, not another eight minutes."
+	time_limit = 240 SECONDS
+	var/phase = 0
+	var/first_rest = 0
+	var/second_rest = 0
+
+/datum/bot_scenario/powergame_nanites/nobody_comes/post_spawn()
+	..()
+	scientist.bot_brain?.assign_goal(new /datum/bot_goal/bm8_wait/busy())
+
+/datum/bot_scenario/powergame_nanites/nobody_comes/issue_goal()
+	if(phase)
+		return
+	phase = 1
+	INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, try_power_nanites))
+
+/datum/bot_scenario/powergame_nanites/nobody_comes/proc/give_ups()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/get_nanites"))
+			.++
+
+/datum/bot_scenario/powergame_nanites/nobody_comes/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/n = give_ups()
+	if(phase == 1 && n >= 1)
+		first_rest = LAZYACCESS(brain.power_rests, "nanites") - world.time
+		phase = 2 //the rest has run out
+		brain.power_rests = null
+		brain.next_call_time = 0
+		brain.radio_dead_until = 0
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, try_power_nanites))
+	else if(phase == 2 && n >= 2)
+		second_rest = LAZYACCESS(brain.power_rests, "nanites") - world.time
+		if(second_rest < first_rest * 1.5)
+			fail_reason = "the second rest was [round(second_rest / 600, 0.1)] minutes after the first's [round(first_rest / 600, 0.1)]: no longer"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING

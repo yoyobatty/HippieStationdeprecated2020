@@ -938,6 +938,12 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	var/obj/machinery/computer/nanite_chamber_control/C = find_nanite_console()
 	if(!C || !can_walk_lawfully_to(C.chamber))
 		return FALSE
+	// No call to Science to be made just now (one went out in the last five minutes, or the radio's dead after one nobody heard): a person
+	// who can't ask doesn't walk to the chamber and climb in to sit there. 20 of the 38 trips in fin1205c came out "nobody to put nanites
+	// in me" at the first word. Look again soon, not in eight minutes.
+	if(world.time < next_call_time || !radio_works())
+		LAZYSET(power_rests, "nanites", world.time + 1 MINUTES)
+		return FALSE
 	return assign_goal(new /datum/bot_goal/get_nanites(C.chamber))
 
 /// Getting into the nanite chamber and asking Science to put nanites in.
@@ -953,6 +959,14 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 /datum/bot_goal/get_nanites/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
+
+/// Nobody came: the next try is further off each time (8, 16, 30 minutes), as for any goal that keeps failing (grown_rest(), bot_goals.dm).
+/// Eight minutes flat sent the same bots to the chamber three times in a shift to sit and call to a Science that was busy or not there
+/// (fin1205c run9, Baby Cakes: 38 trips over the 12 runs, 3 of them by one bot).
+/datum/bot_goal/get_nanites/on_give_up(datum/bot_brain/bot)
+	. = ..()
+	if(!bot_has_nanites(bot.owner))
+		LAZYSET(bot.power_rests, "nanites", world.time + bot.grown_rest("[type]", BOT_POWER_RUNG_REST))
 
 /datum/bot_goal/get_nanites/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/nanites/S = new
