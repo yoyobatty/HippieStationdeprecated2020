@@ -1597,6 +1597,14 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/done = FALSE
 	/// Whether a craft came out right.
 	var/made_ok = FALSE
+	/// The glass a mix is made in, kept from the first pour to the last. Picked again at every click ("the first glass that's fit"), it was one
+	/// glass and then the other as the pours moved them about the table: Bot Shift fin1205c run7, Elliot Mbeki's Sugar cookie, a glass of soy milk
+	/// poured into a glass of flour and back 120 times (and fin1205b run 6 Jesse Okafor 81 and 44).
+	var/obj/item/reagent_containers/mixer_glass
+	/// How much of what the mix wants the mixer held at the last pour (each reagent counted up to what's wanted): a pour that adds nothing is
+	/// pouring where it does no good, and three in a row end the try.
+	var/mixed_at_last_pour = -1
+	var/pours_getting_nowhere = 0
 
 /datum/bot_step/paced/kt_table/start(datum/bot_brain/bot)
 	var/datum/bot_goal/fetch_ingredient/kitchen_task/G = bot.current_goal
@@ -1606,6 +1614,9 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	table = G.dish_goal.prep
 	done = FALSE
 	made_ok = FALSE
+	mixer_glass = null
+	mixed_at_last_pour = -1
+	pours_getting_nowhere = 0
 	if(QDELETED(table) || !bot.owner.Adjacent(table))
 		return FALSE
 	before = bot_engine_count_items(bot.engine_working_set(table), way.product)
@@ -1733,29 +1744,48 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		allowed += reagent
 	for(var/reagent in way.catalysts)
 		allowed += reagent
-	var/obj/item/reagent_containers/mixer
-	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in table.loc)
-		if(bot_engine_glass_ok(G, allowed))
-			mixer = G
-			break
-	if(!mixer)
-		for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in bot.owner.GetAllContents())
-			if(bot_engine_glass_ok(G, allowed) && bot.is_carried_deep(G))
-				return bot.use_tool_on(G, table) && G.loc == table.loc
-		return FALSE
-	if(mixer.reagents.holder_full())
-		done = TRUE
-		return FALSE
 	var/list/wants = list()
 	for(var/reagent in way.fluids)
 		wants[reagent] = way.fluids[reagent]
 	for(var/reagent in way.catalysts)
 		wants[reagent] = max(wants[reagent], way.catalysts[reagent])
+	// The one glass for the whole mix: the one it started in while that's still fit, else the fit glass on the table with the most of the mix in it already
+	var/obj/item/reagent_containers/mixer = mixer_glass
+	if(mixer && (QDELETED(mixer) || mixer.loc != table.loc || !bot_engine_glass_ok(mixer, allowed) || !mix_has_room(mixer, wants)))
+		mixer = null
+	if(!mixer)
+		var/best_have = -1
+		for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in table.loc)
+			if(!bot_engine_glass_ok(G, allowed) || !mix_has_room(G, wants))
+				continue
+			var/have = mixed_so_far(G, wants)
+			if(have > best_have)
+				mixer = G
+				best_have = have
+	if(!mixer)
+		for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in bot.owner.GetAllContents())
+			if(bot_engine_glass_ok(G, allowed) && bot.is_carried_deep(G))
+				return bot.use_tool_on(G, table) && G.loc == table.loc
+		return FALSE
+	mixer_glass = mixer
+	if(mixer.reagents.holder_full())
+		done = TRUE
+		return FALSE
 	for(var/reagent in wants)
 		var/short = wants[reagent] - bot_engine_count_fluid(list(mixer), reagent)
 		if(short <= 0)
 			continue
-		var/obj/item/reagent_containers/source = pour_source(bot, reagent, mixer)
+		// A pour that added nothing to what the mix wants, three times running: it's pouring about, not mixing (a glass of everything poured
+		// into a glass of everything moves a slice of the lot each way and the glass it's wanted in never has it)
+		var/have = mixed_so_far(mixer, wants)
+		if(mixed_at_last_pour >= 0)
+			pours_getting_nowhere = have > mixed_at_last_pour ? 0 : pours_getting_nowhere + 1
+			if(pours_getting_nowhere >= 3)
+				bot_log(bot, "the pours aren't getting [mixer] any nearer to [way.dish?.name || "the mix"] - leaving it")
+				done = TRUE
+				return FALSE
+		mixed_at_last_pour = have
+		var/obj/item/reagent_containers/source = pour_source(bot, reagent, mixer, allowed)
 		if(!source)
 			bot_log(bot, "nothing to pour [bot_cook_reagent_name(reagent)] from")
 			done = TRUE
@@ -1767,10 +1797,27 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	made_ok = TRUE
 	return TRUE
 
-/// A container with some of a reagent in it, on the table or on the cook: not the glass being poured into.
-/datum/bot_step/paced/kt_table/proc/pour_source(datum/bot_brain/bot, reagent, obj/item/reagent_containers/mixer)
+/// Whether a glass has room for the rest of the mix: what's still to go in it is no more than the space it has left. A glass left filled to
+/// the brim with the rest of a dough took a drop of soy milk and was full, and the dish was given up (gym "filled to the brim").
+/datum/bot_step/paced/kt_table/proc/mix_has_room(obj/item/reagent_containers/RC, list/wants)
+	var/still_to_go = 0
+	for(var/reagent in wants)
+		still_to_go += max(0, wants[reagent] - bot_engine_count_fluid(list(RC), reagent))
+	return RC.reagents.maximum_volume - RC.reagents.total_volume >= still_to_go
+
+/// How much of what a mix wants is in a container, each reagent counted up to the amount wanted: how far on the mix is in it.
+/datum/bot_step/paced/kt_table/proc/mixed_so_far(obj/item/reagent_containers/RC, list/wants)
+	. = 0
+	for(var/reagent in wants)
+		. += min(wants[reagent], bot_engine_count_fluid(list(RC), reagent))
+
+/// A container with some of a reagent in it, on the table or on the cook: not the glass being poured into, and nothing with anything in it
+/// that the mix doesn't want (a glass of milk and soy milk poured in spoils the batter).
+/datum/bot_step/paced/kt_table/proc/pour_source(datum/bot_brain/bot, reagent, obj/item/reagent_containers/mixer, list/allowed)
 	for(var/obj/item/reagent_containers/RC in (table.loc.contents + bot.owner.GetAllContents()))
 		if(RC == mixer || !RC.reagents || istype(RC, /obj/item/reagent_containers/food/snacks) || !RC.is_drainable() || !bot_engine_count_fluid(list(RC), reagent))
+			continue
+		if(!bot_engine_glass_ok(RC, allowed))
 			continue
 		if(!isturf(RC.loc) && !bot.is_carried_deep(RC))
 			continue
@@ -1806,6 +1853,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		ok = bot_engine_count_items(bot.engine_working_set(table), way.product) > before
 	way = null
 	table = null
+	mixer_glass = null
 	return ok ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 // ---------------------------------------------------------------------------------------------
