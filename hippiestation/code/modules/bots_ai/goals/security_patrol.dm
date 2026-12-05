@@ -1884,6 +1884,7 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 /// called; takes somebody who needs a doctor to Medbay or the Brig's care first (security_medevac.dm); otherwise starts the
 /// brig_prisoner goal. TRUE if it's on its way with them.
 /datum/bot_brain/proc/start_brig_escort(mob/living/carbon/human/H)
+	forget_gone_prisoners()
 	var/cooldown = LAZYACCESS(failed_brig_targets, H)
 	if(cooldown && world.time < cooldown)
 		arrest_refusal_note = "tried to take them in a moment ago and it didn't work"
