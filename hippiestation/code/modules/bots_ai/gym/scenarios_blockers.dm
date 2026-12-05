@@ -451,6 +451,10 @@
 	if(istype(G) && G.ask_door_step && get_turf(bot) == G.ask_door_step)
 		log_line("at the door to ask to be let in")
 		return BOT_GYM_PASS
+	// At the door with no AI and no call it can make (no radio in the gym), the ask ends at once (the approved ruling of 2026-12-05,
+	// goals/repair_damage.dm ask_ai_for_door): it got as far as asking, which is what this is about, and check() can miss the instant it stood there
+	if(bot_transcript_said("asked to be let in at"))
+		return BOT_GYM_PASS
 	if(gave_up())
 		fail_reason = "gave the call up without asking at the door"
 		return BOT_GYM_FAIL
