@@ -128,6 +128,7 @@
 	update_icon()
 
 	for(var/obj/machinery/door/window/brigdoor/door in targets)
+		door.autoclose = FALSE // hippie -- open (or opening) a moment for somebody's ID as the sentence ended: it shut again on its own, the prisoner inside and the timer stopped
 		if(!door.density)
 			continue
 		INVOKE_ASYNC(door, TYPE_PROC_REF(/obj/machinery/door/window/brigdoor, open))

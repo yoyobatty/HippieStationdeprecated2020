@@ -148,6 +148,30 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+/// Bot Shift ev1204 run7: a botanist whose ID was at the HoP's desk for a job transfer went to the NutriMax four times in two minutes, to be told
+/// "No card found." each time (Jean Kovac). The same starving tray, and no ID: it doesn't go to the machine.
+/datum/bot_scenario/botany/feed_tray/no_card
+	name = "botanist with no ID doesn't go to the NutriMax to be turned down"
+	desc = "The starving tray again, but the botanist's ID is somewhere else. The NutriMax sells only to a card, so it doesn't walk over to be turned away, over and over."
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/botany/feed_tray/no_card/post_spawn()
+	..()
+	var/obj/item/card/id/C = bot.get_idcard(TRUE)
+	qdel(C)
+
+/datum/bot_scenario/botany/feed_tray/no_card/botany_check()
+	if(bot_transcript_said("wouldn't sell"))
+		fail_reason = "went to the NutriMax with no card and was turned down"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/botany/feed_tray/no_card/on_timeout()
+	if(bot.get_idcard(TRUE))
+		fail_reason = "SETUP: it has a card"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/botany/harvest_replant_stock
 	name = "botanist harvests, replants and stocks the fridge"
 	desc = "Ripe wheat. Get a plant bag, harvest into it, put a piece through the seed extractor, replant the tray with the seeds, and put the rest in the smartfridge. The bag goes into the fridge whole (bm5 review, 2026-12-01), spare seed packets with it, and the botanist takes one back out to replant with."

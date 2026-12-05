@@ -350,6 +350,71 @@
 	var/turf/door = first_marker("D")
 	return (isturf(bot.loc) && bot.x > door.x) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Bot Shift ev1204 run7: a scientist that walked into the Engineering Foyer behind somebody and raided Power Storage broke out through the nearest
+/// door, which went further into Engineering, and stayed shut in there with every errand in Science failing "no path" for seven minutes (Frankie
+/// Dunmore). Two doors shut it in here: the near one goes further in, the far one back the way it set off from.
+/datum/bot_scenario/raider_shut_in/back_the_way_it_came
+	name = "social: a raider shut in where it broke in breaks out back the way it came, not through the nearest door further in"
+	desc = "Shut in between two airlocks its ID doesn't open, a raid just ended, set off from beyond the far one. The near door leads only further in: it breaks out through the far one, back the way it came."
+	layout = list(
+		"################",
+		"#..D.B......D.o#",
+		"################")
+
+/datum/bot_scenario/raider_shut_in/back_the_way_it_came/setup()
+	for(var/obj/machinery/door/airlock/A in placed["D"])
+		A.req_access = list(ACCESS_CAPTAIN)
+
+/datum/bot_scenario/raider_shut_in/back_the_way_it_came/post_spawn()
+	..()
+	if("broke_in_from" in brain.vars) //a build without the fix has no such thing
+		brain.vars["broke_in_from"] = first_marker("o")
+
+/datum/bot_scenario/raider_shut_in/back_the_way_it_came/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/near_x = INFINITY
+	var/far_x = 0
+	for(var/turf/T in markers["D"])
+		near_x = min(near_x, T.x)
+		far_x = max(far_x, T.x)
+	if(isturf(bot.loc) && bot.x < near_x)
+		fail_reason = "broke out through the near door, further in"
+		return BOT_GYM_FAIL
+	return (isturf(bot.loc) && bot.x > far_x) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Bot Shift ev1204 run9: a chemist climbed over the Captain's desk to the suit storage behind it, and was shut in there by the desk and the
+/// Captain's Quarters' shielded command airlock. It broke out four times for the Quarters, through a door it had nothing to strip, giving each
+/// up at once with no path, and never thought of the desk it had come over (Dana Petrov). Here: a table one way, a shielded airlock the other.
+/datum/bot_scenario/raider_shut_in/over_the_desk
+	name = "social: a raider shut in behind a table it climbed over breaks out back over it, not at a shielded door it can't strip"
+	desc = "Shut in between a table it climbed over and a shielded airlock its ID doesn't open, with a screwdriver and a multitool but nothing to strip the shielding. It goes back over the table, the way it came, and doesn't keep setting off for the door."
+	layout = list(
+		"##############",
+		"#o...t.B..D..#",
+		"##############")
+
+/datum/bot_scenario/raider_shut_in/over_the_desk/setup()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_CAPTAIN)
+	A.security_level = 6 //a command airlock's (airlock_types.dm): stripped only with a welder, wirecutters and a crowbar
+
+/datum/bot_scenario/raider_shut_in/over_the_desk/post_spawn()
+	..()
+	brain.broke_in_from = first_marker("o")
+
+/datum/bot_scenario/raider_shut_in/over_the_desk/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/tide/break_out"))
+		fail_reason = "set off to break out and gave it up"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("called for a locked in"))
+		fail_reason = "radioed for somebody to let it out of where it broke in"
+		return BOT_GYM_FAIL
+	var/turf/table = first_marker("t")
+	return (isturf(bot.loc) && bot.x < table.x) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
 /// Bot Shift fixes_after_1202: a stroll's room is picked from the station's (pick_poi_destination()) two times in three, wherever the bot
 /// is. Of 1,566 strolls picked by bots at Lavaland, 569 were for a station room: no path every time, and that room written off for minutes
 /// (failed_areas) for when the bot was back. A Bot Gym arena isn't a station level either: a bot strolling about one stays in it.

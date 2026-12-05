@@ -133,6 +133,16 @@ GLOBAL_LIST_INIT(bot_not_a_dish, typecacheof(list(/obj/item/reagent_containers/f
 	var/mob/living/carbon/human/who = who_ref?.resolve()
 	target = (QDELETED(glass) || QDELETED(who) || who.stat == DEAD) ? null : who
 
+/// No way to them after all (a door shut since, or they moved somewhere it can't go): they're told it's on the bar, and don't ask for
+/// another to be brought for a while.
+/datum/bot_goal/drink_to_go/on_give_up(datum/bot_brain/bot)
+	var/mob/living/carbon/human/who = who_ref?.resolve()
+	if(QDELETED(who) || who.stat != CONSCIOUS)
+		return
+	who.bot_brain?.no_drinks_brought_until = world.time + 20 MINUTES
+	if(bot.has_headset())
+		bot.say_after_typing(bot_radio_prefix(FREQ_COMMON) + "Sorry, [who.first_name()] - can't get through to you. Your drink's at the bar.")
+
 /datum/bot_goal/drink_to_go/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/staged())
@@ -207,7 +217,12 @@ GLOBAL_LIST_INIT(bot_not_a_dish, typecacheof(list(/obj/item/reagent_containers/f
 	if(on_bar >= BOT_BAR_DISHES || length(waiting) < 2)
 		bot_log_verbose(bot, "kitchen pass: [on_bar] dish(es) at the bar, [length(waiting)] on the kitchen's counter - nothing to carry")
 		return FALSE //the bar's fed, or the kitchen hasn't enough out to spare
-	var/obj/item/dish = pick(waiting)
+	// The nearest: a pick of them all, in the Bot Gym, was as often another arena's kitchen as its own, no way to it, and the next look a
+	// minute or two off (gym "dishes the cook's put out", 2 of 4, 2026-12-05)
+	var/obj/item/dish
+	for(var/obj/item/F as anything in waiting)
+		if(!dish || get_dist(bot.owner, F) < get_dist(bot.owner, dish))
+			dish = F
 	if(!bot.can_walk_lawfully_to(dish))
 		bot_log_verbose(bot, "kitchen pass: no lawful way to [dish]")
 		return FALSE

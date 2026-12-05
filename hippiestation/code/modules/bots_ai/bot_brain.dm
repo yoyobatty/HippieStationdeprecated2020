@@ -845,6 +845,10 @@
 
 /// One tick of BOT_STATE_WANDER, the bot with nothing on. Climbs the ladder in the header comment, and the first rung that takes the bot on
 /// something returns; falling off the bottom starts a stroll. A rung that assigns a goal unbuckles the bot from a chair first.
+/datum/bot_brain
+	/// Inside something (a pod, a sleeper, a locker) at its last look: the look after it's out goes to what can't wait first (handle_wander())
+	var/was_inside = FALSE
+
 /datum/bot_brain/proc/handle_wander()
 	if(goal_chain_pending)
 		return
@@ -861,6 +865,17 @@
 	// In a cell for a while: doing its time, or trying the window (goals/prisoner.dm).
 	if(do_time())
 		return
+
+	// Just out of a cloning pod, a sleeper, a locker: what can't wait is looked at now. Its looks while inside were all turned down
+	// (assign_goal(), bot_goals.dm: not getting up for it) and put the next off a few seconds, and the first thing a Chief Engineer did on
+	// stepping out of the pod was set off across the station for gloves, its own on its old body two tiles away; without its ID it never
+	// got back into Genetics for them (Bot Shift ev1204 run3, Kit Brannigan).
+	if(!isturf(owner.loc))
+		was_inside = TRUE
+	else if(was_inside)
+		was_inside = FALSE
+		for(var/datum/bot_duty/D as anything in my_duties(BOT_DUTY_URGENT))
+			duty_next_check[D] = world.time
 
 	// In a sleeper or cryo cell and not fit to get up yet (convalescing(), bot_goals.dm): nothing but what can't wait, and no strolls. A
 	// clone that had climbed into cryo walked back out on its next wander and in again, every half second (Bot Shift capt1110).
@@ -1222,7 +1237,7 @@
 
 /// A stroll has ended on a chair (40% of the time): sits in it for BOT_STROLL_SIT_TIME. TRUE if it did.
 /datum/bot_brain/proc/try_sit_down()
-	if(!prob(40))
+	if(!prob(40) || owner.handcuffed) //cuffed it isn't out for a stroll, and sat on a chair the officer coming for it can't lead it off
 		return FALSE
 	var/obj/structure/chair/C = locate(/obj/structure/chair) in get_turf(owner)
 	if(!C || C.has_buckled_mobs())
@@ -1263,6 +1278,8 @@
 /// Picks the next stroll destination and sets off, or when the candidates have run out waits a while before the next try, longer the
 /// more times running that has happened (a prisoner in a cell with no way out was 1,073 route searches in one shift).
 /datum/bot_brain/proc/try_next_wander_candidate()
+	if(owner.handcuffed) //a stroll that ended in cuffs picks no next one (do_step_next_node())
+		return
 	if(wander_retry_count <= 0)
 		// The picks ran out on somebody stood in the way (on_pursuit_finished()): a moment's wait for them to move, not the long one
 		if(stroll_waits_on_person)

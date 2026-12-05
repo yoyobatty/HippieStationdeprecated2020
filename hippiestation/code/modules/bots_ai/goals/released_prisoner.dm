@@ -46,6 +46,8 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 	/// What Security took off it into a cell locker: item (weakref) -> the slot it was in (0 for a hand), and the locker
 	var/list/confiscated
 	var/datum/weakref/confiscated_locker
+	/// Goes at getting them back that came away with some still there (collect_confiscated/on_give_up())
+	var/confiscated_tries = 0
 
 /// The slot something is worn in on them, or 0 for a hand or anywhere else
 /proc/bot_slot_holding(mob/living/carbon/human/P, obj/item/I)
@@ -66,13 +68,16 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 	if(locker && old != locker)
 		B.confiscated = list() //a new cell: what was in the last one is old news
 		B.confiscated_locker = WEAKREF(locker)
+		B.confiscated_tries = 0
 	LAZYSET(B.confiscated, WEAKREF(I), slot)
 
 /// Its things still in the cell locker or on the floor in front of it, the ID first. Forgets the rest (taken, gone, carried).
 /datum/bot_brain/proc/confiscated_left()
 	. = list()
 	var/obj/structure/closet/L = confiscated_locker?.resolve()
-	if(!L || QDELETED(L))
+	// Nothing on the list any more: the last thing taken back emptied it, and asking again (take_confiscated_back's finish()) ran
+	// null.Copy() (gym, 2026-12-05)
+	if(!L || QDELETED(L) || !length(confiscated))
 		confiscated = null
 		confiscated_locker = null
 		return
@@ -122,6 +127,7 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 
 /datum/bot_goal/collect_confiscated
 	doing = "getting my things back"
+	lawful = TRUE //not through the Brig's doors by hacking them, to a locker it's been put out of (down the cell's trapdoor)
 
 /datum/bot_goal/collect_confiscated/New(obj/structure/closet/L)
 	. = ..()
@@ -140,10 +146,17 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 	bot_log(bot, "got my things back from [target]")
 	bot.confiscated = null
 	bot.confiscated_locker = null
+	bot.confiscated_tries = 0
 
+/// Taken away part way (down the cell's trapdoor as the sentence ended, the locker just opened), it comes back for the rest, a few goes at
+/// most: no going round for ever, and whatever's left after that it does without.
 /datum/bot_goal/collect_confiscated/on_give_up(datum/bot_brain/bot)
-	bot.confiscated = null //no going round for ever: whatever's left, it does without
+	if(++bot.confiscated_tries < 3 && length(bot.confiscated_left()))
+		bot_log(bot, "some of my things are still in [target] - back for them")
+		return
+	bot.confiscated = null
 	bot.confiscated_locker = null
+	bot.confiscated_tries = 0
 
 /datum/bot_strategy/collect_confiscated/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -187,6 +200,12 @@ GLOBAL_LIST_EMPTY(bot_keep_cuffed_until)
 		bot.put_away(I)
 	bot_log(bot, "took back [I]")
 	return TRUE
+
+/// Done once nothing of its own is left there. It was done once the locker was open: an assistant on the cell's trapdoor opened the locker as
+/// the sentence ended, rode the chute out, and was counted as having its things back, the PDA with its ID in it left on the cell floor for
+/// the rest of the shift (Bot Shift ev1204 run1, Sasha Brennan: no ID, no way into Hydroponics, four trays given up).
+/datum/bot_step/paced/take_confiscated_back/finish(datum/bot_brain/bot)
+	return length(bot.confiscated_left()) ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
 #undef BOT_UNCUFF_FIGHT_WINDOW
 #undef BOT_KEEP_CUFFED_FOR

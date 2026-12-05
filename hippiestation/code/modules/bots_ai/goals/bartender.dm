@@ -352,7 +352,19 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 				LAZYSET(bot.bar_regulars, order.caller_ref, usual_drink)
 		var/mob/living/who = order.caller_ref?.resolve()
 		// Somebody who radioed it in from elsewhere: carried over to them (goals/bartender_extras.dm)
-		if(ishuman(who) && !bot.in_bar(who) && who.z == bot.owner.z && get_dist(who, bot.owner) > BOT_DRINK_TO_GO_DIST && glass && !QDELETED(glass))
+		var/far = ishuman(who) && !bot.in_bar(who) && who.z == bot.owner.z && get_dist(who, bot.owner) > BOT_DRINK_TO_GO_DIST && glass && !QDELETED(glass)
+		// Somewhere its ID doesn't open: on the bar, and they're told why, so they don't order again for the same trip that can't be made.
+		// A bartender promised drinks into the Genetics Lab, found no way in, and was asked again: 5 deliveries given up in 11 minutes
+		// (Bot Shift blockers13 run11, Skyler Voss).
+		if(far && !bot.can_walk_lawfully_to(who))
+			var/mob/living/carbon/human/H = who
+			var/line = "[capitalize(drink.name)] for [H.first_name()], on the bar - I can't get in to [get_area_name(H, TRUE)]."
+			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
+			bot_log(bot, "said \"[line]\"")
+			H.bot_brain?.no_drinks_brought_until = world.time + 20 MINUTES
+			bot.continue_bar_round()
+			return
+		if(far)
 			var/line = "[capitalize(drink.name)] for [who.first_name()] - I'll bring it over."
 			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
 			bot_log(bot, "said \"[line]\"")

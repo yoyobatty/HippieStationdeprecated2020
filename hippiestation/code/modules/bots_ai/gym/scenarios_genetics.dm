@@ -49,3 +49,64 @@
 		fail_reason = "a gene in [(world.time - start_time) / 10]s: too quick to have been clicked through"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Bot Shift ev1204 run12: a geneticist that had guessed at every hidden pair of a gene counted through the guesses, fifty a go, four goes and
+/// seven minutes, and never spent the console's joker on one, which came ready again on the way (Avery Solano). Here somebody's in the
+/// scanner with one gene, two pairs of it hidden and the joker away; once it's all filled in and won't come on, the joker comes ready.
+/datum/bot_scenario/duty/genetics/gene/joker_on_a_guess
+	name = "genetics: a gene filled in with guesses that won't come on, the joker's spent on a guessed pair once it's ready again"
+	desc = "Somebody in the scanner with a single gene, two of its pairs hidden, and no joker. It guesses at both, and the gene won't come on. Then the joker comes ready: it spends it on one of the pairs it guessed, rather than go on counting through every guess."
+	time_limit = 90 SECONDS
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#..YG....#",
+		"##########")
+	var/mob/living/carbon/human/subject
+	var/gene = /datum/mutation/human/nervousness
+	var/joker_freed = FALSE
+
+/datum/bot_scenario/duty/genetics/gene/joker_on_a_guess/post_spawn()
+	. = ..()
+	var/obj/machinery/dna_scannernew/S = first_placed("Y")
+	var/obj/machinery/computer/scan_consolenew/C = first_placed("G")
+	// Its own record of what's known, so a gene another arena stores meanwhile isn't one this console knows (taken off SSresearch's list again)
+	C.stored_research = new /datum/techweb/specialized
+	SSresearch.techwebs -= C.stored_research
+	subject = stand_in(get_turf(S), "Sal Dawkins")
+	S.open_machine() //built shut, and close_machine() only shuts an open one
+	S.close_machine(subject)
+	if(S.occupant != subject)
+		log_line("SETUP: [subject] didn't go in the scanner")
+	var/truth = GET_SEQUENCE(gene)
+	var/sequence = truth
+	var/hid = 0
+	for(var/i in 1 to length(truth) step 2)
+		if(hid < 2 && copytext(truth, i, i + 2) != "AT") //not the first guess (bot_gene_pairs), so the first guesses are wrong
+			sequence = copytext(sequence, 1, i) + "XX" + copytext(sequence, i + 2)
+			hid++
+	subject.dna.mutation_index = list()
+	subject.dna.mutation_index[gene] = sequence
+	log_line("[subject] in the scanner: [sequence] ([truth])")
+
+/datum/bot_scenario/duty/genetics/gene/joker_on_a_guess/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/computer/scan_consolenew/C = first_placed("G")
+	if(QDELETED(subject) || QDELETED(C))
+		fail_reason = "the console or the person in the scanner is gone"
+		return BOT_GYM_FAIL
+	if(joker_freed)
+		return bot_transcript_said("used the joker on a pair") ? BOT_GYM_PASS : BOT_GYM_PENDING
+	if(bot_transcript_said("used the joker"))
+		fail_reason = "used the joker while it wasn't ready"
+		return BOT_GYM_FAIL
+	if(subject.dna.get_mutation(gene) || LAZYLEN(C.stored_mutations))
+		fail_reason = "SETUP: the gene came on before the joker was ready, so this proves nothing"
+		return BOT_GYM_FAIL
+	var/sequence = subject.dna.mutation_index[gene]
+	if(sequence && !findtext(sequence, "X"))
+		joker_freed = TRUE
+		C.jokerready = 0
+		log_line("all filled in ([sequence]) and not on: the joker's ready")
+	return BOT_GYM_PENDING

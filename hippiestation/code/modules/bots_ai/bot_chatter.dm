@@ -1095,6 +1095,10 @@ GLOBAL_LIST_INIT(bot_place_words, list(
 	lawful = TRUE
 	/// Told it can go.
 	var/dismissed = FALSE
+	/// How close it keeps: a step behind for somebody walking it out through doors that shut each other (see_out, goals/security_custody.dm)
+	var/keep_within = 2
+	/// Being walked out by somebody getting the doors for it (see_out): its routes go through the doors their card opens (escort_card())
+	var/escort = FALSE
 
 /datum/bot_goal/tag_along/New(mob/living/leader)
 	. = ..()
@@ -1138,7 +1142,7 @@ GLOBAL_LIST_INIT(bot_place_words, list(
 	if(!their_turf || their_turf.z != bot.owner.z || get_dist(bot.owner, their_turf) > 25)
 		return FALSE //lost them
 	wait_for = 10
-	if(get_dist(bot.owner, their_turf) <= 2)
+	if(get_dist(bot.owner, their_turf) <= G.keep_within)
 		if(!bot.pursuing_kind)
 			bot.owner.face_atom(leader)
 		return TRUE
@@ -1146,12 +1150,25 @@ GLOBAL_LIST_INIT(bot_place_words, list(
 	// Gone where it can't follow (through a door its card doesn't open): it waits for them to come back out where they went in, and
 	// the second time there's no way to them it's lost them. A walk that found no way was a new search a second (103 of the repeated
 	// "no path" searches in 12 Bot Shifts, mule3).
-	if((bot.pursuing_kind != "follow" && !bot.no_way_to(leader)) || !heading_for || get_dist(heading_for, their_turf) > 2)
+	if((bot.pursuing_kind != "follow" && !bot.no_way_to(leader)) || !heading_for || get_dist(heading_for, their_turf) > G.keep_within)
 		heading_for = their_turf
 		bot.pursue(leader, "follow", force = TRUE)
 		if(bot.no_way_to(leader) && ++no_way >= 2)
 			return FALSE //lost them
 	return TRUE
+
+/// The card of whoever's walking it out and getting the doors (tag_along's escort), while they're close by: a route through the doors
+/// they open. Its own card still opens nothing - a door shut on it stays shut until they come back for it. Without this a released prisoner
+/// walked out of MetaStation's Brig found no way after the officer through the Brig's doors and stood still, and the officer waited on the
+/// far side for it: 157 "no path" lines, 100 game seconds out at the median (Bot Shift fin1205; Ray Dubois and Noel Abernathy, run10).
+/datum/bot_brain/proc/escort_card()
+	var/datum/bot_goal/tag_along/G = current_goal
+	if(!istype(G) || !G.escort || G.dismissed)
+		return null
+	var/mob/living/carbon/human/leader = G.target
+	if(!istype(leader) || leader.stat != CONSCIOUS || get_dist(owner, leader) > 4 || leader.z != owner.z)
+		return null
+	return leader.bot_brain ? leader.bot_brain.route_card() : leader.get_idcard(TRUE)
 
 /// Stops, and says it ought to get back to it if it was still with them at the end.
 /datum/bot_step/paced/tag_along/finish(datum/bot_brain/bot)

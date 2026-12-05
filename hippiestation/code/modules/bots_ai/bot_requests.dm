@@ -170,6 +170,8 @@ GLOBAL_LIST_INIT(bot_request_words, list("need", "needed", "help", "please", "pl
 	var/made = 0
 	/// The frequency it came over, for answering on - null for something said in person.
 	var/radio_freq
+	/// Shouted by somebody shut in with no radio, for whoever's in earshot (call_out_loud()): as good as urgent to them (free_for_call())
+	var/shouted = FALSE
 	/// The bot that has taken it; null again once it has given up on it.
 	var/datum/bot_brain/taken_by
 	/// Somebody has already asked the caller where they are.
@@ -382,7 +384,15 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	// are on an errand that isn't dropped for it. What costs nothing is asked first, and again after, as a route search can take a tick or two.
 	if(!R.only_for && (!free_for_call(R) || !R.kind.answered_by(src, R)))
 		return FALSE
-	return free_for_call(R)
+	if(!free_for_call(R))
+		return FALSE
+	// Shut in somewhere: nothing it can do from in here but for somebody in here with it. A cook shut in Port Bow Solar Maintenance took two
+	// food orders and set off each time for a kitchen it had no way to (Bot Shift ev1204 run1, Jean Kovac).
+	if(is_shut_in())
+		var/turf/there = get_turf(R.place)
+		if(!there || !LAZYACCESS(shut_in_region, there))
+			return FALSE
+	return TRUE
 
 /// The rest of can_take_call(), none of which costs anything: its own arena, not given up on already, somewhere to go, and free to go.
 /datum/bot_brain/proc/free_for_call(datum/bot_request/R)
@@ -404,8 +414,12 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return TRUE
 	if(state != BOT_STATE_GOAL || !current_goal || !R.kind.walks_there)
 		return state == BOT_STATE_GOAL && !R.kind.walks_there
-	if(!R.kind.urgent && !R.only_for)
+	// Called for out loud by somebody in earshot (call_out_loud(): shut in with no radio) is as good as urgent: a person asked to their face
+	// stops what they're about. An officer at its ID post heard a cook shut in a cell ask for the door twice and stood on (gym, 2026-12-05).
+	if(!R.kind.urgent && !R.only_for && !R.shouted)
 		return FALSE
+	if(R.shouted && !R.kind.urgent && owner.pulling)
+		return FALSE //not with somebody in hand to walk somewhere: that first
 	// Dropped for it: everyday work, a stroll, a drink. Not somebody else's emergency.
 	var/datum/bot_goal/G = suspended_goal || current_goal
 	if(istype(G, /datum/bot_goal/answer_call) || istype(G, /datum/bot_goal/revive_patient) || istype(G, /datum/bot_goal/escort_to_sleeper) || istype(G, /datum/bot_goal/treat_patient) || istype(G, /datum/bot_goal/evacuate))
@@ -525,7 +539,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	if(!radio_works())
 		if(let_out)
 			next_let_out_call = world.time + 1 MINUTES
-			return press_door_request()
+			return press_door_request() || call_out_loud(kind, line, detail)
 		return FALSE
 	if(let_out)
 		next_let_out_call = world.time + 2 MINUTES
@@ -543,6 +557,31 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	bot_log(src, "called for a [kind.name]: \"[line]\"")
 	//bot_radio.dm: offered once it's had time to be heard, if it was
 	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_offer_if_heard), R, owner, said_at), rand(25, 50))
+	return TRUE
+
+/// Shut in with no radio and no airlock's request to press (a Brig cell, its headset in the locker with the rest of its things): the call out
+/// loud, for whoever's in earshot, and the nearest of them who can take it does. Nobody in earshot: it's said, and nothing's on the books.
+/// Ollie Strand, shut in MetaStation's Cell 1 with its headset taken, said nothing for the last 21 minutes of the shift (Bot Shift ev1204 run6).
+/datum/bot_brain/proc/call_out_loud(datum/bot_request_kind/kind, line, detail)
+	if(copytext(line, 1, 2) == ";")
+		line = copytext(line, 2)
+	bot_say(owner, line)
+	bot_log(src, "no radio: called out loud for a [kind.name]: \"[line]\"")
+	var/datum/bot_request/R = bot_new_request(kind, owner, null, owner)
+	R.detail = detail
+	R.shouted = TRUE
+	var/datum/bot_brain/best
+	var/best_dist
+	for(var/mob/living/carbon/human/H in get_hearers_in_view(7, owner))
+		var/datum/bot_brain/B = H.bot_brain
+		if(H == owner || !B || QDELETED(B) || !B.can_take_call(R))
+			continue
+		var/dist = get_dist(H, owner)
+		if(!best || dist < best_dist)
+			best = B
+			best_dist = dist
+	if(!best?.take_call(R))
+		GLOB.bot_requests -= R //nobody heard it to remember it: asked again in a minute
 	return TRUE
 
 // ---------------------------------------------------------------------------------------------
@@ -1202,6 +1241,10 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	// and "I can't get the door open from in here" went out with the crowbar in its hand (gym "with a crowbar in its pocket").
 	var/datum/bot_goal/acquire_tool/fetch = current_goal
 	if(istype(current_goal, /datum/bot_goal/pry_out) || (istype(fetch) && ispath(fetch.needed_tool_type, /obj/item/crowbar)))
+		return FALSE
+	// Being walked out of the Brig by an officer, or about to be (see_out, goals/security_custody.dm), or following somebody anywhere: they've the
+	// doors, not a call for somebody else to come and open up.
+	if(istype(current_goal, /datum/bot_goal/tag_along) || bot_being_seen_out(owner))
 		return FALSE
 	// Sheltering from a radiation storm (goals/rad_storm.dm): in maintenance on purpose till it's passed. Four sheltering bots asked
 	// on the radio to be let out into it, and two were (round-14.43.45).

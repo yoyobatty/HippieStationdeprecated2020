@@ -375,7 +375,7 @@
 		finish_pursuit(TRUE)
 		return FALSE
 
-	var/obj/item/card/id/id_card = route_card()
+	var/obj/item/card/id/id_card = escort_card() || route_card() //escort_card(): bot_chatter.dm, somebody getting the doors for it
 	// The same walk from the same tile by the same rules (reach_rules(): its card, its tools, the doors it has given up on) a moment after a
 	// search for it found nothing: nothing has changed, so nothing is searched. Errands that look again every second or so (a drink taken to
 	// somebody, a job round, following somebody) searched for the same person behind the same door over and over: 1,947 of the "no path"
@@ -1206,6 +1206,24 @@
 	if(!(owner.mobility_flags & MOBILITY_MOVE))
 		cancel_step()
 		schedule_step(BOT_STEP_WAIT)
+		return
+	// Held by somebody: what client/Process_Grab() does to a player's key press. Cuffed and led, a step goes nowhere; held harder than a
+	// tug on the arm, a step is a go at pulling free. A cuffed bartender an officer was leading to the Brig walked off on the stroll it had
+	// been on when the cuffs went on (process() stops for the cuffs, this timer didn't), shook off six officers in turn and sat down on
+	// a chair in the Brig hall each time it got loose (Bot Shift blockers13 run8, Jean Kovac: 5 of the batch's 6 brig_prisoner loops).
+	var/mob/living/holder = owner.pulledby
+	if(holder && !(holder == owner.pulling && holder.grab_state == GRAB_PASSIVE))
+		if(owner.restrained(ignore_grab = TRUE))
+			bot_log(src, "held by [holder] in cuffs - my walk ends here")
+			stop_pursuit()
+			return
+		if(holder.grab_state > GRAB_PASSIVE && owner.resist_grab(TRUE))
+			schedule_step(BOT_STEP_WAIT)
+			return
+	// Cuffed with nobody holding it, its own stroll ends too: process() has stopped for the cuffs, and only this timer was still going,
+	// picking stroll after stroll as each one ended (try_next_wander_candidate()).
+	if(owner.handcuffed && (pursuing_kind == "wander" || pursuing_kind == "item" || pursuing_kind == "locker"))
+		stop_pursuit()
 		return
 	// Asked to hold still (a doctor coming over to it, goals/treat_patient.dm): the walk waits where it is.
 	if(world.time < stand_still_until && state != BOT_STATE_COMBAT && state != BOT_STATE_ARREST)

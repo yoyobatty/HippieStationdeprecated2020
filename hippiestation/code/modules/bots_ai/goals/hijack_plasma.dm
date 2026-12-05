@@ -89,6 +89,10 @@
 	// Ready well before it's needed: with the shuttle's three minutes out spent at departures, five of six hijackers in batch hj2 never were
 	if(E.mode != SHUTTLE_CALL && (E.mode != SHUTTLE_IDLE || world.time < SSticker.round_start_time + 10 MINUTES))
 		return FALSE
+	// Serving time, or shut in somewhere: the kit's for when it's out. A hijacker in a cell tried for a fire suit or a fire closet somewhere on the
+	// station every second or two, 32 routes that went nowhere in four minutes (Bot Shift ev1204 run3, Alexis Byrne).
+	if(bot.owner.handcuffed || bot.is_in_active_cell(bot.owner) || bot.is_shut_in())
+		return FALSE
 	var/missing = bot.hijack_kit_missing()
 	if(missing == /obj/item/lighter)
 		return bot.assign_goal(new /datum/bot_goal/buy_smokes()) //goals/leisure.dm: a lighter with them

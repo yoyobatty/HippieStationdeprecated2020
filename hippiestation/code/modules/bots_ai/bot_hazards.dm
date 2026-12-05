@@ -528,6 +528,14 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	if(T)
 		LAZYSET(footing_looks, REF(T), world.time + how_long)
 
+/// Slipped: what it slipped on is known to be there now, as anybody who's just gone down on a peel knows. A look at a tile stands 30 s
+/// either way, and one that missed the peel had an officer walk a prisoner over the same banana peel four times in three seconds, down
+/// each time and the prisoner let go, till it gave up on taking them in (Bot Shift fin1205b run4, Harper Nwosu).
+/mob/living/carbon/human/slip(knockdown_amount, obj/O, lube, paralyze, forcedrop)
+	. = ..()
+	if(. && bot_brain)
+		bot_brain.note_footing(get_turf(O) || get_turf(src), 2 MINUTES)
+
 /// About to step on to `next`: what's underfoot two tiles ahead is looked at. Water ahead, and it walks till it's past. Something that'll
 /// put it down anyway, and it takes the tile beside it if one's free and goes on from there. Returns the tile to step on to.
 /datum/bot_brain/proc/mind_the_footing(turf/next)

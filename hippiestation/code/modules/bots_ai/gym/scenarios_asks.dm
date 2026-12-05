@@ -396,6 +396,253 @@
 	GLOB.bot_cases -= case
 	return ..()
 
+/area/security/prison/bot_gym
+	name = "Prison Wing (gym)"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/// Bot Shift ev1204 run6 (MetaStation): Ollie Strand was booked into Cell 1 with Marlow Singh, held for murder. The Warden took Marlow out
+/// for the Prison Wing and stopped the timer on the way, with Ollie still inside; the door that had opened for its ID shut behind it, and
+/// Ollie, Discharged on paper, was shut in for the last 21 minutes of the shift.
+/datum/bot_scenario/brigged/perma_collect/cellmate
+	name = "brig: a lifer taken out of a shared cell leaves the cellmate serving their own time"
+	desc = "Shift batch ev1204 run6: the Warden took a murderer out of Cell 1 for the Prison Wing and stopped the cell's timer on the way, with the cook booked in alongside still inside. The door shut behind the Warden and the cook, Discharged on paper, was shut in for the rest of the shift. A cell with the lifer and a cellmate in on two minutes, and a Prison Wing down the hall: the lifer is taken out and the timer runs on for the cellmate's own two minutes."
+	time_limit = 60 SECONDS
+	layout = list(
+		"#############",
+		"#BC..i..pppn#",
+		"####d########",
+		"###...#######",
+		"###M.l#######",
+		"#############")
+	var/mob/living/carbon/human/cellmate
+	var/obj/machinery/door/window/brigdoor/cell_door
+
+/datum/bot_scenario/brigged/perma_collect/cellmate/setup()
+	..()
+	var/area/security/prison/bot_gym/prison = new
+	for(var/turf/T as anything in markers["p"] + markers["n"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		prison.contents += T
+		T.change_area(old_area, prison)
+	place("n", new /obj/machinery/vending/sustenance(first_marker("n"))) //what bot_prison_spot() finds the Prison Wing by
+	cell_door = locate() in first_marker("d")
+
+/datum/bot_scenario/brigged/perma_collect/cellmate/post_spawn()
+	..()
+	cellmate = stand_in(first_marker("M"), "Olly Cellmate")
+	if("bot_serving_until" in cellmate.vars) //not in a build from before it
+		cellmate.vars["bot_serving_until"] = world.time + 2 MINUTES
+	GLOB.bot_brig_cellmates[timer] = WEAKREF(cellmate)
+
+/datum/bot_scenario/brigged/perma_collect/cellmate/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!timer.timing)
+		fail_reason = "the cell's timer was stopped with the cellmate still serving in it ([cell_door?.density ? "the door shut on them" : "the door left open"])"
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("still serving in there"))
+		return BOT_GYM_PENDING
+	var/datum/weakref/ref = GLOB.bot_brig_sentences[timer]
+	if(ref?.resolve() != cellmate)
+		fail_reason = "the cell isn't on the books as the cellmate's"
+		return BOT_GYM_FAIL
+	if(timer.time_left() > 2 MINUTES)
+		fail_reason = "the timer still has [round(timer.time_left(TRUE))] s on it, the lifer's time, for the cellmate's two minutes"
+		return BOT_GYM_FAIL
+	return (get_turf(prisoner) in bot_get_cell_interior(timer)) ? BOT_GYM_PENDING : BOT_GYM_PASS
+
+/datum/bot_scenario/brigged/perma_collect/cellmate/on_timeout()
+	. = ..()
+	fail_reason = "never took the lifer out past the timer"
+
+/datum/bot_scenario/brigged/perma_collect/cellmate/release_run()
+	GLOB.bot_brig_cellmates -= timer
+	return ..()
+
+/// Bot Shift ev1204 run6 (MetaStation): Ollie Strand's headset went in the cell's locker with the rest of its things, and shut in Cell 1 with
+/// the timer stopped it pressed nothing and said nothing for the last 21 minutes of the shift. With no radio, a bot shut in pressed an
+/// airlock's request button (press_door_request(), bot_radio.dm), and a cell's door isn't an airlock.
+/datum/bot_scenario/brigged/shut_in_no_radio
+	name = "brig: shut in a cell with no radio, it calls out loud to be let out, and the officer in earshot opens up"
+	desc = "Shift batch ev1204 run6: a cook's headset went in the cell's locker with its things, and when the timer stopped with the door shut on it, it asked nobody for the 21 minutes left of the shift. Shut in a cell, the timer not running and the radio down, it says so out loud, and the officer outside hears and opens the door."
+	job = "Cook"
+	kit_backpack = list()
+	layout = list(
+		"#########",
+		"#...Oi..#",
+		"####d####",
+		"###.B.###",
+		"###..l###",
+		"#########")
+	time_limit = 60 SECONDS
+	var/mob/living/carbon/human/colleague
+	var/obj/machinery/door/window/brigdoor/cell_door
+	var/next_ask = 0
+
+/datum/bot_scenario/brigged/shut_in_no_radio/setup()
+	..()
+	arena_area.radio_down = TRUE
+	cell_door = locate() in first_marker("d")
+	cell_door.req_access = list(ACCESS_BRIG) //a real cell's door is the Brig's
+
+/datum/bot_scenario/brigged/shut_in_no_radio/post_spawn()
+	colleague = colleague_with_a_card("O")
+	brain.gym_asks_out = TRUE
+	next_ask = world.time + 3 SECONDS
+
+/datum/bot_scenario/brigged/shut_in_no_radio/issue_goal()
+	return
+
+/datum/bot_scenario/brigged/shut_in_no_radio/check()
+	if(!cell_door.density)
+		return BOT_GYM_PASS
+	if(world.time >= next_ask && (get_turf(bot) in bot_get_cell_interior(timer)))
+		// As maybe_ask_to_be_let_out() runs on the station every minute or so: an arena isn't on a station level, and call_for() keeps a
+		// scripted bot quiet
+		next_ask = world.time + 20 SECONDS
+		log_line("the cook, shut in, looks for a way to be let out")
+		brain.gym_scripted = FALSE
+		brain.next_let_out_call = 0
+		brain.shut_in_checked_at = -1000
+		brain.maybe_ask_to_be_let_out()
+		brain.gym_scripted = TRUE
+	return BOT_GYM_PENDING
+
+/area/hallway/bot_gym
+	name = "Hallway (gym)"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/// The user's ruling (2026-12-04, "Trapdoor, else escort"): where a cell has no trapdoor (MetaStation's), an officer walks the prisoner out.
+/datum/bot_scenario/duty/see_out
+	name = "brig: at time served in a cell with no trapdoor, an officer walks the prisoner out past the Brig's doors"
+	desc = "MetaStation's cells have no trapdoor, and the Brig's two pairs of doors, which shut each other, want an officer's card: a released prisoner radioed to be let out and waited at each pair (Bot Shift ev1204: 38 game seconds out at the median, three minutes for one). A prisoner's time runs out in a cell beyond a lobby of two such doors: the officer comes to the cell, walks them out through both doors with them a step behind, and they end up in the hallway."
+	job = "Security Officer"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#############",
+		"#B..i.......#",
+		"####d####D###",
+		"###...###.###",
+		"###q.l###D###",
+		"#########hhh#",
+		"#########hhh#",
+		"#############")
+	var/obj/machinery/door_timer/timer
+	var/mob/living/carbon/human/prisoner
+	var/noted = FALSE
+
+/datum/bot_scenario/duty/see_out/setup()
+	duty_type = text2path("/datum/bot_duty/see_out_released") //by name: a build without the fix has no such duty
+	var/id = "gymseeout[rand(1, 99999)]"
+	var/obj/machinery/door/window/brigdoor/door = new(first_marker("d"))
+	door.dir = SOUTH
+	door.id = id
+	door.req_access = list(ACCESS_BRIG)
+	place("d", door)
+	var/obj/structure/closet/secure_closet/brig/locker = new(first_marker("l"))
+	locker.id = id
+	place("l", locker)
+	timer = new(first_marker("i"))
+	timer.id = id
+	timer.targets = list(door, locker)
+	timer.stat &= ~BROKEN
+	place("i", timer)
+	// The lobby's two doors as MetaStation's Brig has them: the officer's card opens them, and opening one shuts the other
+	var/list/doors = placed["D"]
+	var/obj/machinery/door/airlock/inner = doors[1]
+	var/obj/machinery/door/airlock/outer = doors[2]
+	if(outer.y > inner.y) //rows run top-down: the inner door's the higher one
+		inner = doors[2]
+		outer = doors[1]
+	for(var/obj/machinery/door/airlock/A in list(inner, outer))
+		A.req_access = list(ACCESS_BRIG)
+	inner.cyclelinkeddir = SOUTH
+	outer.cyclelinkeddir = NORTH
+	inner.cyclelinkairlock()
+	outer.cyclelinkairlock()
+	var/area/hallway/bot_gym/hall = new
+	for(var/turf/T as anything in markers["h"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		hall.contents += T
+		T.change_area(old_area, hall)
+
+/datum/bot_scenario/duty/see_out/post_spawn()
+	..()
+	give_job_id(list(ACCESS_SECURITY, ACCESS_BRIG))
+	brain.register_security()
+	prisoner = second_bot(first_marker("q"), "Pat Prisoner")
+	prisoner.equip_to_slot_or_del(new /obj/item/clothing/under/rank/prisoner(prisoner), ITEM_SLOT_ICLOTHING)
+	timer.set_timer(2 SECONDS)
+	timer.timer_start() //served the rest already
+	GLOB.bot_brig_sentences[timer] = WEAKREF(prisoner)
+
+/datum/bot_scenario/duty/see_out/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(timer.timing)
+		return BOT_GYM_PENDING
+	if(!noted)
+		noted = TRUE
+		brain.check_finished_sentences() //the paperwork, as an officer's patrol does it (try_security_round())
+	if(istype(get_area(prisoner), /area/hallway))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/see_out/release_run()
+	GLOB.bot_brig_sentences -= timer
+	if("bot_brig_released" in GLOB.vars)
+		var/list/released = GLOB.vars["bot_brig_released"]
+		released -= WEAKREF(prisoner)
+	return ..()
+
+/// Bot Shift fin1205 run10, MetaStation: the officer walked Ray Dubois out before he'd his things back, and through the Brig's doors his own
+/// card doesn't open he found no way after it and stood still, while the officer waited on the far side; he took 488 game seconds to get
+/// out. His ID's in the cell's locker here: he has it back before he's walked out, and both get through both doors.
+/datum/bot_scenario/duty/see_out/things_back
+	name = "brig: walked out at time served with the prisoner's ID in the cell locker: it's back on them first, and they're out in good time"
+	desc = "The officer walked a released prisoner out before he had his things back, and through the Brig's doors his own card doesn't open he found no way after it and stood at them, while the officer waited on the far side; out after 488 game seconds (Bot Shift fin1205 run10, Ray Dubois). The prisoner's ID is in the cell's locker: it's back on them before they set off, and they're in the hallway with it inside 45 seconds."
+	var/obj/item/card/id/card
+
+/datum/bot_scenario/duty/see_out/things_back/post_spawn()
+	..()
+	var/obj/structure/closet/secure_closet/brig/locker = first_placed("l")
+	if(!locker)
+		log_line("SETUP: no locker")
+		return
+	card = prisoner.wear_id
+	if(card)
+		prisoner.temporarilyRemoveItemFromInventory(card, TRUE)
+		card.forceMove(locker)
+	else
+		card = new /obj/item/card/id(locker)
+		card.registered_name = prisoner.real_name
+		card.assignment = "Assistant"
+		card.update_label()
+	prisoner.bot_brain?.gym_scripted = FALSE
+	bot_note_confiscated(prisoner, card, ITEM_SLOT_ID, locker)
+	if(ACCESS_BRIG in card.access)
+		log_line("SETUP: the prisoner's card opens the Brig's doors")
+
+/datum/bot_scenario/duty/see_out/things_back/check()
+	if(bot_transcript_said("isn't coming"))
+		fail_reason = "the officer gave up on walking them out"
+		return BOT_GYM_FAIL
+	. = ..()
+	if(. != BOT_GYM_PASS)
+		return
+	if(QDELETED(card) || !(card in prisoner.GetAllContents()))
+		fail_reason = "out in the hallway without its ID (left in [card?.loc])"
+		return BOT_GYM_FAIL
+	if(world.time - start_time > 45 SECONDS)
+		fail_reason = "out, but [(world.time - start_time) / 10]s after the start"
+		return BOT_GYM_FAIL
+
 /datum/bot_scenario/brigged/trapdoor_open
 	name = "brig: a cell whose trapdoor is still open from the last release isn't free"
 	desc = "Shift base1108n: on the Hippie map every cell has a trapdoor that opens for two minutes when a sentence ends. The Warden picked Cell 4 a second after its last prisoner went down it, couldn't stand on the open trapdoor to swap with Lane Sorensen, and failed 'isn't inside Cell 4' eleven times before it closed. It takes the next cell."

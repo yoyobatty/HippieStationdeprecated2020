@@ -87,6 +87,9 @@ GLOBAL_VAR(bot_in_command)
 	var/bot_executed = FALSE
 	/// Sentenced for good: stays in the Prison Wing.
 	var/bot_life_sentence = FALSE
+	/// When their own sentence in a cell ends (world.time), for a cell handed on to them when the prisoner they shared it with is taken out
+	/// first (bot_brig_hand_cell_on(), goals/security_patrol.dm)
+	var/bot_serving_until = 0
 
 /// The Space Law code of a charge ("301"), or null for one that isn't in the book (GLOB.bot_space_law).
 /proc/bot_charge_code(crime)
@@ -676,6 +679,13 @@ GLOBAL_VAR(bot_law_drill_verdict)
 	var/obj/machinery/door_timer/T = case.cell()
 	if(QDELETED(T) || !T.timing || !bot.owner.Adjacent(T) || !T.allowed(bot.owner))
 		return GOAL_STEP_SUCCESS //the timer will see to itself
+	// Somebody still serving in there (booked in with the lifer, find_cell_to_share()): their sentence runs on. The Warden stopped Cell 1's timer
+	// on the way out with Marlow Singh, the door that had opened for its ID shut behind it, and Ollie Strand, in for five minutes, was
+	// Discharged on paper and shut in for the last 21 minutes of the shift (Bot Shift ev1204 run6, MetaStation).
+	var/mob/living/carbon/human/staying = bot_brig_hand_cell_on(T, case.prisoner())
+	if(staying)
+		bot_log(bot, "left [T.name] running: [staying] is still serving in there")
+		return GOAL_STEP_SUCCESS
 	bot.owner.changeNext_move(CLICK_CD_MELEE)
 	T.timer_end(forced = TRUE)
 	GLOB.bot_brig_sentences -= T
@@ -726,7 +736,7 @@ GLOBAL_VAR(bot_law_drill_verdict)
 		// arrest refused them; the Warden walked back to the cell 13 times in four minutes (round-14.43.45). The timer's still running,
 		// so the door stays shut till the officer opens it, and take_to_prison stops it on the way out.
 		var/obj/machinery/door_timer/T = case.cell()
-		if(T)
+		if(T && !bot_brig_hand_cell_on(T, P)) //a cellmate in there: the cell's theirs now, on the list and on their own time
 			GLOB.bot_brig_sentences -= T
 		var/obj/machinery/door_timer/cell = case.cell()
 		// Stripped, in orange, behind the door: not the armed killer they were. Filed as Murder, the officer stood off waiting for two

@@ -169,6 +169,8 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 	var/turf/broke_in_spot
 	/// When it may next try to break out.
 	var/next_break_out = 0
+	/// Where the last break-in set off from (assign_goal(), bot_goals.dm): breaking out heads back that way
+	var/turf/broke_in_from
 
 /// A raid or a spree has ended, at `target`: a break-in for BOT_TIDE_GETAWAY, out of the room `target` is in.
 /datum/bot_brain/proc/note_break_in(atom/target)
@@ -200,14 +202,38 @@ GLOBAL_LIST_INIT(bot_tide_insults, list(
 		return FALSE
 	var/turf/spot
 	var/best
+	// Back the way it set off from, not the nearest door: a scientist that had walked into the Engineering Foyer behind somebody and raided
+	// Power Storage broke out through the nearest door, deeper into Engineering, and was shut in there with every errand in Science
+	// failing "no path" for seven minutes (Bot Shift ev1204 run7, Frankie Dunmore).
+	var/turf/toward = (broke_in_from && broke_in_from.z == owner.z) ? broke_in_from : get_turf(owner)
+	var/list/outs = list()
+	// Not past a door it can't get through, by the route search's own rule: a chemist that had climbed over the Captain's desk for the gas
+	// mask set off four times for the Captain's Quarters, through a shielded command airlock it had nothing to strip, and gave each up at
+	// once with no path (Bot Shift ev1204 run9, Dana Petrov).
+	var/obj/item/card/id/id_card = route_card()
 	for(var/obj/machinery/door/D as anything in doors)
 		for(var/d in GLOB.cardinals)
-			var/turf/out = get_step(D, d)
-			if(!out || !isopenturf(out) || out.density || LAZYACCESS(shut_in_region, out) || is_blocked_turf(out, TRUE))
-				continue
-			if(!spot || get_dist(owner, out) < best)
-				spot = out
-				best = get_dist(owner, out)
+			if(bot_can_astar_pass_permissive(D, id_card, d, owner))
+				outs += get_step(D, d)
+	// Hemmed in behind furniture it climbed over to get in (is_hemmed_in(), bot_movement.dm): back over it is a way out too, and that one
+	// was never on the list. Dana's way in, and out, was the desk.
+	if(is_hemmed_in())
+		for(var/turf/T as anything in shut_in_region)
+			for(var/d in GLOB.cardinals)
+				var/turf/over = get_step(T, d)
+				if(!over || over.density || LAZYACCESS(shut_in_region, over))
+					continue
+				for(var/obj/structure/S in over)
+					if(S.climbable)
+						outs += get_step(over, d)
+						break
+	for(var/turf/out as anything in outs)
+		if(!out || !isopenturf(out) || out.density || LAZYACCESS(shut_in_region, out) || is_blocked_turf(out, TRUE))
+			continue
+		var/dist = get_dist(toward, out)
+		if(!spot || dist < best)
+			spot = out
+			best = dist
 	if(!spot)
 		return FALSE
 	next_break_out = world.time + BOT_TIDE_GETAWAY_RETRY

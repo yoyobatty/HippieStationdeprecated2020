@@ -300,6 +300,14 @@ GLOBAL_LIST_INIT(bot_gene_pairs, list("AT", "TA", "GC", "CG"))
 	var/sequence = D.mutation_index[mutation]
 	var/at = findtext(sequence, "X")
 	if(!at)
+		// Filled in and not on, with the joker ready again: spent on a pair it only guessed, a quarter of the guesses left to go through.
+		// Without it a geneticist counted through a gene with four guessed pairs, fifty guesses a go, four goes and seven minutes, before
+		// leaving it be (Bot Shift ev1204 run12, Avery Solano).
+		if(length(guessed) && console.jokerready < world.time)
+			var/key = guessed[1]
+			guessed -= key
+			use_joker(bot, text2num(key))
+			return TRUE
 		// Filled in and not on: one of the guesses is wrong. Through them in order, like counting, a pair a click.
 		var/carry = TRUE
 		for(var/key in guessed)
@@ -320,14 +328,18 @@ GLOBAL_LIST_INIT(bot_gene_pairs, list("AT", "TA", "GC", "CG"))
 		return TRUE
 	var/first = min(at, partner)
 	if(console.jokerready < world.time)
-		var/truth = GET_SEQUENCE(mutation)
-		console.jokerready = world.time + 12000 - 1800 * (console.connected.precision_coeff - 1) //JOKER_TIMEOUT, JOKER_UPGRADE
-		bot_log(bot, "used the joker on a pair")
-		bot_set_gene_pair(bot, first, copytext(truth, first, first + 2))
+		use_joker(bot, first)
 		return TRUE
 	guessed["[first]"] = 1 //by text: a number would be a place in the list
 	bot_set_gene_pair(bot, first, GLOB.bot_gene_pairs[1])
 	return TRUE
+
+/// The console's joker on the pair starting at `first`: both its letters shown as they are, and the joker away for a while.
+/datum/bot_step/paced/work_gene/proc/use_joker(datum/bot_brain/bot, first)
+	var/truth = GET_SEQUENCE(mutation)
+	console.jokerready = world.time + 12000 - 1800 * (console.connected.precision_coeff - 1) //JOKER_TIMEOUT, JOKER_UPGRADE
+	bot_log(bot, "used the joker on a pair")
+	bot_set_gene_pair(bot, first, copytext(truth, first, first + 2))
 
 /// Fills in both letters of a pair at the console, the two edits a player makes.
 /datum/bot_step/paced/work_gene/proc/bot_set_gene_pair(datum/bot_brain/bot, first, pair)

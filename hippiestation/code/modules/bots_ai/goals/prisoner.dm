@@ -72,7 +72,15 @@
 /datum/bot_brain/proc/do_time()
 	var/obj/machinery/door_timer/T = my_cell_timer()
 	if(!T)
+		if(was_doing_time)
+			was_doing_time = FALSE
+			// Time served: its things out of the locker and the way out are looked at this tick. Left to those duties' next look, a stroll
+			// came first and took it out of the open cell door without its ID (gym "has its things back before it goes down it", 2026-12-05).
+			for(var/datum/bot_duty/D as anything in my_duties(BOT_DUTY_URGENT))
+				if(istype(D, /datum/bot_duty/collect_confiscated) || istype(D, /datum/bot_duty/leave_by_trapdoor))
+					duty_next_check[D] = world.time
 		return FALSE
+	was_doing_time = TRUE
 	if(escape_minded() && world.time >= next_escape_try)
 		next_escape_try = world.time + rand(90 SECONDS, 180 SECONDS)
 		if(!bot_officer_watching(owner))
@@ -87,12 +95,16 @@
 		var/minutes = max(1, round((T.timer_duration - (world.time - T.activation_time)) / (1 MINUTES)))
 		bot_say(owner, mood_pick(list("[minutes] more minute\s. I can do this.", "Could be worse. At least it's quiet in here."), list("How long have I got? [minutes] minute\s?", "This is ridiculous.", "I want a lawyer.", "Anyone got a deck of cards?"), list("Let me out of here!", "This is shitcurity at its finest.", "I didn't do anything!", "You'll regret this.")))
 	// Up and down the cell now and then, the way anybody does with time to kill: prisoners stood on one tile for minutes at a time.
-	if(world.time >= next_cell_pace && !owner.buckled)
+	// Never onto the cell's trapdoor (the Hippie map), and off it straight away if it's been put there: at time served it opens and takes
+	// whoever's on it down the chute before they've had their things back out of the locker. An assistant stood on it as her time ran out
+	// and went the rest of the shift without her PDA and the ID in it (Bot Shift ev1204 run1, Sasha Brennan).
+	var/on_trapdoor = locate(/obj/machinery/disposal/trapdoor) in get_turf(owner)
+	if((world.time >= next_cell_pace || on_trapdoor) && !owner.buckled)
 		next_cell_pace = world.time + rand(20 SECONDS, 50 SECONDS)
 		var/area/cell = get_area(owner)
 		var/list/room = list()
 		for(var/turf/open/F in get_adjacent_open_turfs(owner))
-			if(get_area(F) == cell && !is_blocked_turf(F, TRUE) && !(locate(/obj/machinery/door) in F) && !bot_turf_is_deadly(F))
+			if(get_area(F) == cell && !is_blocked_turf(F, TRUE) && !(locate(/obj/machinery/door) in F) && !(locate(/obj/machinery/disposal/trapdoor) in F) && !bot_turf_is_deadly(F))
 				room += F
 		if(length(room))
 			step_to(owner, pick(room))
@@ -102,6 +114,8 @@
 
 /datum/bot_brain
 	var/next_cell_pace = 0
+	/// In a running cell at its last look (do_time()): the look after the sentence ends goes to its things first
+	var/was_doing_time = FALSE
 
 /datum/bot_goal/break_out
 	doing = "trying the cell window"

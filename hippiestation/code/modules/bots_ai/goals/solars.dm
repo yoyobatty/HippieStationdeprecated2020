@@ -149,8 +149,9 @@
 		return P
 	return null
 
-/// Whether it's dark round about - judged a few tiles off, where the bot's own light doesn't reach.
-/datum/bot_brain/proc/in_the_dark()
+/// Whether it's dark round about - judged a few tiles off, where the bot's own light doesn't reach. `ignore_within`: tiles that near are
+/// left out (its own light's reach); with nothing further off to see by, null (can't tell).
+/datum/bot_brain/proc/in_the_dark(ignore_within = 0)
 	var/turf/here = get_turf(owner)
 	if(!here || isspaceturf(here))
 		return FALSE
@@ -163,13 +164,13 @@
 			if(!isopenturf(next) || next.density || isspaceturf(next))
 				break
 			T = next
-		if(T == here)
+		if(T == here || get_dist(here, T) <= ignore_within)
 			continue
 		looked++
 		if(T.get_lumcount() <= BOT_DARK_LUMCOUNT)
 			dark++
 	if(!looked)
-		return here.get_lumcount() <= BOT_DARK_LUMCOUNT
+		return ignore_within ? null : here.get_lumcount() <= BOT_DARK_LUMCOUNT
 	return dark * 2 > looked
 
 /// Every few seconds: the PDA light goes on in the dark and off in the light, after a moment's thought either way.
@@ -182,8 +183,10 @@
 	var/obj/item/pda/P = handy_pda()
 	if(!P || owner.stat != CONSCIOUS)
 		return
-	var/dark = in_the_dark()
-	if(dark == !!P.fon)
+	// With the light on, not by what it lights itself: at a desk in a small lab, the walls a tile or two off, it saw its own light, put it
+	// out, saw the dark, and put it on again, every second or two (Bot Shift ev1204 run12, Avery Solano in Genetics)
+	var/dark = in_the_dark(P.fon ? CEILING(P.f_lum, 1) : 0)
+	if(isnull(dark) || dark == !!P.fon)
 		light_votes = 0
 		return
 	if(++light_votes < 2)

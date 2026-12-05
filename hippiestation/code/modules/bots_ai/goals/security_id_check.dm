@@ -49,18 +49,35 @@ GLOBAL_LIST_INIT(bot_head_jobs, list("Captain", "Head of Personnel", "Head of Se
 			return T
 	return null
 
-/// Somebody passing it might ask: close, up and about, not Security, not asked lately.
+/// Somebody passing it might ask: close, up and about, not Security, not asked lately, and not behind a cell's door: a cook shut in a cell
+/// was asked for its ID through the glass, and the officer stood at its post 40 seconds over it while the cook called to be let out (gym
+/// "calls out loud to be let out", 2026-12-05).
 /datum/bot_brain/proc/id_check_candidate()
 	for(var/mob/living/carbon/human/H in view(4, owner))
 		if(H == owner || H.stat != CONSCIOUS || H.restrained() || !H.client && !H.bot_brain)
 			continue
 		if(GLOB.bot_id_checked[REF(H)] > world.time)
 			continue
+		if(bot_in_a_cell(H))
+			continue
 		var/datum/bot_brain/B = H.bot_brain
 		if(B?.is_security_job() || B?.gone_loud())
 			continue
 		return H
 	return null
+
+/// Inside a Brig cell, its sentence running or not.
+/proc/bot_in_a_cell(atom/M)
+	var/turf/here = get_turf(M)
+	if(!here)
+		return FALSE
+	for(var/obj/machinery/door_timer/T as anything in bot_instances_of(/obj/machinery/door_timer))
+		if(T.z != here.z || get_dist(T, here) > 8)
+			continue
+		var/list/interior = bot_get_cell_interior(T)
+		if(interior && (here in interior))
+			return TRUE
+	return FALSE
 
 /datum/bot_duty/id_check
 	name = "checking IDs"

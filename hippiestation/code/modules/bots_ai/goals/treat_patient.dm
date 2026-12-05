@@ -958,6 +958,13 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	var/datum/bot_goal/escort_to_sleeper/E = bot.current_goal
 	if(istype(E))
 		bot.bandage_for_sleeper(patient, E.machine_target)
+	// Sat in a chair or strapped to a bed that's fixed down: a pull would go nowhere, the seat staying put and them with it. A player clicks
+	// the seat to unbuckle them first. Six officers in turn took a cuffed prisoner sat on a chair in the Brig hall by the arm, and let go a
+	// step later each time (Bot Shift blockers13 run8, Jean Kovac).
+	var/atom/movable/seat = patient.buckled
+	if(seat?.anchored && bot.owner.Adjacent(seat))
+		bot_log(bot, "getting [patient] up off [seat] first")
+		seat.user_unbuckle_mob(patient, bot.owner)
 	if(!patient.can_be_pulled(bot.owner, 0, bot.owner.move_force))
 		bot_log_verbose(bot, "grab_patient: [patient].can_be_pulled() refused - anchored=[patient.anchored], throwing=[patient.throwing], patient move_resist=[patient.move_resist], bot move_force=[bot.owner.move_force]")
 		return GOAL_STEP_FAIL
