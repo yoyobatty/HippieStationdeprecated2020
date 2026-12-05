@@ -838,7 +838,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	if(!(rped in bot.owner.held_items))
 		if(isturf(rped.loc) && !bot.owner.Adjacent(rped))
 			return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(rped)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
-		if(!bot.ready_in_hand(rped))
+		if(!bot.ready_in_hand(rped, TRUE)) //paced: the screwdriver put away and the RPED taken a beat apart (11 in a 12-shift batch, bm8a)
 			return GOAL_STEP_FAIL
 	if(rped.works_from_distance || bot.find_carried_tool(/obj/item/screwdriver)) // the bluespace one needs no panel open
 		if(!rped.works_from_distance)

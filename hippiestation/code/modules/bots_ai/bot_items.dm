@@ -504,7 +504,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	owner.face_atom(get_turf(I)) //a player's click always turns them toward what they click
 	var/held_before = held_item_count()
 	make_room_for_item(wanted)
-	if(held_item_count() < held_before) //something put away or set down for it: an input of its own, and the pickup is the next (bot_human.dm)
+	// Something put away or set down for it, here or by the caller just before: an input of its own, and the pickup is the next (bot_human.dm)
+	if(held_item_count() < held_before || world.time - telemetry_last_release_time < 2)
 		hand_beat()
 		if(QDELETED(I) || get_dist(owner, get_turf(I)) > 1 || on_another(I))
 			return FALSE

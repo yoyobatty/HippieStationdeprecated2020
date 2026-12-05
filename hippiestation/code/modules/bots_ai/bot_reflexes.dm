@@ -502,9 +502,13 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 
 /// Picks I back up, in hand again for a fight; if it didn't go, it's remembered a little longer.
 /datum/bot_brain/proc/take_back(obj/item/I)
-	if(try_pickup_target(I))
-		if(state == BOT_STATE_COMBAT)
-			ready_in_hand(I)
+	// In a fight it's taken straight into the hand it's wanted in. Picked up into the bag and drawn back out, it was three hand moves
+	// in one instant, each time a disarmed bot took its weapon back: most of the 110 robotic swaps of bots with no goal in a 12-shift
+	// batch (bm8a: a crowbar knocked away and taken back five times in a minute, run1 Jude Marlowe; an extinguisher off the floor).
+	if(state == BOT_STATE_COMBAT && !istype(I, /obj/item/nuke_core/supermatter_sliver)) //the sliver dusts a bare hand (try_pickup_target())
+		if(take_in_hand(I)) //goals/take_item.dm
+			return
+	else if(try_pickup_target(I))
 		return
 	// The pickup pauses like a click does, and a busy server or a wander leg can carry the bot a tile off in that time: the item was
 	// struck off the list before the pause, so a missed grab meant the gun stayed on the floor for good (the "knocked flat" gym
