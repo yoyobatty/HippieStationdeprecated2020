@@ -4,6 +4,51 @@
 // (tools/bot_gym/ab_gym.sh). Anything only the fix adds is reached by name (text2path(), GLOB.vars[], call()) so the "before" build compiles.
 
 // ---------------------------------------------------------------------------------------------
+// The kitchen: glasses left standing about after earlier tries
+// ---------------------------------------------------------------------------------------------
+
+/// A cook whose first tries at a dish left glasses standing on the prep table, each with some soy milk, flour and sugar in it (a pour
+/// from a glass moves a slice of everything in it), mixed the next try in them by pouring one into the other and back, 120 times in a row
+/// (Bot Shift fin1205c run7 Elliot Mbeki, Sugar cookie: "pouring the glass of soy milk into the glass of ...what?" x120; fin1205b
+/// Jesse Okafor x81 and x44).
+/datum/bot_scenario/kitchen/stocked/glass_pingpong
+	name = "kitchen engine: two leftover glasses of mixed batter on the prep table, the next batter is made in one of them and they aren't poured back and forth"
+	desc = "The prep table has two glasses left from earlier tries, each with some soy milk, flour and sugar in it, near enough alike that each pour turns the one that was mostly soy milk into the one that is mostly flour. The Sugar cookie's batter (soy milk, flour, sugar) is mixed in one glass, a pour at a time: the cook doesn't empty one glass into the other over and over."
+	dish_name = "Sugar cookie"
+	time_limit = 300 SECONDS
+	var/list/glass_one = list(/datum/reagent/consumable/soymilk = 6, /datum/reagent/consumable/flour = 5)
+	var/list/glass_two = list(/datum/reagent/consumable/soymilk = 5, /datum/reagent/consumable/flour = 6)
+	var/glass_pours = 0
+
+/datum/bot_scenario/kitchen/stocked/glass_pingpong/setup()
+	..()
+	var/turf/prep = first_marker("b")
+	for(var/list/contents_of in list(glass_one, glass_two))
+		var/obj/item/reagent_containers/food/drinks/drinkingglass/G = new(prep)
+		for(var/reagent in contents_of)
+			G.reagents.add_reagent(reagent, contents_of[reagent])
+		RegisterSignal(G, COMSIG_PARENT_ATTACKBY, PROC_REF(glass_used_on))
+
+/datum/bot_scenario/kitchen/stocked/glass_pingpong/proc/glass_used_on(obj/item/reagent_containers/food/drinks/drinkingglass/target, obj/item/I, mob/living/user)
+	SIGNAL_HANDLER
+	if(istype(I, /obj/item/reagent_containers/food/drinks/drinkingglass))
+		glass_pours++
+
+/datum/bot_scenario/kitchen/stocked/glass_pingpong/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(glass_pours > 16)
+		fail_reason = "a glass was poured into one of the leftover glasses [glass_pours] times (a batter takes a handful of pours)"
+		return BOT_GYM_FAIL
+	return served() >= dishes_wanted ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/kitchen/stocked/glass_pingpong/nearly_full
+	name = "kitchen engine: a leftover glass of flour filled to the brim and one of soy milk on the prep table, the batter isn't poured into the full one a drop at a time"
+	desc = "One glass on the prep table has nearly 50 units of flour in it (the rest of a dough), another has soy milk. The Sugar cookie's batter wants 15 of soy milk, 15 of flour and 5 of sugar mixed in one glass: the flour glass has no room to take the soy milk, so the cook doesn't keep pouring into it, a drop a time. It makes the batter in the soy milk glass, or a fresh one."
+	glass_one = list(/datum/reagent/consumable/flour = 49.8)
+	glass_two = list(/datum/reagent/consumable/soymilk = 30)
+
+// ---------------------------------------------------------------------------------------------
 // The janitor: no mop to be had
 // ---------------------------------------------------------------------------------------------
 
