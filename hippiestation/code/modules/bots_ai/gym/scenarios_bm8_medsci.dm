@@ -373,3 +373,50 @@
 	if(!QDELETED(in_the_way))
 		qdel(in_the_way)
 	return ..()
+
+/// The user's ruling (2026-12-05): a Roboticist does research when no scientist is alive. Bot Shift bm8a runs 5 and 12 had no Scientist
+/// or Research Director all shift, and the points sat in the bank.
+/datum/bot_scenario/duty/science/stand_in
+	duty_type = /datum/bot_duty/research/stand_in
+	job = "Roboticist"
+	name = "science: a Roboticist does the research when nobody in Science is alive"
+	desc = "Points in the bank, an R&D console down the corridor, and no Scientist or Research Director anywhere. The Roboticist walks over and unlocks what the department can afford, a node a click."
+	layout = list(
+		"#########",
+		"#B.....C#",
+		"#########")
+
+/datum/bot_scenario/duty/science/stand_in/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return (brain.nodes_researched && brain.state == BOT_STATE_WANDER) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// A Scientist about: the research is theirs, and the Roboticist leaves it to them.
+/datum/bot_scenario/duty/science/stand_in/scientist_about
+	name = "science: a Roboticist leaves the research to a Scientist who's alive"
+	desc = "As above, with a Scientist stood at the far end of the room. Twenty seconds on, the Roboticist hasn't touched the console."
+	layout = list(
+		"#########",
+		"#B.....C#",
+		"#s......#",
+		"#########")
+	time_limit = 30 SECONDS
+	var/mob/living/carbon/human/scientist
+
+/datum/bot_scenario/duty/science/stand_in/scientist_about/post_spawn()
+	..()
+	scientist = second_bot(first_marker("s"), "Robin Labcoat")
+	scientist.mind.assigned_role = "Scientist"
+
+/datum/bot_scenario/duty/science/stand_in/scientist_about/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.nodes_researched || bot_transcript_said("nobody in Science"))
+		fail_reason = "did the research with a Scientist stood there"
+		return BOT_GYM_FAIL
+	return world.time - start_time > 20 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/science/stand_in/scientist_about/release_run()
+	if(!QDELETED(scientist))
+		qdel(scientist)
+	return ..()
