@@ -643,7 +643,7 @@ GLOBAL_LIST_INIT(atlas_public_rooms, typecacheof(list(/area/security/courtroom))
 		return
 	for(var/obj/machinery/door/D as anything in M.doorways)
 		var/datum/atlas_doorway/W = M.doorways[D]
-		if(W.outside || !W.b || W.not_a_way || W.edge_dir || !istype(D, /obj/machinery/door/airlock) || istype(D, /obj/machinery/door/airlock/external))
+		if(!W || W.outside || !W.b || W.not_a_way || W.edge_dir || !istype(D, /obj/machinery/door/airlock) || istype(D, /obj/machinery/door/airlock/external))
 			continue
 		var/in_a = atlas_space_in(W.a, department, area_type)
 		var/in_b = atlas_space_in(W.b, department, area_type)
