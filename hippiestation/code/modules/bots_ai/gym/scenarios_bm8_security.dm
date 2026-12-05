@@ -2,3 +2,303 @@
 //
 // Each scenario here proves one behaviour fix of the round: it fails on the code before the fix and passes after
 // (tools/bot_gym/ab_gym.sh). Anything only the fix adds is reached by name (text2path(), GLOB.vars[], call()) so the "before" build compiles.
+
+
+// ---------------------------------------------------------------------------------------------
+// A prisoner led into the cell stays in it (goals/security_patrol.dm process_prisoner, fin1205c run3, Wren Gallagher)
+// ---------------------------------------------------------------------------------------------
+
+/// The escort scenarios' prisoner is a stand-in with no brain. This one is a real bot, cuffed, with the cell as Hippie Station builds it:
+/// a trunk and a trapdoor on the deep tile (q), where Wren Gallagher was swapped with. Everything below is a variation of it.
+/datum/bot_scenario/bm5sec/escort/bot_prisoner
+	name = "brig: a bot prisoner led into the cell is in it when the officer comes to book them"
+	desc = "fin1205c run3 (Hippie Station): Skyler Voss cuffed Wren Gallagher in Medbay and walked her to Cell 2, and Wren was on the door's tile outside when the officer came to book her: \"isn't inside Cell 2 - can't process them there\". Five more officers took her up in turn, 22 of those lines in the batch and 21 on her. The standing prisoner is the plain case, and passes before the fix as well."
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#CB..i..#",
+		"####d####",
+		"###...###",
+		"###.ql###",
+		"#########")
+	/// What the officer and the prisoner did, tile by tile: printed when it fails
+	var/list/trail = list()
+	var/obj/machinery/disposal/trapdoor/trap
+	var/no_swap = FALSE
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/setup()
+	..()
+	var/turf/trap_turf = first_marker("q")
+	var/obj/structure/disposalpipe/trunk/under = new(trap_turf)
+	under.setDir(NORTH)
+	under.dpdir = NORTH
+	trap = new(trap_turf)
+	trap.id = timer.id
+	place("q", trap)
+	timer.targets += trap
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/post_spawn()
+	..()
+	var/turf/at = get_turf(prisoner)
+	qdel(prisoner)
+	prisoner = second_bot(at, "Wren Prisoner")
+	prisoner.bot_brain.gym_scripted = FALSE
+	prisoner.handcuffed = new /obj/item/restraints/handcuffs(prisoner)
+	prisoner.update_handcuffed()
+	var/datum/bot_wanted/W = new
+	W.crime = "Assault"
+	W.severity = BOT_CRIME_MINOR
+	GLOB.bot_security_wanted[WEAKREF(prisoner)] = W
+	if(no_swap)
+		ADD_TRAIT(prisoner, TRAIT_NOMOBSWAP, "gym") //the "Physically Obstructive" quirk (hippiestation/code/datums/traits/negative.dm): bots roll quirks
+		// Left in their cuffs, as a dangerous one is: the officer has to get out of the cell past a prisoner it can't swap places with
+		var/list/keep = GLOB.vars["bot_keep_cuffed_until"]
+		keep[WEAKREF(prisoner)] = world.time + 10 MINUTES
+	RegisterSignal(prisoner, COMSIG_MOVABLE_MOVED, PROC_REF(on_prisoner_moved))
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(on_officer_moved))
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/proc/on_prisoner_moved()
+	SIGNAL_HANDLER
+	trail += "[world.time]: prisoner to [prisoner.x],[prisoner.y] (officer at [bot.x],[bot.y])"
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/proc/on_officer_moved()
+	SIGNAL_HANDLER
+	trail += "[world.time]: officer to [bot.x],[bot.y] (prisoner at [prisoner.x],[prisoner.y])"
+	officer_moved_hook()
+
+/// For the variations: the officer has just moved. Called from the signal, so nothing in it may sleep.
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/proc/officer_moved_hook()
+	return
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("can't process them there"))
+		for(var/line in trail)
+			log_line(line)
+		fail_reason = "the prisoner was not inside the cell when the officer came to book them (at [prisoner.x],[prisoner.y])"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("brig_prisoner succeeded") && (get_turf(prisoner) in bot_get_cell_interior(timer)))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/check_at_the_end()
+	fail_reason = "never booked the prisoner ([goal_attempts] walks)"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/release_run()
+	UnregisterSignal(prisoner, COMSIG_MOVABLE_MOVED)
+	UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
+	var/list/keep = GLOB.vars["bot_keep_cuffed_until"]
+	keep -= WEAKREF(prisoner)
+	return ..()
+
+/// A prisoner living.dm MobBump() won't swap places with. The officer used to walk into them anyway: the bump shoves them a tile back
+/// instead, out of the cell's door, and the officer follows into the tile they left (the live pattern: officer on the first tile in,
+/// prisoner on the door's tile).
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/no_swap
+	name = "brig: a prisoner who won't swap places is led round to the back of the cell, not shoved out of its door"
+	desc = "fin1205c run3: the same Wren Gallagher, six officers, one result. A swap living.dm MobBump() turns down (the \"Physically Obstructive\" quirk, or somebody else leading the prisoner) is no swap: the bump shoves the prisoner out of the door and the officer takes their tile. The officer only swaps where a swap works, and otherwise leads them round to the back of the cell and has the way out clear. Here the prisoner is kept in their cuffs, so it has to get out past them."
+	no_swap = TRUE
+
+/// Shoved out of the door by anything at all, after the swap: the officer takes them by the arm and leads them back in.
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/shoved_out
+	name = "brig: a prisoner found outside the cell's door is led back in before the officer books them"
+	desc = "fin1205c run3: the officer found the prisoner on the door's tile and gave up on the walk, and the next officer started it all over. Found outside with the officer inside, it leads them back in (twice at most) and goes on."
+	/// Set once the prisoner's been put out of the door
+	var/shoved = FALSE
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/shoved_out/officer_moved_hook()
+	// The swap's done (the officer on the first tile in, the prisoner on the deep one): a moment later the prisoner is on the door's tile
+	if(!shoved && get_turf(prisoner) == first_marker("q") && get_dist(bot, first_marker("d")) == 1)
+		shoved = TRUE
+		addtimer(CALLBACK(src, PROC_REF(shove_out)), 2)
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/shoved_out/proc/shove_out()
+	if(QDELETED(prisoner) || result != BOT_GYM_PENDING)
+		return
+	prisoner.forceMove(first_marker("d"))
+	trail += "[world.time]: the prisoner is put out on the door's tile"
+
+// ---------------------------------------------------------------------------------------------
+// Two walks that came to nothing, whoever's: the prisoner's left a while (goals/security_custody.dm bot_escort_rest_until())
+// ---------------------------------------------------------------------------------------------
+
+/// Six officers took Wren Gallagher up one after another in half a minute, each failing once or twice: the memory of a walk that came to
+/// nothing was each officer's own. Here two other officers' walks with the prisoner have just failed (the way each gives up), and this one
+/// mustn't set off.
+/datum/bot_scenario/bm5sec/escort/others_failed
+	name = "brig: an officer leaves a prisoner alone for a while after other officers' walks with them came to nothing"
+	desc = "fin1205c run3, Hippie Station, 08:47:55 to 08:48:30: Skyler Voss, Noel Abernathy, Marlow Singh, Jamie Novak, Jordan Blake and Frankie Dunmore each took Wren Gallagher up in turn, 22 walks in half a minute. Three walks that failed, whoever's, leave the prisoner a while (30 s): nobody sets off, and the next starts with the baton."
+	time_limit = 20 SECONDS
+	layout = list(
+		"#########",
+		"#BC.oi..#",
+		"####d####",
+		"###...###",
+		"###..l###",
+		"#########")
+
+/datum/bot_scenario/bm5sec/escort/others_failed/post_spawn()
+	..()
+	officer = second_bot(first_marker("o"), "Olive Officer")
+	officer.mind.assigned_role = "Security Officer"
+	for(var/i in 1 to 3)
+		var/datum/bot_goal/G = new /datum/bot_goal/brig_prisoner
+		G.vars["prisoner"] = prisoner
+		G.on_give_up(officer.bot_brain) //what each of the three officers' goals does as it gives up
+
+/datum/bot_scenario/bm5sec/escort/others_failed/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(goal_attempts)
+		fail_reason = "set off with a prisoner three other walks with had just failed (go [goal_attempts])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/escort/others_failed/check_at_the_end()
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// An officer who arrested somebody and let them go isn't reported for it (goals/security_patrol.dm bot_call_security())
+// ---------------------------------------------------------------------------------------------
+
+/// The victim of an officer's arrest radios it in a second or two after the blow (the call is typed out first). A search that finds
+/// nothing lets them go in that second.
+/datum/bot_scenario/bm5sec/released_reports
+	name = "brig: somebody the Warden cuffed and let go a moment later doesn't report the Warden for kidnapping"
+	desc = "fin1205b run10 (MetaStation): Riley Osei, the Warden, stunned and cuffed Ollie Strand for a rumoured energy sword, searched him, found nothing and let him go, all within a second. His call for Security went out after that and read \"Kidnapping\" (the cuffs): Corey Ishikawa arrested the Warden and put her in Cell 2 for ten minutes, the longest stand in a cell of that batch (614 s). Off the wanted list a moment ago after an officer's blow, the call doesn't go out."
+	/// When the arrest lands.
+	var/blow_at = 0
+	slow_reactions = TRUE //the call is typed out after the blow, as it is in a shift: that's the whole of the bug
+
+/datum/bot_scenario/bm5sec/released_reports/post_spawn()
+	officer = second_bot(first_marker("C"), "Wanda Warden")
+	officer.mind.assigned_role = "Warden"
+	brain.greytider = TRUE //the sort that goes at the officer rather than protesting, and so reaches the call to Security
+	var/datum/bot_wanted/W = new
+	W.crime = "Possession of Dangerous Equipment"
+	W.severity = BOT_CRIME_MINOR
+	GLOB.bot_security_wanted[WEAKREF(bot)] = W
+	addtimer(CALLBACK(src, PROC_REF(arrest)), 2 SECONDS)
+
+/datum/bot_scenario/bm5sec/released_reports/proc/arrest()
+	if(result != BOT_GYM_PENDING || QDELETED(bot))
+		return
+	blow_at = world.time
+	brain.on_attacked(officer, "handcuffed", null)
+	bot_clear_wanted(bot) //searched, nothing on them: let go, and the call isn't out yet
+
+/datum/bot_scenario/bm5sec/released_reports/release_run()
+	GLOB.bot_security_wanted -= WEAKREF(bot)
+	return ..()
+
+/datum/bot_scenario/bm5sec/released_reports/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!blow_at)
+		return BOT_GYM_PENDING
+	if(brain.next_assault_report_time > 0 || bot_get_wanted_entry(officer))
+		fail_reason = "the man the Warden had cuffed and let go reported the Warden to Security"
+		return BOT_GYM_FAIL
+	return world.time > blow_at + 12 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Kept for a doctor once, not again and again
+// ---------------------------------------------------------------------------------------------
+
+/// How many lines of the officer's transcript say this
+/datum/bot_scenario/proc/bm8_transcript_count(text)
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, text))
+			.++
+
+/datum/bot_scenario/fixes1112/doors/brig/nobody_comes/bleeding
+	name = "brig: a bleeding prisoner nobody came for is put in a cell after the one wait, not taken back to the door again"
+	desc = "fin1205c run3 (Hippie Station), 08:48:48 to 08:49:07: Jamie Novak kept the cuffed, bleeding traitor Perry Nakata by the front door for a doctor, got no answer, took them to the cell, found nothing in its hands to patch them with, and took them back to the door for another wait, five times over about six game minutes until a doctor happened by. The wait's end means into a cell: it is not asked for a second time."
+	time_limit = 150 SECONDS
+
+/datum/bot_scenario/fixes1112/doors/brig/nobody_comes/bleeding/post_spawn()
+	..()
+	prisoner.apply_damage(25, BRUTE, BODY_ZONE_L_LEG) //a limb with 20 brute or more bleeds (blood.dm), and the officer has nothing to patch it with
+
+/datum/bot_scenario/fixes1112/doors/brig/nobody_comes/bleeding/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	keep_pale()
+	if(bm8_transcript_count("keeping them by the front door for Medical") >= 2)
+		fail_reason = "took the prisoner back to the front door for a second wait for a doctor, after the first got no answer"
+		return BOT_GYM_FAIL
+	if(timer.timing)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/fixes1112/doors/brig/nobody_comes/bleeding/on_timeout()
+	fail_reason = "[bm8_transcript_count("keeping them by the front door for Medical")] wait(s) for a doctor, and no sentence started at the time limit"
+	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// The Warden's armory round with the shutters down (goals/warden_armory.dm armory_round, fin1205c)
+// ---------------------------------------------------------------------------------------------
+
+/// The armory's shutters shut (the Warden's routine keeps them so), the Warden in the corridor, a rack with a gun on it in the room behind.
+/// The base type gives the shutters, a button outside (o) and one inside, and the room as the armory's stand-in; the Warden is handed the
+/// armory round itself (a duty, so the round's own pick of where to go is what is judged). The hall is over 60 tiles on purpose: a bot
+/// in a smaller place is "shut in" by the shutters, and one that is shut in plans a way through a shutter with its button in reach
+/// (CanAStarPass(), bot_doors.dm), which a Warden at large never does: to it, shut shutters are a wall.
+/datum/bot_scenario/duty/panel/armory_shutters/round
+	name = "warden: an armory round with the shutters down presses the button and goes in to count, not 'no way to the floor'"
+	desc = "fin1205c (Hippie Station), 15 of the Warden's 65 armory rounds in 12 shifts ended in 'no way to the floor - leaving it' (run1 Charlie Vasquez three times, run3 Noel Abernathy twice, Dana Petrov and others), the same target each time: (115,177), the armory's doorway, where the shutters and the armory's airlock stand. The round took the first tile of the armory it could get beside, and that was the doorway, so it walked to the shut shutters, found no way onto them and gave up; nothing in it ever pressed the button, though the header of warden_armory.dm says the round opens them for a reason of its own. The Warden here is outside with the shutters down: it presses the button, goes in and counts."
+	time_limit = 60 SECONDS
+	layout = list(
+		"###########################",
+		"#B.................########",
+		"#..................########",
+		"#................o.pqqqqqq#",
+		"#..................########",
+		"###########################")
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/armory_round")
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/setup()
+	..()
+	// As Hippie Station builds its armory's doorway: the shutters, a firedoor and the armory's glass airlock (access 3) on the one tile
+	var/turf/doorway = first_marker("p")
+	var/obj/machinery/door/airlock/security/glass/lock = place("p", new /obj/machinery/door/airlock/security/glass(doorway))
+	lock.name = "Armory"
+	lock.req_access = list(ACCESS_ARMORY)
+	place("p", new /obj/machinery/door/firedoor(doorway))
+	armory_room = room //what the round takes for the armory (my_armory()): the Warden's own area is the corridor
+	var/list/inside = markers["q"]
+	var/obj/structure/rack/rack = place("q", new /obj/structure/rack(inside[length(inside)]))
+	new /obj/item/gun/energy/e_gun(rack.loc)
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/post_spawn()
+	..()
+	give_job_id(list(ACCESS_ARMORY, ACCESS_SECURITY, ACCESS_BRIG)) //a Warden's card opens the armory's airlock, not its shutters
+	INVOKE_ASYNC(first_placed("p"), TYPE_PROC_REF(/obj/machinery/door, close)) //they stand open until the routine shuts them
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/issue_goal()
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	if(!D.density || D.operating)
+		return //the round is asked for once they are down
+	return ..()
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("ARMORY: first count"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/on_timeout()
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	fail_reason = "never counted the armory: the shutters were [D.density ? "still down" : "up"] at the time limit[bot_transcript_said("no way to") ? ", and the round had given up with \"no way to ...\"" : ""] ([goal_attempts] rounds started)"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/release_run()
+	var/list/counts = GLOB.vars["bot_armory_counts"]
+	counts -= REF(room)

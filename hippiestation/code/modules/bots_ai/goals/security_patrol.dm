@@ -177,10 +177,30 @@ GLOBAL_LIST_INIT(bot_violent_combat_verbs, list(
 /proc/bot_get_wanted_entry(mob/living/carbon/human/H)
 	return GLOB.bot_security_wanted[WEAKREF(H)]
 
+/// How long after coming off the list somebody still counts as having just been in Security's hands
+#define BOT_JUST_RELEASED (30 SECONDS)
+
 /// Takes this person off Security's wanted list: sentenced, let go, or dead. Their security record is a separate thing
 /// (bot_set_criminal_status()).
 /proc/bot_clear_wanted(mob/living/carbon/human/H)
-	GLOB.bot_security_wanted -= WEAKREF(H)
+	var/datum/weakref/ref = WEAKREF(H)
+	if(GLOB.bot_security_wanted[ref])
+		for(var/old in GLOB.bot_wanted_cleared) //what's long forgotten
+			if(world.time > GLOB.bot_wanted_cleared[old] + BOT_JUST_RELEASED)
+				GLOB.bot_wanted_cleared -= old
+		GLOB.bot_wanted_cleared[ref] = world.time
+	GLOB.bot_security_wanted -= ref
+
+/// weakref -> when somebody who was wanted came off the list (sentenced, let go): see bot_just_released().
+GLOBAL_LIST_EMPTY(bot_wanted_cleared)
+
+/// Taken off the wanted list a moment ago, by an officer who'd just had them cuffed and stunned. A victim's call to Security is typed out a
+/// second or two after the blow, and by then a search that found nothing had let them go: fin1205b run10, Ollie Strand was stunned and
+/// cuffed by the Warden for a rumoured energy sword, searched and let go, and radioed in the Warden for "Kidnapping"; the HoS booked Riley
+/// Osei, who had done her job, into Cell 2 for ten minutes (the longest stand in a cell of the batch, 614 s).
+/proc/bot_just_released(mob/living/carbon/human/H)
+	var/when = GLOB.bot_wanted_cleared[WEAKREF(H)]
+	return when && world.time < when + BOT_JUST_RELEASED
 
 /// Wanted either way a player's Security would see it: an entry here, or "*Arrest*" on their security record (set by a human
 /// officer, a records console or another bot).
@@ -1864,9 +1884,13 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 /// called; takes somebody who needs a doctor to Medbay or the Brig's care first (security_medevac.dm); otherwise starts the
 /// brig_prisoner goal. TRUE if it's on its way with them.
 /datum/bot_brain/proc/start_brig_escort(mob/living/carbon/human/H)
+	forget_gone_prisoners()
 	var/cooldown = LAZYACCESS(failed_brig_targets, H)
 	if(cooldown && world.time < cooldown)
 		arrest_refusal_note = "tried to take them in a moment ago and it didn't work"
+		return FALSE
+	if(world.time < bot_escort_rest_until(H)) //goals/security_custody.dm: other officers' walks with them failed too
+		arrest_refusal_note = "[bot_escort_failures_with(H)] walks with them have failed in a row, so they're left a while"
 		return FALSE
 	if(prisoner_in_lawful_hands(H)) //the Captain, a head or another officer walking them off (bot_law.dm)
 		bot_log(src, "leaving [H] to [H.pulledby], who has them")
@@ -1978,7 +2002,7 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	if(bot.prisoner_in_lawful_hands(prisoner)) //taken over by the Captain, a head or another officer: theirs now (bot_law.dm)
 		return
 	var/list/failed = LAZYACCESS(bot.escort_failed, REF(prisoner))
-	stun_first = failed && failed[1] >= BOT_ESCORT_STUN_AFTER && world.time < failed[2] + BOT_ESCORT_MEMORY
+	stun_first = (failed && failed[1] >= BOT_ESCORT_STUN_AFTER && world.time < failed[2] + BOT_ESCORT_MEMORY) || bot_escort_failures_with(prisoner) >= BOT_ESCORT_STUN_AFTER
 	var/datum/bot_case/case = bot_case_of(prisoner)
 	if(case?.verdict == BOT_VERDICT_PERMABRIG)
 		deep_turf = bot_prison_spot()
@@ -2040,8 +2064,10 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 /// failure asks another officer to take them in.
 /datum/bot_goal/brig_prisoner/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
-	if(!QDELETED(prisoner) && bot.note_escort_failed(prisoner) >= BOT_ESCORT_HAND_OVER_AFTER)
-		bot.hand_over_prisoner(prisoner, "keeps getting away from me")
+	if(!QDELETED(prisoner))
+		bot_note_escort_gave_up(prisoner) //for the whole of Security: start_brig_escort()
+		if(bot.note_escort_failed(prisoner) >= BOT_ESCORT_HAND_OVER_AFTER)
+			bot.hand_over_prisoner(prisoner, "keeps getting away from me")
 
 /// Lets go of the prisoner; a prisoner who still needs a doctor goes on to Medbay or the Brig's care in their cuffs
 /// (then_medbay).
@@ -2049,6 +2075,7 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	bot.owner.stop_pulling()
 	if(!QDELETED(prisoner))
 		LAZYREMOVE(bot.escort_failed, REF(prisoner))
+		bot_escort_failures_clear(prisoner)
 	if(then_medbay && !QDELETED(prisoner) && prisoner.stat != DEAD)
 		if((bot_prisoner_needs_medbay(prisoner) || bot_bleeding_out(prisoner)) && bot_prisoner_dangerous(prisoner))
 			bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_brig_care), prisoner, cell_timer))
@@ -2114,6 +2141,10 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 /datum/bot_step/process_prisoner
 	var/datum/bot_goal/brig_prisoner/goal
 	var/phase = 0
+	/// Times it led the prisoner back through the door after finding them outside (phase 1)
+	var/pulled_in = 0
+	/// The tiles it still has to walk to get round a prisoner it can't swap places with (phase 0)
+	var/list/walk_round
 	var/list/obj/item/to_confiscate
 
 /datum/bot_step/process_prisoner/New(datum/bot_goal/brig_prisoner/G)
@@ -2150,20 +2181,66 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		return GOAL_STEP_SUCCESS
 	switch(phase)
 		if(0)
+			// A walk round the prisoner, begun below: the next tile of it.
+			if(LAZYLEN(walk_round))
+				var/turf/next = walk_round[1]
+				walk_round.Cut(1, 2)
+				if(!is_blocked_turf(next, TRUE))
+					bot.owner.Move(next, get_dir(bot.owner, next))
+				if(!length(walk_round))
+					phase = 1
+				return schedule(bot)
 			// Swap so the prisoner is deepest in the cell. Restrained mobs swap
 			// with a help-intent mob (living/MobBump()) - the same thing that
 			// happens when a player walks into someone they're escorting.
-			bot.owner.stop_pulling()
 			bot.owner.a_intent = INTENT_HELP
 			var/turf/theirs = get_turf(P)
 			if(P.handcuffed && (theirs in interior) && get_turf(bot.owner) == goal.deep_turf)
-				bot.owner.Move(theirs, get_dir(bot.owner, theirs))
+				// Only a step that really swaps (swaps_past_prisoner(), bot_items.dm). One living.dm MobBump() turns down - somebody with the
+				// "Physically Obstructive" quirk, or a prisoner somebody else has hold of - isn't walked into: the bump shoves them back one
+				// tile instead, out of the cell's door, and the officer follows into the tile it left. fin1205c run3, Hippie Station: Wren
+				// Gallagher stood on the door's tile outside when the officer came to book her, "isn't inside Cell 2 - can't process them
+				// there", and six officers took her up in turn with the same result, 22 of those lines in the batch.
+				if(bot.swaps_past_prisoner(P, theirs))
+					bot.owner.stop_pulling()
+					bot.owner.Move(theirs, get_dir(bot.owner, theirs))
+				else
+					// Led round them instead, as a person does: a step aside along the back wall with the prisoner still in hand, so they
+					// follow into the deep tile, then round to where the swap would have left the officer, by the door and the locker. The
+					// prisoner stays on the deep tile, and the officer's way out past them is clear. Booked where they stand if the cell
+					// has no room for it.
+					var/turf/aside
+					for(var/direction in GLOB.cardinals)
+						var/turf/candidate = get_step(bot.owner, direction)
+						if(candidate != theirs && (candidate in interior) && !candidate.density && !is_blocked_turf(candidate, TRUE))
+							aside = candidate
+							break
+					var/turf/back = aside ? get_step(aside, get_dir(goal.deep_turf, theirs)) : null
+					if(aside && back && (back in interior) && !back.density && !is_blocked_turf(back, TRUE) && bot.owner.pulling == P)
+						bot_log(bot, "can't swap places with [P] - leading them round to the back of the cell")
+						bot.owner.Move(aside, get_dir(bot.owner, aside))
+						bot.owner.stop_pulling()
+						walk_round = list(back, theirs)
+						return schedule(bot)
+					bot_log(bot, "can't swap places with [P] - booking them where they stand")
+			bot.owner.stop_pulling()
 			phase = 1
 			return schedule(bot)
 		if(1)
 			if(!(get_turf(P) in interior))
+				// Out of the door's tile somehow (shoved, or a swap that went wrong): taken by the arm and led back in, a step. Twice at most.
+				var/turf/inward = get_step(bot.owner, get_dir(P, bot.owner)) //the tile past the officer, away from them
+				if(pulled_in < 2 && P.handcuffed && (get_turf(bot.owner) in interior) && (inward in interior) && !inward.density && !is_blocked_turf(inward, TRUE))
+					pulled_in++
+					bot_log(bot, "[P] is outside [goal.cell_timer.name]'s door - leading them back in")
+					bot.owner.a_intent = INTENT_GRAB
+					bot.owner.start_pulling(P)
+					bot.owner.Move(inward, get_dir(bot.owner, inward))
+					return schedule(bot)
 				bot_log(bot, "[P] isn't inside [goal.cell_timer.name] - can't process them there")
 				return GOAL_STEP_FAIL
+			bot.owner.stop_pulling() //led back in, above: let go before the search, or the walk out to the timer takes them along
+			bot.owner.a_intent = INTENT_HELP
 			// All of it but their clothes goes in the cell's locker, and comes back when the timer opens it (the user's ruling): what's
 			// in their hands, the bag, the belt, the pockets, the ID, the headset, gloves, mask, glasses, hat and suit, and what a search
 			// turns up hidden on them. Weapons only, it used to be: a prisoner kept their tools, their radio and whatever was in their bag.
@@ -2221,7 +2298,12 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 			var/obj/item/restraints/handcuffs/cuffs = P.handcuffed
 			// Still bleeding with nothing to patch them with: not left in a cell no doctor's ID opens. Off to a doctor in their cuffs
 			// instead, or kept by Security's front door for one if they're dangerous (brig_prisoner on_success(), security_medevac.dm).
-			if(cuffs && told_medical && !goal.then_medbay && bot_bleeding_out(P))
+			// Not again for one who's been kept there for a doctor already and none came (brig_care_wait): fin1205c run3, 08:48:48 to
+			// 08:49:07, Jamie Novak took the bleeding traitor Perry Nakata to the front door, waited, took them to the cell, found it had nothing
+			// to patch them with, and took them back to the door, five times over about six game minutes, until a doctor happened by.
+			var/care_tried = LAZYACCESS(bot.brig_care_tried, P)
+			var/waited_for_doctor = care_tried && world.time < care_tried + 5 MINUTES && bot_prisoner_dangerous(P)
+			if(cuffs && told_medical && !goal.then_medbay && !waited_for_doctor && bot_bleeding_out(P))
 				bot_log(bot, "[P] is still bleeding and I've nothing to patch them with - to a doctor in the cuffs, no sentence yet")
 				goal.then_medbay = TRUE
 			if(cuffs && goal.then_medbay)
@@ -2373,7 +2455,7 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	// In Security's hands, an officer's stun or flash is the arrest, not an assault: wanted goes off the record once the sentence
 	// starts, so a prisoner who went for the Warden as the cuffs came off, got flashed, and then called the Warden in for it had the HoS
 	// arrest her and put her in the same cell (bm5_ev1 run6, Corey Ishikawa and Sasha Brennan).
-	if(bot_is_officer(H) && !officer_out_of_line(H, what_done) && (owner.handcuffed || bot_serving_sentence(owner)))
+	if(bot_is_officer(H) && !officer_out_of_line(H, what_done) && (owner.handcuffed || bot_serving_sentence(owner) || bot_just_released(owner)))
 		return
 	var/we_started = GLOB.bot_recent_aggression["[REF(owner)]>[REF(H)]"]
 	var/they_started = GLOB.bot_recent_aggression["[REF(H)]>[REF(owner)]"]
@@ -2403,3 +2485,4 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 #undef BOT_ARREST_RETRY_REST
 #undef BOT_ARREST_NO_PATH_REST
 #undef BOT_SELF_DEFENSE_WINDOW
+#undef BOT_JUST_RELEASED
