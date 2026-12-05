@@ -371,6 +371,12 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 /datum/bot_brain
 	/// When this bot may next put a call of its own out.
 	var/next_call_time = 0
+	/// Calls for a new ID made in a row without one coming, when the last was, and until when it doesn't ask again because the HoP said it
+	/// couldn't make one (call_for()). Bot Shift fin1205c run1: Devon Whitfield, Sasha Brennan and Kai Lindqvist each called for a new ID every five
+	/// minutes for the whole shift, six or seven times, with the same words and the HoP saying "Sorry, I couldn't get a card made" or nothing at all.
+	var/new_id_asks = 0
+	var/new_id_last_ask = 0
+	var/no_new_id_until = 0
 	/// A patient who called for a medic and this bot answered - seen to first (treat_patient/resolve_target()).
 	var/datum/weakref/called_patient
 	/// Until when called_patient is who it sees to first.
@@ -536,8 +542,11 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	// Shut in is asked about on its own clock: one call for a medic used to keep a prisoner let out at the end of their sentence quiet
 	// for five minutes about the Brig door they couldn't open, and they bled to death behind it (play5f run6).
 	var/let_out = ispath(kind_type, /datum/bot_request_kind/let_out)
+	var/new_id = ispath(kind_type, /datum/bot_request_kind/new_id)
 	if((let_out ? world.time < next_let_out_call : world.time < next_call_time) || gym_scripted || QDELETED(owner) || owner.stat != CONSCIOUS || gone_loud())
 		return FALSE
+	if(new_id && world.time < no_new_id_until)
+		return FALSE //the HoP told it no card could be made: asking again in five minutes was the same question to the same answer
 	var/datum/bot_request_kind/kind = locate(kind_type) in GLOB.bot_request_kinds
 	if(!kind || bot_open_request_from(owner, kind))
 		return FALSE
@@ -570,6 +579,13 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	if(let_out)
 		next_let_out_call = world.time + 2 MINUTES
 		next_call_time = max(next_call_time, world.time + 1 MINUTES)
+	else if(new_id)
+		// Five minutes, then ten, then twenty for each after: somebody who's asked the HoP twice and still hasn't a card stops pestering for a while.
+		if(world.time > new_id_last_ask + 30 MINUTES)
+			new_id_asks = 0
+		next_call_time = world.time + 5 MINUTES * (1 << min(new_id_asks, 2))
+		new_id_asks++
+		new_id_last_ask = world.time
 	else
 		next_call_time = world.time + 5 MINUTES
 	var/datum/bot_request/R = bot_new_request(kind, owner, FREQ_COMMON, kind.walks_there ? owner : get_turf(owner))

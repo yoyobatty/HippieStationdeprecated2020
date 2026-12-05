@@ -123,6 +123,30 @@ GLOBAL_VAR(bot_power_out_drill)
 	else if(!istype(P))
 		equip_displacing(card, ITEM_SLOT_ID)
 
+/// Its own ID back out of an ID console it was at when something took it off the job (drop_goals(): a red alert), and whatever other card
+/// was in with it put down on the floor where it can be fetched again. Bot Shift fin1205c run1, Emery Haldane (HoP): the red alert came with
+/// its own card in the console's login slot, and from then on it had no ID: routes planned as "id=none, access=none", no way into its own
+/// office to the console, nineteen promises of a new card and none made, "I can't get the door open from in here" in its own office, and four
+/// crew asking for a new card every five minutes for the rest of the shift. TRUE if it took its card.
+/datum/bot_brain/proc/take_own_card_out_of_console()
+	if(QDELETED(owner) || owner.incapacitated())
+		return FALSE
+	for(var/obj/machinery/computer/card/C in range(1, owner))
+		var/obj/item/card/id/mine = C.scan
+		if(!mine || mine.registered_name != owner.real_name || !owner.Adjacent(C))
+			continue
+		var/obj/item/card/id/theirs = C.modify
+		if(theirs)
+			C.eject_id_modify(owner)
+			if(theirs in owner.held_items)
+				owner.dropItemToGround(theirs)
+		C.eject_id_scan(owner)
+		if(mine in owner.held_items)
+			wear_card(mine)
+		bot_log(src, "took its own ID back out of [C]")
+		return TRUE
+	return FALSE
+
 /// Starts covering the job: work_role() says it from here, and its duties are worked out again for it. The news is told.
 /datum/bot_brain/proc/take_up_job(job)
 	standing_in_for = job
@@ -413,6 +437,8 @@ GLOBAL_VAR(bot_power_out_drill)
 	transfer = T
 
 /datum/bot_step/paced/reassign_card/start(datum/bot_brain/bot)
+	if(!bot.owner.get_idcard(FALSE) && !bot.owner.get_idcard(TRUE))
+		bot.take_own_card_out_of_console() //its card left in the console by an earlier try
 	own = bot.card_in_hand()
 	return !QDELETED(transfer) && !QDELETED(transfer.card) && own && istype(bot.current_goal?.target, /obj/machinery/computer/card)
 
@@ -501,6 +527,8 @@ GLOBAL_VAR(bot_power_out_drill)
 	/// Somebody who said they'd got its ID, and until when it waits for them to bring it.
 	var/datum/weakref/card_finder
 	var/card_wait_until = 0
+	/// Until when it knows the box of spare IDs has no card in it (get_blank_card), and says so to whoever asks for a new one.
+	var/out_of_blank_cards_until = 0
 
 /// Its own ID on it: worn, in its PDA or in a hand.
 /datum/bot_brain/proc/has_own_card()
@@ -644,6 +672,14 @@ GLOBAL_LIST_EMPTY(bot_new_ids_promised)
 		if(ref.resolve() == who)
 			say_after_typing(prefix + pick("I'm on it.", "Working on it.", "Yeah, yeah, it's coming."))
 			return
+	// It went to the box of spares not long ago and there was no card in it: no promise to make, and nobody to say it to twice. The HoP in
+	// Bot Shift fin1205c run5 (Elliot Mbeki) promised five new cards, made two, and then fetched the empty box and said "Sorry, I couldn't get
+	// a card made" to every one after.
+	if(world.time < out_of_blank_cards_until)
+		say_after_typing(prefix + pick("I'm out of blank cards, sorry.", "No spare cards left, I'm afraid.", "The box is empty, I can't make you one."))
+		if(who.bot_brain)
+			who.bot_brain.no_new_id_until = world.time + 15 MINUTES
+		return
 	GLOB.bot_new_ids_promised += list(list(WEAKREF(who), job, world.time + 5 MINUTES, WEAKREF(src)))
 	bot_log(src, "promised [who] a new [job] ID")
 	say_after_typing(prefix + pick("Right, [who.first_name()]. I'll print you a new one.", "No problem, a new [job] card coming up.", "Okay, give me a minute and I'll have a card for you."))
@@ -698,6 +734,9 @@ GLOBAL_LIST_EMPTY(bot_new_ids_promised)
 	var/mob/living/who = who_ref?.resolve()
 	if(who && !bot.gym_scripted)
 		bot.say_after_typing(pick(";Sorry [who.name], I couldn't get a card made.", ";[who.name], no luck with your new card."))
+	var/mob/living/carbon/human/asker = who
+	if(istype(asker) && asker.bot_brain)
+		asker.bot_brain.no_new_id_until = world.time + 15 MINUTES //told no: it doesn't ask again for a while (call_for())
 
 /// The box of spare IDs, from its locker or wherever it's lying
 /datum/bot_goal/acquire_item_type/id_box
@@ -724,6 +763,7 @@ GLOBAL_LIST_EMPTY(bot_new_ids_promised)
 			bot.put_away(box)
 			return GOAL_STEP_SUCCESS
 	if(fetched)
+		bot.out_of_blank_cards_until = world.time + 10 MINUTES
 		return GOAL_STEP_FAIL //went for the box and came back without one
 	fetched = TRUE
 	if(bot.suspend_goal_for(new /datum/bot_goal/acquire_item_type/id_box()))
@@ -738,6 +778,8 @@ GLOBAL_LIST_EMPTY(bot_new_ids_promised)
 
 /datum/bot_step/paced/make_new_card/start(datum/bot_brain/bot)
 	var/datum/bot_goal/print_new_id/G = bot.current_goal
+	if(!bot.owner.get_idcard(FALSE) && !bot.owner.get_idcard(TRUE))
+		bot.take_own_card_out_of_console() //its card left in the console by an earlier try
 	own = bot.card_in_hand()
 	return istype(G) && !QDELETED(G.blank) && own && istype(G.target, /obj/machinery/computer/card)
 

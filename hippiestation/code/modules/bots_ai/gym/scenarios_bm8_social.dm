@@ -144,3 +144,171 @@
 		fail_reason = "the second give-up is remembered for [round(second / 600, 0.1)] minutes, no longer than the first"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// The HoP's own card (bot_hopping.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205c run1, Emery Haldane (HoP): working through four transfers at the ID console, its own card out of its PDA for the console,
+/// a red alert ("dropping process_transfer - red alert", 08:46:45) took it off the job half way; from then on it had no ID: routes planned with
+/// "id=none, access=none", no way into its own office to the console, 19 promises of a new card to others and none made, and "I can't get the
+/// door open from in here" in its own office. It was the same HoP asked for a new card five and six times in a shift by the same four crew.
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer
+	name = "asks: a HoP taken off a transfer half way through has its own ID back on it, not left in the console"
+	desc = "The HoP, its ID in its PDA, goes to the console with somebody's card to be given a job. Once its own card is in the console, something that can't wait takes it off the job (a red alert). A few seconds on it has its own card back on it, and the console is empty. Before the fix its card stayed where it was."
+	job = "Head of Personnel"
+	time_limit = 40 SECONDS
+	max_goal_attempts = 1 //the drop is the end of it: whether the duty sets it going again is for the game to say
+	layout = list(
+		"###########",
+		"#B.......I#",
+		"#..X......#",
+		"###########")
+	var/obj/machinery/computer/card/console
+	var/obj/item/card/id/own
+	var/obj/item/card/id/other
+	var/datum/bot_transfer/transfer
+	var/dropped_at = 0
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/setup()
+	console = place("I", new /obj/machinery/computer/card(first_marker("I")))
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/post_spawn()
+	own = give_job_id(list(ACCESS_CHANGE_IDS, ACCESS_HEADS, ACCESS_HOP))
+	// The way the batch's HoPs wear it: the ID in a PDA in the ID slot ("putting ... ID Card into PDA to save space")
+	bot.temporarilyRemoveItemFromInventory(own)
+	var/obj/item/pda/P = new(bot)
+	P.id = own
+	own.forceMove(P)
+	bot.equip_to_slot_or_del(P, ITEM_SLOT_ID)
+	brain.gym_scripted = FALSE
+	other = new /obj/item/card/id(first_marker("X"))
+	other.registered_name = "Pat Cook"
+	other.assignment = "Assistant"
+	other.update_label()
+	transfer = new(other, "Cook", null)
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/make_goal()
+	return new /datum/bot_goal/process_transfer(transfer)
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/release_run()
+	qdel(transfer)
+	return ..()
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!dropped_at)
+		if(console.scan == own) //its own card is in the console: the red alert comes now
+			dropped_at = world.time
+			brain.drop_goals("red alert")
+			log_line("dropped what it was doing with its own card in the console")
+		else if(world.time > start_time + 25 SECONDS)
+			fail_reason = "never put its card in the console, so the scenario tests nothing"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	if(world.time < dropped_at + 6 SECONDS)
+		return BOT_GYM_PENDING
+	if(bot.get_idcard(FALSE) == own || bot.get_idcard(TRUE) == own)
+		return BOT_GYM_PASS
+	fail_reason = "its own ID isn't on it: [own.loc ? "it's in [own.loc]" : "nowhere"][console.scan == own ? ", the console still has it as the card that logs in" : ""]"
+	return BOT_GYM_FAIL
+
+/// Bot Shift fin1205c run1: Devon Whitfield, Sasha Brennan, Kai Lindqvist and Candy each called for a new ID every five minutes for the whole
+/// shift (24 calls in the run, the same two lines of words), and in run5 Elliot Mbeki, the HoP, promised five cards, made two, and said "Sorry,
+/// I couldn't get a card made" to the other three, fetching the box of spares each time with nothing in it.
+/datum/bot_scenario/bm8soc_new_id_asked_less_and_less
+	name = "asks: somebody who keeps asking the HoP for a new ID waits longer each time, and not at all once told no"
+	desc = "A bot with no ID calls for a new one and, with the time between calls let go by each time, calls twice more: the wait after the second call is longer than after the first and the third longer again (5, 10, 20 minutes). Told by the HoP that no card can be made, it doesn't call again. Before the fix it was five minutes every time."
+	job = "Assistant"
+	time_limit = 20 SECONDS
+	layout = list(
+		"#########",
+		"#B.....H#",
+		"#########")
+	var/mob/living/carbon/human/hop
+	var/stage = 0
+	var/list/gaps = list()
+
+/datum/bot_scenario/bm8soc_new_id_asked_less_and_less/post_spawn()
+	hop = second_bot(first_marker("H"), "Hop Per")
+	hop.mind.assigned_role = "Head of Personnel"
+
+/datum/bot_scenario/bm8soc_new_id_asked_less_and_less/make_goal()
+	return null
+
+/// One more call, the time since the last let go by (what the clock would do in minutes) and the old call off the books.
+/datum/bot_scenario/bm8soc_new_id_asked_less_and_less/proc/ask_again()
+	for(var/datum/bot_request/R as anything in GLOB.bot_requests.Copy())
+		if(R.caller_ref?.resolve() == bot)
+			GLOB.bot_requests -= R
+	brain.next_call_time = 0
+	brain.gym_scripted = FALSE
+	var/went = brain.call_for(/datum/bot_request_kind/new_id, "HoP, I've lost my ID and I need a new one printed.")
+	brain.gym_scripted = TRUE
+	if(!went)
+		return FALSE
+	gaps += round((brain.next_call_time - world.time) / 600)
+	return TRUE
+
+/datum/bot_scenario/bm8soc_new_id_asked_less_and_less/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 2 SECONDS)
+		return BOT_GYM_PENDING
+	if(stage < 3)
+		if(!ask_again())
+			fail_reason = "call [stage + 1] didn't go out at all"
+			return BOT_GYM_FAIL
+		stage++
+		return BOT_GYM_PENDING
+	log_line("minutes to the next call after each: [jointext(gaps, ", ")]")
+	if(gaps[2] <= gaps[1] || gaps[3] <= gaps[2])
+		fail_reason = "minutes to the next call after each of three: [jointext(gaps, ", ")], not longer each time"
+		return BOT_GYM_FAIL
+	if("no_new_id_until" in brain.vars)
+		brain.vars["no_new_id_until"] = world.time + 15 MINUTES //told no
+		if(ask_again())
+			fail_reason = "called again after being told no card could be made"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/chat/hop_new_id/box_empty
+	name = "asks: a HoP out of blank cards says so to the next who asks, not that a card's coming up"
+	desc = "The new-ID scenario with the box of spare IDs empty. The first to ask is promised a card and told sorry when there's none in the box; the second, forty seconds on, is told straight off that there's no card to be made, not promised one again."
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/chat/hop_new_id/box_empty/setup()
+	..()
+	for(var/obj/item/storage/box/ids/box in placed["X"])
+		for(var/obj/item/card/id/card in box)
+			qdel(card)
+
+/datum/bot_scenario/chat/hop_new_id/box_empty/post_spawn()
+	..()
+	var/obj/item/card/id/worn = bot.get_idcard(FALSE)
+	if(worn)
+		worn.registered_name = bot.real_name //a gym ID has no name on it, and the HoP took it for a blank to make the new card out of
+		worn.update_label()
+	addtimer(CALLBACK(src, PROC_REF(visitor_says), "HOP, I need a new ID please, I lost mine"), 40 SECONDS)
+
+/datum/bot_scenario/chat/hop_new_id/box_empty/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/promises = 0
+	var/refused = FALSE
+	for(var/line in spoken())
+		if(findtext(line, "card coming up") || findtext(line, "give me a minute") || findtext(line, "print you a new one"))
+			promises++
+		if(findtext(line, "out of blank") || findtext(line, "No spare cards") || findtext(line, "box is empty"))
+			refused = TRUE
+	if(promises > 1)
+		fail_reason = "promised a card a second time with nothing in the box to make it from: [jointext(spoken(), " / ")]"
+		return BOT_GYM_FAIL
+	if(refused)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/chat/hop_new_id/box_empty/on_timeout()
+	fail_reason = "the second to ask wasn't told there are no cards: [length(spoken()) ? "said [jointext(spoken(), " / ")]" : "said nothing"]"
+	return BOT_GYM_FAIL
