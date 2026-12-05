@@ -29,6 +29,10 @@
 /// A canister that failed it, or a search that found none, is let alone this long (find_oxygen_canister(), try_refill_internals_round()).
 #define BOT_CANISTER_RETRY_MIN (2 MINUTES)
 #define BOT_CANISTER_RETRY_MAX (3 MINUTES)
+/// The longest a canister that keeps failing is left alone: each failure in a row doubles the rest, up to this
+#define BOT_CANISTER_RETRY_CAP (12 MINUTES)
+/// How much fuller another tank has to be than the one it's wearing before it's worth putting on in its place
+#define BOT_TANK_SWAP_GAIN 100
 #define BOT_NO_CANISTER_REST (1 MINUTES)
 
 /// The jobs that watch their tank: the EVA jobs, miners, operatives, explorers, and anybody on Lavaland.
@@ -231,8 +235,8 @@
 		var/obj/item/tank/internals/worn = owner.get_item_by_slot(slot)
 		if(istype(worn) && worn != best && (!low || worn.air_contents.return_pressure() < low.air_contents.return_pressure()))
 			low = worn
-	if(low && low.air_contents.return_pressure() >= best.air_contents.return_pressure())
-		return FALSE
+	if(low && low.air_contents.return_pressure() + BOT_TANK_SWAP_GAIN > best.air_contents.return_pressure())
+		return FALSE //not worth it: two tanks running down side by side were swapped for each other every few seconds (fin1205c run4, Wren Gallagher)
 	if(!low && best.loc == owner && !owner.is_holding(best))
 		return FALSE //nothing to swap for: it's wearing the fullest already
 	if(low)
@@ -293,6 +297,7 @@
 	return list(new /datum/bot_strategy/refill_internals())
 
 /datum/bot_goal/refill_internals/on_success(datum/bot_brain/bot)
+	bot.failed_refill_streaks = null //one worked: the ones that didn't get their short rests again
 	bot.continue_refill_internals_round()
 
 // No cooldown on giving up, same reasoning as fight_fire's goal - a canister that's genuinely out of reach just gets
@@ -305,7 +310,12 @@
 		bot.stranded_refill_tank = WEAKREF(tank)
 		bot_log(bot, "had to leave [tank] in [C] - will come back for it")
 	else if(target && !retrieve_only)
-		LAZYSET(bot.failed_refill_canisters, target, world.time + rand(BOT_CANISTER_RETRY_MIN, BOT_CANISTER_RETRY_MAX)) //try a different one next - see find_oxygen_canister()
+		// Try a different one next - see find_oxygen_canister(). The same one failing again is left alone twice as long: a canister across a wall
+		// the bot can't get through was tried every two or three minutes, on Lavaland's far side of the rock, until the tank was dry (fin1205c
+		// run4, Wren Gallagher: three of six give-ups on the one canister).
+		var/fails = LAZYACCESS(bot.failed_refill_streaks, target) + 1
+		LAZYSET(bot.failed_refill_streaks, target, fails)
+		LAZYSET(bot.failed_refill_canisters, target, world.time + min(rand(BOT_CANISTER_RETRY_MIN, BOT_CANISTER_RETRY_MAX) * (2 ** min(fails - 1, 3)), BOT_CANISTER_RETRY_CAP))
 	else if(!target && !retrieve_only)
 		bot.no_refill_canister_until = world.time + BOT_NO_CANISTER_REST // none it could get to: not again every few seconds
 	// Nearly out, in air it can't breathe, and that canister no good: to air first, not the next canister and the next. A miner aboard the
@@ -475,6 +485,8 @@
 	var/internals_mask_on_at = -1000
 	/// Canister -> world.time before it's worth trying again, see find_oxygen_canister().
 	var/list/failed_refill_canisters
+	/// The same canisters -> how many times in a row it failed (what its rest is doubled for), until a refill works
+	var/list/failed_refill_streaks
 	/// world.time before a refill is looked for again, after one found no canister at all (out in space, say)
 	var/no_refill_canister_until = 0
 	/// In good air with the tank nearly empty: no routes across space until it's refilled. Only out where the tank
@@ -1194,6 +1206,8 @@
 #undef BOT_TANK_BREATHABLE_O2
 #undef BOT_CANISTER_RETRY_MIN
 #undef BOT_CANISTER_RETRY_MAX
+#undef BOT_CANISTER_RETRY_CAP
+#undef BOT_TANK_SWAP_GAIN
 #undef BOT_NO_CANISTER_REST
 #undef BOT_TANK_RUNNING_OUT
 #undef BOT_TANK_DRY

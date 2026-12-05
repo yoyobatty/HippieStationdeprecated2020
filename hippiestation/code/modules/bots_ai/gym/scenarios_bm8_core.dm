@@ -234,3 +234,113 @@
 		fail_reason = "setup: it still has a hand (nothing tested)"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 6 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A canister it can't get to, tried again and again
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205c run4, Wren Gallagher (Shaft Miner), shut in the Lavaland Labor Camp: the nearest canister was on the far side of the rock,
+/// "no path" every time, and tried again every two or three minutes until the tank ran dry (three of the six refill_internals give-ups were that
+/// one canister). Here an airless room, a canister behind a window in a room with air, and its rest run out between two trips: the second
+/// failure is let be for longer than the first.
+/datum/bot_scenario/bm8core/canister_across_the_window
+	name = "core: a canister it has no way to is let be longer each time it fails"
+	desc = "Stood in a room with no air, with the only canister behind a window. The trip for it fails and the canister is let be for a couple of minutes; the rest runs out and the trip fails again, and this time it's let be for longer."
+	job = "Shaft Miner"
+	time_limit = 30 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"#########",
+		"#Bvvv#..#",
+		"#vvvvW.O#",
+		"#vvvv#..#",
+		"#########")
+	var/obj/machinery/portable_atmospherics/canister/oxygen/canister
+	var/phase = 0
+	var/first_rest = 0
+
+/datum/bot_scenario/bm8core/canister_across_the_window/setup()
+	canister = new(first_marker("O"))
+	canister.air_contents.moles[/datum/gas/oxygen] = 4000 * canister.air_contents.volume / (R_IDEAL_GAS_EQUATION * canister.air_contents.temperature)
+	placed["O"] = list(canister)
+	var/turf/open/start = first_marker("B")
+	if(istype(start) && start.air)
+		start.air.parse_gas_string("TEMP=2.7") //no air at all, like the rest of the room
+
+/datum/bot_scenario/bm8core/canister_across_the_window/make_goal()
+	return new /datum/bot_goal/refill_internals
+
+/datum/bot_scenario/bm8core/canister_across_the_window/proc/give_ups()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/refill_internals"))
+			.++
+
+/datum/bot_scenario/bm8core/canister_across_the_window/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	switch(phase)
+		if(0)
+			if(give_ups() < 1)
+				return BOT_GYM_PENDING
+			first_rest = LAZYACCESS(brain.failed_refill_canisters, canister) - world.time
+			if(first_rest <= 0)
+				fail_reason = "the canister it couldn't get to wasn't let be at all (nothing tested)"
+				return BOT_GYM_FAIL
+			brain.failed_refill_canisters[canister] = world.time //its couple of minutes run out
+			brain.no_refill_canister_until = 0
+			brain.next_air_trip_time = world.time + 1 MINUTES //not off to air in the meantime
+			phase = 1
+			INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/refill_internals)
+			return BOT_GYM_PENDING
+	if(give_ups() < 2)
+		return BOT_GYM_PENDING
+	var/rest = LAZYACCESS(brain.failed_refill_canisters, canister) - world.time
+	if(rest <= 3 MINUTES)
+		fail_reason = "let be for [round(rest / 10)] s after the second failure, no longer than the first ([round(first_rest / 10)] s)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Two tanks running down side by side
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205c run4, Wren Gallagher: with two emergency tanks, one worn and one in its bag, nearly the same pressure, it put one on in place
+/// of the other every few seconds as the one it breathed from ran below the other: "put the emergency oxygen tank on in place of the emergency
+/// oxygen tank", twelve times in two minutes of the log. A tank is put on in place of another only for a good deal more in it.
+/datum/bot_scenario/bm8core/tanks_not_swapped_for_nothing
+	name = "core: it doesn't put on a tank in place of the one it wears for a few kPa more in it"
+	desc = "The tank on its belt at 600 kPa and another in its bag at 640. It keeps the one it's wearing."
+	job = "Shaft Miner"
+	time_limit = 8 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/obj/item/tank/internals/worn
+	var/obj/item/tank/internals/spare
+
+/datum/bot_scenario/bm8core/tanks_not_swapped_for_nothing/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	worn = new /obj/item/tank/internals/emergency_oxygen(bot)
+	bot.equip_to_slot_or_del(worn, ITEM_SLOT_BELT)
+	var/full = worn.air_contents.return_pressure()
+	spare = new /obj/item/tank/internals/emergency_oxygen(bot)
+	var/obj/item/storage/backpack/pack = bot.back
+	if(!istype(pack) || !SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, spare, bot, TRUE))
+		spare.forceMove(bot) //in the bag if there's room, else about it
+	worn.air_contents.moles[/datum/gas/oxygen] *= 600 / full
+	spare.air_contents.moles[/datum/gas/oxygen] *= 640 / full
+
+/datum/bot_scenario/bm8core/tanks_not_swapped_for_nothing/make_goal()
+	return null
+
+/datum/bot_scenario/bm8core/tanks_not_swapped_for_nothing/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	brain.swap_to_fresh_tank()
+	if(bot.belt != worn)
+		fail_reason = "put [bot.belt || "nothing"] on in place of the tank it was wearing, for 40 kPa more"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 3 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
