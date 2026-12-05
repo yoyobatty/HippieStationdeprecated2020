@@ -26,6 +26,8 @@
 #define BOT_CANISTER_SPARE_KPA 20
 /// Oxygen in a tank's gas, as a share, from which it can be breathed (bot_tank_breathable()).
 #define BOT_TANK_BREATHABLE_O2 0.15
+/// Oxygen in a canister's gas, as a share, from which it's a canister of oxygen to fill a tank from (canister_holds_oxygen()).
+#define BOT_CANISTER_PURE_O2 0.9
 /// A canister that failed it, or a search that found none, is let alone this long (find_oxygen_canister(), try_refill_internals_round()).
 #define BOT_CANISTER_RETRY_MIN (2 MINUTES)
 #define BOT_CANISTER_RETRY_MAX (3 MINUTES)
@@ -53,6 +55,15 @@
 /// Pure oxygen only: air would need the tank's own pressure setting reworked.
 /datum/bot_brain/proc/is_oxygen_canister(obj/machinery/portable_atmospherics/canister/C)
 	return istype(C, /obj/machinery/portable_atmospherics/canister/oxygen)
+
+/// Whether what's in the canister is plain oxygen, whatever its label says. One wrenched onto a connector port shares its air with the pipes it's
+/// on (datum_pipeline.dm), and the oxygen one in the Toxins Mixing Lab had been the scientists' feed for a plasma burn: an Atmospheric Technician
+/// filled his emergency tank from it, put it on, and died eighteen seconds later of toxin and suffocation with the tank at 456 kPa (Bot Shift
+/// fin1205b run10, Kit Brannigan). A player reads the gas off the canister before he fills a tank from one that isn't his own.
+/datum/bot_brain/proc/canister_holds_oxygen(obj/machinery/portable_atmospherics/canister/C)
+	var/datum/gas_mixture/air = C.air_contents
+	var/total = air?.total_moles()
+	return total && air.moles[/datum/gas/oxygen] / total >= BOT_CANISTER_PURE_O2
 
 // "if it's a viable thing to do" - a bot has no business pulling its own tank out of
 // commission (and briefly breathing nothing at all - internal gets nulled the instant
@@ -119,7 +130,7 @@
 	var/obj/machinery/portable_atmospherics/canister/best
 	var/best_dist
 	for(var/obj/machinery/portable_atmospherics/canister/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister))
-		if(!is_oxygen_canister(C))
+		if(!is_oxygen_canister(C) || !canister_holds_oxygen(C))
 			continue
 		if((C.stat & BROKEN) || C.holding)
 			continue //already got someone/something else's tank in it
@@ -377,6 +388,9 @@
 	if(C.holding != tank)
 		if(C.holding)
 			bot_log(bot, "[C] already has a tank in it - can't refill from here")
+			return GOAL_STEP_FAIL
+		if(!bot.canister_holds_oxygen(C)) //what it held when the walk set off isn't all it holds now: a loop's gas comes and goes
+			bot_log(bot, "[C] isn't oxygen in there - not filling my tank from it")
 			return GOAL_STEP_FAIL
 		bot.owner.internal = null //about to leave the mob's inventory anyway (life.dm nulls this the instant it does) - clear it up front rather than let a stray life tick do it
 		bot.owner.update_internals_hud_icon(0)
@@ -1204,6 +1218,7 @@
 #undef BOT_TANK_REFILL_TO
 #undef BOT_CANISTER_SPARE_KPA
 #undef BOT_TANK_BREATHABLE_O2
+#undef BOT_CANISTER_PURE_O2
 #undef BOT_CANISTER_RETRY_MIN
 #undef BOT_CANISTER_RETRY_MAX
 #undef BOT_CANISTER_RETRY_CAP
