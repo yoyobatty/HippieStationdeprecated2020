@@ -34,6 +34,8 @@
 #define BOT_SET_DOWN_SIGHT 5
 /// What it couldn't get back to is left lying, and not picked up on a stroll, this long.
 #define BOT_LET_GO_REST (10 MINUTES)
+/// A thing a stroll set off for and found no way to (a locker behind a window, an item in a room it has no way into) isn't set off for again this long.
+#define BOT_STROLL_PICK_REST (3 MINUTES)
 /// Both hands full and nowhere to put either at a stroll's pick-up: nothing more is looked for to pick up this long, while they stay full.
 #define BOT_HANDS_FULL_REST (2 MINUTES)
 /// A doctor shut out of Security asks on the radio no oftener than this.
@@ -427,7 +429,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		if(isturf(I.loc) && is_useful_item(I) && !is_in_active_cell(I) && !is_kitchen_stock(I)) //goals/cook.dm
 			return I
 	for(var/obj/structure/closet/C in oview(6, owner))
-		if(QDELETED(C))
+		if(QDELETED(C) || let_go_recently(C)) //the one it found no way to a moment ago (note_stroll_pick_failed())
 			continue
 		// A brig locker holds a prisoner's confiscated gear, and anything in an occupied cell is behind a door that
 		// should stay shut - nobody wanders in to rummage (an officer used to reopen a cell it had just locked, to loot it).
@@ -440,6 +442,13 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		else
 			return C
 	return null
+
+/// A stroll's walk to an item or a locker (find_item_goal()) ended with no way there: a person doesn't try the same one again a second later.
+/// An engineer shut into R&D by a door it couldn't open set off for the same pair of goggles 89 times in two minutes of the log's clock,
+/// each a route search for "no path" (Bot Shift fin1205b run10, Dana Petrov); others, nine times for one locker.
+/datum/bot_brain/proc/note_stroll_pick_failed(atom/A)
+	if(A && !QDELETED(A))
+		LAZYSET(let_go_of, WEAKREF(A), world.time + BOT_STROLL_PICK_REST)
 
 /// A stroll's pick-up (find_item_goal()): a hand freed only by putting something away (the belt, the bag, a pocket), never by setting
 /// down what it carries. Both hands full and nowhere to put either, it leaves the thing where it is and doesn't come back for it a while
@@ -2657,5 +2666,6 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 #undef BOT_SET_DOWN_RANGE
 #undef BOT_SET_DOWN_SIGHT
 #undef BOT_LET_GO_REST
+#undef BOT_STROLL_PICK_REST
 #undef BOT_HANDS_FULL_REST
 #undef BOT_KNOCK_REST
