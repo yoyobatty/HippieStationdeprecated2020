@@ -847,7 +847,9 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 /// A look every couple of seconds: beside them with few enough watching is the moment (TRUE to strike); else closer, by what it has seen of them (foundation/hunt.dm). FALSE when they're gone, shut in something, out of reach, or the time is up.
 /datum/bot_step/paced/stalk/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
-	var/mob/living/V = G?.victim()
+	if(!istype(G)) //the goal was swapped for another under it (paced/continue_clicks() sees to most of those)
+		return FALSE
+	var/mob/living/V = G.victim()
 	var/turf/there = get_turf(V)
 	if(!there || V.stat == DEAD || there.z != bot.owner.z || world.time > give_up_at)
 		return FALSE
@@ -892,6 +894,8 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 /// The sword drawn and lit as it closes in, at the last moment.
 /datum/bot_step/paced/strike/start(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
+	if(!istype(G))
+		return FALSE
 	if(!QDELETED(G.sword) && bot.ready_in_hand(G.sword) && !G.sword.active)
 		bot.toggle_in_hand(G.sword)
 	return TRUE
@@ -899,7 +903,9 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 /// A blow a melee click (sword, or fists with none), a step to the side between, and a chase after them if they run. FALSE when they're dead or gone.
 /datum/bot_step/paced/strike/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
-	var/mob/living/V = G?.victim()
+	if(!istype(G))
+		return FALSE
+	var/mob/living/V = G.victim()
 	if(QDELETED(V) || V.stat == DEAD || !isturf(V.loc))
 		return FALSE
 	if(!bot.owner.Adjacent(V))
@@ -926,8 +932,10 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 /datum/bot_step/paced/strike/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/traitor_kill/G = bot.current_goal
 	bot.stop_pursuit()
-	bot.put_sword_away(G?.sword)
-	var/mob/living/V = G?.victim()
+	if(!istype(G))
+		return GOAL_STEP_FAIL
+	bot.put_sword_away(G.sword)
+	var/mob/living/V = G.victim()
 	if(V && V.stat == DEAD)
 		bot_log(bot, "[V] is dead")
 		return GOAL_STEP_SUCCESS

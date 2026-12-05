@@ -306,3 +306,77 @@
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, hijack_business)), TRUE)
 
 #undef BOT_HIJACK_START
+
+// ---------------------------------------------------------------------------------------------
+// A plasma tank to fill for "Steal 28 moles of plasma": out of a tank dispenser
+// ---------------------------------------------------------------------------------------------
+// goals/anomalies.dm traitor_fill_plasma takes a plasma tank to a plasma canister and fills it. Where the tank comes from was only ever a loose
+// one or one in a locker (acquire_item_type), and on the Hippie station there is none lying about: the plasma tanks are in the tank dispensers
+// (Toxins', Atmospherics', Engineering's), which is where a player takes one from.
+
+/// The nearest tank dispenser on this level with a plasma tank left in it.
+/datum/bot_brain/proc/plasma_tank_dispenser()
+	var/obj/structure/tank_dispenser/best
+	for(var/obj/structure/tank_dispenser/D as anything in bot_instances_of(/obj/structure/tank_dispenser))
+		if(QDELETED(D) || D.z != owner.z || D.plasmatanks <= 0 || istype(get_area(D), /area/shuttle/syndicate))
+			continue
+		if(gym_run && get_area(D) != get_area(owner))
+			continue
+		if(!best || get_dist(owner, D) < get_dist(owner, best))
+			best = D
+	return best
+
+/// Whether there's a plasma tank to be had at all: one it's carrying, a dispenser with one in it, or a loose one, one in a locker or one in a
+/// machine that it knows of (the same places the fetch looks, goals/acquire_item_type.dm).
+/datum/bot_brain/proc/plasma_tank_source()
+	if(carried_plasma_tank() || plasma_tank_dispenser())
+		return TRUE
+	for(var/obj/item/tank/internals/plasma/T as anything in bot_instances_of(/obj/item/tank/internals/plasma))
+		if(gym_run && get_area(T) != get_area(owner))
+			continue //the arenas share a level: another run's tank isn't this one's
+		if(!QDELETED(T) && isturf(T.loc) && !T.anchored && T.z == owner.z && !on_a_shuttle_without_me(T) && knows_of(T))
+			return TRUE
+	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet))
+		if(QDELETED(C) || !isturf(C.loc) || C.z != owner.z || on_a_shuttle_without_me(C) || (C.secure && C.locked && !C.allowed(owner)))
+			continue
+		if(gym_run && get_area(C) != get_area(owner))
+			continue
+		if(knows_of_inside(C, /obj/item/tank/internals/plasma))
+			return TRUE
+	return length(vendors_selling(/obj/item/tank/internals/plasma)) > 0
+
+/// Up to a dispenser and the Plasma button on its window, a plasma tank into a free hand. For the fill goal's fetch step: it goes on to the
+/// canister from there.
+/datum/bot_goal/plasma_from_dispenser
+	breaks_in = TRUE
+	doing = "getting a plasma tank"
+	var/obj/structure/tank_dispenser/dispenser
+
+/datum/bot_goal/plasma_from_dispenser/New(obj/structure/tank_dispenser/D)
+	. = ..()
+	dispenser = D
+	target = D
+
+/datum/bot_goal/plasma_from_dispenser/resolve_target(datum/bot_brain/bot)
+	target = (QDELETED(dispenser) || dispenser.plasmatanks <= 0) ? null : dispenser
+
+/datum/bot_goal/plasma_from_dispenser/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/plasma_from_dispenser/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	if(QDELETED(dispenser) || !H.Adjacent(dispenser))
+		return GOAL_STEP_FAIL
+	if(dispenser.plasmatanks <= 0)
+		bot_log(bot, "[dispenser] is out of plasma tanks")
+		return GOAL_STEP_FAIL
+	bot.make_hand_free()
+	bot.press_button(dispenser, "plasma") //tank_dispenser.dm ui_act(): the tank comes out into a hand
+	var/obj/item/tank/internals/plasma/tank = locate() in H.held_items
+	if(!tank)
+		bot_log(bot, "nothing came out of [dispenser]")
+		return GOAL_STEP_FAIL
+	bot_log(bot, "took [tank] out of [dispenser]")
+	return GOAL_STEP_SUCCESS

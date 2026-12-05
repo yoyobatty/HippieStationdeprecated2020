@@ -349,11 +349,17 @@
 	name = "powergame: gets in the nanite chamber and asks Science, and comes out with nanites"
 	desc = "A powergamer with no nanites, a nanite chamber with its console, and a scientist about. It gets in, asks on the radio, the scientist works the console, and it comes out on the cloud."
 	job = "Assistant"
+	// Over BOT_SHUT_IN_TILES of floor, or the scientist counted itself shut in (bot_doors.dm is_shut_in()) and wouldn't take a call for a
+	// chamber it can't walk onto, and the scenario never got its answer: it failed at the 12-05 base too.
 	layout = list(
-		"##########",
-		"#B...NK..#",
-		"#......C.#",
-		"##########")
+		"################",
+		"#B...NK........#",
+		"#......C.......#",
+		"#..............#",
+		"#..............#",
+		"#..............#",
+		"#..............#",
+		"################")
 	time_limit = 60 SECONDS
 	var/mob/living/carbon/human/scientist
 

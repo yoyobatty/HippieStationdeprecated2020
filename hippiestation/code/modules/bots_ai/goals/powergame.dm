@@ -285,9 +285,17 @@ GLOBAL_LIST_INIT(bot_power_mutations, list(/datum/mutation/human/hulk, /datum/mu
 /datum/bot_goal/await_activator
 	lawful = TRUE
 	doing = "waiting for Genetics"
+	/// The ladder's rung this wait is for (power_rests).
+	var/power_rung = "genes"
 
 /datum/bot_goal/await_activator/resolve_target(datum/bot_brain/bot)
 	target = get_turf(bot.owner)
+
+/// Nobody came: the next ask is further off each time (8, 16, 30 minutes: grown_rest(), bot_goals.dm), not eight minutes flat. A bot stood
+/// 90 seconds in a corridor with nobody coming, once more every eight minutes (fin1205c: 21 give-ups of this wait over the 12 runs, one bot's three).
+/datum/bot_goal/await_activator/on_give_up(datum/bot_brain/bot)
+	. = ..()
+	LAZYSET(bot.power_rests, power_rung, world.time + bot.grown_rest("await [power_rung]", BOT_POWER_RUNG_REST))
 
 /datum/bot_goal/await_activator/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
@@ -666,10 +674,12 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 /// Stood waiting for Chemistry: a heal pill put down beside it is picked up.
 /datum/bot_goal/await_activator/pills
 	doing = "waiting for Chemistry"
+	power_rung = "heals"
 
 /// Stopped waiting: the call's off. Left open, a chemist whose card couldn't get to them (heal_chems/answered_by(), below) would take it
 /// up to three minutes on, once whoever asked had come out into a hallway, and bring pills to somebody who'd stopped waiting for them.
 /datum/bot_goal/await_activator/pills/on_give_up(datum/bot_brain/bot)
+	. = ..()
 	for(var/datum/bot_request/R as anything in GLOB.bot_requests.Copy())
 		if(istype(R.kind, /datum/bot_request_kind/heal_chems) && R.caller_ref?.resolve() == bot.owner)
 			GLOB.bot_requests -= R
@@ -938,6 +948,12 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	var/obj/machinery/computer/nanite_chamber_control/C = find_nanite_console()
 	if(!C || !can_walk_lawfully_to(C.chamber))
 		return FALSE
+	// No call to Science to be made just now (one went out in the last five minutes, or the radio's dead after one nobody heard): a person
+	// who can't ask doesn't walk to the chamber and climb in to sit there. 20 of the 38 trips in fin1205c came out "nobody to put nanites
+	// in me" at the first word. Look again soon, not in eight minutes.
+	if(world.time < next_call_time || !radio_works())
+		LAZYSET(power_rests, "nanites", world.time + 1 MINUTES)
+		return FALSE
 	return assign_goal(new /datum/bot_goal/get_nanites(C.chamber))
 
 /// Getting into the nanite chamber and asking Science to put nanites in.
@@ -953,6 +969,14 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 /datum/bot_goal/get_nanites/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
+
+/// Nobody came: the next try is further off each time (8, 16, 30 minutes), as for any goal that keeps failing (grown_rest(), bot_goals.dm).
+/// Eight minutes flat sent the same bots to the chamber three times in a shift to sit and call to a Science that was busy or not there
+/// (fin1205c run9, Baby Cakes: 38 trips over the 12 runs, 3 of them by one bot).
+/datum/bot_goal/get_nanites/on_give_up(datum/bot_brain/bot)
+	. = ..()
+	if(!bot_has_nanites(bot.owner))
+		LAZYSET(bot.power_rests, "nanites", world.time + bot.grown_rest("[type]", BOT_POWER_RUNG_REST))
 
 /datum/bot_goal/get_nanites/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/nanites/S = new

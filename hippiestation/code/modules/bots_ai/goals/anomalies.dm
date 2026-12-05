@@ -872,9 +872,10 @@ GLOBAL_VAR_INIT(bot_rampant_announced_at, -10000)
 	return best
 
 /// The goal for a "28 moles of plasma" objective with no full tank about: fill one. Null for any other objective, and where there's
-/// no plasma canister to fill it from.
+/// no plasma canister to fill it from, or no tank to fill (plasma_tank_source(), goals/traitor_objectives.dm: fin1205c run4, Vic Sorrento set
+/// off for a canister with nothing to put in it and gave up 0.001 s later, thirty times in fifteen minutes).
 /datum/bot_brain/proc/plasma_fill_goal(datum/objective/steal/S)
-	if(!istype(S.targetinfo, /datum/objective_item/steal/plasma) || !plasma_canister())
+	if(!istype(S.targetinfo, /datum/objective_item/steal/plasma) || !plasma_canister() || !plasma_tank_source())
 		return null
 	return new /datum/bot_goal/traitor_fill_plasma(S)
 
@@ -920,6 +921,9 @@ GLOBAL_VAR_INIT(bot_rampant_announced_at, -10000)
 		return GOAL_STEP_FAIL
 	fetched = TRUE
 	bot_log(bot, "getting a plasma tank to fill")
+	var/obj/structure/tank_dispenser/D = bot.plasma_tank_dispenser() //the player's way to one: out of a tank dispenser (goals/traitor_objectives.dm)
+	if(D)
+		return bot.suspend_goal_for(new /datum/bot_goal/plasma_from_dispenser(D)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 	var/datum/bot_goal/acquire_item_type/G = new()
 	G.item_type = /obj/item/tank/internals/plasma
 	return bot.suspend_goal_for(G) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL

@@ -872,9 +872,12 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	var/wait_for = 0
 	/// TRUE if not getting anywhere shouldn't sink the errand (no seeds worth extracting, say).
 	var/optional = FALSE
+	/// REF() of the goal the bot was on when the step began, so that a click that wakes after the goal was dropped doesn't act for another.
+	var/goal_ref
 
 /datum/bot_step/paced/execute(datum/bot_brain/bot)
 	clicks = 0
+	goal_ref = REF(bot.current_goal)
 	if(!start(bot))
 		return optional ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 	return next_click(bot)
@@ -921,10 +924,15 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 
 /// The timer's call after a click: carries on if the step is still the one the bot is on.
 /datum/bot_step/paced/proc/continue_clicks(datum/bot_brain/bot)
-	if(QDELETED(bot) || QDELETED(bot.owner) || bot.state != BOT_STATE_GOAL || !bot.on_this_step(src))
+	if(QDELETED(bot) || QDELETED(bot.owner) || bot.state != BOT_STATE_GOAL || !bot.on_this_step(src) || REF(bot.current_goal) != goal_ref)
 		return //goal moved on while we were waiting - don't act on stale state
 	var/result = next_click(bot)
 	if(result != GOAL_STEP_PENDING)
+		// A click can take a moment (a search for a mark, a pause), long enough for an urgent duty to drop the goal and start another; the step's
+		// end then isn't the new goal's. Fin1205b run3, Blake Ferreira, a stalk dropped for a walk: the next step, the strike, began under the
+		// walk_up_to goal ("undefined proc or verb victim()", "undefined variable sword").
+		if(QDELETED(bot) || REF(bot.current_goal) != goal_ref)
+			return
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
 /// Everything the tray needs, most urgent first, with whatever the bot has on it.
