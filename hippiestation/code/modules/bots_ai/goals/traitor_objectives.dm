@@ -380,3 +380,179 @@
 		return GOAL_STEP_FAIL
 	bot_log(bot, "took [tank] out of [dispenser]")
 	return GOAL_STEP_SUCCESS
+
+// ---------------------------------------------------------------------------------------------
+// The plutonium core and the supermatter sliver
+// ---------------------------------------------------------------------------------------------
+// Two of the steal objectives (objective_items.dm) had no bot code (the user's ruling, 2026-12-05: build them), and a traitor with one did
+// nothing about it all shift: the core is in the self-destruct and the sliver in the crystal, neither lying about for traitor_steal to
+// fetch. A player works them with the kit the objective puts in the bag (uplink_kits.dm, give_special_equipment()):
+//  - the self-destruct in the vault (nuclearbomb.dm): the kit's screwdriver on the front panel's screws, a crowbar to the panel, a lit welder
+//    through the inner plate, the crowbar to the plate, then the kit's container on the core;
+//  - the supermatter crystal (supermatter.dm): the kit's scalpel scrapes a sliver off on to the crystal's tile, the kit's tongs pick it up,
+//    and the tongs go into the kit's bin, which seals itself (theft_tools.dm). Nothing touches either bare-handed: the sliver dusts whoever
+//    picks it up (try_pickup_target(), bot_items.dm, won't), the crystal whatever touches it.
+
+/// What's in the kit a steal objective gave it, of exactly this type (the supermatter bin is a kind of core container too), wherever it's
+/// carried: the kit's box in the bag is two deep, past find_carried_tool(). ready_in_hand() draws it out of there.
+/datum/bot_brain/proc/kit_item(kit_type)
+	for(var/obj/item/I in owner.GetAllContents())
+		if(I.type == kit_type)
+			return I
+	return null
+
+/// "Steal the plutonium core": out of the self-destruct, with the kit.
+/datum/bot_goal/traitor_steal/nuke_core
+
+/// The station's self-destruct on this level, still with its core in.
+/datum/bot_goal/traitor_steal/nuke_core/resolve_target(datum/bot_brain/bot)
+	target = null
+	for(var/obj/machinery/nuclearbomb/selfdestruct/N in GLOB.nuke_list)
+		if(QDELETED(N) || N.z != bot.owner.z || !N.core || N.deconstruction_state == NUKESTATE_CORE_REMOVED)
+			continue
+		if(bot.gym_run && get_area(N) != get_area(bot.owner))
+			continue
+		target = N
+		return
+
+/datum/bot_goal/traitor_steal/nuke_core/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/core_theft/S = new
+	S.steps = list(new /datum/bot_step/fetch_tool(/obj/item/crowbar), new /datum/bot_step/fetch_tool(/obj/item/weldingtool), new /datum/bot_step/move_to(), new /datum/bot_step/paced/take_nuke_core())
+	return list(S)
+
+/datum/bot_goal/traitor_steal/nuke_core/on_success(datum/bot_brain/bot)
+	bot_log(bot, "got the plutonium core")
+	LAZYREMOVE(bot.objective_fails, objective)
+	bot.stash_stolen(bot.kit_item(/obj/item/nuke_core_container))
+
+/datum/bot_strategy/core_theft/is_feasible(datum/bot_brain/bot)
+	return bot.kit_item(/obj/item/screwdriver/nuke) && bot.kit_item(/obj/item/nuke_core_container)
+
+/// The self-destruct taken apart a tool at a time, as far as its core, and the core into the kit's container. Each click waits out the
+/// tool's own time (use_tool(): 6 s of screws, 3 s a pry, 8 s of welding, 5 s loading).
+/datum/bot_step/paced/take_nuke_core
+	max_clicks = 8
+
+/datum/bot_step/paced/take_nuke_core/start(datum/bot_brain/bot)
+	var/obj/machinery/nuclearbomb/N = bot.current_goal?.target
+	return istype(N) && N.core && bot.owner.Adjacent(N)
+
+/datum/bot_step/paced/take_nuke_core/do_click(datum/bot_brain/bot)
+	var/obj/machinery/nuclearbomb/N = bot.current_goal?.target
+	if(QDELETED(N) || !bot.owner.Adjacent(N))
+		return FALSE
+	switch(N.deconstruction_state)
+		if(NUKESTATE_INTACT)
+			var/obj/item/screwdriver/nuke/S = bot.kit_item(/obj/item/screwdriver/nuke)
+			if(!S)
+				return FALSE
+			bot_log(bot, "unscrewing [N]'s front panel")
+			return bot.use_tool_on(S, N)
+		if(NUKESTATE_UNSCREWED, NUKESTATE_WELDED)
+			var/obj/item/crowbar/C = bot.find_carried_tool(/obj/item/crowbar)
+			if(!C)
+				return FALSE
+			bot_log(bot, N.deconstruction_state == NUKESTATE_UNSCREWED ? "prying off [N]'s front panel" : "prying off [N]'s inner plate")
+			return bot.use_tool_on(C, N)
+		if(NUKESTATE_PANEL_REMOVED)
+			var/obj/item/weldingtool/W = bot.find_carried_tool(/obj/item/weldingtool)
+			if(!W || W.get_fuel() < 1)
+				bot_log(bot, "no fuel in the welder for [N]'s inner plate")
+				return FALSE
+			bot.equip_welding_eye_protection()
+			if(!W.isOn())
+				bot.toggle_in_hand(W)
+			if(!W.isOn())
+				return FALSE
+			bot_log(bot, "cutting through [N]'s inner plate")
+			. = bot.use_tool_on(W, N)
+			if(!QDELETED(W) && W.isOn())
+				bot.toggle_in_hand(W)
+			return
+		if(NUKESTATE_CORE_EXPOSED)
+			var/obj/item/nuke_core_container/box = bot.kit_item(/obj/item/nuke_core_container)
+			if(!box || box.core)
+				return FALSE
+			bot_log(bot, "loading the plutonium core into [box]")
+			return bot.use_tool_on(box, N)
+	return FALSE
+
+/datum/bot_step/paced/take_nuke_core/finish(datum/bot_brain/bot)
+	var/obj/item/nuke_core_container/box = bot.kit_item(/obj/item/nuke_core_container)
+	return box?.core ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
+/// "A sliver of a supermatter crystal": scraped off the station's crystal with the kit.
+/datum/bot_goal/traitor_steal/sliver
+
+/// The station's crystal on this level.
+/datum/bot_goal/traitor_steal/sliver/resolve_target(datum/bot_brain/bot)
+	target = null
+	var/obj/machinery/power/supermatter_crystal/SM = GLOB.main_supermatter_engine
+	if(bot.gym_run)
+		SM = locate() in get_area(bot.owner)
+	if(QDELETED(SM) || SM.z != bot.owner.z || !isturf(SM.loc))
+		return
+	target = SM
+
+/datum/bot_goal/traitor_steal/sliver/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/sliver_theft/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/take_sliver())
+	return list(S)
+
+/datum/bot_goal/traitor_steal/sliver/on_success(datum/bot_brain/bot)
+	bot_log(bot, "got the supermatter sliver")
+	LAZYREMOVE(bot.objective_fails, objective)
+	bot.stash_stolen(bot.kit_item(/obj/item/nuke_core_container/supermatter))
+	bot.stash_stolen(bot.kit_item(/obj/item/hemostat/supermatter))
+
+/datum/bot_strategy/sliver_theft/is_feasible(datum/bot_brain/bot)
+	var/obj/item/nuke_core_container/supermatter/bin = bot.kit_item(/obj/item/nuke_core_container/supermatter)
+	var/obj/item/scalpel/supermatter/scalpel = bot.kit_item(/obj/item/scalpel/supermatter)
+	return bin && !bin.sliver && bot.kit_item(/obj/item/hemostat/supermatter) && (scalpel?.usesLeft || bot.sliver_lying_by(get_turf(bot.current_goal?.target)))
+
+/// A sliver scraped off and lying on or by the crystal's tile (a try that didn't get it into the bin).
+/datum/bot_brain/proc/sliver_lying_by(turf/T)
+	if(!T)
+		return null
+	for(var/obj/item/nuke_core/supermatter_sliver/S in range(1, T))
+		if(isturf(S.loc))
+			return S
+
+/// The scalpel on the crystal (6 s), the tongs on the sliver it drops, and the tongs into the bin held in the other hand.
+/datum/bot_step/paced/take_sliver
+	max_clicks = 6
+
+/datum/bot_step/paced/take_sliver/start(datum/bot_brain/bot)
+	var/obj/machinery/power/supermatter_crystal/SM = bot.current_goal?.target
+	return istype(SM) && bot.owner.Adjacent(SM)
+
+/datum/bot_step/paced/take_sliver/do_click(datum/bot_brain/bot)
+	var/obj/machinery/power/supermatter_crystal/SM = bot.current_goal?.target
+	var/obj/item/hemostat/supermatter/tongs = bot.kit_item(/obj/item/hemostat/supermatter)
+	var/obj/item/nuke_core_container/supermatter/bin = bot.kit_item(/obj/item/nuke_core_container/supermatter)
+	if(QDELETED(SM) || !tongs || !bin || bin.sliver)
+		return FALSE
+	if(tongs.sliver)
+		// The bin in one hand and the tongs in the other, as a player holds them to drop it in
+		if(!(bin in bot.owner.held_items))
+			if(!bot.ready_in_hand(bin))
+				return FALSE
+			bot.owner.swap_hand()
+			bot.hand_beat()
+		if(!(bin in bot.owner.held_items))
+			return FALSE
+		bot_log(bot, "putting the sliver in [bin]")
+		return bot.use_item_on(tongs, bin)
+	var/obj/item/nuke_core/supermatter_sliver/loose = bot.sliver_lying_by(get_turf(SM))
+	if(loose && bot.owner.Adjacent(loose))
+		bot_log(bot, "picking the sliver up with [tongs]")
+		return bot.use_item_on(tongs, loose)
+	var/obj/item/scalpel/supermatter/scalpel = bot.kit_item(/obj/item/scalpel/supermatter)
+	if(!scalpel?.usesLeft || !bot.owner.Adjacent(SM))
+		return FALSE
+	bot_log(bot, "scraping a sliver off [SM]")
+	return bot.use_item_on(scalpel, SM)
+
+/datum/bot_step/paced/take_sliver/finish(datum/bot_brain/bot)
+	var/obj/item/nuke_core_container/supermatter/bin = bot.kit_item(/obj/item/nuke_core_container/supermatter)
+	return bin?.sliver ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL

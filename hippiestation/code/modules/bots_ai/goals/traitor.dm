@@ -122,6 +122,15 @@
 		var/datum/objective/steal/S = O
 		if(!S.steal_target)
 			return null
+		// Taken out of something with the kit the objective came with (goals/traitor_objectives.dm), not picked up
+		if(S.steal_target == /obj/item/nuke_core/supermatter_sliver)
+			var/datum/bot_goal/traitor_steal/sliver/SL = new(S)
+			SL.resolve_target(src)
+			return SL.target ? SL : null
+		if(S.steal_target == /obj/item/nuke_core)
+			var/datum/bot_goal/traitor_steal/nuke_core/NC = new(S)
+			NC.resolve_target(src)
+			return NC.target ? NC : null
 		var/datum/bot_goal/traitor_steal/loose = new(S)
 		loose.resolve_target(src)
 		if(!loose.target)

@@ -479,6 +479,10 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(!I || QDELETED(I))
 		bot_log_verbose(src, "try_pickup_target: [I] is null or deleted")
 		return FALSE
+	// A supermatter sliver dusts whoever picks it up (theft_tools.dm pickup()): only the kit's tongs take it (take_sliver,
+	// goals/traitor_objectives.dm)
+	if(istype(I, /obj/item/nuke_core/supermatter_sliver))
+		return FALSE
 	if(on_another(I))
 		bot_log_verbose(src, "try_pickup_target: [I] is on [I.loc]")
 		return FALSE

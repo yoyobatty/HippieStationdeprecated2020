@@ -700,3 +700,77 @@
 		fail_reason = "the goal that took the dropped one's place was ended [round((world.time - swapped_at) / 10, 0.1)] s in: the dropped step's result landed on it"
 		return BOT_GYM_FAIL
 	return world.time >= swapped_at + 30 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// The plutonium core and the supermatter sliver (goals/traitor_objectives.dm). Letters: N the station's self-destruct, c a crowbar, k a
+// welder, M a supermatter crystal.
+// ---------------------------------------------------------------------------------------------
+
+/// The user's ruling (2026-12-05): traitors had no bot code for "steal the plutonium core" and did nothing about it all shift.
+/datum/bot_scenario/duty/traitor/plutonium_core
+	name = "traitor takes the plutonium core out of the self-destruct with the kit"
+	desc = "The objective's kit in the bag (the special screwdriver and the core container), a crowbar and a welder on the floor, and the station's self-destruct across the room. Screws out, panel off, inner plate cut and pried off, and the core goes into the container, a tool at a time."
+	layout = list(
+		"##########",
+		"#B.c.k...#",
+		"#.......N#",
+		"##########")
+	time_limit = 150 SECONDS
+
+/datum/bot_scenario/duty/traitor/plutonium_core/setup()
+	for(var/turf/T in markers["N"])
+		place("N", new /obj/machinery/nuclearbomb/selfdestruct(T))
+	for(var/turf/T in markers["k"])
+		place("k", new /obj/item/weldingtool/largetank(T))
+
+/datum/bot_scenario/duty/traitor/plutonium_core/post_spawn()
+	..()
+	set_steal_objective(/obj/item/nuke_core)
+	brain.being_issued_kit = TRUE //the objective's kit, as add_antag_datum() hands it out (bot_round_type.dm)
+	bot.equip_in_one_of_slots(new /obj/item/storage/box/syndie_kit/nuke, list("backpack" = ITEM_SLOT_BACKPACK))
+	brain.being_issued_kit = FALSE
+
+/datum/bot_scenario/duty/traitor/plutonium_core/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/nuke_core_container/box = locate() in bot.GetAllContents()
+	if(!box?.core)
+		return BOT_GYM_PENDING
+	var/obj/machinery/nuclearbomb/N = first_placed("N")
+	if(world.time - start_time < 15 SECONDS) //the kit's screwdriver is quick: 20 s in all, walking included
+		fail_reason = "the core out in [(world.time - start_time) / 10] s: quicker than the tools take"
+		return BOT_GYM_FAIL
+	return (N?.deconstruction_state == NUKESTATE_CORE_REMOVED) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// The user's ruling (2026-12-05): traitors had no bot code for "steal a sliver of a supermatter crystal".
+/datum/bot_scenario/duty/traitor/supermatter_sliver
+	name = "traitor scrapes a sliver off the supermatter with the kit, and never touches it"
+	desc = "The objective's kit in the bag (scalpel, tongs and bin) and a supermatter crystal across the room. The scalpel takes a sliver off, the tongs pick it up, and the tongs go into the bin. Nobody's dusted."
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#.......M#",
+		"##########")
+	time_limit = 90 SECONDS
+
+/datum/bot_scenario/duty/traitor/supermatter_sliver/setup()
+	for(var/turf/T in markers["M"])
+		place("M", new /obj/machinery/power/supermatter_crystal(T))
+
+/datum/bot_scenario/duty/traitor/supermatter_sliver/post_spawn()
+	..()
+	set_steal_objective(/obj/item/nuke_core/supermatter_sliver)
+	brain.being_issued_kit = TRUE //the objective's kit, as add_antag_datum() hands it out (bot_round_type.dm)
+	bot.equip_in_one_of_slots(new /obj/item/storage/box/syndie_kit/supermatter, list("backpack" = ITEM_SLOT_BACKPACK))
+	brain.being_issued_kit = FALSE
+
+/datum/bot_scenario/duty/traitor/supermatter_sliver/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/nuke_core_container/supermatter/bin = locate() in bot.GetAllContents()
+	if(!bin?.sliver)
+		return BOT_GYM_PENDING
+	if(world.time - start_time < 6 SECONDS)
+		fail_reason = "the sliver in the bin in [(world.time - start_time) / 10] s: quicker than the scalpel takes"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
