@@ -296,3 +296,74 @@
 		fail_reason = "the second miss in a row rested no longer than the first ([round(second_rest / 10)] s against [round(first_rest / 10)] s)"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// A miner raids a tendril it has seen, not one it can't know is there (goals/necropolis.dm tendril_to_raid())
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift batch fin1205c: miners crossing Lavaland set off for tendrils 16, 33 and 22 tiles away (run3 and run5 Bailey Rourke, run12 Casey
+/// Nakamura): the duty knew every tendril on the level within 35 tiles. A wall between the two here, as the rock is. In its own room the tendril
+/// is raided; once seen, it is still known from the other side of the wall.
+/datum/bot_scenario/tendril_unseen
+	name = "supply: a miner doesn't go for a tendril it has never seen, and does for one it has"
+	desc = "A bold Shaft Miner with an accelerator and its first load handed in, a tendril in the next room behind a wall: the tendril duty starts nothing. Taken to where it can see the tendril and back, it goes for it."
+	job = "Shaft Miner"
+	time_limit = 20 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"###############",
+		"#B....#.......#",
+		"#.....#....z.s#",
+		"###############")
+	var/phase = 0
+	var/obj/structure/spawner/lavaland/tendril
+
+/datum/bot_scenario/tendril_unseen/setup()
+	tendril = place("z", new /obj/structure/spawner/lavaland/goliath(first_marker("z")))
+
+/datum/bot_scenario/tendril_unseen/post_spawn()
+	bot.put_in_hands(new /obj/item/gun/energy/kinetic_accelerator(bot))
+	brain.nerve = 0.8
+	brain.ores_delivered = 50
+	brain.set_pursuit(BOT_PURSUIT_JOB, 10 MINUTES, "the gym")
+
+/datum/bot_scenario/tendril_unseen/make_goal()
+	return null
+
+/datum/bot_scenario/tendril_unseen/release_run()
+	qdel(tendril)
+	return ..()
+
+/datum/bot_scenario/tendril_unseen/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 3 SECONDS || brain.state != BOT_STATE_WANDER || brain.current_goal)
+		return BOT_GYM_PENDING
+	var/datum/bot_duty/tendril_raid/duty = bot_duty_of(/datum/bot_duty/tendril_raid)
+	if(phase == 0)
+		phase = 1
+		if(bot.z != tendril.z || (tendril in view(9, bot)))
+			fail_reason = "the scenario's own setup: the miner can see the tendril from where it stands"
+			return BOT_GYM_FAIL
+		var/started = duty.try_start(brain)
+		log_line("the tendril round with the tendril behind a wall: [started ? "started [brain.current_goal?.type]" : "nothing"]")
+		if(started || brain.current_goal)
+			fail_reason = "set off for a tendril it had never seen, behind the wall"
+			return BOT_GYM_FAIL
+		bot.forceMove(first_marker("s"))
+		return BOT_GYM_PENDING
+	if(phase == 1)
+		phase = 2
+		if(hascall(brain, "note_tendrils"))
+			call(brain, "note_tendrils")(TRUE) //it looks about, as the brain does every few seconds
+		bot.forceMove(first_marker("B"))
+		return BOT_GYM_PENDING
+	if(phase == 2)
+		phase = 3
+		var/started = duty.try_start(brain)
+		log_line("back behind the wall after seeing it: [started ? "started [brain.current_goal?.type]" : "nothing"]")
+		if(!started || !brain.current_goal)
+			fail_reason = "didn't go for a tendril it had seen (the scenario's own setup, or the memory)"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING

@@ -399,6 +399,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(dodge_tentacles())
 			return
 		note_megafauna() //goals/megafauna.dm: where a boss was seen
+		note_tendrils() //goals/necropolis.dm: and which tendrils it has seen
 		// A goliath about: the tentacles show for a second and the brain ticks once a second, so with one in sight it looks twice more in
 		// between rather than hoping a tick lands inside the second
 		for(var/mob/living/simple_animal/hostile/asteroid/goliath/G in view(BOT_SIGHT_RANGE, owner))
