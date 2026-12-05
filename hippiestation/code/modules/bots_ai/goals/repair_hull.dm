@@ -168,7 +168,14 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 		bot.hull_work_blocked_until = world.time + BOT_HULL_REST
 		return GOAL_STEP_FAIL
 	tried = TRUE
-	return bot.suspend_goal_for(new /datum/bot_goal/gear_up_for_eva()) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+	if(bot.suspend_goal_for(new /datum/bot_goal/gear_up_for_eva()))
+		return GOAL_STEP_PENDING
+	// No suit could be set going for (none to be had, or it has given up on one a few times running: gear_up_eva.dm rests that): the same as
+	// no suit, for every hole, not only this one. Only this hole was let be before, and each next one of a bombed station's holes was tried
+	// the same way a moment later: five give-ups in 80 s, an assistant helper on fin1205c run10 (Jo Sandoval, 14 minutes in all).
+	bot_log(bot, "no suit to be had for the hole at [bot_coord(G?.target)] - leaving it")
+	bot.hull_work_blocked_until = world.time + BOT_HULL_REST
+	return GOAL_STEP_FAIL
 
 /// A rod and a floor tile (or more). As an engineer does: made from metal sheets with the sheet's own menu, a couple of
 /// sheets fetched if it has none; ready-made rods and tiles only if there's no metal to be had. Ready-made ones are rare

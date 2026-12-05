@@ -433,7 +433,11 @@ GLOBAL_LIST_EMPTY(bot_lost_walls)
 		bot.wall_work_blocked_until = world.time + BOT_REPAIR_REST
 		return GOAL_STEP_FAIL
 	tried = TRUE
-	return bot.suspend_goal_for(new /datum/bot_goal/gear_up_for_eva()) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+	if(bot.suspend_goal_for(new /datum/bot_goal/gear_up_for_eva()))
+		return GOAL_STEP_PENDING
+	bot_log(bot, "no suit to be had for the wall at [bot_coord(T)] - leaving it") //as for a hole (goals/repair_hull.dm): for every wall, not only this one
+	bot.wall_work_blocked_until = world.time + BOT_REPAIR_REST
+	return GOAL_STEP_FAIL
 
 /// The sheets it takes, fetched once each: metal, and plasteel for a reinforced wall. None to be had is the end of it for a while.
 /datum/bot_step/get_wall_materials

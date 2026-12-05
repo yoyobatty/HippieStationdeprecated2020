@@ -298,3 +298,51 @@
 		fail_reason = "set off for the canister with nothing to fill and gave up [gave_up] time\s"
 		return BOT_GYM_FAIL
 	return world.time >= start_time + 40 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Holes to patch and no suit to be had (goals/repair_hull.dm ensure_suit_for_hull)
+// ---------------------------------------------------------------------------------------------
+
+// Fin1205c run10 after the engine blew: Jo Sandoval, an assistant helping, went for a hole, found no suit to be had and gave up, then for the
+// next hole the same, five times in 80 seconds and then on and off for fourteen minutes: only the hole it gave up on was let be.
+/datum/bot_scenario/duty/no_suit_for_the_holes
+	name = "hull: three holes and no suit anywhere, the engineer gives up on the lot, not hole by hole"
+	desc = "Three holes to space with airless floor around them, no space suit in the room, and the engineer just turned away from the suits. It leaves the holes for a while, and doesn't set off for each of the three in turn."
+	job = "Station Engineer"
+	time_limit = 25 SECONDS
+	kit_backpack = list(/obj/item/stack/sheet/metal/ten)
+	layout = list(
+		"###############",
+		"#B............#",
+		"#.....vvvvvvv.#",
+		"#.....vSvSvSv.#",
+		"#.....vvvvvvv.#",
+		"###############")
+
+/datum/bot_scenario/duty/no_suit_for_the_holes/New()
+	. = ..()
+	duty_type = text2path("/datum/bot_duty/patch_hull")
+
+/datum/bot_scenario/duty/no_suit_for_the_holes/setup()
+	for(var/turf/T in markers["S"])
+		bot_note_breach(T)
+
+/datum/bot_scenario/duty/no_suit_for_the_holes/post_spawn()
+	..()
+	brain.eva_gearing_blocked_until = world.time + 5 MINUTES //it has just been turned away from the suits (gear_up_for_eva's own wait), as Jo Sandoval had
+
+/datum/bot_scenario/duty/no_suit_for_the_holes/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/gave_up = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/patch_hull"))
+			gave_up++
+	if(gave_up > 1)
+		fail_reason = "gave up on [gave_up] holes one after the other with no suit to be had"
+		return BOT_GYM_FAIL
+	for(var/turf/T in markers["S"])
+		if(!istype(T, /turf/open/space))
+			fail_reason = "patched a hole with no suit"
+			return BOT_GYM_FAIL
+	return (gave_up && world.time >= start_time + 15 SECONDS) ? BOT_GYM_PASS : BOT_GYM_PENDING
