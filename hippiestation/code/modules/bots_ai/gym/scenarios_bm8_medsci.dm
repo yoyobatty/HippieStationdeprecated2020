@@ -77,3 +77,52 @@
 		fail_reason = "healed them with the hardsuit still on"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Surgery with no tools to be had (goals/surgery.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// fin1205c run6, Nico Faulkner at 08:51:35: the one scalpel was in another doctor's bag, "knows of no scalpel to get" ended the operation, and the
+/// very same patient was picked for the very same operation four times in 45 ms, until the give-up rest (5 minutes) caught it.
+/datum/bot_scenario/patient/operate_no_tools
+	name = "surgery: a patient it couldn't start on for want of tools isn't picked again at once"
+	desc = "Somebody out cold and badly hurt, an operating table, and no scalpel, retractor, hemostat or cautery to be had anywhere. The doctor gives the operation up. It doesn't go and pick the same patient for the same operation again the moment it has: it leaves them for a couple of minutes, as it does a patient it can't walk to."
+	layout = list(
+		"##########",
+		"#B..T..C.#",
+		"#........#",
+		"##########")
+	time_limit = 40 SECONDS
+	max_goal_attempts = 1
+	var/gave_up_at = 0
+
+/datum/bot_scenario/patient/operate_no_tools/setup()
+	for(var/turf/T in markers["T"])
+		place("T", new /obj/structure/table/optable(T))
+
+/datum/bot_scenario/patient/operate_no_tools/post_spawn()
+	..()
+	patient.apply_damage(70, BRUTE, BODY_ZONE_CHEST)
+	patient.Unconscious(300 SECONDS)
+	patient.update_stat() //the status alone doesn't put them out until their next Life()
+	give_job_id(list(ACCESS_MEDICAL)) //a lawful walk to them needs an ID that opens the way
+
+/datum/bot_scenario/patient/operate_no_tools/make_goal()
+	return new /datum/bot_goal/operate()
+
+/datum/bot_scenario/patient/operate_no_tools/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.current_goal || brain.suspended_goal || brain.goal_chain_pending)
+		return BOT_GYM_PENDING //still at it: fetching tools, giving up, putting them back
+	if(!bot_transcript_said("issuing goal"))
+		return BOT_GYM_PENDING
+	if(!gave_up_at)
+		gave_up_at = world.time
+		return BOT_GYM_PENDING
+	if(world.time < gave_up_at + 2 SECONDS)
+		return BOT_GYM_PENDING
+	if(call(brain, "find_surgery_patient")())
+		fail_reason = "the operation ended for want of tools and the same patient was picked for it again at once"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
