@@ -390,7 +390,9 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		var/slot = istype(cover, /obj/item/clothing/mask) ? ITEM_SLOT_MASK : ITEM_SLOT_HEAD
 		if(owner.get_item_by_slot(slot))
 			continue //something else is on there now
-		wear(cover, slot) //goals/engineer_gear.dm; out of reach (it has walked off) and it stays where it is
+		// paced: the meal's finish has just put the food or the cup away or down, and the mask is taken up a beat after, not in the same
+		// instant: 381 of the 383 instant_swaps in have_drink and have_meal in a 12-shift batch were here (bm8a)
+		wear(cover, slot, TRUE) //goals/engineer_gear.dm; out of reach (it has walked off) and it stays where it is
 
 /datum/bot_step/paced/eat_food/do_click(datum/bot_brain/bot)
 	if(QDELETED(food) || !food.reagents?.total_volume || bites >= 40)
