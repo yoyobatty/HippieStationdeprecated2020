@@ -30,3 +30,50 @@
 		fail_reason = "went at taking a nanosuit off a patient"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// fin1205c: the engineering and atmospherics hardsuits were stripped off patients 21 times and 12 of those failed, several within 20 ms: the strip
+/// menu stops when the patient steps off, and these patients were on their feet (run5 Drew Halvorsen at Sam Delacroix's hardsuit).
+/datum/bot_scenario/patient/hardsuit_walker
+	name = "doctor: a patient on their feet in a hardsuit is asked to hold still while it's taken off"
+	desc = "The patient is a crew member of the bot kind, hurt and strolling up and down in an engineering hardsuit, which takes eight seconds to strip off and stops if they move. The doctor asks them to hold still, takes the suit off, and patches them up."
+	layout = list(
+		"#############",
+		"#B....C.....#",
+		"#...........#",
+		"#############")
+	kit_backpack = list(/obj/item/stack/medical/bruise_pack, /obj/item/stack/medical/ointment)
+	suit_type = /obj/item/clothing/suit/space/hardsuit/engine
+	time_limit = 90 SECONDS
+	var/datum/bot_brain/patient_brain
+
+/datum/bot_scenario/patient/hardsuit_walker/post_spawn()
+	..()
+	patient.mind_initialize()
+	patient.mind.assigned_role = "Assistant"
+	patient_brain = new(patient)
+	patient_brain.gym_run = src
+	patient.key = "bot-pat-patient"
+	stroll()
+
+/// The patient walks up and down the corridor except while they've been asked to stay put (the walk of a bot's brain waits out stand_still_until,
+/// bot_movement.dm), as one in a real shift does between jobs.
+/datum/bot_scenario/patient/hardsuit_walker/proc/stroll()
+	if(result != BOT_GYM_PENDING || QDELETED(patient) || QDELETED(patient_brain))
+		return
+	if(world.time >= patient_brain.stand_still_until)
+		step(patient, pick(EAST, WEST))
+	addtimer(CALLBACK(src, PROC_REF(stroll)), 3)
+
+/datum/bot_scenario/patient/hardsuit_walker/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(patient) || patient.stat == DEAD)
+		fail_reason = "the patient died"
+		return BOT_GYM_FAIL
+	if(!patched_up())
+		return BOT_GYM_PENDING
+	// The patient is a bot, and puts the suit back on once it's over (put_clothing_back_on()): the transcript says it came off
+	if(patient.wear_suit && !bot_transcript_said("back on"))
+		fail_reason = "healed them with the hardsuit still on"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
