@@ -72,15 +72,35 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 	interval_min = 2400
 	interval_max = 4800
 
+/// The shutters' panel for an armory: the buttons and doors on one id, the doors standing in that area.
+/proc/bot_armory_panel(area/A)
+	for(var/datum/bot_panel/P as anything in bot_panels())
+		if(length(P.doors) && get_area(P.doors[1]) == A)
+			return P
+	return null
+
 /datum/bot_duty/armory_round/try_start(datum/bot_brain/bot)
 	if(bot.state != BOT_STATE_WANDER || bot.dangerous_suspect_in_sight())
 		return FALSE
 	var/area/A = bot.my_armory()
 	if(!A)
 		return FALSE
+	// The shutters down with the Warden outside them (the Warden's own routine keeps them so, panel_opinion() in bot_departments.dm): they are
+	// a wall to the way in, and the round starts at their button, as a person's would. A button that can't be got to is no round today.
+	var/datum/bot_panel/P = bot_armory_panel(A)
+	var/shut = P && P.is_shut() && get_area(bot.owner) != A
+	if(shut)
+		var/obj/machinery/button/door/B = P.button_for(bot)
+		if(!B || P.moving() || !bot.can_walk_lawfully_to(B))
+			return FALSE
+	// A floor tile to count from: not the doorway, where the shutters and the armory's airlock stand. In fin1205c (Hippie Station) the first
+	// tile the Warden could get beside was the doorway (115,177), 15 of 65 rounds ended "no way to the floor - leaving it" at it with the
+	// shutters down, run1 Charlie Vasquez three times in two game minutes, and none of them pressed the button.
 	var/turf/inside
 	for(var/turf/open/T in A)
-		if(!T.density && !(locate(/obj/structure/rack) in T) && !(locate(/obj/structure/table) in T) && bot.can_walk_lawfully_to(T))
+		if(T.density || (locate(/obj/structure/rack) in T) || (locate(/obj/structure/table) in T) || (locate(/obj/machinery/door) in T))
+			continue
+		if(shut || bot.can_walk_lawfully_to(T)) //with the shutters down nothing in there can be walked to yet
 			inside = T
 			break
 	if(!inside)
@@ -95,6 +115,8 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 	var/turf/inside
 	var/obj/item/gun/energy/charging
 	var/turf/charging_from
+	/// Times it has pressed the shutters' button this round
+	var/presses = 0
 
 /datum/bot_goal/armory_round/New(area/A, turf/T)
 	. = ..()
@@ -116,10 +138,43 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 	switch(step.stage)
 		if("start")
 			if(get_area(H) != armory)
+				var/datum/bot_panel/P = bot_armory_panel(armory)
+				if(P?.is_shut())
+					step.tries = 0
+					step.stage = "open"
+					return step.again(bot, 5)
 				return step.go_to(bot, inside)
 			step.tries = 0
 			step.stage = "count"
 			bot.human_pause(inside)
+			return step.again(bot, 2 SECONDS)
+		if("open")
+			// The shutters are down: to their button (the one outside, button_for()), press it, wait for them to go up, then in. Nobody else's
+			// opening it is what it waits for as well. Left up behind it: the Warden's routine shuts them again in its time (a press here
+			// counts as the panel's last work, so not at once, bot_departments.dm panel_wanting_attention()).
+			var/datum/bot_panel/P = bot_armory_panel(armory)
+			if(!P)
+				return GOAL_STEP_FAIL
+			if(P.moving())
+				return ++step.tries > 20 ? GOAL_STEP_FAIL : step.again(bot, 1 SECONDS)
+			if(!P.is_shut())
+				if(presses)
+					P.last_worked = world.time
+					bot_tally("armory opened for a round")
+				step.tries = 0
+				step.stage = "start"
+				return step.again(bot, 5)
+			var/obj/machinery/button/door/B = P.button_for(bot)
+			if(!B || presses >= 3)
+				return GOAL_STEP_FAIL
+			if(!H.Adjacent(B))
+				return step.go_to(bot, B)
+			bot.human_pause(B)
+			if(QDELETED(B) || !H.Adjacent(B))
+				return step.again(bot, 5)
+			bot_log(bot, "ARMORY: shutters are down - pressing [B] to go in and count")
+			bot.press_door_button(B)
+			presses++
 			return step.again(bot, 2 SECONDS)
 		if("count")
 			var/list/now = bot_armory_tally(armory)
