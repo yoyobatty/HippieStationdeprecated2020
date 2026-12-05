@@ -250,3 +250,51 @@
 		fail_reason = "never went looking for the gloves, so this proved nothing"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// "Steal 28 moles of plasma": the tank to fill comes out of a dispenser (goals/traitor_objectives.dm, goals/anomalies.dm)
+// ---------------------------------------------------------------------------------------------
+
+// Fin1205c run4, Vic Sorrento: a plasma canister and no plasma tank anywhere the traitor knew of (the station's are in its tank dispensers), and
+// the goal set off for the canister and gave up at its first step, 0.001 s later, thirty times in fifteen minutes.
+/datum/bot_scenario/duty/traitor/plasma_tank/fill/from_dispenser
+	name = "traitor: after 28 moles of plasma with no tank about it takes one out of a tank dispenser and fills it from a canister"
+	desc = "The objective is 28 moles of plasma in a tank. There's no tank on the floor, a tank dispenser with plasma tanks in it and a plasma canister across the room. The traitor takes a tank out of the dispenser to the canister, fills it and takes it out again with the 28 moles in."
+	layout = list(
+		"###############",
+		"#B............#",
+		"#...D.......C.#",
+		"###############")
+	time_limit = 150 SECONDS
+
+/datum/bot_scenario/duty/traitor/plasma_tank/fill/from_dispenser/setup()
+	for(var/turf/T in markers["D"])
+		place("D", new /obj/structure/tank_dispenser/plasma(T))
+	for(var/turf/T in markers["C"])
+		place("C", new /obj/machinery/portable_atmospherics/canister/toxins(T))
+
+/// And with a canister and nothing to fill from it, it leaves the objective alone instead of setting off for the canister again and again.
+/datum/bot_scenario/duty/traitor/plasma_tank/fill/nothing_to_fill
+	name = "traitor: after 28 moles of plasma with a canister and no tank to be had it doesn't set off at all"
+	desc = "The same objective and a plasma canister, with no plasma tank on the floor and no dispenser. There's nothing to put the plasma in, so it doesn't go to the canister and give up on it."
+	layout = list(
+		"###############",
+		"#B..........C.#",
+		"###############")
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/duty/traitor/plasma_tank/fill/nothing_to_fill/setup()
+	for(var/turf/T in markers["C"])
+		place("C", new /obj/machinery/portable_atmospherics/canister/toxins(T))
+
+/datum/bot_scenario/duty/traitor/plasma_tank/fill/nothing_to_fill/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/gave_up = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/traitor_fill_plasma"))
+			gave_up++
+	if(gave_up)
+		fail_reason = "set off for the canister with nothing to fill and gave up [gave_up] time\s"
+		return BOT_GYM_FAIL
+	return world.time >= start_time + 40 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
