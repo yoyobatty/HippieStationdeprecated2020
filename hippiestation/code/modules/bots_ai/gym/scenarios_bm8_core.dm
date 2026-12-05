@@ -344,3 +344,65 @@
 		fail_reason = "put [bot.belt || "nothing"] on in place of the tank it was wearing, for 40 kPa more"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 3 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Going round somebody, with water on the one side there's room
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205b and fin1205c: twelve crew fell into the Fitness pool in 24 shifts, and three of them drowned there (Jude Marlowe, Max
+/// Adeyemi, Blake Ferreira). Each time it was walking the poolside, with somebody stood on the dry tile ahead: "obstruction check: ... blocks the
+/// floor - clearing", then "coughs!". The step round them (go_round() in bot_items.dm) took any free tile beside the one on the way, and the pool
+/// water was one: a fall, six seconds on its back in it, and drowning (pool_main.dm Entered()). Nobody goes round somebody into the water.
+/datum/bot_scenario/bm8core/round_not_into_water
+	name = "core: stopped by somebody stood still on the poolside, it doesn't step round them into the water"
+	desc = "A hall one wide with somebody stood in it (nobody to move, nobody to swap with), and the only tile beside theirs, between the bot and the way on, is pool water. It doesn't go in."
+	time_limit = 12 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"###########",
+		"###########",
+		"#B...P...G#",
+		"#....qqq..#",
+		"###########")
+	var/mob/living/carbon/human/who
+	var/fell = FALSE
+
+/datum/bot_scenario/bm8core/round_not_into_water/setup()
+	for(var/turf/T as anything in markers["q"])
+		T.ChangeTurf(/turf/open/pool)
+	who = stand_in(first_marker("P"), "Poolside Stander")
+	who.a_intent = INTENT_HARM //on help, walking into them swaps places (living/MobBump())
+	ADD_TRAIT(who, TRAIT_PUSHIMMUNE, "bot_gym") //and Hippie lets a walk push anybody along
+
+/datum/bot_scenario/bm8core/round_not_into_water/post_spawn()
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(bot_moved))
+
+/datum/bot_scenario/bm8core/round_not_into_water/make_goal()
+	return null //driven from check()
+
+/datum/bot_scenario/bm8core/round_not_into_water/proc/bot_moved(atom/movable/mover, atom/old_loc)
+	SIGNAL_HANDLER
+	if(istype(bot.loc, /turf/open/pool))
+		fell = TRUE
+
+/datum/bot_scenario/bm8core/round_not_into_water/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(fell)
+		fail_reason = "stepped round the stander into the pool water"
+		return BOT_GYM_FAIL
+	if(QDELETED(who) || get_turf(who) != first_marker("P"))
+		fail_reason = "the stander was moved or deleted"
+		return BOT_GYM_FAIL
+	if(world.time - start_time > 8 SECONDS)
+		return BOT_GYM_PASS
+	if(!brain.pursuing_kind)
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, pursue), first_marker("G"), "wander")
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm8core/round_not_into_water/release_run()
+	if(bot)
+		UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
+	if(!QDELETED(who))
+		qdel(who)
+	return ..()

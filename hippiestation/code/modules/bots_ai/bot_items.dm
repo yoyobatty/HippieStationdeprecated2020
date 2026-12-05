@@ -2433,7 +2433,7 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		return null
 	var/best_score
 	for(var/turf/open/S in orange(1, here))
-		if(S == T || get_dist(S, after) > 1 || S.density || (isspaceturf(S) && !isspaceturf(here)) || is_blocked_turf(S, TRUE) || bot_turf_is_deadly(S) || (locate(/mob/living) in S))
+		if(S == T || get_dist(S, after) > 1 || S.density || (isspaceturf(S) && !isspaceturf(here)) || is_blocked_turf(S, TRUE) || bot_sidestep_is_unsafe(here, S) || (locate(/mob/living) in S))
 			continue
 		// Both steps real ones, their tile shut: beside somebody stood in a doorway the way on is a diagonal into it, a wall at one corner
 		// and them at the other, and a bot that went round to there stood stuck against both (gym "let out of a room with a lobby")
