@@ -165,6 +165,17 @@ GLOBAL_LIST_EMPTY(bot_cell_waiting)
 	LAZYSET(failed_brig_targets, P, world.time + min(BOT_ESCORT_REST_MAX, 15 SECONDS * (2 ** (count - 1))))
 	return count
 
+/// failed_brig_targets and brig_care_tried (security_medevac.dm) are keyed by the prisoner's mob itself, which no bot's list has any business
+/// keeping hold of once they're gone: a gibbed or deleted prisoner stayed referenced from every officer who'd tried them, and could
+/// only be hard-deleted. Whoever's gone, or whose rest ran out five minutes ago, is dropped.
+/datum/bot_brain/proc/forget_gone_prisoners()
+	for(var/mob/key as anything in failed_brig_targets?.Copy())
+		if(QDELETED(key) || failed_brig_targets[key] < world.time - 5 MINUTES)
+			failed_brig_targets -= key
+	for(var/mob/key as anything in brig_care_tried?.Copy())
+		if(QDELETED(key) || brig_care_tried[key] < world.time - 5 MINUTES)
+			brig_care_tried -= key
+
 /// REF(prisoner) -> list(walks with them that came to nothing, whoever's they were, when the last did). The memory above is each officer's
 /// own: six officers took Wren Gallagher up in turn (fin1205c run3, 08:47:55 to 08:48:30), each failing the same way once or twice, 22 tries
 /// in half a minute, because none of them knew about the others'. Two walks that failed whoever made them say it's the prisoner, not the
