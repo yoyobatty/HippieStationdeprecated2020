@@ -312,7 +312,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 		if(O.CanAStarPass(ID, to_dir, caller))
 			return TRUE
 		var/obj/structure/furniture = O
-		return istype(furniture) && furniture.climbable && walker.bot_brain.pathing_allow_climb //off for a lawful walk past movables that isn't hemmed in (foundation/clear_way.dm)
+		return istype(furniture) && furniture.climbable && walker.bot_brain.pathing_allow_climb && !(LAZYACCESS(walker.bot_brain.failed_blockers, furniture) > world.time) //off for a lawful walk past movables that isn't hemmed in (foundation/clear_way.dm); not one it has failed to get over (clear_one_blocker())
 	// A closed firelock (firedoor.dm) is crowbar-pryable regardless of why it's closed
 	// (try_to_crowbar() just calls open() outright, no access/power check at all) - a
 	// real engineer forces one open by hand every time they enter a room the local air
@@ -389,7 +389,7 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	var/obj/structure/S = O
 	if(istype(S) && S.climbable)
 		var/mob/living/carbon/human/H = caller
-		if(istype(H) && H.bot_brain && H.bot_brain.pathing_allow_climb)
+		if(istype(H) && H.bot_brain && H.bot_brain.pathing_allow_climb && !(LAZYACCESS(H.bot_brain.failed_blockers, S) > world.time)) //not one it has failed to get over (clear_one_blocker())
 			return TRUE
 		if(istype(S, /obj/structure/table) && istype(H) && H.bot_brain && H.bot_brain.pathing_allow_smash_tables)
 			return TRUE

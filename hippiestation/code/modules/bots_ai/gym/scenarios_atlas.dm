@@ -240,3 +240,49 @@
 	if(stander)
 		UnregisterSignal(stander, COMSIG_MOVABLE_MOVED)
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Found in the atlas batch: a table it can't get on to, climbed at once or twice, not for ever (clear_one_blocker(), bot_items.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Its only way on is over a table with a reinforced window along its side of it (a department's delivery desk). The climb can never land:
+/// it tries a few times and gives the walk up. Batch atl_after run2: a Warden put behind Robotics' delivery desk climbed at the table 76
+/// times in 7 minutes.
+/datum/bot_scenario/desk_windoor
+	name = "blockers: a table with a window on its side is tried a few times, not climbed at for ever"
+	desc = "An assistant in a pocket whose one way out is over a table with a reinforced window along its side of it. It gives the walk up after a few failed climbs."
+	job = "Assistant"
+	time_limit = 30 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"##t##",
+		"#..G#",
+		"#####")
+
+/datum/bot_scenario/desk_windoor/setup()
+	var/obj/structure/window/reinforced/W = new(first_marker("t"))
+	W.setDir(NORTH) //its side of the table: the climb can't land (Meta's Robotics delivery desk has these either side of its windoor)
+
+/datum/bot_scenario/desk_windoor/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("G"))
+
+/datum/bot_scenario/desk_windoor/proc/climbs()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "climbing over"))
+			.++
+
+/datum/bot_scenario/desk_windoor/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/n = climbs()
+	if(n > 4)
+		fail_reason = "climbed at the table [n] times"
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("G")) <= 1)
+		fail_reason = "got through the windoor"
+		return BOT_GYM_FAIL
+	if(world.time - start_time >= 25 SECONDS)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
