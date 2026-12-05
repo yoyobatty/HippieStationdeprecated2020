@@ -831,6 +831,33 @@
 // exactly like the real input path does, fixes that - it's a no-op returning
 // immediately true whenever gravity's actually present (atoms_movable.dm:
 // "if(has_gravity(src)): return 1"), so this costs nothing outside actual zero-g.
+/datum/bot_brain
+	/// Since when its walk has waited behind somebody it would knock into the water (pushes_into_danger()): ten seconds, then the usual
+	/// stuck handling (a way round, or the walk given up)
+	var/push_wait_since = 0
+
+/// Whether stepping on to `next_node` knocks somebody stood there off dry floor into pool water, or on to lava, a chasm or an open trapdoor.
+/// Walking into somebody swaps places only when both are on help intent; otherwise it pushes them a tile on (living.dm MobBump(), then
+/// PushAM()). Not its own quarry. A Captain stood at the poolside was pushed in twice by crew fighting a traitor round it, the second time
+/// short of breath from the first: it was out cold under the water and drowned (batch atl_after run3, 2026-12-05).
+/datum/bot_brain/proc/pushes_into_danger(turf/next_node)
+	var/turf/here = get_turf(owner)
+	var/dir = get_dir(here, next_node)
+	if(!dir || (dir & (dir - 1))) //a diagonal step pushes nobody (MobBump())
+		return FALSE
+	var/turf/beyond = get_step(next_node, dir)
+	if(!beyond || !bot_sidestep_is_unsafe(next_node, beyond))
+		return FALSE
+	for(var/mob/living/L in next_node)
+		if(L == owner || !L.density || L.anchored || L.buckled || !(L.status_flags & CANPUSH))
+			continue
+		if(L == pursue_target || L == attacker || L == arrest_suspect)
+			continue
+		if(owner.a_intent == INTENT_HELP && L.a_intent == INTENT_HELP)
+			continue //they swap places
+		return TRUE
+	return FALSE
+
 /datum/bot_brain/proc/bot_step_towards(turf/next_node)
 	if(!next_node)
 		return FALSE
@@ -887,6 +914,11 @@
 	// places (living.dm MobBump()) once a second for as long as it lasted: half of what a 12-shift batch counted as pacing (bugs1112base,
 	// 33 of 66). Now they take turns, ten seconds each at most.
 	if(yields_tile(next_node))
+		return FALSE
+	if(pushes_into_danger(next_node))
+		if(!push_wait_since || world.time - push_wait_since > 30 SECONDS)
+			push_wait_since = world.time
+			bot_log(src, "somebody stood at the edge ahead - not walking into them and knocking them in")
 		return FALSE
 	var/list/stood_there
 	if(locate(/mob/living/carbon/human) in next_node)
@@ -1515,6 +1547,8 @@
 		schedule_step(BOT_STEP_WAIT) //letting somebody have the tile it was just swapped off (bot_step_towards()): a wait, not stuck
 	else if(escort_holds_up(next_node))
 		schedule_step(BOT_STEP_WAIT) //a prisoner being led past (escort_waits_on()): a wait, not stuck
+	else if(push_wait_since && world.time - push_wait_since < 10 SECONDS && pushes_into_danger(next_node))
+		schedule_step(BOT_STEP_WAIT) //somebody it would knock into the water (pushes_into_danger()): a wait for them to move, not stuck
 	else if(world.time < floating_until)
 		schedule_step(BOT_STEP_FLOAT_WAIT) //floating with nothing to push off (float_without_a_hold(), bot_hazards.dm): a wait, not stuck
 	else if(quick_step_retries < BOT_QUICK_STEP_RETRIES)

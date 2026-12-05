@@ -179,3 +179,64 @@
 /datum/bot_scenario/atlas_seen_hole/release_run()
 	GLOB.bot_hull_breaches -= first_marker("S")
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Found in the atlas batch: nobody knocked into the pool by a walk (pushes_into_danger(), bot_movement.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Its only way on is through somebody stood at the edge of the pool, on harm intent (a fight round them): walking into them would push
+/// them into the water. It waits behind them, and goes on once they've stepped aside. Batch atl_after run3: a Captain at the poolside was
+/// pushed in twice by crew fighting a traitor round it, and drowned.
+/datum/bot_scenario/pool_push
+	name = "pool: a walk waits behind somebody at the edge of the water, it doesn't knock them in"
+	desc = "An assistant walks down a one-tile corridor that turns along the poolside. A man on harm intent stands on the corner tile with the water beyond him. It waits behind him; he steps into an alcove after 8 seconds and it goes on. He never goes in the water."
+	job = "Assistant"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#B#a#####",
+		"#.#.#####",
+		"#M.....G#",
+		"#qqqqqqq#",
+		"#########")
+	var/mob/living/carbon/human/stander
+	var/knocked_in = FALSE
+	var/stepped_aside_at
+
+/datum/bot_scenario/pool_push/setup()
+	for(var/turf/T as anything in markers["q"])
+		T.ChangeTurf(/turf/open/pool)
+
+/datum/bot_scenario/pool_push/post_spawn()
+	stander = stand_in(first_marker("M"), "Sam Poolside")
+	stander.a_intent = INTENT_HARM
+	stepped_aside_at = world.time + 8 SECONDS
+	RegisterSignal(stander, COMSIG_MOVABLE_MOVED, PROC_REF(stander_moved))
+
+/datum/bot_scenario/pool_push/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("G"))
+
+/datum/bot_scenario/pool_push/proc/stander_moved(atom/movable/mover, atom/old_loc)
+	SIGNAL_HANDLER
+	if(istype(stander.loc, /turf/open/pool))
+		knocked_in = TRUE
+		log_line("Sam knocked into the water")
+
+/datum/bot_scenario/pool_push/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(knocked_in)
+		fail_reason = "walked into him and knocked him into the water"
+		return BOT_GYM_FAIL
+	if(stepped_aside_at && world.time >= stepped_aside_at)
+		stepped_aside_at = null
+		stander.forceMove(first_marker("a"))
+		log_line("Sam steps aside")
+	if(get_dist(bot, first_marker("G")) <= 1)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/pool_push/release_run()
+	if(stander)
+		UnregisterSignal(stander, COMSIG_MOVABLE_MOVED)
+	return ..()
