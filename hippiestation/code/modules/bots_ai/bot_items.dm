@@ -2380,6 +2380,11 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 				bot_log(src, "MONSTER: going for [creature], it's in my way")
 				on_attacked(creature, "stepped in", null)
 				return FALSE
+		// Dragging something with a creature in the way: the walk waits for it to move (bot_step_towards()), as for a person above. Counted
+		// as three failures in a fifteenth of a second, a geneticist with a monkey in tow gave up on the DNA scanner every time another monkey of
+		// the pen stood on the tile in front of it: 33 give-ups of research_genes in 12 Bot Shifts (bm8a, Toni Achebe run5).
+		else if(haul_waits_on(T, creature))
+			return FALSE
 		else if(creature != pursue_target && go_round(creature, T)) //not past a monster: it's woken, and it's given way to
 			return FALSE
 		. = handle_blocker_failure(creature)
