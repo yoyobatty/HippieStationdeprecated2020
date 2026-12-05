@@ -294,6 +294,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(bot.miner_resting())
 		return FALSE
 	if(!bot.ready_for_lavaland())
+		// Not dressed for a ride it has just found no way to: the tank out of the bag into a hand, put away between jobs (tidy_hands()), out
+		// again at the next look, 39 times in a few minutes (Bot Shift batch fin1205b run4, Reese Tanaka, new to the job and shut off from the
+		// shuttle's console, "no way into where the mining shuttle console is a minute ago").
+		if(bot.mining_ride_turned_down())
+			return FALSE
 		return bot.assign_goal(new /datum/bot_goal/dress_for_lavaland())
 	if(bot.mech_take_down()) //goals/mining_mech.dm: the Ripley aboard first, while the shuttle's in
 		return TRUE
@@ -326,6 +331,12 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// Up from a trip that came to nothing, and not due back down yet: see note_trip_home().
 /datum/bot_brain/proc/miner_resting()
 	return world.time < mining_rest_until
+
+/// Whether it has found no way into where the shuttle's console is, lately: the ride down would be turned down for a minute and more
+/// (assign_goal(), bot_goals.dm), the console being the one the goal would set out for (ride_mining_shuttle/resolve_target()).
+/datum/bot_brain/proc/mining_ride_turned_down()
+	var/atom/console = (bot_mining_shuttle_at("mining_home") || bot_aboard_mining_shuttle(owner)) ? bot_mining_shuttle_console() : bot_mining_dock_console(my_z())
+	return console && no_way_in_lately(console)
 
 /// Called as a miner lands at the station from the mine: whether the trip was one. A miner that went down and was back inside two minutes,
 /// for no reason it could have had up there (it's the gear, the tank, nothing at all), has made a trip that shouldn't be repeated at once:
