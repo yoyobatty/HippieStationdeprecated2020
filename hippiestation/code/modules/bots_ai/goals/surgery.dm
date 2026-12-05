@@ -42,6 +42,11 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 			best_dist = dist
 	return best
 
+/datum/bot_brain
+	/// Weakref of a patient -> world.time before which not to pick them for an operation again (operate/on_give_up()). Only the operation: the
+	/// doctor still bandages them, or takes them to a sleeper.
+	var/list/operation_rests
+
 /// Somebody down and badly hurt, on the floor where a doctor can get at them.
 /datum/bot_brain/proc/find_surgery_patient()
 	var/mob/living/carbon/human/best
@@ -49,7 +54,7 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 	for(var/mob/living/carbon/human/H in GLOB.alive_mob_list)
 		if(H == owner || H.z != owner.z || H.stat == CONSCIOUS || H.stat == DEAD || !isturf(H.loc) || H.handcuffed)
 			continue
-		if(max(H.getBruteLoss(), H.getFireLoss()) < BOT_SURGERY_HURT || LAZYACCESS(unreachable_patients, H) > world.time || !knows_of_casualty(H))
+		if(max(H.getBruteLoss(), H.getFireLoss()) < BOT_SURGERY_HURT || LAZYACCESS(unreachable_patients, H) > world.time || LAZYACCESS(operation_rests, WEAKREF(H)) > world.time || !knows_of_casualty(H))
 			continue
 		var/dist = get_dist(owner, H)
 		if(dist > BOT_SURGERY_RANGE || (gym_run && get_area(H) != get_area(owner)))
@@ -94,8 +99,12 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 	bot.owner.stop_pulling()
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, after_operating), table))
 
-/// The same: whatever the operation came to, the patient's let go of and the tools go back.
+/// The same: whatever the operation came to, the patient's let go of and the tools go back. And they're left for a couple of minutes: with no
+/// scalpel to be had (the one in another doctor's bag) the same patient was picked for the same operation four times in 45 ms, until the generic
+/// give-up rest (bot_goals.dm note_give_up(), 5 minutes) caught it (fin1205c run6, Nico Faulkner at 08:51:35).
 /datum/bot_goal/operate/on_give_up(datum/bot_brain/bot)
+	if(ismob(target))
+		LAZYSET(bot.operation_rests, WEAKREF(target), world.time + 2 MINUTES)
 	bot.owner.stop_pulling()
 	bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, after_operating), table))
 
