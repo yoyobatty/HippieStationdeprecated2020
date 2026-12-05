@@ -19,7 +19,7 @@
 	return role == "Scientist" || role == "Research Director"
 
 /// An R&D console in Science that can unlock nodes. A Bot Gym scientist's is in its arena.
-/datum/bot_brain/proc/find_rd_console()
+/datum/bot_brain/proc/find_rd_console(lawful_only = FALSE)
 	var/obj/machinery/computer/rdconsole/best
 	var/best_dist
 	for(var/obj/machinery/computer/rdconsole/C as anything in bot_instances_of(/obj/machinery/computer/rdconsole))
@@ -30,9 +30,14 @@
 		if(LAZYACCESS(science_blocked, C) > world.time)
 			continue
 		var/dist = get_dist(owner, C)
-		if(!best || dist < best_dist)
-			best = C
-			best_dist = dist
+		if(best && dist >= best_dist)
+			continue
+		// Somebody from outside Science (stand_in, below): only one it can walk to by its own doors. A Roboticist can't get into the
+		// R&D lab, and Robotics has a console of its own on both maps.
+		if(lawful_only && !can_walk_lawfully_to(C))
+			continue
+		best = C
+		best_dist = dist
 	return best
 
 /// What a department goes for first when it has a choice: the parts that make everything after them cheaper, the labs'
@@ -149,6 +154,49 @@ GLOBAL_LIST_EMPTY(bot_research_wanted)
 /datum/bot_goal/research/on_give_up(datum/bot_brain/bot)
 	if(target)
 		LAZYSET(bot.science_blocked, target, world.time + 3 MINUTES)
+
+/// Whether anybody's doing Science's work: a Scientist or the Research Director alive on the station, a player or a bot (or, in the Bot
+/// Gym, in `bot`'s arena).
+/proc/bot_science_staffed(datum/bot_brain/bot)
+	for(var/mob/living/carbon/human/H in GLOB.carbon_list)
+		if(H.stat == DEAD || !(H.mind?.assigned_role in list("Scientist", "Research Director")))
+			continue
+		if(!H.client && !H.bot_brain)
+			continue //a body nobody's in
+		if(bot?.gym_run ? H.z == bot.owner.z : is_station_level(H.z))
+			return TRUE
+	return FALSE
+
+/// Science with nobody in it: no Scientist or Research Director alive. Bot Shifts bm8a run5 and run12 had none for the whole shift, and the
+/// points sat in the bank. A Roboticist puts them to use at a console it can walk to (Robotics has its own on both maps), as a player from
+/// next door does (the user's ruling, 2026-12-05: "a Roboticist does research when no scientist is alive").
+/datum/bot_duty/research/stand_in
+	name = "research with nobody in Science"
+	jobs = list("Roboticist")
+	interval_min = 900
+	interval_max = 1800
+
+/datum/bot_duty/research/stand_in/try_start(datum/bot_brain/bot)
+	if(bot_science_staffed(bot))
+		return FALSE
+	var/obj/machinery/computer/rdconsole/C = bot.find_rd_console(TRUE)
+	if(!C || !bot.next_research_node(C))
+		return FALSE
+	bot_log(bot, "nobody in Science - doing the research at [C] myself")
+	return bot.assign_goal(new /datum/bot_goal/research/stand_in(C))
+
+/// The research at the console the duty found, one the bot can walk to: not the nearest of all (find_rd_console() without lawful_only),
+/// which for a Roboticist may be the R&D lab's, behind a door it has no access to.
+/datum/bot_goal/research/stand_in
+	doing = "doing Science's research"
+	var/obj/machinery/computer/rdconsole/console
+
+/datum/bot_goal/research/stand_in/New(obj/machinery/computer/rdconsole/C)
+	. = ..()
+	console = C
+
+/datum/bot_goal/research/stand_in/resolve_target(datum/bot_brain/bot)
+	target = (!QDELETED(console) && !(console.stat & (BROKEN|NOPOWER)) && !console.locked) ? console : null
 
 /// Whoever asked for research, told when what they asked for is done, on the channel they asked on.
 /datum/bot_brain/proc/tell_who_asked(list/ids)
