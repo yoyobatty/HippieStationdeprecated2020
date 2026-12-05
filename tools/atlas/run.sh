@@ -26,6 +26,7 @@ cp -r config "data/atlas/config_$MAP"
 sed -i '/^BOT_CREW/d' "data/atlas/config_$MAP/hippiestation_config.txt"
 OUT="data/atlas/${MAP}_check.txt"
 rm -f "$OUT"
+touch "data/atlas/config_stamp_$MAP" # the round dir made after this is this run's
 "$BYOND_BIN/dd.exe" "$B.dmb" "$PORT" -trusted -invisible -params "config=data/atlas/config_$MAP&bot-map=$MAP${EXTRA_PARAMS:+&$EXTRA_PARAMS}" > "data/atlas/dd_$MAP.log" 2>&1 &
 DD=$!
 for i in $(seq 1 ${WAIT_SECONDS:-480}); do
@@ -35,9 +36,15 @@ for i in $(seq 1 ${WAIT_SECONDS:-480}); do
 done
 sleep 1
 kill "$DD" 2>/dev/null
-rm -f "$B.dmb" "$B.rsc" "$B.dyn.rsc" "$B.lk" "$B.int"
+wait "$DD" 2>/dev/null # the server lets go of its rsc only once it is gone
+rm -f "$B.dmb" "$B.rsc" "$B.dyn.rsc" "$B.lk" "$B.int" "$B.rsc.lk" "$B.dyn.rsc.lk"
 rm -rf "data/atlas/config_$MAP"
 cat "$OUT" 2>/dev/null || { echo "No results"; tail -20 "data/atlas/dd_$MAP.log"; }
 echo "--- runtimes in the server log: $(grep -c "runtime error" "data/atlas/dd_$MAP.log")"
 grep -A6 "runtime error" "data/atlas/dd_$MAP.log" | head -40
+# The game's own runtime log (tg writes runtimes there, not to the server's output): the round this run made
+ROUND=$(find data/logs -maxdepth 4 -type d -name "round-*" -newer "data/atlas/config_stamp_$MAP" 2>/dev/null | sort | tail -1)
+rm -f "data/atlas/config_stamp_$MAP"
+echo "--- runtimes in ${ROUND:-no round dir}/runtime.log: $([ -n "$ROUND" ] && { grep -c "runtime error" "$ROUND/runtime.log" 2>/dev/null; true; } || echo "?")"
+[ -n "$ROUND" ] && grep -A8 "runtime error" "$ROUND/runtime.log" 2>/dev/null | head -40
 echo "took $(( $(date +%s) - START )) s"

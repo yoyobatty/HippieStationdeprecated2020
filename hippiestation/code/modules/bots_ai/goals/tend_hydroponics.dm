@@ -157,7 +157,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	var/area/A = get_area(H)
 	if(gym_run)
 		return A == get_area(owner)
-	return istype(A, /area/hydroponics) && !istype(A, /area/hydroponics/garden)
+	return istype(A, /area/hydroponics) ? !istype(A, /area/hydroponics/garden) : atlas_area_is(A, "hydroponics", /area/hydroponics, owner.z) //foundation/atlas_rooms.dm
 
 /// Leaves tray H alone for `duration`: a visit that couldn't fix everything, or couldn't do anything at all.
 /datum/bot_brain/proc/rest_tray(obj/machinery/hydroponics/H, duration)
@@ -417,7 +417,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /datum/bot_brain/proc/is_botany_stock(obj/item/I)
 	if(!istype(I, /obj/item/reagent_containers/food/snacks/grown) && !istype(I, /obj/item/grown))
 		return FALSE
-	return gym_run ? get_area(I) == get_area(owner) : istype(get_area(I), /area/hydroponics)
+	return gym_run ? get_area(I) == get_area(owner) : atlas_area_is(get_area(I), "hydroponics", /area/hydroponics, owner.z)
 
 /// Whether a thing held in the hand has no business there once the bag has no room for it: a crop, or an empty glass or bowl picked up in
 /// passing, not a tool of the trade (the bucket, the bottle, the cultivator, the spray), a seed packet, or anything with something in it.
