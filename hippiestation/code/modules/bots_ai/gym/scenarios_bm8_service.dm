@@ -110,3 +110,35 @@
 		fail_reason = "said it was on its way to a mess with no mop to clean it with"
 		return BOT_GYM_FAIL
 	return world.time - start_time >= 25 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Botany: a project's plant that has stopped bearing
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Gym "mutates bluespace tomatoes, two hops from the shelf" timed out at 580 s with the bluespace tomato plants harvested every half
+/// minute, two tomatoes in the bag and none of them ever left on the counter: the plant's stats shift at every harvest and its yield had
+/// gone to nothing, and a project waits for a growing plant for more than the two it keeps for itself. The plant here is alive, has the
+/// project's species, and is a long way from ripe, so it never gives another one: the botanist leaves what it has on the counter after a while.
+/datum/bot_scenario/botany/bm2/project/two_hops/plant_gives_no_more
+	name = "bm2 botany: a project's plant that is growing and gives no more, the botanist leaves what it has on the counter"
+	desc = "A bluespace tomato plant is in the first lab tray, young and not to ripen for a long while, and the botanist holds two bluespace tomatoes already: as many as it keeps for itself. It doesn't wait for the plant forever: after a few minutes it tells the station and leaves one on the counter."
+	time_limit = 380 SECONDS
+
+/datum/bot_scenario/botany/bm2/project/two_hops/plant_gives_no_more/setup()
+	..()
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	plant(H, /obj/item/seeds/tomato/blue/bluespace)
+	H.age = 1
+	H.harvest = FALSE
+	H.myseed.maturation = 400
+	H.update_icon()
+
+/datum/bot_scenario/botany/bm2/project/two_hops/plant_gives_no_more/post_spawn()
+	..()
+	if(!recipe)
+		return
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	brain.botany_project.lab_trays[H] = /obj/item/seeds/tomato/blue
+	for(var/i in 1 to 2)
+		var/obj/item/reagent_containers/food/snacks/grown/tomato/blue/bluespace/T = new(bot, new /obj/item/seeds/tomato/blue/bluespace)
+		bot.equip_to_slot_or_del(T, ITEM_SLOT_BACKPACK)
