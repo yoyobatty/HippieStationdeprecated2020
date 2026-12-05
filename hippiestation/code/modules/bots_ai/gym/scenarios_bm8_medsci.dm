@@ -218,3 +218,63 @@
 	if(brain.designs_printed)
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A canister to put on its port, with somebody stood on the port (goals/toxins.dm park_on_port)
+// ---------------------------------------------------------------------------------------------
+
+/// fin1205c run4, Sage Whitlock: "froze for 3m 0s" on toxins/place, park_on_port. Blake Ferreira stood on the port, talking, and the pull onto it
+/// was tried every 0.4 s for the whole three minutes (a paced step doesn't count the clicks that wait). The step now counts them, gives the
+/// placing up inside a dozen seconds and says so, and the toxins lab's own retries take it from there.
+/// Letters: B the scientist, stood on the port with its canister beside it (the walk to the port is done); c the canister.
+/datum/bot_scenario/canister_port_blocked
+	name = "toxins: a canister that can't go on its port for somebody stood on it is given up on, not pulled at for ever"
+	desc = "The scientist stood on the connector port with its canister beside it, and somebody who stays where they are on the port tile too. It steps off for the canister to follow it onto the port, and the canister can't. It gives the placing up inside a dozen seconds (the toxins lab tries again later), not every half second for three minutes."
+	job = "Scientist"
+	time_limit = 40 SECONDS
+	station_wide = TRUE //GLOB.bot_toxins is the one lab
+	kit_hands = list(/obj/item/wrench)
+	layout = list(
+		"##########",
+		"#..cB....#",
+		"#........#",
+		"##########")
+	var/datum/bot_toxins/lab
+	var/obj/machinery/portable_atmospherics/canister/can
+	var/obj/machinery/atmospherics/components/unary/portables_connector/port
+	var/mob/living/carbon/human/blocker
+
+/datum/bot_scenario/canister_port_blocked/setup()
+	lab = new
+	STOP_PROCESSING(SSprocessing, lab)
+	lab.stage = 3
+	lab.rest_until = world.time + 10 MINUTES
+	GLOB.bot_toxins = lab
+	can = place("c", new /obj/machinery/portable_atmospherics/canister/oxygen(first_marker("c")))
+	port = place("B", new /obj/machinery/atmospherics/components/unary/portables_connector(first_marker("B")))
+
+/datum/bot_scenario/canister_port_blocked/post_spawn()
+	blocker = new(get_turf(port))
+	blocker.anchored = TRUE //stays where they are, as somebody in the middle of a talk does
+
+/datum/bot_scenario/canister_port_blocked/make_goal()
+	if(goal_attempts > 1)
+		return null
+	return new /datum/bot_goal/toxins/place(lab, can, port)
+
+/datum/bot_scenario/canister_port_blocked/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(can.loc == get_turf(port))
+		fail_reason = "the canister is on the port with somebody stood on it"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("couldn't get"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/canister_port_blocked/release_run()
+	if(lab)
+		STOP_PROCESSING(SSprocessing, lab)
+		if(GLOB.bot_toxins == lab)
+			GLOB.bot_toxins = null
+	return ..()
