@@ -30,15 +30,34 @@
 /datum/bot_brain
 	/// Tendril (REF) -> when this miner may try it again
 	var/list/tendril_rests
+	/// The tendrils it has laid eyes on (REF -> TRUE), and when it last looked for one (note_tendrils())
+	var/list/tendrils_seen
+	var/next_tendril_look = 0
 
-/// The nearest necropolis tendril within 35 tiles that this miner hasn't tried in the last 15 minutes (needs an accelerator), or null.
+/// Tendrils in sight are remembered, a look every few seconds (from mind_fauna(), goals/mining.dm, and when a raid is asked about). There are
+/// only a handful of them on the level, and only those near enough are looked at.
+/datum/bot_brain/proc/note_tendrils(force = FALSE)
+	if(!force && world.time < next_tendril_look)
+		return
+	next_tendril_look = world.time + 3 SECONDS
+	for(var/obj/structure/spawner/lavaland/T as anything in GLOB.tendrils)
+		if(QDELETED(T) || T.z != owner.z || LAZYACCESS(tendrils_seen, REF(T)) || get_dist(owner, T) > BOT_SIGHT_RANGE + 2)
+			continue
+		if(T in view(BOT_SIGHT_RANGE + 2, owner))
+			LAZYSET(tendrils_seen, REF(T), TRUE)
+
+/// The nearest necropolis tendril within 35 tiles that this miner has seen and hasn't tried in the last 15 minutes (needs an accelerator), or
+/// null. Seen: a miner doesn't know where a tendril is behind the rock. Every tendril on the level within 35 tiles was known to the duty, and
+/// miners crossing Lavaland turned off for ones 16, 33 and 22 tiles away, where a sight is seven (Bot Shift batch fin1205c run3 and run5,
+/// Bailey Rourke, and run12, Casey Nakamura: the last was dropped hurt, an ancient goliath still at her).
 /datum/bot_brain/proc/tendril_to_raid()
 	if(!find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
 		return null
+	note_tendrils(TRUE)
 	var/obj/structure/spawner/lavaland/best
 	var/best_dist
 	for(var/obj/structure/spawner/lavaland/T as anything in GLOB.tendrils)
-		if(QDELETED(T) || T.z != owner.z || LAZYACCESS(tendril_rests, REF(T)) > world.time)
+		if(QDELETED(T) || T.z != owner.z || LAZYACCESS(tendril_rests, REF(T)) > world.time || !LAZYACCESS(tendrils_seen, REF(T)))
 			continue
 		if(gym_run && get_area(T) != get_area(owner))
 			continue
@@ -65,6 +84,8 @@
 		return FALSE
 	if(bot.nerve < BOT_TENDRIL_NERVE && bot.playstyle != BOT_STYLE_POWERGAMER && !bot.is_apex())
 		return FALSE
+	if(bot.miner_ore_first())
+		return FALSE //its first load comes before a tendril (goals/mining.dm): fin1205c run3 Bailey Rourke raided one in her first minute, 0 ore dug
 	var/obj/structure/spawner/lavaland/T = bot.tendril_to_raid()
 	if(!T)
 		return FALSE

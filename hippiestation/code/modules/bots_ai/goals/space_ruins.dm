@@ -20,6 +20,13 @@
 #define BOT_SPACE_LEG 150
 /// How long an explorer that found itself not fit to cross space (no suit, no jetpack running) waits before it tries for a ruin again.
 #define BOT_SPACE_NOT_FIT_REST (2 MINUTES)
+/// How long an explorer whose trip never got to its ruin waits before the next, and doubled for each miss in a row, to at most twenty
+/// minutes. Bot Shift fin1205c run7, Skyler Voss: out of EVA and across the station's edge to the level of ruins five times in two minutes of
+/// the shift's clock, a different ruin each time, every one "no way across space" (that level is rock, and a jetpack digs through none),
+/// each ruin crossed off as it failed and the next set out for on the spot: suited up, out, back, suited up, out, back.
+#define BOT_SPACE_MISS_REST (3 MINUTES)
+/// How long a level of ruins it found no way across is left alone (a ruin there is still a ruin to the others).
+#define BOT_SPACE_LEVEL_REST (30 MINUTES)
 
 /datum/bot_brain
 	/// The backpack left in EVA for the jetpack.
@@ -31,6 +38,9 @@
 	/// How much longer than the ten minutes it waits before its first trip out (try_space_ruin()), rolled when it first asks: with none, every
 	/// explorer on the station asked the HoP for EVA access on the same second (jobs_s1: five cards on the ground at once, eight with Cargo's)
 	var/space_settle_extra
+	/// Trips in a row that never got to their ruin, and the levels of ruins ("z" -> until when) it found no way across (explore_ruin/space/on_success())
+	var/space_misses = 0
+	var/list/space_levels_missed
 
 /// The direction of the edge of level `from_z` to cross first on the way to level `to_z`, over as many levels as it takes, or 0 if there's
 /// no way there. Space levels are a grid of neighbours (space_transition.dm); a ruin two levels over is two crossings.
@@ -105,6 +115,8 @@
 	for(var/obj/effect/landmark/ruin/R as anything in GLOB.ruin_landmarks)
 		if(QDELETED(R) || GLOB.bot_ruins_explored[R] || bot_ruin_deadly(R) || !SSmapping.level_trait(R.z, ZTRAIT_SPACE_RUINS))
 			continue
+		if(LAZYACCESS(space_levels_missed, "[R.z]") > world.time)
+			continue //it found no way across that level a while ago: not the next ruin on it either
 		var/hops = bot_levels_between(owner.z, R.z)
 		if(!hops || hops > 2 || !bot_ruin_spot(R))
 			continue //more than two levels over is further than a tank of air goes
@@ -404,6 +416,8 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 	var/left_station = FALSE
 	var/never_left = FALSE
 	var/missed = FALSE
+	/// Whether the way across space to the ruin (or to the edge it crosses by) was none: a route search that found nothing, not a turn for home.
+	var/no_way = FALSE
 
 /// Where to stand in the ruin; notes the level and the place it set out from the first time.
 /datum/bot_goal/explore_ruin/space/resolve_target(datum/bot_brain/bot)
@@ -459,6 +473,8 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 	var/turf/leg = bot.space_leg_toward(spot)
 	if(!leg || !bot.pursue(leg, "follow", force = TRUE))
 		bot_log(bot, "no way across space to [bot_coord(leg || spot)]")
+		if(G)
+			G.no_way = TRUE
 		return FALSE
 	wait_for = 10
 	return TRUE
@@ -553,9 +569,16 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 /// had nothing to do with that.
 /datum/bot_goal/explore_ruin/space/on_success(datum/bot_brain/bot)
 	if(!missed)
+		bot.space_misses = 0
 		return ..()
 	GLOB.bot_ruins_explored[ruin] = TRUE
 	bot_log(bot, "never got to [ruin.ruin_template?.name || "the ruin"] - back aboard")
+	// A way that wasn't there for this ruin is no more there for the next: put off, longer for each miss in a row, and a level of ruins there
+	// was no way across is left alone for a while. Each miss set the next ruin off at once, five in two minutes.
+	bot.space_misses++
+	bot.explore_blocked_until = max(bot.explore_blocked_until, world.time + min(BOT_SPACE_MISS_REST << (bot.space_misses - 1), 20 MINUTES))
+	if(no_way && ruin)
+		LAZYSET(bot.space_levels_missed, "[ruin.z]", world.time + BOT_SPACE_LEVEL_REST) //a text key: a number would index the list
 
 /// The ruin counts as been through unless it never got out of the station; adrift on another level, a space_return goal follows.
 /datum/bot_goal/explore_ruin/space/on_give_up(datum/bot_brain/bot)
@@ -633,5 +656,7 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 #undef BOT_SPACE_SETTLE_IN
 #undef BOT_SPACE_LEG
 #undef BOT_SPACE_NOT_FIT_REST
+#undef BOT_SPACE_MISS_REST
+#undef BOT_SPACE_LEVEL_REST
 #undef BOT_JETPACK_SET_OUT
 #undef BOT_JETPACK_TURN_BACK
