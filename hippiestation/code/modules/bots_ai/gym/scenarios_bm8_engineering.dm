@@ -2,3 +2,165 @@
 //
 // Each scenario here proves one behaviour fix of the round: it fails on the code before the fix and passes after
 // (tools/bot_gym/ab_gym.sh). Anything only the fix adds is reached by name (text2path(), GLOB.vars[], call()) so the "before" build compiles.
+
+// ---------------------------------------------------------------------------------------------
+// A step that wakes after its goal was dropped (bot_goals.dm run_current_step())
+// ---------------------------------------------------------------------------------------------
+
+/// A step that takes a second over it and then fails, as a craft or a human pause does.
+/datum/bot_step/bm8_slow_fail/execute(datum/bot_brain/bot)
+	sleep(10)
+	return GOAL_STEP_FAIL
+
+/// A step that waits for good.
+/datum/bot_step/bm8_wait/execute(datum/bot_brain/bot)
+	return GOAL_STEP_PENDING
+
+/datum/bot_strategy/bm8_test/is_feasible(datum/bot_brain/bot)
+	return TRUE
+
+/datum/bot_goal/bm8_slow_fail
+	doing = "a slow job"
+
+/datum/bot_goal/bm8_slow_fail/resolve_target(datum/bot_brain/bot)
+	target = bot.owner
+
+/datum/bot_goal/bm8_slow_fail/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/bm8_test/S = new
+	S.steps = list(new /datum/bot_step/bm8_slow_fail())
+	return list(S)
+
+/datum/bot_goal/bm8_wait
+	doing = "a long job"
+
+/datum/bot_goal/bm8_wait/resolve_target(datum/bot_brain/bot)
+	target = bot.owner
+
+/datum/bot_goal/bm8_wait/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/bm8_test/S = new
+	S.steps = list(new /datum/bot_step/bm8_wait())
+	return list(S)
+
+// Fin1205c run10, the supermatter's loop switched off: Noel Abernathy and Riley Osei were dropped from a craft and a camera job for the pumps
+// ("the crystal's failing can't wait"), the old step woke a few hundredths of a second later with FAIL, and run_current_step() gave that to the
+// pump goal, which was given up on in the tick it began. Both gave up on "Mix to Gas", and it was left alone for minutes.
+/datum/bot_scenario/stale_step
+	name = "goals: a step that wakes after its goal was dropped doesn't fail the goal that took its place"
+	desc = "An engineer is on a job whose step takes a second and then fails, and an urgent duty drops it for another goal half a second in. The first step's FAIL came back to the second goal, whose single strategy was given up on at once."
+	time_limit = 8 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/datum/bot_goal/second
+	var/swapped_at = 0
+
+/datum/bot_scenario/stale_step/issue_goal()
+	if(swapped_at)
+		return //the scenario's own once; the gym's re-issue after a give-up would hide the bug
+	INVOKE_ASYNC(src, PROC_REF(play_it))
+
+/datum/bot_scenario/stale_step/proc/play_it()
+	INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, assign_goal), new /datum/bot_goal/bm8_slow_fail())
+	sleep(4)
+	brain.drop_goals("something can't wait")
+	second = new /datum/bot_goal/bm8_wait()
+	swapped_at = world.time
+	if(!brain.assign_goal(second))
+		fail_reason = "the second goal wasn't taken on"
+
+/datum/bot_scenario/stale_step/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(fail_reason)
+		return BOT_GYM_FAIL
+	if(!swapped_at)
+		return BOT_GYM_PENDING
+	if(brain.current_goal != second)
+		fail_reason = "the goal that took the first one's place was ended [round((world.time - swapped_at) / 10, 0.1)] s in: the first step's FAIL landed on it"
+		return BOT_GYM_FAIL
+	return world.time >= swapped_at + 30 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// The supermatter's loop switched off under a crystal that's still whole (setup_supermatter.dm next_sm_job())
+// ---------------------------------------------------------------------------------------------
+
+// Fin1205c run10: the traitor Toni Achebe switched off the loop's pumps the moment the crystal was lit. All four engineers at the engine set
+// off for the emitters (the engine room was dark: "Emitter lost power" four times), two for a radiation suit across the station, and the pumps
+// were left to whoever came back; the crystal had been in its own gas at 6,366 K by then and went five game minutes on.
+/datum/bot_scenario/loop_off_pump_first
+	name = "supermatter: its loop switched off under a crystal that's still whole, the engineer goes for the pump before the emitter"
+	desc = "A lit crystal at full integrity, a loop pump five tiles off and switched off, and a firing emitter ten tiles off. The emitter was first on the list, so it was the first thing anybody went to, and the cooling waited."
+	job = "Station Engineer"
+	station_wide = TRUE //it stands in for the station's own crystal while it runs
+	time_limit = 15 SECONDS
+	layout = list(
+		"##############",
+		"#B..p.....e..#",
+		"##############",
+		"#Yn###########",
+		"##############")
+	var/obj/machinery/power/supermatter_crystal/crystal
+	var/obj/machinery/power/supermatter_crystal/stations_own
+	var/obj/machinery/atmospherics/components/unary/portables_connector/port
+	var/obj/machinery/portable_atmospherics/canister/nitrogen/canister
+	var/started = FALSE
+
+/datum/bot_scenario/loop_off_pump_first/issue_goal()
+	return
+
+/datum/bot_scenario/loop_off_pump_first/setup()
+	crystal = place("Y", new /obj/machinery/power/supermatter_crystal/shard/hugbox(first_marker("Y")))
+	crystal.anchored = TRUE
+	SSair.stop_processing_machine(crystal)
+	crystal.power = 120 //lit (BOT_SM_LIT_POWER), but short of throwing radiation (BOT_HAZARD_RADS_FROM): nobody needs a suit for this
+	crystal.damage = 0
+	stations_own = GLOB.main_supermatter_engine
+	GLOB.main_supermatter_engine = crystal
+	port = place("n", new /obj/machinery/atmospherics/components/unary/portables_connector(first_marker("n")))
+	canister = place("n", new /obj/machinery/portable_atmospherics/canister/nitrogen(first_marker("n")))
+	canister.connected_port = port //on the loop, as far as the engineers can tell: that's all next_sm_job() looks at
+	var/obj/machinery/atmospherics/components/binary/pump/pump = place("p", new /obj/machinery/atmospherics/components/binary/pump(first_marker("p")))
+	pump.name = "Gas to Chamber"
+	pump.on = FALSE
+	var/obj/machinery/power/emitter/anchored/emitter = place("e", new /obj/machinery/power/emitter/anchored(first_marker("e")))
+	emitter.dir = EAST //its muzzle on the wall at the end of the corridor
+	emitter.state = 2 //EMITTER_WELDED (that define is private to emitter.dm): a bolted-down but unwelded one switches itself off at its first process()
+	emitter.active_power_usage = 0 //and with no wire under it here, so does this
+	emitter.active = TRUE
+	bot_refresh_hazards()
+
+/datum/bot_scenario/loop_off_pump_first/post_spawn()
+	if(started)
+		return
+	started = TRUE
+	INVOKE_ASYNC(src, PROC_REF(start_it))
+
+/datum/bot_scenario/loop_off_pump_first/proc/start_it()
+	if(!brain.assign_goal(new /datum/bot_goal/setup_supermatter()))
+		fail_reason = "the crystal's emergency wasn't taken on at all"
+
+/// The first line of the transcript with this in it, or 0.
+/datum/bot_scenario/loop_off_pump_first/proc/line_of(text)
+	for(var/i in 1 to length(transcript))
+		if(findtext(transcript[i], text))
+			return i
+	return 0
+
+/datum/bot_scenario/loop_off_pump_first/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	var/pumped = line_of("maxed out Gas to Chamber")
+	var/stopped = line_of("switched off the emitter")
+	if(stopped && (!pumped || stopped < pumped))
+		fail_reason = "went for the emitter first and switched it off with the loop still down"
+		return BOT_GYM_FAIL
+	return pumped ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/loop_off_pump_first/release_run()
+	if(GLOB.main_supermatter_engine == crystal)
+		GLOB.main_supermatter_engine = stations_own
+	if(canister)
+		canister.connected_port = null
+	. = ..()
+	bot_refresh_hazards()

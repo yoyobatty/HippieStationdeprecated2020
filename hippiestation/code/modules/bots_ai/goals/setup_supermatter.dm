@@ -87,7 +87,10 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 	// wait, as it does for most crews, and the crystal runs on without it. Not so a crystal that's losing integrity: then an engineer
 	// gets into a radiation suit and goes in (/datum/bot_step/suit_up_for_rads, goals/sabotage_engine.dm). A saboteur's switched-off
 	// loop on Box and Meta delaminated both crystals with every engineer stood outside the radiation.
-	return !is_failed_engine_part(A) && !taken_by_another(A) && (!bot_in_crystal_rads(A) || bot_rad_suited(owner) || (sm_crystal_failing() && find_rad_suit()))
+	// In trouble, not only failing: the loop switched off is the first anybody knows of it, and its pumps are the part in the radiation that
+	// matters most (fin1205c run10: three of four engineers set off for the emitters, which weren't even firing, and the pumps waited for
+	// whoever was left).
+	return !is_failed_engine_part(A) && !taken_by_another(A) && (!bot_in_crystal_rads(A) || bot_rad_suited(owner) || (sm_crystal_in_trouble(station_crystal()) && find_rad_suit()))
 
 /// The station's crystal losing integrity, as the supermatter monitor shows it.
 /datum/bot_brain/proc/sm_crystal_failing()
@@ -146,14 +149,20 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 /datum/bot_brain/proc/sm_loop_pump(obj/machinery/atmospherics/components/binary/pump/P)
 	return (P.name in GLOB.bot_sm_loop_pumps) || (P.name == initial(P.name) && sm_in_engine_room(P))
 
-/// The first loop pump that isn't on and maxed (with `strict`, none left to do whatever the air or the radiation).
+/// The nearest loop pump that isn't on and maxed (with `strict`, whether any is left to do whatever the air or the radiation). A player goes to
+/// the one at hand: the list's order sent an engineer to and fro along the loop (fin1205c run10, Noel Abernathy: (165,158), (165,157), (166,155),
+/// (166,153), (167,160), (171,160), (164,154), (170,148)).
 /datum/bot_brain/proc/sm_pump_to_set(obj/machinery/power/supermatter_crystal/S, strict = FALSE)
+	var/obj/machinery/atmospherics/components/binary/pump/best
 	for(var/obj/machinery/atmospherics/components/binary/pump/P as anything in bot_instances_of(/obj/machinery/atmospherics/components/binary/pump))
 		if(P.z != S.z || get_dist(S, P) > BOT_SM_REACH || !sm_loop_pump(P) || !(strict || sm_part_free(P)))
 			continue
 		if(!P.on || P.target_pressure < MAX_OUTPUT_PRESSURE)
-			return P
-	return null
+			if(strict)
+				return P
+			if(!best || get_dist(owner, P) < get_dist(owner, best))
+				best = P
+	return best
 
 /// A bypass left open sends the cold gas round the chamber instead of through it. Only Pubby's "Chamber Bypass" starts on.
 /datum/bot_brain/proc/sm_bypass_to_shut(obj/machinery/power/supermatter_crystal/S, strict = FALSE)
@@ -296,6 +305,14 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 
 /// The next job on the list, in the guide's order, or null if there's nothing left.
 /datum/bot_brain/proc/next_sm_job(obj/machinery/power/supermatter_crystal/S)
+	// A loop switched off under a crystal that's still whole: the pumps first, as a player does. They're the cause and a tile or two apart, and
+	// the emitters (which may not even be firing: the engine room was dark in fin1205c run10, "Emitter lost power" four times) are a trip in
+	// the radiation each. Four engineers stood at the engine all set off for the emitters, two of them for a radiation suit across the
+	// station, and the crystal had gone by the time anyone was back at the pumps. Once it's losing integrity the emitters come first, as before.
+	if(!sm_crystal_failing() && sm_crystal_in_trouble(S) && sm_nitrogen_on_loop(S))
+		. = sm_pump_to_set(S)
+		if(.)
+			return
 	. = sm_emitter_to_stop(S) || sm_canister_to_connect(S) || sm_canister_to_haul(S)
 	if(.)
 		return

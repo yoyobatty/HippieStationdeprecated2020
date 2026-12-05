@@ -704,10 +704,17 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	var/step_type = step.type
 	var/step_index = current_step_index
 	var/step_count = current_strategy.steps.len
+	// A step that sleeps (a human_pause(), a craft) can wake after an urgent duty has dropped its goal and started another: its FAIL then
+	// landed on the new goal's strategy (max_attempts 1), which failed in the same tick it was begun. Fin1205c run10, the supermatter's loop
+	// switched off: Noel Abernathy dropped a craft for "Mix to Gas", the craft's step woke with FAIL six hundredths of a second later and the
+	// pump was given up on and left alone for minutes; Riley Osei the same with a camera job, on the same pump.
+	var/datum/bot_goal/running_goal = current_goal
 	var/result = step.execute(src)
 	bot_log_verbose(src, "run_current_step: step [step_index]/[step_count] ([step_type]) -> [result == GOAL_STEP_PENDING ? "PENDING" : (result == GOAL_STEP_SUCCESS ? "SUCCESS" : "FAIL")]")
 	if(result == GOAL_STEP_PENDING)
 		return
+	if(current_goal != running_goal)
+		return //its goal is gone: the result isn't the next goal's to carry
 	advance_goal_step(result == GOAL_STEP_SUCCESS)
 
 /datum/bot_brain/proc/on_goal_pursuit_finished(atom/target, success)
