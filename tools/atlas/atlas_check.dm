@@ -145,7 +145,98 @@ GLOBAL_VAR_INIT(atlas_check_out, "data/atlas/check.txt")
 	ac_log("[fixtures] machines looked at, [length(none)] with nowhere to stand:")
 	for(var/line in none)
 		ac_log("  [line]")
+	// 5: shuttles (foundation/atlas_levels.dm): the mining shuttle sent down to Lavaland and back, the atlas looked at both ends each time
+	ac_log("\n== shuttles (the mining shuttle to Lavaland and back[world.params["atlas-shuttles"] == "off" ? ", atlas-shuttles=off" : ""])")
+	ac_shuttle_trip()
+	// 6: what rooms are for (foundation/atlas_rooms.dm), next to the area types the jobs name
+	ac_log("\n== rooms by what's in them, against the area type a job names")
+	ac_rooms(station_z)
 	ac_log("done")
+
+/proc/ac_rooms(list/station_z)
+	var/started = TICK_USAGE_REAL
+	atlas_rooms_build()
+	ac_log("built in [round(TICK_DELTA_TO_MS(TICK_USAGE_REAL - started), 0.1)] ms CPU, [length(GLOB.atlas_area_roles)] rooms with a role")
+	var/list/named = list("kitchen" = /area/crew_quarters/kitchen, "bar" = /area/crew_quarters/bar, "hydroponics" = /area/hydroponics, "medbay" = /area/medical,
+		"chemistry" = /area/medical/chemistry, "lab" = /area/science, "robotics" = /area/science/robotics, "surgery" = /area/medical/surgery,
+		"morgue" = /area/medical/morgue, "brig" = /area/security, "virology" = /area/medical/virology, "genetics" = /area/medical/genetics)
+	for(var/role in named)
+		var/list/rooms = list()
+		for(var/z in station_z)
+			rooms += atlas_rooms_for(role, z)
+		var/list/not_named = list()
+		var/list/names = list()
+		for(var/area/A as anything in rooms)
+			names += "[A.name] ([GLOB.atlas_area_roles[A][role]])"
+			if(!istype(A, named[role]))
+				not_named += "[A.name] [A.type]"
+		var/list/named_empty = list()
+		for(var/area/A in world)
+			if(istype(A, named[role]) && !(A in rooms))
+				var/turf/T = locate(/turf) in A
+				if(T && (T.z in station_z))
+					named_empty += A.name
+		ac_log("[role]: [length(rooms)] rooms: [jointext(names, "; ")]")
+		if(length(not_named))
+			ac_log("  not a [named[role]]: [jointext(not_named, "; ")]")
+		if(length(named_empty))
+			ac_log("  a [named[role]] with none of the fixtures: [jointext(named_empty, "; ")]")
+	// The jobs' fallback (atlas_area_is()): on a level with none of the area type they name, the room with the fixtures. No map here lacks
+	// them, so an area type the station hasn't got (the gym's) stands in for one.
+	for(var/role in list("kitchen", "bar", "hydroponics"))
+		var/list/yes = list()
+		var/list/no_type = list()
+		for(var/area/A as anything in GLOB.sortedAreas)
+			var/turf/T = locate(/turf) in A
+			if(!T || !(T.z in station_z))
+				continue
+			if(atlas_area_is(A, role, named[role], T.z))
+				yes += A.name
+			if(atlas_area_is(A, role, /area/bot_gym, T.z))
+				no_type += A.name
+		ac_log("jobs' [role]: [jointext(yes, "; ")] / with no [named[role]] on the level: [jointext(no_type, "; ")]")
+
+/proc/ac_shuttle_state(obj/machinery/computer/C, list/doors, turf/old_spot, label)
+	var/datum/atlas_space/S = atlas_space_at(get_turf(C))
+	var/known = 0
+	for(var/obj/machinery/door/D as anything in doors)
+		var/datum/atlas_doorway/W = atlas_doorway_of(D)
+		if(W && W.a && (D.z == W.a.z))
+			known++
+	var/turf/cabin
+	for(var/turf/open/T in get_area(C))
+		if(!is_blocked_turf(T, TRUE))
+			cabin = T
+			break
+	var/datum/atlas_space/inside = atlas_space_at(cabin)
+	var/line = "[label]: console at [ac_where(C)] (kind [atlas_kind_at(get_turf(C))], dense [C.density]), its space [S ? "[length(S.tiles)] tiles" : "none"]; the cabin floor at ([cabin?.x],[cabin?.y],[cabin?.z]) kind [atlas_kind_at(cabin)] in [inside ? "a space of [length(inside.tiles)] tiles, mostly [inside.main_area]" : "no space"]; [known] of [length(doors)] shuttle doors in that level's atlas"
+	if(old_spot)
+		var/datum/atlas_space/stale = atlas_space_at(old_spot)
+		line += "; where it was, ([old_spot.x],[old_spot.y],[old_spot.z]) is now [old_spot.type], the atlas has it as kind [atlas_kind_at(old_spot)] in [stale ? "a space of [length(stale.tiles)] tiles" : "no space"]"
+	ac_log(line)
+
+/proc/ac_shuttle_trip()
+	var/obj/docking_port/mobile/M = SSshuttle.getShuttle("mining")
+	var/obj/docking_port/stationary/away = SSshuttle.getDock("mining_away")
+	var/obj/docking_port/stationary/home = SSshuttle.getDock("mining_home")
+	var/obj/machinery/computer/C = bot_mining_shuttle_console()
+	if(!M || !away || !home || !C)
+		ac_log("no mining shuttle, dock or console: shuttle [M], away [away], home [home], console [C]")
+		return
+	var/list/doors = list()
+	for(var/area/A as anything in M.shuttle_areas)
+		for(var/obj/machinery/door/airlock/D in A)
+			doors += D
+	ac_shuttle_state(C, doors, null, "at the station")
+	var/turf/was = get_turf(C)
+	var/result = M.initiate_docking(away)
+	sleep(2 SECONDS)
+	ac_shuttle_state(C, doors, was, "sent to Lavaland (docking [result])")
+	was = get_turf(C)
+	result = M.initiate_docking(home)
+	sleep(2 SECONDS)
+	ac_shuttle_state(C, doors, was, "back at the station (docking [result])")
+	ac_log("atlas surveys after a shuttle moved: [GLOB.atlas_resurveys], [round(GLOB.atlas_resurvey_ms, 0.1)] ms CPU in all")
 
 /proc/ac_turfs(list/L)
 	var/list/out = list()

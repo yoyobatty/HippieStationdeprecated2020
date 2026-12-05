@@ -361,7 +361,7 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 			tile_area[i] = T.loc
 			var/old = space_of[i]
 			if(old)
-				gone[old] = TRUE
+				gone |= old //a list of space numbers: gone[old] indexed a plain list by number, out of bounds on any block surveyed twice
 			space_of[i] = 0
 			if(kind == ATLAS_FLOOR)
 				redo += i
@@ -379,7 +379,7 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 				space_of[i] = 0
 				redo += i
 		for(var/datum/atlas_doorway/W as anything in S.doorways)
-			if(!QDELETED(W.door) && !(W.door in full_doors) && !(W.door in edge_doors))
+			if(!QDELETED(W.door) && W.door.z == z && !(W.door in full_doors) && !(W.door in edge_doors)) //not one gone off with its shuttle: its tile here is somewhere else now
 				if(W.edge_dir)
 					edge_doors += W.door
 				else
@@ -448,7 +448,7 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 			old.b?.doorways -= old
 			doorways -= D
 	for(var/obj/machinery/door/D as anything in full_doors)
-		if(QDELETED(D))
+		if(QDELETED(D) || D.z != z)
 			continue
 		var/i = ATLAS_INDEX(D)
 		var/datum/atlas_doorway/W = new
@@ -484,7 +484,7 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 			continue
 		doorways[D] = W
 	for(var/obj/machinery/door/window/D as anything in edge_doors)
-		if(QDELETED(D))
+		if(QDELETED(D) || D.z != z)
 			continue
 		var/i = ATLAS_INDEX(D)
 		var/turf/beyond = get_step(D, D.dir)

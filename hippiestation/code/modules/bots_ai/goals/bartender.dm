@@ -78,7 +78,7 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	if(!A || QDELETED(A) || A.z != owner.z)
 		return FALSE
 	var/area/AR = get_area(A)
-	return gym_run ? (AR == get_area(owner)) : istype(AR, /area/crew_quarters/bar)
+	return gym_run ? (AR == get_area(owner)) : atlas_area_is(AR, "bar", /area/crew_quarters/bar, owner.z) //foundation/atlas_rooms.dm
 
 /// The working drinks dispenser in the bar that pours reagent_type.
 /datum/bot_brain/proc/find_bar_dispenser(reagent_type)

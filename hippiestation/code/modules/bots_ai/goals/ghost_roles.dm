@@ -117,6 +117,7 @@ GLOBAL_VAR_INIT(bot_crew_by_z_at, -100)
 	. = ..()
 	if(bot_brain && new_z && stat != DEAD)
 		bot_brain.wake_parked_creatures(new_z)
+		bot_brain.atlas_for_arrival(new_z) //foundation/atlas_levels.dm
 
 /// Wakes the creatures nobody's playing that parked themselves on a level (AI_Z_OFF) for want of a player there, as update_z() does when
 /// a player's client gets there. A Bot Gym bot only wakes those in its own arena: the gym's level holds every arena.
