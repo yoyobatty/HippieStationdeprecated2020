@@ -158,3 +158,47 @@
 
 /datum/bot_scenario/bm5sec/escort/others_failed/check_at_the_end()
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// An officer who arrested somebody and let them go isn't reported for it (goals/security_patrol.dm bot_call_security())
+// ---------------------------------------------------------------------------------------------
+
+/// The victim of an officer's arrest radios it in a second or two after the blow (the call is typed out first). A search that finds
+/// nothing lets them go in that second.
+/datum/bot_scenario/bm5sec/released_reports
+	name = "brig: somebody the Warden cuffed and let go a moment later doesn't report the Warden for kidnapping"
+	desc = "fin1205b run10 (MetaStation): Riley Osei, the Warden, stunned and cuffed Ollie Strand for a rumoured energy sword, searched him, found nothing and let him go, all within a second. His call for Security went out after that and read \"Kidnapping\" (the cuffs): Corey Ishikawa arrested the Warden and put her in Cell 2 for ten minutes, the longest stand in a cell of that batch (614 s). Off the wanted list a moment ago after an officer's blow, the call doesn't go out."
+	/// When the arrest lands.
+	var/blow_at = 0
+	slow_reactions = TRUE //the call is typed out after the blow, as it is in a shift: that's the whole of the bug
+
+/datum/bot_scenario/bm5sec/released_reports/post_spawn()
+	officer = second_bot(first_marker("C"), "Wanda Warden")
+	officer.mind.assigned_role = "Warden"
+	brain.greytider = TRUE //the sort that goes at the officer rather than protesting, and so reaches the call to Security
+	var/datum/bot_wanted/W = new
+	W.crime = "Possession of Dangerous Equipment"
+	W.severity = BOT_CRIME_MINOR
+	GLOB.bot_security_wanted[WEAKREF(bot)] = W
+	addtimer(CALLBACK(src, PROC_REF(arrest)), 2 SECONDS)
+
+/datum/bot_scenario/bm5sec/released_reports/proc/arrest()
+	if(result != BOT_GYM_PENDING || QDELETED(bot))
+		return
+	blow_at = world.time
+	brain.on_attacked(officer, "handcuffed", null)
+	bot_clear_wanted(bot) //searched, nothing on them: let go, and the call isn't out yet
+
+/datum/bot_scenario/bm5sec/released_reports/release_run()
+	GLOB.bot_security_wanted -= WEAKREF(bot)
+	return ..()
+
+/datum/bot_scenario/bm5sec/released_reports/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!blow_at)
+		return BOT_GYM_PENDING
+	if(brain.next_assault_report_time > 0 || bot_get_wanted_entry(officer))
+		fail_reason = "the man the Warden had cuffed and let go reported the Warden to Security"
+		return BOT_GYM_FAIL
+	return world.time > blow_at + 12 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
