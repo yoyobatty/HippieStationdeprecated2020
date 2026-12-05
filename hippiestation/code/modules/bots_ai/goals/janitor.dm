@@ -523,7 +523,7 @@
 
 /// The bucket in the off hand and the mop dunked in it until it's full - 5u a dunk, 15u to the mop.
 /datum/bot_brain/proc/wet_mop(obj/item/mop/mop, obj/item/reagent_containers/glass/bucket/bucket)
-	if(!(bucket in owner.held_items) && !ready_in_hand(bucket))
+	if(!(bucket in owner.held_items) && !ready_in_hand(bucket, TRUE)) //a beat after a hand is made free for it (bot_human.dm), not in the same instant
 		return FALSE
 	for(var/dunk in 1 to 3)
 		if(mop.reagents.holder_full() || bucket.reagents.total_volume < 1)
@@ -591,7 +591,7 @@
 		for(var/obj/item/reagent_containers/glass/bucket/B in bot.owner.held_items)
 			if(bot.put_away(B, allow_equip = FALSE))
 				return TRUE //a click of its own: the next stroke comes after
-	if(!bot.ready_in_hand(mop))
+	if(!bot.ready_in_hand(mop, TRUE)) //drawn a beat after something is set down for it: 10 instant swaps a batch (atl_after2)
 		return FALSE
 	bot_log(bot, "mopping [spot] ([get_area_name(spot)])")
 	var/before = mop.reagents.total_volume
