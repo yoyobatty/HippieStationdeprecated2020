@@ -87,3 +87,60 @@
 			fail_reason = "said \"[line]\" and then answered"
 			return BOT_GYM_FAIL
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Greytide and the departments (bot_departments.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205c run5: Drew Halvorsen, Micah Pemberton, Skyler Voss and Bailey Rourke "put Virology Exterior Airlock right" 40 times in the
+/// shift, about 25 seconds apart, as somebody pressed the access button for it each time. Hippie's Virology console is five tiles off that door,
+/// and bot_cycled_airlock() looked only four tiles round it.
+/datum/bot_scenario/cycled_airlock_left_alone/far_console
+	name = "doors: the door a cycling airlock's console works isn't taken for a department bolted open when the console is far off"
+	desc = "The same as the plain test, with the console nine tiles from the outer door (Hippie's Virology: five). The console's two doors still aren't counted as doors to put right, and a plain door still is."
+	layout = list(
+		"###############",
+		"#B..i.......e.#",
+		"#..c..........#",
+		"#.........p...#",
+		"###############")
+
+/// Bot Shift fin1205c run1, Robin Castellanos (Bartender): "gave up on tide/raid 4 times and never managed it", in 35 ms each time, at 08:46:55,
+/// 08:47:41, 08:48:31 and 08:48:54 (a quarter-hour of game time between them). The raid's memory of what it found (no way to the gloves, no screwdriver
+/// or multitool to be had) lasts ten game-minutes, which is 43 seconds of the batch's wall clock: it was up just as the bot came to the next one.
+/// The memory is longer each time it gave up now: ten minutes, then twenty, then forty.
+/datum/bot_scenario/raid/no_kit/backs_off
+	name = "dept: a greytider's raid that found no way in is put off for longer the second time, when the first memory has run out"
+	desc = "Gloves behind a door its ID doesn't open and nothing to open it with. It gives up and remembers it for about ten minutes. The memory is cleared (the ten minutes have gone by) and it raids again, the same way, and gives up again: this time it is put off for longer than ten. Before the fix it was ten minutes every time."
+	max_goal_attempts = 1
+	time_limit = 30 SECONDS
+	var/stage = 0
+
+/datum/bot_scenario/raid/no_kit/backs_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/gave_up = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/tide/raid"))
+			gave_up++
+	if(stage == 0)
+		if(gave_up < 1)
+			return BOT_GYM_PENDING
+		stage = 1
+		var/first = brain.raid_kit_out_of_reach_until - world.time
+		log_line("the first give-up is remembered for [round(first / 600, 0.1)] minutes")
+		if(first > 15 MINUTES)
+			fail_reason = "the first give-up is remembered for [round(first / 600, 0.1)] minutes"
+			return BOT_GYM_FAIL
+		brain.raid_kit_out_of_reach_until = 0 //ten minutes gone by
+		brain.raid_unreachable = null
+		brain.assign_goal(new /datum/bot_goal/tide/raid(/obj/item/clothing/gloves/color/yellow))
+		return BOT_GYM_PENDING
+	if(gave_up < 2)
+		return BOT_GYM_PENDING
+	var/second = brain.raid_kit_out_of_reach_until - world.time
+	log_line("the second give-up is remembered for [round(second / 600, 0.1)] minutes")
+	if(second < 15 MINUTES)
+		fail_reason = "the second give-up is remembered for [round(second / 600, 0.1)] minutes, no longer than the first"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
