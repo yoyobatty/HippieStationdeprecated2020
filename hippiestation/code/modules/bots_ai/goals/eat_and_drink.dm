@@ -404,6 +404,10 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	if(!bot.ready_in_hand(food, TRUE))
 		return FALSE
 	if(bot.owner.is_mouth_covered())
+		// The food just taken into the hand and the mask off a beat after, not in the same instant (bot_human.dm): 440 of the 12-shift batch bm8a's
+		// pickups followed by something coming off in one instant were a meal or a drink and its mask
+		if(!bites && !bot.beat_after_taking(food))
+			return FALSE
 		if(bites || !bot.uncover_mouth_for(food))
 			var/datum/bot_goal/have_meal/G = bot.current_goal
 			if(istype(G))
@@ -514,6 +518,8 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		wait_for = rand(5, 10)
 		return TRUE
 	if(bot.owner.is_mouth_covered())
+		if(!gulps && !bot.beat_after_taking(drink)) //the cup just taken, the mask off a beat after
+			return FALSE
 		if(gulps || !bot.uncover_mouth_for(drink))
 			return FALSE
 		wait_for = 5
