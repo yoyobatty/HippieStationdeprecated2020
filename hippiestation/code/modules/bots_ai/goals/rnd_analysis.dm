@@ -128,14 +128,16 @@ GLOBAL_LIST_INIT(bot_analysis_keep, typecacheof(list(/obj/item/stock_parts, /obj
 
 /// The next hand-out due: researched, not handed out this shift, and the lathe can make it.
 /datum/bot_brain/proc/start_science_handout()
-	var/obj/machinery/rnd/production/protolathe/P = find_science_protolathe() //goals/xeno_extracts.dm
-	if(!P)
-		return FALSE
 	for(var/id in GLOB.bot_science_handouts)
-		if(GLOB.bot_science_handouts_given[id] || !P.stored_research?.researched_designs[id])
+		if(GLOB.bot_science_handouts_given[id] || !SSresearch.science_tech.researched_designs[id])
 			continue
 		var/datum/design/D = SSresearch.techweb_design_by_id(id)
-		if(!D || !bot_lathe_can_afford(P, D, 1)) //goals/rnd_bench.dm. This was P.check_mat(D, 1): it takes a material, and 1 read as the first one in the list, a text, and threw (a Scientist, once a hand-out was researched, every minute)
+		if(!D)
+			continue
+		// A lathe that will make it: Science's department lathe won't make Medbay's, Engineering's or Mining's (goals/xeno_extracts.dm). With
+		// none that will, it's left to the department's own lathe, not tried and given up
+		var/obj/machinery/rnd/production/protolathe/P = find_science_protolathe(D)
+		if(!P || !P.stored_research?.researched_designs[id] || !bot_lathe_can_afford(P, D, 1)) //goals/rnd_bench.dm. This was P.check_mat(D, 1): it takes a material, and 1 read as the first one in the list, a text, and threw (a Scientist, once a hand-out was researched, every minute)
 			continue
 		GLOB.bot_science_handouts_given[id] = TRUE
 		var/datum/bot_goal/print_design/handout/G = new(P, D, 1)

@@ -158,3 +158,63 @@
 	casualty.swimming = TRUE
 	if(!istype(casualty.loc, /turf/open/pool))
 		log_line("casualty isn't in the water: [casualty.loc]")
+
+// ---------------------------------------------------------------------------------------------
+// Hand-outs for another department (goals/rnd_analysis.dm start_science_handout())
+// ---------------------------------------------------------------------------------------------
+
+/// fin1205c run10, Marlow Singh: "the lathe wouldn't print Health Scanner HUD", six times, and no hand-out printed in the whole batch. Science's
+/// department protolathe is keyed to Science's own designs; the health HUD is Medbay's, and user_try_print_id() turns it down. A lathe that is
+/// keyed for it (or none: the hand-out is left to Medbay's own lathe) is what the scientist should have gone to.
+/// The second lathe here stands for a station's main protolathe: a subtype of the department one, so that the lathe list (which runs through
+/// the types in order) reaches Science's own first, as it would on a map that has nothing else.
+/obj/machinery/rnd/production/protolathe/department/science/gym_medical_keys
+	name = "protolathe (keyed for Medbay)"
+	allowed_department_flags = DEPARTMENTAL_FLAG_ALL|DEPARTMENTAL_FLAG_MEDICAL
+
+/datum/bot_scenario/duty/science_handout_keyed_lathe
+	name = "science: a hand-out the department lathe isn't keyed for is printed at a lathe that is"
+	desc = "The Health Scanner HUD researched (Medbay's design), Science's department protolathe nearest the scientist and a lathe keyed for Medbay farther along, both stocked. The department one turns the design down, so the scientist takes it to the other and prints it there."
+	duty_type = /datum/bot_duty/rnd_analysis
+	job = "Scientist"
+	time_limit = 60 SECONDS
+	layout = list(
+		"############",
+		"#B.k....h..#",
+		"#..........#",
+		"############")
+
+/datum/bot_scenario/duty/science_handout_keyed_lathe/setup()
+	// Only this one is due: the rest of the list is marked as handed out already
+	GLOB.bot_science_handouts_given = list()
+	for(var/id in GLOB.bot_science_handouts)
+		if(id != "health_hud")
+			GLOB.bot_science_handouts_given[id] = TRUE
+	SSresearch.science_tech.research_node_id("integrated_HUDs", TRUE, FALSE)
+	for(var/turf/T in markers["k"])
+		var/obj/machinery/rnd/production/protolathe/department/science/L = place("k", new /obj/machinery/rnd/production/protolathe/department/science(T))
+		L.update_research()
+		for(var/mat in list(MAT_METAL, MAT_GLASS))
+			L.materials?.mat_container?.insert_amount(MINERAL_MATERIAL_AMOUNT * 10, mat)
+	for(var/turf/T in markers["h"])
+		var/obj/machinery/rnd/production/protolathe/department/science/gym_medical_keys/L = place("h", new /obj/machinery/rnd/production/protolathe/department/science/gym_medical_keys(T))
+		L.update_research()
+		for(var/mat in list(MAT_METAL, MAT_GLASS))
+			L.materials?.mat_container?.insert_amount(MINERAL_MATERIAL_AMOUNT * 10, mat)
+
+/// The runs of a scenario go at once in one world, and the list of what's been handed out this shift is the game's: the first to take the
+/// hand-out on would leave the others with nothing due.
+/datum/bot_scenario/duty/science_handout_keyed_lathe/issue_goal()
+	if(!goal_attempts)
+		GLOB.bot_science_handouts_given["health_hud"] = FALSE
+	..()
+
+/datum/bot_scenario/duty/science_handout_keyed_lathe/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("wouldn't print"))
+		fail_reason = "went to a lathe that wasn't keyed for the design and was turned down"
+		return BOT_GYM_FAIL
+	if(brain.designs_printed)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
