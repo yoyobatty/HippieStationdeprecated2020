@@ -746,7 +746,44 @@
 	bot_tally("dug home for air")
 	return TRUE
 
-/// The nearest floor with air on it that the bot could stand on.
+/// Air it set off for and found no way to -> until when it looks elsewhere (note_air_unreachable()). Keyed by the room, but the tile in
+/// maintenance, in the room it stands in, and in a Bot Gym arena (one room): a room behind a window or a weld is all out of reach, one
+/// tile of a long hall is not. A Security Officer in a cold, thin-aired pocket of the Experimentation Lab set off for the same floor tile
+/// behind a window 88 times in 33 minutes (Bot Shift fin1205c run12, Jamie Novak), the nearest by the tape measure every time.
+/datum/bot_brain
+	var/list/air_unreachable
+	/// The same places -> how long that rest was (the next is twice as long if it fails again soon after)
+	var/list/air_unreachable_rest
+	/// Trips for air that came to nothing in a row, with no air reached in between: the wait before the next one grows with them
+	var/air_give_ups = 0
+
+/datum/bot_brain/proc/air_fail_key(turf/T)
+	if(gym_run || istype(T.loc, /area/maintenance) || T.loc == get_area(owner))
+		return T
+	return T.loc
+
+/// The trip for air to T came to nothing (seek_air gave up): that room's let be for a minute, two if it fails again soon after, up to eight.
+/datum/bot_brain/proc/note_air_unreachable(turf/T)
+	if(!T)
+		return
+	var/list/stale = air_unreachable ? air_unreachable.Copy() : null
+	for(var/old_key in stale) //the stale ones go
+		if(air_unreachable[old_key] < world.time)
+			LAZYREMOVE(air_unreachable, old_key)
+			LAZYREMOVE(air_unreachable_rest, old_key)
+	var/key = air_fail_key(T)
+	var/rest = 1 MINUTES
+	var/last_until = LAZYACCESS(air_unreachable, key)
+	if(last_until)
+		rest = min((LAZYACCESS(air_unreachable_rest, key) || 1 MINUTES) * 2, 8 MINUTES)
+	LAZYSET(air_unreachable, key, world.time + rest)
+	LAZYSET(air_unreachable_rest, key, rest)
+
+/// How long to wait before another trip for air, after that many that came to nothing: twenty seconds, doubling to three minutes.
+/datum/bot_brain/proc/air_retry_wait()
+	return min(20 SECONDS * (2 ** clamp(air_give_ups - 1, 0, 4)), 3 MINUTES)
+
+/// The nearest floor with air on it that the bot could stand on, that it hasn't lately found no way to (note_air_unreachable()).
 /datum/bot_brain/proc/find_breathable_turf()
 	var/turf/here = get_turf(owner)
 	var/turf/best
@@ -754,6 +791,8 @@
 	for(var/turf/open/floor/T in RANGE_TURFS(BOT_AIR_SEARCH_RANGE, here))
 		var/dist = get_dist(here, T)
 		if(best && dist >= best_dist)
+			continue
+		if(air_unreachable && LAZYACCESS(air_unreachable, air_fail_key(T)) > world.time)
 			continue
 		if(T.active_hotspot || !turf_air_is_breathable(T, TRUE) || is_blocked_turf(T, TRUE))
 			continue
@@ -794,7 +833,9 @@
 	if(state == BOT_STATE_WANDER)
 		bot_log(src, "can't breathe here ([air_trouble(get_turf(owner)) || "on fire"]) - getting out")
 		stop_pursuit()
-		assign_goal(new /datum/bot_goal/seek_air())
+		if(!assign_goal(new /datum/bot_goal/seek_air()) && !find_breathable_turf())
+			air_give_ups++
+			next_air_trip_time = world.time + (in_the_flames() ? 10 SECONDS : air_retry_wait()) //nowhere to go: not a scan of the whole neighbourhood every three seconds
 
 /datum/bot_brain
 	/// The room it last couldn't breathe in.
@@ -819,13 +860,22 @@
 /// No way out of the bad air at all (shut in, or an island of floor in the vacuum): a little while before it tries again, on internals
 /// if it has them, while what it does when shut in (bot_requests.dm, goals/disposals.dm) gets its turn. A Head of Security shut in a
 /// Chemistry with no air set off for the nearest air and gave up at the end of the route search 268 times in eighteen minutes.
+/// The air it set off for is let be for a while, and it goes for the next nearest at once if there is one, where it used to wait twenty
+/// seconds and pick the same floor again.
 /datum/bot_goal/seek_air/on_give_up(datum/bot_brain/bot)
-	if(!bot.in_the_flames())
-		bot.next_air_trip_time = world.time + 20 SECONDS
+	bot.note_air_unreachable(get_turf(target))
+	bot.air_give_ups++
+	var/other_air = bot.find_breathable_turf()
+	if(other_air)
+		bot.next_air_trip_time = world.time + 3 SECONDS
+	else
+		bot.next_air_trip_time = world.time + (bot.in_the_flames() ? 10 SECONDS : bot.air_retry_wait())
+		bot_log(bot, "no way to any air I know of - staying put a while")
 
 /// Out of it: that room's off its strolls for a few minutes, and it gets its breath back before going anywhere. An officer got out
 /// of a breached Brig Desk, picked somewhere to wander to on the far side of it and walked straight back in, 263 times in a shift.
 /datum/bot_goal/seek_air/on_success(datum/bot_brain/bot)
+	bot.air_give_ups = 0
 	if(bot.bad_air_area && bot.bad_air_area != get_area(bot.owner))
 		LAZYSET(bot.failed_areas, bot.bad_air_area, world.time + 3 MINUTES)
 	for(var/area/A as anything in bot.bad_air_areas) //the stale ones go
