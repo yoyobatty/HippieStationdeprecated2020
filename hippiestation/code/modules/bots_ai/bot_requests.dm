@@ -32,6 +32,9 @@
 #define BOT_LET_OUT_ASKED_FOR (2 MINUTES)
 /// How soon a bot that held its tongue because the doors had been asked for looks again, in case nobody came.
 #define BOT_LET_OUT_RECHECK (30 SECONDS)
+/// The furthest a Security door can be from a patient shut in behind Security's doors and still be the door a doctor goes to ask to be let in at
+/// (doorstep_nearest()). Any further and it's another part of Security altogether.
+#define BOT_DOORSTEP_REACH 15
 
 /// Open calls (/datum/bot_request), newest last. Expired ones are dropped as new ones are made, and once a minute (bot_forget_deleted_globals()).
 GLOBAL_LIST_EMPTY(bot_requests)
@@ -714,11 +717,17 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	S.steps += list(new /datum/bot_step/move_to(), new /datum/bot_step/attend_call())
 	return list(S)
 
-/// The bit of corridor outside the department's airlock nearest to A
+/// The bit of corridor outside the department's airlock nearest to A, if there's one within BOT_DOORSTEP_REACH of it. Skyler Voss, a doctor, was
+/// called to Elliot Mbeki down in cuffs inside MetaStation's Customs; the way to Customs' own door wasn't one it could plan, so the search took the
+/// next Security door it could walk to: Medbay's own checkpoint, forty tiles from Customs. It stood in Medbay Storage radioing "Security, I'm at your
+/// door for the prisoner. Let me in?" at a door nobody was behind for 75 seconds, then gave the call up, and went on to the same at other calls
+/// (Bot Shift fin1205c run12). A door that far from the patient is nothing to do with them: no door, and the call is given up at once.
 /datum/bot_brain/proc/doorstep_nearest(atom/A, department)
 	var/list/spots = list()
 	for(var/obj/machinery/door/airlock/D as anything in bot_instances_of(/obj/machinery/door/airlock))
 		if(QDELETED(D) || D.z != owner.z || istype(D, /obj/machinery/door/airlock/external) || bot_department_of(get_area(D)) != department)
+			continue
+		if(get_dist(D, A) > BOT_DOORSTEP_REACH)
 			continue
 		for(var/direction in GLOB.cardinals)
 			var/turf/T = get_step(D, direction)
@@ -1459,5 +1468,6 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 #undef BOT_REQUEST_REPEAT
 #undef BOT_LET_OUT_ASKED_FOR
 #undef BOT_LET_OUT_RECHECK
+#undef BOT_DOORSTEP_REACH
 #undef BOT_HOLD_PATIENCE
 #undef BOT_ROOM_BEYOND_TILES
