@@ -270,3 +270,39 @@
 		if(GLOB.bot_toxins == lab)
 			GLOB.bot_toxins = null
 	return ..()
+
+/datum/bot_scenario/sleeper_check/scrambled
+	name = "medical rounds: an emagged sleeper whose dose went in as something else isn't dosed from again"
+	desc = "Somebody hurt is in a sleeper whose panel was emagged: its bicaridine button gives morphine. A doctor going round presses it once, sees the bicaridine didn't go in, and leaves that panel alone. Before, the button's own chem never rose, so every round pressed it again: 10u more morphine each time (found reading goals/medical_rounds.dm, 2026-12-05)."
+	layout = list(
+		"#######",
+		"#B...Y#",
+		"#######")
+	time_limit = 90 SECONDS
+	/// Rounds of the doctor's after the first
+	var/rounds = 0
+
+/datum/bot_scenario/sleeper_check/scrambled/post_spawn()
+	give_job_id(list(ACCESS_MEDICAL))
+	patient = stand_in(get_turf(sleeper), "Drew Scrambled")
+	patient.adjustBruteLoss(60)
+	sleeper.close_machine(patient)
+	sleeper.scrambled_chems = TRUE
+	sleeper.chem_buttons[/datum/reagent/medicine/bicaridine] = /datum/reagent/medicine/morphine
+
+/datum/bot_scenario/sleeper_check/scrambled/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/morphine = patient.reagents.get_reagent_amount(/datum/reagent/medicine/morphine)
+	if(morphine > 15)
+		fail_reason = "pressed the scrambled bicaridine button again: [round(morphine, 0.1)]u of morphine in the patient after [rounds + 1] rounds"
+		return BOT_GYM_FAIL
+	if(morphine <= 0 && !rounds)
+		return BOT_GYM_PENDING //the first round's dose isn't in yet
+	if(bot.bot_brain.current_goal || bot.bot_brain.state == BOT_STATE_GOAL)
+		return BOT_GYM_PENDING
+	if(rounds >= 4)
+		return BOT_GYM_PASS
+	rounds++
+	bot.bot_brain.assign_goal(new /datum/bot_goal/empty_machine())
+	return BOT_GYM_PENDING

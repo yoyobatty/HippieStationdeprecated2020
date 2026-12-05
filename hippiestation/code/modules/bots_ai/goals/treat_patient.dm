@@ -1079,7 +1079,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		bot_log(bot, "loaded [patient] into [S]")
 		var/chem = bot_sleeper_dose(S, patient) //goals/medical_rounds.dm
 		if(chem)
-			S.inject_chem(chem, bot.owner)
+			bot_sleeper_inject(S, chem, bot.owner, bot)
 		return GOAL_STEP_SUCCESS
 	if(istype(machine_target, /obj/machinery/atmospherics/components/unary/cryo_cell))
 		var/obj/machinery/atmospherics/components/unary/cryo_cell/C = machine_target

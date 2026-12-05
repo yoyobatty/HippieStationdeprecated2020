@@ -209,6 +209,8 @@
 /// when short of blood, perfluorodecalin for suffocation, then bicaridine or kelotane for the worse of brute and burn. Null if nothing it
 /// can give now helps.
 /proc/bot_sleeper_dose_for(obj/machinery/sleeper/S, mob/living/carbon/human/H)
+	if(S.bot_panel_wrong && S.scrambled_chems) //goals/medical_rounds.dm bot_sleeper_inject(): its buttons don't give what they say
+		return null
 	var/list/wants = list()
 	if(H.health <= 0)
 		wants += /datum/reagent/medicine/epinephrine
@@ -232,7 +234,7 @@
 /datum/bot_step/load_self/proc/treat_tick(datum/bot_brain/bot, obj/machinery/sleeper/S)
 	var/mob/living/carbon/human/H = bot.owner
 	var/datum/reagent/chem = bot_sleeper_dose_for(S, H)
-	if(chem && S.inject_chem(chem, H))
+	if(chem && bot_sleeper_inject(S, chem, H, bot)) //goals/medical_rounds.dm
 		doses++
 		bot_log(bot, "dosed myself with [initial(chem.name)] in [S] (health [round(H.health)])")
 	addtimer(CALLBACK(src, PROC_REF(treat_on), bot, bot.current_goal, S), 4 SECONDS)
