@@ -3635,6 +3635,7 @@
 #include "hippiestation\code\modules\bots_ai\foundation\escape.dm"
 #include "hippiestation\code\modules\bots_ai\foundation\tactical_map.dm"
 #include "hippiestation\code\modules\bots_ai\foundation\atlas.dm"
+#include "hippiestation\code\modules\bots_ai\foundation\atlas_seen.dm"
 #include "hippiestation\code\modules\bots_ai\foundation\tactics.dm"
 #include "hippiestation\code\modules\bots_ai\foundation\threat_read.dm"
 #include "hippiestation\code\modules\bots_ai\foundation\gunfight.dm"

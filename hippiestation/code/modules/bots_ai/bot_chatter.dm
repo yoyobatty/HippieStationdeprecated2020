@@ -253,6 +253,7 @@ GLOBAL_LIST_INIT(bot_you_words, list("you", "ya", "u", "your", "you're", "youre"
 		heard_team_offer(talker, lowertext(raw_message), radio_freq)
 		return
 	heard_of_fire(talker, lowertext(raw_message), radio_freq) //goals/respond_to_fire.dm: from bots as well, who radio the fires they see
+	heard_of_danger(talker, lowertext(raw_message), radio_freq) //foundation/atlas_seen.dm: a hole in the hull called in
 	// Bots talk to each other through make_small_talk() below. Answering whatever another bot says as well would
 	// have two of them alone in a room trading stock replies for the rest of the shift.
 	var/mob/living/carbon/human/crewmate = talker
