@@ -639,18 +639,28 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 			return board
 	return null
 
+/// What a machine standing there is rebuilt as: what its board builds. A vending machine of one of the brands (Space Cola, Pwr Game: the bar's
+/// cola/random and snack/random come up as one) has a board that builds the kind's base machine, so it's put back as that, and a job that waited
+/// for the brand to stand there again never saw it done: "failed (target: the Space Cola Vendor @ nonexistent location)", the machine in
+/// one piece on the floor behind it (fin1205c: five of the 13 rebuild_machine give-ups).
+/proc/bot_rebuilds_as(obj/machinery/M)
+	var/obj/item/circuitboard/B = M.circuit
+	if(istype(B) && ispath(B.build_path) && ispath(M.type, B.build_path))
+		return B.build_path
+	return M.type
+
 /// What a frame or a broken console would come to when it's put back, or null if there's nothing to rebuild it from: a path to a machine.
 /proc/bot_rebuild_result(atom/A)
 	if(QDELETED(A))
 		return null
 	var/obj/machinery/computer/C = A
 	if(istype(C))
-		return (C.stat & BROKEN) && C.circuit && !(C.flags_1 & NODECONSTRUCT_1) ? C.type : null
+		return (C.stat & BROKEN) && C.circuit && !(C.flags_1 & NODECONSTRUCT_1) ? bot_rebuilds_as(C) : null
 	var/obj/machinery/M = A
 	if(istype(M)) //a machine that's cracked and still stands: taken apart with a screwdriver and a crowbar, and put together again
 		if(!(M.stat & BROKEN) || (M.flags_1 & NODECONSTRUCT_1) || !length(M.component_parts) || GLOB.bot_rebuilt_sites[get_turf(M)] == M.type)
 			return null
-		return is_type_in_typecache(M, GLOB.bot_not_taken_apart) ? null : M.type
+		return is_type_in_typecache(M, GLOB.bot_not_taken_apart) ? null : bot_rebuilds_as(M)
 	var/obj/structure/frame/F = A
 	if(!istype(F) || (F.flags_1 & NODECONSTRUCT_1))
 		return null
