@@ -17,6 +17,9 @@ B="atlascheck_$MAP"
 sed 's/^#include "hippiestation\\code\\modules\\bots_ai\\bot_brain.dm"/#include "atlas_check_tmp_'"$MAP"'.dm"\r\n&/' hippiestation.dme > "$B.dme"
 grep -q "atlas_check_tmp_$MAP" "$B.dme" || { echo "the harness include didn't go in"; rm -f "$B.dme"; exit 1; }
 cp "$HERE/atlas_check.dm" "atlas_check_tmp_$MAP.dm"
+# EXTRA_DM=tools/gc_hunt/gc_hunt.dm builds another harness in with it: its search then names whatever still holds a door the check
+# destroyed (data/ref_stall.txt). Its own copy of the master's sleep setting is left out: the check has one.
+[ -n "${EXTRA_DM:-}" ] && sed '/^\/datum\/controller\/master\r\?$/,+1d' "$EXTRA_DM" >> "atlas_check_tmp_$MAP.dm"
 "$BYOND_BIN/dm.exe" "$B.dme" | grep -E "error|warning|dmb -"
 rm -f "atlas_check_tmp_$MAP.dm" "$B.dme"
 [ -f "$B.dmb" ] || { echo "Build failed"; exit 1; }

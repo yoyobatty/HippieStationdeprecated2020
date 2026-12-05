@@ -387,6 +387,17 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 			var/datum/atlas_space/other = W.other_side(S)
 			other?.doorways -= W
 			doorways -= W.door
+			// Retired whole. A space and its doorways point at each other, and BYOND never frees a loop like that: every space gone
+			// stayed, its doorways with it, each holding its door. Every dock of the mining shuttle redoes Lavaland's outdoors, so a
+			// door out on to it gained a dead doorway each time; when swarmers ate the Free Golem Ship, 17 of its airlocks couldn't be
+			// freed (forced deletes, batch atl_after2 run5; tools/atlas/run.sh with gc_hunt found 6 dead doorways on one of them).
+			W.a = null
+			W.b = null
+			W.door = null
+			W.pair = null
+			W.cycled_by = null
+			W.not_a_way = TRUE
+		S.doorways.Cut()
 		spaces[n] = null
 	// 2: the spaces, by floods over the numbers
 	var/list/step_of = list(maxx, -maxx, 1, -1) //NORTH, SOUTH, EAST, WEST
