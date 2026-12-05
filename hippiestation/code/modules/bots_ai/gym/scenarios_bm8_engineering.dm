@@ -501,3 +501,60 @@
 			return BOT_GYM_FAIL
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// The wait for Genetics that nobody answers, twice: the second rest is longer than the first.
+/datum/bot_scenario/powergame_genes_nobody_comes
+	name = "powergame: waiting on Genetics that never comes, the next ask is put off longer each time"
+	desc = "A powergamer that asked Genetics for a power and stands where it said it would be, with nobody to come. It gives up, and when the rest has run out and it asks again and gives up again, the second rest has to be longer than the first, not another eight minutes."
+	job = "Assistant"
+	time_limit = 240 SECONDS
+	layout = list(
+		"######",
+		"#B...#",
+		"######")
+	/// The wait to give; the pills one is the same wait for Chemistry.
+	var/goal_type = /datum/bot_goal/await_activator
+	var/rung = "genes"
+	var/phase = 0
+	var/first_rest = 0
+
+/datum/bot_scenario/powergame_genes_nobody_comes/post_spawn()
+	brain.set_playstyle(BOT_STYLE_POWERGAMER)
+
+/datum/bot_scenario/powergame_genes_nobody_comes/proc/ask()
+	LAZYSET(brain.power_rests, rung, world.time + 8 MINUTES) //as try_power_genes() / try_power_heals() set it on the way in
+	brain.assign_goal(new goal_type())
+
+/datum/bot_scenario/powergame_genes_nobody_comes/issue_goal()
+	if(phase)
+		return
+	phase = 1
+	INVOKE_ASYNC(src, PROC_REF(ask))
+
+/datum/bot_scenario/powergame_genes_nobody_comes/proc/give_ups()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on [goal_type]"))
+			.++
+
+/datum/bot_scenario/powergame_genes_nobody_comes/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/n = give_ups()
+	if(phase == 1 && n >= 1)
+		first_rest = LAZYACCESS(brain.power_rests, rung) - world.time
+		phase = 2 //the rest has run out
+		INVOKE_ASYNC(src, PROC_REF(ask))
+	else if(phase == 2 && n >= 2)
+		var/second_rest = LAZYACCESS(brain.power_rests, rung) - world.time
+		if(second_rest < first_rest * 1.5)
+			fail_reason = "the second rest was [round(second_rest / 600, 0.1)] minutes after the first's [round(first_rest / 600, 0.1)]: no longer"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/powergame_genes_nobody_comes/pills
+	name = "powergame: waiting on Chemistry that never comes, the next ask is put off longer each time"
+	desc = "The same wait for heal pills from Chemistry."
+	goal_type = /datum/bot_goal/await_activator/pills
+	rung = "heals"
