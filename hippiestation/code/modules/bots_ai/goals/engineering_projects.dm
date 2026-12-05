@@ -1129,6 +1129,8 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 			GLOB.bot_wreck_alarms[key] = info
 		if(world.time < info["since"] + info["notice"] && !(P in in_sight))
 			continue
+		if(info["stuck_until"] > world.time)
+			continue //an engineer walked up to it and couldn't get at it: it's the same walk for this one
 		if(in_bad_air(P) && !is_eva_ready())
 			continue
 		found[P] = get_dist(owner, P) - joins * 3 //one that closes a gap at both ends first
@@ -1197,9 +1199,21 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	bot_log(bot, "put the pipe back at [bot_coord(site)]")
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/fit_pipes), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
+/// A fitting somebody gave up on: nobody goes for it again for a while, a longer while each time (3, 6, 12, then 24 minutes). In fin1205c run10 two
+/// engineers took turns walking the length of the station to the same two fittings lying beyond a blown-off airlock assembly, once every
+/// three minutes each, for the rest of the round: each one's own rest was the flat three minutes and the other's didn't count.
+/proc/bot_pipe_note_stuck(obj/item/pipe/P)
+	var/list/info = GLOB.bot_wreck_alarms[REF(P)]
+	if(!info)
+		return
+	var/fails = min(info["fails"] + 1, 4)
+	info["fails"] = fails
+	info["stuck_until"] = world.time + BOT_UPKEEP_REST * (2 ** (fails - 1))
+
 /datum/bot_goal/fit_pipe/on_give_up(datum/bot_brain/bot)
 	if(target)
 		LAZYSET(bot.machine_blocked, REF(target), world.time + BOT_UPKEEP_REST)
+		bot_pipe_note_stuck(target)
 
 /datum/bot_strategy/fit_pipe/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)

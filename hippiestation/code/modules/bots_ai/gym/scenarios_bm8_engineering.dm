@@ -164,3 +164,41 @@
 		canister.connected_port = null
 	. = ..()
 	bot_refresh_hazards()
+
+// ---------------------------------------------------------------------------------------------
+// A pipe fitting nobody can get at (goals/engineering_projects.dm fit_pipe, bot_pipe_note_stuck())
+// ---------------------------------------------------------------------------------------------
+
+// Fin1205c run10 after the engine blew: Corey Ishikawa and Riley Osei took turns walking to two fittings beyond a blown-off airlock assembly,
+// each giving up at the end of the walk ("can't get past the blown-off engineering airlock assembly") and trying again three minutes later,
+// six times each in the 13 minutes the evidence counts.
+/datum/bot_scenario/duty/pipe_wreck/walled_off
+	name = "pipes: a fitting that can't be got at is tried a few times, not every three minutes"
+	desc = "A line of pipe with a gap, all of it behind a wall with no door. The technician tries once or twice and then leaves it for a long while."
+	layout = list(
+		"################",
+		"#B.....#ppqpp..#",
+		"#......#.......#",
+		"################")
+	time_limit = 480 SECONDS //the gym's own ceiling is ten minutes. A flat three-minute rest gives a third go at about 370 s, a doubling one at about 550
+	max_goal_attempts = 20 //the scenario's own count is the judge, not the gym's cap
+
+/datum/bot_scenario/duty/pipe_wreck/walled_off/setup()
+	..()
+	var/obj/item/pipe/fitting = locate() in first_marker("q")
+	if(fitting)
+		GLOB.bot_wreck_alarms[REF(fitting)] = list("since" = 0, "notice" = 0) //noticed already: the first go isn't left to the dice
+
+/datum/bot_scenario/duty/pipe_wreck/walled_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(goal_attempts > 2)
+		fail_reason = "went for the fitting it couldn't get at [goal_attempts] times in [round((world.time - start_time) / 600, 0.1)] minutes"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/pipe_wreck/walled_off/on_timeout()
+	if(!goal_attempts)
+		fail_reason = "never went for the fitting at all, so this proved nothing"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
