@@ -1199,8 +1199,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	// Actually pick the multitool up and take a moment with it - the wires were pulsed
 	// straight from the datum with the multitool never leaving the bot's pocket, so
 	// nothing visibly happened and the door just opened.
-	free_hand_for(mt)
-	if(owner.get_active_held_item() != mt && !owner.put_in_hands(mt))
+	// The screwdriver put away and the multitool drawn a beat apart (ready_in_hand() paced), not in one instant: set_door's door work was 34
+	// instant_swaps in a 12-shift batch (bm8a)
+	if(!ready_in_hand(mt, TRUE))
 		bot_log(src, "couldn't get a grip on the multitool")
 		return FALSE
 	owner.visible_message("<span class='notice'>[owner] pulses [A]'s wires with [mt].</span>", "<span class='notice'>You pulse [A]'s wires with [mt].</span>")
