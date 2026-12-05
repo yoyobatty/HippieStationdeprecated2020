@@ -95,7 +95,13 @@ GLOBAL_VAR_INIT(bot_part_tier_announced, 1)
 /// Free room in an RPED, in parts.
 /proc/bot_rped_room(obj/item/storage/part_replacer/rped)
 	var/datum/component/storage/S = rped.GetComponent(/datum/component/storage)
-	return S ? max(0, S.max_items - length(rped.contents)) : 0
+	if(!S)
+		return 0
+	// By weight as well as by count (max_combined_w_class): a part is small, and anything bigger takes more than its slot
+	var/weight = 0
+	for(var/obj/item/I in rped.contents)
+		weight += I.w_class
+	return max(0, min(S.max_items - length(rped.contents), round((S.max_combined_w_class - weight) / WEIGHT_CLASS_SMALL)))
 
 /// What in the RPED is junk: a tier 1 part (nothing it could go in is worse) or a basic cell, and of each kind, beyond the best few spares
 /// that aren't the best researched. The best researched never is: it's what the round is for. Worst first.
@@ -443,9 +449,13 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 				return TRUE
 	// Prints left on the tile go in first, with room made if it's full
 	var/obj/item/stock_parts/waiting = bot_parts_to_collect(lathe)
-	if(waiting && bot_rped_room(rped) < 1 && length(bot_rped_junk(rped)))
+	// Whether the RPED takes it, asked of the RPED. Full of what's worth keeping (no junk to scrap), an engineer went to put an
+	// ultra-high-power micro-laser in it anyway, eight times in nine minutes, refused each time (Bot Shift ev1204 run2, Morgan Vance).
+	// The prints wait on the tile till the round's fitting makes room.
+	var/fits = waiting && SEND_SIGNAL(rped, COMSIG_TRY_STORAGE_CAN_INSERT, waiting, bot.owner, TRUE)
+	if(waiting && (!fits || bot_rped_room(rped) < 1) && length(bot_rped_junk(rped)))
 		return bot.assign_goal(new /datum/bot_goal/put_rped_back/scrap_only(rped))
-	if(waiting)
+	if(fits)
 		return bot.assign_goal(new /datum/bot_goal/collect_prints(lathe))
 	bot.prune_upgrade_round(rped)
 	if(!length(bot.upgrade_round))
@@ -465,9 +475,10 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		var/list/to_print = bot.parts_still_to_print(bot.upgrade_round, rped, lathe)
 		if(length(to_print))
 			var/id = to_print[1]
-			// Only as much as the RPED will take
-			var/amount = min(to_print[id], max(1, bot_rped_room(rped) - bot_prints_waiting(lathe, /obj/item/stock_parts)))
-			if(bot.print_or_ask(lathe, SSresearch.techweb_design_by_id(id), amount))
+			// Only as much as the RPED will take. None, and it's off fitting what it has, which makes room: one more printed regardless was one
+			// more left on the tile that wouldn't go in (ev1204 run2)
+			var/room_left = bot_rped_room(rped) - bot_prints_waiting(lathe, /obj/item/stock_parts)
+			if(room_left >= 1 && bot.print_or_ask(lathe, SSresearch.techweb_design_by_id(id), min(to_print[id], room_left)))
 				return TRUE
 		// Printed, or the silo's short: off round with what there is
 		bot.upgrade_round_fitting = TRUE
@@ -653,10 +664,13 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	var/started = FALSE
 	/// How long it has waited for the print to come out (ds).
 	var/waited = 0
+	/// How long it has waited for somebody else's print to finish first (ds)
+	var/waited_turn = 0
 
 /datum/bot_step/paced/print_design/start(datum/bot_brain/bot)
 	started = FALSE
 	waited = 0
+	waited_turn = 0
 	return TRUE
 
 /datum/bot_step/paced/print_design/do_click(datum/bot_brain/bot)
@@ -670,11 +684,23 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		waited += 10
 		wait_for = 10
 		return waited < BOT_RND_PRINT_WAIT //watching it print
-	if(L.busy || !bot.owner.Adjacent(L))
+	if(!bot.owner.Adjacent(L))
 		return FALSE
+	// Somebody else's print going: its turn after, as anybody waits at a lathe. It gave up at once, and two scientists handing out at
+	// the Science protolathe took it in turns to find it busy and give up, four times each (Bot Shift ev1204 run6, Parker Osei, Morgan Vance).
+	if(L.busy)
+		if(waited_turn >= BOT_RND_PRINT_WAIT)
+			bot_log(bot, "[L] is still busy - not waiting longer")
+			return FALSE
+		waited_turn += 10
+		wait_for = 10
+		return TRUE
 	bot.human_pause(L)
-	if(QDELETED(L) || L.busy || !bot.owner.Adjacent(L))
+	if(QDELETED(L) || !bot.owner.Adjacent(L))
 		return FALSE
+	if(L.busy) //somebody got in first while it reached for the buttons: its turn after
+		wait_for = 10
+		return TRUE
 	bot.owner.face_atom(L)
 	bot.telemetry_ui_action(L, "print [G.design.name]")
 	if(!L.user_try_print_id(G.design.id, G.amount))

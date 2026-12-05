@@ -210,6 +210,35 @@
 		return BOT_GYM_FAIL
 	return istype(bot.gloves, /obj/item/clothing/gloves/color/yellow) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/datum/bot_scenario/raid/no_kit
+	name = "dept: a greytider with no screwdriver or multitool to be had gives up on gloves behind a locked door once, not pair by pair"
+	desc = "Three pairs of insulated gloves behind a door its ID doesn't open, and no screwdriver or multitool to be had. Asked three times, it gives up once and then finds nothing it could get to. Bot Shift ev1204 run3: four greytiders picked gloves behind Engineering's doors over and over as if they'd fetch the tools on the way, found none, and gave up at the route search each time (Val Castillo: 10 give-ups in 25 minutes)."
+	layout = list(
+		"##########",
+		"#.......B#",
+		"#........#",
+		"#D########",
+		"#.y..y..y#",
+		"##########")
+	time_limit = 30 SECONDS
+	max_goal_attempts = 3
+	kit_backpack = list()
+
+/datum/bot_scenario/raid/no_kit/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/gave_up = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/tide/raid"))
+			gave_up++
+	if(gave_up > 1)
+		fail_reason = "gave up on [gave_up] pairs of gloves it had nothing to get in with"
+		return BOT_GYM_FAIL
+	if(istype(bot.gloves, /obj/item/clothing/gloves/color/yellow))
+		fail_reason = "got through a door it had nothing to open with"
+		return BOT_GYM_FAIL
+	return goal_attempts >= max_goal_attempts && !brain.current_goal && world.time > start_time + 15 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
 /datum/bot_scenario/raid/strayed_gets_out
 	name = "dept: a greytider strayed in somewhere it has no access hacks its way back out for an everyday errand"
 	desc = "In maintenance it hacked its way into, with no access, and an ordinary errand on the far side of a door its ID doesn't open. It gave the errand up at the end of the route search, and every errand after it for the rest of the shift."

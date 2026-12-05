@@ -585,3 +585,40 @@
 		fail_reason = "the canister was left [dist ? "beside" : "on"] the port"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Bot Shift ev1204 run6: two scientists handing out prints at the Science protolathe took it in turns to find it busy with the other's
+/// print and give up, four times each (Parker Osei, Morgan Vance). The lathe's busy when it gets there: it waits its turn, then prints.
+/datum/bot_scenario/lathe_busy_waits
+	name = "science: a lathe busy with somebody else's print when it gets there, it waits its turn and prints"
+	desc = "Sent to print a beaker at the techfab, which goes busy for five seconds as it sets off. It waits at the lathe without giving the print up, and prints once the lathe's free."
+	job = "Scientist"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#B.....y#",
+		"#########")
+	var/obj/machinery/rnd/production/techfab/department/medical/fab
+	var/busy_until = 0
+
+/datum/bot_scenario/lathe_busy_waits/build_tile(turf/T, char)
+	if(char == "y")
+		fab = place(char, new /obj/machinery/rnd/production/techfab/department/medical/steady(T))
+		fab.materials?.mat_container?.insert_amount(10000, MAT_GLASS)
+		return
+	return ..()
+
+/datum/bot_scenario/lathe_busy_waits/make_goal()
+	return new /datum/bot_goal/print_design(fab, SSresearch.techweb_design_by_id("beaker"), 1)
+
+/datum/bot_scenario/lathe_busy_waits/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!busy_until && istype(brain.current_goal, /datum/bot_goal/print_design))
+		busy_until = world.time + 5 SECONDS
+		fab.busy = TRUE //somebody else's print
+	else if(busy_until && world.time >= busy_until && fab.busy && !bot_transcript_said("printing 1 "))
+		fab.busy = FALSE
+	if(bot_transcript_said("giving up on /datum/bot_goal/print_design"))
+		fail_reason = "gave the print up at the busy lathe"
+		return BOT_GYM_FAIL
+	return bot_transcript_said("printing 1 ") ? BOT_GYM_PASS : BOT_GYM_PENDING

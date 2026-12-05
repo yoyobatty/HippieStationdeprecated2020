@@ -548,3 +548,345 @@ GLOBAL_LIST_EMPTY(bot_handovers)
 #undef BOT_CELL_WAIT_STRICT
 #undef BOT_CELL_WAIT_PARANOID
 #undef BOT_CELL_QUEUE_STALE
+
+// ---------------------------------------------------------------------------------------------
+// Time served: out by the trapdoor
+// ---------------------------------------------------------------------------------------------
+// On the Hippie map every cell has a trapdoor, on the cell's timer with its door (door_timer/timer_end(), brigdoors.dm): it opens for
+// two minutes when the sentence ends, and the chute under it comes out in the Fore Primary Hallway, outside Security. A prisoner whose
+// time is up steps onto it and rides the chute out, the way the map means them to leave (the user's ruling, 2026-12-04: "Trapdoor,
+// else escort"). They used to walk out through the Brig instead, or stay: a released traitor went back into its cell after somebody,
+// was shut in, and tried for every emergency firesuit on the station from in there, 98 times in 19.8 minutes (Bot Shift ev1204 run3,
+// Alexis Byrne). A cell with no trapdoor (MetaStation) opens its door, as before.
+
+/// The open trapdoor of the cell this bot is in, if its sentence there has ended; null otherwise. Not for anybody still cuffed, in
+/// for life, being held or sat down, nor for Security, who are in a cell for a prisoner.
+/datum/bot_brain/proc/released_cell_trapdoor()
+	if(owner.stat != CONSCIOUS || owner.handcuffed || owner.bot_life_sentence || owner.buckled || owner.pulledby || is_security_job())
+		return null
+	var/turf/here = get_turf(owner)
+	if(!here || !isturf(owner.loc))
+		return null
+	for(var/obj/machinery/disposal/trapdoor/T in range(2, owner))
+		if(!T.open || QDELETED(T))
+			continue
+		for(var/obj/machinery/door_timer/D as anything in bot_instances_of(/obj/machinery/door_timer))
+			if(D.timing || D.z != here.z || !(T in D.targets))
+				continue
+			var/list/inside = bot_get_cell_interior(D)
+			if(inside && (here in inside) && (get_turf(T) in inside))
+				return T
+	return null
+
+/datum/bot_duty/leave_by_trapdoor
+	name = "leaving the cell by its trapdoor"
+	tier = BOT_DUTY_URGENT
+	priority = 30
+	interval_min = 10
+	interval_max = 20
+	interrupts = TRUE
+
+/datum/bot_duty/leave_by_trapdoor/try_start(datum/bot_brain/bot)
+	// Its things first, out of the cell's locker now it's unlocked (collect_confiscated, goals/released_prisoner.dm): down the chute with
+	// them still in there, they stay there, the ID with them, and the Brig's doors are shut to it from outside (ev1204 run1, Sasha Brennan)
+	var/obj/structure/closet/L = bot.confiscated_locker?.resolve()
+	// Started on them from here, not left to that duty's next look: in between, the cell door stood open and the bot strolled out of it
+	// without them (gym "has its things back before it goes down it", 2026-12-05).
+	if(L && !QDELETED(L) && (L.opened || !L.locked) && length(bot.confiscated_left()))
+		var/datum/bot_duty/things = bot_duty_of(/datum/bot_duty/collect_confiscated)
+		return things ? things.try_start(bot) : FALSE
+	var/obj/machinery/disposal/trapdoor/T = bot.released_cell_trapdoor()
+	return T ? bot.assign_goal(new /datum/bot_goal/leave_by_trapdoor(T)) : FALSE
+
+/// What it's doing is dropped for the trapdoor, which shuts in two minutes, except getting its things back out of the cell's locker.
+/datum/bot_duty/leave_by_trapdoor/should_interrupt(datum/bot_brain/bot)
+	if(istype(bot.current_goal, /datum/bot_goal/leave_by_trapdoor) || istype(bot.current_goal, /datum/bot_goal/collect_confiscated))
+		return FALSE
+	return bot.released_cell_trapdoor() ? TRUE : FALSE
+
+/datum/bot_goal/leave_by_trapdoor
+	lawful = TRUE
+	doing = "leaving the cell by the trapdoor"
+	var/obj/machinery/disposal/trapdoor/trap
+
+/datum/bot_goal/leave_by_trapdoor/New(obj/machinery/disposal/trapdoor/T)
+	. = ..()
+	trap = T
+	target = T
+
+/datum/bot_goal/leave_by_trapdoor/resolve_target(datum/bot_brain/bot)
+	target = (!QDELETED(trap) && trap.open) ? trap : null
+
+/datum/bot_goal/leave_by_trapdoor/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/leave_by_trapdoor/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/H = bot.owner
+	if(H.loc == trap || istype(H.loc, /obj/structure/disposalholder))
+		bot_log(bot, "time served - out by the trapdoor")
+		bot.telemetry_event("trapdoor_out", list("x" = trap.x, "y" = trap.y))
+		bot_tally("prisoners out by the trapdoor")
+		return GOAL_STEP_SUCCESS
+	if(QDELETED(trap) || !trap.open)
+		return GOAL_STEP_FAIL
+	var/turf/T = get_turf(trap)
+	if(get_turf(H) == T)
+		return step.again(bot, 5) //on it: the drop takes a moment (trapdoor's Crossed())
+	if(!H.Adjacent(trap))
+		return step.go_to(bot, trap)
+	if(++step.actions > 4)
+		return GOAL_STEP_FAIL
+	// The one tile the routes keep off (bot_turf_is_deadly()): a step onto it on purpose, as a player would press the key
+	if(step.stage != "looked")
+		step.stage = "looked"
+		bot_log(bot, "my time's up - stepping onto the trapdoor")
+		H.face_atom(trap)
+		return step.again(bot, rand(5, 12)) //a look down at it first
+	H.Move(T, get_dir(H, T))
+	return step.again(bot, 5)
+
+// ---------------------------------------------------------------------------------------------
+// Time served, no trapdoor: walked out to the hallway past Security's front door
+// ---------------------------------------------------------------------------------------------
+// The other half of the user's ruling (2026-12-04, "Trapdoor, else escort"): a cell with no trapdoor (MetaStation's), or one whose trapdoor
+// has shut again, and an officer comes to the cell and walks the prisoner out past Security's front door, getting the doors. On their own
+// they couldn't open the Brig's doors: a released prisoner called "let me out of Brig" and waited for each pair (Bot Shift ev1204, MetaStation:
+// 38 game seconds out at the median, three minutes for Freckle).
+
+GLOBAL_LIST_EMPTY(bot_brig_released) //weakref(prisoner) -> list(door_timer, world.time released, weakref(the officer seeing them out) or null)
+GLOBAL_LIST_EMPTY(bot_brig_exits) //door_timer -> a hallway turf a few steps past Security's front door, the nearest to the cell (bot_brig_exit_turf())
+
+/// A sentence ended (check_finished_sentences(), goals/security_patrol.dm): they're on the list to be walked out while they're still in the Brig.
+/proc/bot_note_released(mob/living/carbon/human/P, obj/machinery/door_timer/T)
+	if(istype(P) && !QDELETED(T))
+		GLOB.bot_brig_released[WEAKREF(P)] = list(T, world.time, null)
+
+/// Still in the Brig: in Security, or in the room the cell's in (a Bot Gym arena).
+/proc/bot_in_the_brig(mob/living/carbon/human/P, obj/machinery/door_timer/T)
+	var/area/A = get_area(P)
+	return istype(A, /area/security) || (T && A == get_area(T))
+
+/// An officer's on the way to walk them out, or walking them: not a call for somebody to come and open up as well (maybe_ask_to_be_let_out()).
+/proc/bot_being_seen_out(mob/living/carbon/human/P)
+	var/list/entry = GLOB.bot_brig_released[WEAKREF(P)]
+	var/datum/weakref/by = entry?[3]
+	var/mob/living/carbon/human/officer = by?.resolve()
+	var/datum/bot_goal/see_out/G = officer?.bot_brain?.current_goal
+	return istype(G) && G.prisoner == P && officer.stat == CONSCIOUS
+
+/// Where the walk out ends: the first hallway turf found going out from the cell through the doors its card opens, and on along the
+/// hallway a few steps, so whoever's following a step behind is out of the doorway too. Kept for the cell (the map doesn't move).
+/proc/bot_brig_exit_turf(obj/machinery/door_timer/T, obj/item/card/id/card)
+	if(QDELETED(T))
+		return null
+	var/turf/known = GLOB.bot_brig_exits[T]
+	if(known)
+		return known
+	var/list/inside = bot_get_cell_interior(T)
+	var/turf/start = length(inside) ? inside[1] : get_turf(T)
+	if(!start)
+		return null
+	var/list/seen = list()
+	seen[start] = TRUE
+	var/list/queue = list(start)
+	var/at = 1
+	while(at <= length(queue) && at <= 6000)
+		var/turf/here = queue[at++]
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(here, d)
+			if(!next || seen[next])
+				continue
+			seen[next] = TRUE
+			if(next.density || here.LinkBlockedWithAccess(next, null, card))
+				continue
+			if(istype(next.loc, /area/hallway))
+				var/turf/far = next
+				for(var/i in 1 to 2)
+					var/turf/on = get_step(far, d)
+					if(!on || on.density || !istype(on.loc, /area/hallway) || far.LinkBlockedWithAccess(on, null, card))
+						break
+					far = on
+				GLOB.bot_brig_exits[T] = far
+				return far
+			queue += next
+	return null
+
+/// An officer free for it walks a released prisoner still in the Brig out to the hallway.
+/datum/bot_duty/see_out_released
+	name = "walking a released prisoner out"
+	tier = BOT_DUTY_URGENT
+	priority = 10
+	interval_min = 20
+	interval_max = 40
+
+/datum/bot_duty/see_out_released/applies_to(datum/bot_brain/bot)
+	return bot.is_security_job()
+
+/datum/bot_duty/see_out_released/try_start(datum/bot_brain/bot)
+	if(bot.owner.handcuffed || bot.is_in_active_cell(bot.owner))
+		return FALSE
+	// The nearest first, not whoever was let out first: in the Bot Gym, four officers in four arenas each set off for another arena's prisoner
+	// and gave up at the walls between (gym "at time served in a cell with no trapdoor", 2026-12-05), and on a station it's the one in
+	// the next cell an officer in the Brig sees to, not one across it.
+	var/mob/living/carbon/human/best
+	var/obj/machinery/door_timer/best_cell
+	var/best_dist = INFINITY
+	for(var/datum/weakref/ref as anything in GLOB.bot_brig_released)
+		var/list/entry = GLOB.bot_brig_released[ref]
+		var/mob/living/carbon/human/P = ref.resolve()
+		var/obj/machinery/door_timer/T = entry[1]
+		if(!P || QDELETED(T) || P.stat == DEAD || T.timing || world.time > entry[2] + 4 MINUTES || !bot_in_the_brig(P, T) || P.handcuffed || bot_in_custody(P))
+			GLOB.bot_brig_released -= ref
+			continue
+		if(P.z != bot.owner.z || P == bot.owner || bot_being_seen_out(P))
+			continue
+		if(!P.bot_brain && !P.client)
+			continue //nobody at the controls to follow: a stand-in with no key was walked to and left at the door five times over (Bot Shift fin1205 run8, Glenn Asker)
+		if(bot.gym_run && P.bot_brain?.gym_run != bot.gym_run)
+			continue //a Bot Gym officer sees to its own arena's prisoner: it went for the next arena's first and gave up at the walls between
+		// The cell's trapdoor still open (the Hippie map): out that way (leave_by_trapdoor, above)
+		var/trap_open = FALSE
+		for(var/obj/machinery/disposal/trapdoor/D in T.targets)
+			if(GLOB.bot_open_trapdoors[get_turf(D)])
+				trap_open = TRUE
+		if(trap_open)
+			continue
+		var/dist = get_dist(bot.owner, P)
+		if(dist >= best_dist || !bot_brig_exit_turf(T, bot.route_card()))
+			continue
+		best = P
+		best_cell = T
+		best_dist = dist
+	if(best && bot.assign_goal(new /datum/bot_goal/see_out(best, best_cell)))
+		var/list/entry = GLOB.bot_brig_released[WEAKREF(best)]
+		if(entry)
+			entry[3] = WEAKREF(bot.owner)
+		return TRUE
+	return FALSE
+
+/datum/bot_goal/see_out
+	lawful = TRUE
+	exclusive = TRUE
+	doing = "seeing somebody out of the Brig"
+	var/mob/living/carbon/human/prisoner
+	var/obj/machinery/door_timer/cell
+	/// Looks spent waiting for them: on their things, or to catch up
+	var/waits = 0
+	/// Told them they're free and to follow: said once, not again when it goes back for them
+	var/told = FALSE
+	/// When they last fell more than a couple of steps behind, and the times it has gone back for them since it set off
+	var/behind_since = 0
+	var/went_back = 0
+
+/datum/bot_goal/see_out/New(mob/living/carbon/human/P, obj/machinery/door_timer/T)
+	. = ..()
+	prisoner = P
+	cell = T
+	target = P
+
+/datum/bot_goal/see_out/resolve_target(datum/bot_brain/bot)
+	return //set in New()
+
+/datum/bot_goal/see_out/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/see_out/on_give_up(datum/bot_brain/bot)
+	var/list/entry = GLOB.bot_brig_released[WEAKREF(prisoner)]
+	if(entry)
+		entry[3] = null //somebody else may
+	let_them_go(bot.owner)
+
+/// Done with following: no "I should get back to it" from them, they were walked out
+/datum/bot_goal/see_out/proc/let_them_go(mob/living/officer)
+	var/datum/bot_goal/tag_along/G = prisoner?.bot_brain?.current_goal
+	if(istype(G) && G.target == officer)
+		G.dismissed = TRUE
+
+/// To them, a word, and out the doors with them a step behind: the next door waits for them, as somebody walking a person out holds it.
+/datum/bot_goal/see_out/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/mob/living/carbon/human/P = prisoner
+	if(QDELETED(P) || P.stat == DEAD || P.handcuffed || QDELETED(cell) || cell.timing)
+		return GOAL_STEP_FAIL
+	if(!bot_in_the_brig(P, cell))
+		GLOB.bot_brig_released -= WEAKREF(P)
+		if(step.stage != "start")
+			bot.owner.face_atom(P)
+			bot_say(bot.owner, pick("There you go. Stay out of trouble.", "Off you go - keep your nose clean.", "That's you. Behave yourself."))
+			bot_log(bot, "walked [P] out of the Brig")
+			bot_tally("released prisoners walked out")
+			bot.telemetry_event("seen_out", list("who" = P.real_name))
+		let_them_go(bot.owner)
+		return GOAL_STEP_SUCCESS
+	var/turf/exit = bot_brig_exit_turf(cell, bot.route_card())
+	if(!exit)
+		return GOAL_STEP_FAIL
+	var/datum/bot_brain/theirs = P.bot_brain
+	switch(step.stage)
+		if("start")
+			if(get_dist(bot.owner, P) > 1)
+				return step.follow(bot, P)
+			bot.stop_pursuit()
+			// Their things out of the cell's locker first, started on now if they're about something else: walked out without them, the
+			// Brig's doors were shut to them again behind the officer (Bot Shift fin1205 run10, Ray Dubois)
+			var/obj/structure/closet/locker = theirs?.confiscated_locker?.resolve()
+			if(locker && !QDELETED(locker) && (locker.opened || !locker.locked) && length(theirs.confiscated_left()) && ++waits < 30)
+				if(!istype(theirs.current_goal, /datum/bot_goal/collect_confiscated) && theirs.state != BOT_STATE_COMBAT && theirs.state != BOT_STATE_ARREST)
+					var/datum/bot_duty/things = bot_duty_of(/datum/bot_duty/collect_confiscated)
+					if(theirs.current_goal)
+						theirs.drop_goals("getting my things back before I'm walked out")
+					things?.try_start(theirs)
+				return step.again(bot, 1 SECONDS)
+			bot.owner.face_atom(P)
+			if(!told)
+				told = TRUE
+				bot_say(bot.owner, pick("Time's up, [P.first_name()]. Come on, I'll walk you out.", "That's your time done. This way - I'll get the doors.", "You're free to go, [P.first_name()]. Follow me out."))
+				bot_log(bot, "walking [P] out of the Brig")
+			else
+				bot_say(bot.owner, pick("This way.", "Keep up.", "Stick with me."))
+			var/datum/bot_goal/tag_along/already = theirs?.current_goal
+			if(istype(already) && already.target == bot.owner)
+				step.stage = "lead"
+				return step.again(bot, 5)
+			if(theirs && theirs.state != BOT_STATE_COMBAT && theirs.state != BOT_STATE_ARREST)
+				if(theirs.current_goal)
+					theirs.drop_goals("being walked out of the Brig")
+				var/datum/bot_goal/tag_along/G = new(bot.owner)
+				G.keep_within = 1 //close behind: the Brig's doors shut each other, and one a step too far back shut on them
+				G.escort = TRUE //their routes go through the doors this one gets for them (escort_card(), bot_chatter.dm)
+				theirs.assign_goal(G)
+			step.stage = "lead"
+			waits = 0
+			behind_since = 0
+			return step.again(bot, rand(8, 14)) //said it, and set off
+		if("lead")
+			var/dist = get_dist(bot.owner, P)
+			if(dist > 2)
+				bot.stop_pursuit()
+				// Lost them behind a door, or they've stopped following: back for them, which opens it again. Not for being out of sight
+				// a moment: the cell's walls hid the prisoner from the hall the second it set off, and it went back to say it all again.
+				// Nor waited on for long: a door that shut between them stays shut till it's opened again from this side, and the officer
+				// waited 40 seconds on the far side of one while the prisoner stood at it (Bot Shift fin1205 run10, Noel Abernathy).
+				if(!behind_since)
+					behind_since = world.time
+				var/datum/bot_goal/tag_along/with_me = theirs?.current_goal
+				if(dist > 8 || (theirs && !(istype(with_me) && with_me.target == bot.owner)) || world.time - behind_since > 4 SECONDS)
+					if(++went_back > 5)
+						bot_log(bot, "[P] isn't coming - leaving them to it")
+						return GOAL_STEP_FAIL
+					behind_since = 0
+					step.stage = "start"
+					return step.again(bot, 5)
+				return step.again(bot, 1 SECONDS)
+			behind_since = 0
+			if(get_turf(bot.owner) == exit)
+				if(++waits > 40)
+					return GOAL_STEP_FAIL
+				bot.owner.face_atom(P)
+				return step.again(bot, 1 SECONDS)
+			bot.pursue(exit, "follow")
+			return step.again(bot, 5)
+	return GOAL_STEP_FAIL

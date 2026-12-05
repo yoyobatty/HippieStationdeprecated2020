@@ -2934,3 +2934,310 @@
 		fail_reason = "sent for a floor out it has no way to [tries] times in eight looks"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Brig, round 4 (Bot Shift blockers13 run8, Jean Kovac: 5 of the batch's 6 brig_prisoner loops)
+// ---------------------------------------------------------------------------------------------
+
+/// Cuffed mid-stroll and taken by the arm: the stroll ends there (do_step_next_node(), bot_movement.dm). It walked on, out of the hold.
+/datum/bot_scenario/blockers/cuffed_led
+	name = "blockers: cuffed and held by an officer mid-stroll, it doesn't walk on"
+	desc = "Jean Kovac, cuffed in Engineering, walked on with the stroll it had been on (process() stops for cuffs, the step timer didn't), out of the officer's grip, and later sat down on a chair in the Brig hall where six officers in turn took it by the arm and let go. Two steps into a stroll it's cuffed and an officer takes hold of it: it must still be held, on the same tile, five seconds later."
+	job = "Assistant"
+	time_limit = 20 SECONDS
+	layout = list(
+		"######################",
+		"#....................#",
+		"#.B................G.#",
+		"#....................#",
+		"######################")
+	var/mob/living/carbon/human/holder
+	var/turf/cuffed_at
+	var/held_since
+	var/steps = 0
+
+/datum/bot_scenario/blockers/cuffed_led/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/cuffed_led/post_spawn()
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(on_bot_moved))
+	brain.pursue(first_marker("G"), "wander")
+
+/datum/bot_scenario/blockers/cuffed_led/proc/on_bot_moved()
+	SIGNAL_HANDLER
+	if(++steps == 2)
+		INVOKE_ASYNC(src, PROC_REF(take_hold))
+
+/datum/bot_scenario/blockers/cuffed_led/proc/take_hold()
+	if(QDELETED(bot) || holder)
+		return
+	cuffed_at = get_turf(bot)
+	bot.handcuffed = new /obj/item/restraints/handcuffs(bot)
+	bot.update_handcuffed()
+	brain.next_struggle_time = world.time + 1 MINUTES //the Resist button is its own test: here only the walk
+	holder = stand_in(get_step(cuffed_at, WEST), "Officer Holt")
+	holder.start_pulling(bot)
+	held_since = world.time
+	log_line("cuffed and taken by the arm at [cuffed_at.x],[cuffed_at.y]")
+
+/datum/bot_scenario/blockers/cuffed_led/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!holder)
+		return BOT_GYM_PENDING
+	if(bot.pulledby != holder)
+		fail_reason = "got out of the officer's hold, at [bot.x],[bot.y]"
+		return BOT_GYM_FAIL
+	if(get_turf(bot) != cuffed_at)
+		fail_reason = "walked on in the officer's hold"
+		return BOT_GYM_FAIL
+	if(world.time - held_since >= 5 SECONDS)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/cuffed_led/release_run()
+	UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
+	return ..()
+
+/// In with another prisoner: the officer takes the new one past the tile just inside the door (bot_free_cell_turf(), security_patrol.dm).
+/datum/bot_scenario/bm5sec/escort/shared_cell
+	name = "brig: in with another prisoner, the new one is taken in past the tile inside the door"
+	desc = "Every officer that took Jean Kovac to a cell somebody was already in walked to the free tile beside the locker, which was the one just inside the door: the prisoner a step behind was on the door's own tile, outside the cell, and booking them failed \"isn't inside Cell 2\". A cell with one prisoner at the back and the locker in the corner: the new prisoner must be booked inside."
+	time_limit = 60 SECONDS
+	layout = list(
+		"#########",
+		"#BC..i..#",
+		"####d####",
+		"###...###",
+		"###O.l###",
+		"#########")
+	var/mob/living/carbon/human/occupant
+
+/datum/bot_scenario/bm5sec/escort/shared_cell/post_spawn()
+	..()
+	var/datum/bot_wanted/W = GLOB.bot_security_wanted[WEAKREF(prisoner)]
+	W.crime = "Theft" //not in for violence: shared cells are for those (find_cell_to_share())
+	occupant = stand_in(first_marker("O"), "Olly Occupant")
+	timer.set_timer(10 MINUTES)
+	timer.timer_start()
+	GLOB.bot_brig_sentences[timer] = WEAKREF(occupant)
+
+/datum/bot_scenario/bm5sec/escort/shared_cell/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("can't process them there"))
+		fail_reason = "the prisoner was left on the door's tile, outside the cell"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("brig_prisoner succeeded") && (get_turf(prisoner) in bot_get_cell_interior(timer)))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/escort/shared_cell/check_at_the_end()
+	fail_reason = "never booked the prisoner ([goal_attempts] walks)"
+	return BOT_GYM_FAIL
+
+/// Sat on a chair in its cuffs: the officer gets it up before taking it by the arm (grab_patient, goals/treat_patient.dm).
+/datum/bot_scenario/bm5sec/escort/on_a_chair
+	name = "brig: a cuffed prisoner sat on a chair is got up before being led off"
+	desc = "Jean Kovac sat down on a chair in the Brig hall in its cuffs, and six officers in turn took it by the arm and walked off, the chair fixed down and it in it: \"let go of Jean Kovac: buckled to the chair\". The prisoner is sat on a chair outside an empty cell: the officer must get them up and into the cell."
+	time_limit = 40 SECONDS
+
+/datum/bot_scenario/bm5sec/escort/on_a_chair/post_spawn()
+	..()
+	var/obj/structure/chair/C = new(get_turf(prisoner))
+	C.buckle_mob(prisoner, TRUE)
+
+/datum/bot_scenario/bm5sec/escort/on_a_chair/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("brig_prisoner succeeded") && (get_turf(prisoner) in bot_get_cell_interior(timer)))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec/escort/on_a_chair/check_at_the_end()
+	fail_reason = "never got the prisoner off the chair and into the cell ([goal_attempts] walks)"
+	return BOT_GYM_FAIL
+
+/// A way of making something that went nowhere isn't planned on for the next dish (engine_ways_resting, goals/recipe_engine.dm cook_drive).
+/datum/bot_scenario/kitchen/stocked/butter/way_rests
+	name = "blockers: a cook whose butter went nowhere doesn't plan the next dish on the same butter"
+	desc = "Sasha Brennan's grinder wouldn't make butter: Pig in a Blanket was given up on it, and Butter Biscuit was planned on the same grinder butter at once and given up twice in three seconds (Bot Shift blockers13 run10). In the butter kitchen the cook plans Buttered Toast; with the grinder's butter just given up, there must be no way to it."
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/kitchen/stocked/butter/way_rests/make_goal()
+	return null
+
+/datum/bot_scenario/kitchen/stocked/butter/way_rests/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_dish/dish = the_dish(dish_name)
+	var/obj/structure/table/prep = brain.find_prep_table()
+	if(!dish || !prep)
+		fail_reason = "no dish or no prep table"
+		return BOT_GYM_FAIL
+	if(!brain.engine_next_action(dish, prep))
+		fail_reason = "no way to Buttered Toast at all (the test isn't testing)"
+		return BOT_GYM_FAIL
+	if(!("engine_ways_resting" in brain.vars))
+		fail_reason = "a way that went nowhere isn't remembered (engine_ways_resting)"
+		return BOT_GYM_FAIL
+	var/list/resting = list()
+	for(var/datum/bot_way/W as anything in bot_ways_for(/obj/item/reagent_containers/food/snacks/butter))
+		resting[W] = world.time + 5 MINUTES
+	if(!length(resting))
+		fail_reason = "no way to make butter known"
+		return BOT_GYM_FAIL
+	brain.vars["engine_ways_resting"] = resting
+	var/datum/bot_cook_action/A = brain.engine_next_action(dish, prep)
+	brain.vars["engine_ways_resting"] = null
+	if(A)
+		fail_reason = "planned Buttered Toast again with its butter given up: [A.desc]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// A nearly full bag is cleared before the extractor puts the packets out (room_for_packets, goals/plant_breeding.dm).
+/datum/bot_scenario/botany/bm2/keeps_best/full_bag
+	name = "blockers: a botanist with a full bag clears it before taking seeds, not juggling the packets"
+	desc = "Reese Tanaka's bag was full and both hands taken: each packet the extractor put out set the last one down for a moment (85 packet set-downs in three shifts of blockers13), and the bag was cleared on the way out. The same three trays with the bag and both pockets full of salt shakers, a table to clear them onto and a can in hand: no packet set down, and the best tray's seeds kept."
+	layout = list(
+		"###############",
+		"#B...........t#",
+		"#.H..H..H.....#",
+		"#.............#",
+		"#.N..Z..K..u..#",
+		"###############")
+
+/datum/bot_scenario/botany/bm2/keeps_best/full_bag/post_spawn()
+	..()
+	// Full to the last slot, so a packet won't go in it: a nearly full bag still took the packets, and the test passed without the fix.
+	var/obj/item/storage/backpack = bot.get_item_by_slot(ITEM_SLOT_BACK)
+	for(var/n in 1 to 40)
+		var/obj/item/salt = new /obj/item/reagent_containers/food/condiment/saltshaker(bot)
+		if(!SEND_SIGNAL(backpack, COMSIG_TRY_STORAGE_INSERT, salt, null, TRUE))
+			qdel(salt)
+			break
+	bot.equip_to_slot_or_del(new /obj/item/reagent_containers/food/condiment/saltshaker(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/reagent_containers/food/condiment/saltshaker(bot), ITEM_SLOT_RPOCKET)
+	bot.put_in_hands(new /obj/item/reagent_containers/food/drinks/soda_cans/cola(get_turf(bot)))
+
+/datum/bot_scenario/botany/bm2/keeps_best/full_bag/botany_check()
+	for(var/line in transcript)
+		if(findtext(line, "seeds down for a moment"))
+			fail_reason = "set a seed packet down to take the next: [line]"
+			return BOT_GYM_FAIL
+	return ..()
+
+/// Time served on the Hippie map: out by the cell's trapdoor and its chute (goals/security_custody.dm leave_by_trapdoor), the user's
+/// ruling of 2026-12-04, "Trapdoor, else escort".
+/datum/bot_scenario/duty/trapdoor_release
+	name = "brig: at time served a prisoner steps onto the cell's open trapdoor and rides the chute out"
+	desc = "Every Hippie cell has a trapdoor on its timer, opening with the door when the sentence ends; its chute comes out in the hallway outside Security. A released traitor walked back into its cell, was shut in and tried for every firesuit on the station from in there, 98 times in 19.8 minutes (ev1204 run3, Alexis Byrne). A prisoner in a cell whose timer runs out, door and trapdoor opening together: it goes down the trapdoor and comes out of the chute."
+	job = "Assistant"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#i...o..#",
+		"###d#####",
+		"###.Bq###",
+		"###..l###",
+		"#########")
+	var/obj/machinery/door_timer/timer
+	var/obj/machinery/disposal/trapdoor/trap
+	var/obj/structure/disposaloutlet/outlet
+
+/datum/bot_scenario/duty/trapdoor_release/setup()
+	duty_type = text2path("/datum/bot_duty/leave_by_trapdoor") //by name: a build without the fix has no such duty
+	var/id = "gymtrap[rand(1, 99999)]"
+	var/obj/machinery/door/window/brigdoor/door = new(first_marker("d"))
+	door.dir = SOUTH
+	door.id = id
+	place("d", door)
+	var/obj/structure/closet/secure_closet/brig/locker = new(first_marker("l"))
+	locker.id = id
+	place("l", locker)
+	// The chute: a trunk under the trapdoor, a pipe up through the wall, and a trunk and outlet in the hall, as hippiestation.dmm has it
+	var/turf/trap_turf = first_marker("q")
+	var/obj/structure/disposalpipe/trunk/under = new(trap_turf)
+	under.setDir(NORTH)
+	under.dpdir = NORTH //worked out from dir at init, and init's dir was the default
+	var/obj/structure/disposalpipe/segment/through = new(get_step(trap_turf, NORTH))
+	through.setDir(NORTH)
+	through.dpdir = NORTH | SOUTH
+	var/turf/out_turf = first_marker("o")
+	var/obj/structure/disposalpipe/trunk/out_trunk = new(out_turf)
+	out_trunk.setDir(SOUTH)
+	out_trunk.dpdir = SOUTH
+	outlet = new(out_turf)
+	outlet.setDir(EAST)
+	outlet.target = get_ranged_target_turf(outlet, EAST, 10)
+	place("o", outlet)
+	trap = new(trap_turf)
+	trap.id = id
+	place("q", trap)
+	timer = new(first_marker("i"))
+	timer.id = id
+	timer.targets = list(door, locker, trap)
+	timer.stat &= ~BROKEN
+	place("i", timer)
+
+/datum/bot_scenario/duty/trapdoor_release/post_spawn()
+	..()
+	give_job_id()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/under/rank/prisoner(bot), ITEM_SLOT_ICLOTHING)
+	timer.set_timer(3 SECONDS)
+	timer.timer_start() //served the rest already: three seconds left
+
+/datum/bot_scenario/duty/trapdoor_release/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(timer.timing)
+		return BOT_GYM_PENDING
+	var/turf/here = get_turf(bot)
+	if(!isturf(bot.loc) || (here in bot_get_cell_interior(timer)))
+		return BOT_GYM_PENDING
+	if(!bot_transcript_said("out by the trapdoor"))
+		fail_reason = "left the cell by its door, not the trapdoor, at [here.x],[here.y]"
+		return BOT_GYM_FAIL
+	if(get_dist(here, outlet) > 6)
+		fail_reason = "down the trapdoor but not out of the chute: at [here.x],[here.y]"
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/trapdoor_release/release_run()
+	if(trap)
+		GLOB.bot_open_trapdoors -= get_turf(trap)
+	return ..()
+
+/datum/bot_scenario/duty/trapdoor_release/things_back
+	name = "brig: a prisoner doesn't wait out its time on the cell's trapdoor, and has its things back before it goes down it"
+	desc = "An assistant stood on Cell 1's trapdoor as her time ran out, went down the chute the moment it opened with the locker just open, and was counted as having her things back: the PDA with her ID in it lay on the cell floor for the rest of the shift, and Hydroponics' doors stayed shut to her (Bot Shift ev1204 run1, Sasha Brennan). Put in the cell on the trapdoor, its ID in the cell locker, left to itself: off the trapdoor while it serves, its ID back out of the locker at time served, then down the chute."
+	time_limit = 60 SECONDS
+	var/obj/item/card/id/card
+
+/datum/bot_scenario/duty/trapdoor_release/things_back/post_spawn()
+	..()
+	timer.set_timer(20 SECONDS)
+	var/obj/structure/closet/secure_closet/brig/locker = first_placed("l")
+	card = bot.wear_id
+	if(card && locker)
+		bot.temporarilyRemoveItemFromInventory(card, TRUE)
+		card.forceMove(locker)
+		bot_note_confiscated(bot, card, ITEM_SLOT_ID, locker)
+	bot.forceMove(get_turf(trap)) //where the officer left it
+	brain.gym_scripted = FALSE //its own duties: off the trapdoor, its things back at time served, then down it
+
+/datum/bot_scenario/duty/trapdoor_release/things_back/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(timer.timing || !isturf(bot.loc))
+		return BOT_GYM_PENDING
+	var/turf/here = get_turf(bot)
+	if(here in bot_get_cell_interior(timer))
+		return BOT_GYM_PENDING
+	if(QDELETED(card) || !(card in bot.GetAllContents()))
+		fail_reason = "out of the cell at [here.x],[here.y] without its ID (left in [card?.loc])"
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("out by the trapdoor"))
+		fail_reason = "left the cell by its door, not the trapdoor, at [here.x],[here.y]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

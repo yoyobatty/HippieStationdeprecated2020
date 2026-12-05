@@ -478,6 +478,46 @@
 		return BOT_GYM_FAIL
 	return get_turf(bot) == first_marker("G") ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Slipped on a peel it didn't see (bot_hazards.dm human/slip()): it knows it's there after, and steps round it on the way back.
+/datum/bot_scenario/banana_peel/slipped_once
+	name = "footing: down once on a peel it missed, it steps round the same peel on the way back"
+	desc = "An officer walking a prisoner went down on the same banana peel four times in three seconds, the prisoner let go each time, and gave up on taking them in (Bot Shift fin1205b run4, Harper Nwosu): a look that missed the peel stood for 30 seconds, slip or no slip. Here it never sees a peel: down the corridor it goes on to it, and back the other way it goes round."
+	time_limit = 40 SECONDS
+	var/downs = 0
+	var/was_down = FALSE
+	var/turned_back = FALSE
+
+/datum/bot_scenario/banana_peel/slipped_once/post_spawn()
+	brain.footing_attention = 0
+
+/datum/bot_scenario/banana_peel/slipped_once/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!(bot.mobility_flags & MOBILITY_STAND))
+		if(!was_down)
+			downs++
+			was_down = TRUE
+			log_line("down on the peel ([downs])")
+	else
+		was_down = FALSE
+	if(downs >= 2)
+		fail_reason = "down on the same peel [downs] times"
+		return BOT_GYM_FAIL
+	var/turf/here = get_turf(bot)
+	if(!turned_back)
+		if(here != first_marker("G"))
+			return BOT_GYM_PENDING
+		if(!downs)
+			fail_reason = "SETUP: didn't go down on the peel the first time, so this proves nothing"
+			return BOT_GYM_FAIL
+		turned_back = TRUE
+		var/datum/bot_goal/gym_reach/back = new
+		back.target = first_marker("B")
+		brain.assign_goal(back)
+		log_line("at the end of the corridor: back the way it came")
+		return BOT_GYM_PENDING
+	return here == first_marker("B") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
 /// A wet floor right across the way: walked over, not run.
 /datum/bot_scenario/banana_peel/wet_floor
 	name = "footing: a wet floor right across the way is walked over, not run across"

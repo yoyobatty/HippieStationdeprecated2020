@@ -55,6 +55,22 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	var/list/vendor_blocked
 	var/meals_eaten = 0
 	var/drinks_drunk = 0
+	/// "You don't feel like eating any more junk food at the moment!" (snacks/attack()): told that, it leaves junk food alone till this
+	/// time, or till it would go down again (sick_of_junk()).
+	var/sick_of_junk_until = 0
+	/// Told by the bartender it can't get in here (goals/bartender.dm): no drink asked to be brought over before this.
+	var/no_drinks_brought_until = 0
+
+/// Junk food won't go down just now: the game refuses it to anybody whose satiety is low and isn't starving, and it has been told so
+/// once. A cargo tech bought beef jerky, was refused it and tried the same jerky again every few minutes, 13.8 minutes of it (Bot Shift
+/// blockers13 run1, Cam Oyelaran).
+/datum/bot_brain/proc/sick_of_junk()
+	if(world.time >= sick_of_junk_until)
+		return FALSE
+	if(owner.satiety >= -150 || owner.nutrition <= NUTRITION_LEVEL_STARVING + 50 || HAS_TRAIT(owner, TRAIT_VORACIOUS))
+		sick_of_junk_until = 0 //it would go down now
+		return FALSE
+	return TRUE
 
 /// Below the nutrition at which this bot starts thinking about food (its own hunger_point, 240-320).
 /datum/bot_brain/proc/is_peckish()
@@ -74,6 +90,8 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 /// Whether this is something to eat as it comes: it has something in it, isn't a raw ingredient (GLOB.bot_inedible_food) and isn't in a box of ingredients or a bag of produce.
 /datum/bot_brain/proc/is_edible_now(obj/item/reagent_containers/food/snacks/F)
 	if(QDELETED(F) || !F.reagents?.total_volume || is_type_in_typecache(F, GLOB.bot_inedible_food))
+		return FALSE
+	if(F.junkiness && sick_of_junk())
 		return FALSE
 	// Not out of a box of ingredients or a bag of produce - that's somebody's work, their own included.
 	return !istype(F.loc, /obj/item/storage/box/ingredients) && !istype(F.loc, /obj/item/storage/bag)
@@ -106,8 +124,13 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 /// shift, two dozen meals given up a shift, with nothing in the log to say why (the machine's "You do not possess the funds").
 /datum/bot_brain/proc/vendor_fare(obj/machinery/vending/V, base_type)
 	. = list()
+	var/no_junk = ispath(base_type, /obj/item/reagent_containers/food/snacks) && sick_of_junk()
 	for(var/datum/data/vending_product/R in V.product_records)
 		if(R.amount > 0 && ispath(R.product_path, base_type) && can_afford_from(V, R.product_path)) //bot_knowledge.dm
+			if(no_junk)
+				var/obj/item/reagent_containers/food/snacks/S = R.product_path
+				if(initial(S.junkiness))
+					continue
 			. += R
 
 /// The nearest working machine of one of vendor_types with something of base_type to sell.
@@ -162,7 +185,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	interval_max = 200
 
 /datum/bot_duty/eat_when_hungry/try_start(datum/bot_brain/bot)
-	if(!bot.is_hungry() || world.time < bot.meal_retry_time)
+	if(!bot.is_hungry() || world.time < bot.meal_retry_time || !bot.mouth_covers())
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/have_meal())
 
@@ -173,7 +196,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	interval_max = 300
 
 /datum/bot_duty/eat_when_peckish/try_start(datum/bot_brain/bot)
-	if(!bot.is_peckish() || world.time < bot.meal_retry_time)
+	if(!bot.is_peckish() || world.time < bot.meal_retry_time || !bot.mouth_covers())
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/have_meal())
 
@@ -184,7 +207,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	interval_max = 4200
 
 /datum/bot_duty/have_a_drink/try_start(datum/bot_brain/bot)
-	if(!prob(40 + bot.sociability * 40))
+	if(!prob(40 + bot.sociability * 40) || !bot.mouth_covers())
 		return FALSE
 	if(bot.radio_a_drink_order())
 		return FALSE //it'll be brought over (goals/bartender_extras.dm)
@@ -204,7 +227,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 /// Somebody at work a long way from the bar, with a bartender on shift: a drink asked for over the radio, to be brought over, a third of
 /// the time. Nobody did in the w1a batch: every one of the bar's 27 orders was said at the bar.
 /datum/bot_brain/proc/radio_a_drink_order()
-	if(gym_run || !prob(35) || owner.drunkenness >= 20 || !bot_on_duty(list("Bartender"), owner) || !has_headset())
+	if(gym_run || world.time < no_drinks_brought_until || !prob(35) || owner.drunkenness >= 20 || !bot_on_duty(list("Bartender"), owner) || !has_headset())
 		return FALSE
 	if(!is_my_department(get_area(owner)) || istype(get_area(owner), /area/crew_quarters/bar))
 		return FALSE
@@ -228,6 +251,10 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	var/obj/item/reagent_containers/food/snacks/food
 	/// A dish brought over to it: that one, beside it
 	var/obj/item/reagent_containers/food/snacks/given
+	/// What it had was junk food and wouldn't go down (sick_of_junk()): off for something proper, not a wait.
+	var/junk_refused = FALSE
+	/// Something over its mouth that wouldn't come off (mouth_covers()): not the machine's fault, nor the dish's - a wait, then.
+	var/mouth_stays_covered = FALSE
 
 /datum/bot_goal/have_meal/resolve_target(datum/bot_brain/bot)
 	if(given && !QDELETED(given) && isturf(given.loc) && get_dist(bot.owner, given) <= 2)
@@ -269,6 +296,12 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	return list(S)
 
 /datum/bot_goal/have_meal/on_give_up(datum/bot_brain/bot)
+	if(junk_refused)
+		bot.meal_retry_time = world.time + 10 SECONDS //not the machine's fault, nor that there's nothing about: something that isn't junk
+		return
+	if(mouth_stays_covered)
+		bot.meal_retry_time = world.time + 2 MINUTES
+		return
 	// A dish or a machine it couldn't get to: that's left alone for a while and it tries for something else. Anything
 	// else failing means there's nothing to be had just now.
 	if((istype(target, /obj/item) && isturf(target.loc)) || istype(target, /obj/machinery/vending))
@@ -297,6 +330,45 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		bot_log(bot, "eating [food]")
 	return !!food
 
+/// Everything over its mouth that has to come off before anything goes down: the mask and the hat or helmet both, as is_mouth_covered()
+/// counts them. An empty list if the mouth's clear; null if not all of it can come off (air it can't breathe, or one that won't), so none
+/// of it's taken off for nothing. A breath mask off and a hardsuit helmet still over the mouth put nothing down, and the EVA gear-up had the
+/// mask straight back on: 286 meals given up that way in one batch, a gas mask under a hat that covers the mouth 71 more (Bot Shift
+/// fin1205; Jordan Blake, Skyler Voss).
+/datum/bot_brain/proc/mouth_covers()
+	if(!owner.is_mouth_covered())
+		return list()
+	if(!turf_air_is_breathable(get_turf(owner))) //goals/refill_internals.dm
+		return null
+	. = list()
+	var/obj/item/mask = owner.wear_mask
+	if(mask && (mask.flags_cover & MASKCOVERSMOUTH))
+		. += mask
+	var/obj/item/hat = owner.head
+	if(hat && (hat.flags_cover & HEADCOVERSMOUTH))
+		. += hat
+	for(var/obj/item/I in .)
+		if(HAS_TRAIT(I, TRAIT_NODROP))
+			return null
+
+/// Takes off one of the things over its mouth to eat or drink, as a person does, in air it can breathe: the hat or helmet first, the mask
+/// under it on the next click (the eating step comes back for it). Nothing goes down through it: a miner in the mining base with the explorer
+/// mask it had put on for Lavaland gave up its meal six times in eleven minutes, the cheesie honkers in hand each time (Bot Shift ev1204
+/// run5, Quinn Larsen). A hardsuit's helmet goes back into the suit, as its own button does it. TRUE if that one came off.
+/datum/bot_brain/proc/uncover_mouth_for(obj/item/what)
+	var/list/covers = mouth_covers()
+	if(!length(covers))
+		return FALSE
+	var/obj/item/cover = covers[length(covers)]
+	bot_log(src, "taking off [cover] for [what]")
+	var/obj/item/clothing/suit/space/hardsuit/suit = owner.wear_suit
+	if(istype(suit) && suit.suittoggled && suit.helmet == cover)
+		telemetry_shortcut("toggle helmet", suit, null)
+		suit.ToggleHelmet()
+	else
+		swap_out_worn(cover, null)
+	return owner.head != cover && owner.wear_mask != cover
+
 /datum/bot_step/paced/eat_food/do_click(datum/bot_brain/bot)
 	if(QDELETED(food) || !food.reagents?.total_volume || bites >= 40)
 		return FALSE
@@ -304,10 +376,25 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		return FALSE
 	if(!bot.ready_in_hand(food))
 		return FALSE
+	if(bot.owner.is_mouth_covered())
+		if(bites || !bot.uncover_mouth_for(food))
+			var/datum/bot_goal/have_meal/G = bot.current_goal
+			if(istype(G))
+				G.mouth_stays_covered = TRUE
+			return FALSE
+		wait_for = 5
+		return TRUE
 	var/before = food.reagents.total_volume
 	bot.use_item_on(food, bot.owner)
 	if(!QDELETED(food) && food.reagents?.total_volume >= before)
-		return FALSE //wouldn't go down (too full, or something over the mouth)
+		var/mob/living/carbon/me = bot.owner
+		if(food.junkiness && me.satiety < -150 && me.nutrition > NUTRITION_LEVEL_STARVING + 50 && !HAS_TRAIT(me, TRAIT_VORACIOUS))
+			bot.sick_of_junk_until = world.time + 10 MINUTES
+			var/datum/bot_goal/have_meal/G = bot.current_goal
+			if(istype(G))
+				G.junk_refused = TRUE
+			bot_log(bot, "don't feel like any more junk food - something proper next time")
+		return FALSE //wouldn't go down (too full, sick of junk food, or something over the mouth)
 	bites++
 	wait_for = rand(6, 14) //chewing
 	return TRUE
@@ -397,6 +484,11 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		if(!drink.is_drainable())
 			return FALSE
 		wait_for = rand(5, 10)
+		return TRUE
+	if(bot.owner.is_mouth_covered())
+		if(gulps || !bot.uncover_mouth_for(drink))
+			return FALSE
+		wait_for = 5
 		return TRUE
 	var/before = drink.reagents.total_volume
 	bot.use_item_on(drink, bot.owner)

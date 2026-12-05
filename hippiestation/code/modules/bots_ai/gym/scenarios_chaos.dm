@@ -18,6 +18,8 @@
 	var/griefer_name = "Griff Griefer"
 	/// What the griefer's job says, if anything.
 	var/griefer_job
+	/// When grief() ran: two seconds after post_spawn() on a quiet server, later on a busy one
+	var/grieved_at
 
 /datum/bot_scenario/griefed/issue_goal()
 	return
@@ -28,7 +30,15 @@
 		griefer.mind_initialize()
 		griefer.mind.assigned_role = griefer_job
 	griefer.setDir(get_dir(griefer, bot))
-	addtimer(CALLBACK(src, PROC_REF(grief)), 2 SECONDS)
+	addtimer(CALLBACK(src, PROC_REF(start_grief)), 2 SECONDS)
+
+/// Not on a run already judged: release_run() (bot_gym.dm) has let go of its griefer and markers by then, and grief() ran into
+/// null.ChangeTurf() and null.Unconscious() (two cyborg runs judged inside two seconds, full gym 2026-12-05).
+/datum/bot_scenario/griefed/proc/start_grief()
+	if(result != BOT_GYM_PENDING)
+		return
+	grief()
+	grieved_at = world.time
 
 /// What the griefer does, once, a couple of seconds in.
 /datum/bot_scenario/griefed/proc/grief()
@@ -760,6 +770,27 @@
 /datum/bot_scenario/duty/repair/gone_entirely/post_spawn()
 	..()
 	window_spot = locate(first_marker("B").x + 5, first_marker("B").y, first_marker("B").z)
+	bot_note_wreckage(new /obj/structure/window/fulltile(window_spot))
+	var/obj/structure/window/W = locate() in window_spot
+	qdel(W)
+
+/// Bot Shift ev1204 run2: a Chief Engineer after glass for a window picked up the nearest, a single sheet, and gave the repair up when it got
+/// back with it, four windows running (Perry Nakata). One sheet lies close by, five further off: it fetches enough and puts the window in.
+/datum/bot_scenario/duty/repair/single_sheet_nearby
+	name = "repairs: a window takes two sheets of glass, so not the single one lying nearest"
+	desc = "No glass on it. One sheet of glass on the floor beside it, a stack of five at the far end, the grille left where the window was. It fetches enough for the window and puts it in."
+	kit_backpack = list(/obj/item/stack/rods/fifty)
+	layout = list(
+		"##############",
+		"#a.B.....g..b#",
+		"#............#",
+		"##############")
+
+/datum/bot_scenario/duty/repair/single_sheet_nearby/post_spawn()
+	..()
+	brain.note_seen(new /obj/item/stack/sheet/glass(first_marker("a"), 1)) //seen both: the arena's too dark for its look round
+	brain.note_seen(new /obj/item/stack/sheet/glass(first_marker("b"), 5))
+	window_spot = first_marker("g")
 	bot_note_wreckage(new /obj/structure/window/fulltile(window_spot))
 	var/obj/structure/window/W = locate() in window_spot
 	qdel(W)

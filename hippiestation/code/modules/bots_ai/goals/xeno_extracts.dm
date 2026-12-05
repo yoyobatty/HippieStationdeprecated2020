@@ -174,8 +174,19 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 	went_at = world.time
 	return FALSE
 
+/// The last walk or fetch was for the same thing and found no way there at all: not set off on again, the errand ends. A bartender behind
+/// its bar took empties back to a gambling table it had no way to, gave up the walk and set off on it again five times in a second
+/// (Bot Shift ev1204 run12, Micah Pemberton, twice).
+/datum/bot_step/staged/proc/no_way_again(datum/bot_brain/bot, atom/A)
+	if(went_for != REF(A) || !bot.no_way_to(A))
+		return FALSE
+	bot_log(bot, "no way to [A] - leaving it")
+	return TRUE
+
 /// Walk to something, as part of a stage: PENDING while it's on its way.
 /datum/bot_step/staged/proc/go_to(datum/bot_brain/bot, atom/A)
+	if(no_way_again(bot, A))
+		return GOAL_STEP_FAIL
 	if(too_soon_again(bot, A))
 		return again(bot, 2 SECONDS)
 	if(++tries > 6)
@@ -197,6 +208,8 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 
 /// Fetch an item lying somewhere into its hands or bag, as part of a stage.
 /datum/bot_step/staged/proc/fetch(datum/bot_brain/bot, obj/item/I)
+	if(no_way_again(bot, I))
+		return GOAL_STEP_FAIL
 	if(too_soon_again(bot, I))
 		return again(bot, 2 SECONDS)
 	if(++tries > 6)

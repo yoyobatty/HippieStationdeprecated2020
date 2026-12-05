@@ -8,6 +8,9 @@
 	var/lawful_tries = 6
 	/// Only one with nothing in it: a beaker for a fresh brew, not the one somebody left half full on the side
 	var/empty_only = FALSE
+	/// A stack: only one with at least this many in it. A Chief Engineer after glass for a window (two sheets) picked up the nearest, a
+	/// single sheet, and gave the repair up on getting back with it, four windows running (Bot Shift ev1204 run2, Perry Nakata).
+	var/min_amount = 0
 
 /// Whether a place to get one is somewhere this bot can stand: assign_goal() (bot_goals.dm) turns down anything in air it can't
 /// breathe, and it turned down the whole fetch for the nearest one. A doctor after a scalpel for somebody on the floor was told the
@@ -35,6 +38,10 @@
 /datum/bot_goal/acquire_item_type/proc/will_do(obj/item/I)
 	if(!bot_counts_as(I.type, item_type))
 		return FALSE
+	if(min_amount && istype(I, /obj/item/stack))
+		var/obj/item/stack/S = I
+		if(S.get_amount() < min_amount)
+			return FALSE
 	return !empty_only || !I.reagents?.total_volume
 
 // Picks the NEAREST reachable-looking candidate on the bot's own z-level, not just the

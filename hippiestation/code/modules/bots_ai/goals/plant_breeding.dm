@@ -1039,7 +1039,23 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	target = bot.find_seed_extractor()
 
 /datum/bot_goal/botany_project_errand/breed_select/get_strategies(datum/bot_brain/bot)
-	return errand(list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/breed_select()))
+	return errand(list(new /datum/bot_step/room_for_packets(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/breed_select()))
+
+/// The bag cleared out before the packets come, not after: with it nearly full and both hands taken, each packet the extractor put out set
+/// the last one down "for a moment" to be picked up, five times for six packets, and the bag was cleared on the way out (Bot Shift
+/// blockers13 run1, Reese Tanaka: 85 packet set-downs in three shifts, most of them here).
+/datum/bot_step/room_for_packets
+	var/asked = FALSE
+
+/datum/bot_step/room_for_packets/execute(datum/bot_brain/bot)
+	if(asked || !bot.bag_nearly_full())
+		return GOAL_STEP_SUCCESS
+	asked = TRUE
+	var/datum/bot_goal/clear_bag/out = bot.clear_bag_goal()
+	if(out && bot.suspend_goal_for(out))
+		bot_log(bot, "no room on me for the seed packets - clearing out my bag first")
+		return GOAL_STEP_PENDING
+	return GOAL_STEP_SUCCESS
 
 /datum/bot_goal/botany_project_errand/breed_select/on_give_up(datum/bot_brain/bot)
 	if(bot.botany_line)
@@ -1104,6 +1120,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 			continue
 		if(bot.take_botany_item(S))
 			got += S
+			wait_for = rand(4, 8) //a beat before the next pick-up: the packet and the next crop in the same breath was the gym's pickup_burst tell
 		return TRUE
 	if(length(got) >= need)
 		return FALSE

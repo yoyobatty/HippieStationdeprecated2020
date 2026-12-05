@@ -601,6 +601,11 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	/// Where a raid found no way to what it was after -> until when it isn't tried again. A greytider set off for the electrical
 	/// toolbox on the AI satellite, out in space, 44 times in a batch, and gave up at the end of the route search each time.
 	var/list/raid_unreachable
+	/// Until when there's no screwdriver and multitool it can get (ensure_raid_tools found none on the way): till then a raid picks only
+	/// what it can get to without hacking a door. Four greytiders in one shift picked gloves behind Engineering's doors over and over, as if
+	/// they'd fetch the tools on the way, found none to fetch, and gave up at the route search each time (Bot Shift ev1204 run3, Val
+	/// Castillo: 10 give-ups in 25 minutes).
+	var/raid_kit_out_of_reach_until = 0
 
 /datum/bot_goal/tide/raid/New(wanted)
 	. = ..()
@@ -663,8 +668,9 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	var/simulated_only = !can_path_through_space()
 	begin_reach_scope()
 	. = FALSE
-	// As it will be once it has a screwdriver and a multitool: those are fetched after this, on the way (ensure_raid_tools)
-	pathing_assume_hack_kit = TRUE
+	// As it will be once it has a screwdriver and a multitool: those are fetched after this, on the way (ensure_raid_tools). Not when
+	// there were none to fetch lately (raid_kit_out_of_reach_until).
+	pathing_assume_hack_kit = world.time >= raid_kit_out_of_reach_until
 	for(var/turf/D in (adjacent_turf_candidates(T) + T))
 		if(length(bot_path_to(D, /turf/proc/bot_weighted_distance, /turf/proc/bot_reachable_permissive, id_card, simulated_only)))
 			. = TRUE
@@ -719,6 +725,17 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 		bot_log(bot, "no screwdriver and multitool to be had for [bot.current_goal?.target] - leaving the door alone")
 		bot.next_door_work = world.time + 20 MINUTES //nothing to do it with: not thought of again for a good while (nine tries a shift at five minutes)
 		return GOAL_STEP_FAIL
+	// A raid picked what it's after as if it would have both (could_break_in_to()). Without them, and no way there by its own doors,
+	// it's off: the place is left alone for a while, and so are other places only a hacked door leads to (raid_kit_out_of_reach_until).
+	var/datum/bot_goal/tide/raid/R = bot.current_goal
+	if(istype(R) && R.target && !(bot.can_eventually_provide_tool(/obj/item/screwdriver) && bot.find_carried_tool(/obj/item/multitool)))
+		bot.raid_kit_out_of_reach_until = world.time + 10 MINUTES
+		if(!bot.could_break_in_to(R.target))
+			bot_log(bot, "no screwdriver and multitool to be had, and no way to [R.target] without them - leaving it be")
+			var/turf/T = get_turf(R.target)
+			if(T)
+				LAZYSET(bot.raid_unreachable, T, world.time + 10 MINUTES)
+			return GOAL_STEP_FAIL
 	return GOAL_STEP_SUCCESS
 
 /datum/bot_goal/tide/raid/on_give_up(datum/bot_brain/bot)

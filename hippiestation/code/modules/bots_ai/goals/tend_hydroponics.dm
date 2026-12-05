@@ -548,8 +548,12 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /datum/bot_brain/proc/find_botany_vendor(vendor_type, list/product_types)
 	var/obj/machinery/vending/best
 	var/best_dist
+	// No card with an account on it, no buying from the station's machines (they say "No card found."): a botanist whose ID was at the HoP's
+	// desk for a job transfer went to the NutriMax four times in two minutes to be turned down (Bot Shift ev1204 run7, Jean Kovac)
+	var/obj/item/card/id/card = owner.get_idcard(TRUE)
+	var/can_pay = !!card?.registered_account
 	for(var/obj/machinery/vending/V as anything in bot_instances_of(vendor_type))
-		if(!botany_in_reach(V) || V.panel_open || (V.stat & (BROKEN|NOPOWER)))
+		if(!botany_in_reach(V) || V.panel_open || (V.stat & (BROKEN|NOPOWER)) || (V.onstation && !can_pay))
 			continue
 		if(!length(vendor_stock(V, product_types)))
 			continue

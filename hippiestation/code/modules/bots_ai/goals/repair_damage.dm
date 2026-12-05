@@ -136,7 +136,13 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 /// A stack this bot has on it with at least `amount` left.
 /datum/bot_brain/proc/carried_stack(stack_type, amount)
 	var/obj/item/stack/S = find_carried_tool(stack_type)
-	return S && S.get_amount() >= amount ? S : null
+	if(S && S.get_amount() >= amount)
+		return S
+	// Not only the first one found: a sheet left over from the last job came first, and the full stack just fetched wasn't looked at
+	for(var/obj/item/stack/other in owner.GetAllContents())
+		if(other != S && istype(other, stack_type) && other.get_amount() >= amount && is_carried(other))
+			return other
+	return null
 
 /// Rods if it'll need them, and glass. One trip each at most, and if there's none to be had that's the end of it.
 /datum/bot_step/get_window_materials
@@ -164,6 +170,7 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 /datum/bot_step/get_window_materials/proc/fetch(datum/bot_brain/bot, stack_type)
 	var/datum/bot_goal/acquire_item_type/get = new
 	get.item_type = stack_type
+	get.min_amount = 2 //what a window takes of either
 	get.lawful = TRUE
 	get.doing = "getting supplies for a repair"
 	return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL

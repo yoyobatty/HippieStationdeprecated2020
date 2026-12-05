@@ -91,7 +91,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/game/machinery/dance_machine.dm (buttons pressed with nothing there: guards, testkit fuzz_ui)
 ## code/game/machinery/doors/airlock.dm
 ## code/game/machinery/doors/airlock_types.dm !Should be modularized. Can be done easily.
-## code/game/machinery/doors/brigdoors.dm
+## code/game/machinery/doors/brigdoors.dm (trapdoors; a cell door open for an ID when the sentence ends stays open)
 ## code/game/machinery/flasher.dm
 ## code/game/machinery/launch_pad.dm (buttons pressed with nothing there: guards, testkit fuzz_ui)
 ## code/game/machinery/navbeacon.dm (buttons pressed with nothing there: guards, testkit fuzz_ui)

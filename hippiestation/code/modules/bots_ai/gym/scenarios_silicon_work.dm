@@ -94,8 +94,9 @@
 	. = ..()
 	if(. != BOT_GYM_PENDING)
 		return
+	// Once the hole's been made: "three seconds in" passed it before there was one, the grief late on a busy server (full gym 2026-12-05)
 	var/turf/T = first_marker("h")
-	if(!istype(T, /turf/open/space) && world.time > start_time + 3 SECONDS)
+	if(grieved_at && !istype(T, /turf/open/space))
 		log_line("patched: [T.type]")
 		return BOT_GYM_PASS
 
@@ -170,7 +171,7 @@
 	. = ..()
 	if(. != BOT_GYM_PENDING)
 		return
-	if(!griefer.on_fire && world.time > start_time + 3 SECONDS)
+	if(grieved_at && !griefer.on_fire) //once it's been set alight, as with the hole above
 		return BOT_GYM_PASS
 
 /datum/bot_scenario/griefed/borg/emagged/defends

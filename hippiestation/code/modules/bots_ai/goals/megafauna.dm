@@ -328,7 +328,10 @@
 	var/turf/here = get_turf(bot.owner)
 	if(!here || bot.owner.stat != CONSCIOUS || !(bot.on_lavaland() || bot.gym_run))
 		return
-	if(here != bot.stranded_at)
+	// Within a few tiles of it counts as the same spot: between walks it paces about where it's stuck. An explorer stuck on Lavaland's east side
+	// gave up fourteen times in seventeen minutes, from a different tile along the same stretch of rock each time, so it never once waited or
+	// called (Bot Shift ev1204 run12, Emery Haldane, x 176).
+	if(!bot.stranded_at || bot.stranded_at.z != here.z || get_dist(here, bot.stranded_at) > 10)
 		bot.stranded_at = here
 		bot.stranded_walks = 0
 		bot.stranded_called = FALSE

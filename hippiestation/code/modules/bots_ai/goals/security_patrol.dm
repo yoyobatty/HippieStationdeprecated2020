@@ -1320,11 +1320,13 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 		var/mob/living/carbon/human/mate = mate_ref?.resolve()
 		if(mate)
 			bot_set_criminal_status(mate, "Discharged")
+			bot_note_released(mate, T) //goals/security_custody.dm: walked out, where there's no trapdoor
 			bot_log(src, "[mate]'s sentence in [T] finished with their cellmate's - record set to Discharged")
 		var/mob/living/carbon/human/P = ref?.resolve()
 		if(!P)
 			continue
 		bot_set_criminal_status(P, "Discharged")
+		bot_note_released(P, T)
 		bot_say(owner, ":s [P.name][mate ? " and [mate.name]" : ""]'s sentence in [T.name] is up, released.")
 		bot_log(src, "[P]'s sentence in [T] finished - record set to Discharged")
 	// A cellmate whose first prisoner was taken out early (to Medbay, a trial): released on the timer like anybody
@@ -1335,7 +1337,36 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 			var/mob/living/carbon/human/mate = mate_ref?.resolve()
 			if(mate && !QDELETED(T))
 				bot_set_criminal_status(mate, "Discharged")
+				bot_note_released(mate, T)
 				bot_log(src, "[mate]'s sentence in [T] finished - record set to Discharged")
+
+/// `gone` is being taken out of cell T before its time (to the Prison Wing): if the other prisoner booked into T is still in there, the cell is
+/// theirs now, on GLOB.bot_brig_sentences as its prisoner and the timer put to their own sentence's end, as a Warden resets the timer for
+/// whoever's left. Returns them, or null with nobody else serving in there. Taken out first, Marlow Singh's 15 minutes ran on for Ollie
+/// Strand's five, and the officer stopped the timer with Ollie inside (Bot Shift ev1204 run6).
+/proc/bot_brig_hand_cell_on(obj/machinery/door_timer/T, mob/living/carbon/human/gone)
+	if(QDELETED(T))
+		return null
+	var/datum/weakref/main_ref = GLOB.bot_brig_sentences[T]
+	var/datum/weakref/mate_ref = GLOB.bot_brig_cellmates[T]
+	var/mob/living/carbon/human/main = main_ref?.resolve()
+	var/mob/living/carbon/human/mate = mate_ref?.resolve()
+	var/list/inside = bot_get_cell_interior(T)
+	var/mob/living/carbon/human/staying
+	for(var/mob/living/carbon/human/H in list(main, mate))
+		if(H != gone && H.stat != DEAD && (get_turf(H) in inside))
+			staying = H
+			break
+	if(!staying)
+		return null
+	GLOB.bot_brig_sentences[T] = WEAKREF(staying)
+	GLOB.bot_brig_cellmates -= T
+	if(T.timing && staying.bot_serving_until)
+		if(staying.bot_serving_until > world.time)
+			T.set_timer(staying.bot_serving_until - T.activation_time)
+		else
+			T.set_timer(world.time - T.activation_time) //served already: the timer ends at its next tick, and opens the door
+	return staying
 
 // ============================================================
 // Calls for help
@@ -1769,9 +1800,15 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 
 /// A tile of a cell with nobody on it (but the one being brought in), for a second prisoner (find_cell_to_share()): beside the locker if
 /// one of those is free, the cell's processing is done at the locker.
+/// Not the tile just inside the door when there's another: the officer stops there with the prisoner a step behind it, on the door's own
+/// tile, which is outside the cell (bot_get_cell_interior()), and it can't book them there. Six officers in turn failed "isn't inside
+/// Cell 2" with one prisoner (Bot Shift blockers13 run8, Jean Kovac): the locker-side tile they all picked was the one inside the door.
 /proc/bot_free_cell_turf(obj/machinery/door_timer/T, mob/living/prisoner)
 	var/obj/structure/closet/locker = bot_find_cell_locker(T)
+	var/obj/machinery/door/window/brigdoor/door = locate() in T.targets
+	var/turf/door_turf = get_turf(door)
 	var/turf/fallback
+	var/turf/by_the_door
 	for(var/turf/I in bot_get_cell_interior(T))
 		if(GLOB.bot_open_trapdoors[I] || is_blocked_turf(I, TRUE))
 			continue
@@ -1782,10 +1819,16 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 				break
 		if(someone)
 			continue
+		// Straight in from the door only, not the tiles beside it: those were skipped too, and in a small cell where all of the locker's
+		// side is along the door the officer booked the second prisoner from the far corner, nowhere near the locker for their things
+		// and the orange (gym "the only cell has a prisoner in it", 2026-12-05).
+		if(door_turf && get_dist(I, door_turf) == 1 && (I.x == door_turf.x || I.y == door_turf.y))
+			by_the_door = by_the_door || I
+			continue
 		if(locker && get_dist(I, locker) <= 1)
 			return I
 		fallback = fallback || I
-	return fallback
+	return fallback || by_the_door
 
 // The interior tile deepest from the door (preferring one next to the cell locker, where
 // confiscated items go) - the bot drags the prisoner there, then swaps places with them
@@ -2271,6 +2314,17 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		severity = rec[2]
 	var/sentence = bot_sentence_for(crime, severity)
 	bot.owner.changeNext_move(CLICK_CD_MELEE)
+	// Booked again out of another cell (went for an officer in it): that one's not theirs any more, and it's handed on to whoever's still in
+	// it. Left on the books, its timer ran out while they served in the new one, and set their record to Discharged (Bot Shift ev1204 run3,
+	// Alexis Byrne, Cell 2 then Cell 1).
+	for(var/obj/machinery/door_timer/other in GLOB.bot_brig_sentences)
+		var/datum/weakref/was = GLOB.bot_brig_sentences[other]
+		if(other != T && was?.resolve() == P && !bot_brig_hand_cell_on(other, P))
+			GLOB.bot_brig_sentences -= other
+	for(var/obj/machinery/door_timer/other in GLOB.bot_brig_cellmates)
+		var/datum/weakref/was = GLOB.bot_brig_cellmates[other]
+		if(other != T && was?.resolve() == P)
+			GLOB.bot_brig_cellmates -= other
 	if(T.timing && GLOB.bot_brig_sentences[T])
 		// In with somebody already serving (find_cell_to_share()): the timer's put up to the longer of the two, never down
 		if(sentence > T.time_left())
@@ -2286,6 +2340,7 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		T.timer_start()
 		T.update_icon()
 		GLOB.bot_brig_sentences[T] = WEAKREF(P)
+	P.bot_serving_until = world.time + sentence //their own time, if the cell's handed on to them (bot_brig_hand_cell_on())
 	bot_set_criminal_status(P, "Incarcerated")
 	bot_note_on_record(P, "[station_time_timestamp()]: brigged in [T.name] for [sentence / (1 MINUTES)] min, [crime], by [bot.owner.real_name].")
 	bot_clear_wanted(P)

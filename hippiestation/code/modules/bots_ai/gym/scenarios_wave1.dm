@@ -652,7 +652,12 @@
 	return prisoner.handcuffed ? BOT_GYM_PENDING : BOT_GYM_PASS
 
 /datum/bot_scenario/brigged/shared/on_timeout()
-	fail_reason = "Pat never went in with the first prisoner"
+	var/list/mates = GLOB.vars["bot_brig_cellmates"]
+	var/datum/weakref/ref = islist(mates) ? mates[timer] : null
+	if(ref?.resolve() != prisoner)
+		fail_reason = "Pat never went in with the first prisoner"
+	else
+		fail_reason = "in with the first prisoner, but [prisoner.handcuffed ? "still cuffed" : "not in orange"]"
 	return BOT_GYM_FAIL
 
 /datum/bot_scenario/brigged/shared/release_run()

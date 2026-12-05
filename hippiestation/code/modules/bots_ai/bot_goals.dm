@@ -661,6 +661,10 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 			return FALSE
 		GLOB.bot_work_claims[REF(goal.target)] = src
 	goal.strategies = goal.get_strategies(src)
+	// Where a break-in set off from: the way back out (break_out_the_way_it_came(), goals/greytide.dm). Not a second one from inside the first.
+	var/datum/bot_goal/tide/break_in = goal
+	if(istype(break_in) && break_in.is_break_in && (world.time >= broke_in_until || !broke_in_from))
+		broke_in_from = get_turf(owner)
 	stop_pursuit()
 	current_goal = goal
 	state = BOT_STATE_GOAL

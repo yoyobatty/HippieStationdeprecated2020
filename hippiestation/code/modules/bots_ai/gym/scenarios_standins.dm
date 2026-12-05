@@ -752,7 +752,9 @@
 		bot.put_in_inactive_hand(disk)
 
 /datum/bot_scenario/nukies/hole_up/check()
-	if(get_dist(bot, first_marker("Q")) <= 2 && brain.find_carried_tool(/obj/item/disk/nuclear))
+	// Within three, as hole_up_with_disk counts being there (goals/nuke_defence.dm): a stroll that ended three tiles off had it stay put
+	// there, and this timed out on it (gym 2026-12-05)
+	if(get_dist(bot, first_marker("Q")) <= 3 && brain.find_carried_tool(/obj/item/disk/nuclear))
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 

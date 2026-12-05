@@ -654,7 +654,7 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 		found.count = short
 	else if(depth > 0)
 		for(var/datum/bot_way/W as anything in bot_ways_for(path, blacklist))
-			if(!(W.kind in GLOB.bot_engine_kinds) || (W.product in visiting))
+			if(!(W.kind in GLOB.bot_engine_kinds) || (W.product in visiting) || LAZYACCESS(engine_ways_resting, W) > world.time)
 				continue
 			visiting += W.product
 			var/runs = CEILING(short / W.yield, 1)
@@ -1086,6 +1086,11 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	last_sig = sig
 	if(same_in_a_row >= 2)
 		bot_log(bot, "[G.dish.name]: [A.desc] isn't getting anywhere - giving it up")
+		// Nor any other dish that wants it made that way, for a while: a cook whose grinder wouldn't make butter gave up Pig in a Blanket on
+		// it, went straight on to Butter Biscuit and gave that up on the same butter twice in three seconds (Bot Shift blockers13 run10,
+		// Sasha Brennan; bm5_ev1 run8 Charlie Vasquez the same).
+		if(A.way)
+			LAZYSET(bot.engine_ways_resting, A.way, world.time + 5 MINUTES)
 		return GOAL_STEP_FAIL
 	// Both hands full and no room on it for the next thing: the bag's cleared of what it doesn't need first (goals/clear_bag.dm), the dish's
 	// own things staying, so what's fetched next has somewhere to go. Each fetch used to set the last thing down "for a moment" by the
@@ -1491,6 +1496,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	old_beaker = null
 	before_food = list()
 	if(!istype(grinder) || QDELETED(grinder) || !bot.owner.Adjacent(grinder))
+		bot_log(bot, "butter: [istype(grinder) ? "can't reach [grinder] from here" : "no grinder"]")
 		return FALSE
 	for(var/obj/item/reagent_containers/food/snacks/F in get_turf(grinder))
 		before_food += F
@@ -1513,11 +1519,18 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 					most = milk
 					carton = RC
 			if(!carton)
+				var/list/seen = list()
+				for(var/obj/item/reagent_containers/RC in bot.owner.GetAllContents())
+					var/milk = bot_engine_count_fluid(list(RC), /datum/reagent/consumable/milk)
+					if(milk)
+						seen += "[RC] [milk]u[bot.is_carried_deep(RC) ? "" : " (out of reach)"][RC.is_drainable() ? "" : " (shut)"]"
+				bot_log(bot, "butter: no carton with [MILK_TO_BUTTER_COEFF]u of milk on me[length(seen) ? " ([english_list(seen)])" : ""]")
 				return FALSE
 			old_beaker = grinder.beaker
 			bot.make_hand_free()
 			bot_log(bot, "putting [carton] into [grinder] for butter")
 			if(!bot.use_tool_on(carton, grinder) || grinder.beaker != carton)
+				bot_log(bot, "butter: [carton] didn't go into [grinder] (its beaker: [grinder.beaker || "none"])")
 				return FALSE
 			phase = 1
 			return TRUE
@@ -1527,6 +1540,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			bot.telemetry_ui_action(grinder, "mix")
 			grinder.mix(bot.owner)
 			if(!grinder.operating)
+				bot_log(bot, "butter: [grinder] didn't start mixing")
 				return FALSE
 			phase = 2
 			return TRUE
@@ -1803,17 +1817,21 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	var/list/engine_made
 	/// dish -> when it's worth trying again after it didn't come out
 	var/list/engine_resting
+	/// way -> when it's worth trying again after making something that way went nowhere (cook_drive): no dish is planned on it till then
+	var/list/engine_ways_resting
 	/// Until when an order isn't tried again: set when the cook gave one up (cook_recipe/on_give_up()). It makes what it would anyway meanwhile.
 	var/engine_order_retry_at = 0
 
 /// Notes a dish made, for the next pick: something it hasn't made yet is more interesting.
 /datum/bot_brain/proc/engine_dish_made(datum/bot_dish/dish)
 	LAZYSET(engine_made, dish, LAZYACCESS(engine_made, dish) + 1)
+	engine_menu = null //worked out again for the next pick, with this one out and made: the menu kept for 25 seconds still weighed it as before, and a cook made Beans nine times running (Bot Shift ev1204 run10, Val Castillo)
 	bot_log(src, "made [dish.name]")
 
 /// Notes a dish that didn't come out: left alone ten minutes (engine_resting) for the menu.
 /datum/bot_brain/proc/engine_dish_failed(datum/bot_dish/dish)
 	LAZYSET(engine_resting, dish, world.time + 10 MINUTES)
+	engine_menu = null //the menu kept for 25 seconds still had it: "can't see how to make Beans: no Ketchup" three times in a second (ev1204 run10)
 	bot_log(src, "didn't manage [dish.name]")
 
 /// The words people use for a kind of dish: what "a pizza" or "soup" asks for.
