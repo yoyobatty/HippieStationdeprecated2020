@@ -550,6 +550,8 @@ GLOBAL_VAR_INIT(bot_next_engine_look, 0)
 /datum/bot_goal/stand_over_engine
 	lawful = TRUE
 	doing = "keeping an eye on the engine"
+	/// For an emitter: the tile beside it (not in front of its muzzle) it watches from.
+	var/turf/watch_spot
 
 /datum/bot_goal/stand_over_engine/New(atom/A)
 	. = ..()
@@ -558,10 +560,21 @@ GLOBAL_VAR_INIT(bot_next_engine_look, 0)
 /datum/bot_goal/stand_over_engine/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(target))
 		target = null
+		return
+	// An emitter is looked at from a side of it (goals/setup_tesla_engine.dm), never from in front of its muzzle: nearest to the engineer was
+	// often the muzzle tile, and it stood there for the whole watch (fin1205c run9, Alexis Byrne: five beams in six seconds, dead). With no side
+	// to be had there's nothing to look at it from.
+	var/obj/machinery/power/emitter/E = target
+	if(istype(E))
+		watch_spot = bot.emitter_side_to_stand(E, get_step(E, E.dir), lawful)
+		if(!watch_spot)
+			target = null
 
 /datum/bot_goal/stand_over_engine/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
-	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/watch_engine())
+	var/datum/bot_step/move_to/walk = new
+	walk.step_target = watch_spot //null for anything but an emitter: the nearest tile
+	S.steps = list(walk, new /datum/bot_step/paced/watch_engine())
 	return list(S)
 
 /datum/bot_step/paced/watch_engine
@@ -574,6 +587,9 @@ GLOBAL_VAR_INIT(bot_next_engine_look, 0)
 /datum/bot_step/paced/watch_engine/do_click(datum/bot_brain/bot)
 	if(world.time > ends_at)
 		return FALSE
+	if(bot.try_step_out_of_beam()) //a beam that's come on under it while it watches: out of the line, as it does between goals (bot_hazards.dm)
+		wait_for = 10
+		return TRUE
 	bot.idle_fidget()
 	wait_for = 20
 	return TRUE

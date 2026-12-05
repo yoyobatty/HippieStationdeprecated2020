@@ -639,18 +639,28 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 			return board
 	return null
 
+/// What a machine standing there is rebuilt as: what its board builds. A vending machine of one of the brands (Space Cola, Pwr Game: the bar's
+/// cola/random and snack/random come up as one) has a board that builds the kind's base machine, so it's put back as that, and a job that waited
+/// for the brand to stand there again never saw it done: "failed (target: the Space Cola Vendor @ nonexistent location)", the machine in
+/// one piece on the floor behind it (fin1205c: five of the 13 rebuild_machine give-ups).
+/proc/bot_rebuilds_as(obj/machinery/M)
+	var/obj/item/circuitboard/B = M.circuit
+	if(istype(B) && ispath(B.build_path) && ispath(M.type, B.build_path))
+		return B.build_path
+	return M.type
+
 /// What a frame or a broken console would come to when it's put back, or null if there's nothing to rebuild it from: a path to a machine.
 /proc/bot_rebuild_result(atom/A)
 	if(QDELETED(A))
 		return null
 	var/obj/machinery/computer/C = A
 	if(istype(C))
-		return (C.stat & BROKEN) && C.circuit && !(C.flags_1 & NODECONSTRUCT_1) ? C.type : null
+		return (C.stat & BROKEN) && C.circuit && !(C.flags_1 & NODECONSTRUCT_1) ? bot_rebuilds_as(C) : null
 	var/obj/machinery/M = A
 	if(istype(M)) //a machine that's cracked and still stands: taken apart with a screwdriver and a crowbar, and put together again
 		if(!(M.stat & BROKEN) || (M.flags_1 & NODECONSTRUCT_1) || !length(M.component_parts) || GLOB.bot_rebuilt_sites[get_turf(M)] == M.type)
 			return null
-		return is_type_in_typecache(M, GLOB.bot_not_taken_apart) ? null : M.type
+		return is_type_in_typecache(M, GLOB.bot_not_taken_apart) ? null : bot_rebuilds_as(M)
 	var/obj/structure/frame/F = A
 	if(!istype(F) || (F.flags_1 & NODECONSTRUCT_1))
 		return null
@@ -1129,6 +1139,8 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 			GLOB.bot_wreck_alarms[key] = info
 		if(world.time < info["since"] + info["notice"] && !(P in in_sight))
 			continue
+		if(info["stuck_until"] > world.time)
+			continue //an engineer walked up to it and couldn't get at it: it's the same walk for this one
 		if(in_bad_air(P) && !is_eva_ready())
 			continue
 		found[P] = get_dist(owner, P) - joins * 3 //one that closes a gap at both ends first
@@ -1197,9 +1209,21 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 	bot_log(bot, "put the pipe back at [bot_coord(site)]")
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/fit_pipes), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
+/// A fitting somebody gave up on: nobody goes for it again for a while, a longer while each time (3, 6, 12, then 24 minutes). In fin1205c run10 two
+/// engineers took turns walking the length of the station to the same two fittings lying beyond a blown-off airlock assembly, once every
+/// three minutes each, for the rest of the round: each one's own rest was the flat three minutes and the other's didn't count.
+/proc/bot_pipe_note_stuck(obj/item/pipe/P)
+	var/list/info = GLOB.bot_wreck_alarms[REF(P)]
+	if(!info)
+		return
+	var/fails = min(info["fails"] + 1, 4)
+	info["fails"] = fails
+	info["stuck_until"] = world.time + BOT_UPKEEP_REST * (2 ** (fails - 1))
+
 /datum/bot_goal/fit_pipe/on_give_up(datum/bot_brain/bot)
 	if(target)
 		LAZYSET(bot.machine_blocked, REF(target), world.time + BOT_UPKEEP_REST)
+		bot_pipe_note_stuck(target)
 
 /datum/bot_strategy/fit_pipe/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
