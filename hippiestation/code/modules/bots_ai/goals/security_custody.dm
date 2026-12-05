@@ -165,6 +165,51 @@ GLOBAL_LIST_EMPTY(bot_cell_waiting)
 	LAZYSET(failed_brig_targets, P, world.time + min(BOT_ESCORT_REST_MAX, 15 SECONDS * (2 ** (count - 1))))
 	return count
 
+/// failed_brig_targets and brig_care_tried (security_medevac.dm) are keyed by the prisoner's mob itself, which no bot's list has any business
+/// keeping hold of once they're gone: a gibbed or deleted prisoner stayed referenced from every officer who'd tried them, and could
+/// only be hard-deleted. Whoever's gone, or whose rest ran out five minutes ago, is dropped.
+/datum/bot_brain/proc/forget_gone_prisoners()
+	for(var/mob/key as anything in failed_brig_targets?.Copy())
+		if(QDELETED(key) || failed_brig_targets[key] < world.time - 5 MINUTES)
+			failed_brig_targets -= key
+	for(var/mob/key as anything in brig_care_tried?.Copy())
+		if(QDELETED(key) || brig_care_tried[key] < world.time - 5 MINUTES)
+			brig_care_tried -= key
+
+/// REF(prisoner) -> list(walks with them that came to nothing, whoever's they were, when the last did). The memory above is each officer's
+/// own: six officers took Wren Gallagher up in turn (fin1205c run3, 08:47:55 to 08:48:30), each failing the same way once or twice, 22 tries
+/// in half a minute, because none of them knew about the others'. Two walks that failed whoever made them say it's the prisoner, not the
+/// officer: everybody leaves them alone for a while, and the next walk starts with the baton.
+GLOBAL_LIST_EMPTY(bot_escort_failures)
+
+/// A walk with P came to nothing, for anybody: counted for all of Security. How many in a row, inside the last BOT_ESCORT_MEMORY.
+/proc/bot_note_escort_gave_up(mob/living/carbon/human/P)
+	var/list/failed = GLOB.bot_escort_failures[REF(P)]
+	var/count = (failed && world.time < failed[3] + BOT_ESCORT_MEMORY ? failed[1] : 0) + 1
+	GLOB.bot_escort_failures[REF(P)] = list(count, WEAKREF(P), world.time)
+	return count
+
+/// The walks with P that failed, across Security, in the last BOT_ESCORT_MEMORY.
+/proc/bot_escort_failures_with(mob/living/carbon/human/P)
+	var/list/failed = GLOB.bot_escort_failures[REF(P)]
+	return failed && world.time < failed[3] + BOT_ESCORT_MEMORY ? failed[1] : 0
+
+/// When anybody may take P up again: nothing after a first failure (it may have been the officer's), then 15 seconds, 30, 60, 2 minutes.
+/proc/bot_escort_rest_until(mob/living/carbon/human/P)
+	var/list/failed = GLOB.bot_escort_failures[REF(P)]
+	if(!failed || failed[1] < 2 || world.time >= failed[3] + BOT_ESCORT_MEMORY)
+		return 0
+	return failed[3] + min(BOT_ESCORT_REST_MAX, 15 SECONDS * (2 ** (failed[1] - 2)))
+
+/// Whoever's walks are over (booked, or the prisoner's gone): forgotten, and the list swept of prisoners long gone.
+/proc/bot_escort_failures_clear(mob/living/carbon/human/P)
+	GLOB.bot_escort_failures -= REF(P)
+	for(var/key in GLOB.bot_escort_failures)
+		var/list/entry = GLOB.bot_escort_failures[key]
+		var/datum/weakref/ref = entry[2]
+		if(!ref?.resolve() || world.time >= entry[3] + BOT_ESCORT_MEMORY)
+			GLOB.bot_escort_failures -= key
+
 /// The prisoner's cuffed where this officer's card doesn't open the way, in Hydroponics or a room locked behind them, and walking there
 /// only ended in a hack at the door that failed. It asks for the doors round them to be opened up on the radio (the let_out request: whoever
 /// has the access and is free comes), and waits; each go it still can't makes the wait longer, and the fourth asks another officer. Always
