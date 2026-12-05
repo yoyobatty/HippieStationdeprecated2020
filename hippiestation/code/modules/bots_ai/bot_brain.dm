@@ -196,7 +196,7 @@
 	next_forget_time = world.time + 1 MINUTES
 	GLOB.bot_toxins?.forget_deleted()
 	bot_forget_deleted_globals()
-	for(var/list/memory in list(failed_blockers, failed_tool_targets, known_tool_sources, failed_engine_parts, failed_atmos_parts, set_down_items, door_button_presses, door_buttons_out_of_reach, busy_doors, breach_kit_cache, vendor_blocked, vacuum_doors, clear_way_failed, failed_refill_canisters, failed_refill_streaks))
+	for(var/list/memory in list(failed_blockers, failed_tool_targets, known_tool_sources, failed_engine_parts, failed_atmos_parts, set_down_items, door_button_presses, door_buttons_out_of_reach, busy_doors, breach_kit_cache, vendor_blocked, vacuum_doors, clear_way_failed, failed_refill_canisters, failed_refill_streaks, morgue_blocked, unweld_rested, science_blocked))
 		for(var/datum/thing in memory.Copy())
 			if(QDELETED(thing))
 				memory -= thing
