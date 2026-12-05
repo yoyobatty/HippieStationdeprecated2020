@@ -600,10 +600,16 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			target = T
 			return
 
-/datum/bot_brain/proc/find_science_protolathe()
+/// A protolathe in Science. With a design: one that will make it. Science's department lathe is keyed to Science's own designs (and the ones
+/// every department shares) and turns the rest down (user_try_print_id()), so a hand-out for Medbay or Mining sent there was given up six
+/// times (fin1205c run10, Marlow Singh, "the lathe wouldn't print Health Scanner HUD").
+/datum/bot_brain/proc/find_science_protolathe(datum/design/D)
 	for(var/obj/machinery/rnd/production/protolathe/P as anything in bot_instances_of(/obj/machinery/rnd/production/protolathe))
-		if(!QDELETED(P) && P.z == my_z() && !(P.stat & (NOPOWER|BROKEN)) && (gym_run ? get_area(P) == get_area(owner) : istype(get_area(P), /area/science)) && can_walk_lawfully_to(P))
-			return P
+		if(!QDELETED(P) && P.z == my_z() && !(P.stat & (NOPOWER|BROKEN)) && (gym_run ? get_area(P) == get_area(owner) : istype(get_area(P), /area/science)))
+			if(D && (!(D.build_type & P.allowed_buildtypes) || !(isnull(P.allowed_department_flags) || (D.departmental_flags & P.allowed_department_flags))))
+				continue
+			if(can_walk_lawfully_to(P))
+				return P
 	return null
 
 /datum/bot_goal/xeno_extract/deliver/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)

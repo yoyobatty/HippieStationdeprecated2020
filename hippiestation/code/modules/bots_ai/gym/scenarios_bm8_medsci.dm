@@ -2,3 +2,271 @@
 //
 // Each scenario here proves one behaviour fix of the round: it fails on the code before the fix and passes after
 // (tools/bot_gym/ab_gym.sh). Anything only the fix adds is reached by name (text2path(), GLOB.vars[], call()) so the "before" build compiles.
+
+// ---------------------------------------------------------------------------------------------
+// Doctors and a patient's suit that won't come off (goals/treat_patient.dm uncover_patient())
+// ---------------------------------------------------------------------------------------------
+
+/// fin1205c: doctors said "that nanosuit has to come off" and went at it 14 times in the shift batch, 11 of them ending at once on "it appears to
+/// be stuck" - nobody but its wearer takes a nanosuit off (TRAIT_NODROP). Lee Montague did it three times in one minute at Toni Achebe (run6).
+/datum/bot_scenario/patient/nanosuit_patient
+	name = "doctor: a patient in a nanosuit isn't told to hold still while the suit's taken off"
+	desc = "The patient is hurt under a nanosuit, which nobody else can take off, and the doctor has only bruise packs. It doesn't announce that the suit has to come off or go at it with the strip menu: it sees it won't come off, and leaves the patient be."
+	layout = list(
+		"#########",
+		"#B..C...#",
+		"#########")
+	kit_backpack = list(/obj/item/stack/medical/bruise_pack, /obj/item/stack/medical/ointment)
+	suit_type = /obj/item/clothing/suit/space/hardsuit/nano
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/patient/nanosuit_patient/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("has to come off") || bot_transcript_said("hold still"))
+		fail_reason = "told the patient the nanosuit has to come off, when nobody else can take one off"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("off to get at the wound"))
+		fail_reason = "went at taking a nanosuit off a patient"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// fin1205c: the engineering and atmospherics hardsuits were stripped off patients 21 times and 12 of those failed, several within 20 ms: the strip
+/// menu stops when the patient steps off, and these patients were on their feet (run5 Drew Halvorsen at Sam Delacroix's hardsuit).
+/datum/bot_scenario/patient/hardsuit_walker
+	name = "doctor: a patient on their feet in a hardsuit is asked to hold still while it's taken off"
+	desc = "The patient is a crew member of the bot kind, hurt and strolling up and down in an engineering hardsuit, which takes eight seconds to strip off and stops if they move. The doctor asks them to hold still, takes the suit off, and patches them up."
+	layout = list(
+		"#############",
+		"#B....C.....#",
+		"#...........#",
+		"#############")
+	kit_backpack = list(/obj/item/stack/medical/bruise_pack, /obj/item/stack/medical/ointment)
+	suit_type = /obj/item/clothing/suit/space/hardsuit/engine
+	time_limit = 90 SECONDS
+	var/datum/bot_brain/patient_brain
+
+/datum/bot_scenario/patient/hardsuit_walker/post_spawn()
+	..()
+	patient.mind_initialize()
+	patient.mind.assigned_role = "Assistant"
+	patient_brain = new(patient)
+	patient_brain.gym_run = src
+	patient.key = "bot-pat-patient"
+	stroll()
+
+/// The patient walks up and down the corridor except while they've been asked to stay put (the walk of a bot's brain waits out stand_still_until,
+/// bot_movement.dm), as one in a real shift does between jobs.
+/datum/bot_scenario/patient/hardsuit_walker/proc/stroll()
+	if(result != BOT_GYM_PENDING || QDELETED(patient) || QDELETED(patient_brain))
+		return
+	if(world.time >= patient_brain.stand_still_until)
+		step(patient, pick(EAST, WEST))
+	addtimer(CALLBACK(src, PROC_REF(stroll)), 3)
+
+/datum/bot_scenario/patient/hardsuit_walker/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(patient) || patient.stat == DEAD)
+		fail_reason = "the patient died"
+		return BOT_GYM_FAIL
+	if(!patched_up())
+		return BOT_GYM_PENDING
+	// The patient is a bot, and puts the suit back on once it's over (put_clothing_back_on()): the transcript says it came off
+	if(patient.wear_suit && !bot_transcript_said("back on"))
+		fail_reason = "healed them with the hardsuit still on"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Surgery with no tools to be had (goals/surgery.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// fin1205c run6, Nico Faulkner at 08:51:35: the one scalpel was in another doctor's bag, "knows of no scalpel to get" ended the operation, and the
+/// very same patient was picked for the very same operation four times in 45 ms, until the give-up rest (5 minutes) caught it.
+/datum/bot_scenario/patient/operate_no_tools
+	name = "surgery: a patient it couldn't start on for want of tools isn't picked again at once"
+	desc = "Somebody out cold and badly hurt, an operating table, and no scalpel, retractor, hemostat or cautery to be had anywhere. The doctor gives the operation up. It doesn't go and pick the same patient for the same operation again the moment it has: it leaves them for a couple of minutes, as it does a patient it can't walk to."
+	layout = list(
+		"##########",
+		"#B..T..C.#",
+		"#........#",
+		"##########")
+	time_limit = 40 SECONDS
+	max_goal_attempts = 1
+	var/gave_up_at = 0
+
+/datum/bot_scenario/patient/operate_no_tools/setup()
+	for(var/turf/T in markers["T"])
+		place("T", new /obj/structure/table/optable(T))
+
+/datum/bot_scenario/patient/operate_no_tools/post_spawn()
+	..()
+	patient.apply_damage(70, BRUTE, BODY_ZONE_CHEST)
+	patient.Unconscious(300 SECONDS)
+	patient.update_stat() //the status alone doesn't put them out until their next Life()
+	give_job_id(list(ACCESS_MEDICAL)) //a lawful walk to them needs an ID that opens the way
+
+/datum/bot_scenario/patient/operate_no_tools/make_goal()
+	return new /datum/bot_goal/operate()
+
+/datum/bot_scenario/patient/operate_no_tools/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.current_goal || brain.suspended_goal || brain.goal_chain_pending)
+		return BOT_GYM_PENDING //still at it: fetching tools, giving up, putting them back
+	if(!bot_transcript_said("issuing goal"))
+		return BOT_GYM_PENDING
+	if(!gave_up_at)
+		gave_up_at = world.time
+		return BOT_GYM_PENDING
+	if(world.time < gave_up_at + 2 SECONDS)
+		return BOT_GYM_PENDING
+	if(call(brain, "find_surgery_patient")() == patient) //not another scenario's patient, with the runs of the gym going at once
+		fail_reason = "the operation ended for want of tools and the same patient was picked for it again at once"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// ---------------------------------------------------------------------------------------------
+// Somebody down in the pool (goals/treat_patient.dm grab_patient(), drag_out_of_the_pool())
+// ---------------------------------------------------------------------------------------------
+
+/// fin1205c run5: Jude Marlowe died in the pool, and eight doctors in turn took hold of the body, took a step and "let go of Jude Marlowe, 2 tiles
+/// back - going back for it", over 30 times in all (clone_body, carry_casualty, morgue_body); run3 did the same with Max Adeyemi, drowning at the
+/// poolside. Nothing living that's in the water can be pulled over the edge (/turf/open/floor/CanPass(), pool_main.dm): a player drags them onto the
+/// dry floor with the mouse (MouseDrop_T()), two seconds, and then pulls them away.
+/datum/bot_scenario/duty/carry_casualty/in_the_pool
+	name = "a body in the pool is dragged up onto the poolside, then out to Medbay"
+	desc = "Somebody out cold in the middle of the pool, with a colleague who can get to them. Nobody can pull a body over the edge of the water: the colleague drags them up onto the dry floor by the edge, as a player does, and then takes them to Medbay's door."
+	layout = list(
+		"##############",
+		"#B..........G#",
+		"#....qqq.....#",
+		"#....qCq.....#",
+		"#............#",
+		"##############")
+	time_limit = 60 SECONDS
+
+/datum/bot_scenario/duty/carry_casualty/in_the_pool/setup()
+	for(var/turf/T in markers["q"])
+		T.ChangeTurf(/turf/open/pool)
+	for(var/turf/T in markers["C"])
+		T.ChangeTurf(/turf/open/pool)
+
+/datum/bot_scenario/duty/carry_casualty/in_the_pool/post_spawn()
+	..()
+	casualty.swimming = TRUE
+	if(!istype(casualty.loc, /turf/open/pool))
+		log_line("casualty isn't in the water: [casualty.loc]")
+
+// ---------------------------------------------------------------------------------------------
+// Hand-outs for another department (goals/rnd_analysis.dm start_science_handout())
+// ---------------------------------------------------------------------------------------------
+
+/// fin1205c run10, Marlow Singh: "the lathe wouldn't print Health Scanner HUD", six times, and no hand-out printed in the whole batch. Science's
+/// department protolathe is keyed to Science's own designs; the health HUD is Medbay's, and user_try_print_id() turns it down. A lathe that is
+/// keyed for it (or none: the hand-out is left to Medbay's own lathe) is what the scientist should have gone to.
+/// The second lathe here stands for a station's main protolathe: a subtype of the department one, so that the lathe list (which runs through
+/// the types in order) reaches Science's own first, as it would on a map that has nothing else.
+/obj/machinery/rnd/production/protolathe/department/science/gym_medical_keys
+	name = "protolathe (keyed for Medbay)"
+	allowed_department_flags = DEPARTMENTAL_FLAG_ALL|DEPARTMENTAL_FLAG_MEDICAL
+
+/datum/bot_scenario/duty/science_handout_keyed_lathe
+	name = "science: a hand-out the department lathe isn't keyed for is printed at a lathe that is"
+	desc = "The Health Scanner HUD researched (Medbay's design), Science's department protolathe nearest the scientist and a lathe keyed for Medbay farther along, both stocked. The department one turns the design down, so the scientist takes it to the other and prints it there."
+	duty_type = /datum/bot_duty/rnd_analysis
+	job = "Scientist"
+	time_limit = 60 SECONDS
+	station_wide = TRUE //one run, named on its own: what's been handed out and what's researched is the game's, shared with the other hand-out scenario's runs
+	layout = list(
+		"############",
+		"#B.k....h..#",
+		"#..........#",
+		"############")
+
+/datum/bot_scenario/duty/science_handout_keyed_lathe/setup()
+	// The game's list of what's been handed out is left as it is, this one's mark alone cleared (the hand-out scenario of
+	// scenarios_bm_perf.dm resets the whole list for its runs)
+	GLOB.bot_science_handouts_given["health_hud"] = FALSE
+	SSresearch.science_tech.research_node_id("integrated_HUDs", TRUE, FALSE)
+	for(var/turf/T in markers["k"])
+		var/obj/machinery/rnd/production/protolathe/department/science/L = place("k", new /obj/machinery/rnd/production/protolathe/department/science(T))
+		L.update_research()
+		for(var/mat in list(MAT_METAL, MAT_GLASS))
+			L.materials?.mat_container?.insert_amount(MINERAL_MATERIAL_AMOUNT * 10, mat)
+	for(var/turf/T in markers["h"])
+		var/obj/machinery/rnd/production/protolathe/department/science/gym_medical_keys/L = place("h", new /obj/machinery/rnd/production/protolathe/department/science/gym_medical_keys(T))
+		L.update_research()
+		for(var/mat in list(MAT_METAL, MAT_GLASS))
+			L.materials?.mat_container?.insert_amount(MINERAL_MATERIAL_AMOUNT * 10, mat)
+
+/datum/bot_scenario/duty/science_handout_keyed_lathe/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("wouldn't print"))
+		fail_reason = "went to a lathe that wasn't keyed for the design and was turned down"
+		return BOT_GYM_FAIL
+	if(brain.designs_printed)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// A canister to put on its port, with somebody stood on the port (goals/toxins.dm park_on_port)
+// ---------------------------------------------------------------------------------------------
+
+/// fin1205c run4, Sage Whitlock: "froze for 3m 0s" on toxins/place, park_on_port. Blake Ferreira stood on the port, talking, and the pull onto it
+/// was tried every 0.4 s for the whole three minutes (a paced step doesn't count the clicks that wait). The step now counts them, gives the
+/// placing up inside a dozen seconds and says so, and the toxins lab's own retries take it from there.
+/// Letters: B the scientist, stood on the port with its canister beside it (the walk to the port is done); c the canister.
+/datum/bot_scenario/canister_port_blocked
+	name = "toxins: a canister that can't go on its port for somebody stood on it is given up on, not pulled at for ever"
+	desc = "The scientist stood on the connector port with its canister beside it, and somebody who stays where they are on the port tile too. It steps off for the canister to follow it onto the port, and the canister can't. It gives the placing up inside a dozen seconds (the toxins lab tries again later), not every half second for three minutes."
+	job = "Scientist"
+	time_limit = 40 SECONDS
+	station_wide = TRUE //GLOB.bot_toxins is the one lab
+	kit_hands = list(/obj/item/wrench)
+	layout = list(
+		"##########",
+		"#..cB....#",
+		"#........#",
+		"##########")
+	var/datum/bot_toxins/lab
+	var/obj/machinery/portable_atmospherics/canister/can
+	var/obj/machinery/atmospherics/components/unary/portables_connector/port
+	var/mob/living/carbon/human/blocker
+
+/datum/bot_scenario/canister_port_blocked/setup()
+	lab = new
+	STOP_PROCESSING(SSprocessing, lab)
+	lab.stage = 3
+	lab.rest_until = world.time + 10 MINUTES
+	GLOB.bot_toxins = lab
+	can = place("c", new /obj/machinery/portable_atmospherics/canister/oxygen(first_marker("c")))
+	port = place("B", new /obj/machinery/atmospherics/components/unary/portables_connector(first_marker("B")))
+
+/datum/bot_scenario/canister_port_blocked/post_spawn()
+	blocker = new(get_turf(port))
+	blocker.anchored = TRUE //stays where they are, as somebody in the middle of a talk does
+
+/datum/bot_scenario/canister_port_blocked/make_goal()
+	if(goal_attempts > 1)
+		return null
+	return new /datum/bot_goal/toxins/place(lab, can, port)
+
+/datum/bot_scenario/canister_port_blocked/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(can.loc == get_turf(port))
+		fail_reason = "the canister is on the port with somebody stood on it"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("couldn't get"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/canister_port_blocked/release_run()
+	if(lab)
+		STOP_PROCESSING(SSprocessing, lab)
+		if(GLOB.bot_toxins == lab)
+			GLOB.bot_toxins = null
+	return ..()
