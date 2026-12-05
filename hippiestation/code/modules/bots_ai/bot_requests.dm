@@ -35,6 +35,8 @@
 /// The furthest a Security door can be from a patient shut in behind Security's doors and still be the door a doctor goes to ask to be let in at
 /// (doorstep_nearest()). Any further and it's another part of Security altogether.
 #define BOT_DOORSTEP_REACH 15
+/// How long after a doctor has told the radio it can't get to somebody the next doctor that can't doesn't say it again.
+#define BOT_CANT_REACH_SAID_FOR (10 MINUTES)
 
 /// Open calls (/datum/bot_request), newest last. Expired ones are dropped as new ones are made, and once a minute (bot_forget_deleted_globals()).
 GLOBAL_LIST_EMPTY(bot_requests)
@@ -462,6 +464,12 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		if(!assign_goal(new /datum/bot_goal/answer_call(R)))
 			LAZYOR(R.failed_by, src)
 			return FALSE
+		// No way there: the walk's first step finds that out inside assign_goal(), and the goal is given up (on_give_up(): "I can't get to you")
+		// before it comes back. The call isn't this bot's then: it went on to mark it taken (so nobody else ever came for it, and still_open()
+		// said no) and to say "On my way to Secondary Starboard Maintenance for Jamie." a moment after "Can't get in there" (Skyler Voss, Medical
+		// Doctor, four times for the one man, Bot Shift fin1205c run12).
+		if(src in R.failed_by)
+			return FALSE
 	R.taken_by = src
 	LAZYADD(R.takers, owner.real_name) //goals/team_repairs.dm
 	var/mob/living/who = R.caller_ref?.resolve()
@@ -482,16 +490,23 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		bot_offer_team(R)
 		return
 	var/turf/there = isarea(R.place) ? null : get_turf(R.place)
-	var/datum/bot_brain/best
-	var/best_dist
+	var/list/candidates = list() //brain -> how far it is
 	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
 		if(QDELETED(B) || QDELETED(B.owner) || !B.can_take_call(R))
 			continue
-		var/dist = there ? get_dist(B.owner, there) : 0
-		if(!best || dist < best_dist)
-			best = B
-			best_dist = dist
-	best?.take_call(R)
+		candidates[B] = there ? get_dist(B.owner, there) : 0
+	// The nearest first. One that finds there's no way to them doesn't take it (take_call() says FALSE): the next nearest is asked, as a
+	// doctor with a way in is as good as one without. The nearest used to be the only one asked, and it left the call marked as taken.
+	while(length(candidates))
+		var/datum/bot_brain/best
+		for(var/datum/bot_brain/B as anything in candidates)
+			if(!best || candidates[B] < candidates[best])
+				best = B
+		candidates -= best
+		if(QDELETED(best) || QDELETED(best.owner) || !R.still_open())
+			continue
+		if(best.take_call(R))
+			return
 
 /// Something a bot heard that might be a call. TRUE if it was one (answered or not): nothing else to say to it.
 /datum/bot_brain/proc/heard_call(mob/living/talker, lower_msg, radio_freq, named)
@@ -798,6 +813,14 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		// down (goals/carry_casualty.dm)
 		if(istype(request.kind, /datum/bot_request_kind/medical) && ishuman(who) && who.stat != DEAD)
 			bot_note_stranded(who)
+			// Said once for them: Jamie Novak called every five minutes from Secondary Starboard Maintenance, and the doctor said "I can't get to you.
+			// Can somebody bring them out to Medbay?" (or one of the other two ways of saying it) each time, four times in twenty minutes; Remy
+			// Thackeray and Frankie Dunmore from the Brig the same (Bot Shift fin1205c run12). Whoever hears it has heard it.
+			var/datum/weakref/stranded = WEAKREF(who)
+			var/said_at = GLOB.bot_stranded_asked[stranded]
+			if(said_at && world.time < said_at + BOT_CANT_REACH_SAID_FOR)
+				return
+			GLOB.bot_stranded_asked[stranded] = world.time
 			bot.say_after_typing(bot_radio_prefix(request.radio_freq) + pick("I can't get to you. Can somebody bring them out to Medbay?", "Can't get in there. Somebody with access, bring them to Medbay?", "No way through to you from here. Can anyone get them out to us?"))
 			return
 		bot.say_after_typing(bot_radio_prefix(request.radio_freq) + pick("I can't get to you.", "Can't get in there, sorry.", "No way through to you from here."))
@@ -1469,5 +1492,6 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 #undef BOT_LET_OUT_ASKED_FOR
 #undef BOT_LET_OUT_RECHECK
 #undef BOT_DOORSTEP_REACH
+#undef BOT_CANT_REACH_SAID_FOR
 #undef BOT_HOLD_PATIENCE
 #undef BOT_ROOM_BEYOND_TILES

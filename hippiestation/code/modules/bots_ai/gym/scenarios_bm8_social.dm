@@ -372,3 +372,159 @@
 		if(R.caller_ref?.resolve() == patient)
 			GLOB.bot_requests -= R
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// A call a doctor finds it has no way to (bot_requests.dm take_call(), bot_offer_request(), answer_call's on_give_up())
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift fin1205c run12 (MetaStation), Skyler Voss, Medical Doctor: Jamie Novak called for a medic from Secondary Starboard Maintenance
+/// every five minutes. Each time the doctor took the call, found no way there inside that very step, said "Can't get in there. Somebody with
+/// access, bring them to Medbay?", and then, as take_call() went on, "On my way to Secondary Starboard Maintenance for Jamie." and marked the call
+/// taken, so no other doctor was ever asked. Four times in twenty minutes for one man; Remy Thackeray and Frankie Dunmore the same.
+/datum/bot_scenario/chat/bm8soc_unreachable_call
+	name = "call: a doctor with no way to the patient says so once, leaves the call for somebody who has, and never says it's on its way"
+	desc = "A doctor in a big room, a patient shut in a closet behind a door the doctor's ID doesn't open. The patient calls for a medic: the doctor can't get there, says so, and the call isn't marked as taken by it, nor is it on its way. The patient calls again twelve seconds later: the doctor has said it can't get to them, and doesn't say it again."
+	job = "Medical Doctor"
+	time_limit = 50 SECONDS
+	layout = list(
+		"##############",
+		"#B.........###",
+		"#..........###",
+		"#..........###",
+		"#..........DC#",
+		"#..........###",
+		"#..........###",
+		"#..........###",
+		"##############")
+	var/stage = 0
+	var/datum/bot_request/first
+	var/datum/bot_request/second
+	var/gave_up_at = 0
+
+/datum/bot_scenario/chat/bm8soc_unreachable_call/setup()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_BRIG)
+	A.req_one_access = null
+
+/datum/bot_scenario/chat/bm8soc_unreachable_call/post_spawn()
+	..()
+	give_job_id(list(ACCESS_MEDICAL))
+
+/// The patient's call for a medic, as heard_call() makes it, offered the way it offers it
+/datum/bot_scenario/chat/bm8soc_unreachable_call/proc/call_for_medic()
+	var/datum/bot_request_kind/medical/kind = locate() in GLOB.bot_request_kinds
+	var/datum/bot_request/R = bot_new_request(kind, visitor, FREQ_MEDICAL, get_turf(visitor))
+	log_line("the patient calls for a medic")
+	bot_offer_request(R)
+	return R
+
+/// How many times it has said it can't get to them
+/datum/bot_scenario/chat/bm8soc_unreachable_call/proc/cant_get_there_said()
+	. = 0
+	for(var/line in spoken())
+		if(findtext(line, "get to you") || findtext(line, "get in there") || findtext(line, "No way through"))
+			.++
+
+/datum/bot_scenario/chat/bm8soc_unreachable_call/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	switch(stage)
+		if(0)
+			if(world.time > start_time + 2 SECONDS)
+				first = call_for_medic()
+				stage = 1
+		if(1)
+			if(!bot_transcript_said("giving up on /datum/bot_goal/answer_call"))
+				return BOT_GYM_PENDING
+			if(first.taken_by)
+				fail_reason = "gave up on the call and left it marked as taken by it: nobody else will be asked"
+				return BOT_GYM_FAIL
+			gave_up_at = world.time
+			stage = 2
+		if(2)
+			if(world.time < gave_up_at + 9 SECONDS) //a line takes a few seconds to type out
+				return BOT_GYM_PENDING
+			for(var/line in spoken())
+				if(findtext(line, "On my way") || findtext(line, "heading to") || findtext(line, "Got it"))
+					fail_reason = "said it was on its way to somebody it had just said it couldn't get to: [jointext(spoken(), " / ")]"
+					return BOT_GYM_FAIL
+			if(!cant_get_there_said())
+				fail_reason = "never said it couldn't get there"
+				return BOT_GYM_FAIL
+			// Five minutes on, as it was at Secondary Starboard Maintenance: the two minutes it remembers there being no way into a room are up
+			brain.no_way_into = null
+			second = call_for_medic()
+			stage = 3
+			gave_up_at = world.time
+		if(3)
+			if(world.time < gave_up_at + 10 SECONDS)
+				return BOT_GYM_PENDING
+			var/gave_up = 0
+			for(var/line in transcript)
+				if(findtext(line, "giving up on /datum/bot_goal/answer_call"))
+					gave_up++
+			if(gave_up < 2)
+				fail_reason = "never took the second call, so it proved nothing about saying it twice"
+				return BOT_GYM_FAIL
+			if(cant_get_there_said() > 1)
+				fail_reason = "said it couldn't get to them a second time: [jointext(spoken(), " / ")]"
+				return BOT_GYM_FAIL
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/chat/bm8soc_unreachable_call/on_timeout()
+	fail_reason = "stalled at stage [stage]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/chat/bm8soc_unreachable_call/release_run()
+	for(var/datum/bot_request/R as anything in GLOB.bot_requests.Copy())
+		if(R.caller_ref?.resolve() == visitor)
+			GLOB.bot_requests -= R
+	return ..()
+
+/// The same, with a paramedic whose ID does open the door a bit further off: the doctor that can't get there leaves the call for it, and it goes.
+/datum/bot_scenario/chat/bm8soc_unreachable_call/next_one
+	name = "call: the nearest doctor with no way to the patient leaves the call for one that has, and that one goes"
+	desc = "The doctor nearest the patient can't open the door the patient's shut in behind; a paramedic further off can. Before the fix the call was left marked as taken by the doctor that couldn't, and nobody else was asked: the patient was never reached."
+	layout = list(
+		"##############",
+		"#p.........###",
+		"#..........###",
+		"#.........B###",
+		"#..........DC#",
+		"#..........###",
+		"#..........###",
+		"#..........###",
+		"##############")
+	time_limit = 60 SECONDS
+	var/mob/living/carbon/human/paramedic
+
+/datum/bot_scenario/chat/bm8soc_unreachable_call/next_one/post_spawn()
+	..()
+	paramedic = second_bot(first_marker("p"), "Pam Paramedic")
+	paramedic.mind.assigned_role = "Paramedic"
+	var/obj/item/card/id/card = new(paramedic)
+	card.registered_name = paramedic.real_name
+	card.assignment = "Paramedic"
+	card.access = list(ACCESS_MEDICAL, ACCESS_BRIG)
+	paramedic.equip_to_slot_or_del(card, ITEM_SLOT_ID)
+
+/datum/bot_scenario/chat/bm8soc_unreachable_call/next_one/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(stage == 0)
+		if(world.time > start_time + 2 SECONDS)
+			first = call_for_medic()
+			stage = 1
+		return BOT_GYM_PENDING
+	if(QDELETED(paramedic))
+		fail_reason = "the paramedic is gone"
+		return BOT_GYM_FAIL
+	// The paramedic next to the patient, or the door opened for it
+	if(get_dist(paramedic, visitor) <= 1)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/chat/bm8soc_unreachable_call/next_one/on_timeout()
+	fail_reason = first?.taken_by ? "the call was left marked as taken by the doctor that couldn't get there, and the paramedic who could was never asked" : "the paramedic never got to the patient"
+	return BOT_GYM_FAIL
