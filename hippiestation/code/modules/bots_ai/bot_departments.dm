@@ -982,8 +982,7 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 		use_item_on(driver, A)
 	if(!A.panel_open)
 		return FALSE
-	free_hand_for(tool)
-	if(owner.get_active_held_item() != tool && !owner.put_in_hands(tool))
+	if(!ready_in_hand(tool, TRUE)) //a beat after the screwdriver's put away, as try_hack_door() (bot_items.dm)
 		return FALSE
 	owner.visible_message("<span class='notice'>[owner] pulses [A]'s wires with [tool].</span>")
 	if(!do_after(owner, 20, target = A))

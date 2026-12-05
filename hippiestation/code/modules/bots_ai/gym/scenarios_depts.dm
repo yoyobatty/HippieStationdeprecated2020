@@ -155,6 +155,26 @@
 		UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
 	return ..()
 
+/// Both hands full: the screwdriver goes in the bag and the multitool comes out a beat later, not in the same instant. try_hack_door() and
+/// put_door_right() made room and drew the multitool in one go: set_door was 34 instant_swaps in a 12-shift batch (bm8a).
+/datum/bot_scenario/set_door/hands_full
+	name = "dept: with both hands full, the door is bolted open and put right with a beat between putting a tool away and taking the next"
+	desc = "As the door bolted open and put right, a mug of cocoa and a wrench in its hands, no bag, the screwdriver and multitool on its belt (Bot Shift bm8a run1, Toni Achebe, the cocoa in hand). Each tool it needs is taken a beat after what made room for it is set down or put away."
+	kit_hands = list(/obj/item/reagent_containers/food/drinks/mug/coco, /obj/item/wrench)
+	kit_backpack = null
+	forbidden_tells = list("tool_not_in_hand", "item_teleport", "equip_without_holding", "remote_pickup", "not_facing_target", "instant_swap")
+
+/datum/bot_scenario/set_door/hands_full/post_spawn()
+	..()
+	brain.being_issued_kit = TRUE
+	qdel(bot.back)
+	qdel(bot.belt)
+	var/obj/item/storage/belt/utility/belt = new(bot)
+	new /obj/item/screwdriver(belt)
+	new /obj/item/multitool(belt)
+	bot.equip_to_slot_or_del(belt, ITEM_SLOT_BELT)
+	brain.being_issued_kit = FALSE
+
 /datum/bot_scenario/raid
 	name = "dept: a greytider hacks into a locked room for the gloves"
 	desc = "Insulated gloves on a table behind a door its ID doesn't open. It goes in anyway, comes out wearing them, and leaves the door bolted open behind it."
