@@ -2,7 +2,7 @@
 it stood and how hurt it was (telemetry samples, only when they change), what it picked up or dropped, what it said, and who hit it
 with what. For a death that the summary line doesn't explain.
 
-Usage: python tools/bot_gym/death_story.py <run dir> "<name>" [wall-clock seconds before, default 10] [-v] [--at HH:MM:SS]
+Usage: python tools/bot_gym/death_story.py <run dir> "<name>" [wall-clock seconds before, default 10] [-v] [--at HH:MM:SS[.fff]]
   The logs are stamped in wall-clock time, and a timewarped Bot Shift runs 6-10x faster: 10 seconds is a minute or more of the shift.
   python tools/bot_gym/death_story.py data/logs/shift_batch/night9/run5 "Rowan Kessler"
   -v      the verbose bot_log lines too (routes, obstruction checks), less the noisiest
@@ -62,7 +62,7 @@ def main(argv):
     events = []
     if at:
         day = stamp(attack[0]) if attack else datetime.now()
-        end = datetime.strptime(day.strftime("%Y-%m-%d ") + at, "%Y-%m-%d %H:%M:%S")
+        end = datetime.strptime(day.strftime("%Y-%m-%d ") + at, "%Y-%m-%d %H:%M:%S.%f" if "." in at else "%Y-%m-%d %H:%M:%S")  # 15:22:38.5 too
     for line in attack:
         if "(%s)" % name in line:
             t = stamp(line)
