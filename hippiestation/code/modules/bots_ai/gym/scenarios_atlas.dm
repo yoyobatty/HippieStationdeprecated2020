@@ -478,3 +478,111 @@
 	if(bot)
 		UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Found in a Bot Shift: an engineer crushed by the cargo shuttle coming in (drill_customer run2)
+// ---------------------------------------------------------------------------------------------
+
+/// A shuttle's landing ripples (code/modules/shuttle/ripple.dm) come up across a room between the bot and where it's going, with a way
+/// round them at one end. The shimmer is there ten seconds before the shuttle, and whatever stands there when it lands is crushed: an
+/// engineer walking through space on Hippie crossed the cargo shuttle's dock as it came in (Bot Shift drill_customer run2, Morgan Vance).
+/datum/bot_scenario/shuttle_landing_goes_round
+	name = "a shuttle coming in: its landing ripples come up across the way, it goes round them"
+	desc = "An assistant sets off across a room; two steps on, a shuttle's ripples come up over the middle of it, all but one end. It never steps on them."
+	job = "Assistant"
+	time_limit = 30 SECONDS
+	// k: where the shuttle lands.
+	layout = list(
+		"##################",
+		"#................#",
+		"#....kkkkkkkkkk..#",
+		"#B...kkkkkkkkkk.G#",
+		"#....kkkkkkkkkk..#",
+		"#....kkkkkkkkkk..#",
+		"##################")
+	var/list/ripples = list()
+	var/stepped_on = FALSE
+	var/steps = 0
+
+/datum/bot_scenario/shuttle_landing_goes_round/post_spawn()
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(bot_moved))
+
+/datum/bot_scenario/shuttle_landing_goes_round/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("G"))
+
+/datum/bot_scenario/shuttle_landing_goes_round/proc/bot_moved(atom/movable/mover, atom/old_loc)
+	SIGNAL_HANDLER
+	var/turf/T = get_turf(bot)
+	// Two steps on its way, its route planned straight across: the ripples come up
+	if(++steps == 2)
+		for(var/turf/K as anything in markers["k"])
+			ripples += new /obj/effect/abstract/ripple(K, SHUTTLE_RIPPLE_TIME)
+		log_line("the ripples come up, the bot at [bot_coord(T)]")
+	if(!stepped_on && (locate(/obj/effect/abstract/ripple) in T))
+		stepped_on = TRUE
+		log_line("stepped on the landing ripples at [bot_coord(T)]")
+
+/datum/bot_scenario/shuttle_landing_goes_round/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(stepped_on)
+		fail_reason = "stepped on where the shuttle's landing"
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("G")) <= 1)
+		if(!length(ripples))
+			fail_reason = "got there in under two steps: the ripples never came up"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/shuttle_landing_goes_round/release_run()
+	if(bot)
+		UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
+	for(var/obj/effect/abstract/ripple/R as anything in ripples)
+		qdel(R)
+	ripples.Cut()
+	return ..()
+
+/// The ripples come up under it, with it stood in the middle with nothing to do: it gets off them before the shuttle's due.
+/datum/bot_scenario/shuttle_landing_gets_off
+	name = "a shuttle coming in: its landing ripples come up under it, it gets off them"
+	desc = "An assistant stands in a room with nothing to do; a shuttle's ripples come up all round it. It's off them well inside the ten seconds the shuttle takes."
+	job = "Assistant"
+	time_limit = 15 SECONDS
+	layout = list(
+		"###########",
+		"#.........#",
+		"#..kkkkk..#",
+		"#..kkkkk..#",
+		"#..kkBkk..#",
+		"#..kkkkk..#",
+		"#..kkkkk..#",
+		"#.........#",
+		"###########")
+	var/list/ripples = list()
+	var/came_up_at = 0
+
+/datum/bot_scenario/shuttle_landing_gets_off/make_goal()
+	return null
+
+/datum/bot_scenario/shuttle_landing_gets_off/post_spawn()
+	for(var/turf/T as anything in markers["k"] + list(first_marker("B")))
+		ripples += new /obj/effect/abstract/ripple(T, SHUTTLE_RIPPLE_TIME)
+	came_up_at = world.time
+
+/datum/bot_scenario/shuttle_landing_gets_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!(locate(/obj/effect/abstract/ripple) in get_turf(bot)))
+		log_line("off the ripples [DisplayTimeText(world.time - came_up_at)] after they came up")
+		return BOT_GYM_PASS
+	if(world.time > came_up_at + 6 SECONDS)
+		fail_reason = "still on the landing ripples 6 s after they came up"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/shuttle_landing_gets_off/release_run()
+	for(var/obj/effect/abstract/ripple/R as anything in ripples)
+		qdel(R)
+	ripples.Cut()
+	return ..()
