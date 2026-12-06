@@ -229,11 +229,12 @@
 	if(brain.try_engineer_gear_round())
 		log_line("the gear check set it going")
 
-/// How many times it set off for the gloves.
+/// How many times it looked for the gloves: set off for them, or found it knew of none (goals/engineer_gear.dm wear_item: a look
+/// with nowhere it knows of makes no trip).
 /datum/bot_scenario/gear_none_to_be_had/proc/trips()
 	. = 0
 	for(var/line in transcript)
-		if(findtext(line, "going to get insulated gloves to wear"))
+		if(findtext(line, "going to get insulated gloves to wear") || findtext(line, "couldn't find insulated gloves"))
 			.++
 
 /datum/bot_scenario/gear_none_to_be_had/check()
@@ -251,6 +252,113 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+// Bot Shift night25 crew 40 (2026-12-05): no officer's locker on that map, and the officer's trip for a security belt went to the Chief
+// Engineer's toolbox: acquire_tool's fallback for a job that wants any tool (goals/engineer_gear.dm wear_item).
+/// Letters: q a mechanical toolbox.
+/datum/bot_scenario/gear_none_to_be_had/officer_belt
+	name = "security gear: no security belt to be had, the officer doesn't go to a toolbox for one"
+	desc = "A security officer with no belt and none anywhere, a mechanical toolbox on the floor beside it. It knows of no belt, so it makes no trip for one, and leaves it for a good while."
+	job = "Security Officer"
+	layout = list(
+		"#########",
+		"#B.q....#",
+		"#########")
+	time_limit = 120 SECONDS
+
+/datum/bot_scenario/gear_none_to_be_had/officer_belt/setup()
+	place("q", new /obj/item/storage/toolbox/mechanical(first_marker("q")))
+
+/datum/bot_scenario/gear_none_to_be_had/officer_belt/release_run()
+	for(var/obj/item/storage/toolbox/T in placed["q"])
+		qdel(T)
+	return ..()
+
+/// Trips it set off on for a belt.
+/datum/bot_scenario/gear_none_to_be_had/officer_belt/trips()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "to get /obj/item/storage/belt/security"))
+			.++
+
+/datum/bot_scenario/gear_none_to_be_had/officer_belt/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(trips())
+		fail_reason = "set off for a security belt it knew of nowhere"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/gear_none_to_be_had/officer_belt/on_timeout()
+	if(!bot_transcript_said("couldn't find security belt"))
+		fail_reason = "never looked for a belt, so this proved nothing"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// Bot Shift night23 crew 100 and 120 (2026-12-05): an engineer's one trip for insulated gloves came back without them (a heads-only door on
+// the way; a coworker took the pair first), and it left gloves alone for the 20-minute rest meant for gear that's nowhere to be had, with
+// more pairs about that it knew of ("insulated gloves on" at 20:53 and 7:48, limit 5:00).
+/datum/bot_scenario/gear_taken_first
+	name = "engineer gear: the pair it went for taken first, it goes on to the other pair it knows of"
+	desc = "A station engineer with no insulated gloves, a pair partway down the hall and another at the far end. A coworker takes the near pair as it sets off for it. It goes on to the far pair and puts it on."
+	job = "Station Engineer"
+	layout = list(
+		"########################",
+		"#B.........a.........b.#",
+		"#..........k...........#",
+		"########################")
+	time_limit = 90 SECONDS
+	var/obj/item/clothing/gloves/color/yellow/near
+	var/obj/item/clothing/gloves/color/yellow/far
+	var/mob/living/carbon/human/taker
+	var/took = FALSE
+	var/next_check = 0
+
+/datum/bot_scenario/gear_taken_first/setup()
+	near = new(first_marker("a"))
+	far = new(first_marker("b"))
+	taker = stand_in(first_marker("k"), "Casey Coworker")
+
+/datum/bot_scenario/gear_taken_first/post_spawn()
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(on_bot_moved))
+
+/// The idle gear check, as in gear_none_to_be_had.
+/datum/bot_scenario/gear_taken_first/issue_goal()
+	if(world.time < next_check)
+		return
+	next_check = world.time + rand(300, 600)
+	if(brain.try_engineer_gear_round())
+		log_line("the gear check set it going")
+
+/// Its first step towards the near pair: the coworker beside it takes it.
+/datum/bot_scenario/gear_taken_first/proc/on_bot_moved()
+	SIGNAL_HANDLER
+	if(took || QDELETED(near) || !isturf(near.loc))
+		return
+	var/datum/bot_goal/acquire_tool/AT = brain?.current_goal
+	if(istype(AT) && AT.target == near)
+		took = TRUE
+		INVOKE_ASYNC(src, PROC_REF(take_near))
+
+/datum/bot_scenario/gear_taken_first/proc/take_near()
+	if(QDELETED(taker) || QDELETED(near))
+		return
+	taker.put_in_hands(near)
+	log_line("Casey Coworker took the near pair")
+
+/datum/bot_scenario/gear_taken_first/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(istype(bot.gloves, /obj/item/clothing/gloves/color/yellow))
+		if(!took)
+			fail_reason = "put on the near pair before anybody took it, so this proved nothing"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/gear_taken_first/on_timeout()
+	fail_reason = took ? "no gloves on [round((world.time - start_time) / 10)] s in, with the far pair it knew of still there" : "never set off for the near pair"
+	return BOT_GYM_FAIL
+
 // ---------------------------------------------------------------------------------------------
 // "Steal 28 moles of plasma": the tank to fill comes out of a dispenser (goals/traitor_objectives.dm, goals/anomalies.dm)
 // ---------------------------------------------------------------------------------------------
@@ -263,13 +371,13 @@
 	layout = list(
 		"###############",
 		"#B............#",
-		"#...D.......C.#",
+		"#...d.......C.#",
 		"###############")
 	time_limit = 150 SECONDS
 
 /datum/bot_scenario/duty/traitor/plasma_tank/fill/from_dispenser/setup()
-	for(var/turf/T in markers["D"])
-		place("D", new /obj/structure/tank_dispenser/plasma(T))
+	for(var/turf/T in markers["d"])
+		place("d", new /obj/structure/tank_dispenser/plasma(T))
 	for(var/turf/T in markers["C"])
 		place("C", new /obj/machinery/portable_atmospherics/canister/toxins(T))
 
@@ -346,6 +454,22 @@
 			fail_reason = "patched a hole with no suit"
 			return BOT_GYM_FAIL
 	return (gave_up && world.time >= start_time + 15 SECONDS) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// The last full gym's crowd (night 2026-12-05): the duty's pick of a hole slept 1.5 s in its route search, and the gym's tick, seeing the bot
+// idle, started the duty a second time meanwhile. Both were past the five-minute rest before the first gave up and set it: two give-ups.
+/datum/bot_scenario/duty/no_suit_for_the_holes/slow_pick
+	name = "hull: three holes and no suit, the hole picked slowly as on a loaded server, and the engineer still gives up on the lot once"
+	desc = "As above, with the duty's pick of a hole taking 1.5 s, as its route search did on a loaded server. The duty isn't started a second time while the first is still picking."
+
+/datum/bot_scenario/duty/no_suit_for_the_holes/slow_pick/issue_goal()
+	var/datum/bot_duty/D = bot_duty_of(duty_type)
+	if(!length(GLOB.bot_hull_breaches) || world.time < brain.hull_work_blocked_until) //try_start(), goals/repair_hull.dm
+		return
+	sleep(1.5 SECONDS) //pick_breach()'s route search, as long as it took in the crowd
+	var/turf/hole = brain.pick_breach()
+	if(hole && brain.assign_goal(new /datum/bot_goal/patch_hull(hole, brain.repair_door_plan)))
+		goal_attempts++
+		log_line("[D.name]: started on [brain.current_goal ? brain.current_goal.type : "it"] (attempt [goal_attempts]/[max_goal_attempts])")
 
 // ---------------------------------------------------------------------------------------------
 // Looking in on an emitter (bot_departments.dm stand_over_engine)

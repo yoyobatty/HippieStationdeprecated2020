@@ -10,6 +10,10 @@
 
 /// How often the map of them is redrawn, in deciseconds.
 #define BOT_HAZARD_REFRESH 30
+/// Open space this many tiles off (through what lets air by), with the air rushing out to it, and it gets back from the edge
+#define BOT_BREACH_RANGE 3
+/// Under this much air on its tile there's no draft left to throw it, in kPa
+#define BOT_BREACH_DRAFT_KPA 20
 /// How far from a tesla ball or a singularity a bot will go.
 #define BOT_HAZARD_BALL_RANGE 4
 /// How far an emitter's beam is followed. They're aimed across an engine room, not across the station.
@@ -98,6 +102,16 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		var/datum/bot_brain/walker = caller.bot_brain
 		return !walker || !(walker.in_mech() || walker.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
 	return hazard == BOT_HAZARD_BALL || caller.bot_brain?.pathing_no_tailgating
+
+/// Flames on the hazard map within `range` of A: a way they shut is open again in seconds where there's nothing to feed them.
+/proc/bot_fire_about(atom/A, range = 4)
+	var/turf/center = get_turf(A)
+	if(!center)
+		return FALSE
+	for(var/turf/T as anything in RANGE_TURFS(range, center))
+		if(GLOB.bot_hazard_turfs[T] == BOT_HAZARD_FIRE)
+			return TRUE
+	return FALSE
 
 /// Dressed for radiation: the radiation suit. Not the engineering hardsuit: its armour takes three quarters of a dose off its wearer, but
 /// what they've got on comes out contaminated all the same. Engineers going back in to reload the collectors at 1500 power carried it out
@@ -589,6 +603,112 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 
 
 // ---------------------------------------------------------------------------------------------
+// Breach
+// ---------------------------------------------------------------------------------------------
+
+/datum/bot_brain
+	/// Not before then: its next step back from a breach, a walk's pace after the last
+	var/next_breach_step = 0
+	/// When it last logged getting back from one
+	var/breach_noted_at = -INFINITY
+	/// When a tile gone to space near it last set it looking (bot_breach_alarm()): one alarm a second
+	var/breach_alarm_at = -INFINITY
+
+/// A tile just gone to space (the ChangeTurf() hook, goals/repair_hull.dm). A person stood a few tiles off sees the floor go and feels the
+/// wind, and gets back within half a second; the brain looks round once a second (SSprocessing), and a short corridor's air is gone in
+/// under one. In the g58a A/B (night 2026-12-06) 6 of 7 bots looked just before the floor went, were thrown a tile towards the hole 0.7 s
+/// later, and looked again with the air gone and the draft over, a tile from open space. Each bot within BOT_BREACH_RANGE tiles is set
+/// to look after a person's reaction time; one alarm a second each, for a bomb's worth of holes at once.
+/proc/bot_breach_alarm(turf/T)
+	if(istype(T, /turf/open/space/transit))
+		return //a shuttle under way
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(QDELETED(B))
+			continue
+		var/mob/living/M = B.owner
+		if(QDELETED(M) || M.z != T.z || get_dist(M, T) > BOT_BREACH_RANGE || world.time < B.breach_alarm_at + 1 SECONDS)
+			continue
+		B.breach_alarm_at = world.time
+		addtimer(CALLBACK(B, TYPE_PROC_REF(/datum/bot_brain, try_get_back_from_breach)), rand(2, 4))
+
+/// How many tiles off the nearest open space is that the air on `start` gets out to (through what lets air by, so not past a window),
+/// within `depth` tiles; 0 if none.
+/proc/bot_breach_distance(turf/open/start, depth)
+	if(!istype(start))
+		return 0
+	var/list/seen = list()
+	seen[start] = TRUE
+	var/list/edge = list(start)
+	for(var/i in 1 to depth)
+		var/list/next = list()
+		for(var/turf/open/T as anything in edge)
+			for(var/turf/open/A as anything in T.atmos_adjacent_turfs)
+				if(seen[A])
+					continue
+				seen[A] = TRUE
+				if(SSpathfinder.space_type_cache[A.type])
+					return i
+				next += A
+		edge = next
+	return 0
+
+/// Open space a few tiles off with the room's air rushing out to it, and no suit: the air throws a person stood in the draft out into the
+/// hole (experience_pressure_difference(), living.dm), so a person gets back from the edge. A bot that stepped back one tile from a dock gone
+/// to space and stood there, its walk given up, was thrown back to the edge by the air half a second later and out with the next push (gym:
+/// the floor ahead turns to space, the g54 set, night 2026-12-05). With no walk under way; a step at a walk's pace until it's more than
+/// BOT_BREACH_RANGE tiles off, or no tile round it is further.
+/datum/bot_brain/proc/try_get_back_from_breach()
+	if(QDELETED(owner) || pursuing_kind || world.time < next_breach_step || owner.buckled || !(owner.mobility_flags & MOBILITY_MOVE))
+		return FALSE
+	var/turf/open/here = get_turf(owner)
+	if(!istype(here) || SSpathfinder.space_type_cache[here.type])
+		return FALSE //out already: drifting back is try_drift_back()'s
+	if(is_space_protected_without_boots())
+		return FALSE //suited and on air: the hole's no worse than space (an engineer at a breach it's mending)
+	var/mob/living/carbon/human/H = owner
+	if(istype(H) && istype(H.shoes, /obj/item/clothing))
+		var/obj/item/clothing/S = H.shoes
+		if(S.clothing_flags & NOSLIP)
+			return FALSE //magboots on: the air doesn't move it (human_movement.dm)
+	var/datum/gas_mixture/air = here.return_air()
+	if(!air || air.return_pressure() < BOT_BREACH_DRAFT_KPA)
+		return FALSE
+	// Any open space round it at all, before the search through what lets air by. (Not the turf's excited: with the native engine owning
+	// the awake turfs, tile_engine.dm, DM's copy isn't kept, and the reflex never fired in the gym.)
+	var/space_round = FALSE
+	for(var/turf/T as anything in RANGE_TURFS(BOT_BREACH_RANGE, here))
+		if(SSpathfinder.space_type_cache[T.type])
+			space_round = TRUE
+			break
+	if(!space_round)
+		return FALSE
+	var/hole = bot_breach_distance(here, BOT_BREACH_RANGE)
+	if(!hole)
+		return FALSE
+	var/turf/best
+	var/best_off = hole
+	for(var/direction in GLOB.cardinals)
+		var/turf/open/T = get_step(here, direction)
+		if(!istype(T) || T.density || SSpathfinder.space_type_cache[T.type] || is_blocked_turf(T, TRUE) || bot_sidestep_is_unsafe(here, T))
+			continue
+		var/off = bot_breach_distance(T, BOT_BREACH_RANGE) || BOT_BREACH_RANGE + 1
+		if(off > best_off)
+			best = T
+			best_off = off
+	if(!best)
+		return FALSE
+	if(world.time > breach_noted_at + 10 SECONDS)
+		bot_log(src, "open space [hole] tile\s off with the air rushing out to it - getting back from the edge")
+		bot_tally("got back from a breach")
+	breach_noted_at = world.time
+	next_breach_step = world.time + 3
+	if(!step_towards(owner, best))
+		return FALSE
+	if(best_off <= BOT_BREACH_RANGE)
+		addtimer(CALLBACK(src, PROC_REF(try_get_back_from_breach)), 3) //on back, a step at a time
+	return TRUE
+
+// ---------------------------------------------------------------------------------------------
 // Adrift
 // ---------------------------------------------------------------------------------------------
 
@@ -756,6 +876,8 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 /// When the sizzle it's keeping clear of burns out, and the machine it came from.
 /datum/bot_brain/var/sizzle_until = 0
 /datum/bot_brain/var/datum/weakref/sizzle_source
+/// Where it went, in a room with nowhere out of the machine's sight close by: as far from it as the room goes (bot_way_out_of_sizzle())
+/datum/bot_brain/var/turf/sizzle_spot
 
 /// Called at a machine's malfunction warning: the bots who can see it.
 /proc/bot_notice_sizzle(obj/machinery/M)
@@ -780,26 +902,31 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	if(world.time >= sizzle_until || QDELETED(M) || owner.buckled || owner.incapacitated() || state == BOT_STATE_COMBAT)
 		sizzle_until = 0
 		sizzle_source = null
+		sizzle_spot = null
 		return FALSE
 	var/turf/here = get_turf(owner)
-	if(!(M in view(BOT_SIZZLE_KEEP, here)))
-		return TRUE //out of its reach: it stays out until the fire has burnt down
-	if(pursuing_kind == "flames" && pursue_target && !(M in view(BOT_SIZZLE_KEEP, get_turf(pursue_target))))
+	if(!(M in view(BOT_SIZZLE_KEEP, here)) || (here == sizzle_spot && !bot_tile_burns(here)))
+		return TRUE //out of its reach, or as far off as the room goes: it stays there until the fire has burnt down
+	if(pursuing_kind == "flames" && pursue_target && (pursue_target == sizzle_spot || !(M in view(BOT_SIZZLE_KEEP, get_turf(pursue_target)))))
 		return TRUE //on its way out
 	var/turf/out = bot_way_out_of_sizzle(here, M)
 	if(!out)
 		return FALSE
+	sizzle_spot = (M in view(BOT_SIZZLE_KEEP, out)) ? out : null
 	if(state == BOT_STATE_GOAL)
 		drop_goals("a machine sizzling") //the goal's own steps would walk it back to the machine as it goes (it takes the errand up again afterwards)
 	bot_tally("stepped out of the way of a sizzling machine")
 	pursue(out, "flames", force = TRUE)
 	return TRUE
 
-/// The nearest floor the sizzling machine can't be seen from within its reach, the way air goes.
+/// The nearest floor the sizzling machine can't be seen from within its reach, the way air goes; in a room with nowhere like that close by,
+/// the floor furthest from it, if that's further than where it stands.
 /proc/bot_way_out_of_sizzle(turf/open/from, obj/machinery/M)
 	var/list/seen = list()
 	seen[from] = TRUE
 	var/list/frontier = list(from)
+	var/turf/open/furthest
+	var/furthest_dist = get_dist(from, M)
 	for(var/depth in 1 to 8)
 		var/list/next = list()
 		for(var/turf/open/T as anything in frontier)
@@ -811,9 +938,16 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 					continue
 				if(!(M in view(BOT_SIZZLE_KEEP, N)) && !bot_tile_burns(N))
 					return N
+				var/dist = get_dist(N, M)
+				if(dist > furthest_dist && !bot_tile_burns(N))
+					furthest = N
+					furthest_dist = dist
 				next += N
 		frontier = next
-	return null
+	// Nowhere out of its sight within eight steps (a gym arena, Robotics with its doors shut): it found none, stood at its work beside the
+	// exosuit fabricator, caught light and gave the build up, in four of a night's full gyms (night 2026-12-06). As far off as the room goes,
+	// past the fire's four tiles where it can.
+	return furthest
 
 #undef BOT_SIZZLE_REACH
 #undef BOT_SIZZLE_KEEP
@@ -842,3 +976,5 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 #undef BOT_FOOTING_SEEN
 #undef BOT_FOOTING_SEEN_HURRIED
 #undef BOT_FOOTING_LOOK
+#undef BOT_BREACH_RANGE
+#undef BOT_BREACH_DRAFT_KPA

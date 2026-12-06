@@ -124,6 +124,13 @@ GLOBAL_LIST_INIT(station_picture_inert, station_picture_inert_types())
 	if(GLOB.station_picture_kept)
 		station_picture_changed(.)
 
+// A MULE made on the spot, as /obj/Initialize() above: it's a mob, and one made on a tile the picture had as open floor stayed out of every
+// route's sight until it moved (a gym scenario's cart, "the route goes through the blocked MULE", night 2026-12-05; a MULE built in Robotics)
+/mob/living/simple_animal/bot/mulebot/Initialize()
+	. = ..()
+	if(GLOB.station_picture_kept && isturf(loc))
+		GLOB.station_picture_dirty[loc] = TRUE
+
 // A shuttle docking or leaving: its floor, walls and airlocks are moved in by the shuttle code (onShuttleMove()), not ChangeTurf() or
 // Entered(), so the picture went on showing the dock as it was. The mining shuttle came back and nobody could path aboard it: the mech
 // miner and the miner on foot both gave up the ride (Bot Shift, 2026-11-12).

@@ -19,6 +19,8 @@
 #define BOT_STRAIN_GOAL 4
 /// Tests before it gives the strain up for the shift.
 #define BOT_STRAIN_TESTS 40
+/// Pours of the kept cultures into one strain: a good symptom lost to the symptom limit is poured again (a culture bottle's 20u does three).
+#define BOT_STRAIN_MIXES 3
 
 GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 
@@ -72,6 +74,10 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 	/// Trips for more plasma lying about.
 	var/plasma_fetches = 0
 	var/strain_name
+	/// Pours of the kept cultures so far (BOT_STRAIN_MIXES at most)
+	var/mixes = 0
+	/// Goes for the dropper in sight (two at most)
+	var/dropper_fetches = 0
 
 /datum/bot_goal/healing_strain/New(obj/machinery/smartfridge/F, obj/machinery/computer/pandemic/P)
 	. = ..()
@@ -147,10 +153,12 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 					if(isturf(each.loc))
 						D = each
 						break
-				if(D && step.tries < 3)
-					step.tries++
+				// Its own count: the walk to the fridge and the beaker's fetch had used up the step's tries by here, the dropper was never
+				// fetched, and every test took 5u of plasma: "out of plasma after 18 tests" in 4 of the night's 30 runs (night 2026-12-05)
+				if(D && dropper_fetches < 2)
+					dropper_fetches++
 					return step.fetch(bot, D)
-			bot_log(bot, "STRAIN: starting on a healing virus at [pandemic]")
+			bot_log(bot, "STRAIN: starting on a healing virus at [pandemic][(locate(/obj/item/reagent_containers/dropper) in H.GetAllContents()) ? ", a drop of plasma at a time" : ""]")
 			target = pandemic
 			step.tries = 0
 			step.stage = "test"
@@ -249,9 +257,15 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 				var/obj/item/reagent_containers/glass/bottle/B = kept[T]
 				if(!QDELETED(B) && bot.is_carried(B))
 					B.reagents.trans_to(test, 8, transfered_by = H)
-			strain = bot_virus_in(test)
+			strain = read_mix(test)
 			var/list/good = bot_virus_good_types(strain)
 			bot_log(bot, "STRAIN: mixed [length(kept)] cultures: [bot_virus_symptoms(strain)] ([length(good)] good)")
+			// A good one lost in the pour (over the symptom limit the game drops one at random, AddSymptom()): emptied and poured again from the
+			// cultures, as a player who reads the mix does. It bottled three good in 7 of the night's 21 full gyms (night 2026-12-05).
+			if(length(good) < min(BOT_STRAIN_GOAL, length(kept)) && ++mixes < BOT_STRAIN_MIXES)
+				bot_log(bot, "STRAIN: the mix lost a good symptom - emptying it to pour again")
+				step.stage = "remix"
+				return step.again(bot, 1 SECONDS)
 			if(!bot.ready_in_hand(test))
 				return GOAL_STEP_FAIL
 			bot.use_item_on(test, pandemic)
@@ -262,6 +276,23 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 			step.stage = "bottle"
 			step.tries = 0
 			return step.again(bot, 3 SECONDS)
+		if("remix")
+			if(!H.Adjacent(pandemic))
+				return step.go_to(bot, pandemic)
+			if(pandemic.beaker && pandemic.beaker != test)
+				return GOAL_STEP_FAIL
+			if(!pandemic.beaker)
+				if(!bot.ready_in_hand(test))
+					return GOAL_STEP_FAIL
+				bot.use_item_on(test, pandemic)
+				if(pandemic.beaker != test)
+					return GOAL_STEP_FAIL
+				return step.again(bot, rand(10, 20))
+			bot.press(pandemic, "empty_eject_beaker")
+			if(!take_from_pandemic(bot, test))
+				return GOAL_STEP_FAIL
+			step.stage = "mix"
+			return step.again(bot, 5)
 		if("bottle")
 			if(pandemic.wait)
 				return step.again(bot, 1 SECONDS)
@@ -297,6 +328,10 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
 
+/// The strain in the test beaker once the cultures are poured in (a proc of its own: the gym spoils a mix through it).
+/datum/bot_goal/healing_strain/proc/read_mix(obj/item/reagent_containers/C)
+	return bot_virus_in(C)
+
 /// A fresh culture of `what` printed off the PanDEMIC: the bottle in, the button, the copy and the bottle out.
 /datum/bot_goal/healing_strain/proc/print_culture_of(datum/bot_brain/bot, datum/bot_step/staged/step, obj/item/reagent_containers/C, what)
 	if(pandemic.beaker && pandemic.beaker != C)
@@ -327,3 +362,4 @@ GLOBAL_VAR_INIT(bot_strain_made, FALSE)
 
 #undef BOT_STRAIN_GOAL
 #undef BOT_STRAIN_TESTS
+#undef BOT_STRAIN_MIXES

@@ -860,6 +860,113 @@
 		return BOT_GYM_FAIL
 	return world.time > start_time + 12 SECONDS && bot_transcript_said("checked") ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+// Bot Shift night28 crew 120 (2026-12-05): a station engineer set off for the nearest alerting console, the Chief Engineer's, hacked both
+// doors of the Security Post on the way and bolted them open; two engineers were later shut in there (goals/check_alert_console.dm
+// find_alerted_console()). Letters: n a station alert console in a room of its own (z its floor) behind Q, an airlock for the Chief
+// Engineer.
+/datum/bot_scenario/cold_room_alarm/console_behind_door
+	name = "fire alarms: an engineer reads the alert console it may walk to, not the nearer one behind the Chief Engineer's door"
+	desc = "Two consoles show the cold room's fire alarm: one two steps off behind the Chief Engineer's door, one across the open room. A station engineer reads the one across the room; it neither hacks the door nor sets off for the nearer console."
+	job = "Station Engineer"
+	time_limit = 30 SECONDS
+	layout = list(
+		"#############",
+		"#nz#........#",
+		"##Q#........#",
+		"#B.........A#",
+		"#############",
+		"#qq##########",
+		"#############")
+	var/area/bot_gym_locked_room/office
+	var/obj/machinery/computer/station_alert/near
+	var/went_near = FALSE
+
+/datum/bot_scenario/cold_room_alarm/console_behind_door/build_tile(turf/T, char)
+	switch(char)
+		if("n", "z", "Q")
+			if(!office)
+				office = new
+			var/area/old_area = T.loc
+			old_area.contents -= T
+			office.contents += T
+			T.change_area(old_area, office)
+			if(char == "n")
+				near = place(char, new /obj/machinery/computer/station_alert(T))
+			else if(char == "Q")
+				var/obj/machinery/door/airlock/command/door = place(char, new /obj/machinery/door/airlock/command(T))
+				door.req_access = list(ACCESS_CE)
+		else
+			return ..()
+
+/datum/bot_scenario/cold_room_alarm/console_behind_door/post_spawn()
+	..()
+	var/obj/item/card/id/card = bot.wear_id
+	if(istype(card))
+		card.access = list(ACCESS_ENGINE, ACCESS_ENGINE_EQUIP)
+		card.assignment = "Station Engineer"
+
+/datum/bot_scenario/cold_room_alarm/console_behind_door/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.current_goal?.target == near || bot_transcript_said("station alert console @ ([near.x],[near.y],[near.z])"))
+		went_near = TRUE
+	if(went_near || bot_transcript_said("trying to hack it"))
+		fail_reason = "went for the console behind the Chief Engineer's door"
+		return BOT_GYM_FAIL
+	return bot_transcript_said("checked the station alert console") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// Bot Shift night28 crew 120 (2026-12-05): the Kitchen Cold Room's alarm (kitchen_cold_room: severe above 0 C) read a warm tile at round
+// start, and three engineers broke into the kitchen one after another to set it scrubbing, which does nothing for warm air; two were
+// shut in there (goals/respond_to_contamination.dm bot_alarm_only_temperature()). Letters: a the cold room's air alarm.
+/datum/bot_scenario/alarm_only_temperature
+	name = "atmos: a cold room's air alarm severe on the warmth alone isn't offered for scrubbing"
+	desc = "A Kitchen Cold Room air alarm in a room of ordinary air: severe on its temperature (it wants -60 C), the gas and pressure fine. Scrubbing can't cool a room, and the engineer's look for an alarm to answer passes it by."
+	job = "Atmospheric Technician"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#########",
+		"#B.....a#",
+		"#########")
+	/// The room's air at a tenth as well: then it's offered
+	var/thin = FALSE
+
+/datum/bot_scenario/alarm_only_temperature/issue_goal()
+	return
+
+/datum/bot_scenario/alarm_only_temperature/setup()
+	place("a", new /obj/machinery/airalarm/kitchen_cold_room(first_marker("a")))
+	if(!thin)
+		return
+	for(var/turf/open/T in floors_of_arena())
+		for(var/gas in T.air.moles)
+			T.air.moles[gas] *= 0.1
+		T.air_update_turf()
+
+/// The arena's open floor.
+/datum/bot_scenario/alarm_only_temperature/proc/floors_of_arena()
+	. = list()
+	for(var/char in markers)
+		for(var/turf/open/T in markers[char])
+			. += T
+
+/datum/bot_scenario/alarm_only_temperature/check()
+	var/obj/machinery/airalarm/AA = first_placed("a")
+	if(AA.danger_level < 2)
+		if(world.time > start_time + 8 SECONDS)
+			fail_reason = "the alarm never read severe: nothing tried"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	var/offered = brain.find_contaminated_air_alarm() == AA
+	if(offered != thin)
+		fail_reason = thin ? "a cold room alarm on thin air isn't offered" : "offers a cold room alarm severe on the warmth alone, for scrubbing"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/alarm_only_temperature/thin
+	name = "atmos: the same cold room alarm with the room's air thin as well is offered"
+	desc = "As the one before, with the room's air at a tenth: that's more than the warmth, and the engineer's look for an alarm to answer offers it."
+	thin = TRUE
+
 // Lighting breakers (goals/light_breakers.dm). Letters: a an APC on the grid, its lighting switched off.
 /datum/bot_scenario/duty/light_breaker
 	name = "lights out: an engineer in a room with its lighting switched off sets it back to auto at the APC and locks it again"
@@ -1080,6 +1187,59 @@
 /datum/bot_scenario/suit_for_emitter/loop_off/release_run()
 	QDEL_NULL(loop)
 	. = ..()
+
+// Bot Shift night28 crew 120 (2026-12-05): with two of its three emitters on, the crystal ran whole at full power, its radiation took in
+// both doors of the emitter room and the corridor to them, and the third emitter was "no path" for three engineers, 13 times.
+/datum/bot_scenario/suit_for_emitter/running
+	name = "supermatter: for an emitter the far side of a running crystal's radiation, whole and fed, a radiation suit goes on first"
+	desc = "The crystal's whole and its loop running, and the only way to the emitter still to go on is through its radiation. The suit was planned only for a crystal in trouble, so there was no way to it."
+	var/obj/machinery/atmospherics/components/binary/pump/loop
+
+/datum/bot_scenario/suit_for_emitter/running/setup()
+	..()
+	crystal.damage = 0
+	loop = new(get_step(get_step(first_marker("e"), WEST), WEST)) //in the corridor, out of the way
+	loop.name = "Gas to Chamber"
+	loop.on = TRUE
+
+/datum/bot_scenario/suit_for_emitter/running/post_spawn()
+	// An arena is a shut-in place to a bot (under BOT_SHUT_IN_TILES to walk), and the shut-in walk out through radiation
+	// (bot_steps_into_hazard()): measured as not shut in, as an engineer out on the station, for the plan made below.
+	brain.shut_in_result = FALSE
+	brain.shut_in_checked_at = world.time
+	..()
+	var/obj/machinery/power/emitter/E = locate() in first_marker("e")
+	failing = !brain.sm_crystal_in_trouble(crystal) && bot_crystal_rads_out() && !bot_in_crystal_rads(E)
+
+/datum/bot_scenario/suit_for_emitter/running/check()
+	if(!failing)
+		fail_reason = "the crystal doesn't read as whole and running with its radiation out, the emitter outside it: nothing tried"
+		return BOT_GYM_FAIL
+	return ..()
+
+/datum/bot_scenario/suit_for_emitter/running/release_run()
+	QDEL_NULL(loop)
+	. = ..()
+
+/datum/bot_scenario/suit_for_emitter/running/clear
+	name = "supermatter: for an emitter of a running crystal with a way to it clear of the radiation, no radiation suit"
+	desc = "As the one before, but the corridor runs a tile further from the crystal, out of its radiation: no trip for a suit."
+	layout = list(
+		"###########",
+		"#B.......e#",
+		"###########",
+		"###########",
+		"#####Y#####",
+		"###########")
+
+/datum/bot_scenario/suit_for_emitter/running/clear/check()
+	if(!failing)
+		fail_reason = "the crystal doesn't read as whole and running with its radiation out, the emitter outside it: nothing tried"
+		return BOT_GYM_FAIL
+	if(suits_up)
+		fail_reason = "a trip for a radiation suit with a clear way to the emitter"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
 
 // ---------------------------------------------------------------------------------------------
 // The station heat pump (atmospherics/machinery/heat_pump.dm)

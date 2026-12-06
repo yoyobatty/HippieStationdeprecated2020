@@ -162,7 +162,7 @@
 
 /datum/bot_scenario/robot_arm_from_robotics/setup()
 	surgery_room()
-	place("R", new /obj/machinery/mecha_part_fabricator(first_marker("R")))
+	place("R", new /obj/machinery/mecha_part_fabricator/steady(first_marker("R"))) //one that doesn't malfunction (scenarios_robotics.dm)
 	place("e", new /obj/item/stack/sheet/metal/fifty(first_marker("e")))
 
 /datum/bot_scenario/robot_arm_from_robotics/post_spawn()
@@ -189,13 +189,13 @@
 	job = "Assistant"
 	layout = list(
 		"#######",
-		"#B.w..#",
+		"#B.k..#",
 		"#######")
 	time_limit = 6 SECONDS
 	var/obj/item/wirecutters/cutters
 
 /datum/bot_scenario/no_hand_free_leaves_it/setup()
-	cutters = place("w", new /obj/item/wirecutters(first_marker("w")))
+	cutters = place("k", new /obj/item/wirecutters(first_marker("k")))
 
 /datum/bot_scenario/no_hand_free_leaves_it/post_spawn()
 	qdel(bot.back)
@@ -204,7 +204,7 @@
 	bot.equip_to_slot_or_del(new /obj/item/flashlight(bot), ITEM_SLOT_RPOCKET)
 	bot.put_in_hands(new /obj/item/crowbar(bot))
 	bot.put_in_hands(new /obj/item/weldingtool(bot))
-	bot.forceMove(get_step(first_marker("w"), WEST))
+	bot.forceMove(get_step(first_marker("k"), WEST))
 	for(var/i in 1 to 3)
 		addtimer(CALLBACK(brain, TYPE_PROC_REF(/datum/bot_brain, try_pickup_target), cutters), i SECONDS)
 
@@ -216,7 +216,7 @@
 		return BOT_GYM_FAIL
 	if(!QDELETED(cutters) && (cutters in bot.GetAllContents()))
 		return BOT_GYM_PASS //found room for them after all
-	if(QDELETED(cutters) || get_turf(cutters) != first_marker("w"))
+	if(QDELETED(cutters) || get_turf(cutters) != first_marker("k"))
 		fail_reason = "the wirecutters were moved to [QDELETED(cutters) ? "nowhere" : "its feet"] with no hand to take them"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING

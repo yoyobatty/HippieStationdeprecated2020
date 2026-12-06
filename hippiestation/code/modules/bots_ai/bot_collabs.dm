@@ -69,24 +69,54 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 			return pack_type
 	return null
 
-/// A clear tile in the corridor outside this department, the nearest to the bot.
+/// A clear tile in the corridor outside this department, the nearest to the bot. A hall outside one of its doors first; with none, the
+/// room or corridor outside one (not maintenance), the nearest it can walk to: no kitchen meets a hall. Stock kitchens open onto the bar,
+/// the cold room and maint, a built station's onto the service corridor (whose area the door's own tile is), and the Cook's food crate
+/// never once reached the kitchen: 22 asks for it in Bot Shifts on MetaStation and built maps, "couldn't find a target" every time.
 /datum/bot_brain/proc/department_doorstep(department, area_type)
 	var/turf/best
+	var/list/others = list()
 	for(var/obj/machinery/door/airlock/A as anything in bot_instances_of(/obj/machinery/door/airlock))
 		if(QDELETED(A) || A.z != owner.z || istype(A, /obj/machinery/door/airlock/external))
 			continue
-		if(area_type ? !istype(get_area(A), area_type) : bot_department_of(get_area(A)) != department)
-			continue
+		var/door_in = bot_doorstep_inside(get_area(A), department, area_type)
 		for(var/direction in GLOB.cardinals)
 			var/turf/T = get_step(A, direction)
-			if(!isopenturf(T) || !istype(get_area(T), /area/hallway) || is_blocked_turf(T, TRUE))
+			if(!isopenturf(T) || is_blocked_turf(T, TRUE))
+				continue
+			var/area/out = get_area(T)
+			if(bot_doorstep_inside(out, department, area_type))
+				continue
+			if(!door_in) //the door's tile is the corridor's: the department's on its other side
+				var/turf/across = get_step(A, turn(direction, 180))
+				if(!isopenturf(across) || !bot_doorstep_inside(get_area(across), department, area_type))
+					continue
+			var/hall = istype(out, /area/hallway)
+			if(!hall && istype(out, /area/maintenance))
 				continue
 			var/turf/beside = get_step(T, direction) //not stood right in the doorway
-			if(isopenturf(beside) && !is_blocked_turf(beside, TRUE))
+			if(isopenturf(beside) && !is_blocked_turf(beside, TRUE) && (hall || get_area(beside) == out))
 				T = beside
-			if(!best || get_dist(owner, T) < get_dist(owner, best))
-				best = T
-	return best
+			if(hall)
+				if(!best || get_dist(owner, T) < get_dist(owner, best))
+					best = T
+			else
+				others[T] = get_dist(owner, T)
+	if(best || !length(others))
+		return best
+	// Behind a bar counter is no doorstep for somebody without the bar's access: the nearest few it can walk to
+	sortTim(others, GLOBAL_PROC_REF(cmp_numeric_asc), associative = TRUE)
+	var/tries = 0
+	for(var/turf/T as anything in others)
+		if(++tries > 4)
+			break
+		if(can_walk_lawfully_to(T))
+			return T
+	return others[1]
+
+/// Whether an area is the department's own, for department_doorstep()
+/proc/bot_doorstep_inside(area/A, department, area_type)
+	return area_type ? istype(A, area_type) : bot_department_of(A) == department
 
 /// Crates in the bay with somebody waiting for them.
 /datum/bot_brain/proc/crate_to_deliver()
@@ -169,7 +199,10 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 		// sheets crate at Medbay's beacon four times each in ten minutes (batch bm5_ev1, run2 and run8, 12 give-ups). Whoever sees the MULE there waits.
 		if(bot_crate_pinned_down(C))
 			continue
-		if(!(delivery[1] in mine) || bot.taken_by_another(C) || !bot.can_walk_lawfully_to(C))
+		if(!(delivery[1] in mine) || bot.taken_by_another(C))
+			continue
+		var/obj/machinery/door/window/chute = bot_chute_windoor(C)
+		if(!bot.can_walk_lawfully_to(C) && !(chute && bot.can_walk_lawfully_to(get_step(chute, chute.dir))))
 			continue
 		if(bot.assign_goal(new /datum/bot_goal/unpack_crate(C, delivery[2])))
 			return TRUE
@@ -205,7 +238,59 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 /datum/bot_goal/unpack_crate/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/interact(), new /datum/bot_step/pickup_from_target(wanted))
-	return list(S)
+	// On a delivery chute (plastic flaps, a windoor on the department's side): from the department's side first, through the windoor,
+	// as players take in what came. The flaps let no walker through and the shut windoor stops a reach from inside, so a chute that
+	// opened on a maintenance tunnel was "no path" from anywhere a scientist could go: Bot Shift night24b crew 120, the silver Science
+	// asked for sat on Robotics' chute, four give-ups and never collected.
+	var/obj/machinery/door/window/W = bot_chute_windoor(target)
+	if(!W)
+		return list(S)
+	var/datum/bot_strategy/case_work/inside = new
+	var/datum/bot_step/move_to/go = new
+	go.step_target = get_step(W, W.dir)
+	inside.steps = list(go, new /datum/bot_step/open_chute(W), new /datum/bot_step/interact(), new /datum/bot_step/pickup_from_target(wanted), new /datum/bot_step/shut_chute(W))
+	return list(inside, S)
+
+/// The windoor of the delivery chute A sits on (plastic flaps on its tile), or null.
+/proc/bot_chute_windoor(atom/A)
+	var/turf/T = get_turf(A)
+	if(!T || !(locate(/obj/structure/plasticflaps) in T))
+		return null
+	for(var/obj/machinery/door/window/W in T)
+		if(!QDELETED(W))
+			return W
+	return null
+
+/// The chute's windoor opened from the department's side, a bare-hand click (the department's access opens it).
+/datum/bot_step/open_chute
+	var/obj/machinery/door/window/windoor
+
+/datum/bot_step/open_chute/New(obj/machinery/door/window/W)
+	. = ..()
+	windoor = W
+
+/datum/bot_step/open_chute/execute(datum/bot_brain/bot)
+	if(QDELETED(windoor) || !bot.owner.Adjacent(windoor))
+		return GOAL_STEP_FAIL
+	if(windoor.density)
+		bot.use_atom(windoor) //door.dm try_to_activate_door()
+	if(QDELETED(windoor) || windoor.density)
+		bot_log(bot, "[windoor] won't open for me")
+		return GOAL_STEP_FAIL
+	return GOAL_STEP_SUCCESS
+
+/// And shut again once it has what came, as it was found.
+/datum/bot_step/shut_chute
+	var/obj/machinery/door/window/windoor
+
+/datum/bot_step/shut_chute/New(obj/machinery/door/window/W)
+	. = ..()
+	windoor = W
+
+/datum/bot_step/shut_chute/execute(datum/bot_brain/bot)
+	if(!QDELETED(windoor) && !windoor.density && bot.owner.Adjacent(windoor))
+		bot.use_atom(windoor)
+	return GOAL_STEP_SUCCESS
 
 /// Done: the crate comes off the list of delivered ones.
 /datum/bot_goal/unpack_crate/on_success(datum/bot_brain/bot)
@@ -218,6 +303,9 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 	var/obj/structure/closet/crate/C = target
 	if(!C)
 		return
+	var/obj/machinery/door/window/W = bot_chute_windoor(C)
+	if(W && !W.density && bot.owner.Adjacent(W)) //a chute's windoor it opened isn't left open
+		bot.use_atom(W)
 	if(istype(C) && C.opened && !bot_crate_has_left(C, wanted))
 		GLOB.bot_delivered_crates -= C
 		bot_log(bot, "[C]'s been emptied already - nothing to collect")
@@ -691,13 +779,16 @@ GLOBAL_VAR_INIT(bot_medbay_defib_printed, FALSE)
 			best = M
 	return best
 
-/// The delivery beacon a department's crates go to, by its tag: one in the department, or failing that the nearest to its door
-/datum/bot_brain/proc/delivery_beacon_for(department)
+/// The delivery beacon a department's crates go to, by its tag: one in the department, or failing that the nearest to its door. Out of
+/// `beacons`, the station's by default (a gym scenario gives its own: swapped into the global, it stood swapped while the pick slept).
+/datum/bot_brain/proc/delivery_beacon_for(department, list/beacons = GLOB.deliverybeacons)
 	var/turf/door = department_doorstep(department)
 	var/obj/machinery/navbeacon/best
 	var/best_score
-	for(var/obj/machinery/navbeacon/B in GLOB.deliverybeacons)
+	for(var/obj/machinery/navbeacon/B in beacons)
 		if(QDELETED(B) || B.z != owner.z || !B.location)
+			continue
+		if(bot_delivery_drop_taken(B))
 			continue
 		var/score
 		if(bot_department_of(get_area(B)) == department)
@@ -710,6 +801,19 @@ GLOBAL_VAR_INIT(bot_medbay_defib_printed, FALSE)
 			best = B
 			best_score = score
 	return best?.location
+
+/// Whether a delivery beacon's drop tile has a crate on it, or one on its way there on a MULE. Crates are dense even open (crates.dm
+/// dense_when_open), and a MULE's route has to end on the beacon's tile, so the next MULE sent there finds none ("Unable to reach
+/// destination") and sits in the bay with its load: a crate is carried round by hand then, as a player does once the MULE says so.
+/// Bot Shift night14 crew 100: the metal sheets crate was unpacked and left on Science's drop, and Science's silver never left Cargo
+/// (night9 crew 80 the same).
+/proc/bot_delivery_drop_taken(obj/machinery/navbeacon/B)
+	if(locate(/obj/structure/closet) in get_turf(B))
+		return TRUE
+	for(var/mob/living/simple_animal/bot/mulebot/M in GLOB.bots_list)
+		if(M.load && M.destination == B.location)
+			return TRUE
+	return FALSE
 
 /datum/bot_goal/deliver_crate/by_mule
 	doing = "sending a crate out on a MULE"

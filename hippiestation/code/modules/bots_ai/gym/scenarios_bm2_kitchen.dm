@@ -232,6 +232,57 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	desc = "No bun and no steak in the kitchen. Dough is made by pouring flour and water into a glass (from the sink), rolled flat with the rolling pin, cut with the knife, the slices put in the microwave for buns, a slab of monkey meat from the freezer microwaved to a steak, and the burger made at the prep table."
 	dish_name = "Burger"
 
+/// The microwave it gave a dish up at a moment ago (kitchen_blocked, cook_dish/on_give_up()): not busy, so not waited for (goals/cook.dm
+/// unblock_own_kitchen_machine()).
+/datum/bot_scenario/kitchen/stocked/burger/marked_microwave
+	name = "kitchen engine: the microwave it gave a dish up at a moment ago isn't busy, and the burger's buns go in it, not waited for"
+	desc = "Bot Shift night29 crew 100, Noel Abernathy: boiled eggs given up at the microwave marked it off for two minutes, and the next dish stood 1m 48s 'waiting for the microwave oven', idle beside it. The burger from raw stock, the microwave marked so from the start: the buns or the steak go in it without a wait."
+	time_limit = 150 SECONDS
+
+/datum/bot_scenario/kitchen/stocked/burger/marked_microwave/post_spawn()
+	..()
+	for(var/obj/machinery/microwave/W in first_marker("u"))
+		LAZYSET(brain.kitchen_blocked, W, world.time + 2 MINUTES)
+
+/datum/bot_scenario/kitchen/stocked/burger/marked_microwave/check()
+	if(bot_transcript_said("waiting for the microwave oven"))
+		fail_reason = "stood waiting for the idle microwave it had marked"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("loading the microwave oven"))
+		return BOT_GYM_PASS
+	return bot_lost() ? BOT_GYM_FAIL : BOT_GYM_PENDING
+
+// g88's full gym: the cook made the steak for a meat pie, picked it up out of the microwave, fetched the pepper and the salt, and at the
+// table the steak was nowhere, with nothing logged (night 2026-12-06). This one logs where each steak is whenever that changes.
+/datum/bot_scenario/kitchen/stocked/meat_pie
+	name = "kitchen engine: a meat pie from raw stock (batter rolled to pie dough and baked to a plain pie, monkey meat to a steak, salt and pepper)"
+	desc = "No pie and no steak in the kitchen: cake batter mixed in a glass, rolled to pie dough, baked to a plain pie; a slab of monkey meat cooked to a steak; both on the prep table with salt and pepper, and Make. The steak it cooked is the one that goes in."
+	dish_name = "Meat pie"
+
+/datum/bot_scenario/kitchen/stocked/meat_pie/check()
+	watch_steaks()
+	return ..()
+
+/datum/bot_scenario/kitchen
+	/// Where each steak in the arena was at the last look (watch_steaks())
+	var/list/steak_at = list()
+
+/// Logs where each steak in the arena is whenever that changes: on the floor, in a machine, in the bot's hand or bag, gone.
+/datum/bot_scenario/kitchen/proc/watch_steaks()
+	var/list/now = list()
+	for(var/turf/T in arena_area)
+		for(var/obj/item/reagent_containers/food/snacks/meat/steak/S in T.GetAllContents())
+			now["[REF(S)]"] = "[S] [S.loc == T ? "on the floor" : "in [S.loc]"] at ([T.x],[T.y])"
+	for(var/obj/item/reagent_containers/food/snacks/meat/steak/S in bot.GetAllContents())
+		now["[REF(S)]"] = "[S] [(S in bot.held_items) ? "in hand" : "in [S.loc]"] on the bot"
+	for(var/key in now)
+		if(steak_at[key] != now[key])
+			log_line("STEAK: [now[key]]")
+	for(var/key in steak_at)
+		if(!(key in now))
+			log_line("STEAK: [steak_at[key]] - gone")
+	steak_at = now
+
 /datum/bot_scenario/kitchen/stocked/vegetable_soup
 	name = "kitchen engine: vegetable soup (a bowl from the vendor, water from the sink, four vegetables from the smartfridge)"
 	desc = "A bowl bought from the dinnerware vendor, filled at the sink, and four crops out of the smartfridge, laid out on the prep table."
@@ -1018,6 +1069,7 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		"#............N.s.B..#",
 		"#####################")
 	var/obj/structure/closet/crate/crate
+	var/next_eaten = 0
 
 /datum/bot_scenario/kitchen/duty/food_crate/setup()
 	..()
@@ -1047,7 +1099,87 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	if(!in_the_kitchen)
 		return BOT_GYM_PENDING
 	var/list/out = dishes_out()
-	return length(out) >= 1 ? BOT_GYM_PASS : BOT_GYM_PENDING
+	if(length(out) >= 1)
+		return BOT_GYM_PASS
+	// The crew eats the plain dishes put out (a boiled egg, a steak), one every twelve seconds, as in the two-cooks test: nobody eats in the
+	// arena, and six boiled eggs on the counter (BOT_COOK_COUNTER_TARGET) stopped the cook for the rest of the test before it had made
+	// anything from the game's cookbook (2 of the night's full gyms, night 2026-12-06)
+	if(world.time >= next_eaten)
+		next_eaten = world.time + 12 SECONDS
+		for(var/char in list("t", "q", "b"))
+			for(var/turf/T in markers[char])
+				for(var/obj/item/reagent_containers/food/snacks/F in T)
+					if(is_type_in_list(F, list(/obj/item/reagent_containers/food/snacks/boiledegg, /obj/item/reagent_containers/food/snacks/meat/steak, /obj/item/reagent_containers/food/snacks/popcorn, /obj/item/reagent_containers/food/snacks/tatortot, /obj/item/reagent_containers/food/snacks/carrotfries, /obj/item/reagent_containers/food/snacks/deepfryholder)))
+						qdel(F)
+						return BOT_GYM_PENDING
+	return BOT_GYM_PENDING
+
+// The one above failed in 2 of the night's full gyms, and in 4 of its 6 latest runs the first dish planned from the crate was given up the
+// moment the crate was opened ("can't see how to make Meat donut: no meat to be had"): the kitchen's look was from before (night 2026-12-06)
+/datum/bot_scenario/kitchen/duty/food_crate/first_dish
+	name = "kitchen engine: the first dish planned from a food crate isn't given up the moment the crate's opened"
+	desc = "As the one above: the cook plans a dish from what's in the crate, opens it, and makes a dish, rather than finding what it's after not there the moment the crate's open and giving the dish up."
+
+/datum/bot_scenario/kitchen/duty/food_crate/first_dish/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	watch_steaks() //a meat pie's steak went missing between the microwave and the table, once in g88's full gym, nothing logged
+	if(LAZYLEN(brain.engine_made))
+		return BOT_GYM_PASS
+	if(LAZYLEN(brain.engine_resting))
+		var/list/names = list()
+		for(var/datum/bot_dish/dish as anything in brain.engine_resting)
+			names += dish.name
+		fail_reason = "gave up [english_list(names)] before it had made a dish"
+		return BOT_GYM_FAIL
+	return ..()
+
+// The first-dish test (above) failed 1 of 6 on Sausage with the crate fix in: one slab of meat counted for the meatball and the cutlets
+// both (night 2026-12-06). The planner asked straight out, with nothing cooked.
+/datum/bot_scenario/kitchen/plan_one_slab
+	name = "kitchen engine: one slab of meat isn't planned as both a sausage's meatball and its cutlets"
+	desc = "A kitchen with a food processor, a knife and one slab of meat on the prep table, and nothing in the freezers. A sausage wants a meatball and two cutlets, a slab for each: asked, the planner has no way to one. With a second slab put down, it has."
+	time_limit = 10 SECONDS
+	layout = list(
+		"###########",
+		"#p.u.t.b..#",
+		"#.........#",
+		"#....N.s.B#",
+		"###########")
+	var/stage = 0
+
+/datum/bot_scenario/kitchen/plan_one_slab/setup()
+	..()
+	var/turf/T = first_marker("b")
+	new /obj/item/reagent_containers/food/snacks/meat/slab/monkey(T)
+	new /obj/item/kitchen/knife(T)
+
+/datum/bot_scenario/kitchen/plan_one_slab/make_goal()
+	return null
+
+/datum/bot_scenario/kitchen/plan_one_slab/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/sausage = the_dish("Sausage")
+	var/obj/structure/table/prep = first_placed("b")
+	if(!sausage || !prep)
+		fail_reason = "SETUP: no Sausage in the cookbook, or no prep table"
+		return BOT_GYM_FAIL
+	brain.kitchen_census_time = -1
+	var/datum/action = call(brain, "engine_next_action")(sausage, prep)
+	if(stage == 0)
+		if(action)
+			fail_reason = "planned a sausage from one slab of meat: [action.vars["desc"]]"
+			return BOT_GYM_FAIL
+		log_line("one slab: no way to a sausage (no [brain.vars["engine_missing"]])")
+		new /obj/item/reagent_containers/food/snacks/meat/slab/monkey(get_turf(prep))
+		stage = 1
+		return BOT_GYM_PENDING
+	if(!action)
+		fail_reason = "two slabs of meat, and still no way to a sausage (no [brain.vars["engine_missing"]])"
+		return BOT_GYM_FAIL
+	log_line("two slabs: [action.vars["desc"]]")
+	return BOT_GYM_PASS
 
 /datum/bot_scenario/kitchen/duty/food_crate_locked
 	name = "kitchen engine: the food crate is behind a door its ID doesn't open, so the cook asks Cargo to bring it up and doesn't walk there"
@@ -1063,16 +1195,21 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 
 /datum/bot_scenario/kitchen/duty/food_crate_locked/setup()
 	..()
+	// Its own pack's ten-minute ask gap only. The arenas on a server share Cargo's lists, and emptying them in setup wiped the orders other
+	// arenas had just set up (the MULE test's crate for Science: "couldn't find a target", 9 of 17 full gyms, night 2026-12-05).
 	var/list/asked = GLOB.vars["bot_cargo_asked"]
-	asked?.Cut()
-	var/list/deliveries = GLOB.vars["bot_cargo_deliveries"]
-	deliveries?.Cut()
+	if(asked)
+		asked -= /datum/supply_pack/organic/food
 	var/obj/machinery/door/airlock/A = new(first_marker("D")) //the pantry's build wiped the one the arena made
 	A.req_access = list(ACCESS_CARGO)
 	crate = new /obj/structure/closet/crate(first_marker("Z"))
 	crate.name = "food crate"
 
 /datum/bot_scenario/kitchen/duty/food_crate_locked/issue_goal()
+	if(!bot_transcript_said("asked Cargo for the food crate")) //another arena's cook may have asked since: one ask does for the whole server for ten minutes
+		var/list/asked = GLOB.vars["bot_cargo_asked"]
+		if(asked)
+			asked -= /datum/supply_pack/organic/food
 	var/datum/bot_duty/D = bot_duty_of(text2path("/datum/bot_duty/cook_food_crate"))
 	if(D)
 		D.try_start(brain)
@@ -1084,11 +1221,10 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 	if(A && get_dist(bot, A) <= 1)
 		fail_reason = "walked up to the bay's door for it"
 		return BOT_GYM_FAIL
-	var/list/deliveries = GLOB.vars["bot_cargo_deliveries"]
-	for(var/pack in deliveries)
-		var/list/entry = deliveries[pack]
-		if(length(entry) && entry[1] == "kitchen")
-			return BOT_GYM_PASS
+	// Its own cook's ask (ask_cargo_for() puts the crate down to go to the kitchen as it says so). Any kitchen order on the server's list
+	// passed it, another arena's too: 0.2 s in, before its cook had done a thing (g47 full gym, night 2026-12-05).
+	if(bot_transcript_said("asked Cargo for the food crate"))
+		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
 /datum/bot_scenario/kitchen/stocked/butter
@@ -1207,3 +1343,28 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 		fail_reason = "set things down for a moment [set_down] times"
 		return BOT_GYM_FAIL
 	return ..()
+
+/// The ask to bring the crate up isn't an order for another (goals/recipe_engine.dm cook_food_crate)
+/datum/bot_scenario/kitchen/duty/food_crate_locked/not_bought
+	name = "kitchen engine: the cook's ask to bring up the food crate in the bay isn't an order for another one"
+	desc = "Bot Shift night24b crew 80: the cook asked Cargo to bring up the food crate in the bay, the ask went on Cargo's list to order as well, and a technician bought a second food crate for 1000 credits; the silver Science asked for came up 41 credits short. The ask is for the crate to go round: Cargo's list to order from has nothing on it from the cook."
+	time_limit = 30 SECONDS
+
+/// One at a time, each with the gap cleared: one ask for a pack does for the whole station for ten minutes, and the arenas on a server share it.
+/datum/bot_scenario/kitchen/duty/food_crate_locked/not_bought/issue_goal()
+	if(world.time < start_time + (run_index - 1) * 2 SECONDS)
+		return
+	if(!bot_transcript_said("asked Cargo for the food crate"))
+		var/list/asked = GLOB.vars["bot_cargo_asked"]
+		if(asked)
+			asked -= /datum/supply_pack/organic/food
+	..()
+
+/datum/bot_scenario/kitchen/duty/food_crate_locked/not_bought/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/datum/bot_request/R as anything in GLOB.bot_cargo_requests)
+		if(R.detail == /datum/supply_pack/organic/food && R.caller_ref?.resolve() == bot)
+			fail_reason = "the ask to bring the crate up went on Cargo's list to order another"
+			return BOT_GYM_FAIL
+	return bot_transcript_said("asked Cargo for the food crate") ? BOT_GYM_PASS : BOT_GYM_PENDING

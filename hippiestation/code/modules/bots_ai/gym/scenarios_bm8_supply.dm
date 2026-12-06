@@ -182,11 +182,11 @@
 	max_goal_attempts = 1
 	layout = list(
 		"###########",
-		"#B.......L#",
+		"#B.......K#",
 		"###########")
 
 /datum/bot_scenario/miner_mask_fetched/setup()
-	var/obj/structure/closet/emcloset/closet = place("L", new /obj/structure/closet/emcloset(first_marker("L")))
+	var/obj/structure/closet/emcloset/closet = place("K", new /obj/structure/closet/emcloset(first_marker("K")))
 	for(var/atom/movable/stuff in closet)
 		qdel(stuff)
 	new /obj/item/clothing/mask/breath(closet)
@@ -350,6 +350,11 @@
 
 /datum/bot_scenario/tendril_unseen/setup()
 	tendril = place("z", new /obj/structure/spawner/lavaland/goliath(first_marker("z")))
+	// Nothing comes out of it. Its goliath was shot as the miner stood by the tendril to see it (mind_fauna()), and when the goliath got to
+	// it inside that second the miner was hurt and fighting and, rightly, took no tendril on: 7 of 21 runs failed on the fight, not the memory
+	var/datum/component/spawner/spawning = tendril.GetComponent(/datum/component/spawner)
+	if(spawning)
+		spawning.max_mobs = 0
 
 /datum/bot_scenario/tendril_unseen/post_spawn()
 	bot.put_in_hands(new /obj/item/gun/energy/kinetic_accelerator(bot))

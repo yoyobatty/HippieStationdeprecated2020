@@ -241,6 +241,63 @@
 		log_line("subverted, cover [borg.opened ? "open" : "shut"]")
 		return BOT_GYM_PASS
 
+// The g41 and g47 full gyms (night 2026-12-05): the traitor of "traitor takes the plutonium core..." went for another arena's cyborg ten tiles
+// off through the walls, and stepped at the wall for the rest of the run.
+/datum/bot_scenario/griefed/borg/subverted/not_seen
+	name = "cyborg: a traitor with an emag doesn't go for a cyborg it can't see, in the next room"
+	desc = "The bot at B has an emag and a crowbar, and a cyborg is nine tiles off in the next room, out of its sight. It leaves it be: a player catches one they come across."
+	time_limit = 15 SECONDS
+	layout = list(
+		"###############",
+		"#C#.R....#...B#",
+		"###......#....#",
+		"###############")
+	var/went_for = FALSE
+
+/datum/bot_scenario/griefed/borg/subverted/not_seen/grief()
+	brain.competence = 1
+	brain.next_borg_subvert = 0
+	went_for = brain.try_subvert_cyborg()
+
+/datum/bot_scenario/griefed/borg/subverted/not_seen/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(went_for)
+		fail_reason = "went for the cyborg [get_dist(bot, borg)] tiles off in the next room"
+		return BOT_GYM_FAIL
+	return (grieved_at && world.time >= grieved_at + 2 SECONDS) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/griefed/borg/subverted/behind_glass
+	name = "cyborg: a traitor going for a cyborg it sees through a window gives up at the glass, not steps at it for good"
+	desc = "As the above with a window in the wall: it sees the cyborg and goes for it, finds the glass in the way, and gives the go up rather than step at the window for the rest of the shift."
+	time_limit = 40 SECONDS
+	layout = list(
+		"#############",
+		"#C#.R..w...B#",
+		"###....#....#",
+		"#############")
+	var/went_for = FALSE
+
+/datum/bot_scenario/griefed/borg/subverted/behind_glass/grief()
+	brain.competence = 1
+	brain.next_borg_subvert = 0
+	went_for = brain.try_subvert_cyborg()
+
+/datum/bot_scenario/griefed/borg/subverted/behind_glass/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!grieved_at)
+		return BOT_GYM_PENDING
+	if(!went_for)
+		fail_reason = "the test isn't testing: it didn't go for the cyborg it could see"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/subvert_cyborg"))
+		return BOT_GYM_PASS
+	if(world.time > grieved_at + 30 SECONDS)
+		fail_reason = "still at the glass 30 s on"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
 /datum/bot_scenario/griefed/borg/glaze
 	name = "cyborg: an engineering cyborg puts a window back in a grille onto space"
 	desc = "A window smashed out of its grille in the outer wall, space behind. The engineering cyborg glazes it with reinforced glass."

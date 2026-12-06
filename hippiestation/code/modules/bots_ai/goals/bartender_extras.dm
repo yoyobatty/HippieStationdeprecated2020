@@ -104,6 +104,9 @@ GLOBAL_LIST_INIT(bot_not_a_dish, typecacheof(list(/obj/item/reagent_containers/f
 	bot_tally("empty glasses collected", carried)
 	if(length(bot.bar_empties(counter)) >= 1 && step.actions < 40)
 		step.stage = "start" //another round of the tables
+		// Its walks and fetches counted afresh: a round is three (two glasses and back), and the step fails at its seventh, so a third
+		// round's first fetch gave the errand up with four glasses set back and more about (the G15 bar scenarios, every run)
+		step.tries = 0
 		return step.again(bot, 5)
 	return GOAL_STEP_SUCCESS
 

@@ -27,9 +27,12 @@
 	if(!find_carried_tool(/obj/item/card/emag) || competence < 0.4)
 		return FALSE
 	var/mob/living/silicon/robot/best
+	// One in sight: a player catches one they come across. Within 14 tiles through the walls, a traitor went for one in the next room (another
+	// gym arena's, the g41 and g47 full gyms, night 2026-12-05) and stepped at the wall between for the rest of the run.
+	var/list/seen = view(BOT_SIGHT_RANGE, owner)
 	for(var/datum/bot_silicon/borg/B in GLOB.bot_silicons)
 		var/mob/living/silicon/robot/R = B.owner
-		if(!istype(R) || R.stat != CONSCIOUS || R.emagged || B.master_ref || R.z != owner.z || R.shell || get_dist(owner, R) > 14)
+		if(!istype(R) || R.stat != CONSCIOUS || R.emagged || B.master_ref || R.z != owner.z || R.shell || !(R in seen))
 			continue
 		if(!best || get_dist(owner, R) < get_dist(owner, best))
 			best = R
@@ -102,6 +105,15 @@
 /datum/bot_step/paced/subvert_cyborg
 	max_clicks = 30
 	var/asked = FALSE
+	/// Clicks this go, waits and all: every click here sets a wait, and a paced step counts only those without one toward max_clicks
+	var/tries = 0
+	/// Steps toward the cyborg that got nowhere (a wall, a window, a table in the way)
+	var/blocked = 0
+
+/datum/bot_step/paced/subvert_cyborg/start(datum/bot_brain/bot)
+	tries = 0
+	blocked = 0
+	return TRUE
 
 /// "Follow me" once, then up close, a click at a time: the cover lock (emag), the cover (crowbar), the interface (emag). FALSE if it wanders off (10 tiles), stops being up or is subverted.
 /datum/bot_step/paced/subvert_cyborg/do_click(datum/bot_brain/bot)
@@ -111,13 +123,16 @@
 		return FALSE
 	if(get_dist(H, R) > 10)
 		return FALSE //gone off
+	if(++tries > max_clicks)
+		return FALSE //not getting anywhere with it
 	if(!asked)
 		asked = TRUE
 		bot_say(H, pick("[R.name], follow me.", "Hey, [R.name], follow me. Need you for something.", "[R.name], come with me."))
 		wait_for = 2 SECONDS
 		return TRUE
 	if(!H.Adjacent(R))
-		step_towards(H, R)
+		if(!step_towards(H, R) && ++blocked >= 3)
+			return FALSE //no way up to it from here
 		wait_for = 4
 		return TRUE
 	var/obj/item/card/emag/E = bot.find_carried_tool(/obj/item/card/emag)

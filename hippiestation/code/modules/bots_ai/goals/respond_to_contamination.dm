@@ -113,6 +113,27 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 	var/area/where = get_area(A)
 	return istype(where, /area/engine/supermatter) || istype(where, /area/science/mixing/chamber) || istype(where, /area/maintenance/disposal/incinerator) || (GLOB.main_supermatter_engine && where == get_area(GLOB.main_supermatter_engine))
 
+/// An air alarm reading severe on its temperature alone, its gas and pressure fine: scrubbing does nothing for warm or cold air. The
+/// Kitchen Cold Room's alarm (kitchen_cold_room: severe above 0 C) read a warm tile of a generated cold room at round start, and three
+/// engineers broke into the kitchen one after another to set it scrubbing; two were shut in there (Bot Shift night28 crew 120).
+/proc/bot_alarm_only_temperature(obj/machinery/airalarm/AA)
+	var/turf/T = get_turf(AA)
+	var/datum/gas_mixture/env = T?.return_air()
+	if(!env)
+		return FALSE
+	var/datum/tlv/tlv = AA.TLV["temperature"]
+	if(!tlv || tlv.get_danger_level(env.temperature) < 2)
+		return FALSE
+	tlv = AA.TLV["pressure"]
+	if(tlv && tlv.get_danger_level(env.return_pressure()) >= 2)
+		return FALSE
+	var/partial_pressure = R_IDEAL_GAS_EQUATION * env.temperature / env.volume
+	for(var/gas_id in env.moles)
+		tlv = AA.TLV[gas_id]
+		if(tlv && tlv.get_danger_level(env.moles[gas_id] * partial_pressure) >= 2)
+			return FALSE
+	return TRUE
+
 // Nearest air alarm reading "severe" (danger_level == 2, the same threshold the atmos
 // alert console treats as a priority alarm, atmos_alert.dm) that isn't already in
 // contaminated mode.
@@ -130,6 +151,8 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 		// Not a dead one: its reading is the last it took before the power went, and its mode runs nothing. A Chief Engineer in a fire pried
 		// its way into the Captain's Office for one, twice, and couldn't so much as unlock it (fin1205b run5, Jean Kovac).
 		if(AA.stat & (NOPOWER|BROKEN))
+			continue
+		if(bot_alarm_only_temperature(AA))
 			continue
 		var/dist = get_dist(bot_turf, AA)
 		if(!best || dist < best_dist)

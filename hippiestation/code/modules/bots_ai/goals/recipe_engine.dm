@@ -643,36 +643,83 @@ GLOBAL_LIST_EMPTY(bot_product_reagents)
 /datum/bot_brain/proc/engine_free_machine(machine_type)
 	return ispath(machine_type, /obj/machinery/reagentgrinder) ? engine_find_grinder(FALSE) : find_kitchen_machine(machine_type)
 
+/// What the parts of the plan being worked out have counted on so far, by kind: path -> how many (engine_resolve_item()).
+/datum/bot_brain/proc/engine_plan_used(list/memo)
+	var/key = "used [engine_plan_id]"
+	. = memo[key]
+	if(!.)
+		. = list()
+		memo[key] = .
+
+/// All there is of a kind for a plan to count on: what's carried, and the kitchen's stock (engine_stock_count(): lying about, the prep table,
+/// the closets, the smartfridge, the vendor).
+/datum/bot_brain/proc/engine_pool_count(path, list/blacklist, list/working, list/memo)
+	. = engine_stock_count(path, blacklist, memo)
+	for(var/obj/item/I as anything in working)
+		if(isturf(I.loc) || !istype(I, path) || (I.type in blacklist))
+			continue
+		if(istype(I, /obj/item/stack))
+			var/obj/item/stack/S = I
+			. += S.get_amount()
+		else
+			.++
+
+/// How many of a kind the plan's other parts have counted on (engine_plan_used()): what was counted as that kind or a narrower one, and of
+/// what was counted as a broader one, as much as the rest of that broader kind can't cover. The meatball's processor wants a slab and the
+/// cutlets come by slicing the monkey's slab: the same slab, asked after as two kinds (gym, night 2026-12-06).
+/datum/bot_brain/proc/engine_already_used(path, list/used, list/blacklist, list/working, list/memo)
+	. = 0
+	for(var/kind in used)
+		if(ispath(kind, path))
+			. += used[kind]
+		else if(ispath(path, kind))
+			. += max(0, used[kind] - (engine_pool_count(kind, null, working, memo) - engine_pool_count(path, blacklist, working, memo)))
+
 /// The next thing to do toward having `count` of an item of a kind: BOT_ENGINE_HAVE if it's got them, an action, or null if there's no way.
 /datum/bot_brain/proc/engine_resolve_item(path, count, list/blacklist, list/working, obj/structure/table/prep, depth, list/visiting, list/memo)
-	var/have = bot_engine_count_items(working, path, blacklist)
+	// One part's ingredient isn't another's: a sausage wants a meatball and two cutlets, both from meat, and the plan counted the crate's one
+	// slab of monkey meat for each, made the meatball of it, and gave the dish up for want of meat (gym, night 2026-12-06). What's carried and
+	// in stock is all there is of a kind; a part that would want more than is left makes it or does without.
+	var/list/used = engine_plan_used(memo)
+	var/already = length(used) ? engine_already_used(path, used, blacklist, working, memo) : 0
+	var/from_pool = !already || already + count <= engine_pool_count(path, blacklist, working, memo)
+	var/have = from_pool ? bot_engine_count_items(working, path, blacklist) : 0
 	if(have >= count)
+		used[path] = (used[path] || 0) + count
 		return BOT_ENGINE_HAVE
 	var/short = count - have
-	var/memo_key = "[engine_plan_id]|[path]:[short]"
-	if(memo_key in memo)
-		return memo[memo_key]
+	// Only what couldn't be had is kept: what could is worked out again, for what it counts on
+	var/memo_key = "[engine_plan_id]|[path]:[short]|[already]"
+	if((memo_key in memo) && isnull(memo[memo_key]))
+		return null
 	var/datum/bot_cook_action/found
 	var/datum/bot_cook_source/S
 	// Out of stock is out of stock: the meat freezer has four slabs, and a dish that wants five steaks can't be had from it
-	if(engine_stock_count(path, blacklist, memo) >= short)
+	if(from_pool && engine_stock_count(path, blacklist, memo) >= short)
 		S = engine_source_for_item(path, blacklist, prep, working) //not one it already counts: see engine_source_for_item()
 	if(S)
 		found = new /datum/bot_cook_action(S.kind == "vendor" ? "vend" : "fetch", "[S.kind == "vendor" ? "buy" : "get"] [bot_cook_name_of(S.item_type)]")
 		found.source = S
 		found.item_type = S.item_type
 		found.count = short
+		used[path] = (used[path] || 0) + count
 	else if(depth > 0)
 		for(var/datum/bot_way/W as anything in bot_ways_for(path, blacklist))
 			if(!(W.kind in GLOB.bot_engine_kinds) || (W.product in visiting) || LAZYACCESS(engine_ways_resting, W) > world.time)
 				continue
 			visiting += W.product
 			var/runs = CEILING(short / W.yield, 1)
+			var/list/before = used.Copy()
 			var/datum/bot_cook_action/first = engine_resolve_way(W, runs, working, prep, depth - 1, visiting, memo)
 			visiting -= W.product
 			if(first)
 				found = first == BOT_ENGINE_HAVE ? make_action_for(W, short) : first
 				break
+			used.Cut() //what that way counted on is free for the next
+			for(var/kind in before)
+				used[kind] = before[kind]
+		if(found && have)
+			used[path] = (used[path] || 0) + have //the made ones count their own ingredients
 	if(!found)
 		engine_missing = engine_missing || bot_cook_name_of(path)
 		LAZYOR(engine_missing_all, path)
@@ -1083,7 +1130,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		bot_log(bot, "can't see how to make [G.dish.name]: no [bot.engine_missing || "way"] to be had")
 		return GOAL_STEP_FAIL
 	// The machine it wants is in use by somebody else: it waits its turn, as a person does, for a minute or two
-	if(A.kind == "make" && A.way.machine_type && !bot.engine_free_machine(A.way.machine_type))
+	if(A.kind == "make" && A.way.machine_type && !bot.engine_free_machine(A.way.machine_type) && !bot.unblock_own_kitchen_machine(A.way.machine_type)) //goals/cook.dm
 		if(++waited > 40)
 			bot_log(bot, "[G.dish.name]: the [bot_cook_name_of(A.way.machine_type)] hasn't come free - giving it up")
 			return GOAL_STEP_FAIL
@@ -1431,8 +1478,10 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 	return istype(P) && P.processing
 
 /datum/bot_step/paced/kt_machine/do_click(datum/bot_brain/bot)
-	if(QDELETED(machine) || !bot.owner.Adjacent(machine))
+	if(QDELETED(machine))
 		return FALSE
+	if(!bot.owner.Adjacent(machine))
+		return bot.step_back_to_machine(src, machine) //goals/cook.dm
 	if(!started)
 		var/list/ingredients = bot.carried_ingredients(input_type)
 		if(length(ingredients) && loaded < want)
@@ -1440,7 +1489,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			if(!loaded)
 				bot_log(bot, "loading [machine] for [bot_cook_name_of(way.product)]")
 			if(!bot.use_tool_on(I, machine) || bot.is_carried(I))
-				return FALSE //it wouldn't go in
+				return bot.step_back_to_machine(src, machine) //nudged off it in the click: back beside it; beside it, it wouldn't go in
 			loaded++
 			return TRUE
 		if(!loaded)
@@ -2193,7 +2242,13 @@ GLOBAL_VAR_INIT(bot_food_crate_asked, -1000000)
 	// The bay's doors may not open for this ID: it doesn't set off for them. It asks Cargo, over the radio, to bring the crate up to the
 	// kitchen's door (bot_collabs.dm ask_cargo_for(): a Cargo Technician takes it round, and says when it's there)
 	if(!bot.can_walk_lawfully_to(C))
-		bot.ask_cargo_for(/datum/supply_pack/organic/food, "the food crate in the bay brought up", "kitchen", /obj/item/reagent_containers/food/condiment/flour)
+		// Brought up, not bought: ask_cargo_for() puts the crate on Cargo's list to order as well as down to go round, and a cargo
+		// technician bought a second food crate for the one sat in the bay (Bot Shift night24b crew 80: 1000 credits, and the silver
+		// Science asked for came up 41 short). The cook's own "we're out of food" order is another ask (next_food_order()).
+		if(bot.ask_cargo_for(/datum/supply_pack/organic/food, "the food crate in the bay brought up", "kitchen", /obj/item/reagent_containers/food/condiment/flour))
+			for(var/datum/bot_request/R as anything in GLOB.bot_cargo_requests.Copy())
+				if(R.detail == /datum/supply_pack/organic/food && R.caller_ref?.resolve() == bot.owner)
+					GLOB.bot_cargo_requests -= R
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/deliver_crate/to_kitchen(C))
 

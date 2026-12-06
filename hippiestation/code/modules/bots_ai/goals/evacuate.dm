@@ -109,7 +109,10 @@ GLOBAL_LIST_EMPTY(bot_seat_claims)
 			var/turf/post = bot.shuttle_guard_spot()
 			if(post)
 				if(get_turf(bot.owner) != post && get_dist(bot.owner, post) <= 15)
+					bot.shuttle_guard_walks++ //two that never get there and it sits down instead
 					return bot.assign_goal(new /datum/bot_goal/walk_up_to(post))
+				if(get_turf(bot.owner) == post)
+					bot.shuttle_guard_walks = 0
 				return TRUE
 		// Aboard but on its feet: sit down if there's a seat to be had, and at the very least get clear of the doors.
 		if(!bot.owner.buckled)

@@ -287,8 +287,9 @@ GLOBAL_LIST_INIT(bot_pocket_pal_lines, list("Beep boop!", "I am a circuit. I hav
 	var/list/doors = bot_area_airlocks(A)
 	if(!length(doors))
 		return TRUE
-	if(!card)
-		return FALSE
+	// No card is no bar to a door that asks for no access (check_access(null)). It was: a bot with no ID counted every room with a door
+	// shut, and the gym's fire-scenario engineers, with none, passed over the alert console beside them for another arena's in a room with
+	// no door, 70 to 153 tiles off (find_alerted_console(): three fire scenarios failed in the crowd in every full gym from n29 on)
 	for(var/obj/machinery/door/airlock/D as anything in doors)
 		if(!QDELETED(D) && D.check_access(card))
 			return TRUE

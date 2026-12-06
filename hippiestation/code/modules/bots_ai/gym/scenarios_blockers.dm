@@ -950,13 +950,15 @@
 	name = "blockers: in a fight, somebody stood in the one-wide way to the foe, it gives up on them once and waits, not every moment"
 	desc = "The bot punched by somebody stood at the end of a one-wide hall, a third person who won't move stood between them. It goes for them, walks into the one in the way and gives up on getting past, then waits short of them, rather than walking into them and giving up again several times a second."
 	job = "Assistant"
-	time_limit = 10 SECONDS
+	time_limit = 15 SECONDS
 	layout = list(
 		"#########",
 		"#B..P..F#",
 		"#########")
 	var/mob/living/carbon/human/who
 	var/mob/living/carbon/human/foe
+	/// When it first went for the foe (the five seconds are from then)
+	var/went_at = 0
 
 /datum/bot_scenario/blockers/fight_past_crowd/setup()
 	who = stand_in(first_marker("P"), "Crowd Stander")
@@ -986,10 +988,14 @@
 	if(give_ups() > 1)
 		fail_reason = "gave up on the one in the way [give_ups()] times in [DisplayTimeText(world.time - start_time)]"
 		return BOT_GYM_FAIL
-	if(world.time - start_time >= 5 SECONDS)
+	if(!went_at && brain.pursue_target == foe)
+		went_at = world.time
+	// Five seconds from its first move on them, not from the start: in a full gym's crowd a brain's first look can come 4.5 s late, and in
+	// 2 of the night's full gyms the five seconds were over before it had moved (night 2026-12-06). Never moving at all is the time limit.
+	if(went_at && world.time - went_at >= 5 SECONDS)
 		if(give_ups() == 1)
 			return BOT_GYM_PASS
-		fail_reason = "never went for the foe past the one in the way (nothing tested)"
+		fail_reason = "went for the foe and never got as far as the one in the way (nothing tested)"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
 
@@ -1723,6 +1729,85 @@
 	return (far in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 // ---------------------------------------------------------------------------------------------
+// An everyday fetch's nearest sources out of its way (goals/acquire_item_type.dm nearest_lawful_source())
+// ---------------------------------------------------------------------------------------------
+
+/// z six full stacks of metal on one walled-in tile two steps off; Y a stack across the room. An everyday errand (lawful): six tries.
+/datum/bot_scenario/blockers/fetch_lawful_one_tile
+	name = "blockers: an errand's six nearest stacks all on one walled-in tile, it searches that tile once and goes for the next"
+	desc = "Bot Shift night28 crew 80: the Quartermaster's sheet fetch for Cargo's autolathe tried its 16 nearest stacks of metal; six lay on Robotics' one table and three on one tile of the SMES room, the same search each time, and the Auxiliary Tool Storage's stack, 17th, was never tried."
+	time_limit = 30 SECONDS
+	layout = list(
+		"###########",
+		"#..#z#....#",
+		"#B.###...Y#",
+		"#.........#",
+		"###########")
+	var/obj/item/stack/sheet/metal/far
+
+/datum/bot_scenario/blockers/fetch_lawful_one_tile/setup()
+	for(var/i in 1 to 6)
+		place("z", new /obj/item/stack/sheet/metal/fifty(first_marker("z")))
+	far = place("Y", new /obj/item/stack/sheet/metal(first_marker("Y"), 5))
+
+/datum/bot_scenario/blockers/fetch_lawful_one_tile/make_goal()
+	var/datum/bot_goal/acquire_item_type/get = new
+	get.item_type = /obj/item/stack/sheet/metal
+	get.lawful = TRUE
+	return get
+
+/datum/bot_scenario/blockers/fetch_lawful_one_tile/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("knows of no /obj/item/stack/sheet/metal to get, lawfully"))
+		fail_reason = "gave the fetch up with a stack across the room"
+		return BOT_GYM_FAIL
+	return (far in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// z a stack of metal in a closet of a room, seven of them, each behind Q, an airlock for Cargo (gym bots never have it), all the
+/// closets one room (an area); Y a stack on the open floor, further off than all seven.
+/datum/bot_scenario/blockers/fetch_lawful_foreign_rooms
+	name = "blockers: an errand's seven nearest stacks in a room whose doors it can't open, it goes for the one on the open floor"
+	desc = "Bot Shift night28 crew 80: the nearest stacks of metal to Cargo's autolathe lay in the AI satellite, Engineering, the bar and Xenobiology, behind doors the Quartermaster has no access to, and its tries ran out on them before the Auxiliary Tool Storage's. Seven stacks behind Cargo's doors, nearer than the one it may walk to."
+	time_limit = 30 SECONDS
+	layout = list(
+		"#################",
+		"#z#z#z#z#z#z#z###",
+		"#Q#Q#Q#Q#Q#Q#Q###",
+		"#B..............#",
+		"#..............Y#",
+		"#################")
+	var/obj/item/stack/sheet/metal/far
+
+/datum/bot_scenario/blockers/fetch_lawful_foreign_rooms/setup()
+	make_room(list("z", "Q"))
+	for(var/turf/T as anything in markers["Q"])
+		var/obj/machinery/door/airlock/door = place("Q", new /obj/machinery/door/airlock(T))
+		door.req_access = list(ACCESS_CARGO)
+	for(var/turf/T as anything in markers["z"])
+		place("z", new /obj/item/stack/sheet/metal(T, 5))
+	far = place("Y", new /obj/item/stack/sheet/metal(first_marker("Y"), 5))
+
+/datum/bot_scenario/blockers/fetch_lawful_foreign_rooms/post_spawn()
+	..()
+	for(var/obj/item/stack/sheet/metal/M in placed["z"])
+		brain.note_seen(M) //known of, out of sight behind those doors, as the Quartermaster knew of its 18
+
+/datum/bot_scenario/blockers/fetch_lawful_foreign_rooms/make_goal()
+	var/datum/bot_goal/acquire_item_type/get = new
+	get.item_type = /obj/item/stack/sheet/metal
+	get.lawful = TRUE
+	return get
+
+/datum/bot_scenario/blockers/fetch_lawful_foreign_rooms/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("knows of no /obj/item/stack/sheet/metal to get, lawfully"))
+		fail_reason = "gave the fetch up with a stack on the open floor"
+		return BOT_GYM_FAIL
+	return (far in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
 // Shut in a cell, a mark outside (bot_pathing_permissive.dm bot_can_break_through())
 // ---------------------------------------------------------------------------------------------
 
@@ -2031,6 +2116,55 @@
 		fail_reason = "never went for a tray, and not shut in (nothing tested)"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// A generated station's bay (the map generator's crew 120 n17 build, 2026-12-05) had one tray boxed in by the others, nowhere beside it to
+/// stand. Its botanist found no way to it and left the whole bay for two minutes, every time it came up. Here a thirsty tray boxed in by
+/// eight others is nearest, and another thirsty one stands open across the room: the boxed one is given up, and the open one is watered.
+/datum/bot_scenario/botany/boxed_tray
+	name = "blockers: a botanist gives up on a tray boxed in by others and waters the next one, not leaving the whole bay"
+	desc = "Two thirsty wheat trays: the nearer one boxed in by eight empty trays, the other open. With a bucket of water in hand, the botanist finds no way to the boxed one, rests it, and goes on to water the open one."
+	time_limit = 40 SECONDS
+	max_goal_attempts = 6
+	// (a room of a hundred open tiles: under 60 the botanist counts as shut in, and a shut-in round leaves trays it can't walk to alone)
+	layout = list(
+		"####################",
+		"#B.................#",
+		"#..HHH.............#",
+		"#..HXH.......O.....#",
+		"#..HHH.............#",
+		"#..................#",
+		"#..................#",
+		"####################")
+
+/datum/bot_scenario/botany/boxed_tray/build_tile(turf/T, char)
+	if(char == "X" || char == "O")
+		place(char, new /obj/machinery/hydroponics(T))
+		return
+	return ..()
+
+/datum/bot_scenario/botany/boxed_tray/post_spawn()
+	..()
+	plant(first_placed("X"), /obj/item/seeds/wheat, water = 3)
+	plant(first_placed("O"), /obj/item/seeds/wheat, water = 5)
+	var/obj/item/reagent_containers/glass/bucket/B = new(get_turf(bot))
+	B.reagents.add_reagent(/datum/reagent/water, 70)
+	bot.put_in_hands(B)
+
+/datum/bot_scenario/botany/boxed_tray/botany_check()
+	var/gave_up = FALSE
+	for(var/line in transcript)
+		if(findtext(line, "no way to the bay"))
+			fail_reason = "left the whole bay for a tray boxed in by others"
+			return BOT_GYM_FAIL
+		if(findtext(line, "giving up on /datum/bot_goal/tend_tray"))
+			gave_up = TRUE
+	var/obj/machinery/hydroponics/O = first_placed("O")
+	if(O.waterlevel >= 20)
+		if(!gave_up)
+			fail_reason = "watered the open tray without going for the boxed one first (nothing tested)"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
 
 /// Cut off in a pocket too big to count as shut in (is_shut_in()'s few dozen tiles): the firelocks a traitor's plasma fire brought down round
 /// a stretch of maintenance, a storeroom and some hallway. Its strolls were picked across the station and beside it through the walls, 238

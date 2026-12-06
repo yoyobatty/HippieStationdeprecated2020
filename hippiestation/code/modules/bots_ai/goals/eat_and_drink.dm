@@ -46,6 +46,15 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	/obj/item/reagent_containers/food/snacks/spidereggs,
 )))
 
+/// Food with liquid electricity in it, the blood of Ethereals: anybody else it shocks a quarter of the seconds it's in them, Paralyze 4 s then
+/// 6 s with the hands let go (reagents/food_reagents.dm), and the energy bar's wrapper says so ("you probably shouldn't eat this if you're not
+/// an Ethereal"). Not bought or eaten by anybody else (vendor_fare(), is_edible_now()): in the gym's eight snacks in a row the bot ate them,
+/// lay shocked 8 to 16 s, and the snack it was about to bite fell and the meal was given up.
+GLOBAL_LIST_INIT(bot_ethereal_food, typecacheof(list(
+	/obj/item/reagent_containers/food/snacks/energybar,
+	/obj/item/reagent_containers/food/snacks/burger/empoweredburger,
+)))
+
 /datum/bot_brain
 	/// Nutrition below which this bot starts thinking about food - everyone's stomach is different.
 	var/hunger_point = 0
@@ -91,6 +100,8 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 /datum/bot_brain/proc/is_edible_now(obj/item/reagent_containers/food/snacks/F)
 	if(QDELETED(F) || !F.reagents?.total_volume || is_type_in_typecache(F, GLOB.bot_inedible_food))
 		return FALSE
+	if(!isethereal(owner) && is_type_in_typecache(F, GLOB.bot_ethereal_food))
+		return FALSE //it shocks whoever isn't an Ethereal (GLOB.bot_ethereal_food)
 	if(F.junkiness && sick_of_junk())
 		return FALSE
 	// Not out of a box of ingredients or a bag of produce - that's somebody's work, their own included.
@@ -127,6 +138,8 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	var/no_junk = ispath(base_type, /obj/item/reagent_containers/food/snacks) && sick_of_junk()
 	for(var/datum/data/vending_product/R in V.product_records)
 		if(R.amount > 0 && ispath(R.product_path, base_type) && can_afford_from(V, R.product_path)) //bot_knowledge.dm
+			if(!isethereal(owner) && is_type_in_typecache(R.product_path, GLOB.bot_ethereal_food))
+				continue //the energy bar: it shocks whoever isn't an Ethereal (GLOB.bot_ethereal_food)
 			if(no_junk)
 				var/obj/item/reagent_containers/food/snacks/S = R.product_path
 				if(initial(S.junkiness))
@@ -313,6 +326,25 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
 
 /// One bite at a time until it's gone or the bot has had enough.
+/datum/bot_step/paced
+	/// How many times this run has waited out a fall (waits_out_a_fall()).
+	var/fall_waits = 0
+
+/// Knocked down mid-bite or mid-gulp, what it was eating or drinking let go of (a shock: an energy bar's liquid electricity, Paralyze 4 s then
+/// 6 s, and the hands let go): TRUE, with a second's wait, while it's down or the thing lies within reach out of its hands, so the next click
+/// picks it back up (ready_in_hand()) and goes on, as a player does, rather than the meal given up with the snack on the floor (gym "a snack
+/// from the machine...": a meal given up so in 1 of 7 runs, on every build). Thirty seconds at most.
+/datum/bot_step/paced/proc/waits_out_a_fall(datum/bot_brain/bot, obj/item/I)
+	if(QDELETED(I) || QDELETED(bot?.owner) || fall_waits >= 30)
+		return FALSE
+	if(!bot.owner.incapacitated() && ((I in bot.owner.held_items) || !isturf(I.loc) || get_dist(bot.owner, I) > 1))
+		return FALSE
+	fall_waits++
+	if(fall_waits == 1)
+		bot_log(bot, "knocked off [I] - up first, then [I] again")
+	wait_for = 1 SECONDS
+	return TRUE
+
 /datum/bot_step/paced/eat_food
 	max_clicks = 40
 	var/obj/item/reagent_containers/food/snacks/food
@@ -329,6 +361,9 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	if(food)
 		bot_log(bot, "eating [food]")
 	return !!food
+
+/datum/bot_step/paced/eat_food/own_item()
+	return food
 
 /// Everything over its mouth that has to come off before anything goes down: the mask and the hat or helmet both, as is_mouth_covered()
 /// counts them. An empty list if the mouth's clear; null if not all of it can come off (air it can't breathe, or one that won't), so none
@@ -367,7 +402,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 		suit.ToggleHelmet()
 	else
 		swap_out_worn(cover, null)
-		if(owner.head != cover && owner.wear_mask != cover)
+		if(owner.head != cover && owner.wear_mask != cover && !on_another(cover)) //not one somebody else has on (swap_out_worn())
 			LAZYADD(mouth_covers_off, WEAKREF(cover)) //put back on when it's done (cover_mouth_again())
 	return owner.head != cover && owner.wear_mask != cover
 
@@ -392,7 +427,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 			continue //something else is on there now
 		// paced: the meal's finish has just put the food or the cup away or down, and the mask is taken up a beat after, not in the same
 		// instant: 381 of the 383 instant_swaps in have_drink and have_meal in a 12-shift batch were here (bm8a)
-		wear(cover, slot, TRUE) //goals/engineer_gear.dm; out of reach (it has walked off) and it stays where it is
+		wear(cover, slot, TRUE) //goals/engineer_gear.dm; out of reach (it has walked off), or on somebody else now, and it stays where it is
 
 /datum/bot_step/paced/eat_food/do_click(datum/bot_brain/bot)
 	if(QDELETED(food) || !food.reagents?.total_volume || bites >= 40)
@@ -402,7 +437,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	// paced: what it bought is put in the bag by the pickup that took it off the tray, and the first bite draws it a beat later, not in the same
 	// instant (20 of the 48 instant_swaps in a Bot Shift run were here and at drink_up)
 	if(!bot.ready_in_hand(food, TRUE))
-		return FALSE
+		return waits_out_a_fall(bot, food) //knocked down with it, or it fell: up, and it picked back up, then the bite
 	if(bot.owner.is_mouth_covered())
 		if(bites || !bot.uncover_mouth_for(food))
 			var/datum/bot_goal/have_meal/G = bot.current_goal
@@ -414,6 +449,8 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	var/before = food.reagents.total_volume
 	bot.use_item_on(food, bot.owner)
 	if(!QDELETED(food) && food.reagents?.total_volume >= before)
+		if(waits_out_a_fall(bot, food))
+			return TRUE //knocked down in the bite, the food dropped: not junk refused, nor a meal given up
 		var/mob/living/carbon/me = bot.owner
 		if(food.junkiness && me.satiety < -150 && me.nutrition > NUTRITION_LEVEL_STARVING + 50 && !HAS_TRAIT(me, TRAIT_VORACIOUS))
 			bot.sick_of_junk_until = world.time + 10 MINUTES
@@ -502,11 +539,14 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	gulps = 0
 	return drink && drink.reagents?.total_volume
 
+/datum/bot_step/paced/drink_up/own_item()
+	return drink
+
 /datum/bot_step/paced/drink_up/do_click(datum/bot_brain/bot)
 	if(QDELETED(drink) || !drink.reagents?.total_volume || gulps >= 20)
 		return FALSE
 	if(!bot.ready_in_hand(drink, TRUE)) //paced, as eat_food's
-		return FALSE
+		return waits_out_a_fall(bot, drink)
 	if(!drink.is_drainable())
 		bot.toggle_in_hand(drink) //a can: pull the tab
 		if(!drink.is_drainable())
@@ -521,7 +561,7 @@ GLOBAL_LIST_INIT(bot_inedible_food, typecacheof(list(
 	var/before = drink.reagents.total_volume
 	bot.use_item_on(drink, bot.owner)
 	if(!QDELETED(drink) && drink.reagents.total_volume >= before)
-		return FALSE
+		return waits_out_a_fall(bot, drink)
 	gulps++
 	bot.idle_fidget() //looks about between mouthfuls rather than staring at the machine
 	// A gulp every second or two, as a player clicks through a drink. It was every 3-8 s, a glass in hand for a minute or more: the Turing

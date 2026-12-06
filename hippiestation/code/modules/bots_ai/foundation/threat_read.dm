@@ -31,6 +31,9 @@
 	var/next_tank_look = 0
 	/// Getting away from a tank until then: the rest of the fight waits
 	var/tank_dodge_until = 0
+	/// The tank dragged up to it that it got away from, and the spot it made for (mind_the_tank()): while it's still in tow, it keeps clear
+	var/datum/weakref/tank_dodged
+	var/turf/tank_dodge_to
 
 /// Whether it notices this time (above): apex always, mid skill seven times in ten, the rest three in ten
 /datum/bot_brain/proc/notices_threat()
@@ -46,6 +49,22 @@
 /datum/bot_brain/proc/mind_the_tank(mob/living/foe)
 	if(world.time < tank_dodge_until)
 		return TRUE
+	// Away from a tank they've still got in tow: it keeps clear of it. It went straight back at them past the tank once its two seconds were
+	// up, and away again at the next look, to and fro by it (gym, night 2026-12-06).
+	var/obj/structure/reagent_dispensers/fueltank/dodged = tank_dodged?.resolve()
+	if(dodged && foe && foe.pulling == dodged)
+		if(get_dist(owner, dodged) >= bot_tank_clear(dodged))
+			if(try_tank_shot(foe)) //clear of it with a gun: the tank's the shot (foundation/tactics.dm)
+				return TRUE
+			if(pursuing_kind == "combat" && pursue_target != tank_dodge_to)
+				stop_pursuit()
+			return TRUE
+		if(pursuing_kind == "combat" && pursue_target == tank_dodge_to && get_turf(owner) != tank_dodge_to)
+			return TRUE //still on its way out: a slow server ran the two seconds out a tile short of the spot
+		if(get_away_from_tank(dodged, foe, TRUE)) //brought nearer: away again, it's seen it
+			return TRUE
+	tank_dodged = null
+	tank_dodge_to = null
 	if(world.time < next_tank_look || !foe)
 		return FALSE
 	// The one it's fighting dragging a tank up to it (foundation/tactics.dm's opener, from the other side), or holding a gun with it stood by one
@@ -58,12 +77,18 @@
 	next_tank_look = world.time + perception_delay() + BOT_TANK_LOOK_GAP
 	if(!notices_threat())
 		return FALSE
+	return get_away_from_tank(tank, foe, dragged)
+
+/// Off out of a fuel tank's blast (mind_the_tank()): the rest of the fight waits. A tank dragged up to it is kept clear of after.
+/datum/bot_brain/proc/get_away_from_tank(obj/structure/reagent_dispensers/fueltank/tank, mob/living/foe, dragged)
 	var/turf/away = furthest_open_floor_from(tank, dragged ? bot_tank_clear(tank) : max(bot_tank_clear(tank) - 2, 4))
 	if(!away)
 		return FALSE
 	bot_log(src, "THREAT: [dragged ? "[foe] is dragging [tank] up to me" : "stood by [tank] with [foe] holding a gun"] - getting away from it")
 	bot_tally("got away from a fuel tank")
 	tank_dodge_until = world.time + BOT_TANK_DODGE_TIME
+	tank_dodge_to = away
+	tank_dodged = dragged ? WEAKREF(tank) : null
 	combat_chase(away)
 	return TRUE
 

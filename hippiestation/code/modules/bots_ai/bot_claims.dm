@@ -30,7 +30,9 @@
 /// The "on my way" for a call, once typed: dropped if somebody else has said they've got it in the meantime, so nobody hears
 /// "On my way." from a bot that has already stood down.
 /datum/bot_brain/proc/say_ack_after_typing(datum/bot_request/R, line)
-	addtimer(CALLBACK(src, PROC_REF(say_ack), R, line), bot_typing_time(line))
+	var/typing = bot_typing_time(line)
+	typing_reply_until = max(typing_reply_until, world.time + typing) //no small talk till it's said (handle_idle_chat())
+	addtimer(CALLBACK(src, PROC_REF(say_ack), R, line), typing)
 
 /// Says the acknowledgement (speak_reply()) unless somebody else has taken the call in the time it took to type.
 /datum/bot_brain/proc/say_ack(datum/bot_request/R, line)

@@ -26,6 +26,7 @@ GLOBAL_LIST_EMPTY(bot_breach_opened)
 	// What it became, not what was asked for: a floor scraped away asks for /turf/baseturf_bottom, made space in there.
 	if(length(GLOB.bot_brains) && istype(., /turf/open/space))
 		bot_note_breach(.)
+		bot_breach_alarm(.) //bot_hazards.dm: a bot stood by gets back from it now, not at its next look round
 	else if(length(GLOB.bot_breach_opened) && GLOB.bot_breach_opened[.])
 		var/turf/now = .
 		var/opened = GLOB.bot_breach_opened[now]

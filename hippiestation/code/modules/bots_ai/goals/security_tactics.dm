@@ -282,7 +282,9 @@ GLOBAL_VAR_INIT(bot_next_keep_clear, 0)
 	var/turf/them = get_turf(A)
 	if(T && here && them && (T.x - them.x) ** 2 + (T.y - them.y) ** 2 <= (here.x - them.x) ** 2 + (here.y - them.y) ** 2)
 		return
-	if(T && !T.density && !is_blocked_turf(T, TRUE) && !bot_turf_is_deadly(T)) //not backwards into the lava
+	// Not backwards into the lava, nor on to a goliath's tentacle that's showing: a miner kiting one stepped straight back on to the one it had
+	// stepped off a moment before, and was held ten seconds and beaten (gym, night 2026-12-05)
+	if(T && !T.density && !is_blocked_turf(T, TRUE) && !bot_turf_is_deadly(T) && !bot_tentacle_at(T))
 		step_towards(owner, T)
 
 /// Hurt badly enough that it shouldn't stay on somebody dangerous, whether it can see them right now or not
@@ -359,9 +361,18 @@ GLOBAL_VAR_INIT(bot_next_keep_clear, 0)
 /// officers stood off from somebody cutting down the crew with an energy sword without firing once.
 /datum/bot_brain/proc/find_usable_gun()
 	for(var/obj/item/gun/G in owner.GetAllContents())
+		if(!can_pull_trigger(G))
+			continue
 		if(G.can_shoot() || bot_gun_has_a_shot(G))
 			return G
 	return null
+
+/// Whether its fingers go in G's trigger guard, as human/can_use_guns() has it, without the message: not a hulk's, not with TRAIT_NOGUNS,
+/// not a martial artist's sworn off guns. A hulk with a laser held four tiles off its attacker with the gun on them and never punched.
+/datum/bot_brain/proc/can_pull_trigger(obj/item/gun/G)
+	if(G.trigger_guard == TRIGGER_GUARD_NORMAL && (owner.dna?.check_mutation(HULK) || HAS_TRAIT(owner, TRAIT_NOGUNS)))
+		return FALSE
+	return !owner.mind?.martial_art?.no_guns
 
 /// Any of an energy gun's settings with the charge for one more shot.
 /proc/bot_gun_has_a_shot(obj/item/gun/G)

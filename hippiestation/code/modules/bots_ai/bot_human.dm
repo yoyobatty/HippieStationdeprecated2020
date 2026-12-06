@@ -78,6 +78,13 @@
 	if(holder != owner && get_dist(owner, get_turf(I)) > 1)
 		bot_log_verbose(src, "ready_in_hand: [I] isn't on me and is out of reach")
 		return FALSE
+	// On somebody else, worn or held: theirs, as for a pickup (on_another(), bot_items.dm). Taken from there it leaves their slot still
+	// holding it. A scientist putting its breath mask back on after a meal took it off the face of the bartender beside it, who had picked
+	// it up off the floor; the bartender's slot still held it, and its own next meal "took it off" from 60 tiles away (remote_pickup), the
+	// scientist's slot holding it after that (Bot Shift night20 crew 40, Terry Mwangi, Quinn Larsen).
+	if(on_another(I))
+		bot_log_verbose(src, "ready_in_hand: [I] is on [I.loc], not mine to take")
+		return FALSE
 	// Something it's wearing comes off into the hand: put_in_hands() on a worn item leaves it in its slot as well, worn and held at once.
 	// Picking up a space suit had the game put it straight on (stow_item()), and getting it ready to wear left it in both places.
 	if(holder == owner && I.loc == owner && !(I in owner.held_items) && !owner.temporarilyRemoveItemFromInventory(I))
@@ -103,8 +110,8 @@
 		holder = QDELETED(I) ? null : I.loc
 		while(holder && holder != owner && !isturf(holder))
 			holder = holder.loc
-		if(QDELETED(I) || (holder != owner && get_dist(owner, get_turf(I)) > 1))
-			return FALSE //gone, or out of reach by now
+		if(QDELETED(I) || (holder != owner && get_dist(owner, get_turf(I)) > 1) || on_another(I))
+			return FALSE //gone, out of reach by now, or somebody else has it
 	if(!owner.put_in_active_hand(I))
 		if(!owner.put_in_hands(I))
 			return FALSE
@@ -156,6 +163,16 @@
 			owner.swap_hand(i)
 			return owner.has_active_hand()
 	return FALSE
+
+/// Its own card, held, with nowhere to wear it: no ID slot without a jumpsuit, and no PDA worn to put it in (card_back_in_pda()). Kept in
+/// hand, where a door or a machine reads it (allowed(): the active hand or the ID slot; a door swaps hands for it,
+/// swap_card_into_hand_for(), bot_doors.dm). In the bag it opens nothing: a gym engineer whose jumpsuit burnt away picked its ID back up,
+/// the pickup put it in the bag, and the APC wouldn't unlock to it (night 2026-12-06).
+/datum/bot_brain/proc/keeps_card_in_hand(obj/item/I)
+	var/obj/item/card/id/card = I
+	if(!istype(card) || !(card in owner.held_items) || owner.wear_id)
+		return FALSE
+	return card.registered_name == owner.real_name && !owner.can_equip(card, ITEM_SLOT_ID, TRUE, TRUE)
 
 /// Puts a held item away - an equipment slot, the belt, backpack or pocket storage - never on the
 /// floor and never back into a hand. Returns TRUE if it left the hands.
@@ -226,6 +243,8 @@
 			if(F.on && in_the_dark())
 				continue
 		if(istype(I, /obj/item/clothing/head/mob_holder)) //a pet in its arms isn't put in the bag
+			continue
+		if(keeps_card_in_hand(I)) //its own card with no jumpsuit to wear it on: in hand, where doors read it
 			continue
 		// The big tank it's breathing from, carried because only a suit's storage takes one: in the bag the valve shuts. A miner put one
 		// away, set it down and took it up again five times in a minute (tank_disp2, Devon Whitfield).
@@ -517,6 +536,12 @@ GLOBAL_LIST_INIT(bot_hurried_goals, typecacheof(list(
 /// caught bots dropping their shoes and hard hat on the floor when suiting up.
 /datum/bot_brain/proc/swap_out_worn(obj/item/current, obj/item/replacement)
 	if(!current || current == replacement)
+		return
+	// The slot holds something somebody else has on now (taken off this body by a path that never emptied the slot): the slot's emptied
+	// and it stays where it is, not pulled off them from across the station (ready_in_hand()'s on_another() story)
+	if(on_another(current))
+		bot_log_verbose(src, "swap_out_worn: my slot still held [current], which [current.loc] has: left with them")
+		owner.temporarilyRemoveItemFromInventory(current, TRUE)
 		return
 	if(!owner.temporarilyRemoveItemFromInventory(current))
 		return

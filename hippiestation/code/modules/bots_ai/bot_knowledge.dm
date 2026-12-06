@@ -119,6 +119,10 @@ GLOBAL_VAR_INIT(bot_glance_most, 0)
 	. = ..()
 	if(. && opened && istype(H) && H.bot_brain)
 		H.bot_brain.note_opened_locker(src) //bot_items.dm: shut again after, whichever way it was opened
+		// What was in it is on the floor now: the kitchen's looked over again (kitchen_census(), goals/cook.dm, once a tick). A cook opened the
+		// food crate for its meat and planned its next step in the same tick from the look before, the meat in the crate then and the crate
+		// open now (not looked in): "no meat to be had", and the dish left ten minutes (gym, 4 of 6 runs, night 2026-12-06).
+		H.bot_brain.kitchen_census_time = -1
 
 /// The gym: what the arena has in it when the bot arrives is the arena's "map". At the spawn, not the first goal: a duty scenario's
 /// issue_goal() doesn't call its parent, and nothing else overrides spawn_bot().

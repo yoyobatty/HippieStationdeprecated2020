@@ -854,6 +854,10 @@
 		return
 	if(istype(current_goal, /datum/bot_goal/seek_air) || istype(current_goal, /datum/bot_goal/evacuate))
 		return
+	// Nor the ride out by the disposal bin (goals/disposals.dm): as often as not the way out of a room with no air. A bot shut in with the
+	// air gone dropped it 1.9 s into its climb into the bin, found no way to air, and died there (3 of the night's full gyms, night 2026-12-06).
+	if(istype(current_goal, /datum/bot_goal/flush_self))
+		return
 	// A hijacker in its fire suit on its tank, in the fire it set on the shuttle (goals/hijack_plasma.dm): that's where it means to be. In
 	// batch hj5 seven had the canister aboard and every one dropped the fire for "can't breathe here" as the plasma came out.
 	if(hijack_kitted && bot_aboard_shuttle(owner))

@@ -152,8 +152,29 @@ GLOBAL_LIST_INIT(bot_nanite_programs, list("research_nanites", "researchplus_nan
 		return bot.assign_goal(new /datum/bot_goal/run_nanite_chamber(C, volunteer))
 	if(bot_has_nanites(bot.owner) || !bot.can_walk_lawfully_to(C.chamber))
 		return FALSE
+	if(!bot.nanite_call_possible())
+		bot_log(bot, "nobody about to put nanites in, and nobody in Science to call for it")
+		return FALSE
 	bot_log(bot, "nobody about to put nanites in: getting in the chamber myself")
 	return bot.assign_goal(new /datum/bot_goal/get_nanites(C.chamber))
+
+/// Whether a call to Science for nanites could be heard now: call_for() (bot_requests.dm) fails at the first word without its call clock,
+/// a radio that works, and somebody else in Science awake. A scientist alone in Science walked to the chamber, climbed in and called to
+/// nobody every four minutes (Bot Shift night24b crews 80 and 120, one scientist each: 7 trips, every one "nobody to put nanites in me",
+/// 3 of one scientist's 11 give-ups). Somebody in another Bot Gym arena isn't on this station.
+/datum/bot_brain/proc/nanite_call_possible()
+	if(world.time < next_call_time || !radio_works())
+		return FALSE
+	var/datum/bot_request_kind/kind = locate(/datum/bot_request_kind/nanites) in GLOB.bot_request_kinds
+	if(!kind)
+		return FALSE
+	for(var/mob/living/carbon/human/H in GLOB.alive_mob_list)
+		if(H == owner || H.stat != CONSCIOUS || !(H.mind?.assigned_role in kind.jobs))
+			continue
+		if(gym_run && H.bot_brain?.gym_run != gym_run)
+			continue
+		return TRUE
+	return FALSE
 
 // ---------------------------------------------------------------------------------------------
 // The chamber

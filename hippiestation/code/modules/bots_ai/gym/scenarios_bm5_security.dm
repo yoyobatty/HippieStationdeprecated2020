@@ -336,6 +336,47 @@
 	bot_cell_wait_end(prisoner)
 	return ..()
 
+// The one above failed in g84's full gym: leading the prisoner out, the officer stepped past them on to the door's tile as the holding cell's
+// windoor shut by itself between them (two seconds after it's opened). It went back for them, bumped the door and used up its tries in
+// the second the door takes to open, and gave the walk up (night 2026-12-06). Here the door's shut on them as it happens.
+/datum/bot_scenario/bm5sec/full_brig/door_shut_behind
+	name = "brig: the holding cell's door shuts between the officer and the prisoner it's leading out, and the officer opens it and goes on"
+	desc = "As the holding cell scenario, with the holding cell's windoor shut as the officer steps out past the prisoner it's leading (it shuts by itself two seconds after it's opened): the officer turns back, opens it, takes hold of them again and goes on to the cell, not giving the walk up."
+	/// Set once the door's been shut between them
+	var/shut_on_them = FALSE
+
+/datum/bot_scenario/bm5sec/full_brig/door_shut_behind/post_spawn()
+	..()
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(on_someone_moved))
+	RegisterSignal(prisoner, COMSIG_MOVABLE_MOVED, PROC_REF(on_someone_moved))
+
+/// The officer out past the door's edge with the prisoner it's leading still inside, the door open: shut it on them.
+/datum/bot_scenario/bm5sec/full_brig/door_shut_behind/proc/on_someone_moved()
+	SIGNAL_HANDLER
+	if(shut_on_them || stage != 1 || QDELETED(prisoner) || bot.pulling != prisoner)
+		return
+	var/obj/machinery/door/window/door = locate() in first_marker("h")
+	if(!door || door.density || door.operating || bot.y < door.y || prisoner.y >= door.y)
+		return
+	shut_on_them = TRUE
+	INVOKE_ASYNC(door, TYPE_PROC_REF(/obj/machinery/door/window, close))
+	log_line("the test: the holding cell's door shut between the officer ([bot.x],[bot.y]) and the prisoner ([prisoner.x],[prisoner.y])")
+
+/datum/bot_scenario/bm5sec/full_brig/door_shut_behind/check()
+	if(bot_transcript_said("the walk stops here"))
+		fail_reason = "gave the walk up with the holding cell's door shut between them"
+		return BOT_GYM_FAIL
+	. = ..()
+	if(. == BOT_GYM_PASS && !shut_on_them)
+		fail_reason = "SETUP: the door was never shut between them (nothing tested)"
+		return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5sec/full_brig/door_shut_behind/release_run()
+	UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
+	if(prisoner)
+		UnregisterSignal(prisoner, COMSIG_MOVABLE_MOVED)
+	return ..()
+
 // ---------------------------------------------------------------------------------------------
 // A walk with a prisoner that keeps failing (goals/security_custody.dm note_escort_failed(), no_way_to_prisoner())
 // ---------------------------------------------------------------------------------------------

@@ -300,7 +300,7 @@
 	kit_backpack = list(/obj/item/paper)
 
 /datum/bot_scenario/bmhl/zero_g_push_off/setup()
-	arena_area.has_gravity = FALSE
+	weightless_arena() //bot_gym.dm: whatever generator is on elsewhere on the level
 
 /datum/bot_scenario/bmhl/zero_g_nothing_to_throw
 	name = "zero-g: floating with nothing to push off and nothing to throw, it says so on the radio and doesn't keep at the step"
@@ -317,7 +317,7 @@
 	max_goal_attempts = 1
 
 /datum/bot_scenario/bmhl/zero_g_nothing_to_throw/setup()
-	arena_area.has_gravity = FALSE
+	weightless_arena()
 
 /datum/bot_scenario/bmhl/zero_g_nothing_to_throw/check()
 	if(bot_lost())
@@ -330,6 +330,21 @@
 		fail_reason = "tried the step and rerouted [stuck_lines] times"
 		return BOT_GYM_FAIL
 	return bot_transcript_said("calling for help") && world.time > start_time + 6 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// Tonight's full gyms (night 2026-12-05): another arena's gravity generator gave this one gravity, and the bot walked to the goal.
+/datum/bot_scenario/bmhl/zero_g_nothing_to_throw/generator_on
+	name = "zero-g: as with nothing to throw, and a gravity generator on elsewhere on the map level, as in a full gym"
+	desc = "As floating with nothing to push off and nothing to throw, with a gravity generator running in the arena's margin, out of sight: on the arenas' one level, as another arena's would be. The arena has no gravity all the same."
+	var/obj/machinery/gravity_generator/main/station/admin/generator
+
+/datum/bot_scenario/bmhl/zero_g_nothing_to_throw/generator_on/setup()
+	..()
+	var/list/low = reservation.bottom_left_coords
+	generator = new(locate(low[1] + 1, low[2], low[3])) //its 3 by 3 in the margin: only the level it's on matters (has_gravity(), areas.dm)
+
+/datum/bot_scenario/bmhl/zero_g_nothing_to_throw/generator_on/release_run()
+	QDEL_NULL(generator)
+	return ..()
 
 // ---------------------------------------------------------------------------------------------
 // A moment to take it in (bot_witness.dm react_to_sight())
@@ -567,6 +582,7 @@
 /datum/bot_scenario/bmhl/stalled_stroll/post_spawn()
 	brain.gym_scripted = FALSE
 	brain.next_wander_time = world.time + 10 MINUTES //it has the one walk, then nothing else to do
+	brain.next_call_time = world.time + 10 MINUTES //and no call to put out: in the crowd it asked another arena's chemist for pills, and waited on them
 	addtimer(CALLBACK(src, PROC_REF(stall)), 1 SECONDS)
 
 /datum/bot_scenario/bmhl/stalled_stroll/proc/stall()
@@ -585,6 +601,34 @@
 /datum/bot_scenario/bmhl/stalled_stroll/on_timeout()
 	fail_reason = "stood at a stalled stroll for the whole minute"
 	return BOT_GYM_FAIL
+
+// The Brig's holding-cell scenario failed in g84's full gym: a gym bot between goals doesn't run watch_for_freeze() (bot_brain.dm process()),
+// so its clock kept the tile and time of a walk that had ended there 88 s before, and the officer's next walk was given up a second into it,
+// "hasn't moved in 92s" (night 2026-12-06). Here the clock's left as that walk would leave it.
+/datum/bot_scenario/bmhl/stale_freeze_clock
+	name = "walking: a walk set off on long after the last one ended on the same tile isn't given up at its first pause"
+	desc = "The bot's last walk ended on its tile a hundred seconds ago, and it's stood there since between goals; asked to hold still a moment as it sets off on the next. The watch for walks that have stopped (watch_for_freeze()) counted from the walk before, and gave the new one up at once. It counts from the new one."
+	layout = list(
+		"##########",
+		"#B......G#",
+		"##########")
+	time_limit = 20 SECONDS
+	max_goal_attempts = 1
+
+/datum/bot_scenario/bmhl/stale_freeze_clock/post_spawn()
+	..()
+	// What a walk that ended here a hundred seconds ago leaves, for a gym bot that's stood between goals since
+	brain.vars["freeze_watch_turf"] = get_turf(bot)
+	brain.vars["freeze_watch_since"] = world.time - 100 SECONDS
+	if("freeze_watch_last" in brain.vars) //and the watch last looked then: a build from before has no such var
+		brain.vars["freeze_watch_last"] = world.time - 100 SECONDS
+	brain.stand_still_until = world.time + 4 SECONDS //asked to hold still a moment: the walk waits where it is
+
+/datum/bot_scenario/bmhl/stale_freeze_clock/check()
+	if(bot_transcript_said("hasn't moved in"))
+		fail_reason = "the walk given up at its first pause, on the clock of the walk before"
+		return BOT_GYM_FAIL
+	return ..()
 
 // ---------------------------------------------------------------------------------------------
 // Shut in with a kill to make
@@ -1024,7 +1068,7 @@
 	desc = "An ordinary bot (not scripted) buckled to a chair for a long sit, a wrench it set down for a moment two tiles away. go_back_for_set_down() started a walk to it that a buckled bot can't take: a Head of Personnel sat at its desk 'stuck' in one for 638 s (stuck_walks.py, hands1128_after run1). It stays sat with no walk, and goes for it once it's up."
 	layout = list(
 		"#######",
-		"#B.w..#",
+		"#B.k..#",
 		"#######")
 	time_limit = 10 SECONDS
 	max_goal_attempts = 0
@@ -1036,7 +1080,7 @@
 /datum/bot_scenario/bmhl/seated_set_down/post_spawn()
 	var/obj/structure/chair/C = new(get_turf(bot))
 	C.buckle_mob(bot, TRUE)
-	wrench = new(first_marker("w"))
+	wrench = new(first_marker("k"))
 	LAZYADD(brain.set_down_items, wrench)
 	brain.gym_scripted = FALSE
 	brain.next_wander_time = world.time + 10 MINUTES

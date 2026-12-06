@@ -318,14 +318,14 @@
 	kit_backpack = list(/obj/item/gun/energy/e_gun)
 	layout = list(
 		"############",
-		"#B.....c...#",
+		"#B.....k...#",
 		"############")
 	time_limit = 60 SECONDS
 	var/mob/living/simple_animal/hostile/carp/carp
 	var/carp_killed_at = 0
 
 /datum/bot_scenario/animal_fight/setup()
-	carp = new(first_marker("c"))
+	carp = new(first_marker("k"))
 	carp.Stun(100 SECONDS, ignore_canstun = TRUE) //it stays at range: this is about what the officer shoots it with, not a scrap up close
 
 /datum/bot_scenario/animal_fight/post_spawn()
@@ -407,7 +407,7 @@
 	layout = list(
 		"#####################",
 		"#B..................#",
-		"#....D..........O...#",
+		"#....d..........O...#",
 		"#...................#",
 		"#####################")
 	time_limit = 170 SECONDS
@@ -417,7 +417,7 @@
 /datum/bot_scenario/duty/rogue_machine/search/setup()
 	duty_type = text2path("/datum/bot_duty/listen_for_rogue_machine") //by name: a build without the duty has none
 	machine = new /obj/machinery/vending/cola(first_marker("O"))
-	decoy = new /obj/machinery/vending/cola(first_marker("D"))
+	decoy = new /obj/machinery/vending/cola(first_marker("d"))
 	machine.shoot_inventory = TRUE
 	event = new /datum/round_event/brand_intelligence(FALSE)
 	event.originMachine = machine
@@ -660,6 +660,8 @@
 	time_limit = 150 SECONDS
 	var/obj/structure/blob/core/core
 	var/list/volunteers = list()
+	var/datum/bot_blob/roll_call
+	var/called = FALSE
 
 /datum/bot_scenario/blob_rally/issue_goal()
 	return //they're sent by the blob's own roll call (post_spawn)
@@ -679,14 +681,26 @@
 		var/mob/living/carbon/human/H = second_bot(T, "Volunteer [n]")
 		H.put_in_hands(new /obj/item/weldingtool(H))
 		volunteers += H
-	var/datum/bot_blob/roll_call = new(core.overmind)
+	roll_call = new(core.overmind)
 	if("hands_off" in roll_call.vars)
 		roll_call.vars["hands_off"] = TRUE //its own growing and sending is for a real round: this sends the one wave
+
+/// The roll call, once the bot's had its first look round. Made in the arena's first tick, as every arena of a full gym's part was built,
+/// it found nowhere to gather and sent all three straight in (the g58 full gym, night 2026-12-06).
+/datum/bot_scenario/blob_rally/proc/call_volunteers()
 	roll_call.send_volunteers()
+	var/turf/spot = roll_call.rally?.spot
+	log_line(spot ? "the volunteers gather at [bot_coord(spot)], [get_dist(spot, core)] tiles off the core" : "nowhere for the volunteers to gather: they go straight in")
 
 /datum/bot_scenario/blob_rally/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
+	if(!called)
+		if(!brain.first_look_at)
+			return BOT_GYM_PENDING
+		called = TRUE
+		INVOKE_ASYNC(src, PROC_REF(call_volunteers)) //its route searches yield
+		return BOT_GYM_PENDING
 	for(var/mob/living/carbon/human/H as anything in volunteers)
 		if(QDELETED(H) || !(locate(/obj/structure/blob) in range(2, H)))
 			continue
@@ -842,3 +856,36 @@
 			return BOT_GYM_FAIL
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+// The night's full gyms (night 2026-12-05): 53 runs of other scenarios fled another arena's blob bomb through the arenas' walls, and two
+// chemistry scenarios dropped their one go at the job for it.
+/datum/bot_scenario/blob_bomb_next_door
+	name = "gym: a bomb set by the blob in another arena isn't run from, the arenas being on one level"
+	desc = "A tank bomb set by a blob eight tiles off, outside this arena, is shouted on the radio. A gym's arenas share a map level, so this one is somebody else's scenario: the bot here carries on."
+	// The blanks are this scenario's reserved ground outside its arena: the bomb goes there, eight tiles east of the bot, where no other
+	// arena can be
+	layout = list(
+		"#######    ",
+		"#B....#    ",
+		"#######    ")
+	time_limit = 8 SECONDS
+	var/obj/item/transfer_valve/bomb
+
+/datum/bot_scenario/blob_bomb_next_door/make_goal()
+	return null
+
+/datum/bot_scenario/blob_bomb_next_door/post_spawn()
+	bomb = new(locate(bot.x + 8, bot.y, bot.z))
+	bot_blob_bomb_heard(bomb, null)
+
+/datum/bot_scenario/blob_bomb_next_door/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("a bomb by the blob"))
+		fail_reason = "ran from the bomb in another arena"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 4 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/blob_bomb_next_door/release_run()
+	QDEL_NULL(bomb)
+	return ..()

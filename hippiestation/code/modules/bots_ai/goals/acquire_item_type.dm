@@ -111,10 +111,11 @@
 /// business opening.
 /datum/bot_goal/acquire_item_type/proc/nearest_lawful_source(datum/bot_brain/bot)
 	var/list/found = list() //source -> how far off
+	var/obj/item/card/id/card = bot.route_card()
 	for(var/obj/item/I as anything in bot_instances_of(item_type))
 		if(QDELETED(I) || !isturf(I.loc) || I.anchored || I.z != bot.owner.z || bot.on_a_shuttle_without_me(I) || !bot.knows_of(I) || !will_do(I) || !can_stand_at(bot, I))
 			continue
-		found[I] = get_dist(bot.owner, I)
+		found[I] = get_dist(bot.owner, I) + foreign_room_penalty(card, I)
 	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet))
 		if(QDELETED(C) || !isturf(C.loc) || C.z != bot.owner.z || bot.on_a_shuttle_without_me(C))
 			continue
@@ -122,11 +123,11 @@
 			continue
 		if(!bot.knows_of_inside(C, item_type) || !can_stand_at(bot, C))
 			continue
-		found[C] = get_dist(bot.owner, C) + 3 //a loose one is less bother than rummaging
+		found[C] = get_dist(bot.owner, C) + 3 + foreign_room_penalty(card, C) //a loose one is less bother than rummaging
 	var/list/vendors = bot.vendors_selling(item_type) //or buy one (bot_knowledge.dm)
 	for(var/obj/machinery/vending/V as anything in vendors)
 		if(can_stand_at(bot, V))
-			found[V] = vendors[V]
+			found[V] = vendors[V] + foreign_room_penalty(card, V)
 	var/tries = 0
 	var/known = length(found)
 	while(length(found) && tries++ < lawful_tries)
@@ -137,10 +138,26 @@
 		found -= nearest
 		if(bot.can_walk_lawfully_to(nearest))
 			return nearest
+		// The others on that tile go with it: the search said there's no way to any of them. Six of the Quartermaster's sixteen
+		// tries were six stacks on Robotics' one table (Bot Shift night28 crew 80).
+		var/turf/searched = get_turf(nearest)
+		var/list/same_tile = list()
+		for(var/atom/A as anything in found)
+			if(get_turf(A) == searched)
+				same_tile += A
+		found -= same_tile
 	// Which it was: nothing known of at all, or known and behind somebody else's door
-	bot_log(bot, "knows of no [item_type] to get, lawfully (bot_knowledge.dm) - [known ? "[known] known of, and no way to the nearest [min(known, lawful_tries)] by its own doors" : "none known of"]")
+	bot_log(bot, "knows of no [item_type] to get, lawfully (bot_knowledge.dm) - [known ? "[known] known of, and no way to the nearest [min(tries, lawful_tries)] places by its own doors" : "none known of"]")
 	bot.ask_where(item_type) //"anyone seen one?" (bot_knowledge.dm)
 	return null
+
+/// How much further off a source counts when it's in a room none of whose own doors opens to the bot's card: those are tried after the
+/// rooms it may walk into, not first. The nearest stacks of metal to Cargo's autolathe lay in the AI satellite, Engineering, the bar and
+/// Xenobiology, and the Quartermaster's sixteen tries ran out before the Auxiliary Tool Storage's (Bot Shift night28 crew 80). A room
+/// with no door of its own (its doors stand in the hall's area) isn't counted against.
+/datum/bot_goal/acquire_item_type/proc/foreign_room_penalty(obj/item/card/id/card, atom/source)
+	var/area/A = get_area(source)
+	return (A && !bot_card_opens_area(card, A)) ? 300 : 0
 
 /// On a shuttle it isn't aboard, which could leave with it before it gets there: Cargo's own aside, which is Cargo's to unload. An assistant
 /// just off the arrival shuttle went back aboard for its first-aid kit as it left, and the dock decompressed round them.

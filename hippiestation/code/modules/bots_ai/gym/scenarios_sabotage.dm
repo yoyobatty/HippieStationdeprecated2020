@@ -187,7 +187,7 @@
 	blast_margin = 4
 	layout = list(
 		"#####################",
-		"#........B.g........#",
+		"#........B.k........#",
 		"#...................#",
 		"#...................#",
 		"#####################")
@@ -199,7 +199,7 @@
 
 /datum/bot_scenario/clears_grenade/post_spawn()
 	brain.gym_scripted = FALSE //a scripted bot has no reflexes
-	bomb = new(first_marker("g"))
+	bomb = new(first_marker("k"))
 	bomb.preprime(null)
 
 /datum/bot_scenario/clears_grenade/check()

@@ -147,3 +147,20 @@
 	..()
 	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
 	bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen/engi(bot), ITEM_SLOT_LPOCKET)
+
+// The one above failed in 3 of the night's full gyms: its look for air came as it was climbing into the bin and dropped the ride, and it
+// died in the room (night 2026-12-06). Here the look is made to come in the climb.
+/datum/bot_scenario/disposals_shut_in/no_air/look_mid_climb
+	name = "disposals: shut in with the air gone, a look for air as it climbs into the bin doesn't stop the climb"
+	desc = "As the one above, with the bot's next look for air brought forward to the moment it starts climbing into the bin: the bin is its way out of the room with no air, and it goes on into it."
+	var/looked = FALSE
+
+/datum/bot_scenario/disposals_shut_in/no_air/look_mid_climb/check()
+	if(!looked && bot_transcript_said("climbing into the disposal unit"))
+		looked = TRUE
+		brain.next_air_trip_time = 0
+		log_line("its next look for air brought forward, into the climb")
+	if(bot_transcript_said("dropping /datum/bot_goal/flush_self"))
+		fail_reason = "dropped the ride out by the bin for air"
+		return BOT_GYM_FAIL
+	return ..()

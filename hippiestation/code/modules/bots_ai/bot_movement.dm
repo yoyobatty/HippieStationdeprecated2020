@@ -121,6 +121,8 @@
 	/// Where it was, and since when, for watch_for_freeze().
 	var/turf/freeze_watch_turf
 	var/freeze_watch_since = 0
+	/// When watch_for_freeze() last looked
+	var/freeze_watch_last = 0
 
 /// On its way somewhere for an errand and not a step taken in a minute and a half: whatever's gone wrong under it, a person would
 /// have given up and done something else long since. Bots stood for six and ten minutes on one walk (the user: "standing or
@@ -131,7 +133,12 @@
 	// A walk with no errand behind it, a stroll or a friend's walk: it stood on one tile for four minutes with a route to somewhere, in
 	// wander with no goal for this to look at (Micah Pemberton, play1114b run7)
 	var/stroll = state == BOT_STATE_WANDER && !current_goal
-	if(here != freeze_watch_turf || !pursuing_kind || !(errand || stroll))
+	// Not looked at for a while (a gym bot between goals doesn't look, nor one held up above this in process()): the clock starts again
+	// here, not from a walk that ended long before on the same tile. A Security Officer's next go at a prisoner was given up a second
+	// into it as "hasn't moved in 92s", 88 of them stood between goals (gym, night 2026-12-06).
+	var/looked_lately = world.time - freeze_watch_last <= 10 SECONDS
+	freeze_watch_last = world.time
+	if(!looked_lately || here != freeze_watch_turf || !pursuing_kind || !(errand || stroll))
 		freeze_watch_turf = here
 		freeze_watch_since = world.time
 		return
@@ -209,6 +216,14 @@
 			return //let be already
 		if(world.time < last_until + 3 MINUTES)
 			rest = min((LAZYACCESS(no_way_into_rest, key) || 2 MINUTES) * 2, 8 MINUTES)
+	// Flames about it or the place (the hazard map, bot_hazards.dm): out in seconds where there's nothing to feed them, and nothing to do
+	// with the place. An engineer whose techfab caught fire by the RPED found no way back to it, and the tile was let be two minutes, the
+	// rest of the gym's run (night 2026-12-06). 20 s, and the next rest there no longer for it.
+	if(bot_fire_about(owner) || bot_fire_about(destination))
+		LAZYSET(no_way_into, key, world.time + 20 SECONDS)
+		if(!LAZYACCESS(no_way_into_rest, key))
+			LAZYSET(no_way_into_rest, key, 1 MINUTES)
+		return
 	LAZYSET(no_way_into, key, world.time + rest)
 	LAZYSET(no_way_into_rest, key, rest)
 
@@ -976,6 +991,9 @@
 	owner.face_atom(in_way)
 	bot_say(owner, pick("Coming through!", "Mind your back!", "Heavy load, make way.", "Excuse me, coming through."))
 
+/// When the walk last found the floor a few tiles on gone to space and looked for another way (step_next_node())
+/datum/bot_brain/var/space_ahead_replan_at = -INFINITY
+
 /// Space where the way on was and no suit: a person steps back from the edge rather than wait on the lip while the air rushes out past
 /// them. A bot stood there for its reroute, and the rush of air threw it out into the gap (gym: the floor ahead turns to space).
 /datum/bot_brain/proc/back_off_from_space(turf/here, turf/space)
@@ -1120,7 +1138,10 @@
 	bot_log(src, "let go of [lost], [get_dist(owner, lost)] tiles back - going back for it")
 	busy_clearing = TRUE
 	. = FALSE
-	for(var/tries in 1 to 6)
+	var/tries = 0
+	var/door_waits = 0
+	var/clicked = FALSE
+	while(tries++ < 6)
 		if(QDELETED(owner) || QDELETED(lost) || !isturf(lost.loc) || owner.incapacitated() || state == BOT_STATE_COMBAT)
 			break
 		if(owner.Adjacent(lost))
@@ -1135,12 +1156,35 @@
 			break
 		var/turf/toward = get_step_towards(owner, lost)
 		if(!toward || !bot_step_towards(toward))
+			// A shut door between them (a holding cell's windoor that shut on the prisoner being led out, two seconds after it opened): opened,
+			// as a player clicks it, and waited for, not a try spent. The tries were gone in the second it takes to open, and the walk given up
+			// (gym, night 2026-12-06).
+			var/obj/machinery/door/shut = toward ? door_between(toward) : null
+			if(shut && door_waits < 10)
+				if(!clicked && !shut.operating)
+					clicked = TRUE
+					INVOKE_ASYNC(src, PROC_REF(use_atom), shut)
+				door_waits++
+				tries--
 			sleep(BOT_STEP_RETRY)
 			continue
 		sleep(max(1, owner.movement_delay()))
 	busy_clearing = FALSE
 	if(QDELETED(owner))
 		return FALSE
+
+/// A shut door between its tile and the next one (a windoor on the edge between, or a door on the next tile), or null: go_back_for_load()
+/// opens it.
+/datum/bot_brain/proc/door_between(turf/next)
+	var/turf/here = get_turf(owner)
+	for(var/obj/machinery/door/window/W in here)
+		if(W.density && W.dir == get_dir(here, next))
+			return W
+	for(var/obj/machinery/door/D in next)
+		if(!D.density || (istype(D, /obj/machinery/door/window) && D.dir != get_dir(next, here)))
+			continue
+		return D
+	return null
 
 /// Called when this bot's hold on AM ended by anything but its own hand (stop_pulling() above). Works out why from the call stack, and logs it
 /// a moment later (report_pull_lost()).
@@ -1361,6 +1405,26 @@
 		else
 			repath()
 		return
+	// The floor further on gone to space since the route was planned (a shuttle leaving its dock, a bomb), with no suit: a person sees it go
+	// and stops short, not walk on up to the lip with the air rushing out past them. In a full gym's crowd the route came 1.5 s late and the
+	// floor went at the bot's first step; it walked four tiles up to the edge in 0.6 s and the air threw it out (the g58 full gym, night
+	// 2026-12-06). The next tile is bot_step_towards()'s (back_off_from_space()); this looks at the three after it, once a second at most.
+	if(here && length(current_path) >= 2 && !SSpathfinder.space_type_cache[here.type] && world.time >= space_ahead_replan_at + 1 SECONDS)
+		for(var/i in 2 to min(4, length(current_path)))
+			var/turf/ahead = current_path[i]
+			if(!SSpathfinder.space_type_cache[ahead.type] || bot_turf_crossable_without_boots(ahead, owner))
+				continue
+			if(can_path_through_space())
+				break
+			bot_log(src, "the way on has gone to space [i] tiles ahead - finding another")
+			space_ahead_replan_at = world.time
+			current_path = null
+			cancel_step()
+			if(repathing)
+				addtimer(CALLBACK(src, PROC_REF(repath)), 1)
+			else
+				repath()
+			return
 	// One step in four, and the last: every step of every walk was two thirds of the trace (96,000 lines, each its text built and written, in a
 	// 25-minute shift of 30 bots: 1.42 trace lines a step, 0.84 now), and logread's readers leave them out as noise. Where the bot was is in the
 	// telemetry samples as well.

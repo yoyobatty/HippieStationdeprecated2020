@@ -159,6 +159,7 @@
 		"##############################")
 	job = "Station Engineer"
 	time_limit = 40 SECONDS
+	var/lit = FALSE
 
 /datum/bot_scenario/walks_out_of_the_flames/issue_goal()
 	return
@@ -169,16 +170,44 @@
 	var/obj/item/clothing/suit/space/hardsuit/engine/suit = new(bot)
 	bot.equip_to_slot_or_del(suit, ITEM_SLOT_OCLOTHING)
 	suit.ToggleHelmet()
-	var/turf/start = first_marker("B")
-	start_fire(list(start, get_step(start, EAST), get_step(start, NORTH), get_step(start, SOUTH)), 2) //the fire's to one side, as a fire is
+
+/// The fire, where the bot stands, once its brain has looked: every arena of a full gym's part starts in the same second, the bot's first
+/// look came 2.85 to 5.3 s after it spawned in that crowd (0.4 s alone), and it burnt into crit where it was lit (6 of the night's 14 full
+/// gyms, night 2026-12-05). In a round a bot catches fire with its brain already looking once a second.
+/datum/bot_scenario/walks_out_of_the_flames/proc/light_up()
+	lit = TRUE
+	var/turf/start = get_turf(bot)
+	var/list/turf/open/fire = list()
+	for(var/turf/open/T in list(start, get_step(start, EAST), get_step(start, NORTH), get_step(start, SOUTH))) //the fire's to one side, as a fire is
+		fire += T
+	start_fire(fire, 2)
 	bot.adjust_fire_stacks(8)
 	bot.IgniteMob()
+	log_line("lit, [round((world.time - start_time) / 10, 0.1)] s in")
 
 /datum/bot_scenario/walks_out_of_the_flames/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
+	if(!lit)
+		if(brain.first_look_at)
+			light_up()
+		return BOT_GYM_PENDING
 	var/turf/open/T = get_turf(bot)
 	return (bot.on_fire || T.active_hotspot) ? BOT_GYM_PENDING : BOT_GYM_PASS
+
+// Tonight's full gyms (night 2026-12-05): the first look 3 to 5 s late in the crowd, and the bot burnt into crit where it was lit.
+/datum/bot_scenario/walks_out_of_the_flames/late_first_look
+	name = "on fire in the flames, its brain's first look 4.5 s late as in a full gym's crowd: it still walks out, then rolls"
+	desc = "As the above with the bot's brain held for its first 4.5 seconds, as the crowd of a full gym held it. Catching fire is what the bot reacts to: it's lit with its brain looking."
+
+/datum/bot_scenario/walks_out_of_the_flames/late_first_look/post_spawn()
+	..()
+	STOP_PROCESSING(SSprocessing, brain)
+	addtimer(CALLBACK(src, PROC_REF(first_look)), 4.5 SECONDS)
+
+/datum/bot_scenario/walks_out_of_the_flames/late_first_look/proc/first_look()
+	if(brain && !QDELETED(bot))
+		START_PROCESSING(SSprocessing, brain)
 
 /datum/bot_scenario/firelock_on_a_fire
 	name = "firelock shut on a fire: an engineer doesn't prise it open"
@@ -359,6 +388,7 @@
 	if(result != BOT_GYM_PENDING || QDELETED(radio_caller))
 		return
 	told_at = world.time
+	keep_burning() //burning as it's called in: lit again only at the check, once a second, it had gone out when a crowd's call came (night 2026-12-06)
 	var/line = "Fire in [arena_area.name]!"
 	log_line("caller, on the radio: \"[line]\"")
 	brain.on_heard_speech(radio_caller, line, FREQ_COMMON)
@@ -426,6 +456,79 @@
 		arena_area.firereset(alarm)
 	return ..()
 
+// A fire alarm with nothing burning (goals/respond_to_fire.dm stale_fire_alarm_area())
+/// Letters: A a station alert console, a the room's fire alarm (pulled at the start), nothing alight.
+/datum/bot_scenario/fire_news/false_alarm
+	name = "fire: an alarm the console shows with nothing burning is gone to and reset, the air at it fine"
+	desc = "Bot Shift night25 crew 80: the telecomms server room's cold air reached a hall and tripped its fire alarm, the air was warm again soon after, and nobody reset it: its firelocks kept the Quartermaster, with no crowbar, in Cargo and off the shuttle. The engineer reads the alarm at the console, finds nothing burning, and resets it."
+	layout = list(
+		"#################",
+		"#..A....#a......#",
+		"#...B...D.......#",
+		"#.......#.......#",
+		"#################")
+	time_limit = 40 SECONDS
+
+/datum/bot_scenario/fire_news/false_alarm/setup()
+	arena_area.name = "Cold Hall [run_index]" //a console lists alarms by the place's name, and every arena's is the same
+
+/datum/bot_scenario/fire_news/false_alarm/post_spawn()
+	..()
+	var/obj/machinery/firealarm/alarm = first_placed("a")
+	alarm.alarm()
+
+/datum/bot_scenario/fire_news/false_alarm/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return (!arena_area.fire && bot_transcript_said("reset the fire alarm")) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/fire_news/false_alarm/on_timeout()
+	fail_reason = "left the alarm going with nothing burning"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/fire_news/false_alarm/release_run()
+	var/obj/machinery/firealarm/alarm = first_placed("a")
+	if(alarm && arena_area?.fire)
+		arena_area.firereset(alarm)
+	return ..()
+
+/datum/bot_scenario/fire_news/false_alarm/still_cold
+	name = "fire: an alarm going with nothing burning, the air at it still cold, is left on"
+	desc = "The same alarm, with the air at it still below its cold trip point: reset now, it would go off again at once. The engineer reads it at the console and leaves it."
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/fire_news/false_alarm/still_cold/post_spawn()
+	..()
+	keep_cold()
+
+/// The alarm's side of the arena kept at 220 K. The alarm's own tile alone warmed up from the rest between checks on the busy full
+/// gym (n26) and read warm enough to reset.
+/datum/bot_scenario/fire_news/false_alarm/still_cold/proc/keep_cold()
+	var/turf/alarm_turf = get_turf(first_placed("a"))
+	var/list/doors = markers["D"]
+	if(!alarm_turf || !length(doors))
+		return
+	var/turf/door = doors[1]
+	for(var/turf/open/T in range(8, alarm_turf))
+		if(T.x > door.x && get_area(T) == arena_area && T.air)
+			T.air.temperature = 220
+			T.air_update_turf()
+
+/datum/bot_scenario/fire_news/false_alarm/still_cold/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	keep_cold()
+	if(!arena_area.fire || bot_transcript_said("reset the fire alarm"))
+		fail_reason = "reset it in the cold"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/fire_news/false_alarm/still_cold/on_timeout()
+	if(bot_transcript_said("checked"))
+		return BOT_GYM_PASS
+	fail_reason = "never read the console"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/fire_news/no_radio
 	name = "fire: seen with no radio to call it in, the room's fire alarm is pulled"
 	desc = "An assistant with no headset sees a fire. It pulls the room's fire alarm, which puts it on every alert console for the engineers. Both fires in a six-shift test were seen only by crew with no headset on, and no engineer heard of either."
@@ -486,9 +589,20 @@
 	var/downs = 0
 	var/was_down = FALSE
 	var/turned_back = FALSE
+	max_goal_attempts = 5 //the way there and the way back
 
 /datum/bot_scenario/banana_peel/slipped_once/post_spawn()
 	brain.footing_attention = 0
+
+/// Once it's turned, the goal is the way back. In a crowd's slow ticks the walk to the end finished in the same instant the check gave it
+/// the way back, the gym issued the walk to the end again, and it stood at the end till the time ran out (4 of the night's 25 full gyms,
+/// night 2026-12-06).
+/datum/bot_scenario/banana_peel/slipped_once/make_goal()
+	if(!turned_back)
+		return ..()
+	var/datum/bot_goal/gym_reach/back = new
+	back.target = first_marker("B")
+	return back
 
 /datum/bot_scenario/banana_peel/slipped_once/check()
 	if(bot_lost())
@@ -881,3 +995,138 @@
 	GLOB.bot_security_wanted -= WEAKREF(bot)
 	GLOB.bot_security_wanted -= WEAKREF(visitor)
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Paced work (goals/tend_hydroponics.dm /datum/bot_step/paced next_click()): no clicks while it's down
+// ---------------------------------------------------------------------------------------------
+
+/// A paced step of its own that only counts its clicks, and those made while the bot was down.
+/datum/bot_goal/gym_paced_count
+
+/datum/bot_goal/gym_paced_count/get_strategies(datum/bot_brain/bot)
+	return list(new /datum/bot_strategy/gym_paced_count())
+
+/datum/bot_strategy/gym_paced_count/New()
+	. = ..()
+	steps = list(new /datum/bot_step/paced/gym_count())
+
+/datum/bot_strategy/gym_paced_count/is_feasible(datum/bot_brain/bot)
+	return TRUE
+
+/datum/bot_step/paced/gym_count
+	max_clicks = 400
+	var/count = 0
+	var/count_while_down = 0
+
+/datum/bot_step/paced/gym_count/start(datum/bot_brain/bot)
+	return TRUE
+
+/datum/bot_step/paced/gym_count/do_click(datum/bot_brain/bot)
+	count++
+	if(bot.owner.incapacitated())
+		count_while_down++
+	return TRUE
+
+// Bot Shift night28 crew 100 (2026-12-05): a test on the experimentor threw the scientist to -30 health, and a tenth of a second later
+// the paced step's next click ejected the capacitor, from the floor, facing away.
+/datum/bot_scenario/paced_while_down
+	name = "paced work: no clicks while it's down, and on with it once it's up"
+	desc = "A bot clicking away at paced work is knocked down for four seconds. It makes no click while it's down; once it's up the clicks go on."
+	time_limit = 15 SECONDS
+	layout = list(
+		"#####",
+		"#.B.#",
+		"#####")
+	var/datum/bot_step/paced/gym_count/step
+	var/downed = FALSE
+	var/count_at_down = 0
+
+/datum/bot_scenario/paced_while_down/make_goal()
+	var/datum/bot_goal/gym_paced_count/G = new
+	G.target = bot
+	return G
+
+/datum/bot_scenario/paced_while_down/check()
+	if(!step)
+		var/list/steps = brain.current_strategy?.steps
+		if(length(steps) && brain.current_step_index >= 1 && brain.current_step_index <= length(steps))
+			step = steps[brain.current_step_index]
+		if(!istype(step))
+			step = null
+			return BOT_GYM_PENDING
+	if(step.count_while_down)
+		fail_reason = "[step.count_while_down] clicks made while it was down"
+		return BOT_GYM_FAIL
+	if(!downed)
+		if(step.count < 3)
+			return BOT_GYM_PENDING
+		downed = TRUE
+		count_at_down = step.count
+		bot.Paralyze(4 SECONDS)
+		return BOT_GYM_PENDING
+	if(bot.incapacitated())
+		return BOT_GYM_PENDING
+	return step.count > count_at_down ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/paced_while_down/on_timeout()
+	if(!downed)
+		fail_reason = "the paced work never got going: nothing tried"
+		return BOT_GYM_FAIL
+	if(step?.count_while_down)
+		fail_reason = "[step.count_while_down] clicks made while it was down"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS //no clicks while down; the brain may have let the work go once it was knocked down
+
+// Tonight's full gyms (night 2026-12-05): "science: reads a flux anomaly..." failed in the crowd in 5 of 13. The anomaly's shock had the
+// scientist down as it reached for the analyser, and its three tries at it in a second each failed with no grip: the anomaly given up.
+/datum/bot_scenario/pickup_while_down
+	name = "pickup: knocked down as it reaches for a screwdriver, it takes it once it's up, not three grabs with no grip"
+	desc = "A screwdriver beside the bot, which is sent to take it and knocked down for three seconds as it starts. It gets up and takes it."
+	layout = list(
+		"#####",
+		"#Bs.#",
+		"#####")
+	time_limit = 20 SECONDS
+	var/obj/item/screwdriver/driver
+
+/datum/bot_scenario/pickup_while_down/setup()
+	driver = new(first_marker("s"))
+
+/datum/bot_scenario/pickup_while_down/post_spawn()
+	bot.Paralyze(3 SECONDS)
+
+/datum/bot_scenario/pickup_while_down/make_goal()
+	return new /datum/bot_goal/take_item/exact(driver) //goals/take_item.dm take_in_hand()
+
+/datum/bot_scenario/pickup_while_down/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return brain.is_carried(driver) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/pickup_while_down/fetched
+	name = "pickup: knocked down as it reaches for a screwdriver it was sent to find, it takes it once it's up"
+	desc = "As above, sent to find a screwdriver, any one, as a tool for a job is fetched, rather than that one."
+
+/datum/bot_scenario/pickup_while_down/fetched/make_goal()
+	var/datum/bot_goal/acquire_item_type/G = new() //its pickup is try_pickup_target(), bot_items.dm
+	G.item_type = /obj/item/screwdriver
+	return G
+
+/// A stop, drop and roll is six seconds down (resist_fire()), and the wait for the grip was five: a scientist set alight at a lathe didn't
+/// pick up the screwdriver to shut its panel (night 2026-12-05).
+/datum/bot_scenario/pickup_while_down/rolled
+	name = "pickup: knocked down six seconds, as a roll is, as it reaches for a screwdriver, it takes it on the first go once it's up"
+	desc = "As above, down for six seconds, as long as a stop, drop and roll keeps a player down. It takes the screwdriver without giving up on it first."
+
+/datum/bot_scenario/pickup_while_down/rolled/post_spawn()
+	bot.Paralyze(6 SECONDS)
+
+/datum/bot_scenario/pickup_while_down/rolled/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!brain.is_carried(driver))
+		return BOT_GYM_PENDING
+	if(goal_attempts > 1)
+		fail_reason = "gave up on the screwdriver while down and took it on go [goal_attempts]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

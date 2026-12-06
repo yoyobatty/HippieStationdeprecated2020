@@ -80,6 +80,10 @@ GLOBAL_LIST_INIT(bot_announcement_lines, list(
 	for(var/datum/bot_brain/B as anything in shuffle(GLOB.bot_brains.Copy()))
 		if(!reactors || !length(lines))
 			break
+		// Not in the gym: an announcement one arena's scenario makes goes to every arena's bots, and a comment on the radio came first in a
+		// chat scenario judged by its bot's first line (";Back to green.", 2 of the night's 14 full gyms, night 2026-12-05)
+		if(B.gym_run)
+			continue
 		if(QDELETED(B.owner) || B.owner.stat != CONSCIOUS || B.gym_scripted || B.gone_loud() || B.state == BOT_STATE_COMBAT || !prob(20 + 60 * B.sociability))
 			continue
 		reactors--
@@ -253,7 +257,9 @@ GLOBAL_LIST_INIT(bot_job_words, list(
 		return pick("It's [station_time_timestamp("hh:mm")].", "[station_time_timestamp("hh:mm")], station time.", "We're about [round((world.time - SSticker.round_start_time) / (1 MINUTES))] minutes in.")
 	var/list/job = bot_job_asked_about(lower_msg)
 	if(bot_text_has_any(lower_msg, list("who's the", "whos the", "who is the", "who's our", "whos our", "who is our")) && job)
-		var/mob/living/carbon/human/H = bot_alive_in_job(job[1])
+		// Its own job is "that's me", whoever else holds it: bot_alive_in_job() gives the first of the job alive, and a lawyer asked who the
+		// lawyer is named another arena's lawyer (a full gym, night 2026-12-05); in a round, any job several hold (four officers)
+		var/mob/living/carbon/human/H = work_role() == job[1] ? owner : bot_alive_in_job(job[1])
 		if(H == owner)
 			return pick("That's me.", "Me.", "I am. What's up?") //"who's the janitor?" to the janitor was answered with its own name
 		return H ? pick("[H.real_name].", "That's [H.real_name].", "[H.first_name()], I think.") : pick("Don't think we have one.", "Nobody, as far as I know.")
@@ -261,7 +267,7 @@ GLOBAL_LIST_INIT(bot_job_words, list(
 		return null
 	var/mob/living/carbon/human/asked
 	if(job)
-		asked = bot_alive_in_job(job[1])
+		asked = work_role() == job[1] ? owner : bot_alive_in_job(job[1]) //its own job: "right here", as above
 		if(!asked)
 			return pick("Don't think we have one.", "Haven't seen one all shift.")
 	else

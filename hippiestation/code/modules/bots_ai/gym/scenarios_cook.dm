@@ -58,6 +58,42 @@
 		"###########")
 	dish_type = /obj/item/reagent_containers/food/snacks/boiledegg
 
+/// Nudged a tile off the microwave as it loads it (goals/cook.dm step_back_to_machine()): a step back, and on.
+/datum/bot_scenario/duty/cook/boiled_eggs/nudged
+	name = "cook nudged a tile off the microwave as it puts an egg in steps back and boils the eggs"
+	desc = "Bot Shift night29 crew 100, Noel Abernathy: the bartender wandering past moved the cook a tile off the microwave as it put an egg in, the egg 'wouldn't go in', boiled eggs were given up and the microwave marked off for two minutes, and the next dish stood 1m 48s waiting for it. The egg scenario, the cook moved a tile back from the microwave in a click at it: it steps back, and the eggs are boiled and put out with no dish given up."
+	var/nudged = FALSE
+
+/datum/bot_scenario/duty/cook/boiled_eggs/nudged/post_spawn()
+	..()
+	lie_in_wait()
+
+/// In a click at the microwave (human_pause()) as it loads it: moved one tile off it. Looked for every tick, as a click's pause is shorter than
+/// the gym's check() comes round on a busy server.
+/datum/bot_scenario/duty/cook/boiled_eggs/nudged/proc/lie_in_wait()
+	if(nudged || QDELETED(bot) || QDELETED(brain))
+		return
+	var/obj/machinery/microwave/W = locate() in first_marker("u")
+	var/datum/bot_step/S = (brain.current_strategy && brain.current_step_index <= length(brain.current_strategy.steps)) ? brain.current_strategy.steps[brain.current_step_index] : null
+	if(W && !W.operating && istype(S, /datum/bot_step/paced/run_kitchen_machine) && world.time < brain.mid_click_until && bot.Adjacent(W))
+		for(var/turf/T in orange(1, bot))
+			if(get_dist(T, W) == 2 && !T.density && !(locate(/mob/living) in T) && bot.Move(T, get_dir(bot, T)))
+				nudged = TRUE
+				log_line("nudged a tile off the microwave, to ([T.x], [T.y])")
+				return
+	addtimer(CALLBACK(src, PROC_REF(lie_in_wait)), world.tick_lag)
+
+/datum/bot_scenario/duty/cook/boiled_eggs/nudged/check()
+	if(bot_transcript_said("giving up on /datum/bot_goal/cook_dish"))
+		fail_reason = "gave the eggs up after the nudge"
+		return BOT_GYM_FAIL
+	if(!nudged)
+		if(served())
+			fail_reason = "setup: eggs out before the nudge came (nothing tested)"
+			return BOT_GYM_FAIL
+		return bot_lost() ? BOT_GYM_FAIL : BOT_GYM_PENDING
+	return ..()
+
 /datum/bot_scenario/duty/cook/tater_tots
 	name = "cook makes tater tots from the smartfridge"
 	desc = "Potatoes in the produce smartfridge and a food processor. The cook takes potatoes out one press at a time, runs them through the processor and puts the tater tots out."

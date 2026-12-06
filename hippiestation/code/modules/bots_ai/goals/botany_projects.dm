@@ -338,6 +338,12 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	// Show it off once there's some to spare - or when this is all there's going to be. A tree
 	// still bearing (a mutation can leave it yielding one or two) is worth another harvest first.
 	var/made = length(carried_creations(R))
+	// Harvested with the plant bag full, it stays on the floor at the botanist's feet by the tray, and the project never saw it: the Gaia
+	// capstone's botanist, its bag full of the perennial Deus, put five Gaia harvests on the floor and waited on (gym, night 2026-12-05)
+	if(made <= BOT_PROJECT_KEEP)
+		var/obj/item/loose = loose_creation(R)
+		if(loose)
+			return new /datum/bot_goal/botany_project_errand/botany_pickup(loose)
 	if(made != P.made_last)
 		P.made_last = made
 		P.made_changed_at = world.time
@@ -479,6 +485,24 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 		var/obj/item/seeds/sd = G.bot_plant_seed()
 		if(sd && R.is_result(sd))
 			. += G
+
+/// A creation of recipe R lying loose by one of the project's trays or at its feet, nearest first, or null: what a harvest with the
+/// plant bag full left on the floor where the botanist stood (beside the tray).
+/datum/bot_brain/proc/loose_creation(datum/botany_recipe/R)
+	var/list/spots = list()
+	var/turf/here = get_turf(owner)
+	if(here)
+		spots[here] = TRUE
+	for(var/obj/machinery/hydroponics/H in botany_project.lab_trays)
+		for(var/turf/T in range(1, H))
+			spots[T] = TRUE
+	var/obj/item/best
+	for(var/turf/T as anything in spots)
+		for(var/obj/item/I in T)
+			var/obj/item/seeds/sd = I.bot_plant_seed()
+			if(sd && R.is_result(sd) && botany_in_reach(I) && (!best || get_dist(owner, I) < get_dist(owner, best)))
+				best = I
+	return best
 
 /// A plant data disk it's carrying that holds `gene`, or null.
 /datum/bot_brain/proc/carried_disk_with(gene)

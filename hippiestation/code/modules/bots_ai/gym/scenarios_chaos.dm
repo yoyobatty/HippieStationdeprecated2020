@@ -454,6 +454,9 @@
 
 /datum/bot_scenario/griefed/bystander/coward/post_spawn()
 	..()
+	// Normal: the gym rolls a playstyle, and a hunter's +0.3 at a beating (bot_witness.dm) made 0.1 nerve 0.4, too much to run and too
+	// little to step in (3 of the night's 31 full gyms, night 2026-12-06). A hunter in a round has 0.7 at least.
+	brain.set_playstyle(BOT_STYLE_NORMAL)
 	brain.nerve = 0.1
 	bot.forceMove(get_step(first_marker("V"), WEST))
 
@@ -1069,6 +1072,9 @@
 /datum/bot_scenario/rod_off_the_floor/setup()
 	var/turf/T = first_marker("S")
 	new /obj/structure/lattice(T)
+	// The room's air kept in, as an engineer would: open to the space tile, it blew out, and the wind pushed the dragged rod back on to the
+	// lattice and the bot back from the edge (3 of the night's full gyms, night 2026-12-06). The rod and the bot pass a holofirelock.
+	new /obj/structure/holosign/barrier/atmos(T)
 	rod = new(T)
 	rod.anchored = FALSE
 

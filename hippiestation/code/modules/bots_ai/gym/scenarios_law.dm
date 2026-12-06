@@ -680,6 +680,16 @@
 		return BOT_GYM_FAIL
 	return brain.is_carried(gun) && world.time > start_time + 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+// Tonight's full gyms (night 2026-12-05): this scenario and the one after it failed in the crowd in 11 of 13, and passed alone. The brain
+// learns what it holds at its once-a-second look, and on a busy server its first look came after the knockdown: nothing on its list.
+/datum/bot_scenario/knocked_gun_back/before_first_look
+	name = "security: knocked flat with the gun just put in its hand, before it has once looked, it still goes back for the gun"
+	desc = "As knocked flat and the gun dropped, with the knockdown before the brain's first look at its hands, as on a busy server where that look came seconds late. It walks back and picks the gun up."
+
+/datum/bot_scenario/knocked_gun_back/before_first_look/post_spawn()
+	gun = locate() in bot.held_items
+	knock_down() //in spawn_bot(), right after the brain is made: no look yet
+
 // The Captain, the highest authority (bot_is_the_captain(), bot_law.dm). The user, as Captain, punched somebody in the Bar: Security
 // came for them for assault, ignored "im cap", and it ended with the Captain killing the HoS and an officer (round-08.58.42, 2026-11-10).
 /datum/bot_scenario/griefed/captain

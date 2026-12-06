@@ -53,7 +53,16 @@
 	// are gone in six seconds: kept charged, as this is about keeping out of his reach while it has a gun, not about running dry
 	for(var/obj/item/gun/energy/G in bot.GetAllContents())
 		G.cell.charge = G.cell.maxcharge
-	if(!QDELETED(foe) && foe.stat == CONSCIOUS)
+	// Shot down (a laser gets through the claymore's block now and then, and five hits drop him): the kiting's done, and going up to hold
+	// him for Security after (hold_for_security) isn't letting him close in. It failed that way two runs in three beside other arenas.
+	if(!closed_in && (QDELETED(foe) || foe.stat != CONSCIOUS || brain.is_subdued(foe)))
+		if(!bot_transcript_said("firing"))
+			fail_reason = "he went down without a shot fired"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	// He comes on once the shooting's started: on a busy server the bot's first look came after he'd walked two of the three tiles, and
+	// that's the server's lag, not the bot letting him close
+	if(!QDELETED(foe) && foe.stat == CONSCIOUS && bot_transcript_said("firing"))
 		var/turf/T = get_step_towards(foe, bot)
 		if(T && !T.density && !(locate(/mob/living) in T))
 			foe.forceMove(T)

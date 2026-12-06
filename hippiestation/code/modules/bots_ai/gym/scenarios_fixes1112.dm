@@ -49,6 +49,60 @@
 		return "took the crowbar with nowhere to put it"
 	return null
 
+// Bot Shift night28 crew 40 (2026-12-05): the botanist, its bag full, took a screwdriver in passing with its free hand and carried it there
+// for the rest of the shift, nowhere to put it away, juggling its bucket and plant bag in the other hand: 44 times set down for a moment.
+/datum/bot_scenario/fixes1112/errand_kept_in_passing/hands_free
+	name = "items: hands free but the bag, belt and pockets full on an errand, it leaves a crowbar it passes"
+	desc = "Empty hands, the bag, pockets and belt full, and a crowbar beside the way. With nowhere to put it away it's left where it lies, not carried in a hand for the rest of the shift."
+	kit_hands = list()
+
+/datum/bot_scenario/fixes1112/errand_kept_in_passing/hands_free/check_success_conditions()
+	var/obj/item/crowbar/C = first_placed("c")
+	if(QDELETED(C) || C.loc != first_marker("c"))
+		return "took the crowbar with nowhere to put it"
+	return null
+
+// Bot Shift night28 crew 40 (2026-12-05): the botanist fetched a toolbelt from Primary Tool Storage with wirecutters clipped to its belt
+// slot, and the toolbelt went in its bag (try_pickup_target(), bot_items.dm).
+/datum/bot_scenario/fixes1112/toolbelt_over_loose
+	name = "items: a toolbelt fetched with wirecutters clipped to the belt slot goes on, the wirecutters in it"
+	desc = "Wirecutters on the belt slot (a tool goes there by itself with no belt) and a toolbelt a few steps off, fetched. The wirecutters go in the toolbelt and the toolbelt goes on, not in the bag."
+	time_limit = 20 SECONDS
+	layout = list(
+		"#######",
+		"#B..t.#",
+		"#######")
+	var/obj/item/storage/belt/utility/belt
+	var/obj/item/wirecutters/cutters
+
+/datum/bot_scenario/fixes1112/toolbelt_over_loose/setup()
+	belt = place("t", new /obj/item/storage/belt/utility(first_marker("t")))
+
+/datum/bot_scenario/fixes1112/toolbelt_over_loose/post_spawn()
+	..()
+	var/obj/item/old = bot.get_item_by_slot(ITEM_SLOT_BELT)
+	if(old)
+		qdel(old)
+	cutters = new(bot)
+	bot.equip_to_slot_or_del(cutters, ITEM_SLOT_BELT)
+
+/datum/bot_scenario/fixes1112/toolbelt_over_loose/make_goal()
+	var/datum/bot_goal/acquire_item_type/get = new
+	get.item_type = /obj/item/storage/belt/utility
+	return get
+
+/datum/bot_scenario/fixes1112/toolbelt_over_loose/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(belt) || !(belt in bot.GetAllContents()))
+		return BOT_GYM_PENDING
+	if(bot.get_item_by_slot(ITEM_SLOT_BELT) == belt && cutters.loc == belt)
+		return BOT_GYM_PASS
+	if(!(belt in bot.held_items) && bot.get_item_by_slot(ITEM_SLOT_BELT) != belt)
+		fail_reason = "the toolbelt went in [belt.loc], the wirecutters still on the belt slot"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
 // The cook's own counter and stock, on a stroll (find_item_goal(), bot_items.dm; is_kitchen_stock(), goals/cook.dm)
 
 /datum/bot_scenario/fixes1112/kitchen_stock_left
@@ -95,6 +149,291 @@
 		fail_reason = "walked past the crowbar too ([A || "nothing"])"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// The bar's drinks, on a stroll (is_useful_item(), bot_served_at_bar(), bot_items.dm)
+
+/// A bar room in an arena (bot_served_at_bar() goes by the bar's area)
+/area/crew_quarters/bar/bot_gym
+	name = "Bot Gym Bar"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/datum/bot_scenario/fixes1112/bar_drinks_left
+	name = "bar: on a stroll a cook leaves a drink out on the bar where it is, and still picks up a can in the hall"
+	desc = "Bot Shift night29 crew 100, Noel Abernathy: strolling through the bar the cook pocketed a pitcher of lemonade, a Manhattan, a Creme de Cacao, an orange juice and a tequila, and set them out on the kitchen's prep table as leftovers a minute later, where nobody drinks. Over the four n29 shifts 28 of the 114 drinks served were taken back off the bar on a stroll, 12 by the bartender that had just served them (tools/bot_gym/bar_takebacks.py). A Manhattan on a table in the bar: neither a cook's stroll nor an Assistant's nor the bartender's goes for it, and a can of cola on the hall floor is still picked up."
+	job = "Cook"
+	time_limit = 10 SECONDS
+	layout = list(
+		"########",
+		"#B.z.at#",
+		"########")
+	var/obj/item/reagent_containers/food/drinks/drinkingglass/drink
+
+/datum/bot_scenario/fixes1112/bar_drinks_left/setup()
+	var/area/bar = new /area/crew_quarters/bar/bot_gym
+	for(var/char in list("a", "t"))
+		for(var/turf/T as anything in markers[char])
+			var/area/old_area = T.loc
+			old_area.contents -= T
+			bar.contents += T
+			T.change_area(old_area, bar)
+	drink = place("d", new /obj/item/reagent_containers/food/drinks/drinkingglass(first_marker("t")))
+	drink.reagents.add_reagent(/datum/reagent/consumable/ethanol/manhattan, 30)
+
+/// No errand. A scripted bot doesn't stroll, so the stroll's own look round (find_item_goal()) is asked directly.
+/datum/bot_scenario/fixes1112/bar_drinks_left/issue_goal()
+	return
+
+/datum/bot_scenario/fixes1112/bar_drinks_left/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/atom/A
+	var/list/took = list()
+	for(var/role in list("Cook", "Assistant", "Bartender"))
+		bot.mind.assigned_role = role
+		A = brain.find_item_goal()
+		log_line("as [role], a Manhattan out on the bar: [A || "nothing it wants"]")
+		if(A == drink)
+			took += role
+	bot.mind.assigned_role = "Cook"
+	if(length(took))
+		fail_reason = "a stroll went for the drink out on the bar as [english_list(took)]"
+		return BOT_GYM_FAIL
+	// A can with something in it on the hall floor is still worth having. The Assistant is asked: a gym cook's kitchen is the arena's own
+	// area (in_kitchen(), goals/cook.dm), so to the cook the can is kitchen stock and stays where it is.
+	var/obj/item/can = place("z", new /obj/item/reagent_containers/food/drinks/soda_cans/cola(first_marker("z")))
+	bot.mind.assigned_role = "Assistant"
+	A = brain.find_item_goal()
+	bot.mind.assigned_role = "Cook"
+	log_line("an Assistant, with a can of cola on the hall floor: [A || "nothing it wants"]")
+	if(A != can)
+		fail_reason = "walked past the can in the hall too ([A || "nothing"])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+// The bartender's stay behind the bar (start_bar_stay(), goals/bartender.dm; stay_until, end_goal(), bot_goals.dm)
+
+/// A bartender of its own (not scripted: its duty, strolls and leisure as on a shift) in a bar room, two dispensers that pour a gin and
+/// tonic, the counter stocked, six empty glasses on a side table. Strolls it starts are counted each tick (count_strolls()).
+/datum/bot_scenario/fixes1112/bar_stay
+	job = "Bartender"
+	layout = list(
+		"###########",
+		"#QR.......#",
+		"#.....t..B#",
+		"#e........#",
+		"###########")
+	/// When its first stay behind the bar began: it went "behind the bar", or was by its dispensers already (bar_stay_until).
+	var/behind_at = 0
+	/// Drinks served before then.
+	var/served_before = 0
+	/// Strolls started since behind_at, and when the first one was.
+	var/strolls = 0
+	var/first_stroll_at = 0
+	var/was_strolling = FALSE
+
+/datum/bot_scenario/fixes1112/bar_stay/setup()
+	// The whole arena a bar room: the counter's drinks aren't a stroll's pick-up there (bot_served_at_bar(), bot_items.dm)
+	var/area/bar = new /area/crew_quarters/bar/bot_gym
+	for(var/char in markers)
+		for(var/turf/T as anything in markers[char])
+			var/area/old_area = T.loc
+			old_area.contents -= T
+			bar.contents += T
+			T.change_area(old_area, bar)
+	place("Q", new /obj/machinery/chem_dispenser/drinks(first_marker("Q")))
+	place("R", new /obj/machinery/chem_dispenser/drinks/beer(first_marker("R")))
+	// The builder's table is the bar's: a second one stood on it till night 2026-12-05 (tools/bot_gym/layout_letters.py)
+	place("e", new /obj/structure/table(first_marker("e")))
+	for(var/i in 1 to 4)
+		var/obj/item/reagent_containers/food/drinks/drinkingglass/G = new(first_marker("t"))
+		G.reagents.add_reagent(/datum/reagent/consumable/ethanol/beer, 30)
+		place("g", G)
+	for(var/i in 1 to 6)
+		place("g", new /obj/item/reagent_containers/food/drinks/drinkingglass(first_marker("e")))
+
+/datum/bot_scenario/fixes1112/bar_stay/post_spawn()
+	..()
+	brain.gym_scripted = FALSE
+	brain.next_wander_time = 0
+	count_strolls()
+
+/// Its own duty: no errand.
+/datum/bot_scenario/fixes1112/bar_stay/issue_goal()
+	return
+
+/datum/bot_scenario/fixes1112/bar_stay/proc/count_strolls()
+	if(QDELETED(bot) || QDELETED(brain) || result != BOT_GYM_PENDING)
+		return
+	if(!behind_at && (bot_transcript_said("behind the bar") || brain.bar_stay_until > world.time))
+		behind_at = world.time
+		served_before = served()
+		log_line("its stay behind the bar begins")
+	var/strolling = brain.pursuing_kind == "wander"
+	if(behind_at && strolling && !was_strolling)
+		strolls++
+		if(!first_stroll_at)
+			first_stroll_at = world.time
+		log_line("off on a stroll [round((world.time - behind_at) / 10, 0.1)] s after getting behind the bar")
+	was_strolling = strolling
+	addtimer(CALLBACK(src, PROC_REF(count_strolls)), world.tick_lag)
+
+/// Drinks served out on the counter
+/datum/bot_scenario/fixes1112/bar_stay/proc/served()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "out on the bar"))
+			.++
+
+/datum/bot_scenario/fixes1112/bar_stay/holds
+	name = "bar: back behind the bar it stays a while, and a drink served in the middle of the stay doesn't send it off on a stroll"
+	desc = "Bot Shift night29: of 133 times a bartender got back behind the bar, 94 times it set off on a stroll before doing anything else, 90 of them within about a second, and its duty walked it back again: the kitchen, the cold room, the bar, back. Every goal's end (end_goal()) put the stroll clock back to now, the stay that getting there had set with it, and a stay under way wasn't held again after a drink was served. Here the bartender gets behind the bar, a drink's taken off the counter a moment later so it pours another, and it starts no stroll in the 40 s after getting there (a stay is 40-90 s)."
+	time_limit = 100 SECONDS
+	var/took_one = FALSE
+
+/datum/bot_scenario/fixes1112/bar_stay/holds/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!behind_at)
+		return BOT_GYM_PENDING
+	if(first_stroll_at && first_stroll_at < behind_at + 40 SECONDS)
+		fail_reason = "off on a stroll [round((first_stroll_at - behind_at) / 10, 0.1)] s after getting behind the bar[served() > served_before ? " ([served() - served_before] drink\s served in the stay)" : ""]"
+		return BOT_GYM_FAIL
+	// A drink off the counter a moment after it's there: one to pour in the middle of the stay
+	if(!took_one && world.time > behind_at + 3 SECONDS)
+		took_one = TRUE
+		for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in first_marker("t"))
+			if(G.reagents.total_volume)
+				qdel(G)
+				log_line("a drink taken off the counter")
+				break
+	if(world.time < behind_at + 40 SECONDS)
+		return BOT_GYM_PENDING
+	if(served() <= served_before)
+		fail_reason = "setup: it poured nothing in the stay (nothing tested)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/fixes1112/bar_stay/time_off
+	name = "bar: stay after stay behind the bar, it still has a while off the bar now and then, for a break, a bite or a stroll"
+	desc = "Its breaks, a bite and its bag are leisure, which runs only when no stay is on: after every second stay behind the bar it's off the bar 1-3 min (bar_free_until). Nothing ordered and the counter stocked: within two stays (90 s at most each) and the walk between, it's off on a stroll or its leisure."
+	time_limit = 300 SECONDS
+
+/datum/bot_scenario/fixes1112/bar_stay/time_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return strolls ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/fixes1112/bar_stay/time_off/on_timeout()
+	if(strolls)
+		return BOT_GYM_PASS
+	fail_reason = "[round((world.time - behind_at) / 10)] s behind the bar and never off it"
+	return BOT_GYM_FAIL
+
+// Empties (goals/bartender_extras.dm collect_empties)
+
+/datum/bot_scenario/duty/bar_empties_six
+	name = "bar: six empties about the bar all go back on the counter, and the errand ends done, not given up"
+	desc = "The staged step fails at its seventh walk or fetch, and collect_empties never counted them afresh: each round of two glasses is two fetches and a walk back, so with more than four glasses about the bartender set four back on the counter and gave the errand up (every run of the G15 bar scenarios). Six empty glasses on a side table, the counter bare: all six end up on the counter and the errand succeeds."
+	job = "Bartender"
+	time_limit = 90 SECONDS
+	layout = list(
+		"##########",
+		"#B..t...e#",
+		"#........#",
+		"##########")
+
+/datum/bot_scenario/duty/bar_empties_six/New()
+	. = ..()
+	duty_type = /datum/bot_duty/bar_empties
+
+/datum/bot_scenario/duty/bar_empties_six/setup()
+	// The builder's table is the bar's: a second one stood on it till night 2026-12-05 (tools/bot_gym/layout_letters.py)
+	place("e", new /obj/structure/table(first_marker("e")))
+	for(var/i in 1 to 6)
+		place("g", new /obj/item/reagent_containers/food/drinks/drinkingglass(first_marker("e")))
+
+/datum/bot_scenario/duty/bar_empties_six/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/collect_empties"))
+		var/n = 0
+		for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in first_marker("t"))
+			n++
+		fail_reason = "gave the errand up with [n] of 6 glasses on the counter"
+		return BOT_GYM_FAIL
+	var/on_counter = 0
+	for(var/obj/item/reagent_containers/food/drinks/drinkingglass/G in first_marker("t"))
+		on_counter++
+	if(on_counter < 6 || brain.current_goal)
+		return BOT_GYM_PENDING
+	return bot_transcript_said("goal /datum/bot_goal/collect_empties succeeded") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/bar_empties_six/release_run()
+	for(var/obj/O in placed["t"] + placed["e"] + placed["g"])
+		qdel(O)
+
+// A room with a door anybody can open is open to a bot with no ID (bot_card_opens_area(), goals/circuits.dm)
+
+/// Full gyms from n29 on: three of the fire scenarios failed in the crowd in every one and passed alone. Their engineers have no ID, and
+/// bot_card_opens_area() counted a room with a door as shut to no card, the arena's door with no access on it too: the alert console
+/// beside the engineer came 300 tiles behind (find_alerted_console()), and it set off for another arena's, in a room with no door, 70 to
+/// 153 tiles away, found no way there and gave the reading up.
+/datum/bot_scenario/fixes1112/cardless_console
+	name = "fire: with no ID, the alert console beside it behind a door anybody opens is the one it goes to read, not one further off"
+	desc = "An engineer with no ID; a station alert console two tiles off in its own room, whose door asks for no access, and another showing the same fire eleven tiles off in a room with no door. The nearer is the one it picks to read."
+	job = "Station Engineer"
+	time_limit = 10 SECONDS
+	layout = list(
+		"################",
+		"#n.B.D....a...z#",
+		"################")
+
+/datum/bot_scenario/fixes1112/cardless_console/setup()
+	// The far console's tile a room of its own, with no door
+	var/area/far_room = new /area/bot_gym
+	var/turf/far = first_marker("z")
+	var/area/old_area = far.loc
+	old_area.contents -= far
+	far_room.contents += far
+	far.change_area(old_area, far_room)
+	var/obj/machinery/firealarm/alarm = new(first_marker("a"))
+	alarm.detecting = FALSE
+	place("a", alarm)
+	for(var/char in list("n", "z"))
+		var/obj/machinery/computer/station_alert/console = new(first_marker(char))
+		place(char, console)
+		// The fire on these two consoles only: pulled, the alarm would light every console in the gym and send other arenas' engineers to it
+		console.triggerAlarm("Fire", arena_area, null, alarm)
+
+/datum/bot_scenario/fixes1112/cardless_console/make_goal()
+	return null
+
+/datum/bot_scenario/fixes1112/cardless_console/post_spawn()
+	var/obj/item/card/id/card = bot.get_idcard(TRUE)
+	if(card)
+		qdel(card)
+
+/datum/bot_scenario/fixes1112/cardless_console/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 1 SECONDS)
+		return BOT_GYM_PENDING
+	if(brain.route_card())
+		fail_reason = "setup: it has an ID (nothing tested)"
+		return BOT_GYM_FAIL
+	var/obj/machinery/computer/picked = brain.find_alerted_console()
+	log_line("the console it would read: [picked ? "[picked] @ [bot_coord(get_turf(picked))], [get_dist(bot, picked)] tiles off" : "none"]")
+	if(picked != first_placed("n"))
+		fail_reason = picked ? "picked one [get_dist(bot, picked)] tiles off over the one 2 tiles off behind a door anybody opens" : "picked no console"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/fixes1112/cardless_console/release_run()
+	for(var/obj/O in placed["n"] + placed["z"] + placed["a"])
+		qdel(O)
+	return ..()
 
 // The cold room isn't somewhere to stroll to (is_wanderable_turf(), bot_brain.dm)
 

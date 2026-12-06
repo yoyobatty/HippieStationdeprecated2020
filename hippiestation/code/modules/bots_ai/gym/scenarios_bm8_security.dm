@@ -120,6 +120,25 @@
 	prisoner.forceMove(first_marker("d"))
 	trail += "[world.time]: the prisoner is put out on the door's tile"
 
+// The one above failed in g78's first full gym with the cell's door shut between them by the time the officer looked: the walk given up as
+// "lost hold", the next one sixteen seconds on, the booking done 0.5 s late (night 2026-12-06). Here the door's shut as they're put out.
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/shoved_out/door_shut
+	name = "brig: a prisoner put out of the cell's door and the door shut on them, the officer opens it and leads them back in"
+	desc = "As the one above, with the cell's door shut between them as the prisoner's put out on its tile (it shuts by itself two seconds after it's opened, and on a busy server it had shut first): the officer, a step off, opens it, leads them back in and books them, and doesn't give the walk up."
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/shoved_out/door_shut/shove_out()
+	..()
+	var/obj/machinery/door/window/W = locate() in first_marker("d")
+	if(W && !W.density)
+		INVOKE_ASYNC(W, TYPE_PROC_REF(/obj/machinery/door/window, close))
+		trail += "[world.time]: the cell's door shut behind them"
+
+/datum/bot_scenario/bm5sec/escort/bot_prisoner/shoved_out/door_shut/check()
+	if(bot_transcript_said("lost hold of"))
+		fail_reason = "gave the walk up with the door shut between them"
+		return BOT_GYM_FAIL
+	return ..()
+
 // ---------------------------------------------------------------------------------------------
 // Two walks that came to nothing, whoever's: the prisoner's left a while (goals/security_custody.dm bot_escort_rest_until())
 // ---------------------------------------------------------------------------------------------

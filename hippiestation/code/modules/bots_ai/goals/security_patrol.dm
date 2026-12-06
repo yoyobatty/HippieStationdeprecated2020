@@ -2143,6 +2143,8 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	var/phase = 0
 	/// Times it led the prisoner back through the door after finding them outside (phase 1)
 	var/pulled_in = 0
+	/// Times it opened the cell's door, shut between it and the prisoner a step off (execute())
+	var/opened_between = 0
 	/// The tiles it still has to walk to get round a prisoner it can't swap places with (phase 0)
 	var/list/walk_round
 	var/list/obj/item/to_confiscate
@@ -2159,6 +2161,17 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 	if(QDELETED(P) || P.stat == DEAD)
 		return GOAL_STEP_FAIL
 	if(!bot.owner.Adjacent(P))
+		// A step off with the cell's door shut between them: opened (twice at most), and the work goes on, phase 1 leading them back in if
+		// they're outside it. Put out on the door's tile, a prisoner had the windoor shut on its own between them (open_and_close()), and the
+		// officer gave the walk up as "lost hold", the next walk sixteen seconds on (gym, night 2026-12-06).
+		var/obj/machinery/door/window/cell_door = locate() in get_turf(P)
+		if(!cell_door)
+			cell_door = locate() in get_turf(bot.owner)
+		if(cell_door?.density && get_dist(bot.owner, P) == 1 && P.handcuffed && opened_between < 2 && bot.owner.Adjacent(cell_door))
+			opened_between++
+			bot_log(bot, "[cell_door] has shut between me and [P] - opening it")
+			INVOKE_ASYNC(bot, TYPE_PROC_REF(/datum/bot_brain, use_atom), cell_door) //a click, with its pause
+			return schedule(bot)
 		bot_log(bot, "lost hold of [P] on the way to the cell")
 		return GOAL_STEP_FAIL
 	var/list/interior = bot_get_cell_interior(goal.cell_timer)

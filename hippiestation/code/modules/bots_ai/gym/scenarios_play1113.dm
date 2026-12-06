@@ -381,6 +381,20 @@
 	..()
 	brain.skill = 0.7 //a robust player's trick
 	brain.nerve = 0.2
+	// Where the attacker is at each step and where the peel comes down: 5 of the night's 21 full gyms (night 2026-12-06) had the attacker
+	// reach the bot over a peel thrown two tiles out without going down.
+	for(var/obj/item/grown/bananapeel/P in bot.GetAllContents())
+		RegisterSignal(P, COMSIG_MOVABLE_IMPACT, PROC_REF(peel_down))
+	RegisterSignal(griefer, COMSIG_MOVABLE_MOVED, PROC_REF(griefer_moved))
+
+/datum/bot_scenario/griefed/slip_user/proc/peel_down(obj/item/source, atom/hit_atom)
+	SIGNAL_HANDLER
+	log_line("the peel came down at [bot_coord(get_turf(source))] (on [hit_atom]); [griefer] at [bot_coord(get_turf(griefer))], the bot at [bot_coord(get_turf(bot))]")
+
+/datum/bot_scenario/griefed/slip_user/proc/griefer_moved()
+	SIGNAL_HANDLER
+	if(!slipped)
+		log_line("[griefer] steps to [bot_coord(get_turf(griefer))][(locate(/obj/item/grown/bananapeel) in get_turf(griefer)) ? ", the peel's here" : ""]")
 
 /datum/bot_scenario/griefed/slip_user/grief()
 	keep_at_it(PROC_REF(come_on), 3)
@@ -389,6 +403,8 @@
 	if(QDELETED(bot) || bot.stat == DEAD)
 		return FALSE
 	if(griefer.IsParalyzed() && (locate(/obj/item/grown/bananapeel) in get_turf(griefer)))
+		if(!slipped)
+			log_line("[griefer] down on the peel at [bot_coord(get_turf(griefer))]")
 		slipped = TRUE //down on the peel, not on a punch
 	if(griefer.incapacitated() || !(griefer.mobility_flags & MOBILITY_STAND))
 		return TRUE
@@ -437,6 +453,43 @@
 /datum/bot_scenario/griefed/slip_user/fight/grief()
 	brain.on_attacked(griefer, "punched", null)
 	..()
+
+// The night's full gyms (night 2026-12-06): thrown from three tiles off, the peel went on the tile in front of the attacker, they stepped on
+// to it as it flew, and it hit them and fell behind them.
+/datum/bot_scenario/griefed/slip_user/fight/three_off
+	name = "slips: somebody three tiles off coming at it, the peel goes down where they have to cross, not on the tile they're stepping to"
+	desc = "As the above, with them three tiles off when it throws and a step on as the peel leaves its hand. It throws the peel on the tile in front of itself, which they have to cross to reach it, and they go down. On the tile in front of them they'd be on it as it came down."
+	layout = list(
+		"##################",
+		"#......B..C......#",
+		"##################")
+	var/started = FALSE
+
+/datum/bot_scenario/griefed/slip_user/fight/three_off/post_spawn()
+	..()
+	for(var/obj/item/grown/bananapeel/P in bot.GetAllContents())
+		RegisterSignal(P, COMSIG_MOVABLE_POST_THROW, PROC_REF(step_as_thrown))
+
+/datum/bot_scenario/griefed/slip_user/fight/three_off/grief()
+	brain.on_attacked(griefer, "punched", null)
+	addtimer(CALLBACK(src, PROC_REF(come_on_anyway)), 3 SECONDS) //no throw: they come on all the same
+
+/// A step on as the peel leaves the hand (before it's moved a tile), as they did in the crowd
+/datum/bot_scenario/griefed/slip_user/fight/three_off/proc/step_as_thrown()
+	SIGNAL_HANDLER
+	if(started)
+		return
+	started = TRUE
+	step_towards(griefer, bot)
+	log_line("[griefer] steps on as the peel leaves its hand, to [bot_coord(get_turf(griefer))]")
+	addtimer(CALLBACK(src, PROC_REF(keep_at_it), PROC_REF(come_on), 3), 3)
+
+/datum/bot_scenario/griefed/slip_user/fight/three_off/proc/come_on_anyway()
+	if(started)
+		return
+	started = TRUE
+	log_line("no peel thrown in 3 s: they come on")
+	keep_at_it(PROC_REF(come_on), 3)
 
 /datum/bot_scenario/griefed/sword_kept
 	name = "security: an officer holding a confiscated energy sword tasers a suspect without putting the sword on the floor"

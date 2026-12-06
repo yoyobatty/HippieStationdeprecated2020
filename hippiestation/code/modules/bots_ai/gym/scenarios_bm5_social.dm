@@ -284,14 +284,14 @@
 	job = "Head of Personnel"
 	layout = list(
 		"#########",
-		"#B..L..C#",
+		"#B..K..C#",
 		"#########")
 	time_limit = 25 SECONDS
 	var/mob/living/carbon/human/crew
 	var/obj/item/storage/lockbox/medal/box
 
 /datum/bot_scenario/give_medal_box_in_locker/setup()
-	var/obj/structure/closet/L = new(first_marker("L"))
+	var/obj/structure/closet/L = new(first_marker("K"))
 	box = new(L)
 	bot_note_mapped(box)
 

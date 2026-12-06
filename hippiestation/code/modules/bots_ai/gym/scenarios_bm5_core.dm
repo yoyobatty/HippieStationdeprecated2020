@@ -214,6 +214,34 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+// The night's full gyms (night 2026-12-06): in the crowd the watch noted the bot shut in a small room 4 s into the stretch, the note counted
+// as the bot doing something, and the stretch was written as 4.2 s.
+/datum/bot_scenario/bm5core/sat_stretch/in_goal/watched
+	name = "idle record: a bot stood still on a goal while the watch notes something about it is still on record as standing still"
+	desc = "As the control above, with the watch (bot_watch.dm) raising and clearing a flag on the bot four seconds into the stretch. A watcher's note isn't the bot doing anything: the stretch runs on."
+	var/noted = FALSE
+	var/issued = FALSE
+
+/// Once: given again when the walk's over, the second stand had no note in it and passed on the build before the fix as well.
+/datum/bot_scenario/bm5core/sat_stretch/in_goal/watched/issue_goal()
+	if(issued)
+		return
+	issued = TRUE
+	..()
+
+/datum/bot_scenario/bm5core/sat_stretch/in_goal/watched/check()
+	if(!noted && world.time >= start_time + 4 SECONDS)
+		noted = TRUE
+		var/datum/bot_watch_case/C = new
+		C.rule = new /datum/bot_watch_rule
+		C.subject = WEAKREF(bot)
+		C.brain = WEAKREF(brain)
+		C.detail = "the gym's note"
+		GLOB.bot_watch.raise(C)
+		GLOB.bot_watch.clear(C)
+		log_line("the watch raised and cleared a flag on the bot")
+	return ..()
+
 // ---------------------------------------------------------------------------------------------
 // The Virologist's word with somebody ill (goals/quiet_jobs.dm)
 // ---------------------------------------------------------------------------------------------
@@ -285,7 +313,9 @@
 		fail_reason = "the shutters are gone"
 		return BOT_GYM_FAIL
 	if(!stage)
-		if(D.density && !D.operating)
+		// Shut, and the Warden done with it: its press step looks again after the press, and shutters opened in that look are pressed
+		// again, as a player does whose press didn't take (a loaded server's full gym: opened at 3.1 s, its own one shut done at 5.8 s)
+		if(D.density && !D.operating && !istype(brain.current_goal, /datum/bot_goal/work_panel))
 			stage = 1
 			reopened_at = world.time
 			log_line("shut as routine: opened again by hand")
@@ -438,6 +468,15 @@
 		"####S####",
 		"#########")
 
+	/// An airlock under the blast door, as on the station: open floor there let the room's air out onto the space tile, and the bot,
+	/// shut in with no tank, suffocated at 59 s of the 60 in 2 of the night's full gyms (night 2026-12-06)
+	var/doorway_airlock = TRUE
+
+/datum/bot_scenario/duty/panel/space_doorway/build_tile(turf/T, char)
+	. = ..()
+	if(char == "p" && doorway_airlock)
+		place(char, new /obj/machinery/door/airlock/external(T)) //after the blast door: first_placed("p") is still that
+
 /datum/bot_scenario/duty/panel/space_doorway/post_spawn()
 	..()
 	brain.strictness = 0.9
@@ -455,6 +494,7 @@
 	name = "dept: a keen bot still shuts the shutters over a window onto space as good practice"
 	desc = "The same panel with a window under the blast door instead of a doorway: nobody's shut in by it, so the old rule stands."
 	time_limit = 70 SECONDS
+	doorway_airlock = FALSE
 
 /datum/bot_scenario/duty/panel/space_doorway/window/build_tile(turf/T, char)
 	..()
@@ -657,7 +697,7 @@
 	time_limit = 6 SECONDS
 	layout = list(
 		"#######",
-		"#B.tg.#",
+		"#B.tk.#",
 		"#######")
 	/// The kit is put on the bot by the scenario, which is what the equip tells are about
 	forbidden_tells = list()
@@ -666,7 +706,7 @@
 
 /datum/bot_scenario/bm5core/stock_up/setup()
 	new /obj/item/storage/belt/utility(first_marker("t"))
-	new /obj/item/clothing/mask/gas(first_marker("g"))
+	new /obj/item/clothing/mask/gas(first_marker("k"))
 
 /datum/bot_scenario/bm5core/stock_up/post_spawn()
 	brain.set_playstyle(BOT_STYLE_POWERGAMER)

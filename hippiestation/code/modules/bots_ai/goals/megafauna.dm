@@ -276,6 +276,8 @@
 	var/next_status = 0
 	var/open_tries = 0
 	var/take_tries = 0
+	/// Looks it has waited, down in crit with the boss dead, to come round for the chest
+	var/down_waits = 0
 	var/list/loot_got
 	/// What was in the chest before it was opened
 	var/list/chest_held
@@ -525,6 +527,12 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 /datum/bot_goal/megafauna_hunt/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
 	var/mob/living/carbon/human/H = bot.owner
 	if(H.stat)
+		// The boss dead and its chest still to open: a minute to come round, as a player who comes to beside it goes and opens it. The hunt
+		// ended here, and a miner that came round three tiles from the drake's chest stood by it for six minutes (gym, night 2026-12-05)
+		if(H.stat != DEAD && (step.stage == "loot" || step.stage == "gather") && ++down_waits <= 60)
+			if(down_waits == 1)
+				bot_log(bot, "MEGAFAUNA: down myself (stat [H.stat], [round(H.health)] health), [boss_name] dead: the chest when I come round")
+			return step.again(bot, 1 SECONDS)
 		bot_log(bot, "MEGAFAUNA: down myself (stat [H.stat], [round(H.health)] health)")
 		return GOAL_STEP_FAIL
 	switch(step.stage)

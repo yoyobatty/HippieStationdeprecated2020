@@ -1150,8 +1150,11 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 		if(L)
 			L.failures++
 		return GOAL_STEP_FAIL
+	var/list/old_stock = L.stock
 	var/better = L.finish_generation(winner, got)
-	bot_log(bot, "generation [L.generation] of the [L.plantname] line: [better ? "new stock" : "kept the old stock"], [L.stock.len] seed\s, best so far [L.summary()]")
+	// The first generation's seeds are the stock whatever they score, every starting packet being in a tray: "new stock" said better
+	var/started_worse = L.generation == 1 && L.start_stats && L.stock_score < L.score_of(L.start_stats)
+	bot_log(bot, "generation [L.generation] of the [L.plantname] line: [L.stock != old_stock ? (started_worse ? "new stock, worse than the seeds it started with (nothing else to plant)" : "new stock") : "kept the old stock"], [L.stock.len] seed\s, best so far [L.summary()]")
 	bot.telemetry_event("breeding", list("species" = "[L.plantname]", "generation" = L.generation, "stat" = L.stat, "score" = L.stock_score, "better" = better))
 	for(var/obj/item/held in bot.owner.held_items)
 		if(bot.is_botany_tool(held))

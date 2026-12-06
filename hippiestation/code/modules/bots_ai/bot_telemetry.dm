@@ -140,7 +140,8 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	WRITE_LOG(GLOB.bot_telemetry_log, json_encode(record))
 
 /// An event line (pickup, goal_start, sit...) with where and what it was on, and a touch: an event is activity, so it isn't a freeze.
-/datum/bot_brain/proc/telemetry_event(kind, list/fields)
+/// `touch` FALSE for a line about the bot that isn't its doing (the watch's notes).
+/datum/bot_brain/proc/telemetry_event(kind, list/fields, touch = TRUE)
 	var/list/record = list("k" = "e", "ev" = kind)
 	if(fields)
 		record += fields
@@ -152,7 +153,8 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	record["g"] = bot_telemetry_short(current_goal?.type)
 	record["step"] = current_strategy && current_step_index ? bot_telemetry_short(current_strategy.steps[min(current_step_index, length(current_strategy.steps))]?.type) : null
 	telemetry_write(record)
-	telemetry_touch()
+	if(touch)
+		telemetry_touch()
 
 /// Notes that it did something just now (moved, acted, produced an event): the idle clock starts again from here.
 /datum/bot_brain/proc/telemetry_touch()
@@ -324,7 +326,14 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	if(!bot_brain || !I)
 		return ..()
 	var/was = bot_brain.telemetry_item_where(I)
+	// What hangs off the jumpsuit falls with it (human/inventory.dm), and is gone back for as a thing knocked out of its hand is
+	// (bot_reflexes.dm): a jumpsuit burnt away in a lathe fire took a gym engineer's ID to the floor, and it went on without, no APC and no
+	// door opening to it (night 2026-12-06).
+	var/list/hung = (I == w_uniform && invdrop) ? list(wear_id, belt, r_store, l_store) : null
 	. = ..()
+	for(var/obj/item/fell in hung)
+		if(!QDELETED(fell) && isturf(fell.loc) && bot_brain && bot_brain.worth_going_back_for(fell))
+			bot_brain.on_knocked_from_hand(fell)
 	if(was == "floor" || findtext(was, "in:") == 1)
 		return //never on the bot - e.g. a plant bag scooping produce off the floor goes through here
 	if(. && !QDELETED(I))

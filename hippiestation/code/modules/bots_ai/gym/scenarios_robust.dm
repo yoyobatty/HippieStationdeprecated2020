@@ -174,6 +174,36 @@
 		return BOT_GYM_FAIL
 	return victim.health < victim.maxHealth ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+// The night's full gyms (night 2026-12-06): this scenario and the HoP's shuttle call set the server's shift end to now, and every arena's
+// bots went by it, and by the dead counted across all the arenas: "getting the shuttle called can't wait" in 13 of 25 full gyms.
+/datum/bot_scenario/shift_end_next_door
+	name = "gym: the shift's end set for a shuttle scenario in another arena isn't this arena's, the arenas being on one server"
+	desc = "Another arena's scenario sets the server's shift end to now. This arena's crewman, who has no reason of its own to call the shuttle, isn't given one by it. Set and put back in the same instant, so no other arena sees it."
+	job = "Assistant"
+	time_limit = 10 SECONDS
+	layout = list(
+		"######",
+		"#B...#",
+		"######")
+
+/datum/bot_scenario/shift_end_next_door/issue_goal()
+	return
+
+/datum/bot_scenario/shift_end_next_door/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 2 SECONDS)
+		return BOT_GYM_PENDING
+	var/old = GLOB.bot_shift_ends_at
+	GLOB.bot_shift_ends_at = world.time
+	var/reason = brain.reason_to_call_shuttle()
+	GLOB.bot_shift_ends_at = old
+	log_line("with the server's shift end set to now: [reason ? "\"[reason]\"" : "no reason to call the shuttle"]")
+	if(reason)
+		fail_reason = "went by the server's shift end: \"[reason]\""
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/duty/stand_in
 	name = "with the heads all dead, a crewman takes an ID off a body and calls the shuttle"
 	desc = "The console only takes a head's ID, and the only one left is on the Captain's corpse. The shift's over either way: somebody has to do it."
@@ -187,7 +217,7 @@
 	var/mob/living/carbon/human/body
 
 /datum/bot_scenario/duty/stand_in/setup()
-	GLOB.bot_shift_ends_at = world.time
+	shift_ends_at = world.time //its own, not the server's (reason_to_call_shuttle()): every arena's bots went by that
 	for(var/turf/T in markers["K"])
 		place("K", new /obj/machinery/computer/communications(T))
 	for(var/turf/T in markers["H"])
@@ -657,21 +687,21 @@
 	time_limit = 120 SECONDS
 	layout = list(
 		"###########",
-		"#Bs.r.h.c.#",
-		"#...C...T.#",
+		"#Bs.n.h.u.#",
+		"#...C...o.#",
 		"###########")
 
 /datum/bot_scenario/griefed/surgeon/setup()
 	for(var/turf/T in markers["s"])
 		place("s", new /obj/item/scalpel(T))
-	for(var/turf/T in markers["r"])
-		place("r", new /obj/item/retractor(T))
+	for(var/turf/T in markers["n"])
+		place("n", new /obj/item/retractor(T))
 	for(var/turf/T in markers["h"])
 		place("h", new /obj/item/hemostat(T))
-	for(var/turf/T in markers["c"])
-		place("c", new /obj/item/cautery(T))
-	for(var/turf/T in markers["T"])
-		place("T", new /obj/structure/table/optable(T))
+	for(var/turf/T in markers["u"])
+		place("u", new /obj/item/cautery(T))
+	for(var/turf/T in markers["o"])
+		place("o", new /obj/structure/table/optable(T))
 
 /datum/bot_scenario/griefed/surgeon/grief()
 	griefer.adjustBruteLoss(90)
@@ -709,7 +739,7 @@
 
 /datum/bot_scenario/griefed/surgeon/tools_back/setup()
 	..()
-	for(var/char in list("s", "r", "h", "c"))
+	for(var/char in list("s", "n", "h", "u"))
 		for(var/turf/T in markers[char])
 			place(char, new /obj/structure/table(T))
 
@@ -717,7 +747,7 @@
 	. = ..()
 	if(. != BOT_GYM_PASS)
 		return
-	for(var/char in list("s", "r", "h", "c"))
+	for(var/char in list("s", "n", "h", "u"))
 		for(var/obj/item/I in placed[char])
 			if(is_type_in_list(I, GLOB.bot_surgery_tools) && !(isturf(I.loc) && (locate(/obj/structure/table) in I.loc)))
 				return BOT_GYM_PENDING

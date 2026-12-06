@@ -11,10 +11,19 @@
 		"#######")
 	/// The rule this one is about
 	var/rule
-	var/was_scale = 1
+	/// Counted in GLOB.bot_gym_watch_runs
+	var/counted = FALSE
+
+/// Watch scenarios running on the server, and the watch's own scale from before the first. Each put back what it found as it ended:
+/// run together, the first to finish put the scale back to 1 while the others ran, and cuffed_left's three minutes were three minutes in
+/// a 20 s run (4 of the night's 27 full gyms, night 2026-12-06).
+GLOBAL_VAR_INIT(bot_gym_watch_runs, 0)
+GLOBAL_VAR_INIT(bot_gym_watch_scale_was, 1)
 
 /datum/bot_scenario/bot_watch/post_spawn()
-	was_scale = GLOB.bot_watch.threshold_scale
+	if(!GLOB.bot_gym_watch_runs++)
+		GLOB.bot_gym_watch_scale_was = GLOB.bot_watch.threshold_scale
+	counted = TRUE
 	GLOB.bot_watch.threshold_scale = 0.02 //two minutes are 2.4 s
 
 /datum/bot_scenario/bot_watch/make_goal()
@@ -46,7 +55,10 @@
 	return BOT_GYM_FAIL
 
 /datum/bot_scenario/bot_watch/release_run()
-	GLOB.bot_watch.threshold_scale = was_scale
+	if(counted)
+		counted = FALSE
+		if(!--GLOB.bot_gym_watch_runs)
+			GLOB.bot_watch.threshold_scale = GLOB.bot_gym_watch_scale_was
 	. = ..()
 
 /datum/bot_scenario/bot_watch/hurt

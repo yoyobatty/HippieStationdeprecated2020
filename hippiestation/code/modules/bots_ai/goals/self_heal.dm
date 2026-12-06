@@ -482,7 +482,7 @@
 	var/turf/inner = bot.further_from_space(space_here)
 	if(!inner)
 		return FALSE
-	bot_log(bot, "Spatial Instability, and [round(space_here * 100)]% of a blink from here is space - moving further in")
+	bot_log(bot, "Spatial Instability, and [round(space_here * 100)]% of a blink from here is space - moving further in, to [bot_coord(inner)] ([round(bot_space_within_blink(inner) * 100)]% there)")
 	return bot.assign_goal(new /datum/bot_goal/walk_up_to(inner))
 
 /// Somewhere a blink's less likely to end in space than here: Medbay's lobby, or a few spots round about, the least space first.
@@ -491,20 +491,26 @@
 	var/turf/medbay = medbay_drop_spot()
 	if(medbay)
 		scores[medbay] = bot_space_within_blink(medbay)
+	// Floors it can get to (the reach flood its route checks use, bot_pathing_permissive.dm), each tried in turn. Drawn from every floor within
+	// 20 tiles, through the walls, the spots were mostly rooms it couldn't get into (in a full gym the arenas round about; in a round, rooms
+	// its ID doesn't open), and with the best three tried it stayed by the hull or went a few tiles in: 4 of the night's 21 full gyms (night
+	// 2026-12-06). A flood too big to keep (null) leaves every floor in.
+	var/region = bot_flood_reachable(owner, get_turf(owner), /turf/proc/bot_reachable_strict, route_card(), !can_path_through_space())
 	var/list/near = list()
 	for(var/turf/open/floor/T in range(20, owner))
-		near += T
-	for(var/i in 1 to min(8, length(near)))
+		if(path_region_has(region, T) != 0)
+			near += T
+	for(var/i in 1 to min(12, length(near)))
 		var/turf/T = pick_n_take(near)
 		if(istype(T.loc, /area/space) || is_blocked_turf(T, TRUE))
 			continue
 		scores[T] = bot_space_within_blink(T)
-	for(var/tries in 1 to 3)
+	while(length(scores))
 		var/turf/best
 		for(var/turf/T as anything in scores)
 			if(!best || scores[T] < scores[best])
 				best = T
-		if(!best || scores[best] > space_here - 0.05)
+		if(scores[best] > space_here - 0.05)
 			return null
 		scores -= best
 		if(can_walk_lawfully_to(best))

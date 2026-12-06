@@ -79,6 +79,28 @@
 	SSresearch.science_tech.research_node_id("bluespace_basic", TRUE, FALSE)
 	SSresearch.science_tech.research_node_id("practical_bluespace", TRUE, FALSE)
 
+// Tonight's upgrade scenarios (night 2026-12-05): the lathe sparked, and the gym gave the scientist its duty again every second while it
+// kept clear, seven walks back to the lathe and away in seven seconds.
+/datum/bot_scenario/duty/bench/round/sparked
+	name = "upgrades: the lathe sparks after the first print, the scientist keeps clear till it's over, not back at it every second"
+	desc = "As the upgrade round, with the lathe's malfunction warning (the sizzle and sparks) just after its first print, and no fire after it. The scientist steps out of its sight for the few seconds a fire would burn, then goes back to work."
+	var/sparked_at = 0
+	var/starts_at_spark = 0
+
+/datum/bot_scenario/duty/bench/round/sparked/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/rnd/production/protolathe/L = first_placed("h")
+	if(!sparked_at && brain.designs_printed >= 1)
+		sparked_at = world.time
+		starts_at_spark = goal_attempts
+		bot_notice_sizzle(L)
+		log_line("the lathe sparks, [get_dist(bot, L)] tiles from the scientist")
+	if(sparked_at && world.time < sparked_at + 6 SECONDS && goal_attempts - starts_at_spark >= 3)
+		fail_reason = "went back to work at the sparking lathe [goal_attempts - starts_at_spark] times while keeping clear of it"
+		return BOT_GYM_FAIL
+	return ..()
+
 // Upgrade rounds (2026-11-08). More letters: u a recharger, j a cell charger, A a destructive analyzer. An RPED waits on the lathe.
 /datum/bot_scenario/duty/bench/round
 	name = "upgrades: a scientist prints a whole round's parts, then fits the machines one after another"
@@ -125,6 +147,137 @@
 	if(all_upgraded("u", /obj/item/stock_parts/capacitor) && all_upgraded("j", /obj/item/stock_parts/capacitor) && all_upgraded("h", /obj/item/stock_parts/manipulator) && C.linked_lathe == first_placed("h"))
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+// Tonight's full gyms (night 2026-12-05): 13 of the 14 upgrade scenario fails had the lathe malfunction, and the scientist caught fire at the
+// machine it was fitting, dropped and rolled, and left the machine out of its rounds for half an hour.
+/datum/bot_scenario/duty/bench/round/caught_fire
+	name = "upgrades: set alight as it starts to fit a machine, the scientist puts itself out and fits the round after"
+	desc = "As a whole round's parts and then the machines, with the scientist set alight as it starts on the first machine, as a lathe's malfunction does. It drops and rolls, and once it's out goes back to fitting."
+	var/lit = FALSE
+
+/datum/bot_scenario/duty/bench/round/caught_fire/check()
+	if(!lit && istype(brain.current_goal, /datum/bot_goal/fit_upgrades))
+		lit = TRUE
+		bot.adjust_fire_stacks(4)
+		bot.IgniteMob()
+		log_line("set alight starting to fit [brain.current_goal.target]")
+	return ..()
+
+// Tonight's caught-fire scenario (night 2026-12-05): the lathe's panel left off, closing it given up, and Sync pressed every second after.
+/datum/bot_scenario/duty/bench/panel_off_sync
+	name = "upgrades: the only lathe's panel off and its closing resting, the scientist doesn't press Sync over and over"
+	desc = "A lathe and an R&D console, the lathe's panel off and unlinked, and its closing given up for now, as after a fire. Sync doesn't link a lathe with its panel off: the scientist leaves the console be."
+	layout = list(
+		"##########",
+		"#B.h.C...#",
+		"#........#",
+		"#e.z.....#",
+		"##########")
+	time_limit = 40 SECONDS
+
+/datum/bot_scenario/duty/bench/panel_off_sync/post_spawn()
+	..()
+	var/obj/machinery/rnd/production/protolathe/L = first_placed("h")
+	var/obj/machinery/computer/rdconsole/C = first_placed("C")
+	L.panel_open = TRUE
+	L.update_icon()
+	C.linked_lathe = null
+	L.linked_console = null
+	LAZYSET(brain.upgrade_blocked, L, world.time + 10 MINUTES)
+
+/// The bench's every start here is a Sync: there's nothing else it can do in this room with the lathe's panel off.
+/datum/bot_scenario/duty/bench/panel_off_sync/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(goal_attempts >= 2)
+		fail_reason = "went to press Sync [goal_attempts] times, with the only lathe's panel off and Sync unable to link it"
+		return BOT_GYM_FAIL
+	return world.time >= start_time + 25 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// Tonight's caught-fire scenario (night 2026-12-05): closing the lathe's panel given up while it rolled, and the lathe left for ten minutes.
+// Letters: s where a screwdriver turns up.
+/datum/bot_scenario/duty/bench/panel_fire
+	name = "upgrades: closing a lathe's panel given up while alight, the scientist comes back to it once it's out"
+	desc = "The lathe's panel off, as a fire mid-fit leaves it, the scientist alight and no screwdriver to hand, so closing it is given up. A screwdriver turns up on the floor a few seconds on, and the scientist comes back and shuts the panel."
+	layout = list(
+		"##########",
+		"#B.h.C...#",
+		"#......s.#",
+		"#e.z.....#",
+		"##########")
+	time_limit = 70 SECONDS
+	kit_backpack = list()
+	var/driver_dropped = FALSE
+
+/datum/bot_scenario/duty/bench/panel_fire/post_spawn()
+	..()
+	var/obj/machinery/rnd/production/protolathe/L = first_placed("h")
+	var/obj/machinery/computer/rdconsole/C = first_placed("C")
+	L.panel_open = TRUE
+	L.update_icon()
+	C.linked_lathe = null
+	L.linked_console = null
+	bot.adjust_fire_stacks(4)
+	bot.IgniteMob()
+
+/datum/bot_scenario/duty/bench/panel_fire/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/rnd/production/protolathe/L = first_placed("h")
+	if(!driver_dropped && world.time >= start_time + 8 SECONDS)
+		driver_dropped = TRUE
+		new /obj/item/screwdriver(first_marker("s"))
+		log_line("a screwdriver turns up, closing the panel [LAZYACCESS(brain.upgrade_blocked, L) > world.time ? "resting [DisplayTimeText(LAZYACCESS(brain.upgrade_blocked, L) - world.time)]" : "not resting"]")
+	return L.panel_open ? BOT_GYM_PENDING : BOT_GYM_PASS
+
+// Tonight's upgrade scenarios in a crowd (night 2026-12-05): a round wanted a phasic scanning module (silver), and nothing after it was printed.
+// Letters: A a destructive analyzer.
+/datum/bot_scenario/duty/bench/round/no_silver
+	name = "upgrades: a round with a part the lab has no silver for prints the rest, and fits what it can"
+	desc = "As an upgrade round, with a destructive analyzer in it and the phasic scanning module researched, which takes silver the lathe hasn't got. The scientist prints the rest of the round and fits it; the recharger gets its capacitor."
+	layout = list(
+		"##############",
+		"#B.h.C.A.....#",
+		"#............#",
+		"#e.z.........#",
+		"#..........u.#",
+		"##############")
+
+/datum/bot_scenario/duty/bench/round/no_silver/setup()
+	for(var/turf/T in markers["A"])
+		place("A", new /obj/machinery/rnd/destructive_analyzer(T))
+	..() // the console after the analyzer, so its Sync finds it
+	SSresearch.science_tech.research_node_id("bluespace_basic", TRUE, FALSE)
+	SSresearch.science_tech.research_node_id("practical_bluespace", TRUE, FALSE)
+
+// Tonight's caught-fire scenario (night 2026-12-05): the lathe resting, junk in the RPED and no analyzer, and the RPED put back every second.
+/datum/bot_scenario/duty/bench/junk_no_analyzer
+	name = "upgrades: old parts in the RPED and no analyzer to put them through, the scientist doesn't keep putting the RPED back"
+	desc = "An RPED of old parts on the lathe, nothing to upgrade for now (the lathe resting) and no destructive analyzer in the lab. Putting the RPED back does nothing for the old parts: the scientist leaves it be."
+	layout = list(
+		"##########",
+		"#B.h.C...#",
+		"##########")
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/duty/bench/junk_no_analyzer/setup()
+	..()
+	var/obj/item/storage/part_replacer/R = new(get_turf(first_placed("h")))
+	for(var/path in list(/obj/item/stock_parts/capacitor, /obj/item/stock_parts/manipulator, /obj/item/stock_parts/matter_bin))
+		new path(R)
+
+/datum/bot_scenario/duty/bench/junk_no_analyzer/post_spawn()
+	..()
+	LAZYSET(brain.upgrade_blocked, first_placed("h"), world.time + 10 MINUTES)
+
+/// The bench's every start here is the RPED put back: there's nothing else it can do in this room.
+/datum/bot_scenario/duty/bench/junk_no_analyzer/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(goal_attempts >= 3)
+		fail_reason = "put the RPED back [goal_attempts] times, with old parts in it and no analyzer to put them through"
+		return BOT_GYM_FAIL
+	return world.time >= start_time + 15 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 /datum/bot_scenario/duty/bench/full_rped
 	name = "upgrades: an RPED full of old parts goes past the analyzer before more is printed into it"
@@ -511,6 +664,20 @@
 		return BOT_GYM_FAIL
 	return door.density ? BOT_GYM_PENDING : BOT_GYM_PASS
 
+// The one above failed in 3 of the night's 40 full gyms with small talk to the asker while its answer was being typed (night 2026-12-06)
+/datum/bot_scenario/chat/research_request/self_serve/chatty
+	name = "science: a talkative scientist asked for research answers before it makes small talk"
+	desc = "As the one above, the scientist a talkative one, ready to chat the moment it's taken the call: the answer comes first, then any small talk."
+	var/opened = FALSE
+
+/datum/bot_scenario/chat/research_request/self_serve/chatty/check()
+	if(!opened && brain.research_visitor)
+		opened = TRUE
+		brain.sociability = 1
+		brain.next_chat_time = 0
+		log_line("ready to chat as it takes the call")
+	return ..()
+
 /datum/bot_scenario/research_saves_for_parts
 	name = "science: research goes the way of better parts and the bluespace RPED, and saves up for them"
 	desc = "Industrial Engineering in, 2,600 points in the bank and cheaper nodes to be had: the next node is Basic Bluespace Theory, on the way to the bluespace RPED (the user's ruling). Short of the points for the next step, it waits for them rather than spending them on something else."
@@ -701,6 +868,111 @@
 		return BOT_GYM_PENDING
 	return BOT_GYM_PASS
 
+// The night's full gyms (night 2026-12-06): the techfab malfunctioned as it printed the cell and set the floor round it alight, the engineer
+// gave the APC up getting out of the flames, and five minutes' rest for the APC and ten for the duty ran the clock out.
+/datum/bot_scenario/duty/apc_cells/lathe_fire
+	name = "upgrades: an engineer whose techfab sets the floor alight as the APC round starts puts the cell in once the fire's out"
+	desc = "As the round above, with the floor round the bot set alight as it starts on the APC, the way a malfunctioning techfab lights the tiles round it. It gets out and puts itself out, and is back at the APC once the fire's out and down, as it is at a lathe or a cyborg."
+	time_limit = 150 SECONDS
+	var/lit = FALSE
+	var/gave_up = FALSE
+
+/datum/bot_scenario/duty/apc_cells/lathe_fire/check()
+	var/obj/machinery/power/apc/A = first_placed("a")
+	if(!lit && A && istype(brain.current_goal, /datum/bot_goal/apc_cell) && get_dist(bot, A) <= 1)
+		lit = TRUE
+		for(var/turf/open/T in range(1, bot))
+			new /obj/effect/hotspot(T)
+		log_line("the floor round the bot caught fire")
+	if(A && LAZYACCESS(brain.upgrade_blocked, A))
+		gave_up = TRUE
+	. = ..()
+	if(. == BOT_GYM_PASS && !gave_up)
+		fail_reason = "SETUP: the fire didn't make it give the APC up"
+		return BOT_GYM_FAIL
+
+// The night's full gyms (night 2026-12-06): the techfab caught fire with the RPED lying by it, the engineer found no way back to it
+// through the flames, and the tile was let be two minutes (note_no_way_in(), bot_movement.dm), to the end of the run.
+/datum/bot_scenario/duty/apc_cells/fire_at_lathe
+	name = "upgrades: flames round the techfab as the engineer sets off for it, it goes once they're out"
+	desc = "As the round above, with the floor round the techfab alight for its first four seconds, the bot two tiles off and out of them. No way through flames is no way for a few seconds, not for minutes."
+	time_limit = 100 SECONDS
+	var/no_way = FALSE
+
+/datum/bot_scenario/duty/apc_cells/fire_at_lathe/post_spawn()
+	..()
+	light_up()
+	bot_refresh_hazards() //on the map before its first route: the redraw is every three seconds
+
+/datum/bot_scenario/duty/apc_cells/fire_at_lathe/proc/light_up()
+	var/obj/machinery/rnd/production/fab = first_placed("y")
+	for(var/turf/open/T in range(1, fab))
+		if(!T.active_hotspot)
+			new /obj/effect/hotspot(T)
+
+/datum/bot_scenario/duty/apc_cells/fire_at_lathe/check()
+	if(world.time < start_time + 4 SECONDS)
+		light_up()
+	if(LAZYLEN(brain.no_way_into))
+		no_way = TRUE
+	. = ..()
+	if(. == BOT_GYM_PASS && !no_way)
+		fail_reason = "SETUP: the flames never stood in its way"
+		return BOT_GYM_FAIL
+
+// The night's lathe-fire APC tests (night 2026-12-06): the engineer's jumpsuit burnt away in the round, its ID fell with it, and it went on
+// without: no APC ("allowed 0") and no door.
+/datum/bot_scenario/duty/apc_cells/lost_id
+	name = "upgrades: the engineer's jumpsuit burns off at the APC, it picks up the ID that fell with it and finishes the APC"
+	desc = "As the round above, with the bot's jumpsuit gone as it gets to the APC, the way a lathe fire burns one off: the ID, which hangs off the jumpsuit, falls at its feet. It picks it back up, as it does anything knocked out of its hand, and the APC ends shut and locked."
+	time_limit = 120 SECONDS
+	var/burnt = FALSE
+
+/datum/bot_scenario/duty/apc_cells/lost_id/check()
+	var/obj/machinery/power/apc/A = first_placed("a")
+	if(!burnt && A && burn_now(A))
+		burnt = TRUE
+		var/obj/item/card/id/card = bot.wear_id
+		if(!bot.w_uniform || !istype(card))
+			fail_reason = "SETUP: no jumpsuit and ID on it"
+			return BOT_GYM_FAIL
+		qdel(bot.w_uniform)
+		log_line("the jumpsuit burnt away at the APC, the ID [isturf(card.loc) ? "on the floor" : "somewhere else"]")
+	. = ..()
+	if(. == BOT_GYM_PASS && !burnt)
+		fail_reason = "SETUP: the jumpsuit never burnt"
+		return BOT_GYM_FAIL
+
+/// When the jumpsuit goes: as the engineer gets to the APC on its round.
+/datum/bot_scenario/duty/apc_cells/lost_id/proc/burn_now(obj/machinery/power/apc/A)
+	return istype(brain.current_goal, /datum/bot_goal/apc_cell) && get_dist(bot, A) <= 1
+
+// The same set on g73 (night 2026-12-06): the jumpsuit went with the APC open, the reflex went for the ID and set the RPED down for it,
+// and the swap failed.
+/datum/bot_scenario/duty/apc_cells/lost_id/mid_swap
+	name = "upgrades: the engineer's jumpsuit burns off with the APC open, it finishes the swap and takes the ID up for the lock"
+	desc = "As the one above, with the jumpsuit gone once the APC's open: the ID isn't wanted till the swipe that locks it again, and the RPED stays in hand for the swap."
+
+/datum/bot_scenario/duty/apc_cells/lost_id/mid_swap/burn_now(obj/machinery/power/apc/A)
+	return A.opened && get_dist(bot, A) <= 1
+
+// The flames-round-the-techfab test in g74's second full gym (night 2026-12-06): set alight again at the techfab, the jumpsuit burnt away,
+// and the duty looked for an APC with the ID on the floor: none would take a swipe as things stood, and it left them for ten minutes.
+/datum/bot_scenario/duty/apc_cells/lost_id/before_round
+	name = "upgrades: the engineer's jumpsuit burns off as it's about to look for an APC, its ID on the floor, and it does the APC all the same"
+	desc = "As the one above, with the jumpsuit gone the moment before the duty first looks: the ID's at its feet, not where the APC reads it. The APC is planned all the same, the ID picked back up, and the APC ends shut and locked."
+
+/datum/bot_scenario/duty/apc_cells/lost_id/before_round/burn_now(obj/machinery/power/apc/A)
+	return FALSE //issue_goal(), the moment before the duty looks
+
+/datum/bot_scenario/duty/apc_cells/lost_id/before_round/issue_goal()
+	if(!burnt && bot.w_uniform && istype(bot.wear_id, /obj/item/card/id))
+		burnt = TRUE
+		var/obj/item/card/id/card = bot.wear_id
+		qdel(bot.w_uniform)
+		log_line("the jumpsuit burnt away as the duty looks, the ID [isturf(card.loc) ? "on the floor" : "somewhere else"]")
+	return ..()
+
 // Roboticists (goals/rped_rounds.dm). Letters: F the exosuit fabricator, C an R&D console (the fabricator syncs from one in sight), k a cell charger, R an RPED, o a cyborg, q an exosuit.
 /datum/bot_scenario/duty/robotics_cells
 	name = "upgrades: a roboticist prints a better cell, charges it, and swaps it into the cyborg stood in Robotics"
@@ -722,7 +994,7 @@
 
 /datum/bot_scenario/duty/robotics_cells/setup()
 	for(var/turf/T in markers["F"])
-		var/obj/machinery/mecha_part_fabricator/F = place("F", new /obj/machinery/mecha_part_fabricator(T))
+		var/obj/machinery/mecha_part_fabricator/F = place("F", new /obj/machinery/mecha_part_fabricator/steady(T)) //one that doesn't malfunction (scenarios_robotics.dm)
 		var/datum/component/material_container/mats = F.rmat?.mat_container
 		mats?.insert_amount(40000, MAT_METAL)
 		mats?.insert_amount(30000, MAT_GLASS)
@@ -1035,9 +1307,16 @@
 
 /datum/bot_scenario/duty/first_nanites/alone
 	name = "science: nobody free to step in, the scientist gets in the chamber itself and asks, once"
-	desc = "Basic Nanite Programming researched, nobody with nanites and nobody else about. The scientist gets in the chamber and asks Science on the radio; nobody comes, so it lets itself out, and it doesn't climb straight back in."
+	desc = "Basic Nanite Programming researched, nobody with nanites, and nobody free to step in: the one other scientist is busy. The scientist gets in the chamber and asks Science on the radio; nobody comes, so it lets itself out, and it doesn't climb straight back in."
 	var/times_in = 0
 	var/was_in = FALSE
+
+/// A colleague in Science to hear the call (goals/nanites.dm nanite_call_possible()), not on the crew list volunteers are found on.
+/// A Bot Gym call goes nowhere all the same.
+/datum/bot_scenario/duty/first_nanites/alone/post_spawn()
+	..()
+	var/mob/living/carbon/human/H = second_bot(first_marker("C"), "Sam Science")
+	H.mind.assigned_role = "Scientist"
 
 /datum/bot_scenario/duty/first_nanites/alone/check()
 	if(bot_lost())
@@ -1092,6 +1371,35 @@
 		return BOT_GYM_FAIL
 	var/datum/component/material_container/stores = lathe?.materials?.mat_container
 	return stores?.amount(MAT_METAL) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// The g58 full gym (night 2026-12-06): a scientist in another arena had put glass on the wanted list, a metal extract here was given water
+// for it, and with no sink in the arena the bot fetched an empty beaker, had nowhere to fill it, and gave the extract up.
+/datum/bot_scenario/duty/xeno_extract_metal/short_of_glass
+	name = "xenobiology: somebody short of glass and no sink in the lab, the metal extract gets its plasma, not given up"
+	desc = "As the metal extract, with glass on the wanted list: a metal extract makes glass with water. There's no sink in the lab to fill a beaker at, so it uses plasma, as it would with nobody asking, and makes its metal."
+	var/glass_was_wanted
+	/// Glass is wanted until the extract's goal has picked its reagent (bot_extract_reagent()): miners go by the list too
+	var/glass_cleared = FALSE
+
+/datum/bot_scenario/duty/xeno_extract_metal/short_of_glass/setup()
+	..()
+	glass_was_wanted = GLOB.bot_wanted_minerals[MAT_GLASS]
+	GLOB.bot_wanted_minerals[MAT_GLASS] = world.time
+
+/datum/bot_scenario/duty/xeno_extract_metal/short_of_glass/check()
+	if(!glass_cleared && (istype(brain.current_goal, /datum/bot_goal/xeno_extract/activate) || istype(brain.suspended_goal, /datum/bot_goal/xeno_extract/activate)))
+		glass_cleared = TRUE
+		if(!glass_was_wanted)
+			GLOB.bot_wanted_minerals -= MAT_GLASS
+	if(brain.xeno_extract_rest_until) //set only when an errand with the extracts is given up
+		fail_reason = "gave up on the extract"
+		return BOT_GYM_FAIL
+	return ..()
+
+/datum/bot_scenario/duty/xeno_extract_metal/short_of_glass/release_run()
+	if(!glass_cleared && !glass_was_wanted)
+		GLOB.bot_wanted_minerals -= MAT_GLASS
+	..()
 
 /// The steroid off a purple extract, on the baby slime in the pen, from the console: one more extract out of it.
 /datum/bot_scenario/duty/slimes/steroid
@@ -1197,3 +1505,124 @@
 	if(!QDELETED(anomaly))
 		return BOT_GYM_PENDING
 	return (locate(/obj/item/assembly/signaler/anomaly) in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// The anomaly scenario on the grip-wait build (night 2026-12-05): the anomaly drifted off after it was read and was signalled down three
+// tiles from the bot, which looked for the core within two and called the job done. Letters: z where the anomaly goes once it's read.
+/datum/bot_scenario/duty/anomaly_flux/drifted
+	name = "science: a flux anomaly that drifts off once it's read is signalled down, and the core is fetched from where it fell"
+	desc = "As the flux anomaly, carried seven tiles off as the scientist reads it, as one drifts. The signal brings it down over there, and the scientist goes and picks up the core."
+	layout = list(
+		"#############",
+		"#B..........#",
+		"#...........#",
+		"#..Z......z.#",
+		"#############")
+	var/drifted = FALSE
+	var/obj/item/analyzer/analyser
+
+/datum/bot_scenario/duty/anomaly_flux/drifted/setup()
+	..()
+	anomaly.movechance = 0
+
+/// The analyser's click on the anomaly: the anomaly's attackby() sends no signal, its own does.
+/datum/bot_scenario/duty/anomaly_flux/drifted/post_spawn()
+	..()
+	analyser = locate(/obj/item/analyzer) in bot.GetAllContents()
+	if(analyser)
+		RegisterSignal(analyser, COMSIG_ITEM_PRE_ATTACK, PROC_REF(read_it))
+
+/datum/bot_scenario/duty/anomaly_flux/drifted/proc/read_it(obj/item/source, atom/target, mob/user)
+	SIGNAL_HANDLER
+	if(drifted || user != bot || target != anomaly)
+		return NONE
+	drifted = TRUE
+	UnregisterSignal(source, COMSIG_ITEM_PRE_ATTACK)
+	addtimer(CALLBACK(src, PROC_REF(drift)), 1) //once the reading's through
+	return NONE
+
+/datum/bot_scenario/duty/anomaly_flux/drifted/proc/drift()
+	if(QDELETED(anomaly))
+		return
+	anomaly.forceMove(first_marker("z"))
+	log_line("the anomaly drifted off to [get_dist(bot, anomaly)] tiles from the bot as it was read")
+
+// The night's full gyms (night 2026-12-06): the brain's sweep of deleted things came in the second between the signal and the step's next
+// look, ended the goal after the gone anomaly, and the core was left on the floor.
+/datum/bot_scenario/duty/anomaly_flux/swept
+	name = "science: a flux anomaly signalled down still has its core taken when the brain's sweep of deleted things comes first"
+	desc = "As the flux anomaly, with the bot's sweep of deleted things (once a minute) in the moment after the anomaly goes. The job's the core now, where the anomaly was: it isn't over."
+
+/datum/bot_scenario/duty/anomaly_flux/swept/setup()
+	..()
+	if(anomaly)
+		RegisterSignal(anomaly, COMSIG_PARENT_QDELETING, PROC_REF(sweep_soon))
+
+/datum/bot_scenario/duty/anomaly_flux/swept/proc/sweep_soon()
+	SIGNAL_HANDLER
+	addtimer(CALLBACK(src, PROC_REF(sweep)), 1)
+
+/datum/bot_scenario/duty/anomaly_flux/swept/proc/sweep()
+	if(result != BOT_GYM_PENDING || !brain)
+		return
+	log_line("the brain's sweep of deleted things (forget_deleted()) with the anomaly gone")
+	brain.forget_deleted()
+
+/datum/bot_scenario/duty/anomaly_flux/drifted/release_run()
+	if(!QDELETED(analyser))
+		UnregisterSignal(analyser, COMSIG_ITEM_PRE_ATTACK)
+	return ..()
+
+// An open sleeper upgraded (goals/rnd_bench.dm fit_upgrades). Letters: Y a sleeper.
+/datum/bot_scenario/sleeper_upgrade
+	name = "upgrades: an open sleeper is shut to get its hatch off, fitted, and stood open again"
+	desc = "Bot Shift night24b crew 120: a scientist's upgrade round gave up on Medbay's three sleepers one after another, twelve seconds apart. Sleepers start the shift open, and a screwdriver won't take the hatch off an open one. With an RPED of better parts, the scientist shuts the sleeper, takes the hatch off, fits the parts, puts the hatch back and opens the sleeper again."
+	job = "Scientist"
+	time_limit = 60 SECONDS
+	kit_backpack = list(/obj/item/screwdriver)
+	layout = list(
+		"#######",
+		"#B..Y.#",
+		"#######")
+	var/obj/machinery/sleeper/sleeper
+
+/datum/bot_scenario/sleeper_upgrade/setup()
+	sleeper = place("Y", new /obj/machinery/sleeper(first_marker("Y")))
+
+/datum/bot_scenario/sleeper_upgrade/post_spawn()
+	var/obj/item/storage/part_replacer/R = new(bot)
+	new /obj/item/stock_parts/matter_bin/adv(R)
+	new /obj/item/stock_parts/manipulator/nano(R)
+	bot.put_in_hands(R)
+
+/datum/bot_scenario/sleeper_upgrade/make_goal()
+	return new /datum/bot_goal/fit_upgrades(sleeper)
+
+/datum/bot_scenario/sleeper_upgrade/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(sleeper.panel_open || !sleeper.state_open)
+		return BOT_GYM_PENDING
+	for(var/obj/item/stock_parts/matter_bin/M in sleeper.component_parts)
+		if(M.rating >= 2)
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/sleeper_upgrade/on_timeout()
+	fail_reason = sleeper.panel_open ? "left the hatch off" : (!sleeper.state_open ? "left the sleeper shut" : "no better parts in it")
+	return BOT_GYM_FAIL
+
+/// Nobody else in Science to hear a call (goals/nanites.dm nanite_call_possible()): the chamber's left alone.
+/datum/bot_scenario/duty/first_nanites/no_science
+	name = "science: the only one in Science, the scientist doesn't climb into the nanite chamber to call to nobody"
+	desc = "Bot Shift night24b crews 80 and 120, one scientist each: it walked to the nanite chamber, climbed in and called Science every four minutes with nobody else in Science to hear it, 7 trips, every one \"nobody to put nanites in me\". Nobody with nanites, nobody to step in and nobody else in Science: it leaves the chamber alone."
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/duty/first_nanites/no_science/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.loc == chamber || istype(brain.current_goal, /datum/bot_goal/get_nanites))
+		fail_reason = "went to get in the chamber with nobody in Science to call"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("nobody in Science to call for it"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING

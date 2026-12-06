@@ -87,18 +87,21 @@
 			return TRUE
 	return FALSE
 
-/// The nearest alerting console it can get to, or null.
+/// The nearest alerting console it can get to, or null. One in a room none of whose own doors opens to its card comes after the rest:
+/// a station engineer set off for the Chief Engineer's, the nearest, hacked both doors of the Security Post on the way and bolted them
+/// open, and two engineers were shut in there later (Bot Shift night28 crew 120). Engineering's own was 13 tiles further.
 /datum/bot_brain/proc/find_alerted_console()
 	var/turf/bot_turf = get_turf(owner)
 	var/obj/machinery/computer/best
 	var/best_dist
+	var/obj/item/card/id/card = route_card()
 	for(var/obj/machinery/computer/C as anything in bot_instances_of(/obj/machinery/computer))
 		if(!console_is_alerting(C))
 			continue
 		var/turf/T = get_turf(C)
 		if(!T || T.z != owner.z)
 			continue
-		var/dist = get_dist(bot_turf, C)
+		var/dist = get_dist(bot_turf, C) + (bot_card_opens_area(card, get_area(C)) ? 0 : 300)
 		if(!best || dist < best_dist)
 			best = C
 			best_dist = dist
@@ -121,6 +124,7 @@
 	return assign_goal(new /datum/bot_goal/check_alert_console())
 
 /datum/bot_goal/check_alert_console
+	lawful = TRUE //a look at a screen: not through somebody else's door for it (find_alerted_console())
 	// Set by read_alert_console's execute() once the console's actually been read -
 	// on_success() (below) can't dispatch straight to the matching response goal itself
 	// (assign_goal() refuses to interrupt the goal that's still technically active while

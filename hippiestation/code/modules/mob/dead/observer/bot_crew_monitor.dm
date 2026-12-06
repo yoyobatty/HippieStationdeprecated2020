@@ -11,7 +11,7 @@
 	/// The monitor's last few events: list(world.time, kind, text)
 	var/list/monitor_events
 
-/datum/bot_brain/telemetry_event(kind, list/fields)
+/datum/bot_brain/telemetry_event(kind, list/fields, touch = TRUE) //touch: bot_telemetry.dm's, passed on by ..()
 	. = ..()
 	var/text = bot_monitor_event_text(kind, fields)
 	if(!text)

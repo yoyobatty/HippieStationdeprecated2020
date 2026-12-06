@@ -513,6 +513,42 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	return GOAL_STEP_SUCCESS
 
 /// At the machine: ingredients in one at a time, start it, wait for it, pick up what comes out.
+/datum/bot_step/paced
+	/// Steps taken back to the machine it's working this run (step_back_to_machine()).
+	var/nudges = 0
+
+/// Nudged off the machine it's working (somebody walking through the kitchen pushed past or swapped places with it): a step back beside it
+/// and a beat, as a player steps back, twice at most a run. TRUE if it's beside it again (the click's made), FALSE to end the step. Bot Shift
+/// night29 crew 100, Noel Abernathy: the bartender wandering past moved the cook a tile off the microwave as it put an egg in, the egg
+/// "wouldn't go in", boiled eggs were given up with the microwave marked as letting it down for two minutes, and the next dish stood 1m 48s
+/// "waiting for" the idle microwave (unblock_own_kitchen_machine()).
+/datum/bot_brain/proc/step_back_to_machine(datum/bot_step/paced/S, obj/machinery/M)
+	if(QDELETED(M) || owner.Adjacent(M) || get_dist(owner, M) > 2 || S.nudges >= 2 || owner.incapacitated() || owner.buckled)
+		return FALSE
+	S.nudges++
+	bot_log(src, "knocked off [M] - back beside it")
+	step_towards(owner, M)
+	if(!owner.Adjacent(M))
+		return FALSE
+	owner.face_atom(M)
+	S.wait_for = hand_beat_length()
+	return TRUE
+
+/// A machine of machine_type that's free but for this cook's own mark on it (kitchen_blocked: cook_dish/on_give_up() marks the machine a dish
+/// was given up at for two minutes): the mark comes off, and TRUE. Marked, it isn't busy, and a cook stood 1m 48s "waiting for" the idle
+/// microwave it had marked itself, for the next dish (cook_drive; Bot Shift night29 crew 100, Noel Abernathy).
+/datum/bot_brain/proc/unblock_own_kitchen_machine(machine_type)
+	for(var/obj/machinery/M as anything in bot_instances_of(machine_type))
+		var/until = LAZYACCESS(kitchen_blocked, M)
+		if(!(until > world.time))
+			continue
+		LAZYREMOVE(kitchen_blocked, M)
+		if(engine_free_machine(machine_type))
+			bot_log(src, "[M] isn't busy - using it after all")
+			return TRUE
+		LAZYSET(kitchen_blocked, M, until)
+	return FALSE
+
 /datum/bot_step/paced/run_kitchen_machine
 	max_clicks = 40
 	var/obj/machinery/machine
@@ -576,8 +612,10 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 
 /datum/bot_step/paced/run_kitchen_machine/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/cook_dish/G = bot.current_goal
-	if(!istype(G) || QDELETED(machine) || !bot.owner.Adjacent(machine))
+	if(!istype(G) || QDELETED(machine))
 		return FALSE
+	if(!bot.owner.Adjacent(machine))
+		return bot.step_back_to_machine(src, machine)
 	if(istype(machine, /obj/machinery/deepfryer))
 		return fry_click(bot, G)
 	if(!started)
@@ -587,7 +625,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 			if(!loaded)
 				bot_log(bot, "loading [machine] for [G.recipe.name]")
 			if(!bot.use_tool_on(I, machine) || bot.is_carried(I))
-				return FALSE //it wouldn't go in
+				return bot.step_back_to_machine(src, machine) //nudged off it in the click: back beside it, and in it goes next click; beside it, it wouldn't go in
 			loaded++
 			return TRUE
 		if(!loaded)

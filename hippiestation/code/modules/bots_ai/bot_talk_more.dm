@@ -127,6 +127,10 @@ GLOBAL_LIST_INIT(bot_boom_far_lines, list("What was that?", "Anyone else feel th
 		var/turf/T = get_turf(B.owner)
 		if(!T || T.z != epicenter.z || isspaceturf(T) || !B.owner.can_hear())
 			continue
+		// A gym bot hears its own arena's (each arena is an area of its own): all the arenas are on one level, and the hole-in-the-hull test's
+		// bot said "That sounded big." for another arena's bomb (the g58 full gym, night 2026-12-06).
+		if(B.gym_run && get_area(epicenter) != get_area(T))
+			continue
 		var/dist = get_dist(T, epicenter)
 		if(dist > BOT_BOOM_HEARD + size * 3)
 			continue

@@ -92,7 +92,9 @@ GLOBAL_DATUM_INIT(bot_watch, /datum/bot_watch, new)
 	log_game("BOT WATCH: [C.rule.name] start: #[C.id] [C.name] at [T ? "([T.x],[T.y],[T.z]) ([get_area_name(T, TRUE)])" : "nowhere"] - [C.detail] \[t=[round(world.time / 10)]\]")
 	bot_tally("watch: [C.rule.name]")
 	var/datum/bot_brain/B = C.brain?.resolve()
-	B?.telemetry_event("watch", list("rule" = C.rule.name, "on" = TRUE, "detail" = C.detail))
+	// Not the bot doing anything: as activity it started the idle clock again, and the stretch the watch flagged was cut short (gym "idle
+	// record...", 4 of the night's 27 full gyms, night 2026-12-06)
+	B?.telemetry_event("watch", list("rule" = C.rule.name, "on" = TRUE, "detail" = C.detail), touch = FALSE)
 
 /datum/bot_watch/proc/clear(datum/bot_watch_case/C)
 	var/atom/movable/who = C.subject?.resolve()
@@ -104,7 +106,7 @@ GLOBAL_DATUM_INIT(bot_watch, /datum/bot_watch, new)
 		var/mob/living/L = who
 		now = L.stat == DEAD ? "dead" : "up"
 	log_game("BOT WATCH: [C.rule.name] end: #[C.id] [who ? who.name : C.name] after [round((world.time - C.flagged_at) / 10)] s flagged ([round((world.time - C.since) / 10)] s in all) - [now]")
-	B?.telemetry_event("watch", list("rule" = C.rule.name, "on" = FALSE))
+	B?.telemetry_event("watch", list("rule" = C.rule.name, "on" = FALSE), touch = FALSE)
 
 /// Something matching a rule: since when, and whether it's been flagged yet.
 /datum/bot_watch_case

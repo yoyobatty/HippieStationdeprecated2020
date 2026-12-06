@@ -149,6 +149,11 @@ GLOBAL_LIST_EMPTY(bot_fire_reports)
 	if(!istype(G) || !istype(F) || QDELETED(F) || !bot.owner.Adjacent(F))
 		return GOAL_STEP_FAIL
 	if(G.room.fire != G.pulling) //nobody's beaten it to it: a hand on it pulls it, or resets it when it's going
+		// Come to reset it and the room's alight (again, or still: a fire comes and goes tile by tile): the alarm stays, the fire first
+		if(!G.pulling && bot_area_burning(G.room))
+			bot.learn_of_fire(G.room, "saw it at the fire alarm")
+			bot_log(bot, "left the fire alarm in [G.room.name] going: there's a fire in there yet")
+			return GOAL_STEP_SUCCESS
 		bot.use_atom(F)
 		bot_log(bot, "[G.pulling ? "pulled" : "reset"] the fire alarm in [G.room.name]")
 	return GOAL_STEP_SUCCESS
@@ -288,6 +293,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 		return FALSE
 	bot_log(src, "in the flames at [bot_coord(here)], getting out to [bot_coord(out)]")
 	bot_tally("got out of a fire")
+	fled_flames_at = world.time
 	if(get_dist(here, out) <= 1)
 		owner.Move(out, get_dir(here, out))
 	else
@@ -421,11 +427,47 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 		return FALSE
 	// Alight, or already burnt half to death: somebody else's fire to fight. An engineer at half health and still burning went back
 	// for an extinguisher, then to fix the cable in the same fire.
-	if(owner.on_fire || owner.health < owner.maxHealth * BOT_FIRE_MIN_HEALTH)
+	// Alight in gear fire can't get through (an atmos hardsuit), it doesn't roll (try_put_self_out(), bot_brain.dm) and is no worse off for it:
+	// stood down for it, an atmos tech walked through the flames it came to fight for 20 s, fighting none (the g52a full gym, night 2026-12-05).
+	if((owner.on_fire && owner.get_thermal_protection() < FIRE_IMMUNITY_MAX_TEMP_PROTECT) || owner.health < owner.maxHealth * BOT_FIRE_MIN_HEALTH)
 		return FALSE
-	if(!length(SSair.hotspots) || !LAZYLEN(fires_known)) //none it knows of: no goal to find that out
+	if(!LAZYLEN(fires_known)) //none it knows of: no goal to find that out
 		return FALSE
-	return assign_goal(new /datum/bot_goal/fight_fire())
+	if(length(SSair.hotspots) && find_active_fire())
+		return assign_goal(new /datum/bot_goal/fight_fire())
+	var/area/stale = stale_fire_alarm_area()
+	if(!stale)
+		return FALSE
+	LAZYREMOVE(fires_known, stale) //one trip to it: no way to the alarm isn't tried again every few seconds
+	bot_log(src, "nothing burning in [stale.name], and its fire alarm going: off to reset it")
+	return try_fire_alarm(stale, FALSE)
+
+/// The nearest room it knows of with its fire alarm going, nothing burning in it, and air at the alarm that wouldn't set it off again, or null:
+/// the alarm went off on air that has since passed. Bot Shift night25 crew 80: the telecomms server room's 80 K air reached a dead
+/// end of the Fore Primary Hallway, its alarm tripped at 256.9 K, and the Chief Engineer read it at the console and found no fire to
+/// put out. Nobody reset it, and its firelocks kept the Quartermaster, who has no crowbar, in Cargo for the last ten minutes of the
+/// shift and off the shuttle. Gone to and reset, as a player who finds no fire does. Not a room kept cold on purpose: the CE settles
+/// those at the console (goals/check_alert_console.dm).
+/datum/bot_brain/proc/stale_fire_alarm_area()
+	var/area/best
+	var/best_dist
+	for(var/area/A as anything in fires_known)
+		if(fires_known[A] < world.time || !A.fire || is_type_in_typecache(A, GLOB.bot_cold_by_design_areas) || bot_area_burning(A))
+			continue
+		var/obj/machinery/firealarm/F = room_fire_alarm(A)
+		if(!F || F.z != owner.z || (gym_run && get_area(F) != get_area(owner))) //a Bot Gym run's own arena: its console lists them all
+			continue
+		// and air at it a body can stand: in a burning room's heat and smoke the flames can be gone for a moment (a fire goes out
+		// and catches again tile by tile), and that room isn't done with
+		var/turf/T = get_turf(F)
+		var/datum/gas_mixture/air = T.return_air()
+		if(!air || A.fire_trips_at(air.return_temperature()) || !turf_air_is_breathable(T))
+			continue
+		var/dist = get_dist(owner, F)
+		if(!best || dist < best_dist)
+			best = A
+			best_dist = dist
+	return best
 
 // Same immediate-rechain idea as continue_contamination_round() (respond_to_
 // contamination.dm) - finish one fire, go straight to the next instead of waiting out
@@ -438,12 +480,14 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	var/turf/spray_from
 	/// The room the fire's in, for its alarm once it's out
 	var/area/fire_area
+	/// The burning tile: the fight is with it. Its flame (target) is made again every few ticks while it burns, and a flame gone is no fire out.
+	var/turf/fire_turf
 
 /datum/bot_goal/fight_fire/resolve_target(datum/bot_brain/bot)
 	var/obj/effect/hotspot/H = bot.find_active_fire()
 	if(!H)
 		return
-	var/turf/fire_turf = get_turf(H)
+	fire_turf = get_turf(H)
 	if(!fire_turf)
 		return
 	var/immune = bot.bot_is_heat_immune_to(H.temperature)
@@ -509,12 +553,14 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 
 /// At the spray spot: draws the extinguisher, takes its safety off and sprays the tile, each a beat after the one before. SUCCESS once the tile has stopped burning (looked at after the beats, since the flame it chose is remade every few ticks). PENDING after a spray.
 /datum/bot_step/spray_fire/execute(datum/bot_brain/bot)
-	var/obj/effect/hotspot/H = bot.current_goal?.target
-	if(!H || QDELETED(H))
+	// Out is no flames on the tile it came for. It went by the flame it chose, and a tile's flame is made again every few ticks while it burns:
+	// one gone as it reached its spray spot was taken for the fire out, and it walked off a burning tile without a spray (the safety test in
+	// a full gym's crowd, 10 of 17 full gyms, night 2026-12-05).
+	var/datum/bot_goal/fight_fire/G = bot.current_goal
+	var/turf/open/fire_turf = istype(G) ? G.fire_turf : null
+	if(!istype(fire_turf) || !fire_turf.active_hotspot)
 		return GOAL_STEP_SUCCESS //already out - someone/something else got it, or it burned itself out
-	var/turf/fire_turf = get_turf(H)
-	if(!fire_turf)
-		return GOAL_STEP_SUCCESS
+	G.target = fire_turf.active_hotspot //the flame there now: what the goal is after stays something that's there (forget_deleted() ends a goal after a deleted one)
 	var/obj/item/extinguisher/E = bot.find_carried_tool(/obj/item/extinguisher)
 	if(!E)
 		bot_log(bot, "lost my extinguisher mid-fight somehow")

@@ -653,7 +653,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		bot_log_verbose(src, "not trying [goal.type] on [goal.target] again just yet - it hasn't worked")
 		return FALSE
 	if(goal.lawful && !goal.never_rests && no_way_in_lately(goal.target)) //bot_movement.dm
-		bot_log_verbose(src, "no way into where [goal.target] is a minute ago - not trying [goal.type] there yet")
+		bot_log_verbose(src, "no way into where [goal.target] is lately - not trying [goal.type] there yet")
 		return FALSE
 	// Both arms gone or hurt past use: nothing that wants a hand is set off for (a meal, a part, a console), as a person with no hands doesn't.
 	// A Scientist who lost an arm to the experimentor's fireball, the other hurt past use, went for a boiled egg, a scanning module, the R&D
@@ -755,16 +755,22 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		LAZYREMOVE(give_up_streaks, current_goal.give_up_key())
 		LAZYREMOVE(give_up_levels, current_goal.give_up_key())
 		LAZYREMOVE(give_up_levels, "[current_goal.type]")
+	var/wander_before = next_wander_time
 	current_goal?.on_success(src)
+	var/wait_asked = next_wander_time != wander_before ? next_wander_time : 0 //see end_goal()
 	if(current_goal?.flavor_success)
 		bot_say(owner, current_goal.flavor_success)
 	end_goal()
+	if(wait_asked > next_wander_time)
+		next_wander_time = wait_asked
 
 /datum/bot_brain/proc/give_up_goal()
 	note_gave_up(current_goal) //admin/bot_crew_panel.dm: before the line below, which would be the last line it has
 	bot_log(src, "giving up on [current_goal?.type] (target: [current_goal?.target] @ [bot_coord(get_turf(current_goal?.target))])")
 	note_give_up(current_goal)
+	var/wander_before = next_wander_time
 	current_goal?.on_give_up(src)
+	var/wait_asked = next_wander_time != wander_before ? next_wander_time : 0 //see end_goal()
 	// Only the captain's-ID goal gets auto-retried (handle_wander(), bot_brain.dm) - this
 	// used to be set on EVERY give-up, so a doctor losing track of a patient or a
 	// security officer's suspect breaking free would, a minute or two later, send that
@@ -772,6 +778,8 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	if(istype(current_goal, /datum/bot_goal/acquire_captains_id))
 		goal_giveup_time = world.time + grown_rest("[current_goal.type]", rand(600, 1200))
 	end_goal()
+	if(wait_asked > next_wander_time)
+		next_wander_time = wait_asked
 
 /datum/bot_brain
 	/// give_up_key() -> times running the bot has given up on it.
@@ -824,6 +832,12 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	return give_up_rests && world.time < LAZYACCESS(give_up_rests, "[goal_type] [REF(target)]")
 
 /// Back to wandering (or to the fight it was in before the goal), the walk stopped and the claim let go. A goal parked for a tool fetch is resumed.
+/datum/bot_brain
+	/// A stay somewhere that the goals in the middle of it don't end (a bartender's behind its bar, start_bar_stay(), goals/bartender.dm):
+	/// till then, while it's still in stay_spot's room, a goal's end leaves the stroll clock at it (end_goal()).
+	var/stay_until = 0
+	var/turf/stay_spot
+
 /datum/bot_brain/proc/end_goal()
 	// The goal that just ended may still have an active pursuit in flight (a move_to
 	// step's self-rescheduling movement timer chain, bot_movement.dm) - without
@@ -840,7 +854,13 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	current_step_index = 0
 	state = state_before_combat || BOT_STATE_WANDER
 	state_before_combat = null
+	// Free to stroll again at once - but not out of a wait the goal's own on_success() or on_give_up() asked for (goal_succeeded(),
+	// give_up_goal() put it back after this), nor out of a stay it's in the middle of while it's still in the stay's room (stay_until).
+	// Both were thrown away here: a bartender back behind the bar for a minute or three was off on a stroll the same second, 90 times of 133
+	// in four shifts, and walked back by its duty (Bot Shift night29, goals/bartender.dm start_bar_stay()).
 	next_wander_time = world.time
+	if(world.time < stay_until && stay_spot && owner && get_area(owner) == get_area(stay_spot))
+		next_wander_time = stay_until
 	tidy_hands_at = world.time + rand(15, 50) //what the job needed in hand goes away a moment after (tidy_hands(), bot_human.dm)
 
 	if(suspended_goal)
