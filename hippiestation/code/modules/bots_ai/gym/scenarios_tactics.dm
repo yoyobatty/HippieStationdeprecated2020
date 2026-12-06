@@ -475,6 +475,61 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// A barricade it can't finish: the doorway it's to go across is walled up. It takes hold of the locker, can't get it there, and gives the
+/// barricade up. In batch atl_final run6 a roboticist gave up a barricade with an easel in tow and kept dragging it through a drink and a
+/// medibot and into the one-tile way by Robotics' maintenance door, where the easel behind it shut it in: 102 s stuck (Jean Kovac). A job
+/// given up lets go of what it had the bot dragging (let_go_of_given_up(), bot_goals.dm).
+/datum/bot_scenario/tactics/barricade_given_up
+	name = "tactics: a barricade it can't finish, it lets go of the locker"
+	desc = "Told to drag a locker across a doorway that's walled up. It takes hold of the locker, gives the barricade up, and lets go of the locker rather than drag it round after."
+	job = "Assistant"
+	time_limit = 40 SECONDS
+	max_goal_attempts = 1
+	// L: the locker. i: the doorway, walled up. h: the tile behind it.
+	layout = list(
+		"##############",
+		"#B....L......#",
+		"#............#",
+		"######h#######",
+		"######i#######",
+		"##############")
+	var/obj/structure/closet/locker
+	var/had_hold = FALSE
+	var/ended_at = 0
+
+/datum/bot_scenario/tactics/barricade_given_up/setup()
+	..()
+	locker = locate(/obj/structure/closet) in first_marker("L")
+	var/turf/T = first_marker("i")
+	T.ChangeTurf(/turf/closed/wall)
+
+/datum/bot_scenario/tactics/barricade_given_up/make_goal()
+	return new /datum/bot_goal/barricade(locker, first_marker("i"), first_marker("h"))
+
+/datum/bot_scenario/tactics/barricade_given_up/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!locker || QDELETED(locker))
+		fail_reason = "no locker"
+		return BOT_GYM_FAIL
+	if(bot.pulling == locker && !had_hold)
+		had_hold = TRUE
+		log_line("has hold of the locker")
+	if(!ended_at)
+		if(istype(brain.current_goal, /datum/bot_goal/barricade))
+			return BOT_GYM_PENDING
+		ended_at = world.time
+		log_line("barricade over: [bot.pulling == locker ? "the locker still in tow" : "the locker let go of"]")
+		if(!had_hold)
+			fail_reason = "gave the barricade up without taking hold of the locker"
+			return BOT_GYM_FAIL
+	if(world.time < ended_at + 3 SECONDS)
+		return BOT_GYM_PENDING
+	if(bot.pulling == locker)
+		fail_reason = "still dragging the locker 3 s after giving the barricade up"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/tactics/ambush
 	name = "tactics: an apex killer parks a fuel tank at the only way out of its mark's room and waits"
 	desc = "Apex, a laser on it, its mark in a room with one door and a fuel tank in the corridor outside. It doesn't go in after them: it parks the tank beside the outside of the door, waits out of the blast where it can see it, and shoots the tank when the mark comes out past it."
