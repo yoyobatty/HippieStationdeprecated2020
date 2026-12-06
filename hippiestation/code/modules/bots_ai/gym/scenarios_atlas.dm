@@ -413,3 +413,68 @@
 				return BOT_GYM_FAIL
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Found in the last atlas batch: an engineer routed through a burning Library (atl_final run6)
+// ---------------------------------------------------------------------------------------------
+
+/// A room with a fire in one corner between the bot and where it's going, and a longer way round by the hallway. The flames were all a
+/// route kept off (BOT_HAZARD_FIRE, bot_hazards.dm): in batch atl_final run6 an engineer on its way to an air alarm was routed through
+/// MetaStation's Library, alight behind its door, opened the door on it and burned to death in there. The floor near the flames in their
+/// room is off the routes now too (BOT_HAZARD_FIRE_ROOM).
+/datum/bot_scenario/fire_room_goes_round
+	name = "in the flames: on its way past a room with a fire in it, it goes round by the hallway, not through the room"
+	desc = "An assistant walks to the far side of a room with a plasma fire in one corner. The way through the room is shorter, the hallway round it longer. It never sets foot in the room."
+	job = "Assistant"
+	time_limit = 30 SECONDS
+	// n: the room. h: alight. D: the room's doors.
+	layout = list(
+		"#################",
+		"#...............#",
+		"#.#############.#",
+		"#.#nnnnnnnnnnn#.#",
+		"#BDnnnnnnnnnnnDG#",
+		"###nnnnnnnnnnn###",
+		"###nnnnnnnnnnn###",
+		"###hhhnnnnnnnn###",
+		"#################")
+	var/list/room = list()
+	var/went_in = FALSE
+
+/datum/bot_scenario/fire_room_goes_round/setup()
+	for(var/turf/T as anything in markers["n"] + markers["h"])
+		room[T] = TRUE
+
+/datum/bot_scenario/fire_room_goes_round/post_spawn()
+	for(var/turf/open/T in markers["h"])
+		T.air.moles[/datum/gas/plasma] = 20
+		T.air.moles[/datum/gas/oxygen] = 40
+		T.air.temperature = 1000
+		T.air_update_turf()
+		T.hotspot_expose(1000, 500)
+	bot_refresh_hazards() //on the map now, not up to three seconds on: the goal's route is planned next
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(bot_moved))
+
+/datum/bot_scenario/fire_room_goes_round/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("G"))
+
+/datum/bot_scenario/fire_room_goes_round/proc/bot_moved(atom/movable/mover, atom/old_loc)
+	SIGNAL_HANDLER
+	if(room[get_turf(bot)] && !went_in)
+		went_in = TRUE
+		log_line("walked into the burning room at [bot_coord(get_turf(bot))]")
+
+/datum/bot_scenario/fire_room_goes_round/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(went_in)
+		fail_reason = "walked through the room on fire"
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("G")) <= 1)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/fire_room_goes_round/release_run()
+	if(bot)
+		UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
+	return ..()

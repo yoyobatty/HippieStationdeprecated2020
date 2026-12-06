@@ -39,6 +39,13 @@
 /// A room with a hole in the hull: for a bot that's seen the hole or been told of it (foundation/atlas_seen.dm), on its way about its day
 /// with no suit on. Nobody else knows it's there.
 #define BOT_HAZARD_SPACED 8
+/// The floor of a room with a fire in it, near the flames: for anybody not there to fight it or dressed for it (keeps_out_of_fire_rooms(),
+/// goals/respond_to_fire.dm). Flames alone (BOT_HAZARD_FIRE) kept a route off the burning tiles and no more: an engineer on its way to an air
+/// alarm was routed through MetaStation's Library, alight behind its glass door, opened the door on it, and burned to death in there
+/// (batch atl_final run6).
+#define BOT_HAZARD_FIRE_ROOM 9
+/// How far from the flames the floor of their room is out of bounds (BOT_HAZARD_FIRE_ROOM): a hallway with a fire at its far end is still walked along
+#define BOT_HAZARD_FIRE_ROOM_NEAR 6
 /// A room bigger than this with a hole in it (a hallway) is out of bounds only this far round the hole.
 #define BOT_HAZARD_SPACED_ROOM 300
 #define BOT_HAZARD_SPACED_NEAR 8
@@ -80,10 +87,17 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 /// The bots' route planners ask this once a tile, and on nearly every tile it's two list reads.
 /proc/bot_steps_into_hazard(turf/from, turf/T, mob/living/carbon/human/caller)
 	var/hazard = GLOB.bot_hazard_turfs[T]
-	if(!hazard || GLOB.bot_hazard_turfs[from])
+	if(!hazard)
+		return FALSE
+	// Out of any of them anywhere, but not from the floor round a fire into the flames themselves
+	var/from_hazard = GLOB.bot_hazard_turfs[from]
+	if(from_hazard && !(hazard == BOT_HAZARD_FIRE && from_hazard == BOT_HAZARD_FIRE_ROOM))
 		return FALSE
 	if(hazard == BOT_HAZARD_FIRE)
 		return !caller.bot_brain?.heat_proof()
+	if(hazard == BOT_HAZARD_FIRE_ROOM)
+		var/datum/bot_brain/walker = caller.bot_brain
+		return walker && walker.keeps_out_of_fire_rooms()
 	if(hazard == BOT_HAZARD_GLASS)
 		return !caller.shoes
 	if(hazard == BOT_HAZARD_SPACED)
@@ -159,10 +173,14 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	for(var/obj/effect/portal/wormhole/W in GLOB.portals)
 		if(isturf(W.loc))
 			hazards[W.loc] = BOT_HAZARD_BALL
+	var/list/flames = list()
 	for(var/obj/effect/hotspot/H as anything in SSair.hotspots)
 		var/turf/T = H?.loc
 		if(T && !hazards[T])
 			hazards[T] = BOT_HAZARD_FIRE
+			flames += T
+	if(length(flames))
+		bot_mark_fire_rooms(hazards, flames)
 	for(var/obj/item/shard/S as anything in bot_instances_of(/obj/item/shard))
 		var/turf/T = S.loc
 		if(isturf(T) && !hazards[T])
@@ -182,6 +200,23 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		bot_mark_spaced_rooms(hazards)
 	station_picture_list_changed(GLOB.bot_hazard_turfs, hazards) // a hazard tile is asked about every search (station_picture.dm)
 	GLOB.bot_hazard_turfs = hazards
+
+/// The floor near the flames in each room with a fire in it (BOT_HAZARD_FIRE_ROOM): the room as the atlas has it, so not through a wall or a
+/// shut door, and not a burn chamber's. A big fire's every tile isn't looked round: only one in each few, as the next ones over are inside
+/// what that one marks but for a tile or two. Only a level the atlas has already: no survey from here.
+/proc/bot_mark_fire_rooms(list/hazards, list/flames)
+	var/list/looked_round = list()
+	for(var/turf/F as anything in flames)
+		if(looked_round[F] || !atlas_any(F.z) || bot_fire_meant_to_burn(F))
+			continue
+		var/datum/atlas_space/S = atlas_space_at(F)
+		if(!S)
+			continue
+		for(var/turf/T as anything in RANGE_TURFS(2, F))
+			looked_round[T] = TRUE
+		for(var/turf/T as anything in RANGE_TURFS(BOT_HAZARD_FIRE_ROOM_NEAR, F))
+			if(!hazards[T] && !T.density && atlas_space_at(T) == S)
+				hazards[T] = BOT_HAZARD_FIRE_ROOM
 
 /// The floor of each room with a hole in the hull (GLOB.bot_hull_breaches): a big room's (a hallway's) only round the hole.
 /proc/bot_mark_spaced_rooms(list/hazards)
