@@ -765,6 +765,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	bot_log(src, "giving up on [current_goal?.type] (target: [current_goal?.target] @ [bot_coord(get_turf(current_goal?.target))])")
 	note_give_up(current_goal)
 	current_goal?.on_give_up(src)
+	let_go_of_given_up(current_goal)
 	// Only the captain's-ID goal gets auto-retried (handle_wander(), bot_brain.dm) - this
 	// used to be set on EVERY give-up, so a doctor losing track of a patient or a
 	// security officer's suspect breaking free would, a minute or two later, send that
@@ -772,6 +773,20 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	if(istype(current_goal, /datum/bot_goal/acquire_captains_id))
 		goal_giveup_time = world.time + grown_rest("[current_goal.type]", rand(600, 1200))
 	end_goal()
+
+/// A job given up with what it had the bot dragging still in tow: it lets go, as a person does whose plan is off. A roboticist gave up a
+/// barricade and kept the easel in tow through a drink and a medibot and into the one-tile way by Robotics' maintenance door, where the
+/// easel behind it shut it in behind a doctor stood in the way out: 102 s stuck (atl_final run6, Jean Kovac). What the job was after, or
+/// what its walk set off dragging (haul_load) unless a job put off for this one is still to go back to. Not a person: a patient or a
+/// prisoner in tow is the job's own business.
+/datum/bot_brain/proc/let_go_of_given_up(datum/bot_goal/goal)
+	var/atom/movable/dragged = owner?.pulling
+	if(!goal || !dragged || isliving(dragged))
+		return
+	if(dragged != goal.target && (dragged != haul_load || suspended_goal))
+		return
+	owner.stop_pulling()
+	bot_log(src, "letting go of [dragged]: what it was for is off")
 
 /datum/bot_brain
 	/// give_up_key() -> times running the bot has given up on it.
