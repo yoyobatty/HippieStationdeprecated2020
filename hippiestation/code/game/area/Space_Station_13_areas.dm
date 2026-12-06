@@ -78,3 +78,18 @@
 /area/science/shuttle_dock //endo station specific
 	name = "Science Shuttle Dock"
 	icon_state = "toxstorage"
+
+// hippie -- tg leaves these parents without a name, so anything placed in one is "Space" to players, alarms and APCs. No stock map
+// uses them; the map generator's department corridors do (tools/mapforge/gen/rooms.py CORRIDOR_AREA). Each name is its own:
+// alarm lists are keyed by area name.
+/area/engine
+	name = "Engineering Corridor"
+
+/area/crew_quarters
+	name = "Service Corridor"
+
+/area/crew_quarters/heads
+	name = "Command Corridor"
+
+/area/chapel
+	name = "Chapel Corridor"
