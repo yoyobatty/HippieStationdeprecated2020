@@ -49,6 +49,15 @@ GLOBAL_VAR_INIT(fire_trip_cold, BODYTEMP_COLD_DAMAGE_LIMIT)
 	var/area/A = get_area(src)
 	return A?.fire_trips_at(exposed_temperature) && !(obj_flags & EMAGGED) && detecting && !stat
 
+/// Says what air tripped it, once a trip: an alarm going off on its own named no cause anywhere (a hallway's alarm kept cargo shut in
+/// behind its firelocks for a whole Bot Shift, 2026-12-05). Not again while the area's alarm is still on: tg re-alarms every
+/// FIREALARM_COOLDOWN while the air stays cold, and a cold room wrote 106 lines for one trip (Bot Shift night12 crew 100)
+/obj/machinery/firealarm/atmos_expose(datum/gas_mixture/air, exposed_temperature)
+	var/area/A = get_area(src)
+	if(is_operational() && COOLDOWN_FINISHED(src, last_alarm) && !A?.fire)
+		log_game("Fire alarm in [get_area_name(src, TRUE)] tripped by the air: [round(exposed_temperature, 0.1)] K, [air ? round(air.return_pressure(), 0.1) : "?"] kPa at [COORD(src)]")
+	return ..()
+
 // ---- The console
 
 /obj/machinery/computer/station_alert
