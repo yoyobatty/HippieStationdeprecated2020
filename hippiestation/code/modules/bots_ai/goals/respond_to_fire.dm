@@ -221,6 +221,19 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 		heat_proof_cached = owner.get_thermal_protection() >= FIRE_IMMUNITY_MAX_TEMP_PROTECT
 	return heat_proof_cached
 
+/// Whether its routes keep off the floor near the flames in a room on fire (BOT_HAZARD_FIRE_ROOM, bot_hazards.dm). The flames alone were
+/// all a route kept off, and the tiles beside them catch as it gets there: an engineer on its way to an air alarm was routed through
+/// MetaStation's Library, alight behind its glass door, and opened the door on it; short of breath in the plasma that came out, its way to
+/// air broke the Library's window to get through, and it burned to death in there (batch atl_final run6). Whoever's already in there walks
+/// out through it (bot_steps_into_hazard()). Not when it's getting out of the flames, fighting them, raising the alarm, in a fight or an
+/// arrest, evacuating, or dressed for fire.
+/datum/bot_brain/proc/keeps_out_of_fire_rooms()
+	if(pursuing_kind == "flames" || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
+		return FALSE
+	if(istype(current_goal, /datum/bot_goal/fight_fire) || istype(current_goal, /datum/bot_goal/fire_alarm) || istype(current_goal, /datum/bot_goal/evacuate))
+		return FALSE
+	return !heat_proof()
+
 /// Whether a tile would burn somebody with no heat protection: flames on it, or air hot enough to hurt.
 /proc/bot_tile_burns(turf/open/T)
 	if(!istype(T))
@@ -438,6 +451,8 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	var/turf/spray_from
 	/// The room the fire's in, for its alarm once it's out
 	var/area/fire_area
+	/// The burning tile it went for: the hotspot on it is made again every few ticks while it burns (spray_fire)
+	var/turf/fire_turf
 
 /datum/bot_goal/fight_fire/resolve_target(datum/bot_brain/bot)
 	var/obj/effect/hotspot/H = bot.find_active_fire()
@@ -451,6 +466,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	if(!spray_from)
 		return
 	target = H
+	src.fire_turf = fire_turf
 	fire_area = get_area(fire_turf)
 	bot_log(bot, "going to put out the fire in [get_area_name(fire_turf)] at [bot_coord(fire_turf)], from [bot_coord(spray_from)]")
 
@@ -509,12 +525,17 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 
 /// At the spray spot: draws the extinguisher, takes its safety off and sprays the tile, each a beat after the one before. SUCCESS once the tile has stopped burning (looked at after the beats, since the flame it chose is remade every few ticks). PENDING after a spray.
 /datum/bot_step/spray_fire/execute(datum/bot_brain/bot)
-	var/obj/effect/hotspot/H = bot.current_goal?.target
-	if(!H || QDELETED(H))
+	var/datum/bot_goal/fight_fire/G = bot.current_goal
+	var/obj/effect/hotspot/H = G?.target
+	// The flame it chose is remade every few ticks while its tile burns: a new one there is the same fire. Taken for one put out, the goal
+	// "succeeded" before a drop was sprayed, and the atmos tech stood about by the fire with its extinguisher put away (gym, 2026-12-05).
+	var/turf/open/fire_turf = (H && !QDELETED(H)) ? get_turf(H) : null
+	if(!fire_turf && istype(G))
+		fire_turf = G.fire_turf
+		if(istype(fire_turf) && fire_turf.active_hotspot)
+			G.target = fire_turf.active_hotspot
+	if(!istype(fire_turf) || !fire_turf.active_hotspot)
 		return GOAL_STEP_SUCCESS //already out - someone/something else got it, or it burned itself out
-	var/turf/fire_turf = get_turf(H)
-	if(!fire_turf)
-		return GOAL_STEP_SUCCESS
 	var/obj/item/extinguisher/E = bot.find_carried_tool(/obj/item/extinguisher)
 	if(!E)
 		bot_log(bot, "lost my extinguisher mid-fight somehow")
