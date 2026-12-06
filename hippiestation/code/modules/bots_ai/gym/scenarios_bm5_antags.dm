@@ -57,6 +57,7 @@
 /datum/bot_scenario/wizard_kit/next_target
 	name = "wizard: the nearest man in view is behind glass, so it goes for the next"
 	desc = "A man behind a window is the nearest the wizard can see, and nobody can get to him. Another stands further off on its own side. After the first goal fails it takes the other."
+	time_limit = 45 SECONDS //it waits BOT_ROBUST_WAIT_OUT (30 s) by somebody gone where it can't follow before it leaves them (goals/robust.dm)
 	layout = list(
 		"###########",
 		"#C...B.wA.#",

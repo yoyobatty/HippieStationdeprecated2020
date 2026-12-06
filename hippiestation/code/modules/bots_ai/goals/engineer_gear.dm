@@ -9,6 +9,9 @@
 
 /// How long an engineer leaves a piece of gear alone once there was none to be found.
 #define BOT_GEAR_NONE_REST (20 MINUTES)
+/// Trips for one piece of gear while it knows of another it can get to (wear_item): one that came back without it (a door it couldn't get
+/// through, somebody else took it first) sends it on to the next place it knows of, as anybody goes, not to the rest above.
+#define BOT_GEAR_TRIPS 3
 
 /datum/bot_brain
 	/// When engineer_gear_wanted() was last checked: the round-start gear check is made once in a while, not every tick.
@@ -81,8 +84,8 @@
 /datum/bot_step/wear_item
 	var/item_type
 	var/slot
-	/// Whether the fetch has been tried: one trip for it, then the step gives up.
-	var/fetch_attempted = FALSE
+	/// Trips made for it: another while it knows of one it can get to (BOT_GEAR_TRIPS at most), then the step gives up.
+	var/fetch_tries = 0
 
 /datum/bot_step/wear_item/execute(datum/bot_brain/bot)
 	if(bot.is_wearing(item_type, slot))
@@ -91,13 +94,30 @@
 	if(I)
 		return bot.wear(I, slot) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 	var/obj/item/path = item_type
-	if(fetch_attempted)
-		bot_log(bot, "couldn't find [initial(path.name)] anywhere I can get to")
-		LAZYSET(bot.gear_none_until, item_type, world.time + BOT_GEAR_NONE_REST)
-		return GOAL_STEP_FAIL
-	fetch_attempted = TRUE
-	bot_log(bot, "going to get [initial(path.name)] to wear")
-	if(bot.suspend_goal_for(new /datum/bot_goal/acquire_tool(item_type)))
+	var/datum/bot_goal/acquire_tool/fetch = new(item_type)
+	if(fetch_tries)
+		// The trip came back without it. Another it knows of and can get to (resolve_typed_target(), acquire_tool.dm: the source that just
+		// failed is left alone a minute or two) is the next trip, as anybody goes on to the next place: Bot Shift night23 crew 100's
+		// engineers found tech storage's pair behind a heads-only door and left gloves alone for the rest below, 20 minutes, with three
+		// pairs in Engineering; crew 120's went for a pair a coworker had just taken.
+		if(fetch_tries >= BOT_GEAR_TRIPS || !fetch.resolve_typed_target(bot))
+			bot_log(bot, "couldn't find [initial(path.name)] anywhere I can get to")
+			LAZYSET(bot.gear_none_until, item_type, world.time + BOT_GEAR_NONE_REST)
+			return GOAL_STEP_FAIL
+		bot_log(bot, "no [initial(path.name)] to be had there - going to another I know of")
+	else
+		// Only to a place it knows holds one. acquire_tool's fallback when it knows of none, a toolbox or any tool lying about, is for a
+		// job that wants a tool: Bot Shift night25 crew 40's officer, no officer's locker on that map, set off for the Chief Engineer's
+		// toolbox for a security belt. Asked about instead, as anybody asks.
+		bot.glance_at_items()
+		if(!fetch.resolve_typed_target(bot))
+			bot.ask_where(item_type)
+			bot_log(bot, "couldn't find [initial(path.name)] anywhere I can get to")
+			LAZYSET(bot.gear_none_until, item_type, world.time + BOT_GEAR_NONE_REST)
+			return GOAL_STEP_FAIL
+		bot_log(bot, "going to get [initial(path.name)] to wear")
+	fetch_tries++
+	if(bot.suspend_goal_for(fetch))
 		return GOAL_STEP_PENDING
 	LAZYSET(bot.gear_none_until, item_type, world.time + BOT_GEAR_NONE_REST) //nowhere to look: the same as having looked
 	return GOAL_STEP_FAIL

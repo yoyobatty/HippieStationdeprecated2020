@@ -165,6 +165,11 @@ GLOBAL_LIST_INIT(bot_assistant_lathe_wants, list(
 					var/datum/bot_goal/acquire_item_type/fetch = new
 					fetch.item_type = sheet_type
 					fetch.lawful = TRUE
+					// Sheets lie about most departments, behind doors this bot has no business opening, and the ones it may walk up to
+					// can be further off than six others: the Quartermaster at Cargo's autolathe knew of 18 stacks of metal and tried the
+					// nearest 6, every one behind another department's door, and gave up 8 times (Bot Shift night25 crew 80; the
+					// Auxiliary Tool Storage's, maintenance access, was further off).
+					fetch.lawful_tries = 16
 					return bot.suspend_goal_for(fetch) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 				if(!H.Adjacent(L))
 					return step.go_to(bot, L)

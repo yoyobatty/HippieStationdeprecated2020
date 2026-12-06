@@ -89,6 +89,12 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 	var/mob/living/carbon/human/bot
 	var/datum/bot_brain/brain
 	var/goal_attempts = 0
+	/// In issue_goal(), which can sleep in a route search: see issue_goal_once()
+	var/issuing_goal = FALSE
+	/// start() is past spawn_bot(), post_spawn() and all: the judge starts on the run then (bot_gym_judge()). It started once the brain
+	/// existed, and a setup that sleeps (the Ripley's climb in, 1 s alone and 3.8 s in a full gym's crowd) had its goal asked for before
+	/// it was done: the miner went on foot and its plate went on its suit (2 of the night's 14 full gyms, night 2026-12-05).
+	var/spawned = FALSE
 	var/result = BOT_GYM_PENDING
 	var/fail_reason
 	var/start_time
@@ -172,6 +178,15 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 
 /datum/bot_scenario/proc/log_line(msg)
 	transcript += "[(world.time - start_time) / 10]s: [msg]"
+
+/// The air build() laid, laid again: for a setup() that puts up walls between air and no air. A full gym builds every arena before it starts
+/// any (8 to 10 s), and what was to be walled off had the air by then (the dig-for-air scenario, night 2026-12-06).
+/datum/bot_scenario/proc/reset_arena_air()
+	for(var/char in markers)
+		for(var/turf/open/floor/F in markers[char])
+			F.air.parse_gas_string(char == "v" ? "TEMP=2.7" : OPENTURF_DEFAULT_ATMOS)
+			F.update_visuals()
+			SSair.add_to_active(F)
 
 // ---------------------------------------------------------------------------------------------
 // Arena building
@@ -351,11 +366,31 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 	if(!spawn_bot())
 		result = BOT_GYM_FAIL
 		return
+	spawned = TRUE
 	var/list/held = list()
 	for(var/obj/item/I in bot.held_items)
 		held += "[I]"
 	log_line("bot spawned: [held.len ? english_list(held) : "nothing"] in hands, urgency [bot_urgency_name(brain.get_urgency())]")
+	issue_goal_once()
+
+/// issue_goal(), one at a time. A goal's target or a duty's try_start() can sleep in a route search, seconds on a loaded server, and tick()
+/// saw the bot idle meanwhile and issued it again: a full gym's crowd had the hull duty started twice at once, both past its five-minute
+/// rest before either gave up and set it, and two give-ups on one hole 0.75 s apart (night 2026-12-05). The brain's own duty loop sets a
+/// duty's next look before asking it (run_duties()).
+/datum/bot_scenario/proc/issue_goal_once()
+	if(issuing_goal)
+		return
+	issuing_goal = TRUE
 	issue_goal()
+	issuing_goal = FALSE
+
+/// What the brain's own look sees to before any errand, starting nothing while it lasts: down (process() returns while incapacitated()), or
+/// keeping clear of a sparking machine (try_step_from_sizzle(), bot_hazards.dm, which drops the goal in hand). tick() issued the duty again
+/// every second through both: a scientist rolling out a fire started on three machines in three seconds, each given up at once, and one
+/// keeping clear of a sparking lathe walked back to it and away again seven times, the scenario's ten tries gone (night 2026-12-05).
+/datum/bot_scenario/proc/bot_seeing_to_itself()
+	var/mob/living/L = brain.owner
+	return L.IsStun() || L.IsParalyzed() || L.IsUnconscious() || world.time < brain.sizzle_until
 
 /datum/bot_scenario/proc/issue_goal()
 	goal_attempts++
@@ -391,8 +426,8 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 		return
 	// Not while a finished goal's next link is a tick away (continue_goal_chain()), as handle_wander() waits too: the duty started twice at
 	// once, and the one that lost thought the round's printing was done (the keen engineer never printed the recharger's capacitor)
-	if(brain && !QDELETED(brain.owner) && brain.state == BOT_STATE_WANDER && !brain.current_goal && !brain.goal_chain_pending && goal_attempts < max_goal_attempts) //a body that's gone (the kill and vanish modes, or a blast) is nobody to give an errand
-		issue_goal()
+	if(brain && !QDELETED(brain.owner) && brain.state == BOT_STATE_WANDER && !brain.current_goal && !brain.goal_chain_pending && goal_attempts < max_goal_attempts && !issuing_goal && !bot_seeing_to_itself()) //a body that's gone (the kill and vanish modes, or a blast) is nobody to give an errand
+		issue_goal_once()
 
 /// The forbidden tells this run showed, as text, or null.
 /datum/bot_scenario/proc/robotic_tells()
@@ -456,6 +491,18 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 	markers = list()
 	placed = list()
 
+/// No gravity in this arena, whatever else is on its map level: has_gravity() (areas.dm) gives an area with none the gravity of any generator
+/// on the level, and in a full gym two other scenarios put one on the arenas' one level. With one on, the zero-g arena had gravity and its bot
+/// walked to the goal (4 of the night's 14 full gyms, night 2026-12-05). The floors say no gravity themselves; release_run() lets them go.
+/datum/bot_scenario/proc/weightless_arena()
+	arena_area.has_gravity = FALSE
+	for(var/turf/open/T in arena_area)
+		RegisterSignal(T, COMSIG_TURF_HAS_GRAVITY, PROC_REF(no_gravity_here))
+
+/datum/bot_scenario/proc/no_gravity_here(turf/source, atom/asker, list/gravs)
+	SIGNAL_HANDLER
+	gravs += 0
+
 /// Robotic tells recorded by telemetry (bot_telemetry.dm) during the run, e.g. " [tool_not_in_hand=2]".
 /datum/bot_scenario/proc/believability_text()
 	if(!brain || !length(brain.telemetry_flags))
@@ -518,6 +565,12 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 		sleep(1 SECONDS)
 	bot_gym_wait_for_timers()
 	log_world("BOT GYM: round state [SSticker.current_state], starting scenarios")
+	// Each server its own dice (run_bot_gym.sh gives the seed): started in the same second, the servers all had the one seed, BYOND's from the
+	// clock, and a scenario repeated over two servers ran the same way on both, every roll alike (night 2026-12-05: 14 runs, 7 identical pairs)
+	var/seed = text2num(world.params["bot-gym-seed"])
+	if(seed)
+		rand_seed(seed)
+		log_world("BOT GYM: dice seeded [num2text(seed, 12)]")
 	fdel(bot_gym_results_dir()) //a last run's transcripts
 	if(world.params["bot-gym-boot-profile"]) //what the boot cost, proc by proc (hippie_prof.dll, on from the profiler's init)
 		text2file(SSprofiler.engine == "hippie" ? hippie_prof("dump") : world.Profile(PROFILE_REFRESH, format = "json"), "[bot_gym_results_dir()]boot_profile.json")
@@ -579,11 +632,21 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 				next_judge = world.time + 1 SECONDS
 				bot_gym_judge(active)
 	log_world("BOT GYM: [length(active)] scenario\s started in [(world.time - dispatch_started) / 10]s")
-	var/deadline = world.time + 10 MINUTES
+	// Past the longest time limit with room to judge it: at 10 minutes flat the Ambrosia Gaia capstone (600 s) was cut off at 597 s and
+	// reported unfinished, not timed out
+	var/longest = 0
+	for(var/datum/bot_scenario/S as anything in active)
+		longest = max(longest, S.time_limit)
+	var/deadline = world.time + max(10 MINUTES, longest + 30 SECONDS)
 	var/list/load = list("seconds" = 0, "sum" = 0, "peak" = 0, "over" = 0)
 	while(world.time < deadline)
 		sleep(1 SECONDS)
 		bot_gym_sample_load(load)
+		// The hazard map is redrawn by the bots' looks, which a scripted bot stood about doesn't take (bot_brain.dm process()): with only
+		// scripted bots on the server a fire's marks stayed after the fire, and routes went round floor that wasn't burning. On the
+		// station somebody's always about to (night 2026-12-06).
+		if(world.time >= GLOB.bot_hazards_refresh_at)
+			bot_refresh_hazards()
 		if(!bot_gym_judge(active))
 			break
 	if(profile_scenarios)
@@ -647,7 +710,7 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 /proc/bot_gym_judge(list/datum/bot_scenario/active)
 	. = 0
 	for(var/datum/bot_scenario/S in active)
-		if(S.brain && !S.judging && S.result == BOT_GYM_PENDING)
+		if(S.spawned && !S.judging && S.result == BOT_GYM_PENDING)
 			INVOKE_ASYNC(S, TYPE_PROC_REF(/datum/bot_scenario, judge))
 		if(S.result == BOT_GYM_PENDING)
 			.++

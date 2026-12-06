@@ -236,6 +236,10 @@
 
 /datum/bot_scenario/blocked_mule_in_the_way/post_spawn()
 	cart = new(first_marker("m"))
+	// Its own AI off: the mode check() sets is what's tested. The route search yields across ticks, and in a full gym's crowd the cart's own
+	// go at its route (process_bot(), mulebot.dm) turned it from blocked to waiting for a route in the middle of one (the g58 full gym, night
+	// 2026-12-06): the search found the tile open.
+	cart.toggle_ai(AI_OFF)
 
 /datum/bot_scenario/blocked_mule_in_the_way/make_goal()
 	return null
@@ -259,6 +263,16 @@
 /datum/bot_scenario/blocked_mule_in_the_way/release_run()
 	qdel(cart)
 
+// Tonight's g45 full gym (night 2026-12-05): a route went through the blocked MULE.
+/datum/bot_scenario/blocked_mule_in_the_way/made_after_a_route
+	name = "mule: a MULE made in a hall after a route was planned across it is walked round too"
+	desc = "As the blocked MULE, with a route across the hall planned before the MULE is made on the spot (one built and set down, or one a scenario places): the path engine's picture has the tile as open floor, and the MULE's arrival has to reach it."
+
+/datum/bot_scenario/blocked_mule_in_the_way/made_after_a_route/post_spawn()
+	var/datum/bot_brain/B = bot.bot_brain
+	log_line("route before the MULE: [length(B.try_path_to_no_climb(first_marker("G"), B.route_card()))] tiles") //the hall pictured, nothing on it
+	..()
+
 // ---------------------------------------------------------------------------------------------
 // Two people walking towards each other in a hall (bm5_ev1 run8: 1,600 bumps a shift, a sorry for a quarter of them)
 // ---------------------------------------------------------------------------------------------
@@ -276,12 +290,20 @@
 	time_limit = 20 SECONDS
 	var/mob/living/carbon/human/other
 	var/turf/start_of_other
+	var/other_sent = FALSE
 
 /datum/bot_scenario/two_walkers_meet_in_a_corridor/post_spawn()
 	start_of_other = first_marker("e")
 	other = second_bot(start_of_other, "Mo Pell")
-	other.bot_brain.assign_goal(new /datum/bot_goal/walk_up_to(get_turf(bot)))
 	..()
+
+// The other sets off as this one does. Sent off at spawn, it set off 1.25 s before this one's goal came in a full gym's crowd (the g58 one,
+// night 2026-12-06), and walked the corridor into this one still stood at its start.
+/datum/bot_scenario/two_walkers_meet_in_a_corridor/issue_goal()
+	..()
+	if(!other_sent && brain.current_goal)
+		other_sent = TRUE
+		other.bot_brain.assign_goal(new /datum/bot_goal/walk_up_to(get_turf(bot)))
 
 /datum/bot_scenario/two_walkers_meet_in_a_corridor/make_goal()
 	return new /datum/bot_goal/walk_up_to(start_of_other)
@@ -683,6 +705,7 @@
 	name = "fire: the safety comes off and the spray comes a beat after, not in the same instant"
 	desc = "An Atmospheric Technician with an extinguisher in its hand and the safety on goes to a fire. Switching the safety off and the first spray are two inputs, at least a third of a second apart."
 	kit_hands = list(/obj/item/extinguisher/gym_timed)
+	var/next_note = 0
 
 /// More plasma every look than the usual few moles: the fire has to be there a second and a half after the bot reaches it, as a real fire is.
 /datum/bot_scenario/fixes1112/heat_fire/paced_spray/keep_it_burning()
@@ -692,6 +715,21 @@
 		if(!T.density)
 			burning += T
 	start_fire(burning, 15)
+
+/// Once a fight is called done with nothing sprayed, what the brain has to go on, every 2 s: in the g50 full gym (night 2026-12-05) the bot
+/// walked about past the fire for the 20 s left after one, with nothing in its log
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/proc/note_after_the_fight()
+	if(!brain || world.time < next_note || !bot_transcript_said("goal /datum/bot_goal/fight_fire succeeded"))
+		return
+	next_note = world.time + 2 SECONDS
+	var/flames = 0
+	for(var/obj/effect/hotspot/F in arena_area)
+		flames++
+	var/in_sight = 0
+	for(var/obj/effect/hotspot/F in view(7, bot))
+		in_sight++
+	var/obj/effect/hotspot/H = brain.find_active_fire()
+	log_line("after the fight: [flames] flames in the arena, [in_sight] in sight, [length(SSair.hotspots)] on the server, nearest it knows of [H ? bot_coord(get_turf(H)) : "none"], areas known [LAZYLEN(brain.fires_known)], on fire [bot.on_fire], health [round(bot.health)], state [brain.state], goal [brain.current_goal?.type], chain [brain.goal_chain_pending], weighing [brain.resolving_goal_until > world.time]")
 
 /datum/bot_scenario/fixes1112/heat_fire/paced_spray/check()
 	if(bot_lost())
@@ -704,6 +742,7 @@
 		fail_reason = "the test isn't testing: no extinguisher on it"
 		return BOT_GYM_FAIL
 	if(isnull(E.first_spray_at))
+		note_after_the_fight()
 		return BOT_GYM_PENDING
 	if(isnull(E.safety_off_at))
 		fail_reason = "the test isn't testing: sprayed without switching the safety"
@@ -712,6 +751,88 @@
 		fail_reason = "sprayed [(E.first_spray_at - E.safety_off_at) / 10] s after switching the safety off"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// The safety test above failed in a full gym's crowd in 10 of the night's 17 full gyms (night 2026-12-05): the flame the bot chose was gone
+// when it reached its spray spot, and it took that for the fire out while the tile still burned.
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/flame_remade
+	name = "fire: a burning tile whose flame is made again every moment is sprayed, not taken for out"
+	desc = "As the safety test, with the flame on each burning tile made again every fifth of a second while the tile burns, as a fire dying back and catching again tile by tile makes it. The flame the bot chose is gone by the time it reaches its spray spot; the tile still burns, and it sprays."
+	var/remake_timer
+
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/flame_remade/post_spawn()
+	..()
+	remake_timer = addtimer(CALLBACK(src, PROC_REF(remake_flames)), 2, TIMER_LOOP | TIMER_STOPPABLE)
+
+/// Every burning tile in the arena gets a new flame: the old one deleted and the tile lit again at once, so it never stops burning.
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/flame_remade/proc/remake_flames()
+	if(!arena_area)
+		return
+	for(var/turf/open/T in arena_area)
+		if(T.active_hotspot)
+			qdel(T.active_hotspot)
+			T.hotspot_expose(1000, 500)
+
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/flame_remade/release_run()
+	deltimer(remake_timer)
+	remake_timer = null
+	return ..()
+
+// The g50 full gym (night 2026-12-05): the tile the atmos tech came to spray had gone out as it got there, and for the 20 s left it walked
+// about past the fire still burning beside it.
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/next_fire_on
+	name = "fire: the tile it came to spray goes out as it gets there, and it goes on to the fire still burning"
+	desc = "Two fires in the room. The one the bot goes for goes out as it reaches its spray spot; the other burns on. It takes the other one on and sprays it."
+	layout = list(
+		"################",
+		"#..............#",
+		"#.B.......O...P#",
+		"#..............#",
+		"################")
+	/// The tile the goal chose, put out as the bot got two tiles off it
+	var/turf/open/put_out
+
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/next_fire_on/post_spawn()
+	..()
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(bot_moved))
+
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/next_fire_on/keep_it_burning()
+	var/turf/open/far = first_marker("P")
+	start_fire(list(far), 15)
+	var/turf/open/near = first_marker("O")
+	if(!put_out && !near.active_hotspot)
+		start_fire(list(near), 15)
+
+/// Two tiles off the tile its goal chose, that tile and the ones round it go out for good (no plasma left), the far fire's side left be.
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/next_fire_on/proc/bot_moved(atom/movable/source)
+	SIGNAL_HANDLER
+	if(put_out || !brain)
+		return
+	var/datum/bot_goal/fight_fire/G = brain.current_goal
+	if(!istype(G) || !G.fire_turf || get_dist(bot, G.fire_turf) > 2)
+		return
+	put_out = G.fire_turf
+	var/turf/far = first_marker("P")
+	for(var/turf/open/T in range(1, put_out))
+		if(get_dist(T, far) <= 1)
+			continue
+		T.air.moles[/datum/gas/plasma] = 0
+		T.air_update_turf()
+		if(T.active_hotspot)
+			qdel(T.active_hotspot)
+	log_line("put out [bot_coord(put_out)]; the fire at [bot_coord(far)] burns on")
+
+// The g52a full gym (night 2026-12-05): the atmos tech came out of a fight alight in its atmos hardsuit, which keeps fire out, and was stood
+// down from the fire for being alight.
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/alight_in_the_suit
+	name = "fire: alight in a suit the fire can't get through, the firefighter still takes the fire on"
+	desc = "The safety test's atmos tech, set alight in its atmos hardsuit before it sees the fire. The suit keeps the fire out, so it doesn't roll; it goes on to the fire and sprays it."
+
+/datum/bot_scenario/fixes1112/heat_fire/paced_spray/alight_in_the_suit/post_spawn()
+	..()
+	bot.adjust_fire_stacks(10)
+	bot.IgniteMob()
+	log_line("alight: [bot.on_fire], thermal protection [bot.get_thermal_protection()]")
+
 
 // ---------------------------------------------------------------------------------------------
 // Genetics: a monkey dragged out of the pen (bm5_ev1 run9, Emery Haldane: five give-ups at the pen in a minute)

@@ -403,6 +403,19 @@
 	smash()
 	return bot_get_wanted_entry(vandal) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+// The night's full gyms (night 2026-12-05): the officer came by between two of the crewman's looks round, and it never told them.
+/datum/bot_scenario/radio_call/down/stops_by
+	name = "radio: with telecomms down, an officer who stops by for a moment is told the call that didn't get out"
+	desc = "As above, with the officer beside it for a second or two and then gone. Somebody with news for Security tells an officer who comes by, not only one still there at its next look round, every five to seven seconds."
+	var/officer_left = FALSE
+
+/datum/bot_scenario/radio_call/down/stops_by/check()
+	. = ..()
+	if(. == BOT_GYM_PENDING && officer_came && !officer_left && world.time >= called_at + 5.5 SECONDS)
+		officer_left = TRUE
+		officer.forceMove(first_marker("O"))
+		log_line("the officer goes on")
+
 // ---------------------------------------------------------------------------------------------
 // The door's request (alt-click, hippiestation airlock.dm)
 // ---------------------------------------------------------------------------------------------

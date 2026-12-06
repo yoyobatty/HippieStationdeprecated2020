@@ -8,6 +8,11 @@
 
 /// When a head of staff calls it a day, picked once a round. -1 is never: a Bot Shift and the Bot Gym end when they say.
 GLOBAL_VAR_INIT(bot_shift_ends_at, 0)
+
+/datum/bot_scenario
+	/// The shift's end its bot calls the shuttle by (reason_to_call_shuttle()): the gym's "never" unless the scenario sets it. A run beside
+	/// others doesn't go by the server's; a station-wide one, alone on the server, does.
+	var/shift_ends_at = -1
 /// How long the comms console can be out, once somebody has said so, before Central Command acts.
 #define BOT_COMMS_DOWN_WAIT (10 MINUTES)
 /// When a head of staff first found it couldn't call the shuttle.
@@ -92,7 +97,11 @@ GLOBAL_LIST_INIT(bot_shuttle_called_lines, list(
 	var/obj/docking_port/mobile/emergency/E = SSshuttle.emergency
 	if(!gym_run && (!E || E.mode != SHUTTLE_IDLE))
 		return null
-	var/ends_at = bot_shift_end_time()
+	// A gym run beside others goes by its own shift end (the gym's "never" unless its scenario sets it). The server's, set to now by a shuttle
+	// scenario in one arena, had every arena's bots take the dead counted across all of them for a reason to call the shuttle that couldn't
+	// wait: a patient left the operating table, a chaplain its service, a powergamer the nanite chamber, for a call they then couldn't make
+	// (13 of the night's 25 full gyms, night 2026-12-06). A station-wide run is alone on the server and goes by the server's.
+	var/ends_at = (gym_run && !gym_run.station_wide) ? gym_run.shift_ends_at : bot_shift_end_time()
 	if(ends_at == -1)
 		return null
 	if(GLOB.bot_engine_loose_called && bot_loose_engine())

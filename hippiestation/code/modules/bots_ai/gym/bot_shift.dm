@@ -1219,7 +1219,9 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	if(!botanist)
 		return
 	for(var/obj/machinery/hydroponics/tray in GLOB.machines)
-		if(!botanist.is_workplace_tray(tray))
+		// the bay's trays wherever the botanist is: is_workplace_tray() wants the botanist's z, and the report is written with the crew
+		// gone on the shuttle, so it said "0 of 0 trays" for a bay of 15 (Bot Shift night9, 2026-12-05)
+		if(!is_station_level(tray.z) || !botanist.is_workplace_tray(tray, TRUE))
 			continue
 		.[2]++
 		if(tray.myseed && !tray.dead)

@@ -155,7 +155,10 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
 /datum/bot_step/staged/execute(datum/bot_brain/bot)
-	if(!bot.current_goal || ++actions > 120)
+	if(!bot.current_goal)
+		return GOAL_STEP_FAIL
+	if(++actions > 120)
+		bot_log(bot, "[bot.current_goal.type]: a hundred and twenty looks at stage [stage], given up")
 		return GOAL_STEP_FAIL
 	return bot.current_goal.staged_work(bot, src)
 
@@ -278,6 +281,13 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			return M
 	return null
 
+/// A sink in the lab to fill a beaker at, within 30 tiles: any of them, not only the first one in range.
+/datum/bot_brain/proc/lab_sink()
+	for(var/obj/structure/sink/S in range(30, owner))
+		if(in_xenobiology(S))
+			return S
+	return null
+
 /// The stages, in the order a player does them with two hands: the reagent first (a beaker through the grinder, no extract in the way),
 /// then the dropper, drawn from the beaker, and only then the extract, set down at the bot's feet for the dropper. Taken in the order
 /// extract, beaker, sheet, dropper it needed three things in two hands: the bot set one down to pick the next up and went back for it,
@@ -309,14 +319,22 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			var/obj/item/reagent_containers/glass/beaker/ready = bot.lab_beaker_with(reagent)
 			if(ready)
 				return step.fetch(bot, ready) //one left lying about with plasma in it already (its own, put down while the hands were full, or somebody's)
+			// Water (for glass) is filled at the lab's sink. With none, the extract's own reagent does instead, plasma for metal: given water
+			// with a lathe short of glass, a metal extract had an empty beaker fetched for it, nowhere to fill it, and was given up (the g58
+			// full gym, night 2026-12-06).
+			var/obj/structure/sink/S = (reagent == /datum/reagent/water) ? bot.lab_sink() : null
+			var/own_reagent = GLOB.bot_extract_reagents[extract.type]
+			if(reagent == /datum/reagent/water && !S && own_reagent && own_reagent != reagent)
+				reagent = own_reagent
+				bot_log(bot, "XENO: no sink in the lab for water - [extract] gets [own_reagent == /datum/reagent/toxin/plasma ? "plasma" : "its own reagent"] instead")
+				return step.again(bot, 1)
 			if(reagent != /datum/reagent/water)
 				return grind_plasma(bot, step)
 			var/obj/item/reagent_containers/glass/beaker/B = bot.empty_beaker()
 			if(!B)
 				B = bot.lab_item(/obj/item/reagent_containers/glass/beaker, TRUE)
 				return B ? step.fetch(bot, B) : GOAL_STEP_FAIL
-			var/obj/structure/sink/S = locate() in range(30, H)
-			if(!S || !bot.in_xenobiology(S))
+			if(!S)
 				return GOAL_STEP_FAIL
 			if(!H.Adjacent(S))
 				return step.go_to(bot, S)

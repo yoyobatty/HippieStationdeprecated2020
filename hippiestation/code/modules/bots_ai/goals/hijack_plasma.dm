@@ -23,6 +23,9 @@
 	var/hijack_lit = FALSE
 	/// Fire closets it's been to (REF): one that came up empty isn't gone back to (batch hj4: the same one four times)
 	var/list/hijack_closets_tried
+	/// Walks an officer's set out on to its post aboard the docked shuttle (shuttle_guard_spot()) without getting there: at two it
+	/// takes a seat instead
+	var/shuttle_guard_walks = 0
 
 /// Its hijack kit: a fire suit and a helmet for the heat, a lighter. TRUE when it has all three on it.
 /datum/bot_brain/proc/hijack_kit_missing()
@@ -337,18 +340,60 @@
 /// is the defenders' call, apex/defenders.dm). One officer to a door.
 GLOBAL_LIST_EMPTY(bot_shuttle_guards)
 
-/// A tile by a shuttle airlock no other officer holds: where an officer stands aboard.
+/// The tile just inside one of the docked shuttle's boarding airlocks that no other officer holds: where an officer stands aboard.
+/// Bot Shift night25 crew 100: any airlock aboard would do and the first open tile about it was taken; the birdboat docked turned a
+/// quarter, and the first one about its bridge door (command access) was inside the bridge. The officer had no way in and gave the
+/// walk up four times. Now a boarding airlock only, the tile in past it, and two walks there that never arrive end it.
 /datum/bot_brain/proc/shuttle_guard_spot()
 	var/obj/docking_port/mobile/emergency/E = SSshuttle.emergency
 	if(!E?.shuttle_areas || !is_security_job() || is_bot_traitor())
 		return null
+	if(shuttle_guard_walks >= 2) //no way to its post: the door's another officer's to take, and it sits down
+		for(var/door_ref in GLOB.bot_shuttle_guards)
+			if(GLOB.bot_shuttle_guards[door_ref] == src)
+				GLOB.bot_shuttle_guards -= door_ref
+				bot_log(src, "no way to my post by the shuttle's door: taking a seat")
+		return null
 	for(var/area/A in E.shuttle_areas)
 		for(var/obj/machinery/door/airlock/D in A)
-			var/datum/bot_brain/other = GLOB.bot_shuttle_guards[REF(D)]
-			if(other && other != src && !QDELETED(other.owner) && other.owner.stat == CONSCIOUS)
+			var/inward = bot_shuttle_boarding_dir(D, E.shuttle_areas)
+			if(!inward || shuttle_entrance_held(D))
 				continue
-			for(var/turf/open/T in orange(1, D))
-				if(T.loc == A && !is_blocked_turf(T, TRUE) && !(locate(/obj/machinery/door) in T))
-					GLOB.bot_shuttle_guards[REF(D)] = src
-					return T
+			var/turf/T = bot_shuttle_inside_tile(D, inward, E.shuttle_areas)
+			if(T)
+				GLOB.bot_shuttle_guards[REF(D)] = src
+				return T
+	return null
+
+/// Whether another officer, up and about, holds D or an airlock beside it: a pair side by side is one way in, and one officer's.
+/datum/bot_brain/proc/shuttle_entrance_held(obj/machinery/door/airlock/D)
+	for(var/obj/machinery/door/airlock/beside in range(1, D))
+		var/datum/bot_brain/other = GLOB.bot_shuttle_guards[REF(beside)]
+		if(other && other != src && !QDELETED(other.owner) && other.owner.stat == CONSCIOUS)
+			return TRUE
+	return FALSE
+
+/// The way in from a shuttle airlock that boards it (the dock outside it: a floor off the shuttle, not space), or null for one
+/// inside it or out to space.
+/proc/bot_shuttle_boarding_dir(obj/machinery/door/airlock/D, list/shuttle_areas)
+	for(var/dir in GLOB.cardinals)
+		var/turf/out = get_step(D, dir)
+		if(out && !shuttle_areas[out.loc] && !isspaceturf(out) && !isclosedturf(out))
+			return turn(dir, 180)
+	return null
+
+/// The first tile in from a boarding airlock D, past the inner airlock and the chamber between if it has them: open, aboard and clear,
+/// or null.
+/proc/bot_shuttle_inside_tile(obj/machinery/door/airlock/D, inward, list/shuttle_areas)
+	var/turf/T = get_turf(D)
+	for(var/i in 1 to 4)
+		T = get_step(T, inward)
+		if(!isopenturf(T) || !shuttle_areas[T.loc])
+			return null
+		if(locate(/obj/machinery/door) in T) //the inner airlock
+			continue
+		var/turf/next = get_step(T, inward)
+		if(next && (locate(/obj/machinery/door) in next)) //the chamber between the two
+			continue
+		return is_blocked_turf(T, TRUE) ? null : T
 	return null

@@ -189,6 +189,20 @@
 	var/obj/item/melee/baton/cattleprod/P = locate() in bot.held_items
 	if(P && !P.cell)
 		P.cell = new /obj/item/stock_parts/cell/high(P)
+	// Where the prod goes, and what took it: 4 of the night's 25 full gyms had it gone from the bot as the suit's first punch landed
+	// ("no usable baton (none on me)", night 2026-12-06).
+	if(P)
+		RegisterSignal(P, COMSIG_MOVABLE_MOVED, PROC_REF(prod_moved))
+
+/datum/bot_scenario/griefed/suit/kit/prod/proc/prod_moved(obj/item/source)
+	SIGNAL_HANDLER
+	var/list/chain = list()
+	var/callee/c = caller
+	while(c && length(chain) < 8)
+		var/p = "[c.proc]"
+		chain += copytext(p, findlasttext(p, "/") + 1)
+		c = c.caller
+	log_line("the prod moved to [source.loc] at [bot_coord(get_turf(source))]: [jointext(chain, " < ")]")
 
 /datum/bot_scenario/griefed/suit/kit/prod/grief()
 	keep_at_it("punch_bot", 20)
@@ -200,6 +214,25 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	return bot_transcript_has("stunning [griefer] with") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// The one above failed in 5 of the night's 40 full gyms: the suit's punch now and then knocks the bot down, and the fall drops what's in
+// its hands. The bot never went back for the prod (night 2026-12-06).
+/datum/bot_scenario/griefed/suit/kit/prod/knocked_down
+	name = "nanosuit: knocked down by the first punch, the stunprod falls from its hand, and it's picked back up and used"
+	desc = "As the one above, the first punch a knockdown (the suit's punch past the stun threshold does that): the fall drops the prod, and it's taken back up off the floor and used."
+	var/floored_it = FALSE
+
+/datum/bot_scenario/griefed/suit/kit/prod/knocked_down/punch_bot()
+	if(!floored_it)
+		floored_it = TRUE
+		bot.Knockdown(40) //as a punch past the stun threshold does (species.dm harm()): the fall drops what's in its hands
+	return ..()
+
+/datum/bot_scenario/griefed/suit/kit/prod/knocked_down/check()
+	. = ..()
+	if(. == BOT_GYM_PASS && !bot_transcript_has("picking the stunprod back up"))
+		fail_reason = "SETUP: the prod never fell"
+		return BOT_GYM_FAIL
 
 /datum/bot_scenario/griefed/suit/kit/spear
 	name = "nanosuit: a spear's wielded two-handed against it"
@@ -369,10 +402,16 @@
 /datum/bot_scenario/griefed/suit/lance/check()
 	if(!bot || QDELETED(bot))
 		return BOT_GYM_FAIL
+	// The test is the drive. The one holding a lance is always in the blast's heavy ring, and each arm and leg is torn off on a one-in-four
+	// roll there, two at most (human/ex_act()): two lost is death, 7 of the night's 40 runs, whoever drives it (night 2026-12-06).
+	if(bot_transcript_has("driving the explosive lance") && griefer.getBruteLoss() + griefer.getFireLoss() >= 20)
+		if(bot.stat == DEAD)
+			log_line("died in the blast of the lance it drove in (two limbs off)")
+		return BOT_GYM_PASS
 	if(bot.stat == DEAD)
 		fail_reason = "killed itself with it"
 		return BOT_GYM_FAIL
-	return (bot_transcript_has("driving the explosive lance") && griefer.getBruteLoss() + griefer.getFireLoss() >= 20) ? BOT_GYM_PASS : BOT_GYM_PENDING
+	return BOT_GYM_PENDING
 
 /datum/bot_scenario/chem_brew/suit_grenade/toolbox
 	name = "chem: a suit grenade with no cable or screwdriver on it, so it fetches an electrical toolbox for both"

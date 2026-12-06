@@ -41,6 +41,8 @@
 /// How long a machine is left out of the upgrade rounds after a try at it was given up (a lathe fire under it, a locked door, a part that
 /// wouldn't go in), and after finding it can't be walked to by doors this ID opens (an SMES behind the engine's shielding on Meta).
 #define BOT_RND_MACHINE_REST (30 MINUTES)
+/// The same after a try given up to a fire on the bot itself (gave_up_to_fire()): back at it once the fire's out and down.
+#define BOT_RND_FIRE_REST (30 SECONDS)
 /// The same for a machine in another department that a plan found out of reach, and for a panel that couldn't be shut.
 #define BOT_RND_UNREACHABLE_REST (15 MINUTES)
 #define BOT_RND_PANEL_REST (10 MINUTES)
@@ -402,7 +404,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	if(!lathe)
 		// A lathe left unlinked by somebody's upgrade: the console's Sync sorts that out.
 		var/obj/machinery/computer/rdconsole/console = bot.find_rd_console()
-		if(console && !console.linked_lathe)
+		if(console && !console.linked_lathe && bot_sync_would_link_lathe(console))
 			return bot.assign_goal(new /datum/bot_goal/sync_console())
 		bot_log_verbose(bot, "R&D bench: no lathe to work at")
 		return FALSE
@@ -465,7 +467,9 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		bot.upgrade_round = bot.plan_upgrade_round(rped)
 		bot.upgrade_round_fitting = FALSE
 		if(!length(bot.upgrade_round))
-			if(length(bot_rped_junk(rped)) || (rped in bot.owner.held_items))
+			// Junk alone only with an analyzer to put it through: with none in the lab, it was taken to the lathe and set down again on every
+			// look, nothing changed (gym, night 2026-12-05)
+			if((length(bot_rped_junk(rped)) && bot.find_analyzer()) || (rped in bot.owner.held_items))
 				return bot.assign_goal(new /datum/bot_goal/put_rped_back(rped))
 			bot_log_verbose(bot, "R&D bench: nothing worth an upgrade round (best researched tier [bot_best_researched_tier()])")
 			return FALSE
@@ -474,12 +478,17 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	if(!bot.upgrade_round_fitting)
 		var/list/to_print = bot.parts_still_to_print(bot.upgrade_round, rped, lathe)
 		if(length(to_print))
-			var/id = to_print[1]
 			// Only as much as the RPED will take. None, and it's off fitting what it has, which makes room: one more printed regardless was one
 			// more left on the tile that wouldn't go in (ev1204 run2)
 			var/room_left = bot_rped_room(rped) - bot_prints_waiting(lathe, /obj/item/stock_parts)
-			if(room_left >= 1 && bot.print_or_ask(lathe, SSresearch.techweb_design_by_id(id), min(to_print[id], room_left)))
-				return TRUE
+			// The first of the round the lathe can pay for, what it's short of asked for (print_or_ask()). It stopped at the first it couldn't:
+			// a phasic scanning module's silver, and the laser and the recharger's capacitor after it, both in reach, were never printed (gym,
+			// night 2026-12-05)
+			if(room_left >= 1)
+				for(var/id in to_print)
+					if(bot.print_or_ask(lathe, SSresearch.techweb_design_by_id(id), min(to_print[id], room_left)))
+						return TRUE
+			bot_log_verbose(bot, "R&D bench: [english_list(to_print)] not printed, [room_left < 1 ? "no room left in the RPED ([bot_rped_room(rped)] free, [bot_prints_waiting(lathe, /obj/item/stock_parts)] waiting)" : "the lathe's short"] - off fitting the round")
 		// Printed, or the silo's short: off round with what there is
 		bot.upgrade_round_fitting = TRUE
 	var/obj/machinery/M = bot.next_in_round(rped)
@@ -578,7 +587,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	return list(S)
 
 /datum/bot_goal/stock_lathe/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
+	bot.rnd_bench_blocked_until = world.time + bot.bench_give_up_rest(target)
 
 /// Fetches the stack, walks it to the machine, clicks. Runs again after each leg, from wherever things have got to.
 /datum/bot_step/feed_lathe
@@ -641,7 +650,16 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	bot.continue_goal_chain(CALLBACK(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/print_design/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
+	bot.rnd_bench_blocked_until = world.time + bot.bench_give_up_rest(target)
+
+/// The bench's rest after a goal of it given up: the usual two minutes, but a few seconds when it was flames, on the bot or about it or the
+/// machine, which are out in seconds where there's nothing to feed them. An engineer whose way to its techfab went through flames gave the
+/// print up at once, and the bench and its APC round rested two minutes, the whole of the gym's run, the flames out after four seconds
+/// (night 2026-12-06).
+/datum/bot_brain/proc/bench_give_up_rest(atom/at)
+	if(gave_up_to_fire() || bot_fire_about(owner) || (at && bot_fire_about(at)))
+		return BOT_RND_FIRE_REST
+	return BOT_RND_GIVE_UP_REST
 
 /// A printed part lying on the lathe's tile, the RPED's business. Cells and the rest of what gets left around aren't.
 /proc/bot_parts_to_collect(obj/machinery/M)
@@ -751,7 +769,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /// RPED to roll, and the round sat out two minutes for it (the full_rped gym's time-outs).
 /datum/bot_goal/collect_prints/on_give_up(datum/bot_brain/bot)
 	var/held_off = bot.owner.on_fire || !(bot.owner.mobility_flags & MOBILITY_PICKUP)
-	bot.rnd_bench_blocked_until = world.time + (held_off ? 15 SECONDS : BOT_RND_GIVE_UP_REST)
+	bot.rnd_bench_blocked_until = world.time + (held_off ? 15 SECONDS : bot.bench_give_up_rest(target))
 
 /datum/bot_step/paced/gather_print
 	max_clicks = 30
@@ -817,6 +835,12 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	// half hour kept it off the list of panels to shut as well (find_panel_left_open()), and a lathe with its panel off is no lathe at
 	// all: nothing printed or fitted for thirty minutes, and Sync pressed 41 times. It's shut next, and had another go at.
 	if(M.panel_open)
+		return
+	// Given up to a fire on itself, not to anything about the machine: an upgraded lathe malfunctions up to one print in eight, and the
+	// scientist fitting the machine beside it caught fire, dropped and rolled with the RPED, and wrote the machine off for half an hour. 13
+	// of the 14 upgrade scenarios that failed in tonight's full gyms ended so, the round never finished (night 2026-12-05).
+	if(bot.gave_up_to_fire())
+		LAZYSET(bot.upgrade_blocked, M, world.time + BOT_RND_FIRE_REST)
 		return
 	LAZYSET(bot.upgrade_blocked, M, world.time + BOT_RND_MACHINE_REST)
 
@@ -920,12 +944,15 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /// Panel open, RPED, panel shut, the three clicks a player makes.
 /datum/bot_step/paced/fit_upgrades
-	max_clicks = 8
+	max_clicks = 10
 	/// The RPED has been used on the open panel: what's left is shutting it.
 	var/fitted = FALSE
+	/// A sleeper it shut to get at the hatch, to open again after (finish()).
+	var/obj/machinery/sleeper/shut_sleeper
 
 /datum/bot_step/paced/fit_upgrades/start(datum/bot_brain/bot)
 	fitted = FALSE
+	shut_sleeper = null
 	return TRUE
 
 /datum/bot_step/paced/fit_upgrades/do_click(datum/bot_brain/bot)
@@ -936,6 +963,20 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	var/obj/item/storage/part_replacer/rped = bot.find_rped()
 	if(!driver || !rped)
 		return FALSE
+	// A sleeper stands open, as they start the shift, and its hatch won't come off till it's shut (Sleeper.dm screwdriver_act()): shut
+	// first, alt-click as a player does, and open again after (finish()). Bot Shift night24b crew 120: a scientist gave up on Medbay's
+	// three sleepers one after another, twelve seconds apart, and the next upgrade round put them on its list again.
+	var/obj/machinery/sleeper/S = M
+	if(istype(S) && S.state_open && !S.panel_open && !fitted)
+		if(S.occupant)
+			return FALSE
+		bot.owner.face_atom(S)
+		bot.telemetry_clicked(S)
+		S.AltClick(bot.owner)
+		if(S.state_open)
+			return FALSE
+		shut_sleeper = S
+		return TRUE
 	if(fitted)
 		if(!M.panel_open)
 			return FALSE
@@ -965,6 +1006,11 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	var/obj/item/screwdriver/driver = bot.find_carried_tool(/obj/item/screwdriver)
 	if(istype(M) && !QDELETED(M) && M.panel_open && driver && bot.owner.Adjacent(M))
 		bot.use_tool_on(driver, M)
+	if(shut_sleeper && !QDELETED(shut_sleeper) && !shut_sleeper.state_open && !shut_sleeper.panel_open && !shut_sleeper.occupant && bot.owner.Adjacent(shut_sleeper))
+		bot.owner.face_atom(shut_sleeper)
+		bot.telemetry_clicked(shut_sleeper)
+		shut_sleeper.AltClick(bot.owner) //open again, as it was
+	shut_sleeper = null
 	if(!fitted)
 		return GOAL_STEP_FAIL
 	if(!bot.gym_scripted && !bot.in_science(M) && prob(50))
@@ -1005,7 +1051,9 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /datum/bot_goal/close_panel/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.upgrade_blocked, target, world.time + BOT_RND_PANEL_REST)
+		// Given up to a fire on itself, as a fit can be (fit_upgrades/on_give_up()): the screwdriver couldn't be picked up for the roll, and
+		// the lathe, its panel off, was no lathe for ten minutes (gym, night 2026-12-05)
+		LAZYSET(bot.upgrade_blocked, target, world.time + (bot.gave_up_to_fire() ? BOT_RND_FIRE_REST : BOT_RND_PANEL_REST))
 
 /datum/bot_step/take_screwdriver
 	var/tried = FALSE
@@ -1030,6 +1078,15 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		bot.use_tool_on(driver, M)
 	return M.panel_open ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
+/// Whether the console's Sync would link a lathe (SyncRDevices(), research/rdconsole.dm): an unlinked protolathe within three tiles in
+/// sight of it, its panel shut. Sync doesn't link one with its panel off: with the only lathe so and its closing given up for now, the
+/// scientist went and pressed Sync every time it looked for work, and nothing changed (night 2026-12-05).
+/proc/bot_sync_would_link_lathe(obj/machinery/computer/rdconsole/console)
+	for(var/obj/machinery/rnd/production/protolathe/P in oview(3, console))
+		if(!P.linked_console && !P.disabled && !P.panel_open && P.console_link)
+			return TRUE
+	return FALSE
+
 /// The console's Sync button, for a lathe left unlinked by a panel coming open.
 /datum/bot_goal/sync_console
 	lawful = TRUE
@@ -1044,7 +1101,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	return list(S)
 
 /datum/bot_goal/sync_console/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
+	bot.rnd_bench_blocked_until = world.time + bot.bench_give_up_rest(target)
 
 /datum/bot_step/press_sync/execute(datum/bot_brain/bot)
 	var/obj/machinery/computer/rdconsole/C = bot.current_goal?.target
@@ -1083,7 +1140,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	return list(S)
 
 /datum/bot_goal/put_rped_back/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
+	bot.rnd_bench_blocked_until = world.time + bot.bench_give_up_rest(target)
 
 /// The department's destructive analyzer, linked up and not in the middle of anything.
 /datum/bot_brain/proc/find_analyzer()
@@ -1120,7 +1177,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/rnd_bench), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/switch_to_brped/on_give_up(datum/bot_brain/bot)
-	bot.rnd_bench_blocked_until = world.time + BOT_RND_GIVE_UP_REST
+	bot.rnd_bench_blocked_until = world.time + bot.bench_give_up_rest(target)
 
 /// Fetches each RPED in turn, then tips the plain one into the bluespace one: a click, the whole lot.
 /datum/bot_step/fill_brped
@@ -1441,6 +1498,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 #undef BOT_RND_GIVE_UP_REST
 #undef BOT_RND_NOTHING_TO_FIT_REST
 #undef BOT_RND_MACHINE_REST
+#undef BOT_RND_FIRE_REST
 #undef BOT_RND_UNREACHABLE_REST
 #undef BOT_RND_PANEL_REST
 #undef BOT_RND_PRINT_WAIT

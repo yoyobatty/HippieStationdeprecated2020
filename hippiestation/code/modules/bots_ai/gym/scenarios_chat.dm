@@ -35,6 +35,38 @@
 		var/rest = copytext(line, at + 6)
 		. += copytext(rest, 1, findtext(rest, "\""))
 
+// Tonight's full gyms (night 2026-12-05): another arena's alert back to green, and the scientist here said so on the radio before its answer.
+/datum/bot_scenario/announcement_elsewhere
+	name = "chat: an announcement made for another of the gym's arenas isn't answered on the radio here"
+	desc = "The speakers say the alert's back to green a second in and again a second later, as another arena's scenario has them do in a full gym, to a talkative bot with nothing to do. Every arena's bots heard every announcement, and a chat scenario judged by its bot's first line got the comment. Gym bots leave announcements be."
+	layout = list(
+		"#######",
+		"#B....#",
+		"#######")
+	time_limit = 16 SECONDS
+
+/datum/bot_scenario/announcement_elsewhere/issue_goal()
+	return
+
+/datum/bot_scenario/announcement_elsewhere/post_spawn()
+	..()
+	brain.gym_scripted = FALSE //a scripted bot doesn't comment
+	brain.sociability = 1
+	// The announcement alone (minor_announce()), as set_security_level() makes it: the alert itself is the server's, every arena's
+	for(var/delay in list(1 SECONDS, 2 SECONDS))
+		addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(minor_announce), "All threats to the station have passed.", "Attention! Security level lowered to green:"), delay)
+
+/datum/bot_scenario/announcement_elsewhere/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/comments = GLOB.bot_announcement_lines["alert_green"]
+	for(var/line in transcript)
+		for(var/comment in comments)
+			if(findtext(line, "said \";[comment]"))
+				fail_reason = "said \";[comment]\""
+				return BOT_GYM_FAIL
+	return world.time >= start_time + 15 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
 /datum/bot_scenario/chat/asked_what_doing
 	name = "chat: says what it's up to when asked by name"
 	desc = "A crew member two tiles away asks the bot by its first name what it's doing. It answers the question - not a stock \"you called?\" - after about as long as the answer takes to type."
@@ -417,6 +449,29 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	return bot_transcript_said("called for a medical") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// The one above failed in g85's full gym: another arena's Head of Personnel heard the bot call for a new ID (a gym bot has no card), and that
+// call held back every other for five minutes: told "she's dead!" a second later, it called nobody (night 2026-12-06). Here the HoP's in the
+// room, and the ID's asked for first.
+/datum/bot_scenario/chat/body_seen/after_id_call
+	name = "chat: told somebody's dead a moment after it asked the HoP for a new ID, it still calls Medical"
+	desc = "As the one above, with a Head of Personnel in the room and the bot asking for a new ID first: that call is the HoP's, and the body is still called in to Medical."
+
+/datum/bot_scenario/chat/body_seen/after_id_call/post_spawn()
+	..()
+	var/list/floors = markers["."]
+	var/mob/living/carbon/human/hop = stand_in(floors[length(floors)], "Pat Personnel")
+	hop.mind_initialize()
+	hop.mind.assigned_role = "Head of Personnel" //somebody to hear the ID call
+	call(brain, "call_for")(/datum/bot_request_kind/new_id, "HoP, I've lost my ID and I need a new one printed.")
+
+/datum/bot_scenario/chat/body_seen/after_id_call/check()
+	if(!bot_transcript_said("called for a new ID"))
+		if(world.time > start_time + 3 SECONDS)
+			fail_reason = "SETUP: the bot never called for a new ID (nothing tested)"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	return ..()
 
 // The user's Captain round (2026-11-10): twenty killed, and "who's alive?" and "who's killing everyone?" on Common got no answer.
 

@@ -190,7 +190,12 @@
 		sub.lawful = TRUE
 		if(suspend_goal_for(sub))
 			return TRUE
-	ask_cargo_for(/datum/supply_pack/medical/supplies, "medical supplies", "medical", /obj/item/storage/firstaid) //bot_collabs.dm
+	// Medbay's crate is for Medical's crew to ask for. Anybody else hurt with nothing in reach calls a doctor and goes to Medbay
+	// (self_heal.dm on_give_up()): Bot Shift's hurt assistant (the casualty drill, 5 minutes in) asked Cargo for medical supplies "for
+	// Medical" with a doctor on the way, and the 2000 credits it cost were the silver Science asked for at 7 minutes (night22-24: four
+	// of the five crate drills failed with "can't afford").
+	if((work_role() in GLOB.medical_positions) && !ask_cargo_for(/datum/supply_pack/medical/supplies, "medical supplies", "medical", /obj/item/storage/firstaid)) //bot_collabs.dm
+		bot_log(src, "Cargo's been asked for medical supplies already")
 	return FALSE
 
 /// A first-aid kit with something in it for cuts or burns. The nearest kit of any kind was taken (any /obj/item/storage/firstaid), and

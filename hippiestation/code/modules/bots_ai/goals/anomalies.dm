@@ -61,6 +61,8 @@ GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/fl
 	exclusive = TRUE
 	doing = "dealing with an anomaly"
 	var/obj/effect/anomaly/anomaly
+	/// Where the anomaly was when it was signalled: its core drops there (anomalyNeutralize()), wherever the bot stood.
+	var/turf/signalled_at
 
 /datum/bot_goal/stop_anomaly/New(obj/effect/anomaly/A)
 	. = ..()
@@ -69,7 +71,7 @@ GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/fl
 
 /datum/bot_goal/stop_anomaly/resolve_target(datum/bot_brain/bot)
 	if(QDELETED(anomaly))
-		target = null
+		target = signalled_at //where its core dropped; null if it went before it was signalled
 
 /datum/bot_goal/stop_anomaly/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
@@ -84,7 +86,12 @@ GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/fl
 	if(QDELETED(anomaly))
 		// Collapsed: the core's where it was, to pick up
 		if(step.stage == "signalled")
-			for(var/obj/item/assembly/signaler/anomaly/core in range(2, H))
+			// Where it was when the signal went as well as round the bot: a flux anomaly drifts most process ticks, and one signalled down
+			// three tiles off left its core on the floor and the job called done (gym, night 2026-12-05)
+			var/list/near = range(2, H)
+			if(signalled_at)
+				near |= range(1, signalled_at)
+			for(var/obj/item/assembly/signaler/anomaly/core in near)
 				if(isturf(core.loc))
 					bot.anomalies_stopped++
 					bot_tally("anomalies stopped")
@@ -126,8 +133,14 @@ GLOBAL_LIST_INIT(bot_anomalies_worth_it, typecacheof(list(/obj/effect/anomaly/fl
 				return step.again(bot, 1)
 			bot.telemetry_ui_action(S, "send signal")
 			usr = H
+			signalled_at = get_turf(anomaly)
 			S.signal()
 			bot_log(bot, "ANOMALY: signalled [anomaly] on [format_frequency(S.frequency)], code [S.code]")
+			// The job's the core now, where the anomaly was. The brain's sweep of deleted things (forget_deleted(), bot_brain.dm) ends a goal
+			// whose target is gone, and coming in the second before the step looked again it left the core on the floor (5 of the night's 27
+			// full gyms, night 2026-12-06; in a round, about one anomaly in sixty).
+			bot.release_claim(src)
+			target = signalled_at
 			step.stage = "signalled"
 			return step.again(bot, 1 SECONDS)
 		if("signalled")

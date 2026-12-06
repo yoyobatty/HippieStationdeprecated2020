@@ -408,8 +408,18 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 /// or a short knockdown makes common, left a gun on the floor it never thought of again. Now the drop itself says so, and mind_hands()
 /// goes through what was in its hands at the next look.
 /mob/living/carbon/human/drop_all_held_items()
-	if(bot_brain && !(mobility_flags & MOBILITY_USE))
+	// Or knocked off its feet: a knockdown leaves it the use of its hands, but the fall drops what's in them (carbon/fall() ->
+	// turf/handle_fall(), a forced fall only, so not a rest it chose). A nanosuit's punch floored a gym bot with a stunprod in hand, and it
+	// fought on with its fists, the prod at its feet: 5 of the night's 40 full gyms (night 2026-12-06).
+	if(bot_brain && (!(mobility_flags & MOBILITY_USE) || !(mobility_flags & MOBILITY_STAND)))
 		bot_brain.floored = TRUE
+		// And what it held as it fell: mind_hands()'s list is from its last look, so a gun put in its hand since (drawn for a fight, handed
+		// to it) and knocked out before the next look was never on it. On a busy server an officer's first look came after the knockdown,
+		// and its gun was left where it fell: the gym's two "gun dropped" scenarios failed in 11 of 13 full gyms (night 2026-12-05).
+		for(var/obj/item/I in held_items)
+			var/datum/weakref/held = WEAKREF(I)
+			if(held)
+				LAZYOR(bot_brain.hands_were, held)
 	return ..()
 
 /// A slime on its head: pulled at until it comes off, which is a click on it with an empty hand (slime attack_hand()). Left alone
@@ -472,9 +482,21 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 			add_grudge(thief, 3)
 			addtimer(CALLBACK(src, PROC_REF(answer_handling), WEAKREF(thief), "stripped"), rand(3, 8))
 		return FALSE
+	// The meal or the drink it's having, which its step picks back up itself (waits_out_a_fall(), goals/eat_and_drink.dm): left to it. Both
+	// went for a candy knocked out of the hand by a shock, and this pickup put it in a pocket between the meal's draw and its bite, so the
+	// bite found no candy in hand and the meal was given up with it on the bot (gym "meals: shocked as it bites...", night 2026-12-05)
+	var/datum/bot_step/step_now = (current_strategy && current_step_index <= length(current_strategy.steps)) ? current_strategy.steps[current_step_index] : null
+	if(step_now?.own_item() == I)
+		return FALSE
 	if(owner.next_move > world.time)
 		return FALSE
 	if(!owner.Adjacent(I))
+		// Not walked off for in the middle of a job at its machine (a paced step, or stood by the job's target), out of a fight: the step
+		// failed the moment it was left, and the job was given up. A gym engineer whose jumpsuit had burnt away walked off for its fallen ID
+		// 0.1 s into a print at the techfab, and the print and the APC it was for were given up (night 2026-12-06). Gone back for once the
+		// step's done: it's remembered for BOT_KNOCKED_ITEM_MEMORY.
+		if(state == BOT_STATE_GOAL && (istype(step_now, /datum/bot_step/paced) || (current_goal?.target && owner.Adjacent(current_goal.target))))
+			return FALSE
 		// A weapon or a tool a step or three off goes back in the hand before anything else: an officer knocked flat by a nanosuit got up,
 		// went on with the arrest four tiles away, and left his energy gun on the floor where he fell. Anything less, or further, is let be.
 		if(get_dist(owner, I) > 3 || !worth_going_back_for(I) || owner.buckled || owner.pulledby || !(I in view(3, owner)))
@@ -493,6 +515,10 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	bot_tally("picked back up")
 	INVOKE_ASYNC(src, PROC_REF(take_back), I)
 	return TRUE
+
+/// What this step picks back up itself if a knockdown takes it out of the hand (try_recover_knocked_item() leaves it to it), or null.
+/datum/bot_step/proc/own_item()
+	return null
 
 /// Worth a step or three back for, with somebody at it: a weapon, cuffs, a tool, an ID, the RPED, what the job's about.
 /datum/bot_brain/proc/worth_going_back_for(obj/item/I)

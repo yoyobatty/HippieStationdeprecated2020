@@ -408,6 +408,48 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+// The g58 full gym (night 2026-12-06): the hole-in-the-hull scenario turns explosion talk on for its bot, and it said "That sounded big."
+// for a bomb in another arena. All the gym's arenas are on one level.
+/datum/bot_scenario/boom_heard/next_door
+	name = "gym: an explosion in another arena isn't talked about, the arenas being on one level"
+	desc = "As the explosion close by, with the blast just past the arena's wall, outside its room, where the next arena is in a full gym. Nobody here says a word about it."
+	layout = list(
+		"############    ",
+		"#B.b.c.....#    ",
+		"############    ")
+
+/// The blast goes in the reserved cells past the arena's east wall: outside its room, as the next arena is in a full gym. (A tile past the
+/// reservation's edge is the next arena's own: they're packed close.)
+/datum/bot_scenario/boom_heard/next_door/go_off()
+	went_off = TRUE
+	GLOB.bot_boom_said_at = -1 MINUTES
+	var/turf/B = first_marker("B")
+	var/turf/blast = B && locate(B.x + 13, B.y, B.z)
+	if(!blast || get_area(blast) == get_area(bot))
+		fail_reason = "the test isn't testing: no tile outside the arena's room"
+		return
+	log_line("a blast at [bot_coord(blast)], past the arena's wall")
+	SEND_GLOBAL_SIGNAL(COMSIG_GLOB_EXPLOSION, blast, 0, 1, 2, 0, 0, 1, 2)
+
+/datum/bot_scenario/boom_heard/next_door/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(fail_reason)
+		return BOT_GYM_FAIL
+	if(!went_off)
+		return BOT_GYM_PENDING
+	// One line about any explosion in 15 s goes for the whole station, and the runs of a gym start together: each run's blast gets its own
+	// hearing (bot_crew_heard_explosion(), bot_talk_more.dm).
+	if(world.time < start_time + 8 SECONDS)
+		GLOB.bot_boom_said_at = -1 MINUTES
+	if(world.time < start_time + 14 SECONDS)
+		return BOT_GYM_PENDING
+	for(var/line in transcript)
+		if(findtext(line, "said \""))
+			fail_reason = "talked about a blast in another arena: [line]"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // Answers that fit, the rest
 // ---------------------------------------------------------------------------------------------
@@ -876,6 +918,29 @@
 		fail_reason = "answered \"who's the lawyer?\" with \"[lines[1]]\""
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// Tonight's g44 full gym (night 2026-12-05): another arena's lawyer, and the lawyer here answered with its name.
+/datum/bot_scenario/chat/that_is_me/another_lawyer
+	name = "speech: \"who's the lawyer?\", asked of a lawyer with another lawyer about, gets \"that's me\""
+	desc = "As the above with a second lawyer alive behind the wall, ahead of the bot on the station's list, as another arena's lawyer is in a full gym, or the second lawyer of a round. The lawyer asked says it's the lawyer."
+	layout = list(
+		"#######",
+		"#B.C..#",
+		"#######",
+		"#o....#",
+		"#######")
+	var/mob/living/carbon/human/other_lawyer
+
+/datum/bot_scenario/chat/that_is_me/another_lawyer/setup()
+	..()
+	other_lawyer = stand_in(first_marker("o"), "Lee Counsel") //before the bot is made: first of the two on the list
+	other_lawyer.mind_initialize()
+	other_lawyer.mind.assigned_role = "Lawyer"
+
+/datum/bot_scenario/chat/that_is_me/another_lawyer/release_run()
+	if(!QDELETED(other_lawyer))
+		qdel(other_lawyer)
+	return ..()
 
 /// A trade nobody's on, called by its letters: "nobody's on research director" was how it came out.
 /datum/bot_scenario/chat/nobody_on_short

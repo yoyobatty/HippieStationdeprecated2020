@@ -1276,33 +1276,114 @@
 	desc = "The bot sets off down a corridor, and the stretch ahead becomes open space while it's on the way, the way a dock does when the shuttle it was walking to leaves. No suit, so it doesn't step out into it: explorers stepped off the mining shuttle that way and drifted off into space."
 	layout = list(
 		"#############",
-		"#B....xx...G#",
+		"#B....ss...G#",
 		"#############")
 	time_limit = 20 SECONDS
 	var/went = FALSE
+	/// A step from floor out on to space
+	var/stepped_out = FALSE
 
 /datum/bot_scenario/floor_goes/post_spawn()
 	gym_on_step(1, CALLBACK(src, PROC_REF(open_up)))
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(bot_stepped))
 
 /datum/bot_scenario/floor_goes/proc/open_up()
-	for(var/turf/T in markers["x"])
+	for(var/turf/T in markers["s"]) //"x" is a length of cable too (bot_gym.dm): two lay in the gap till night 2026-12-05
 		T.ChangeTurf(/turf/open/space/basic)
 	went = TRUE
+	log_line("the floor ahead went to space, the bot at [bot_coord(get_turf(bot))]")
+
+/// What's judged: a step from floor out on to space. In the g50 full gym (night 2026-12-05) the floor went from under the bot, which never
+/// met floor then space at a step, and it was failed for standing on space; getting off it either way is right.
+/datum/bot_scenario/floor_goes/proc/bot_stepped(atom/movable/mover, atom/oldloc, dir)
+	SIGNAL_HANDLER
+	if(isspaceturf(get_turf(bot)) && isturf(oldloc) && !isspaceturf(oldloc))
+		stepped_out = TRUE
+	// Each move once the floor's gone, with the air on the tile it left: a step of its own, or the air rushing out pushing it (night 2026-12-05)
+	if(went && isopenturf(oldloc))
+		var/turf/open/from = oldloc
+		log_line("moved [dir2text(dir)] [bot_coord(from)] -> [bot_coord(get_turf(bot))]; the air there pushed [round(from.pressure_difference)] kPa [dir2text(from.pressure_direction)], last air push on cycle [bot.last_high_pressure_movement_air_cycle] of [SSair.times_fired]")
 
 /datum/bot_scenario/floor_goes/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
-	if(isspaceturf(get_turf(bot)))
+	if(stepped_out)
 		fail_reason = "walked out into the space"
 		return BOT_GYM_FAIL
 	return (went && world.time > start_time + 15 SECONDS) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// The g58 full gym (night 2026-12-06): the route came 1.5 s late in the crowd and the floor went at the bot's first step. It walked four
+// tiles up to the lip in 0.6 s, and the air rushing out threw it into the gap.
+/datum/bot_scenario/floor_goes/stops_short
+	name = "space: the floor ahead turns to space mid-walk, and it stops short of the edge rather than walk up to it"
+	desc = "As the above, judged on where it goes: the floor four tiles ahead gone, it stops and looks for another way (there's none), and doesn't walk up to the lip with the air rushing out past it."
+	/// Stood on a tile beside open space once the floor went
+	var/at_edge = FALSE
+
+/datum/bot_scenario/floor_goes/stops_short/bot_stepped(atom/movable/mover, atom/oldloc, dir)
+	..() //a signal handler: the parent's SIGNAL_HANDLER holds for this too
+	if(went && bot_turf_borders_space(get_turf(bot)))
+		at_edge = TRUE
+
+/datum/bot_scenario/floor_goes/stops_short/check()
+	if(at_edge)
+		fail_reason = "walked up to the edge of the space"
+		return BOT_GYM_FAIL
+	return ..()
+
+// The g54 set (night 2026-12-05): the bot of the scenario above stepped back one tile from the gap and stood there, its walk given up, and
+// the air rushing out threw it back to the edge.
+/datum/bot_scenario/floor_goes/stood_near
+	name = "space: stood two tiles from floor that goes to space, with nothing to do, it gets back from the edge"
+	desc = "The bot stands idle in a corridor two tiles from a stretch of floor that goes to space (a dock its shuttle has left). The air rushing out pushes a person towards the hole: without a suit it gets back, three tiles or more, rather than stand in the draft."
+	layout = list(
+		"#############",
+		"#.....B.ss..#",
+		"#############")
+	var/went_at = 0
+	/// Next once-a-second note of the bot's tile and the reflex's gates after the floor goes
+	var/next_note = 0
+
+/datum/bot_scenario/floor_goes/stood_near/make_goal()
+	return null
+
+/datum/bot_scenario/floor_goes/stood_near/post_spawn()
+	addtimer(CALLBACK(src, PROC_REF(open_up)), 1 SECONDS)
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(bot_stepped))
+
+/datum/bot_scenario/floor_goes/stood_near/open_up()
+	..()
+	went_at = world.time
+
+/datum/bot_scenario/floor_goes/stood_near/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(stepped_out)
+		fail_reason = "thrown out into the space"
+		return BOT_GYM_FAIL
+	// Once a second after the floor goes: what try_get_back_from_breach() (bot_hazards.dm) goes on, so a fail says which gate held it
+	if(went && world.time >= next_note)
+		next_note = world.time + 1 SECONDS
+		var/turf/open/here = get_turf(bot)
+		if(istype(here))
+			var/datum/gas_mixture/air = here.return_air()
+			log_line("at [bot_coord(here)]: [round(air?.return_pressure())] kPa on its tile, pushed [round(here.pressure_difference)] kPa [dir2text(here.pressure_direction)], the hole [bot_breach_distance(here, 3)] off through the air; brain: state [brain.state], after [brain.pursuing_kind || "nothing"], next step back in [max(0, brain.next_breach_step - world.time)] ds")
+	if(!went || world.time < went_at + 6 SECONDS)
+		return BOT_GYM_PENDING
+	var/off = INFINITY
+	for(var/turf/T in markers["s"])
+		off = min(off, get_dist(get_turf(bot), T))
+	if(off <= 3)
+		fail_reason = "still [off] tile\s from the hole 6 s after the floor went"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
 
 /datum/bot_scenario/dock_door
 	name = "space: an airlock with open space behind it isn't opened without a suit"
 	desc = "The way on is through an airlock, and the other side of it has gone to space (the shuttle that was docked there has left). No suit: it doesn't open it. A bot opened the mining dock's door with the shuttle gone and was blown out into space."
 	layout = list(
 		"###########",
-		"#B...Dx..G#",
+		"#B...Ds..G#",
 		"###########")
 	time_limit = 20 SECONDS
 
@@ -1318,7 +1399,7 @@
 	INVOKE_ASYNC(src, PROC_REF(shuttle_leaves))
 
 /datum/bot_scenario/dock_door/proc/shuttle_leaves()
-	for(var/turf/T in markers["x"])
+	for(var/turf/T in markers["s"]) //"x" is a length of cable too (bot_gym.dm)
 		T.ChangeTurf(/turf/open/space/basic)
 
 /datum/bot_scenario/dock_door/check()
@@ -1726,12 +1807,23 @@
 /datum/bot_scenario/blink_hull
 	name = "mutation: with Spatial Instability by the hull, it moves further in"
 	desc = "The bot has Spatial Instability (a blink is 10 to 15 tiles, any way) and stands by a stretch of space. It walks off to where a blink's less likely to put it outside: Medbay, here at the far end. Two of the crew in round-14.43.45 blinked into space and suffocated. Blinking is held off for the test."
+	// The corridor runs from the hull into a block of the station. Standing alone in space, its far end was only about 6% less space than
+	// the start (the duty wants 5% at least), and in a full gym the arenas round about tipped that either way: "the duty didn't start" every
+	// second, 5 of the night's 24 full gyms (night 2026-12-06).
 	layout = list(
-		"SSSSSSSS########################",
-		"SSSSSSSS#B....................M#",
-		"SSSSSSSS#.....................##",
-		"SSSSSSSS#.....................##",
-		"SSSSSSSS########################")
+		"SSSSSSSS#############################",
+		"SSSSSSSS#############################",
+		"SSSSSSSS#############################",
+		"SSSSSSSS#############################",
+		"SSSSSSSS#############################",
+		"SSSSSSSS#############################",
+		"SSSSSSSS#B....................M######",
+		"SSSSSSSS#############################",
+		"SSSSSSSS#############################",
+		"SSSSSSSS#############################",
+		"SSSSSSSS#############################",
+		"SSSSSSSS#############################",
+		"SSSSSSSS#############################")
 	time_limit = 30 SECONDS
 
 /datum/bot_scenario/blink_hull/post_spawn()
@@ -1754,6 +1846,35 @@
 		return BOT_GYM_FAIL
 	// Further in, a good way: not necessarily all the way to Medbay, which is only the furthest-in spot it could have picked
 	return get_dist(bot, first_marker("B")) >= 8 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// The night's full gyms (night 2026-12-06): the spots it weighed were mostly in the arenas round about, which it couldn't get to.
+/datum/bot_scenario/blink_hull/locked_room
+	name = "mutation: with Spatial Instability by the hull and a locked room behind the wall, it goes further in where it can walk"
+	desc = "As the above, along a corridor with a big room behind its wall and no way in, the best spots of all for a blink. It passes them over for spots it can walk to, and goes a good way in. In a full gym the rooms were the arenas round about; in a round, a room its ID doesn't open. The duty is asked every 15 s, as in a round."
+	layout = list(
+		"SSSSSSSS########################",
+		"SSSSSSSS#B....................M#",
+		"SSSSSSSS########################",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS#......................#",
+		"SSSSSSSS########################")
+	var/next_try = 0
+
+/datum/bot_scenario/blink_hull/locked_room/issue_goal()
+	if(world.time < next_try)
+		return
+	next_try = world.time + 15 SECONDS //the duty's own interval (interval_min), not every second
+	..()
 
 /datum/bot_scenario/eva_gear_off
 	name = "gear: back inside in an EVA suit with nothing out there, it takes the suit and helmet off"

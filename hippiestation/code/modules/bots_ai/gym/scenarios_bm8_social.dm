@@ -266,12 +266,15 @@
 		if(R.caller_ref?.resolve() == bot)
 			GLOB.bot_requests -= R
 	brain.next_call_time = 0
+	var/own_clock = ("next_new_id_call" in brain.vars) //a call for a new ID has a clock of its own (bot_requests.dm), on a build that has it
+	if(own_clock)
+		brain.vars["next_new_id_call"] = 0
 	brain.gym_scripted = FALSE
 	var/went = brain.call_for(/datum/bot_request_kind/new_id, "HoP, I've lost my ID and I need a new one printed.")
 	brain.gym_scripted = TRUE
 	if(!went)
 		return FALSE
-	gaps += round((brain.next_call_time - world.time) / 600)
+	gaps += round(((own_clock ? brain.vars["next_new_id_call"] : brain.next_call_time) - world.time) / 600)
 	return TRUE
 
 /datum/bot_scenario/bm8soc_new_id_asked_less_and_less/check()

@@ -298,9 +298,15 @@
 			break
 	return length(stack) ? " <- [jointext(stack, " <- ")]" : ""
 
+/// When the brain first looked (process()), as a world.time; 0 before. A gym scenario that hurts the bot from its start waits for it: every
+/// arena of a full gym's part starts in the same second, and in that crowd the first look came 3 to 5 s after the bot spawned (night 2026-12-05).
+/datum/bot_brain/var/first_look_at = 0
+
 /datum/bot_brain/process(delta_time)
 	if(QDELETED(owner))
 		return PROCESS_KILL
+	if(!first_look_at)
+		first_look_at = world.time || 1
 	mind_ghosting() //bot_comings.dm: dead a few seconds, it ghosts; brought back, the ghost's gone
 	if(world.time >= next_forget_time)
 		forget_deleted()
@@ -319,6 +325,7 @@
 			if(!try_escape_flames())
 				try_put_self_out()
 			try_drift_back() //bot_hazards.dm: like putting itself out, not an errand
+			try_get_back_from_breach() //bot_hazards.dm: as drifting back
 			try_step_out_of_beam() //bot_hazards.dm
 			try_escape_zap() //bot_hazards.dm
 			try_step_out_of_mule_route() //bot_mule_traffic.dm
@@ -352,6 +359,10 @@
 	stay_armed()
 	if(world.time >= next_watch_time)
 		keep_an_eye_out() //bot_witness.dm
+	else if(LAZYLEN(untold) && state != BOT_STATE_COMBAT && state != BOT_STATE_ARREST && !gym_scripted && !GLOB.bot_reflexes_off)
+		// News for Security that the radio didn't carry (bot_radio.dm): an officer who comes by is told, not only one still there at the next
+		// look round (5 to 7 s). In a full gym's crowd the officer came and went between two looks (night 2026-12-05).
+		tell_officer_in_person()
 	if(try_escape_pool())
 		return
 	// Set down inside a window's tile with nothing to do (a swarmer's teleport uses find_safe_turf()): off the pane, as a person would.
@@ -359,6 +370,8 @@
 	if(step_out_of_window(null))
 		return
 	if(try_drift_back()) //bot_hazards.dm
+		return
+	if(try_get_back_from_breach()) //bot_hazards.dm
 		return
 	if(try_escape_flames()) //goals/respond_to_fire.dm
 		return
@@ -549,8 +562,9 @@
 	if(!finishing_suit && fight_is_won(attacker)) //bot_fighting.dm
 		disengage_combat("they've had enough")
 		return
-	// Self-defense ends when the threat does: they've stopped hitting us, so we stop too.
-	if(!finishing_suit && world.time - last_hit_by_attacker > BOT_COMBAT_CALM_DOWN)
+	// Self-defense ends when the threat does: they've stopped hitting us, so we stop too. Not a beast of Lavaland's still after it, kept off between
+	// shots (goals/mining.dm beast_still_after_me()).
+	if(!finishing_suit && world.time - last_hit_by_attacker > BOT_COMBAT_CALM_DOWN && !beast_still_after_me(attacker))
 		disengage_combat("they've stopped fighting")
 		return
 	// Fights are fought by sight, not by knowing where everyone is: lose them and it's off to where they were last
@@ -574,6 +588,11 @@
 		return
 
 	if(!visible)
+		// Getting away from a fuel tank they're dragging, or keeping clear of it, and out of sight of them behind it (foundation/threat_read.dm):
+		// not back to where they were. Its back to them on its way out, it turned a second into it to go back past the tank (gym, night
+		// 2026-12-06).
+		if((world.time < tank_dodge_until || tank_dodged) && mind_the_tank(attacker))
+			return
 		// In cover from somebody shooting from out of sight, and with nothing to shoot back with not walking up to them after (foundation/gunfight.dm)
 		if(hold_cover_from(attacker))
 			return
@@ -687,8 +706,22 @@
 	if(current_goal?.holds_off_rolling(src))
 		return FALSE
 	bot_log(src, "on fire - stop, drop and roll")
+	rolled_at = world.time
 	INVOKE_ASYNC(owner, TYPE_VERB_REF(/mob/living, resist))
 	return TRUE
+
+/// When it last stopped, dropped and rolled (try_put_self_out()).
+/datum/bot_brain/var/rolled_at = 0
+
+/// Whether a goal given up just now went to a fire on the bot itself, not to anything about what it was working on: alight, or rolled in
+/// the last 20 s (the roll puts down what it held, the RPED with it). A lathe that malfunctions sets the floor within four tiles alight.
+/// Stepping out of flames counts (goals/respond_to_fire.dm try_escape_flames()): a gym engineer gave an APC up as it stepped out of a lathe
+/// fire, before it was seen alight (night 2026-12-06).
+/datum/bot_brain/proc/gave_up_to_fire()
+	return owner.on_fire || (rolled_at && world.time < rolled_at + 20 SECONDS) || (fled_flames_at && world.time < fled_flames_at + 5 SECONDS)
+
+/// When it last got out of flames it stood in (try_escape_flames(), goals/respond_to_fire.dm).
+/datum/bot_brain/var/fled_flames_at = 0
 
 /// Badly hurt and still being hit, anybody but security makes for Medbay, shouting. Standing and trading blows to the
 /// death is what a script does: a doctor set on by a traitor stayed and punched it until it was dead. Returns TRUE if it ran (the fight
@@ -1851,8 +1884,12 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 	// A moment to take the blow in, and the call typed out: it was on the radio, and shouting, the tick the blow landed (bot_witness.dm react_to_sight())
 	if(ishuman(user))
 		react_to_sight(CALLBACK(src, TYPE_PROC_REF(/datum/bot_brain, bot_call_security), user, what_done, object), round(bot_typing_time(";Security! [user.name] is attacking me in [get_area_name(owner, TRUE)]!") * 0.6)) //goals/security_patrol.dm - a victim radios it in, it doesn't just fight back
-	if(prob(60))
-		react_to_sight(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_say), owner, pick(GLOB.bot_combat_lines)))
+	// "I'll call security!" and "What's your problem?!" are for people: a miner said both to a goliath. A beast gets a yelp now and then.
+	if(ishuman(user) || user.mind)
+		if(prob(60))
+			react_to_sight(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_say), owner, pick(GLOB.bot_combat_lines)))
+	else if(prob(30))
+		react_to_sight(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_say), owner, pick("Ow!", "Agh!", "Shit!", "Get off!", "Damn it!")))
 
 /// Whether they're on its side, by the sides the game keeps: a team of antagonists (the operatives, the cult, the revolution, blood
 /// brothers). Five operatives were killing each other: one saw another sword a crewman and stepped in for the crewman, the way the

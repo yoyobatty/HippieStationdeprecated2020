@@ -74,6 +74,9 @@ GLOBAL_LIST_INIT(bot_delivery_lines, list("Your package is a bomb.", "Please hol
 		list(1, "A", 1, 5, "A", 1), //right beside us?
 		list(5, "A", 2, 6, "A", 1), //then the primer
 		list(5, "A", 2, 16, "A", 1), //and a sign-off
+		// and all of it once more, there: the slow ticker's six seconds run from the build, so after the cell went in its first words came
+		// 0 to 6 s later, and one let go 3 tiles off went off beside its target without a word as often as not (gym, night 2026-12-05)
+		list(5, "A", 2, 8, "A", 1),
 		list(7, "A", 1, 8, "A", 1), //every six seconds, all of it at once
 		list(8, "O", 1, 9, "I", 1),
 		list(8, "A", 2, 9, "A", 1),

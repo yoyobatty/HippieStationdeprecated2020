@@ -326,13 +326,20 @@
 	bot_tally("bombs on the blob")
 	log_game("BOT BLOB: [bot.owner.real_name] set a tank bomb ([BOT_BLOB_BOMB_FUSE]s) at [AREACOORD(V)], [get_dist(V, C)] tiles from the core, [length(C.overmind.blobs_legit)] tiles of blob")
 	bot_say(bot.owner, ";Bomb's set by the blob in [get_area_name(V, TRUE)], [BOT_BLOB_BOMB_FUSE] seconds! Get clear!")
-	// They heard it: anybody near it gets out, whether or not they can see it from where they are.
+	bot_blob_bomb_heard(V, bot)
+	return GOAL_STEP_SUCCESS
+
+/// They heard it: anybody near the bomb gets out, whether or not they can see it from where they are.
+/proc/bot_blob_bomb_heard(obj/item/transfer_valve/V, datum/bot_brain/setter)
 	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
 		var/mob/living/carbon/human/H = B.owner
-		if(B == bot || QDELETED(H) || H.stat != CONSCIOUS || H.z != V.z || get_dist(H, V) > BOT_BLOB_BOMB_CLEAR)
+		if(B == setter || QDELETED(H) || H.stat != CONSCIOUS || H.z != V.z || get_dist(H, V) > BOT_BLOB_BOMB_CLEAR)
+			continue
+		// A gym's arenas are all on one level: the bomb's own arena only. 53 runs of other scenarios ran from another arena's bomb through the
+		// walls in the night's full gyms, two of them dropping their one go at the job (night 2026-12-05).
+		if(B.gym_run && get_area(H) != get_area(V))
 			continue
 		B.run_from(V, "a bomb by the blob")
-	return GOAL_STEP_SUCCESS
 
 /// One set by a blob, watched till it's gone off: then the crew rush in, and Science starts another while the blob's still there.
 /datum/bot_blob_bomb

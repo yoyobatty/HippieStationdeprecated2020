@@ -158,6 +158,81 @@
 		return bot_lost() ? BOT_GYM_FAIL : BOT_GYM_PENDING
 	return ..()
 
+/// Food with liquid electricity in it (goals/eat_and_drink.dm GLOB.bot_ethereal_food): the energy bar shocks anybody but an Ethereal.
+/datum/bot_scenario/duty/meal/no_energy_bar
+	name = "meals: at a snack machine with energy bars and candy, a bot that isn't an Ethereal buys the candy"
+	desc = "The gym's eight snacks in a row: the bot bought High-power energy bars, whose wrapper says not to eat them unless you're an Ethereal, lay shocked 8 to 16 s and once gave its next meal up. Hungry, a snack machine with only energy bars and candy left: it buys and eats the candy."
+	layout = list(
+		"#########",
+		"#B.....N#",
+		"#########")
+
+/datum/bot_scenario/duty/meal/no_energy_bar/setup()
+	..()
+	for(var/obj/machinery/vending/snack/V in first_marker("N"))
+		for(var/datum/data/vending_product/R in V.product_records)
+			if(!ispath(R.product_path, /obj/item/reagent_containers/food/snacks/energybar) && !ispath(R.product_path, /obj/item/reagent_containers/food/snacks/candy))
+				R.amount = 0
+
+/datum/bot_scenario/duty/meal/no_energy_bar/check()
+	if(bot_transcript_said("vended High-power energy bars"))
+		fail_reason = "bought an energy bar"
+		return BOT_GYM_FAIL
+	return ..()
+
+/// Knocked down mid-bite (goals/eat_and_drink.dm waits_out_a_fall()): the snack picked back up and the meal finished, not given up.
+/datum/bot_scenario/duty/meal/shocked_mid_bite
+	name = "meals: shocked as it bites, the snack dropped, a bot gets up, picks it back up and eats it"
+	desc = "The gym's eight snacks in a row: an energy bar's shock knocked the bot down as it went to bite the candy, the candy fell, and the meal was given up with the candy on the floor. Peckish, candy in its bag, shocked in its first click at it: it finishes the candy without giving the meal up."
+	duty_type = /datum/bot_duty/eat_when_peckish
+	start_nutrition = 260
+	layout = list(
+		"#######",
+		"#B....#",
+		"#######")
+	kit_backpack = list(/obj/item/reagent_containers/food/snacks/candy)
+	var/shocked = FALSE
+	var/obj/item/reagent_containers/food/snacks/candy/candy
+
+/datum/bot_scenario/duty/meal/shocked_mid_bite/post_spawn()
+	..()
+	brain.hunger_point = 320
+	candy = locate(/obj/item/reagent_containers/food/snacks/candy) in bot.GetAllContents()
+	if(candy)
+		RegisterSignal(candy, COMSIG_ITEM_PRE_ATTACK, PROC_REF(bite))
+
+/// The bite itself (the candy's attack chain from use_item_on()): the shock comes as it goes in, and the bite doesn't. The click's pause
+/// (mid_click_until) was watched for on a timer every tick before, and on a loaded server the timers fell behind it: in 5 of 13 full gyms
+/// the bot ate the candy before the shock ever came (night 2026-12-05).
+/datum/bot_scenario/duty/meal/shocked_mid_bite/proc/bite(obj/item/source, atom/target, mob/user)
+	SIGNAL_HANDLER
+	if(shocked || user != bot || target != bot)
+		return NONE
+	shocked = TRUE
+	UnregisterSignal(source, COMSIG_ITEM_PRE_ATTACK)
+	INVOKE_ASYNC(src, PROC_REF(shock))
+	return COMPONENT_NO_ATTACK
+
+/datum/bot_scenario/duty/meal/shocked_mid_bite/proc/shock()
+	bot.electrocute_act(10, "the gym", 1)
+	log_line("shocked as it bit, the candy [(candy in bot.held_items) ? "still in hand" : "dropped"]")
+
+/datum/bot_scenario/duty/meal/shocked_mid_bite/release_run()
+	if(!QDELETED(candy))
+		UnregisterSignal(candy, COMSIG_ITEM_PRE_ATTACK)
+	return ..()
+
+/datum/bot_scenario/duty/meal/shocked_mid_bite/check()
+	if(bot_transcript_said("giving up on /datum/bot_goal/have_meal"))
+		fail_reason = "gave the meal up after the shock"
+		return BOT_GYM_FAIL
+	if(!shocked)
+		if(brain.meals_eaten)
+			fail_reason = "setup: it ate the candy before the shock came (nothing tested)"
+			return BOT_GYM_FAIL
+		return bot_lost() ? BOT_GYM_FAIL : BOT_GYM_PENDING
+	return ..()
+
 /// A mask over its mouth (goals/eat_and_drink.dm uncover_mouth_for()): off first to eat, in air it can breathe.
 /datum/bot_scenario/duty/meal/masked
 	name = "blockers: a hungry bot in a gas mask takes it off to eat"
@@ -244,3 +319,75 @@
 		fail_reason = "SETUP: the mask isn't on, or isn't stuck"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Bot Shift night20 crew 40 (Terry Mwangi, Quinn Larsen): a scientist's breath mask came off for a meal and fell, the bartender beside it
+/// picked it up and put it on, and the scientist's cover_mouth_again() took it off the bartender's face (ready_in_hand() took anything in
+/// reach, on somebody or not), leaving the bartender's mask slot still holding it. As the hungry bot in a gas mask with a GPS in hand and no
+/// bag: the mask falls when it comes off, somebody standing beside it puts it on, and once the burger's eaten it's still on their face.
+/datum/bot_scenario/duty/meal/masked/worn_by_another
+	name = "blockers: a mask that fell while a bot ate, put on by somebody beside it, stays on them"
+	desc = "As the hungry bot in a gas mask, a GPS in one hand and no bag, so the mask falls when it comes off for the burger. Somebody beside it picks it up and puts it on. Once the burger's eaten, the mask is still on their face: the bot doesn't take it off them to put back on."
+	layout = list(
+		"#########",
+		"#B.....t#",
+		"#.......#",
+		"#########")
+	var/mob/living/carbon/human/bystander
+	var/obj/item/clothing/mask/mask
+
+/datum/bot_scenario/duty/meal/masked/worn_by_another/post_spawn()
+	..()
+	mask = bot.wear_mask
+	qdel(bot.back)
+	bot.put_in_hands(new /obj/item/gps(bot))
+
+/datum/bot_scenario/duty/meal/masked/worn_by_another/check()
+	if(!bystander && !QDELETED(mask) && isturf(mask.loc))
+		for(var/turf/open/T in orange(1, bot))
+			if(!is_blocked_turf(T))
+				bystander = stand_in(T, "Casey Bystander")
+				bystander.equip_to_slot_if_possible(mask, ITEM_SLOT_MASK, FALSE, TRUE, TRUE)
+				log_line("the mask fell; [bystander] beside the bot put it on: [bystander.wear_mask == mask ? "yes" : "no"]")
+				break
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bystander && (QDELETED(mask) || mask.loc != bystander || bystander.wear_mask != mask))
+		fail_reason = "took the mask off [bystander]'s face: it's in [QDELETED(mask) ? "nothing" : "[mask.loc]"], their mask slot holds [bystander.wear_mask || "nothing"]"
+		return BOT_GYM_FAIL
+	if(!brain.meals_eaten || brain.state != BOT_STATE_WANDER || brain.current_goal)
+		return BOT_GYM_PENDING
+	if(!bystander)
+		fail_reason = "SETUP: the mask never fell, so nobody else put it on"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// The bartender's side of it: its mask slot still held the mask the scientist had taken off its face, and its next meal "took it off" from
+/// 60 tiles away (remote_pickup), the scientist's slot holding it after that. A hungry bot whose mask slot still holds the gas mask somebody
+/// across the room has on: it eats, and the mask stays on them.
+/datum/bot_scenario/duty/meal/masked/slot_held_by_another
+	name = "blockers: a hungry bot whose mask slot still holds a mask somebody across the room has on leaves it on them"
+	desc = "A gas mask moved from the bot's face onto somebody across the room by a path that never emptied the bot's mask slot. The bot is hungry: it eats the burger, and the mask stays on the other person, not pulled off them from across the room."
+	layout = list(
+		"#############",
+		"#B.....t...C#",
+		"#############")
+	var/mob/living/carbon/human/wearer
+	var/obj/item/clothing/mask/mask
+	var/setup_ok = FALSE
+
+/datum/bot_scenario/duty/meal/masked/slot_held_by_another/post_spawn()
+	..()
+	mask = bot.wear_mask
+	wearer = stand_in(first_marker("C"), "Casey Wearer")
+	wearer.equip_to_slot_if_possible(mask, ITEM_SLOT_MASK, FALSE, TRUE, TRUE) //equip_to_slot() moves it, the bot's slot never lets go
+	setup_ok = bot.wear_mask == mask && wearer.wear_mask == mask && mask.loc == wearer
+	log_line("setup: the bot's mask slot holds [bot.wear_mask || "nothing"], the mask is on [mask.loc]")
+
+/datum/bot_scenario/duty/meal/masked/slot_held_by_another/check()
+	if(!setup_ok)
+		fail_reason = "SETUP: the mask isn't on the other person with the bot's slot still holding it"
+		return BOT_GYM_FAIL
+	if(QDELETED(mask) || mask.loc != wearer || wearer.wear_mask != mask)
+		fail_reason = "took the mask [wearer] has on off them from [get_dist(bot, wearer)] tiles away: it's in [QDELETED(mask) ? "nothing" : "[mask.loc]"]"
+		return BOT_GYM_FAIL
+	return ..()

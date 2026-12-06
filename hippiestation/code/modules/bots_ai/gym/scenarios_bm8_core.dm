@@ -154,14 +154,14 @@
 	max_goal_attempts = 1
 	layout = list(
 		"############",
-		"#B.C...L..G#",
+		"#B.C...K..G#",
 		"############")
 	var/mob/living/carbon/human/prisoner
 	var/datum/bot_brain/prisoner_brain
 	var/obj/structure/closet/secure_closet/brig/locker
 
 /datum/bot_scenario/bm8core/lifer_dressed/setup()
-	locker = place("L", new /obj/structure/closet/secure_closet/brig(first_marker("L")))
+	locker = place("K", new /obj/structure/closet/secure_closet/brig(first_marker("K")))
 	locker.locked = FALSE
 	locker.update_icon()
 
@@ -657,6 +657,7 @@
 	if(!brain.current_goal && asked <= bought() && asked < want)
 		asked++
 		bot.set_nutrition(150)
+		bot.satiety = 0 //eight snacks in a row ran it under -150, where the game refuses junk food (snacks/attack()): the test's, not the stomach's
 		brain.assign_goal(new goal_type())
 	return BOT_GYM_PENDING
 

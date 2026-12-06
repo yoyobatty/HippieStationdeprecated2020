@@ -419,7 +419,10 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 	// minutes before the crystal loses any integrity. Gated on failing, the plan had no suit, every engineer got "no path" to each
 	// emitter in turn, gave the goal up three times and was off it for minutes, and the loop was never put back (audit batch
 	// bm_final3 runs 2 and 4: both MetaStation crystals sabotaged, both lost).
-	if(!bot_rad_suited(bot.owner) && (bot_in_crystal_rads(target) || (istype(target, /obj/machinery/power/emitter) && bot_crystal_rads_out() && bot.sm_crystal_in_trouble(bot.station_crystal()))))
+	// And for an emitter it has no way to without crossing the radiation, the crystal whole and fed or not: with two of its three
+	// emitters on, Bot Shift night28 crew 120's crystal ran at full power, its radiation took in both doors of the emitter room and the
+	// corridor to them, and the third emitter was "no path" for three engineers, 13 times, for the rest of the shift.
+	if(!bot_rad_suited(bot.owner) && (bot_in_crystal_rads(target) || (istype(target, /obj/machinery/power/emitter) && bot_crystal_rads_out() && (bot.sm_crystal_in_trouble(bot.station_crystal()) || !bot.can_walk_lawfully_to(target)))))
 		S.steps.Insert(1, new /datum/bot_step/suit_up_for_rads())
 	return list(S)
 

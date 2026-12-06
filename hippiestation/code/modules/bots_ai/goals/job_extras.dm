@@ -1554,14 +1554,17 @@ GLOBAL_LIST_EMPTY(bot_worked_cases)
 			return FALSE
 	return found
 
-/// How much a staple crate is wanted: four times as much where the station's running short of what's in it, as it is anywhere else.
+/// How much a staple crate is wanted: four times as much where the station's running short of what's in it, as it is anywhere else. 0: not
+/// bought unasked. Medical's crate, the dearest of them at 2000 credits, only once Medbay's NanoMed is running low: bought at the start of
+/// the shift with a full one, it left the budget short of what people asked for in the first ten minutes (Bot Shift night24b crew 100:
+/// two crates of glass and then the silver Science asked for, "can't afford", 1150 to spend).
 /datum/bot_brain/proc/staple_need(datum/supply_pack/P)
 	if(istype(P, /datum/supply_pack/materials/metal50))
 		return (MAT_METAL in materials_short_in_silo(list(MAT_METAL))) ? 4 : 1
 	if(istype(P, /datum/supply_pack/materials/glass50))
 		return (MAT_GLASS in materials_short_in_silo(list(MAT_GLASS))) ? 4 : 1
 	if(istype(P, /datum/supply_pack/medical/supplies))
-		return medical_stock_low() ? 4 : 1
+		return medical_stock_low() ? 4 : 0
 	return 1
 
 #undef BOT_MEDBAY_STOCK_LOW

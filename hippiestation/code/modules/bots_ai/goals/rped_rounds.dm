@@ -20,6 +20,8 @@
 #define BOT_RPED_GIVE_UP_REST (10 MINUTES)
 /// ... except an APC given up on, often a lathe fire under it: those are put back in the round's plan sooner.
 #define BOT_APC_GIVE_UP_REST (5 MINUTES)
+/// ... and one given up to a fire on the bot itself (gave_up_to_fire()): back at it once the fire's out and down.
+#define BOT_APC_FIRE_REST (30 SECONDS)
 /// How long the APC duty rests when the lathe makes no cell that's been researched, or no APC wants one.
 #define BOT_APC_REST (10 MINUTES)
 /// How long the Robotics cell duty rests after something it needed wasn't there or didn't work, and for a short wait (no charger free).
@@ -75,6 +77,8 @@
 	var/apc_round_fitting = FALSE
 	/// The APC duty leaves it alone until this world.time (nothing to print with, or no APC wants a cell).
 	var/apc_blocked_until = 0
+	/// APCs it left open or unlocked, a swap given up halfway: shut and locked before the round goes on.
+	var/list/apc_left_open
 
 /// Whether the grid is powering it right now. The Bot Gym's has no grid, so its APC says so itself.
 /obj/machinery/power/apc/proc/bot_on_grid()
@@ -84,7 +88,7 @@
 /datum/bot_brain/proc/apc_wants_cell(obj/machinery/power/apc/A, value)
 	if(QDELETED(A) || A.z != owner.z || (A.stat & (BROKEN|MAINT)) || A.opened || A.panel_open || (A.obj_flags & EMAGGED) || A.malfhack)
 		return FALSE
-	if(!A.cell || A.cell.get_part_rating() >= value || !A.bot_on_grid() || !A.allowed(owner))
+	if(!A.cell || A.cell.get_part_rating() >= value || !A.bot_on_grid() || !has_card_for(A))
 		return FALSE
 	if(gym_run && get_area(A) != get_area(owner))
 		return FALSE
@@ -117,6 +121,16 @@
 /datum/bot_duty/apc_cells/try_start(datum/bot_brain/bot)
 	if(world.time < bot.apc_blocked_until || world.time < bot.rnd_bench_blocked_until)
 		return FALSE
+	// One it left open or unlocked, the swap given up halfway (driven off by a lathe fire): shut and locked first. The round leaves an open
+	// APC out, and the gym's engineer never went back to one (night 2026-12-06).
+	for(var/obj/machinery/power/apc/A as anything in bot.apc_left_open?.Copy())
+		if(QDELETED(A) || A.z != bot.owner.z || (!A.opened && A.locked))
+			LAZYREMOVE(bot.apc_left_open, A)
+			continue
+		if(LAZYACCESS(bot.upgrade_blocked, A) > world.time || bot.taken_by_another(A))
+			continue
+		bot_log(bot, "APC cells: [A] left [A.opened ? "open" : "unlocked"] - back to shut it")
+		return bot.assign_goal(new /datum/bot_goal/apc_cell(A))
 	var/obj/machinery/rnd/production/fab = bot.department_fabricator()
 	if(!fab || fab.busy || bot.department_rped_in_use())
 		return FALSE
@@ -142,7 +156,7 @@
 		if(!length(bot.apc_round))
 			bot_log_verbose(bot, "APC cells: no APC wants a [D.name]")
 			for(var/obj/machinery/power/apc/A in get_area(bot.owner))
-				bot_log_verbose(bot, "  [A]: cell [A.cell] ([A.cell?.get_part_rating()] vs [value]), grid [A.bot_on_grid()], stat [A.stat], opened [A.opened], allowed [A.allowed(bot.owner)]")
+				bot_log_verbose(bot, "  [A]: cell [A.cell] ([A.cell?.get_part_rating()] vs [value]), grid [A.bot_on_grid()], stat [A.stat], opened [A.opened], allowed [A.allowed(bot.owner)], resting [max(0, LAZYACCESS(bot.upgrade_blocked, A) - world.time) / 10] s")
 			bot.apc_round = null
 			bot.apc_blocked_until = world.time + BOT_APC_REST
 			return FALSE
@@ -192,16 +206,28 @@
 
 /datum/bot_goal/apc_cell/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/robotics/S = new
-	S.steps = list(new /datum/bot_step/take_rped(), new /datum/bot_step/take_tool/crowbar(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/apc_cell())
+	S.steps = list(new /datum/bot_step/take_own_card(), new /datum/bot_step/take_rped(), new /datum/bot_step/take_tool/crowbar(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/apc_cell())
 	return list(S)
 
 /datum/bot_goal/apc_cell/on_success(datum/bot_brain/bot)
+	LAZYREMOVE(bot.apc_left_open, target)
 	bot.continue_goal_chain(CALLBACK(bot_duty_of(/datum/bot_duty/apc_cells), TYPE_PROC_REF(/datum/bot_duty, try_start), bot))
 
 /datum/bot_goal/apc_cell/on_give_up(datum/bot_brain/bot)
-	if(target)
-		LAZYSET(bot.upgrade_blocked, target, world.time + BOT_APC_GIVE_UP_REST) // often a lathe fire under it: unreachable ones are left out when the round's planned
-		bot.apc_round -= target
+	if(!target)
+		return
+	var/obj/machinery/power/apc/A = target
+	if(A.opened || !A.locked)
+		LAZYOR(bot.apc_left_open, A) //gone back to and shut (the duty's try_start())
+	// Given up to a fire on itself (the techfab printing the round's cells malfunctions and lights the floor round it): back at it once the
+	// fire's out, and still in the round, as at a lathe or a cyborg. Five minutes for the APC, then ten for the duty when the round found
+	// nothing else to do, timed out all 3 of the gym's APC rounds whose techfab caught fire (night 2026-12-06).
+	if(bot.gave_up_to_fire())
+		LAZYSET(bot.upgrade_blocked, target, world.time + BOT_APC_FIRE_REST)
+		bot.apc_blocked_until = max(bot.apc_blocked_until, world.time + BOT_APC_FIRE_REST)
+		return
+	LAZYSET(bot.upgrade_blocked, target, world.time + BOT_APC_GIVE_UP_REST) // often a lathe fire under it: unreachable ones are left out when the round's planned
+	bot.apc_round -= target
 
 /// A tool of a kind on the bot, fetched if it hasn't one.
 /datum/bot_step/take_tool
@@ -230,10 +256,24 @@
 	var/swapped = FALSE
 	/// A better cell went in.
 	var/fitted = FALSE
+	/// Its card as it started (own_item()).
+	var/obj/item/card/id/card
+
+/// Its card, fallen at its feet partway through (a jumpsuit burnt away takes it down), is this step's to pick up when a swipe wants it
+/// (card_for_swipe()). The reflex for things knocked out of the hand (bot_reflexes.dm) went for it at once, set the RPED down to free a
+/// hand, and the swap the RPED was in hand for failed: the APC given up and rested five minutes (gym, night 2026-12-06).
+/datum/bot_step/paced/apc_cell/own_item()
+	return card
 
 /datum/bot_step/paced/apc_cell/start(datum/bot_brain/bot)
 	swapped = FALSE
 	fitted = FALSE
+	card = bot.owner.get_idcard(FALSE)
+	// Back at one it left open (apc_left_open) with the better cell in it already, or none better in the RPED: only shutting it is left
+	var/obj/machinery/power/apc/A = bot.current_goal?.target
+	var/obj/item/storage/part_replacer/rped = bot.find_rped()
+	if(istype(A) && (A in bot.apc_left_open) && !rped?.best_part_over(/obj/item/stock_parts/cell, A.cell))
+		swapped = TRUE
 	return TRUE
 
 /datum/bot_step/paced/apc_cell/do_click(datum/bot_brain/bot)
@@ -266,6 +306,8 @@
 		return !A.opened
 	if(!swapped)
 		if(A.locked)
+			if(bot.card_for_swipe(A) == 2)
+				return TRUE //the card into its hand is this click, the swipe the next
 			usr = bot.owner
 			bot.telemetry_ui_action(A, "swipe ID")
 			A.togglelock(bot.owner)
@@ -277,10 +319,89 @@
 		bot.use_tool_on(bar, A)
 		return A.opened
 	if(!A.locked)
+		if(bot.card_for_swipe(A) == 2)
+			return TRUE //the card into its hand is this click, the swipe the next
 		usr = bot.owner
 		bot.telemetry_ui_action(A, "swipe ID")
 		A.togglelock(bot.owner)
 	return FALSE
+
+/// Whether it has a card O takes, wherever the card is: where O reads it (allowed()), in its bag, or its own at its feet (fallen, or being
+/// picked back up). card_for_swipe() takes it in hand at the swipe. The APC round planned only APCs that took a swipe as things stood: a gym
+/// engineer whose jumpsuit had burnt away looked for one while its fallen ID was being picked up, found "no APC wants" the cell, and
+/// left the APCs for ten minutes (night 2026-12-06).
+/datum/bot_brain/proc/has_card_for(obj/O)
+	if(O.allowed(owner))
+		return TRUE
+	for(var/obj/item/card/id/C in owner.GetAllContents())
+		if(!istype(C.loc, /obj/item/pda) && O.check_access(C))
+			return TRUE
+	for(var/obj/item/card/id/C in range(1, owner))
+		if(isturf(C.loc) && C.registered_name == owner.real_name && O.check_access(C))
+			return TRUE
+	// One it's going back for (bot_reflexes.dm), wherever it lies: the reflex waits out a print at the techfab, and the APC round looked
+	// with the fallen ID two tiles off, found "no APC wants" the cell and rested ten minutes (gym, night 2026-12-06)
+	return !!fallen_card_for(O)
+
+/// Its own card lying where it fell, that O takes: the one the knocked-item reflex is going back for (knocked_away), or its own in sight.
+/// The APC job takes it up first (take_own_card).
+/datum/bot_brain/proc/fallen_card_for(obj/O)
+	for(var/datum/weakref/ref as anything in knocked_away)
+		var/obj/item/card/id/C = ref.resolve()
+		if(istype(C) && isturf(C.loc) && C.z == owner.z && get_dist(owner, C) <= 7 && O.check_access(C))
+			return C
+	for(var/obj/item/card/id/C in view(7, owner))
+		if(isturf(C.loc) && C.registered_name == owner.real_name && O.check_access(C))
+			return C
+	return null
+
+/// Its card back from where it fell, before the walk to the APC: with the jumpsuit burnt away, the knocked-item reflex left the ID while
+/// the engineer was busy at the techfab, the walk to the APC took it out of the reflex's three tiles, and the swipe there had no card:
+/// the job failed on the spot and the APC rested (gym, 6 of 6, night 2026-12-06). Nothing to do with a card on it, or none fallen.
+/datum/bot_step/take_own_card
+	/// Times it has gone for it (it goes on without after three: the swipe says the rest)
+	var/tries = 0
+
+/datum/bot_step/take_own_card/execute(datum/bot_brain/bot)
+	var/obj/O = bot.current_goal?.target
+	if(!istype(O) || O.allowed(bot.owner))
+		return GOAL_STEP_SUCCESS
+	for(var/obj/item/card/id/C in bot.owner.GetAllContents())
+		if(!istype(C.loc, /obj/item/pda) && O.check_access(C))
+			return GOAL_STEP_SUCCESS //card_for_swipe() takes it in hand at the swipe
+	var/obj/item/card/id/fallen = bot.fallen_card_for(O)
+	if(!fallen || ++tries > 3)
+		return GOAL_STEP_SUCCESS
+	if(bot.owner.Adjacent(fallen))
+		bot_log(bot, "taking [fallen] back up for [O]")
+		LAZYREMOVE(bot.knocked_away, WEAKREF(fallen))
+		bot.ready_in_hand(fallen) //card_for_swipe() reads it from wherever it ends up
+		return GOAL_STEP_SUCCESS
+	bot_log(bot, "going back for [fallen] before [O]")
+	return bot.suspend_goal_for(new /datum/bot_goal/take_item/exact(fallen)) ? GOAL_STEP_PENDING : GOAL_STEP_SUCCESS
+
+/// Its card where a machine reads it for a swipe (allowed(): the active hand or the ID slot). 1 if a swipe will take as it stands, 2 if
+/// it took a card in hand for it (that's the click: the swipe is the next), 0 if it has none the machine takes. With no jumpsuit there's
+/// no ID slot: a gym engineer whose jumpsuit burnt away at the APC had its ID in the bag, and the APC wouldn't unlock (night 2026-12-06).
+/datum/bot_brain/proc/card_for_swipe(obj/O)
+	if(O.allowed(owner))
+		return 1
+	var/obj/item/card/id/card
+	for(var/obj/item/card/id/C in owner.GetAllContents())
+		if(!istype(C.loc, /obj/item/pda) && O.check_access(C))
+			card = C
+			break
+	if(!card) //one it's going back for, lying at its feet (bot_reflexes.dm): picked up for it
+		for(var/datum/weakref/ref as anything in knocked_away)
+			var/obj/item/card/id/C = ref.resolve()
+			if(istype(C) && isturf(C.loc) && owner.Adjacent(C) && O.check_access(C))
+				card = C
+				break
+	if(!card || !ready_in_hand(card))
+		return 0
+	LAZYREMOVE(knocked_away, WEAKREF(card))
+	bot_log(src, "[card] in hand for [O]")
+	return 2
 
 /datum/bot_step/paced/apc_cell/finish(datum/bot_brain/bot)
 	var/obj/machinery/power/apc/A = bot.current_goal?.target
@@ -288,7 +409,12 @@
 	// Never left open: a cover off is a cell anybody can walk off with
 	if(istype(A) && !QDELETED(A) && A.opened && bar && bot.owner.Adjacent(A))
 		bot.use_tool_on(bar, A)
-	return fitted ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	if(fitted)
+		return GOAL_STEP_SUCCESS
+	// Back only to shut one it left open: done once it's shut and locked
+	if(istype(A) && !QDELETED(A) && (A in bot.apc_left_open) && !A.opened && A.locked)
+		return GOAL_STEP_SUCCESS
+	return GOAL_STEP_FAIL
 
 // ---------------------------------------------------------------------------------------------
 // Roboticists: cyborgs and exosuits
@@ -615,7 +741,8 @@
 
 /datum/bot_goal/fit_robotics_cell/on_give_up(datum/bot_brain/bot)
 	if(target)
-		LAZYSET(bot.upgrade_blocked, target, world.time + BOT_RPED_GIVE_UP_REST)
+		// Given up to a fire on itself (the mech fabricator beside it malfunctions as the lathes do: goals/rnd_bench.dm): half a minute
+		LAZYSET(bot.upgrade_blocked, target, world.time + (bot.gave_up_to_fire() ? 30 SECONDS : BOT_RPED_GIVE_UP_REST))
 
 /// ID (cover unlocked), crowbar (open), RPED, crowbar (shut), ID (locked).
 /datum/bot_step/paced/fit_cyborg
@@ -984,6 +1111,7 @@ GLOBAL_LIST_EMPTY(bot_vendors_low)
 #undef BOT_RPED_UNREACHABLE_REST
 #undef BOT_RPED_GIVE_UP_REST
 #undef BOT_APC_GIVE_UP_REST
+#undef BOT_APC_FIRE_REST
 #undef BOT_APC_REST
 #undef BOT_CELL_REST
 #undef BOT_CELL_SHORT_REST

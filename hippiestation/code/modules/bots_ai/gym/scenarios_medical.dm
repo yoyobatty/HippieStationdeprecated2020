@@ -441,12 +441,12 @@
 	time_limit = 20 SECONDS
 	layout = list(
 		"###########",
-		"#B.T..D.C.#",
+		"#B.o..D.C.#",
 		"###########")
 
 /datum/bot_scenario/griefed/asks_for_casualty/setup()
-	for(var/turf/T in markers["T"])
-		place("T", new /obj/structure/table/optable(T))
+	for(var/turf/T in markers["o"])
+		place("o", new /obj/structure/table/optable(T))
 	for(var/turf/T in markers["D"])
 		for(var/obj/machinery/door/airlock/A in T)
 			A.req_access = list(ACCESS_ENGINE_EQUIP)
@@ -656,3 +656,57 @@
 		fail_reason = "got out of the sleeper at [round(bot.health)] health"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// Bot Shift night22-24 (2026-12-05): the casualty drill's hurt assistant, with no kit it could get to by its own doors, asked Cargo for a
+// medical supplies crate "for Medical" while a doctor was already on the way, and the 2000 credits were the silver Science asked for two
+// minutes later (goals/treat_patient.dm restock_medical_supplies()).
+/datum/bot_scenario/self_heal_no_crate
+	name = "self-heal: hurt with nothing in reach, no crate ordered for Medbay"
+	desc = "An assistant with cuts and burns and no kit it can get to. It gives up on seeing to itself and doesn't ask Cargo for a medical supplies crate for Medbay."
+	job = "Assistant"
+	time_limit = 30 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"########",
+		"#B.....#",
+		"########")
+	var/hurt = FALSE
+
+/// Hurt, and the goal, two seconds after the run before it: Cargo's ask gap (bot_collabs.dm BOT_CARGO_ASK_GAP, 10 minutes) is the whole
+/// server's, and with every run started at once the first one's ask held the other seven back, which passed them, or failed the doctor.
+/datum/bot_scenario/self_heal_no_crate/issue_goal()
+	if(world.time < start_time + (run_index - 1) * 2 SECONDS)
+		return
+	if(!hurt)
+		hurt = TRUE
+		GLOB.bot_cargo_asked -= /datum/supply_pack/medical/supplies
+		bot.apply_damage(30, BRUTE, BODY_ZONE_CHEST)
+		bot.apply_damage(20, BURN, BODY_ZONE_L_ARM)
+	..()
+
+/datum/bot_scenario/self_heal_no_crate/make_goal()
+	return new /datum/bot_goal/self_heal()
+
+/datum/bot_scenario/self_heal_no_crate/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("asked Cargo for medical supplies") || bot_transcript_said("Cargo's been asked for medical supplies"))
+		fail_reason = "asked Cargo for a medical supplies crate for Medbay"
+		return BOT_GYM_FAIL
+	return bot_transcript_said("nothing reachable to restock") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Medical's own crew still ask: Medbay out of supplies is theirs to restock.
+/datum/bot_scenario/self_heal_no_crate/doctor
+	name = "self-heal: a doctor hurt with Medbay out of supplies asks Cargo for a crate"
+	desc = "As above, a medical doctor. Nothing to treat itself with anywhere it can get to, so it asks Cargo for medical supplies for Medbay."
+	job = "Medical Doctor"
+
+/datum/bot_scenario/self_heal_no_crate/doctor/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("asked Cargo for medical supplies") || bot_transcript_said("Cargo's been asked for medical supplies")) //another run's ask
+		return BOT_GYM_PASS
+	if(bot_transcript_said("nothing reachable to restock"))
+		fail_reason = "out of supplies and no crate asked for"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING

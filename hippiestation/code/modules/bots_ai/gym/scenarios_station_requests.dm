@@ -711,6 +711,64 @@
 	back.setDir(WEST)
 	back.req_access = list(ACCESS_CARGO)
 
+/// No MULE to a drop point a crate already stands on (bot_collabs.dm bot_delivery_drop_taken()): crates are dense even open, so the
+/// MULE found no route onto the tile and sat in the bay with Science's silver all shift (Bot Shift night14 crew 100).
+/datum/bot_scenario/mule_delivery/drop_taken
+	name = "cargo: no MULE to a delivery beacon with a crate already on its tile, or one on its way there"
+	desc = "Science's delivery beacon has an emptied crate on it, unpacked and left. The cargo technician doesn't pick that beacon for a MULE while it's there, nor while another MULE is on its way there with a load, and picks it again once the drop is clear."
+	time_limit = 20 SECONDS
+	var/obj/structure/closet/crate/left_crate
+	var/obj/structure/closet/crate/riding
+	var/mob/living/simple_animal/bot/mulebot/other_mule
+	var/phase = 1
+
+/datum/bot_scenario/mule_delivery/drop_taken/setup()
+	..()
+	left_crate = new(get_turf(beacon))
+	left_crate.name = "metal sheets crate"
+	left_crate.open()
+	other_mule = new(get_step(first_marker("K"), SOUTH))
+	other_mule.auto_return = FALSE
+	other_mule.home_destination = null
+	other_mule.on = FALSE //stays put: only its load and where it's headed matter
+	riding = new(get_turf(other_mule))
+
+/datum/bot_scenario/mule_delivery/drop_taken/make_goal()
+	return null //the check asks the brain which beacon it would send a MULE to
+
+/datum/bot_scenario/mule_delivery/drop_taken/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// this run's beacon alone: runs side by side each put a Science beacon on the station's list. Given to the pick, not swapped into
+	// the station's list: the pick can sleep (department_doorstep()'s route checks), and every arena saw one beacon meanwhile (night 2026-12-05)
+	var/picked = brain.delivery_beacon_for("science", list(beacon))
+	switch(phase)
+		if(1)
+			if(picked == beacon_tag)
+				fail_reason = "picked the beacon with a crate on its drop tile"
+				return BOT_GYM_FAIL
+			left_crate.forceMove(get_step(beacon, WEST))
+			other_mule.load(riding)
+			other_mule.destination = beacon_tag
+			phase = 2
+		if(2)
+			if(picked == beacon_tag)
+				fail_reason = "picked the beacon another MULE is taking a crate to"
+				return BOT_GYM_FAIL
+			other_mule.unload(0)
+			other_mule.destination = null
+			phase = 3
+		if(3)
+			if(picked != beacon_tag)
+				fail_reason = "didn't pick the beacon once its drop was clear (picked [picked || "none"])"
+				return BOT_GYM_FAIL
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mule_delivery/drop_taken/release_run()
+	QDEL_NULL(other_mule)
+	return ..()
+
 /datum/bot_scenario/mule_delivery/release_run()
 	GLOB.bot_cargo_deliveries -= pack_type
 	if(beacon)
@@ -919,4 +977,131 @@
 /datum/bot_scenario/console_quick_request/release_run()
 	if(!QDELETED(console))
 		qdel(console)
+	return ..()
+
+// A crate for the kitchen (bot_collabs.dm department_doorstep()). Letters: Z the crate, D the kitchen's door, k the kitchen.
+/area/crew_quarters/kitchen/bot_gym
+	name = "Kitchen (gym)"
+	requires_power = FALSE
+	has_gravity = STANDARD_GRAVITY
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/// One pack a run: the deliveries waiting are kept by pack, and the arenas on a server share them. Each a crate of its own name, none
+/// another scenario delivers.
+GLOBAL_LIST_INIT(bot_gym_kitchen_packs, list(/datum/supply_pack/materials/cardboard50, /datum/supply_pack/materials/plasteel20, /datum/supply_pack/materials/sandstone30, /datum/supply_pack/materials/wood50, /datum/supply_pack/materials/plastic50, /datum/supply_pack/organic/potted_plants, /datum/supply_pack/materials/fueltank, /datum/supply_pack/emergency/internals, /datum/supply_pack/service/janitor, /datum/supply_pack/engineering/tools, /datum/supply_pack/organic/seeds, /datum/supply_pack/organic/hydroponics, /datum/supply_pack/organic/grill, /datum/supply_pack/organic/pizza))
+
+/datum/bot_scenario/kitchen_delivery
+	name = "cargo: a crate for the kitchen goes round to the floor outside its door, where no hall meets it"
+	desc = "Bot Shift on MetaStation and the built maps: the cook asked for the food crate in the bay to be brought up 22 times and it never once went, \"couldn't find a target\". A crate went to the hall outside a department's door, and no kitchen opens onto a hall: stock ones open onto the bar, the cold room and maintenance, a built one onto the service corridor. A cargo technician takes a crate for the kitchen to the floor outside its door."
+	job = "Cargo Technician"
+	time_limit = 60 SECONDS
+	layout = list(
+		"##########",
+		"#B..Z....#",
+		"#........#",
+		"#####D####",
+		"#kkkkkkkk#",
+		"##########")
+	var/obj/structure/closet/crate/crate
+	var/pack_type
+	/// Where in bot_gym_kitchen_packs its runs start: the open crate's runs run beside these.
+	var/pack_offset = 0
+
+/datum/bot_scenario/kitchen_delivery/setup()
+	var/area/crew_quarters/kitchen/bot_gym/kitchen = new
+	for(var/turf/T as anything in markers["k"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		kitchen.contents += T
+		T.change_area(old_area, kitchen)
+	pack_type = GLOB.bot_gym_kitchen_packs[(run_index - 1 + pack_offset) % length(GLOB.bot_gym_kitchen_packs) + 1]
+	var/datum/supply_pack/P = SSshuttle.supply_packs[pack_type]
+	crate = new(first_marker("Z"))
+	crate.name = P.crate_name
+	new /obj/item/reagent_containers/food/condiment/flour(crate)
+
+/datum/bot_scenario/kitchen_delivery/post_spawn()
+	GLOB.bot_cargo_deliveries[pack_type] = list("kitchen", /obj/item/reagent_containers/food/condiment/flour)
+
+/datum/bot_scenario/kitchen_delivery/make_goal()
+	return new /datum/bot_goal/deliver_crate(crate)
+
+/datum/bot_scenario/kitchen_delivery/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!GLOB.bot_delivered_crates[crate])
+		return BOT_GYM_PENDING
+	if(istype(get_area(crate), /area/crew_quarters/kitchen))
+		fail_reason = "left it inside the kitchen"
+		return BOT_GYM_FAIL
+	var/dist = get_dist(crate, first_placed("D"))
+	if(dist > 3)
+		fail_reason = "left it [dist] tiles from the kitchen's door"
+		return BOT_GYM_FAIL
+	if(!(locate(/obj/item/reagent_containers/food/condiment/flour) in crate))
+		fail_reason = "delivered it without the flour in it"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/kitchen_delivery/release_run()
+	GLOB.bot_cargo_deliveries -= pack_type
+	GLOB.bot_delivered_crates -= crate
+	return ..()
+
+/// Shut before it's hauled (goals/cargo.dm grab_crate)
+/datum/bot_scenario/kitchen_delivery/opened
+	name = "cargo: a crate somebody opened in the bay is shut before it's taken round, with what spilled from it"
+	desc = "Bot Shift night24b crew 80: somebody rummaging in the bay opened the food crate, and it went round to the kitchen with its flour and eggs left on the bay floor. The crate for the kitchen stands open with its flour on the floor under it: the technician shuts it, the flour back in, before pulling it round."
+	pack_offset = 7
+
+/datum/bot_scenario/kitchen_delivery/opened/post_spawn()
+	..()
+	crate.open()
+	log_line("SETUP: crate [crate.opened ? "open" : "shut"], flour [(locate(/obj/item/reagent_containers/food/condiment/flour) in crate) ? "in it" : "on the floor"]")
+
+/// From the department's side, through the windoor (bot_collabs.dm unpack_crate). Letters: Q a delivery chute (plastic flaps, a windoor
+/// on the lab's side), o the tunnel beyond it, walled off.
+/datum/bot_scenario/duty/collect_chute
+	name = "science: a crate on Science's delivery chute is taken in through the windoor from the lab"
+	desc = "Bot Shift night24b crew 120: the silver Science asked for was left on Robotics' delivery chute, which opened on a maintenance tunnel the scientist had no way into. The flaps let nobody walk through and the shut windoor kept its hand out from the lab: four give-ups, and the silver never collected. Here the chute opens on a tunnel walled off from the lab. The scientist opens the windoor from inside, takes the silver out of the crate and shuts the windoor again."
+	duty_type = /datum/bot_duty/collect_delivery
+	job = "Scientist"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#########",
+		"#B....Qo#",
+		"#########")
+	var/obj/structure/closet/crate/crate
+	var/obj/machinery/door/window/windoor
+
+/datum/bot_scenario/duty/collect_chute/setup()
+	arena_area.department = "science"
+	var/turf/T = first_marker("Q")
+	new /obj/structure/plasticflaps/opaque(T)
+	windoor = new /obj/machinery/door/window/westleft(T)
+	windoor.req_access = list(ACCESS_RESEARCH)
+	crate = new(T)
+	crate.name = "silver sheets crate"
+	new /obj/item/stack/sheet/mineral/silver(crate, 20)
+	GLOB.bot_delivered_crates[crate] = list("science", /obj/item/stack/sheet/mineral/silver)
+
+/datum/bot_scenario/duty/collect_chute/post_spawn()
+	give_job_id(list(ACCESS_RESEARCH))
+
+/datum/bot_scenario/duty/collect_chute/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!(locate(/obj/item/stack/sheet/mineral/silver) in bot.GetAllContents()) || !windoor.density)
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/collect_chute/on_timeout()
+	if(locate(/obj/item/stack/sheet/mineral/silver) in bot.GetAllContents())
+		fail_reason = "left the chute's windoor open"
+	else
+		fail_reason = LAZYACCESS(brain.unpack_blocked, REF(crate)) ? "gave up on the crate on the chute" : "never got the silver"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/collect_chute/release_run()
+	GLOB.bot_delivered_crates -= crate
 	return ..()

@@ -18,6 +18,9 @@
 	if(QDELETED(I) || !isturf(I.loc) || get_dist(owner, I) > 1)
 		bot_log(src, "[I] went before I could pick it up")
 		return FALSE
+	if(wait_for_grip() && (QDELETED(I) || !isturf(I.loc) || get_dist(owner, I) > 1)) //down with no grip: up first (bot_items.dm)
+		bot_log(src, "[I] went before I could pick it up")
+		return FALSE
 	owner.face_atom(I)
 	var/held_before = held_item_count()
 	make_hand_free()

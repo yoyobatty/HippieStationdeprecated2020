@@ -276,6 +276,31 @@
 		return BOT_GYM_FAIL
 	return get_dist(bot, tank) >= BOT_TANK_CLEAR ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+// The one above timed out in g88's full gym: once clear, the bot went straight back at the one dragging the tank, past it, and away again at
+// the next look; the test missed the moment it was six tiles off (night 2026-12-06). Here it has to stay clear.
+/datum/bot_scenario/tactics/threat_dragged/keeps_clear
+	name = "threat: got clear of a fuel tank the one it's fighting is dragging, it doesn't go straight back at them past it"
+	desc = "As the one above: once six tiles from the tank, it stays clear of it while they've still got it in tow, rather than going back at them past it two seconds later and away again at the next look."
+	time_limit = 7 SECONDS
+	var/was_clear = FALSE
+
+/datum/bot_scenario/tactics/threat_dragged/keeps_clear/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/dist = get_dist(bot, tank)
+	if(dist >= BOT_TANK_CLEAR)
+		was_clear = TRUE
+	else if(was_clear && dist <= BOT_TANK_CLEAR - 2)
+		fail_reason = "got clear of the tank, then went back to [dist] tiles from it with it still in tow"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/tactics/threat_dragged/keeps_clear/on_timeout()
+	if(!was_clear)
+		fail_reason = "never got clear of the tank"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/tactics/threat_canister
 	name = "threat: a plasma canister let go in the room, it gets out before the air goes"
 	desc = "Apex, three tiles from a canister of plasma somebody's opened with nothing on its port. It gets out of the room at once, not once it's breathing plasma."

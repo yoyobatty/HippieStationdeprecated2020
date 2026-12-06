@@ -89,7 +89,7 @@
 	desc = "Somebody out cold and badly hurt, an operating table, and no scalpel, retractor, hemostat or cautery to be had anywhere. The doctor gives the operation up. It doesn't go and pick the same patient for the same operation again the moment it has: it leaves them for a couple of minutes, as it does a patient it can't walk to."
 	layout = list(
 		"##########",
-		"#B..T..C.#",
+		"#B..o..C.#",
 		"#........#",
 		"##########")
 	time_limit = 40 SECONDS
@@ -97,8 +97,8 @@
 	var/gave_up_at = 0
 
 /datum/bot_scenario/patient/operate_no_tools/setup()
-	for(var/turf/T in markers["T"])
-		place("T", new /obj/structure/table/optable(T))
+	for(var/turf/T in markers["o"])
+		place("o", new /obj/structure/table/optable(T))
 
 /datum/bot_scenario/patient/operate_no_tools/post_spawn()
 	..()
@@ -115,7 +115,9 @@
 		return BOT_GYM_FAIL
 	if(brain.current_goal || brain.suspended_goal || brain.goal_chain_pending)
 		return BOT_GYM_PENDING //still at it: fetching tools, giving up, putting them back
-	if(!bot_transcript_said("issuing goal"))
+	// The give-up itself, not a brain with no goal: in a full gym's crowd the first look, which starts the goal, came 2.85 s in, and this took
+	// the goal not yet started for the operation over (2.5 s in, 5 of the night's 15 full gyms, night 2026-12-05)
+	if(!bot_transcript_said("giving up on /datum/bot_goal/operate"))
 		return BOT_GYM_PENDING
 	if(!gave_up_at)
 		gave_up_at = world.time
@@ -126,6 +128,20 @@
 		fail_reason = "the operation ended for want of tools and the same patient was picked for it again at once"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+// Tonight's full gyms (night 2026-12-05): the goal's start slept 2.85 s (the route search's queue), and the check took the bot with no goal
+// meanwhile for the operation given up.
+/datum/bot_scenario/patient/operate_no_tools/slow_start
+	name = "surgery: as a patient it couldn't start on for want of tools, with the goal's start taking 3 s as in a full gym's crowd"
+	desc = "As the above with the operation's start held 3 seconds before it's handed over, as the route search's queue held it in a full gym. It's judged on the give-up, not on the goal not yet started."
+
+/datum/bot_scenario/patient/operate_no_tools/slow_start/make_goal()
+	return new /datum/bot_goal/operate/gym_slow_start()
+
+/// The operation, its patient found 3 s after it's handed over: the route search's queue in a full gym's crowd (assign_goal() -> resolve_target())
+/datum/bot_goal/operate/gym_slow_start/resolve_target(datum/bot_brain/bot)
+	sleep(3 SECONDS)
+	return ..()
 
 // ---------------------------------------------------------------------------------------------
 // Somebody down in the pool (goals/treat_patient.dm grab_patient(), drag_out_of_the_pool())
@@ -228,7 +244,7 @@
 	kit_hands = list(/obj/item/wrench)
 	layout = list(
 		"##########",
-		"#..cB....#",
+		"#..kB....#",
 		"#........#",
 		"##########")
 	var/datum/bot_toxins/lab
@@ -242,7 +258,7 @@
 	lab.stage = 3
 	lab.rest_until = world.time + 10 MINUTES
 	GLOB.bot_toxins = lab
-	can = place("c", new /obj/machinery/portable_atmospherics/canister/oxygen(first_marker("c")))
+	can = place("k", new /obj/machinery/portable_atmospherics/canister/oxygen(first_marker("k")))
 	port = place("B", new /obj/machinery/atmospherics/components/unary/portables_connector(first_marker("B")))
 
 /datum/bot_scenario/canister_port_blocked/post_spawn()
@@ -417,6 +433,39 @@
 	return world.time - start_time > 20 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 /datum/bot_scenario/duty/science/stand_in/scientist_about/release_run()
+	if(!QDELETED(scientist))
+		qdel(scientist)
+	return ..()
+
+/// A full gym's arenas are all on one map level, and the check for a Scientist alive counted every arena's: in the crowd the Roboticist
+/// never started (8 of 13 full gyms, night 2026-12-05). One in a walled room of its own, as another arena is, isn't in its department.
+/datum/bot_scenario/duty/science/stand_in/other_arena
+	name = "science: a Scientist in another of the gym's arenas doesn't keep the Roboticist from the research"
+	desc = "As a Roboticist doing the research with nobody in Science, with a Scientist alive behind the wall in a room of its own, as in another arena of a full gym. The Roboticist does the research."
+	layout = list(
+		"#########",
+		"#B.....C#",
+		"#########",
+		"#kkkkkks#",
+		"#########")
+	var/mob/living/carbon/human/scientist
+
+/datum/bot_scenario/duty/science/stand_in/other_arena/setup()
+	..()
+	var/area/room = new /area/bot_gym_locked_room
+	for(var/char in list("k", "s"))
+		for(var/turf/T as anything in markers[char])
+			var/area/old_area = T.loc
+			old_area.contents -= T
+			room.contents += T
+			T.change_area(old_area, room)
+
+/datum/bot_scenario/duty/science/stand_in/other_arena/post_spawn()
+	..()
+	scientist = second_bot(first_marker("s"), "Robin Labcoat")
+	scientist.mind.assigned_role = "Scientist"
+
+/datum/bot_scenario/duty/science/stand_in/other_arena/release_run()
 	if(!QDELETED(scientist))
 		qdel(scientist)
 	return ..()

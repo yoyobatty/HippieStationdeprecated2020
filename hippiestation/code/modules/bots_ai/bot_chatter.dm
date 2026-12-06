@@ -143,6 +143,8 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 /datum/bot_brain
 	/// When it last sent a line, or will send the last one it's typing (pace_line())
 	var/last_send_at = 0
+	/// Till when it's typing a reply to somebody (say_after_typing(), say_ack_after_typing()): no idle chat before it's said
+	var/typing_reply_until = 0
 
 /// When a line it's about to say goes out, in world.time: a moment after it's noticed what to say, and for a line after another, not before it's been
 /// typed. 0 if it's backed up past what anyone would type (a loop saying things as fast as it likes): more than 8 seconds out for a line it just felt
@@ -157,7 +159,9 @@ GLOBAL_LIST_EMPTY(bot_spoken_lately)
 
 /// Says a line once it's had time to type it.
 /datum/bot_brain/proc/say_after_typing(line)
-	addtimer(CALLBACK(src, PROC_REF(speak_reply), line), bot_typing_time(line))
+	var/typing = bot_typing_time(line)
+	typing_reply_until = max(typing_reply_until, world.time + typing) //no small talk till it's said (handle_idle_chat())
+	addtimer(CALLBACK(src, PROC_REF(speak_reply), line), typing)
 
 /// Says a reply once it's been typed (say_after_typing()), if its owner is still up to it. Logged only when bot_say() let it out.
 /datum/bot_brain/proc/speak_reply(reply)
@@ -809,15 +813,30 @@ GLOBAL_LIST_INIT(bot_tool_words, list(
 		return pick("Bit busy right now.", "In a minute.")
 	if(!owner.Adjacent(best))
 		pursue(best, "follow", force = TRUE)
-		addtimer(CALLBACK(src, PROC_REF(open_door_on_arrival), best), 3 SECONDS)
+		addtimer(CALLBACK(src, PROC_REF(open_door_on_arrival), best), 2)
 		return pick("Sure, hang on.", "One sec.", "Yeah, coming.")
 	use_atom(best)
 	return pick("There you go.", "There.", "Go on through.")
 
-/// A few seconds after it said it would (open_a_door_for()): opens the door if it's there and still shut.
-/datum/bot_brain/proc/open_door_on_arrival(obj/machinery/door/airlock/D)
-	if(!QDELETED(D) && D.density && owner.Adjacent(D) && D.allowed(owner))
-		use_atom(D)
+/// Once it's there (open_a_door_for()): opens the door if it's still shut. Looked at five times a second for up to fifteen seconds, and
+/// walked back to if a stroll took it off, where it was one look three seconds on: a scientist letting a visitor into R&D got to the door
+/// in a second, set off on a stroll, and was six tiles off at the look, the door left shut (gym, night 2026-12-06). Not in a fight, an
+/// arrest or a job of its own.
+/datum/bot_brain/proc/open_door_on_arrival(obj/machinery/door/airlock/D, until = 0, next_walk = 0)
+	if(QDELETED(D) || !D.density || QDELETED(owner) || owner.stat != CONSCIOUS)
+		return
+	if(owner.Adjacent(D))
+		if(D.allowed(owner))
+			use_atom(D)
+		return
+	if(!until)
+		until = world.time + 15 SECONDS
+	if(world.time > until || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST || state == BOT_STATE_GOAL)
+		return
+	if(pursue_target != D && world.time >= next_walk)
+		pursue(D, "follow", force = TRUE)
+		next_walk = world.time + 2 SECONDS
+	addtimer(CALLBACK(src, PROC_REF(open_door_on_arrival), D, until, next_walk), 2)
 
 /// Between one "sorry" and the next from one bot, for being walked into. Somebody says it to the odd person who bumps them, not to every bump in
 /// a busy corridor: in twelve 40-minute shifts (batch bm5_ev1) these four stock lines were 2,311 of the crew's 14,270 lines, 16% of everything
@@ -1367,6 +1386,10 @@ GLOBAL_LIST_INIT(bot_shop_talk_plain_replies, list("Good to know.", "Noted.", "A
 	if(on_break()) //bot_hangouts.dm: sat down with people, it talks more
 		next_chat_time = world.time + rand(BOT_BREAK_CHAT_MIN, BOT_BREAK_CHAT_MAX)
 	if(gym_scripted || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST || owner.stat != CONSCIOUS || thread)
+		return
+	// Asked something and its answer still being typed: the answer comes first. A scientist asked for research took the call and said
+	// "Seen anything strange today?" to the one who'd asked, its answer six seconds behind (gym, night 2026-12-06).
+	if(world.time < typing_reply_until)
 		return
 	// The user's ruling after the rampage round (2026-11-10): with several dead and whoever did it still about, no small talk. The jokes and
 	// "anyone for arcade?" carried on over the bodies (goals/massacre.dm).

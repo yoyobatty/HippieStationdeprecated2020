@@ -17,7 +17,7 @@
 	max_goal_attempts = 4
 
 /datum/bot_scenario/mech_ripley/setup()
-	var/obj/machinery/mecha_part_fabricator/F = new(first_marker("k"))
+	var/obj/machinery/mecha_part_fabricator/F = new /obj/machinery/mecha_part_fabricator/steady(first_marker("k")) //one that doesn't malfunction (scenarios_robotics.dm)
 	F.setDir(SOUTH)
 	place("k", F)
 	for(var/turf/T in markers["a"])

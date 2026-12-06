@@ -45,6 +45,31 @@
 	for(var/obj/item/stack/sheet/metal/M in placed["M"])
 		qdel(M)
 
+/// Letters: z a stack of metal walled in, seven of them, all nearer than M across the room.
+/datum/bot_scenario/duty/assistant_lathe/walled_sheets
+	name = "assistant: the seven nearest stacks of metal walled off, it fetches the one across the room for the autolathe"
+	desc = "Bot Shift night25 crew 80: the Quartermaster at Cargo's empty autolathe knew of 18 stacks of metal, tried the nearest 6, every one behind another department's door, and gave up 8 times; the Auxiliary Tool Storage's was further off. Seven stacks walled in nearer than the one it can walk to."
+	layout = list(
+		"#################",
+		"#z#z#z#z#z#z#z###",
+		"#################",
+		"#B.A...........M#",
+		"#...............#",
+		"#...............#",
+		"#...............#",
+		"#...............#",
+		"#################")
+
+/datum/bot_scenario/duty/assistant_lathe/walled_sheets/setup()
+	..()
+	for(var/turf/T in markers["z"])
+		place("z", new /obj/item/stack/sheet/metal(T, 10))
+
+/datum/bot_scenario/duty/assistant_lathe/walled_sheets/release_run()
+	for(var/obj/item/stack/sheet/metal/M in placed["z"])
+		qdel(M)
+	return ..()
+
 /datum/bot_scenario/duty/assistant_lathe/stocked
 	name = "assistant: no tools on it, prints a crowbar at an autolathe that has the metal already"
 	desc = "The autolathe has metal in it. The assistant walks up, presses Print and takes the crowbar; the sheets on the floor stay where they are."
@@ -704,7 +729,7 @@
 	layout = list(
 		"#########",
 		"#B......#",
-		"#.....D.#",
+		"#.....d.#",
 		"#########")
 	var/mob/living/simple_animal/pet/dog/corgi/dog
 	var/pats = 0
@@ -714,7 +739,7 @@
 	duty_type = text2path("/datum/bot_duty/visit_ian")
 
 /datum/bot_scenario/duty/visit_ian/setup()
-	dog = new(first_marker("D"))
+	dog = new(first_marker("d"))
 	dog.wander = FALSE
 	RegisterSignal(dog, COMSIG_ATOM_ATTACK_HAND, PROC_REF(patted))
 
@@ -1053,7 +1078,11 @@
 /datum/bot_scenario/monster_officer/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
-	return brain.attacker == carp ? BOT_GYM_PASS : BOT_GYM_PENDING
+	if(brain.attacker == carp)
+		return BOT_GYM_PASS
+	// Put down by the loose-creature duty (goals/sabotage_slimes.dm) is going for it too: in a full gym's crowd that came before the fight
+	// (3 of the night's 27 full gyms, night 2026-12-06)
+	return (carp && (QDELETED(carp) || carp.stat == DEAD)) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 /datum/bot_scenario/monster_officer/release_run()
 	qdel(carp)
@@ -1066,6 +1095,9 @@
 
 /datum/bot_scenario/monster_officer/assistant/post_spawn()
 	brain.gym_scripted = FALSE
+	// The plain playstyle first: a hunter's (rolled at spawn) has nerve 0.7 at least and goes for monsters, and a timid hunter, which no
+	// round makes, went for the carp with its fists in 2 of the night's full gyms (night 2026-12-06)
+	brain.set_playstyle(BOT_STYLE_NORMAL)
 	brain.nerve = 0.2
 	carp = new(first_marker("X"))
 	carp.toggle_ai(AI_OFF)
@@ -1276,13 +1308,18 @@
 	name = "deathtrap: a fight that broke into a goal isn't called off for the bin"
 	desc = "The trap's set and the traitor has somebody down, but the fight came in the middle of a goal it'll go back to: try_deathtrap_on() leaves the fight as it is."
 
+/datum/bot_scenario/disposals_prank/deathtrap/fight/goal_behind
+	/// What try_deathtrap_on() did in the fight's first moment (verdict_now())
+	var/verdict
+
 /datum/bot_scenario/disposals_prank/deathtrap/fight/goal_behind/post_spawn()
 	..()
-	brain.vars["deathtrap_ready"] = FALSE //the check below asks try_deathtrap_on() itself, before the fight's own tick can
+	brain.vars["deathtrap_ready"] = FALSE //verdict_now() asks try_deathtrap_on() itself, before the fight's own tick can
+	// Judged here, in the fight's first moment: at the first check, in a full gym's crowd the bot's own first look had come first, seen the
+	// victim down and left the fight (2 of the night's 24 full gyms, night 2026-12-06: "setup: not in the fight").
+	verdict = verdict_now()
 
-/datum/bot_scenario/disposals_prank/deathtrap/fight/goal_behind/check()
-	if(bot_lost())
-		return BOT_GYM_FAIL
+/datum/bot_scenario/disposals_prank/deathtrap/fight/goal_behind/proc/verdict_now()
 	if(brain.attacker != victim)
 		fail_reason = "setup: not in the fight with [victim]"
 		return BOT_GYM_FAIL
@@ -1294,6 +1331,11 @@
 		fail_reason = "the fight was called off for the bin with a goal to go back to (attacker now [brain.attacker || "nobody"])"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/datum/bot_scenario/disposals_prank/deathtrap/fight/goal_behind/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return verdict || verdict_now()
 
 // ---------------------------------------------------------------------------------------------
 // Re-airing a room (goals/atmos_reair.dm)
@@ -1522,6 +1564,34 @@
 	counts -= REF(arena_area)
 	for(var/atom/A in placed["k"] + placed["q"])
 		qdel(A)
+	return ..()
+
+// Tonight's full gyms (night 2026-12-05): officers in other arenas had energy guns, and the one gone from this armory was taken for theirs.
+/datum/bot_scenario/duty/armory_round/other_arena
+	name = "warden: an officer of another of the gym's arenas with an energy gun doesn't stand for the one gone from this armory"
+	desc = "As the armory round, with a Security Officer holding an energy gun behind the wall, a bot of another arena as in a full gym. The Warden still calls the missing gun in."
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#..k.k...#",
+		"#.......q#",
+		"##########",
+		"#o.......#",
+		"##########")
+	var/mob/living/carbon/human/officer
+
+/datum/bot_scenario/duty/armory_round/other_arena/post_spawn()
+	..()
+	officer = second_bot(first_marker("o"), "Sam Elsewhere")
+	officer.mind.assigned_role = "Security Officer"
+	officer.bot_brain.gym_run = null //another arena's
+	STOP_PROCESSING(SSprocessing, officer.bot_brain) //it stands there: only the gun in its hand matters
+	officer.put_in_hands(new /obj/item/gun/energy/e_gun(get_turf(officer)))
+
+/datum/bot_scenario/duty/armory_round/other_arena/release_run()
+	if(!QDELETED(officer))
+		qdel(officer)
+	return ..()
 
 // ---------------------------------------------------------------------------------------------
 // Contraband sweeps (goals/contraband_sweep.dm)
@@ -1938,7 +2008,7 @@
 		"##########",
 		"#B.......#",
 		"#..e.e...#",
-		"#....n.r.#",
+		"#....n.k.#",
 		"##########")
 	var/list/eggs = list()
 	var/obj/structure/alien/weeds/node/node
@@ -1956,7 +2026,7 @@
 		E.status = "growing"
 		eggs += place("e", E)
 	node = place("n", new /obj/structure/alien/weeds/node(first_marker("n")))
-	wall = place("r", new /obj/structure/alien/resin/wall(first_marker("r")))
+	wall = place("k", new /obj/structure/alien/resin/wall(first_marker("k")))
 
 /datum/bot_scenario/duty/clear_xeno_nest/post_spawn()
 	..()
@@ -1982,7 +2052,7 @@
 	return BOT_GYM_PENDING
 
 /datum/bot_scenario/duty/clear_xeno_nest/release_run()
-	for(var/atom/A in placed["e"] + placed["n"] + placed["r"])
+	for(var/atom/A in placed["e"] + placed["n"] + placed["k"])
 		qdel(A)
 	for(var/turf/T in arena_area)
 		for(var/obj/structure/alien/weeds/W in T)
@@ -2036,7 +2106,7 @@
 	time_limit = 300 SECONDS
 	layout = list(
 		"##########",
-		"#B..f....#",
+		"#B..k....#",
 		"#..t..P..#",
 		"##########")
 	var/obj/machinery/computer/pandemic/pandemic
@@ -2046,7 +2116,8 @@
 	duty_type = text2path("/datum/bot_duty/healing_strain")
 
 /datum/bot_scenario/duty/healing_strain/setup()
-	place("f", new /obj/machinery/smartfridge/chemistry/virology/preloaded(first_marker("f")))
+	// The fridge's letter is "k": "f" is a welded firelock too (bot_gym.dm), and one stood under the fridge till night 2026-12-05
+	place("k", new /obj/machinery/smartfridge/chemistry/virology/preloaded(first_marker("k")))
 	pandemic = place("P", new /obj/machinery/computer/pandemic(first_marker("P")))
 	var/turf/T = first_marker("t")
 	place("t", new /obj/item/reagent_containers/glass/beaker/large(T))
@@ -2067,11 +2138,57 @@
 
 /datum/bot_scenario/duty/healing_strain/release_run()
 	GLOB.vars["bot_strain_made"] = FALSE
-	for(var/atom/A in placed["f"] + placed["P"] + placed["t"])
+	for(var/atom/A in placed["k"] + placed["P"] + placed["t"])
 		qdel(A)
 	for(var/turf/T in arena_area)
 		for(var/obj/item/reagent_containers/glass/bottle/B in T)
 			qdel(B)
+
+// Night 2026-12-05: the virologist never fetched the dropper on the table, tested 5u of plasma at a time, and ran out after 18 tests in 4
+// of the night's 30 runs.
+/datum/bot_scenario/duty/healing_strain/lab_plasma_only
+	name = "capstone 9: only the lab's own bottle of plasma and a dropper on the table, it tests a drop at a time"
+	desc = "As capstone 9 with no plasma on the table, only the fridge's one bottle (30u). A bottle pours no less than 5u, six tests; with the dropper it tests a drop at a time and has plasma enough for its strain of four."
+
+/datum/bot_scenario/duty/healing_strain/lab_plasma_only/setup()
+	..()
+	for(var/obj/item/reagent_containers/glass/bottle/plasma/B in first_marker("t"))
+		placed["t"] -= B
+		qdel(B)
+
+// The night's full gyms (night 2026-12-05): the cultures poured together lost a good symptom about one mix in three (over the symptom limit
+// the game drops one at random, AddSymptom()), and the virologist bottled what came out: no strain of four, in 7 of 21 full gyms.
+/datum/bot_scenario/duty/healing_strain/spoiled_mix
+	name = "capstone 9: the cultures poured together lose a good symptom, and the virologist pours them again"
+	desc = "As capstone 9, with the first pour losing one of its good symptoms, as the game's symptom limit drops one at random about one time in three. It empties the beaker and pours the cultures again, and makes its strain of four."
+
+/datum/bot_scenario/duty/healing_strain/spoiled_mix/issue_goal()
+	if(brain.strain_tried || brain.current_goal)
+		return
+	brain.strain_tried = TRUE
+	goal_attempts++
+	brain.assign_goal(new /datum/bot_goal/healing_strain/gym_spoiled_mix(first_placed("k"), pandemic))
+	log_line("started on the strain, its first pour to lose a good symptom")
+
+/datum/bot_scenario/duty/healing_strain/spoiled_mix/check()
+	. = ..()
+	if(. == BOT_GYM_PENDING && bot_transcript_said("goal /datum/bot_goal/healing_strain/gym_spoiled_mix succeeded"))
+		fail_reason = "bottled the spoiled mix as it came"
+		return BOT_GYM_FAIL
+
+/// The first pour loses one of its good symptoms, as the symptom limit can drop one (AddSymptom())
+/datum/bot_goal/healing_strain/gym_spoiled_mix
+	var/spoiled = FALSE
+
+/datum/bot_goal/healing_strain/gym_spoiled_mix/read_mix(obj/item/reagent_containers/C)
+	var/datum/disease/advance/D = ..()
+	if(D && !spoiled)
+		spoiled = TRUE
+		for(var/datum/symptom/S as anything in D.symptoms)
+			if(GLOB.bot_good_symptoms[S.type])
+				D.RemoveSymptom(S)
+				break
+	return D
 
 /// Capstone 7: the mutators go on one line till it's certain to mutate, not one each round the pens. Unit-style, slimes made and gone.
 /datum/bot_scenario/mutator_on_the_line_to_rainbow
@@ -2160,13 +2277,27 @@
 		log_line("tendril [QDELETED(tendril) ? "down" : tendril.obj_integrity], [english_list(mobs, "no fauna")], [round(T?.return_air()?.return_pressure())] kPa, bot [bot.health]")
 	if(bot_lost())
 		return BOT_GYM_FAIL
+	var/down = FALSE
+	var/last_word
 	for(var/line in transcript)
 		if(findtext(line, "CAPSTONE: necropolis chest"))
 			return BOT_GYM_PASS
 		if(findtext(line, "TENDRIL: too hurt"))
 			retreated = TRUE
+		if(findtext(line, "TENDRIL: down after") || findtext(line, "TENDRIL: it's down"))
+			down = TRUE
+		if(findtext(line, "TENDRIL: "))
+			last_word = copytext(line, findtext(line, "TENDRIL:"))
+		// Hurt with the goliath on it, the raid dropped and the miner getting away (fight_fauna(), bot_duties.dm): backed off as well,
+		// the tendril or its chest let go
+		if(findtext(line, "dropping /datum/bot_goal/tendril_raid") && findtext(line, "hurt"))
+			retreated = TRUE
 		if(findtext(line, "TENDRIL: ") && (findtext(line, "chasm") || findtext(line, "no time") || findtext(line, "still standing")))
 			fail_reason = copytext(line, findtext(line, "TENDRIL:"))
+			return BOT_GYM_FAIL
+		// The tendril down and the raid given up on any other way: the chest's lost, nothing comes after it (it waited out its 180 s)
+		if(down && !retreated && findtext(line, "giving up on /datum/bot_goal/tendril_raid"))
+			fail_reason = "the chest given up: [last_word || "no word why"]"
 			return BOT_GYM_FAIL
 	// Backed off hurt (two goliaths on it can be too much for anybody) and still alive half a minute on: the right call, not a failure
 	if(retreated && !retreated_at)
@@ -2567,7 +2698,7 @@
 	layout = list(
 		"#########",
 		"#B..i.e.#",
-		"#..c....#",
+		"#..k....#",
 		"#.....p.#",
 		"#########")
 	var/obj/machinery/doorButtons/airlock_controller/console
@@ -2585,7 +2716,7 @@
 	outer.id_tag = "[tag]_out"
 	plain = place("p", new /obj/machinery/door/airlock/research(first_marker("p")))
 	plain.id_tag = "[tag]_plain"
-	console = place("c", new /obj/machinery/doorButtons/airlock_controller(first_marker("c")))
+	console = place("k", new /obj/machinery/doorButtons/airlock_controller(first_marker("k")))
 	console.interiorAirlock = inner
 	console.exteriorAirlock = outer
 
@@ -2615,7 +2746,7 @@
 	return BOT_GYM_PENDING
 
 /datum/bot_scenario/cycled_airlock_left_alone/release_run()
-	for(var/atom/A in placed["i"] + placed["e"] + placed["p"] + placed["c"])
+	for(var/atom/A in placed["i"] + placed["e"] + placed["p"] + placed["k"])
 		qdel(A)
 
 /// A bleeding traitor was taken off the drip the moment it crossed the pale line, under it again seconds later, and put on and off

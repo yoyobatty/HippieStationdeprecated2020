@@ -774,12 +774,12 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 	time_limit = 40 SECONDS
 	layout = list(
 		"#############",
-		"#B.......T..#",
+		"#B.......k..#",
 		"#############")
 
 /datum/bot_scenario/miner_lost_tank/setup()
-	new /obj/item/tank/internals/emergency_oxygen(first_marker("T"))
-	var/obj/item/tank/internals/emergency_oxygen/spare = locate() in first_marker("T")
+	new /obj/item/tank/internals/emergency_oxygen(first_marker("k"))
+	var/obj/item/tank/internals/emergency_oxygen/spare = locate() in first_marker("k")
 	if(spare)
 		bot_note_mapped(spare) //laid out for the scenario: common knowledge, as what the map put on a rack is
 
@@ -805,13 +805,13 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 	time_limit = 40 SECONDS
 	layout = list(
 		"#############",
-		"#B.......T..#",
+		"#B.......k..#",
 		"#############")
 	var/obj/item/tank/internals/old_tank
 	var/obj/item/tank/internals/rack_tank
 
 /datum/bot_scenario/spare_tank_swap/setup()
-	rack_tank = new /obj/item/tank/internals/emergency_oxygen(first_marker("T"))
+	rack_tank = new /obj/item/tank/internals/emergency_oxygen(first_marker("k"))
 	bot_note_mapped(rack_tank)
 
 /datum/bot_scenario/spare_tank_swap/post_spawn()
@@ -947,6 +947,9 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 /datum/bot_scenario/mining/goliath_fighting/kiting/post_spawn()
 	..()
 	for(var/obj/item/gun/energy/kinetic_accelerator/KA in bot.GetAllContents())
+		// The reload it started when it was put in the miner's hand empty (equipped()) called off: it loaded the gun 1.6 s in, and a miner
+		// whose first look came after that, on a loaded server, shot from where it stood (every full gym's crowd from n25 on)
+		deltimer(KA.recharge_timerid)
 		KA.overheat = TRUE //recharging, and not done for the length of the scenario
 		KA.empty()
 
@@ -956,12 +959,77 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 	if(!started_at)
 		start_fight()
 		return BOT_GYM_PENDING
-	if(world.time < started_at + 2 SECONDS)
+	// Two seconds from its first look after the blow, which on a loaded server came 2.2 s after it (a full gym's crowd, night 2026-12-05):
+	// timed from the blow, the two seconds ran out before it had looked at all
+	var/first_look = kite_first_look()
+	if(!first_look)
+		if(world.time < started_at + 6 SECONDS)
+			return BOT_GYM_PENDING
+		fail_reason = "six seconds into the recharge it hadn't once looked at stepping back"
+		return BOT_GYM_FAIL
+	if(world.time < first_look + 2 SECONDS)
 		return BOT_GYM_PENDING
 	if(get_dist(bot, goliath) < 5)
-		fail_reason = "two seconds into the recharge it was still [get_dist(bot, goliath)] tiles from the goliath"
+		var/obj/item/gun/energy/kinetic_accelerator/KA = locate() in bot.GetAllContents()
+		fail_reason = "two seconds after its first look it was still [get_dist(bot, goliath)] tiles from the goliath[KA?.can_shoot() ? " (setup: its accelerator had loaded)" : ""]"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// When it first looked at stepping back from the goliath (its first "kiting:" line), as a world.time; 0 before it has
+/datum/bot_scenario/mining/goliath_fighting/kiting/proc/kite_first_look()
+	for(var/line in transcript)
+		var/at = findtext(line, "s: ")
+		if(at && findtext(line, "kiting:", at))
+			return start_time + text2num(copytext(line, 1, at)) * 10
+	return 0
+
+/// Kiting into a corner a tentacle could hold it in: straight back took a miner into the corner of the tendril's room beside the tendril, two
+/// ways off it, and the goliath's tentacles came up on both (gym, night 2026-12-05).
+/datum/bot_scenario/mining/goliath_fighting/kiting/corner
+	name = "miner: kiting a goliath, it doesn't back into a corner with rock beside it but steps off along the wall"
+	desc = "A goliath four tiles west, the miner's accelerator recharging, and straight behind the miner a corner with a rock on its diagonal: two ways off it, both of which a goliath's tentacles cover. It steps away along the wall instead, and is five tiles off three seconds on."
+	layout = list(
+		"###########",
+		"#.........#",
+		"#.........#",
+		"#.......#.#",
+		"#...y...Bk#",
+		"###########")
+	var/cornered = FALSE
+
+/datum/bot_scenario/mining/goliath_fighting/kiting/corner/setup()
+	..()
+	RegisterSignal(first_marker("k"), COMSIG_ATOM_ENTERED, PROC_REF(corner_entered))
+
+/// Stood in, not passed over: a diagonal step is made as two (/atom/movable/Move()), and the step up past the rock goes over the corner
+/datum/bot_scenario/mining/goliath_fighting/kiting/corner/proc/corner_entered(datum/source, atom/movable/AM)
+	SIGNAL_HANDLER
+	if(AM == bot)
+		addtimer(CALLBACK(src, PROC_REF(stood_in_corner)), 1)
+
+/datum/bot_scenario/mining/goliath_fighting/kiting/corner/proc/stood_in_corner()
+	if(bot && get_turf(bot) == first_marker("k"))
+		cornered = TRUE
+
+/datum/bot_scenario/mining/goliath_fighting/kiting/corner/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!started_at)
+		start_fight()
+		return BOT_GYM_PENDING
+	if(cornered)
+		fail_reason = "backed into the corner, two ways off it with the rock beside it"
+		return BOT_GYM_FAIL
+	if(world.time < started_at + 3 SECONDS)
+		return BOT_GYM_PENDING
+	if(get_dist(bot, goliath) < 5)
+		fail_reason = "three seconds on it was still [get_dist(bot, goliath)] tiles from the goliath"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/mining/goliath_fighting/kiting/corner/release_run()
+	UnregisterSignal(first_marker("k"), COMSIG_ATOM_ENTERED)
+	..()
 
 /datum/bot_scenario/mining/goliath_fighting/ready_shot
 	name = "miner: a goliath five tiles off and the accelerator ready, it steps in to the bolt's range and hits it"
@@ -1113,7 +1181,14 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 		"#B.........k.#",
 		"##############")
 	var/placed_at
-	var/started = FALSE
+	/// How far off the miner was when it went up (two, unless the watch was late)
+	var/placed_dist
+
+/datum/bot_scenario/mining/tentacle_ahead/post_spawn()
+	..()
+	// From the spawn: started at the first check(), which in a full gym's crowd came after the miner had got there, and the tentacle went up
+	// under it (3 of the night's 4 latest full gyms, night 2026-12-06)
+	watch()
 
 /datum/bot_scenario/mining/tentacle_ahead/make_goal()
 	var/datum/bot_goal/gym_reach/G = new
@@ -1128,6 +1203,7 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 	var/turf/spot = first_marker("k")
 	if(get_dist(bot, spot) <= 2)
 		placed_at = world.time
+		placed_dist = get_dist(bot, spot)
 		var/obj/effect/temp_visual/goliath_tentacle/tentacle = new(spot)
 		tentacle.tripanim()
 		return
@@ -1136,13 +1212,12 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 /datum/bot_scenario/mining/tentacle_ahead/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
-	if(!started)
-		started = TRUE
-		watch()
 	if(!placed_at)
 		return BOT_GYM_PENDING
 	if(bot.IsStun() || bot.getBruteLoss() > 0)
 		fail_reason = "held by the tentacle it stood on: [bot.IsStun() ? "stunned" : "not stunned"], [round(bot.getBruteLoss())] brute"
+		if(placed_dist < 2)
+			fail_reason = "SETUP: the tentacle went up with the miner [placed_dist] off, not two (nothing tested): [fail_reason]"
 		return BOT_GYM_FAIL
 	// Judged after the tentacle's had its second, not the moment it's stood on
 	if(world.time < placed_at + 3 SECONDS)

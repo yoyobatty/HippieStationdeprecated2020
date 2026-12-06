@@ -630,8 +630,10 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 // ---------------------------------------------------------------------------------------------
 // With the drinks out and nobody waiting, a bartender went off round the station: between jobs 62% of a shift (batch bm3_pairB, 2026-11-28),
 // and the duty walked it back each time something was wanted. A player behind a quiet bar stays there: by the machines, looking about, there
-// when somebody comes in. Here it goes to stand by the bar's dispensers and stays a minute or three (next_wander_time: idle, bot_brain.dm);
-// the bar duty still takes it off to pour the moment there's an order or the counter's short. Its breaks are its own.
+// when somebody comes in. Here it goes to stand by the bar's dispensers and stays a while (start_bar_stay(): next_wander_time, idle,
+// bot_brain.dm), the drinks it serves in the middle of it aside (stay_until, end_goal()); the bar duty still takes it off to pour the moment
+// there's an order or the counter's short. After every second stay it has a while off the bar: its breaks, a bite and its bag are leisure
+// (run_duties(BOT_DUTY_LEISURE)), which runs only when no stay is on.
 
 /// A spot behind the bar: a floor tile by one of the bar's drinks dispensers, nearest first, that it can get to.
 /datum/bot_brain/proc/behind_bar_spot(turf/not_here)
@@ -647,18 +649,27 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 /// Back behind the bar if it's wandered off, or a while longer there if it's there: TRUE if that's what it's gone to do.
 /datum/bot_brain/proc/start_minding_bar()
 	var/area/here = get_area(owner)
+	if(world.time < bar_free_until)
+		return FALSE //a while off the bar (below)
 	if(in_bar(owner))
 		for(var/obj/machinery/chem_dispenser/drinks/D in range(2, owner))
 			// There: it stays a while, once. Every look used to push the stay on by another one to three minutes, so with nothing ordered a
 			// bartender stood on one tile for four minutes and more (sil1, w1a: 4 of 24 shifts flagged it frozen). After the stay it moves
 			// along behind the bar, as a bartender does between customers.
 			if(!bar_stay_until)
-				bar_stay_until = world.time + rand(40 SECONDS, 90 SECONDS)
-				next_wander_time = max(next_wander_time, bar_stay_until)
+				start_bar_stay()
 				return FALSE
 			if(world.time < bar_stay_until)
+				next_wander_time = max(next_wander_time, bar_stay_until) //a drink served in the middle of it doesn't end it
 				return FALSE
 			bar_stay_until = 0
+			stay_until = 0
+			// Every second stay, a while off the bar: a break, a bite, its bag, a stroll. Stay after stay, they'd never come round.
+			if(++bar_stays_running >= 2)
+				bar_stays_running = 0
+				bar_free_until = world.time + rand(1 MINUTES, 3 MINUTES)
+				bot_log_verbose(src, "off the bar for a while")
+				return FALSE
 			var/turf/along = behind_bar_spot(get_turf(owner))
 			if(along && along != get_turf(owner))
 				return assign_goal(new /datum/bot_goal/mind_the_bar(along))
@@ -674,6 +685,18 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 /datum/bot_brain
 	/// Behind the bar: until when it stays where it is (start_minding_bar())
 	var/bar_stay_until = 0
+	/// Stays behind the bar one after another (start_minding_bar()): every second one is followed by a while off it, till bar_free_until.
+	var/bar_stays_running = 0
+	var/bar_free_until = 0
+
+/// A stay where it stands behind the bar, 40-90 s, that the drinks it serves in the middle of don't end (stay_until, end_goal(),
+/// bot_goals.dm). Bot Shift night29: of 133 times a bartender got back behind the bar, 94 times it was off on a stroll before doing
+/// anything else, 90 of them within about a second, and walked back again by its duty.
+/datum/bot_brain/proc/start_bar_stay()
+	bar_stay_until = world.time + rand(40 SECONDS, 90 SECONDS)
+	stay_until = bar_stay_until
+	stay_spot = get_turf(owner)
+	next_wander_time = max(next_wander_time, bar_stay_until)
 
 /datum/bot_goal/mind_the_bar
 	lawful = TRUE
@@ -689,6 +712,10 @@ GLOBAL_LIST_INIT(bot_bar_menu, init_bot_bar_menu())
 	return list(S)
 
 /datum/bot_goal/mind_the_bar/on_success(datum/bot_brain/bot)
-	bot.next_wander_time = max(bot.next_wander_time, world.time + rand(1 MINUTES, 3 MINUTES))
+	// The stay starts on getting there (one under way goes on: it stays a while, once)
+	if(world.time < bot.bar_stay_until)
+		bot.next_wander_time = max(bot.next_wander_time, bot.bar_stay_until)
+	else
+		bot.start_bar_stay()
 	bot_log(bot, "behind the bar")
 	bot_tally("bartender back behind the bar")

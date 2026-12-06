@@ -235,7 +235,9 @@
 		next_fauna_step = world.time + 3
 		stop_pursuit()
 		var/turf/closing = get_turf(owner)
-		step_towards(owner, beast)
+		var/turf/ahead = get_step_towards(owner, beast)
+		if(!ahead || !bot_tentacle_at(ahead)) //not on to a tentacle that's showing (step_back_from(), goals/security_tactics.dm)
+			step_towards(owner, beast)
 		if(get_turf(owner) != closing)
 			return TRUE
 	if(try_shoot_at(beast))
@@ -294,12 +296,77 @@
 	next_fauna_step = world.time + 3
 	stop_pursuit()
 	var/turf/was_kiting = get_turf(owner)
-	step_back_from(beast)
+	var/turf/back = fauna_kite_tile(beast)
+	if(back)
+		step_towards(owner, back)
 	if(get_turf(owner) == was_kiting)
+		fauna_sidestep(beast) //against a wall or in a corner: along it to more room
+	if(get_turf(owner) == was_kiting)
+		bot_log_verbose(src, "kiting: no step back from [beast] at [bot_coord(was_kiting)], [get_dist(owner, beast)] tiles off")
 		return FALSE
+	bot_log_verbose(src, "kiting: a step back from [beast], [get_dist(owner, beast)] tiles off[chain ? "" : " (the first)"]")
 	if(!chain)
 		chain = ++fauna_kite_chain
 	addtimer(CALLBACK(src, PROC_REF(fauna_kite_step), beast, KA, chain), 3)
+	return TRUE
+
+/// The kite's step away from a beast: of the tiles beside it no nearer the beast and clear (nothing standing there, not deadly, no tentacle
+/// showing, nor on the tile a diagonal step goes over), the best for being further off and having ways off it (bot_ways_off(),
+/// goals/mining.dm), a tile further off counting as two ways; null if none beats where it stands. Straight back (step_back_from()) took a
+/// miner into the corner of a tendril's room beside the tendril, two ways off it, and a goliath's tentacles came up on both and held it there
+/// (gym, night 2026-12-05). A player kiting keeps out of corners.
+/datum/bot_brain/proc/fauna_kite_tile(mob/living/beast)
+	var/turf/here = get_turf(owner)
+	if(!here)
+		return null
+	var/here_dist = get_dist(here, beast)
+	var/best_score = 2 * here_dist + bot_ways_off(here)
+	var/turf/best
+	for(var/turf/open/T in orange(1, here))
+		var/dist = get_dist(T, beast)
+		if(dist < here_dist || is_blocked_turf(T) || bot_turf_is_deadly(T) || bot_tentacle_at(T) || !bot_diagonal_clear(here, T))
+			continue
+		var/score = 2 * dist + bot_ways_off(T)
+		if(score > best_score)
+			best = T
+			best_score = score
+	return best
+
+/// Whether a step from `start` to the tile `dest` beside it goes over nothing deadly and no tentacle showing. A diagonal step is made as two
+/// (/atom/movable/Move(): the north or south one first, the east or west one first if that's blocked), and the tile between is stood on.
+/proc/bot_diagonal_clear(turf/start, turf/dest)
+	var/step_dir = get_dir(start, dest)
+	if(!(step_dir & (step_dir - 1)))
+		return TRUE
+	var/turf/between = get_step(start, step_dir & (NORTH|SOUTH))
+	if(!between || is_blocked_turf(between))
+		between = get_step(start, step_dir & (EAST|WEST))
+	return between && !bot_turf_is_deadly(between) && !bot_tentacle_at(between)
+
+/// Backed against a wall or into a corner, where no step gets it further from the beast: a step along it to the tile beside it with the most
+/// ways off (bot_ways_off(), goals/mining.dm), no nearer the beast and no tentacle showing, if that has more than here. Kiting goliaths in the
+/// corner of a tendril's room, miners stood a tile from one shooting and were beaten to death there (gym, night 2026-12-05); a player walks
+/// out along the wall past a beast that takes four seconds over a tile.
+/datum/bot_brain/proc/fauna_sidestep(mob/living/beast)
+	var/turf/here = get_turf(owner)
+	if(!here)
+		return FALSE
+	var/here_dist = get_dist(here, beast)
+	var/best_ways = bot_ways_off(here)
+	var/turf/best
+	for(var/turf/open/T in orange(1, here))
+		if(get_dist(T, beast) < here_dist || is_blocked_turf(T, TRUE) || bot_turf_is_deadly(T) || bot_tentacle_at(T))
+			continue
+		var/ways = bot_ways_off(T)
+		if(ways > best_ways)
+			best = T
+			best_ways = ways
+	if(!best)
+		return FALSE
+	owner.Move(best, get_dir(here, best))
+	if(get_turf(owner) == here)
+		return FALSE
+	bot_log_verbose(src, "kiting: along the wall from [beast], to [bot_coord(best)] ([best_ways] ways off)")
 	return TRUE
 
 /// Somebody out of reach and still a threat: shot if it has a gun, or sometimes pelted with what's in its hand.

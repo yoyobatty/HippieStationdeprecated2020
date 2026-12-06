@@ -163,7 +163,7 @@ GLOBAL_LIST_EMPTY(bot_field_generator_turfs)
 
 /// Lava and chasms are floor as far as the engine's route check goes. With a walkway or stepping stones over them, they are.
 /proc/bot_turf_is_deadly(turf/T)
-	if(GLOB.bot_open_trapdoors[T])
+	if(GLOB.bot_open_trapdoors[T] || GLOB.bot_caving_turfs[T]) //the ground round a fallen tendril, just before it goes (goals/necropolis.dm)
 		return TRUE
 	if(istype(T, /turf/open/space/transit)) //off the side of a shuttle under way: thrown out into deep space (transit.dm)
 		return TRUE

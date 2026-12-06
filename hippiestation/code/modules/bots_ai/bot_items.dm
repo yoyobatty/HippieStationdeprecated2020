@@ -163,8 +163,20 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /proc/bot_stows_by_wearing(obj/item/I)
 	return !istype(I, /obj/item/reagent_containers/glass/bucket)
 
+/// What's loose on the belt slot that would go in I, a belt with room (a toolbelt), so I can go on in its place: null if nothing is, or it
+/// wouldn't fit, or I is no belt.
+/datum/bot_brain/proc/loose_for_belt(obj/item/I)
+	if(!I || !(I.slot_flags & ITEM_SLOT_BELT))
+		return null
+	var/datum/component/storage/STR = I.GetComponent(/datum/component/storage)
+	var/obj/item/loose = owner.get_item_by_slot(ITEM_SLOT_BELT)
+	if(!STR || !loose || loose == I || loose.GetComponent(/datum/component/storage) || HAS_TRAIT(loose, TRAIT_NODROP) || !STR.can_be_inserted(loose, TRUE, owner))
+		return null
+	return loose
+
 /// Puts I away the way a person does: picked up if it's lying here, worn if it's clothing, else into the belt, the bag or a pocket. TRUE if it's carried afterwards. Picking up clothing puts it on: why wear() and ready_in_hand() exist.
-/datum/bot_brain/proc/stow_item(obj/item/I)
+/// keep_belt: a belt that would go on but for something loose on the belt slot (loose_for_belt()) stays in hand, for the caller to swap.
+/datum/bot_brain/proc/stow_item(obj/item/I, keep_belt = FALSE, keep_card = FALSE)
 	if(!I || QDELETED(I))
 		return FALSE
 	// Not already on the bot: pick it up first. A player can't clip something to their belt
@@ -188,7 +200,11 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			return FALSE
 		if(QDELETED(I)) // a stack that merged into the one in hand: it's all there now (it went on to put the empty piece away)
 			return TRUE
+	if(keep_belt && (I in owner.held_items) && loose_for_belt(I))
+		return TRUE
 	if(bot_stows_by_wearing(I) && owner.equip_to_appropriate_slot(I))
+		return TRUE
+	if(keep_card && keeps_card_in_hand(I)) //bot_human.dm: picked up, its own card with no jumpsuit to wear it on stays where doors read it
 		return TRUE
 	// equip_to_appropriate_slot() only WEARS an item into an empty slot - it can't put
 	// one into a belt/backpack that's already being worn (mob_can_equip() refuses two
@@ -381,7 +397,16 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	// rest of the shift with no ID, trying for an R&D console it had no way into 13 times (Bot Shift fin1205c run1, Devon Whitfield).
 	if(bot_card_spoken_for(I, owner))
 		return FALSE
+	if(bot_served_at_bar(I))
+		return FALSE
 	return would_take_on_a_stroll(I)
+
+/// Food or a drink lying in the bar (its tables, its counter): somebody's, served to have there (have_drink, have_meal), not to pocket on a
+/// stroll. A cook strolling through the bar took a pitcher of lemonade, a Manhattan, a Creme de Cacao, an orange juice and a tequila the
+/// bartender had served, and set them out on the kitchen's prep table as leftovers a minute later, where nobody drinks (Bot Shift night29
+/// crew 100, Noel Abernathy). The bartender's own empties are its own goals' (goals/bartender_extras.dm).
+/proc/bot_served_at_bar(obj/item/I)
+	return istype(I, /obj/item/reagent_containers/food) && isturf(I.loc) && istype(get_area(I), /area/crew_quarters/bar)
 
 /// An ID (or a PDA with one in it) that isn't `me`'s own and has somebody to go to: its owner alive and in sight, or a card left out for the HoP
 /// (bot_hopping.dm). A lost one with nobody about is still a find, picked up and given back (about_my_card()).
@@ -474,6 +499,15 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		return FALSE
 	return try_pickup_target(I)
 
+/// Down with no grip (a shock, a stun) as it reaches for something: it waits to be up, as a player gets up before picking anything up,
+/// ten seconds at most (a stop, drop and roll is six). Sleeps; how long it waited, in ds. A flux anomaly's shock had a scientist down by the analyser at its feet, and
+/// its three tries at it in a second each failed with no grip, the anomaly given up (gym, 5 of 13 full gyms, night 2026-12-05).
+/datum/bot_brain/proc/wait_for_grip()
+	. = 0
+	while(!QDELETED(owner) && owner.stat == CONSCIOUS && !owner.handcuffed && !(owner.mobility_flags & MOBILITY_PICKUP) && . < 10 SECONDS)
+		sleep(2)
+		. += 2
+
 /// Picks I up as a player does (a click on it, a free hand made first), one that's wanted displacing what's in the hands. TRUE if it's carried afterwards.
 /datum/bot_brain/proc/try_pickup_target(obj/item/I, wanted = FALSE)
 	if(!I || QDELETED(I))
@@ -501,6 +535,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(get_dist(owner, get_turf(I)) > 1)
 		bot_log_verbose(src, "try_pickup_target: moved out of reach of [I] before picking it up")
 		return FALSE
+	if(wait_for_grip() && (QDELETED(I) || QDELETED(owner) || on_another(I) || get_dist(owner, get_turf(I)) > 1)) //down: up first
+		return FALSE
 	owner.face_atom(get_turf(I)) //a player's click always turns them toward what they click
 	var/held_before = held_item_count()
 	make_room_for_item(wanted)
@@ -517,9 +553,21 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			if(QDELETED(I) || get_dist(owner, get_turf(I)) > 1 || on_another(I))
 				return FALSE
 			owner.face_atom(get_turf(I))
-	if(!stow_item(I))
+	if(!stow_item(I, keep_belt = TRUE, keep_card = TRUE))
 		bot_log_verbose(src, "try_pickup_target: stow_item([I]) failed - active=[owner.get_active_held_item()], inactive=[owner.get_inactive_held_item()], dist=[get_dist(owner, I)], active_hand_index=[owner.active_hand_index], held_items=[owner.held_items], mobility_pickup=[owner.mobility_flags & MOBILITY_PICKUP], I.loc=[I.loc], I.anchored=[I.anchored], I.item_flags=[I.item_flags]")
 		return FALSE
+	// A belt with room, and something loose on the belt slot (a tool goes there by itself when there's no belt): the loose thing in the
+	// belt, then the belt on, a beat each. stow_item() put the belt in the bag: Bot Shift night28 crew 40's botanist fetched a toolbelt
+	// with wirecutters on its belt slot and carried it in its bag for the rest of the shift (3 of the 8 n25 and n28 shifts).
+	var/obj/item/loose = (I in owner.held_items) && loose_for_belt(I)
+	if(loose)
+		hand_beat()
+		if(!QDELETED(I) && (I in owner.held_items) && owner.get_item_by_slot(ITEM_SLOT_BELT) == loose && SEND_SIGNAL(I, COMSIG_TRY_STORAGE_INSERT, loose, owner))
+			hand_beat()
+			if(!QDELETED(I) && (I in owner.held_items) && !owner.get_item_by_slot(ITEM_SLOT_BELT) && owner.equip_to_slot_if_possible(I, ITEM_SLOT_BELT, FALSE, TRUE, TRUE))
+				bot_log(src, "put [loose] in [I] and put it on")
+		if(!QDELETED(I) && (I in owner.held_items)) //something in the way meanwhile: away as anything else
+			stow_item(I)
 	LAZYREMOVE(set_down_items, I) //in hand again: where it goes down next is no longer "for a moment"
 	tidy_hands_at = max(tidy_hands_at, world.time + rand(20, 50)) //a look at it in hand before it's put away (tidy_hands(), bot_human.dm)
 	bot_log(src, "picked up [I]")
@@ -545,6 +593,10 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		return FALSE
 	human_pause(A) //bot_human.dm
 	if(QDELETED(I) || QDELETED(A) || !owner.Adjacent(A))
+		return FALSE
+	// Knocked down in the pause (a shock, a stun): a player's click does nothing then (mob/ClickOn(): incapacitated, restraints aside), and
+	// this goes straight to the item's attack chain, past that check
+	if(owner.incapacitated(ignore_restraints = TRUE))
 		return FALSE
 	var/drawn = owner.get_active_held_item() != I
 	if(!ready_in_hand(I, TRUE)) //drawn into the active hand first, like a player has to
@@ -1885,6 +1937,22 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 // something merely nearby properly would need the same real obstruction-clearing/climb
 // handling try_clear_obstruction() already does, not a raw step - not worth the
 // complexity for a passing-by nicety, so this stays limited to what's already in reach.
+/// Whether I would go where put_away() puts things, without moving it: worn in a free slot that takes it (a pocket, the belt), on the
+/// belt, in the bag or pocket storage, or into a box in its hands.
+/datum/bot_brain/proc/room_to_put_away(obj/item/I)
+	if(bot_stows_by_wearing(I))
+		var/list/slots = I.slot_equipment_priority || list(ITEM_SLOT_BACK, ITEM_SLOT_ID, ITEM_SLOT_ICLOTHING, ITEM_SLOT_OCLOTHING, ITEM_SLOT_MASK, ITEM_SLOT_HEAD, ITEM_SLOT_NECK, ITEM_SLOT_FEET, ITEM_SLOT_GLOVES, ITEM_SLOT_EARS, ITEM_SLOT_EYES, ITEM_SLOT_BELT, ITEM_SLOT_SUITSTORE, ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET, ITEM_SLOT_DEX_STORAGE) //as /mob/proc/equip_to_appropriate_slot()
+		for(var/slot in slots)
+			if(owner.can_equip(I, slot, TRUE, TRUE))
+				return TRUE
+	for(var/obj/item/storage/S in list(owner.get_item_by_slot(ITEM_SLOT_BELT), owner.get_item_by_slot(ITEM_SLOT_BACK), owner.get_item_by_slot(ITEM_SLOT_DEX_STORAGE)) + owner.held_items)
+		if(S == I)
+			continue
+		var/datum/component/storage/STR = S.GetComponent(/datum/component/storage)
+		if(STR?.can_be_inserted(I, TRUE, owner))
+			return TRUE
+	return FALSE
+
 /// On a goal's walk, once a step: takes a tool it is short on that lies in reach of the path, one at a time. Only the types the captain's-ID job needs.
 /datum/bot_brain/proc/grab_passing_tools()
 	if(state != BOT_STATE_GOAL || world.time < next_passing_grab)
@@ -1909,6 +1977,13 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 			// walking to, and the trip ends here.
 			var/datum/bot_goal/acquire_tool/after_tool = current_goal
 			var/is_the_errand = istype(after_tool) && after_tool.needed_tool_type && istype(I, after_tool.needed_tool_type)
+			// Nowhere to put it away (the belt, the bag, pockets, a box in hand all full): left where it lies, unless it's the errand. Taken,
+			// tidy_hands() keeps a tool in hand: Bot Shift night28 crew 40's botanist, its bag full, took a screwdriver in passing and
+			// carried it in one hand for the rest of the shift, juggling its bucket and plant bag in the other (44 times set down for a
+			// moment), and its harvest never reached the fridge.
+			if(!is_the_errand && !room_to_put_away(I))
+				next_passing_grab = world.time + BOT_PASSING_GRAB_REST
+				return
 			if(!is_the_errand && !hand_free_for_pickup() && !put_away(owner.get_inactive_held_item()) && !put_away(owner.get_active_held_item(), allow_equip = FALSE))
 				next_passing_grab = world.time + BOT_PASSING_GRAB_REST
 				return

@@ -411,13 +411,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return
 		note_megafauna() //goals/megafauna.dm: where a boss was seen
 		note_tendrils() //goals/necropolis.dm: and which tendrils it has seen
-		// A goliath about: the tentacles show for a second and the brain ticks once a second, so with one in sight it looks twice more in
-		// between rather than hoping a tick lands inside the second
-		for(var/mob/living/simple_animal/hostile/asteroid/goliath/G in view(BOT_SIGHT_RANGE, owner))
-			if(G.stat == CONSCIOUS)
-				addtimer(CALLBACK(src, PROC_REF(dodge_tentacles)), 3)
-				addtimer(CALLBACK(src, PROC_REF(dodge_tentacles)), 6)
-				break
+		// A tentacle coming up under it is seen as it comes up (goliath_tentacle/Initialize() below), not left to this look
 		watch_fauna_fight()
 	if(!(is_miner() || pursuit == BOT_PURSUIT_EXPLORE) || !(on_lavaland() || gym_run) || world.time < next_taser_time || state == BOT_STATE_COMBAT || in_mech())
 		return //an explorer down there shoots what comes at it as well (goals/exploring.dm)
@@ -431,9 +425,22 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			stop_pursuit()
 			fight_fauna(close)
 			return
+	// A tendril raid picks its own shots, the tendril first (goals/necropolis.dm staged_work()): this shot the goliath by it each time the
+	// accelerator came ready, the tendril took three shots in thirty seconds, and the next goliath came out to the first (gym, night 2026-12-05)
+	var/datum/bot_goal/tendril_raid/raid = current_goal
+	if(istype(raid) && state == BOT_STATE_GOAL && raid.holds_the_fight(src))
+		return
 	for(var/mob/living/simple_animal/hostile/asteroid/beast in view(BOT_SIGHT_RANGE, owner))
 		if(beast.stat == CONSCIOUS && !fauna_futile(beast) && try_shoot_at(beast))
 			return
+
+/// A beast of Lavaland's still hunting this bot, on its feet, within its tentacles' seven tiles and taking its shots, while it has the
+/// accelerator to fight it with: the fight isn't over because it hasn't landed a blow lately (handle_combat(), bot_brain.dm). Kept off between
+/// shots it lands none, and a miner that let a goliath at 180 of 300 go on that walked back up to it.
+/datum/bot_brain/proc/beast_still_after_me(mob/living/simple_animal/hostile/asteroid/beast)
+	if(!istype(beast) || beast.stat != CONSCIOUS || beast.target != owner || get_dist(owner, beast) > 7 || fauna_futile(beast))
+		return FALSE
+	return !!find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
 
 /// Whether it has stopped shooting this beast: a dozen shots and not a scratch on it (bolts into the rock beside it, something that can't be hurt).
 /datum/bot_brain/proc/fauna_futile(mob/living/simple_animal/hostile/asteroid/beast)
@@ -476,12 +483,17 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/turf/best
 	var/best_score
 	for(var/turf/open/T in range(1, here))
-		if(T == here || is_blocked_turf(T, TRUE) || isspaceturf(T) || bot_turf_is_deadly(T) || (locate(/obj/effect/temp_visual/goliath_tentacle) in T))
+		if(T == here || is_blocked_turf(T, TRUE) || isspaceturf(T) || (locate(/obj/effect/temp_visual/goliath_tentacle) in T))
 			continue
-		var/score = 0
+		// The ground round a fallen tendril about to go (goals/necropolis.dm) only if there's nothing else: held ten seconds there, it goes in
+		var/caving = GLOB.bot_caving_turfs[T]
+		if(!caving && bot_turf_is_deadly(T))
+			continue
+		var/score = caving ? -100 : 0
 		for(var/mob/living/simple_animal/hostile/asteroid/beast in view(BOT_SIGHT_RANGE, owner))
 			if(beast.stat == CONSCIOUS)
 				score += get_dist(T, beast) //away from them, the nearer ones counting as much as the far
+		score += bot_ways_off(T) //not into a corner, where the next set holds it
 		score -= (get_dist(here, T) > 1 ? 5 : 0)
 		if(isnull(best_score) || score > best_score)
 			best = T
@@ -493,6 +505,32 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	bot_tally("stepped off a goliath's tentacle")
 	owner.Move(best, get_dir(here, best))
 	return get_turf(owner) != here
+
+/// A goliath's tentacle coming up under a bot: seen as it comes up, as a player sees it, and stepped off after a moment to react
+/// (dodge_tentacles()), and looked at once more a moment later in case it stepped onto another. It grabs a second after it shows,
+/// and the brain's own look came once a second, 1.05-1.1 s apart on a busy server, so a tentacle dug in just after one was found
+/// holding the miner already: the gym's "a goliath digs its tentacles under it" failed 3 of 3 on one build (night 2026-12-05).
+/// When it showed, for the line in a bot's log when it grabs one
+/obj/effect/temp_visual/goliath_tentacle/var/dug_at = 0
+
+/obj/effect/temp_visual/goliath_tentacle/Initialize(mapload, mob/living/new_spawner)
+	. = ..()
+	if(. == INITIALIZE_HINT_QDEL || GLOB.bot_reflexes_off)
+		return
+	dug_at = world.time
+	for(var/mob/living/carbon/human/H in loc)
+		if(H.bot_brain && H.stat == CONSCIOUS)
+			bot_log_verbose(H.bot_brain, "a goliath's tentacle shows under me at [bot_coord(loc)]")
+			var/react = rand(3, 5)
+			addtimer(CALLBACK(H.bot_brain, TYPE_PROC_REF(/datum/bot_brain, dodge_tentacles)), react)
+			addtimer(CALLBACK(H.bot_brain, TYPE_PROC_REF(/datum/bot_brain, dodge_tentacles)), react + 3)
+
+/// The tentacle grabbing a bot, said in its log (the step off it is "a goliath's tentacle under me"), as trip() decides who it holds
+/obj/effect/temp_visual/goliath_tentacle/trip()
+	for(var/mob/living/carbon/human/H in loc)
+		if(H.bot_brain && H.stat != DEAD && (QDELETED(spawner) || !spawner.faction_check_mob(H)))
+			bot_log(H.bot_brain, "a goliath's tentacle grabs me at [bot_coord(loc)], [round((world.time - dug_at) / 10, 0.1)] s after it showed ([H.incapacitated() ? "down" : "up"])")
+	return ..()
 
 /// The nearest conscious beast of Lavaland's in sight within `range` tiles, or null
 /datum/bot_brain/proc/fauna_close(range)
@@ -508,6 +546,15 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(tentacle.icon_state != "Goliath_tentacle_retract")
 			return TRUE
 	return FALSE
+
+/// How many of the eight tiles round a tile a bot could step to: open, nothing dense on it (people move off), not lava or a chasm. A goliath's
+/// tentacles take a tile and three of the four beside it, so a tile with few ways off is where they hold whoever's on it: stepped into the
+/// corner by a tendril out of a goliath's reach, a miner had nowhere to step off them to (gym, night 2026-12-05: 4 of 28 tendril raids).
+/proc/bot_ways_off(turf/T)
+	. = 0
+	for(var/turf/open/next in orange(1, T))
+		if(!is_blocked_turf(next, TRUE) && !bot_turf_is_deadly(next))
+			.++
 
 /// The next look of the mining duty, a tick after a goal of the round succeeds: once the miner is up on its feet with what it was holding.
 /// A landing knocks down whoever isn't buckled and what they hold goes on the floor, and the next look came 16 ms after it: no tank on it, no

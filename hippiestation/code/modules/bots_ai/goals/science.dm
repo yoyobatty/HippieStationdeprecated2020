@@ -163,7 +163,9 @@ GLOBAL_LIST_EMPTY(bot_research_wanted)
 			continue
 		if(!H.client && !H.bot_brain)
 			continue //a body nobody's in
-		if(bot?.gym_run ? H.z == bot.owner.z : is_station_level(H.z))
+		// The arena by its area: every arena of a full gym is on the one map level, and another arena's Scientist kept a Roboticist from
+		// the research (8 of 13 full gyms, night 2026-12-05)
+		if(bot?.gym_run ? get_area(H) == get_area(bot.owner) : is_station_level(H.z))
 			return TRUE
 	return FALSE
 

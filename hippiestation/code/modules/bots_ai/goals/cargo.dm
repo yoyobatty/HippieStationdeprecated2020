@@ -313,8 +313,10 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	// What the station's short of first (goals/job_extras.dm staple_need()), not any of them at random
 	var/list/weighted = list()
 	for(var/datum/supply_pack/P as anything in affordable)
-		weighted[P] = staple_need(P)
-	return pickweight(weighted)
+		var/need = staple_need(P)
+		if(need > 0) //pickweight() counts a 0 as a 1
+			weighted[P] = need
+	return length(weighted) ? pickweight(weighted) : null
 
 // ---------------------------------------------------------------------------------------------
 // The round
@@ -588,6 +590,10 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 	if(QDELETED(C) || !bot.owner.Adjacent(C))
 		return GOAL_STEP_FAIL
 	bot.owner.face_atom(C)
+	// Shut first, what spilled on its tile with it, as anybody does before hauling one: somebody rummaging in the bay opens crates, and
+	// the food crate for the kitchen went round empty with its flour and eggs on the bay floor (Bot Shift night24b crew 80)
+	if(C.opened && C.close(bot.owner))
+		bot_log(bot, "shut [C]")
 	bot.telemetry_event("pull", list("target" = "[C]"))
 	bot.owner.start_pulling(C)
 	return bot.owner.pulling == C ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL

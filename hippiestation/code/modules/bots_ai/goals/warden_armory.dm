@@ -190,6 +190,10 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 				for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
 					if(QDELETED(B.owner) || !B.is_security_job() || B.is_bot_traitor())
 						continue
+					// In the gym, this run's Security only: another arena's officers had energy guns, and the gun gone from this armory was taken
+					// for one of theirs (7 of the night's 14 full gyms, night 2026-12-05)
+					if(bot.gym_run && B.gym_run != bot.gym_run)
+						continue
 					for(var/obj/item/gun/G in B.owner.GetAllContents())
 						out_with_security[G.type] = (out_with_security[G.type] || 0) + 1
 				var/list/short = list()

@@ -180,7 +180,7 @@
 		"########")
 
 /datum/bot_scenario/duty/civilian/call_shuttle/setup()
-	GLOB.bot_shift_ends_at = world.time
+	shift_ends_at = world.time //its own, not the server's (reason_to_call_shuttle()): every arena's bots went by that
 	for(var/turf/T in markers["K"])
 		place("K", new /obj/machinery/computer/communications(T))
 

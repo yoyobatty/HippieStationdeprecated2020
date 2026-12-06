@@ -1471,3 +1471,85 @@ GLOBAL_VAR_INIT(bm2_jobs_board_busy, FALSE)
 		return BOT_GYM_FAIL
 	log_line("[checked] job names looked up")
 	return BOT_GYM_PASS
+
+/// Three hundred picks with nothing asked for, all in this tick, what was ordered lately and what's asked for set aside and a budget that
+/// covers every staple: list(picks of anything, picks of pack_type). All set here and put back: the scenarios on a server share them (a
+/// cook's ask in the arena beside took all 300 picks; the first of two of these done put the budget back under the other).
+/datum/bot_scenario/cargo_staples/proc/picks_of(pack_type)
+	GLOB.bot_cargo_saving_for = null
+	var/datum/bank_account/budget = SSeconomy.get_dep_account(ACCOUNT_CAR)
+	var/balance_was = budget?.account_balance
+	budget?.adjust_money(100000 - budget.account_balance)
+	var/list/asks_before = GLOB.bot_cargo_requests.Copy()
+	GLOB.bot_cargo_requests.Cut()
+	var/list/ordered_at = GLOB.vars["bot_cargo_pack_ordered_at"]
+	var/list/ordered_before = islist(ordered_at) ? ordered_at.Copy() : null
+	ordered_at?.Cut()
+	var/picked = 0
+	var/of_it = 0
+	var/list/tally = list()
+	for(var/i in 1 to 300)
+		var/datum/supply_pack/P = brain.pick_supply_pack()
+		if(!P)
+			continue
+		picked++
+		tally["[P.name]"] = (tally["[P.name]"] || 0) + 1
+		if(istype(P, pack_type))
+			of_it++
+	var/list/said = list()
+	for(var/name in tally)
+		said += "[name] [tally[name]]"
+	log_line("picks: [jointext(said, ", ")]")
+	if(ordered_before)
+		ordered_at.Cut()
+		ordered_at += ordered_before
+	budget?.adjust_money(balance_was - budget.account_balance)
+	GLOB.bot_cargo_requests += asks_before
+	return list(picked, of_it)
+
+/// Medical's crate (2000 credits, the dearest staple) only once Medbay's NanoMed runs low (goals/job_extras.dm staple_need()). Letters: Y a NanoMed.
+/datum/bot_scenario/cargo_staples/medbay_stocked
+	name = "cargo: with Medbay's NanoMed stocked, the medical supplies crate isn't bought unasked"
+	desc = "Bot Shift night24b crew 100: Cargo bought a 2000-credit medical supplies crate unasked at the start of the shift with Medbay's NanoMed full, then two crates of glass people asked for, and couldn't afford the silver Science asked for. A full NanoMed by the technician: choosing three hundred times what to put in for with nothing asked for, it never picks the medical crate."
+	layout = list(
+		"#####",
+		"#BY.#",
+		"#####")
+
+/datum/bot_scenario/cargo_staples/medbay_stocked/setup()
+	..()
+	place("Y", new /obj/machinery/vending/medical(first_marker("Y")))
+
+/datum/bot_scenario/cargo_staples/medbay_stocked/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/counts = picks_of(/datum/supply_pack/medical/supplies)
+	log_line("the medical crate in [counts[2]] of [counts[1]] picks")
+	if(counts[1] < 250)
+		fail_reason = "only picked [counts[1]] of 300 times"
+		return BOT_GYM_FAIL
+	if(counts[2])
+		fail_reason = "picked the medical crate [counts[2]] times of [counts[1]], with Medbay's NanoMed full"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/cargo_staples/medbay_stocked/low
+	name = "cargo: with Medbay's NanoMed out of bandages and ointment, the medical supplies crate is one it buys unasked"
+	desc = "The same, the NanoMed's bandages, ointment and the like sold out: the medical crate comes up among the picks."
+
+/datum/bot_scenario/cargo_staples/medbay_stocked/low/setup()
+	..()
+	var/obj/machinery/vending/medical/V = first_placed("Y")
+	for(var/datum/data/vending_product/R in V.product_records)
+		if(ispath(R.product_path, /obj/item/stack/medical))
+			R.amount = 0
+
+/datum/bot_scenario/cargo_staples/medbay_stocked/low/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/counts = picks_of(/datum/supply_pack/medical/supplies)
+	log_line("the medical crate in [counts[2]] of [counts[1]] picks")
+	if(!counts[2])
+		fail_reason = "never picked the medical crate in [counts[1]] picks, with Medbay's NanoMed out"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

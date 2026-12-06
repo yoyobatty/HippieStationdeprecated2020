@@ -150,9 +150,10 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	bot_tally("botanist breather between rounds")
 
 /// The trays this botanist looks after: the hydroponics bay proper, not the public garden's
-/// soil plots or the prison's trays. A Bot Gym bot looks after the trays in its own arena.
-/datum/bot_brain/proc/is_workplace_tray(obj/machinery/hydroponics/H)
-	if(QDELETED(H) || H.z != owner.z || !H.anchored || (H.stat & BROKEN))
+/// soil plots or the prison's trays. A Bot Gym bot looks after the trays in its own arena. `any_z`: the bay's trays even when the
+/// botanist is on another z-level (the shift report, written with the crew gone on the shuttle).
+/datum/bot_brain/proc/is_workplace_tray(obj/machinery/hydroponics/H, any_z = FALSE)
+	if(QDELETED(H) || (!any_z && H.z != owner.z) || !H.anchored || (H.stat & BROKEN))
 		return FALSE
 	var/area/A = get_area(H)
 	if(gym_run)
@@ -765,7 +766,10 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	// No way to the tray at all (shut in somewhere, its ID lost, just out of the Brig): the whole round waits, not the one tray, as the
 	// bay is all behind the same doors. Resting one tray, it went on to the next: a botanist shut in Science's security post gave up 43
 	// times in eight minutes, three others 41, 23 and 12 times (Bot Shift blockers8 run4 Terry Mwangi, run1, run8, run11).
-	if(bot.no_way_to(target))
+	// Not when the tray has nowhere beside it to stand at all (other trays, a locker or a machine on every side): that's the one tray, and
+	// the rest of the bay is as open as ever. A generated station's bay with one tray boxed in by the others held its botanist out of the
+	// whole bay two minutes at a time, every time the tray came up (the map generator's crew 120 n17 build, 2026-12-05).
+	if(bot.no_way_to(target) && length(bot.adjacent_turf_candidates(get_turf(target))))
 		bot.next_botany_check_time = max(bot.next_botany_check_time, world.time + 2 MINUTES)
 		bot_log(bot, "no way to the bay - leaving the trays for now")
 
@@ -877,6 +881,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 
 /datum/bot_step/paced/execute(datum/bot_brain/bot)
 	clicks = 0
+	fall_waits = 0 //goals/eat_and_drink.dm
+	nudges = 0 //goals/cook.dm
 	goal_ref = REF(bot.current_goal)
 	if(!start(bot))
 		return optional ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
@@ -898,6 +904,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// step with finish() when there are no more.
 /datum/bot_step/paced/proc/next_click(datum/bot_brain/bot)
 	wait_for = 0
+	// Down (in crit, stunned, out cold, cuffed): no click till it's up, a look again each second. Bot Shift night28 crew 100: a test on the
+	// experimentor threw the scientist to -30 health, and a tenth of a second later the timer's click ejected the capacitor from the floor.
+	if(!QDELETED(bot?.owner) && bot.owner.incapacitated())
+		addtimer(CALLBACK(src, PROC_REF(continue_clicks), bot), 1 SECONDS)
+		return GOAL_STEP_PENDING
 	var/clicked = FALSE
 	// A runtime in whatever the click touched (game code included) ends this step as a failure -
 	// left uncaught it killed the timer chain and froze the bot mid-goal for good.

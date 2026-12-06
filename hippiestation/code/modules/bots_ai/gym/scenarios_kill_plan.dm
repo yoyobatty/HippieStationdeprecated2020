@@ -78,10 +78,21 @@
 	return BOT_GYM_PENDING
 
 /datum/bot_scenario/duty/traitor/kill_plan/low_skill/on_timeout()
-	if(bot_transcript_said("KILL PLAN"))
-		fail_reason = "made a kill plan below apex"
-		return BOT_GYM_FAIL
+	// "KILL PLAN:" in capitals, as the planner logs it: findtext() takes no notice of case, and in g84's full gym the traitor's objective named
+	// the apex test's bot ("held by Gym kill plan: an apex traitor..."), which read as a plan (night 2026-12-06)
+	for(var/line in transcript)
+		if(findtextEx(line, "KILL PLAN:"))
+			fail_reason = "made a kill plan below apex"
+			return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/traitor/kill_plan/low_skill/named
+	name = "kill plan: a traitor below apex whose objective names the apex test's bot hasn't made a kill plan"
+	desc = "As the one above, with a line in its transcript that names the apex kill plan test's bot, as a traitor's objective did in g84's full gym (\"held by Gym kill plan: an apex traitor...\"): that's no kill plan."
+
+/datum/bot_scenario/duty/traitor/kill_plan/low_skill/named/post_spawn()
+	..()
+	log_line("the test: a line naming another arena's bot, as an objective did: held by Gym kill plan: an apex traitor out to kill everybody #1")
 
 // Denying escape. Letters: n somebody near, x somebody at departures (the far end).
 

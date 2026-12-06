@@ -6,7 +6,7 @@
 //  - Getting away (run_from, bot_fighting.dm): somebody after it a few tiles back, coming its way, and it drops the thing on the tile it's
 //    leaving, in their path.
 //  - In a fight (handle_combat(), bot_brain.dm): somebody coming at it to hit it, a few tiles off, and it throws the thing down on the
-//    tile in front of them.
+//    tile in front of itself, the one they have to cross to reach it.
 //  - Keeping one: those that would, pick one up when they see it lying about (is_useful_item(), bot_items.dm).
 // Nobody slips on what they can see coming and walk over (galoshes, or walking: water only), so not on somebody in galoshes.
 
@@ -73,15 +73,18 @@
 	bot_log(src, "COMBAT: dropped [slip] in [foe]'s way at [bot_coord(get_turf(slip))]")
 	bot_tally("slips laid")
 
-/// In a fight, somebody coming at it to hit it from a few tiles off: the slip thrown down in front of them. TRUE if it's thrown one.
+/// In a fight, somebody coming at it to hit it from a few tiles off: the slip thrown down in their way. TRUE if it's thrown one.
 /datum/bot_brain/proc/try_slip_throw(mob/living/foe)
 	if(world.time < next_slip_trap || !uses_slips() || !bot_slips_on_peel(foe) || owner.incapacitated() || bot_holds_gun(foe))
 		return FALSE
 	var/dist = get_dist(owner, foe)
 	if(dist < 2 || dist > 4 || !has_clear_shot(foe))
 		return FALSE
-	var/turf/in_front = get_step(foe, get_dir(foe, owner))
-	if(!isopenturf(in_front) || in_front.density || is_blocked_turf(in_front, TRUE) || get_turf(owner) == in_front)
+	// On the tile in front of itself, the one they have to cross to reach it. Thrown on the tile in front of them from three tiles off, it
+	// was on its way as they stepped on to that tile: it hit them and fell behind, and they came on and beat the bot (5 of the night's 21
+	// full gyms, night 2026-12-06). From two tiles off it's the same tile.
+	var/turf/in_front = get_step(owner, get_dir(owner, foe))
+	if(!isopenturf(in_front) || in_front.density || is_blocked_turf(in_front, TRUE) || get_turf(foe) == in_front)
 		return FALSE
 	var/obj/item/slip = carried_slip()
 	if(!slip)
@@ -90,13 +93,13 @@
 	INVOKE_ASYNC(src, PROC_REF(throw_slip), slip, foe, in_front)
 	return TRUE
 
-/// Throws the slip item down in front of foe, at `at`: the way a player lays a banana peel or a bar of soap in a chaser's path.
+/// Throws the slip item down at `at`, in foe's way: the way a player lays a banana peel or a bar of soap in a chaser's path.
 /datum/bot_brain/proc/throw_slip(obj/item/slip, mob/living/foe, turf/at)
 	if(!ready_in_hand(slip) || owner.get_active_held_item() != slip)
 		return
 	owner.face_atom(at)
 	owner.changeNext_move(CLICK_CD_MELEE)
-	bot_log(src, "COMBAT: throwing [slip] down in front of [foe], at [bot_coord(at)]")
+	bot_log(src, "COMBAT: throwing [slip] down in [foe]'s way, at [bot_coord(at)]")
 	bot_tally("slips thrown")
 	owner.throw_item(at)
 

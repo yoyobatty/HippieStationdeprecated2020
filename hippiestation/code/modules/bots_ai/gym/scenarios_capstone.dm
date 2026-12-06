@@ -29,6 +29,38 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// The Gaia coming off the tray with the plant bag full: it lands on the floor at the botanist's feet, and is picked up. The capstone's
+/// botanist, its bag full of the perennial Deus, put five Gaia harvests on the floor and the project waited on (night 2026-12-05).
+/datum/bot_scenario/botany/project/gaia_capstone/full_bag
+	name = "capstone 8, the harvest: with the plant bag full, the Gaia that comes off the tray onto the floor is picked up for the project"
+	desc = "The Gaia project's tray is ripe with Ambrosia Gaia, and the botanist's plant bag is full of Ambrosia Deus. It harvests the Gaia, which lands on the floor, picks it up, and starts the breeding line."
+	time_limit = 150 SECONDS
+	time_lapse = 200 //the game's own cycles: at the capstone's 1 s, weeds took the ripe tray before a slow first look got to it (a full gym's crowd)
+
+/datum/bot_scenario/botany/project/gaia_capstone/full_bag/setup()
+	..()
+	var/obj/machinery/hydroponics/H = first_placed("H")
+	plant(H, /obj/item/seeds/ambrosia/gaia)
+	H.age = 30
+	H.harvest = TRUE
+	H.mutmod = 0
+	H.weedlevel = 0
+	H.update_icon()
+
+/datum/bot_scenario/botany/project/gaia_capstone/full_bag/post_spawn()
+	..()
+	brain.botany_project.lab_trays[first_placed("H")] = /obj/item/seeds/ambrosia/gaia
+	var/obj/item/storage/bag/plants/bag = new(bot)
+	var/n = 0
+	for(var/i in 1 to 120)
+		var/obj/item/reagent_containers/food/snacks/grown/ambrosia/deus/D = new(get_turf(bot))
+		if(!SEND_SIGNAL(bag, COMSIG_TRY_STORAGE_INSERT, D, null, TRUE))
+			qdel(D)
+			break
+		n++
+	bot.equip_to_slot_or_del(bag, ITEM_SLOT_BACKPACK)
+	log_line("the plant bag holds [n] Ambrosia Deus, and is full")
+
 /// Capstone 1, the megafauna step (goals/megafauna.dm): an ash drake at the far end of a long room, and a geared miner who sees it.
 /datum/bot_scenario/duty/drake_hunt
 	name = "capstone 1: a geared miner sees an ash drake, fights it from range dodging its fire, swoop and lava, and opens its chest"
@@ -128,6 +160,40 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// The hunter going down in crit as the drake falls, and coming round: it goes and opens the chest. One killed the drake, was in crit a second
+/// after, and once it came round stood three tiles from the chest for six minutes: the hunt had ended the moment it went down (night 2026-12-05).
+/datum/bot_scenario/duty/drake_hunt/out_cold
+	name = "capstone 1, the loot: in crit as the ash drake dies, the miner comes round and opens its chest"
+	desc = "The geared miner and an ash drake down to its last 60 health. As the drake falls the miner goes into crit (out of breath), and is brought round four seconds later. It opens the drake's chest."
+	time_limit = 120 SECONDS
+	ladder_only = FALSE
+	var/downed_at = 0
+	var/brought_round = FALSE
+
+/datum/bot_scenario/duty/drake_hunt/out_cold/setup()
+	..()
+	drake.adjustBruteLoss(drake.maxHealth - 60)
+
+/datum/bot_scenario/duty/drake_hunt/out_cold/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!downed_at && (QDELETED(drake) || drake.stat == DEAD))
+		downed_at = world.time
+		bot.adjustOxyLoss(bot.health + 20)
+		log_line("the drake's down, and the miner with it: [bot.health] health, stat [bot.stat]")
+		return BOT_GYM_PENDING
+	if(downed_at && !brought_round && world.time > downed_at + 4 SECONDS)
+		brought_round = TRUE
+		bot.adjustOxyLoss(-bot.getOxyLoss())
+		log_line("brought round: [bot.health] health, stat [bot.stat]")
+	for(var/line in transcript)
+		if(findtext(line, "CAPSTONE: ash drake's chest opened"))
+			return BOT_GYM_PASS
+		if(findtext(line, "MEGAFAUNA: hunt ends"))
+			fail_reason = copytext(line, findtext(line, "MEGAFAUNA:"))
+			return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
 /datum/bot_scenario/duty/drake_hunt/release_run()
 	UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
 	if(!QDELETED(drake))
@@ -176,17 +242,23 @@
 	desc = "A miner in Lavaland's airless corner of the room, the only air on the far side of three tiles of rock, a pickaxe in its bag. It tunnels through to the air. Out of a Ripley six tiles from the outpost with no path, a miner wandered with no goal for the ten minutes its tank had left and suffocated (lavagen_new2 run1); 9 of 14 miner deaths in that batch were empty tanks."
 	job = "Shaft Miner"
 	time_limit = 60 SECONDS
+	// The air side big enough to stay breathable once the tunnel lets the airless side into it: at 9 tiles it mixed down to 9 kPa of
+	// oxygen, and the check saw the miner through the rock in air or not as its look fell (night 2026-12-05)
 	layout = list(
-		"###########",
-		"#vvvRRR...#",
-		"#BvvRRR...#",
-		"#vvvRRR...#",
-		"###########")
+		"##########################",
+		"#vvvRRR..................#",
+		"#BvvRRR..................#",
+		"#vvvRRR..................#",
+		"##########################")
 	var/asked = FALSE
 
 /datum/bot_scenario/dig_out_for_air/setup()
 	for(var/turf/T in markers["R"])
 		T.ChangeTurf(/turf/closed/mineral/volcanic, flags = CHANGETURF_IGNORE_AIR)
+	// The rock goes up at the start, and a full gym builds every arena before it starts any: by then the air room's air had spread over the
+	// rock's tiles to the airless side, the miner wasn't cut off, and no air in its own arena was good enough to make for. It made for the
+	// next arena's, nine tiles off through the wall (4 of the night's last 33 full gyms, night 2026-12-06).
+	reset_arena_air()
 
 /datum/bot_scenario/dig_out_for_air/post_spawn()
 	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
@@ -215,6 +287,15 @@
 	if(T && T.x > first_marker("B").x + 3 && brain.turf_air_is_breathable(T))
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// The rock put up as late as a full gym puts it up for the first arenas it builds: the air had got through to the airless side by then.
+/datum/bot_scenario/dig_out_for_air/late_rock
+	name = "miner: dug in with air on the far side, the rock going up nine seconds after the arena's built, as in a full gym"
+	desc = "As the one above, with the rock put up nine seconds after the arena's built, as for the first arenas a full gym builds: the airless side is airless at the start all the same, and the miner digs through to the air."
+
+/datum/bot_scenario/dig_out_for_air/late_rock/setup()
+	sleep(9 SECONDS) //what a full gym's other arenas take to build
+	..()
 
 /// A tank running down where the air's no good, and a tank dispenser in the room (goals/tank_dispenser.dm)
 /datum/bot_scenario/tank_from_dispenser
@@ -274,7 +355,7 @@
 	time_limit = 40 SECONDS
 	layout = list(
 		"##########",
-		"#B.....g.#",
+		"#B.....k.#",
 		"##########")
 	var/mob/living/simple_animal/hostile/asteroid/goliath/beast/goliath //the kind Lavaland has: the base goliath has no hide to give
 	var/asked = FALSE
@@ -283,9 +364,9 @@
 
 /datum/bot_scenario/goliath_plates/setup()
 	arena_area.outdoors = TRUE
-	goliath = new(first_marker("g"))
+	goliath = new(first_marker("k"))
 	goliath.death()
-	place("g", goliath)
+	place("k", goliath)
 
 /datum/bot_scenario/goliath_plates/post_spawn()
 	ADD_TRAIT(bot, TRAIT_NOBREATH, "bot gym")
@@ -341,6 +422,34 @@
 		bot.equip_to_slot_or_del(knife, ITEM_SLOT_BACKPACK)
 	ripley.MouseDrop_T(bot, bot)
 
+// Tonight's full gyms (night 2026-12-05): the Ripley's climb in took 3.8 s on a loaded server, and the plates were asked for 2 s in.
+/datum/bot_scenario/setup_takes_a_while
+	name = "gym: a scenario whose setup takes three seconds isn't given its goal before the setup's done"
+	desc = "A setup that sleeps three seconds after the bot's spawned, as the Ripley's climb in did on a loaded server. The goal, a walk across the room, comes once it's done: given earlier, the bot set off with the scene half set."
+	layout = list(
+		"#########",
+		"#B.....G#",
+		"#########")
+	time_limit = 20 SECONDS
+	var/setup_done = FALSE
+	var/early = FALSE
+
+/datum/bot_scenario/setup_takes_a_while/post_spawn()
+	..()
+	sleep(3 SECONDS)
+	setup_done = TRUE
+
+/datum/bot_scenario/setup_takes_a_while/issue_goal()
+	if(!setup_done)
+		early = TRUE
+	return ..()
+
+/datum/bot_scenario/setup_takes_a_while/check()
+	if(early)
+		fail_reason = "given its goal [round((world.time - start_time) / 10, 0.1)] s in, with the setup still going"
+		return BOT_GYM_FAIL
+	return ..()
+
 /// The Ripley's diamond drill (goals/mech_upgrade.dm): researched, a Roboticist prints it and puts it on the Ripley left by the fabricator
 /datum/bot_scenario/ripley_diamond_drill
 	name = "robotics: the exosuit diamond drill researched, the roboticist prints one and fits it to the Ripley by the fabricator"
@@ -349,25 +458,25 @@
 	time_limit = 90 SECONDS
 	layout = list(
 		"###########",
-		"#B..k.c...#",
+		"#B..k.o...#",
 		"#.aad.....#",
-		"#......r..#",
+		"#......p..#",
 		"#.........#",
 		"###########")
 	var/obj/mecha/working/ripley/ripley
 	var/was_researched = FALSE
 
 /datum/bot_scenario/ripley_diamond_drill/setup()
-	var/obj/machinery/mecha_part_fabricator/F = new(first_marker("k"))
+	var/obj/machinery/mecha_part_fabricator/F = new /obj/machinery/mecha_part_fabricator/steady(first_marker("k")) //one that doesn't malfunction (scenarios_robotics.dm)
 	F.setDir(SOUTH)
 	place("k", F)
 	for(var/turf/T in markers["a"])
 		place("a", new /obj/item/stack/sheet/metal(T, 50))
 	place("d", new /obj/item/stack/sheet/mineral/diamond(first_marker("d"), 10))
-	place("c", new /obj/machinery/computer/rdconsole/core(first_marker("c"))) //what the fabricator syncs from
-	ripley = new(first_marker("r"))
-	place("r", ripley)
-	var/obj/item/mecha_parts/mecha_equipment/drill/plain = new(first_marker("r"))
+	place("o", new /obj/machinery/computer/rdconsole/core(first_marker("o"))) //what the fabricator syncs from
+	ripley = new(first_marker("p"))
+	place("p", ripley)
+	var/obj/item/mecha_parts/mecha_equipment/drill/plain = new(first_marker("p"))
 	plain.attach(ripley)
 	was_researched = !!SSresearch.science_tech.researched_nodes["mech_diamond_drill"]
 	SSresearch.science_tech.research_node_id("adv_mining", TRUE)
