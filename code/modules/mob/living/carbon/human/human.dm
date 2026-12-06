@@ -663,7 +663,7 @@
 		if(..(I, cuff_break = INSTANT_CUFFBREAK))
 			visible_message("<span class='danger'>[src] snaps [I] in half!</span>")
 			qdel(I)
-	else if(dna && dna.check_mutation(HULK) || istype(mind.martial_art, /datum/martial_art/nanosuit))
+	else if(dna && dna.check_mutation(HULK) || istype(mind?.martial_art, /datum/martial_art/nanosuit)) // hippie -- mind?: a body with no mind ("Cannot read null.martial_art", a gym's stand-in prisoner, night 2026-12-05)
 		say(pick(";RAAAAAAAARGH!", ";HNNNNNNNNNGGGGGGH!", ";GWAAAAAAAARRRHHH!", "NNNNNNNNGGGGGGGGHH!", ";AAAAAAARRRGH!" ), forced = "hulk")
 		if(..(I, cuff_break = FAST_CUFFBREAK))
 			dropItemToGround(I) // hippie end
