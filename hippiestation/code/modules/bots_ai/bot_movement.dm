@@ -1053,6 +1053,8 @@
 /// Dragging something big (an emitter, a canister) with somebody stood in the way. A swap of places (living.dm) leaves what's dragged
 /// behind, as there's somebody now on the tile it was to follow on to, and the pull breaks: an engineer taking an emitter to the blob
 /// lost it on the same crewman three times running. "Coming through" - a bot that's there steps aside off the way, as a crewmate would.
+/// Never into the pool, lava or a chasm (bot_sidestep_is_unsafe()): an officer leading a prisoner up the poolside stepped the Head of
+/// Security aside into the water, and it drowned (batch atl_final run5).
 /datum/bot_brain/proc/haul_past(turf/next_node)
 	var/turf/here = get_turf(owner)
 	var/turf/behind = get_turf(owner.pulling)
@@ -1062,7 +1064,7 @@
 			continue
 		for(var/d in GLOB.alldirs)
 			var/turf/T = get_step(next_node, d)
-			if(!T || T == here || T == behind || T == after || T.density || isspaceturf(T) || is_blocked_turf(T))
+			if(!T || T == here || T == behind || T == after || T.density || isspaceturf(T) || is_blocked_turf(T) || bot_sidestep_is_unsafe(next_node, T))
 				continue
 			if(H.Move(T, d))
 				coming_through(H)
@@ -1083,7 +1085,7 @@
 	var/list/along_it = list()
 	for(var/d in GLOB.alldirs)
 		var/turf/T = get_step(next_node, d)
-		if(!T || T == here || T == behind || T.density || isspaceturf(T) || is_blocked_turf(T))
+		if(!T || T == here || T == behind || T.density || isspaceturf(T) || is_blocked_turf(T) || bot_sidestep_is_unsafe(next_node, T))
 			continue
 		if(current_path && (T in current_path))
 			along_it += T

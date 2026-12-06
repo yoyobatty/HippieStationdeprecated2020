@@ -535,7 +535,7 @@ GLOBAL_LIST_EMPTY(bot_blobs)
 	if(bot_in_emitter_fire(here)) //out of an emitter's line before anything
 		for(var/d in GLOB.alldirs)
 			var/turf/T = get_step(here, d)
-			if(T && !T.density && !is_blocked_turf(T, TRUE) && !(locate(/obj/structure/blob) in T) && !bot_in_emitter_fire(T) && bot.owner.Move(T, d))
+			if(T && !T.density && !is_blocked_turf(T, TRUE) && !(locate(/obj/structure/blob) in T) && !bot_in_emitter_fire(T) && !bot_sidestep_is_unsafe(here, T) && bot.owner.Move(T, d))
 				wait_for = 3
 				clicks++
 				return TRUE
@@ -1246,7 +1246,7 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 		var/stepped = FALSE
 		for(var/d in GLOB.alldirs) //the cardinals first
 			var/turf/T = get_step(here, d)
-			if(!T || T == muzzle || T == behind || isspaceturf(T) || T.density || is_blocked_turf(T, TRUE) || (locate(/obj/structure/blob) in T) || bot_in_emitter_fire(T))
+			if(!T || T == muzzle || T == behind || isspaceturf(T) || T.density || is_blocked_turf(T, TRUE) || (locate(/obj/structure/blob) in T) || bot_in_emitter_fire(T) || bot_sidestep_is_unsafe(here, T))
 				continue
 			if(H.Move(T, d))
 				stepped = TRUE
@@ -1299,7 +1299,7 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 	var/turf/muzzle = get_step(E, aim)
 	for(var/d in GLOB.cardinals)
 		var/turf/T = get_step(E, d)
-		if(!T || T == muzzle || T.density || is_blocked_turf(T, TRUE) || get_dist(here, T) != 1)
+		if(!T || T == muzzle || T.density || is_blocked_turf(T, TRUE) || get_dist(here, T) != 1 || bot_sidestep_is_unsafe(here, T))
 			continue
 		if(owner.Move(T, get_dir(here, T)))
 			return TRUE
@@ -1389,7 +1389,7 @@ GLOBAL_LIST_EMPTY(bot_storage_asked)
 	wait_for = 2 SECONDS
 	if(get_dist(H, E) > 1 || bot_in_emitter_fire(get_turf(H))) //back beside it, out of the line
 		for(var/turf/open/N in orange(1, T))
-			if(get_dist(H, N) == 1 && !is_blocked_turf(N, TRUE) && !(locate(/obj/structure/blob) in N) && !bot_in_emitter_fire(N))
+			if(get_dist(H, N) == 1 && !is_blocked_turf(N, TRUE) && !(locate(/obj/structure/blob) in N) && !bot_in_emitter_fire(N) && !bot_sidestep_is_unsafe(get_turf(H), N))
 				H.Move(N, get_dir(H, N))
 				break
 	return TRUE
