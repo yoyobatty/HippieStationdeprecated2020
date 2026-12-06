@@ -1475,6 +1475,18 @@
 	if(beam_wait(next_node))
 		schedule_step(2)
 		return
+	// A shuttle coming in across the way ahead (its ripples, BOT_HAZARD_LANDING, bot_hazards.dm): the route was planned before they came up.
+	// The way's found again, round them. Not from on them: that's the way off (try_escape_landing()).
+	if(GLOB.bot_hazard_turfs[next_node] == BOT_HAZARD_LANDING && GLOB.bot_hazard_turfs[get_turf(owner)] != BOT_HAZARD_LANDING)
+		bot_log(src, "a shuttle's coming in on the way ahead at [bot_coord(next_node)] - finding a way round")
+		bot_tally("kept off a shuttle's landing")
+		current_path = null
+		cancel_step()
+		if(repathing)
+			addtimer(CALLBACK(src, PROC_REF(repath)), 1)
+		else
+			repath()
+		return
 	// A goliath's tentacle showing on the next tile (goals/mining.dm): the walk waits for it to let go, a few deciseconds at a time. A miner
 	// that had stepped off one went straight back on to the one beside it on the way to its seam and was held, and beaten to death (bm_final
 	// run2). Not when it's stood on one already: that's dodge_tentacles()'s to get off.

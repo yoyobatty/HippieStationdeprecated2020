@@ -321,6 +321,7 @@
 			try_drift_back() //bot_hazards.dm: like putting itself out, not an errand
 			try_step_out_of_beam() //bot_hazards.dm
 			try_escape_zap() //bot_hazards.dm
+			try_escape_landing() //bot_hazards.dm
 			try_step_out_of_mule_route() //bot_mule_traffic.dm
 			notice_open_canister() //foundation/threat_read.dm: getting out of a plasma leak, not an errand either
 			if(world.time >= next_air_check_time)
@@ -366,6 +367,8 @@
 		return
 	if(!rads_noted && owner.radiation > RAD_MOB_SAFE)
 		note_radiation() //bot_hazards.dm
+	if(try_escape_landing()) //bot_hazards.dm: a shuttle about to land on it
+		return
 	if(try_escape_radiation()) //bot_hazards.dm
 		return
 	if(try_step_out_of_beam()) //bot_hazards.dm
