@@ -1,6 +1,7 @@
 """Puts a Bot Gym split across servers back together (tools/bot_gym/run_bot_gym.sh JOBS=N).
 
-Usage: python tools/bot_gym/merge_gym_shards.py <out dir> <work dir> [--wall SECONDS]
+Usage: python tools/bot_gym/merge_gym_shards.py <out dir> <work dir> [--wall SECONDS] [--at-once SERVERS]
+(--at-once: how many of the parts ran at a time, when there were more parts than servers: run_bot_gym.sh SHARDS=)
 
 Each server wrote its part into <work dir>/shard<i>/ (summary.txt, results.json, load.json, transcripts/, or only planned.json if it
 never finished) and its output to <work dir>/shard<i>.log. This writes <out dir>/summary.txt and results.json in the suite's order, as
@@ -46,7 +47,9 @@ def result_lines(summary_path):
         if not started:
             started = line == ""
             continue
-        if line.split(" ", 1)[0] in OUTCOMES:
+        # the outcome is padded to 7 (bot_gym.dm): "PENDING" fills it and runs into the name ("PENDINGcapstone: ..."), so the
+        # first word alone missed it and every full gym with one unfinished run warned "270 lines for 271 results"
+        if line[:7].strip() in OUTCOMES:
             lines.append(line)
     return lines
 
@@ -80,6 +83,11 @@ def main():
     if "--wall" in args:
         i = args.index("--wall")
         wall = int(args[i + 1])
+        del args[i:i + 2]
+    at_once = None
+    if "--at-once" in args:
+        i = args.index("--at-once")
+        at_once = int(args[i + 1])
         del args[i:i + 2]
     if len(args) != 2:
         print(__doc__)
@@ -157,10 +165,13 @@ def main():
             which = "The server" if servers == 1 else "Server" + ("s " if len(slow_servers) > 1 else " ") + ", ".join(map(str, slow_servers))
             header += f" {which} couldn't keep up, so bots ran slow in game time - timeouts and idle tells in this run may not be their doing."
     if wall is not None:
-        header += f"\nTook {wall} s" + (f" on {servers} servers." if servers > 1 else ".")
+        if at_once and at_once < servers:
+            header += f"\nTook {wall} s on {servers} servers, {at_once} at a time."
+        else:
+            header += f"\nTook {wall} s" + (f" on {servers} servers." if servers > 1 else ".")
     if elsewhere:
         header += (f"\nWARNING: {elsewhere} of {len(entries)} arenas didn't fit on the reserved map level and were built on an extra one, "
-                   "where results can't be trusted. Run fewer passes at once.")
+                   "where results can't be trusted. Cut it in more parts (run_bot_gym.sh SHARDS=) or run fewer passes at once.")
     for p in problems:
         header += "\n" + p
     failed = counts["FAIL"] + counts["PENDING"]
