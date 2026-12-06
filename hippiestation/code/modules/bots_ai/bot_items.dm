@@ -2175,8 +2175,15 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	for(var/d in GLOB.cardinals)
 		var/turf/open/floor/F = get_step(owner, d)
 		if(istype(F) && !istype(F, /turf/open/pool))
+			// On its back in the water (a fall knocks anybody down) there's no climbing (pool_main.dm MouseDrop_T()), and a climb takes two
+			// seconds: one at a time. A new one started every tick, each logged, while the Head of Security lay there: "climbing out of the
+			// pool" ten times a second for six seconds (batch atl_final run5).
+			if(owner.lying || world.time < pool_climb_until)
+				return TRUE
+			pool_climb_until = world.time + 3 SECONDS
 			bot_log(src, "climbing out of the pool")
 			F.MouseDrop_T(owner, owner)
+			pool_climb_until = 0
 			return TRUE
 	// Out in the middle, with no edge to climb onto: swim toward the nearest dry floor. Doing nothing here used
 	// to leave the bot treading water until it drowned (11 of 12 bot deaths in a 42-bot chaos round).
@@ -2197,6 +2204,8 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 
 /datum/bot_brain
 	var/next_poolside_note = 0
+	/// A climb out of the pool under way (try_escape_pool()): till when no other starts
+	var/pool_climb_until = 0
 
 /// Somebody (or somewhere) in the pool, with this bot on the side: whether it goes in for them now (bot_may_jump_in(),
 /// bot_pathing_permissive.dm). Null when it does, or when they aren't in the water or it's in already. Otherwise where it waits instead:

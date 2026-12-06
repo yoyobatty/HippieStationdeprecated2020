@@ -286,3 +286,130 @@
 	if(world.time - start_time >= 25 SECONDS)
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
+// Found in the last atlas batch: the Head of Security tipped into the pool three times, and drowned (atl_final run5)
+// ---------------------------------------------------------------------------------------------
+
+/// Dragging a crate up a one-tile strip along the pool, with a crewman stood on it: "coming through", and he steps aside (haul_past(),
+/// bot_movement.dm). The only dry tile to step to is an alcove; the rest beside him is water. Batch atl_final run5: an officer leading a
+/// prisoner up the poolside stepped the Head of Security aside into the water.
+/datum/bot_scenario/pool_haul_past
+	name = "pool: coming through with a load, the man in the way steps aside on to dry floor, not into the water"
+	desc = "An assistant drags a crate up a one-tile strip by the pool. A crewman stands on the strip with water to his east and an alcove to his north-west. He steps into the alcove, never into the water, and the assistant gets by."
+	job = "Assistant"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#######",
+		"##G####",
+		"##.####",
+		"#a.qqq#",
+		"##Mqqq#",
+		"##.qqq#",
+		"##.qqq#",
+		"##B####",
+		"##k####",
+		"#######")
+	var/mob/living/carbon/human/stander
+	var/obj/structure/closet/crate/load
+	var/in_water = FALSE
+
+/datum/bot_scenario/pool_haul_past/setup()
+	for(var/turf/T as anything in markers["q"])
+		T.ChangeTurf(/turf/open/pool)
+
+/datum/bot_scenario/pool_haul_past/post_spawn()
+	stander = second_bot(first_marker("M"), "Wren Poolside")
+	RegisterSignal(stander, COMSIG_MOVABLE_MOVED, PROC_REF(stander_moved))
+	load = new(first_marker("k"))
+	bot.start_pulling(load)
+
+/datum/bot_scenario/pool_haul_past/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("G"))
+
+/datum/bot_scenario/pool_haul_past/proc/stander_moved(atom/movable/mover, atom/old_loc)
+	SIGNAL_HANDLER
+	log_line("Wren moved to [bot_coord(get_turf(stander))]")
+	if(istype(stander.loc, /turf/open/pool))
+		in_water = TRUE
+
+/datum/bot_scenario/pool_haul_past/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(in_water)
+		fail_reason = "the man in the way was stepped aside into the water"
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("G")) <= 1)
+		if(bot.pulling != load)
+			fail_reason = "got there without the crate"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/pool_haul_past/release_run()
+	if(stander)
+		UnregisterSignal(stander, COMSIG_MOVABLE_MOVED)
+	return ..()
+
+/// A step past a corner of the pool, as a walk takes one: the bot on the poolside steps diagonally to the dry tile beyond the corner, then
+/// drags a man along the edge behind it the same way. A diagonal move is two straight steps, the up-or-down one first (atom/movable/Move()),
+/// and that one was into the water at the corner: a fall (pool_main.dm). Batch atl_final run5: the Head of Security climbed out by the
+/// filter and its walk tipped it back in twice, and a medic dragging it along the edge drew it back in again.
+/datum/bot_scenario/pool_corner_step
+	name = "pool: a diagonal step past the corner of the pool goes round by the dry side, for the bot and for a man it drags"
+	desc = "An assistant on the poolside steps diagonally past the pool's corner to dry floor, then steps down the dry strip dragging a man behind it. Neither ends up in the water."
+	job = "Assistant"
+	time_limit = 20 SECONDS
+	layout = list(
+		"#####",
+		"#.B.#",
+		"#.qq#",
+		"#.qq#",
+		"#.qq#",
+		"#####")
+	var/mob/living/carbon/human/dragged
+	var/stage = 0
+	var/turf/start
+
+/datum/bot_scenario/pool_corner_step/setup()
+	for(var/turf/T as anything in markers["q"])
+		T.ChangeTurf(/turf/open/pool)
+
+/datum/bot_scenario/pool_corner_step/make_goal()
+	return null
+
+/datum/bot_scenario/pool_corner_step/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	switch(stage)
+		if(0)
+			start = get_turf(bot)
+			brain.bot_step_towards(get_step(start, SOUTHWEST))
+			stage = 1
+		if(1)
+			if(istype(bot.loc, /turf/open/pool))
+				fail_reason = "stepped past the corner into the water"
+				return BOT_GYM_FAIL
+			if(get_turf(bot) != get_step(start, SOUTHWEST))
+				fail_reason = "the step past the corner didn't land: at [bot_coord(get_turf(bot))]"
+				return BOT_GYM_FAIL
+			log_line("stepped past the corner on to dry floor")
+			dragged = stand_in(start, "Wren Dragged")
+			bot.start_pulling(dragged)
+			if(bot.pulling != dragged)
+				fail_reason = "couldn't take hold of the man"
+				return BOT_GYM_FAIL
+			brain.bot_step_towards(get_step(bot, SOUTH))
+			stage = 2
+		if(2)
+			if(istype(dragged.loc, /turf/open/pool))
+				fail_reason = "the man it dragged went into the water at the corner"
+				return BOT_GYM_FAIL
+			if(istype(bot.loc, /turf/open/pool))
+				fail_reason = "stepped into the water dragging him"
+				return BOT_GYM_FAIL
+			if(get_turf(dragged) != get_step(start, SOUTHWEST))
+				fail_reason = "the man it dragged didn't follow: at [bot_coord(get_turf(dragged))]"
+				return BOT_GYM_FAIL
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
