@@ -40,6 +40,24 @@
 /// (BOT_HAZARD_BALL_RANGE) was all there was: a Chief Engineer who had started the tesla floated five tiles from it with nothing to
 /// do for most of a minute and was zapped to death, burn 77 (install_check3, 2026-11-30).
 #define BOT_HAZARD_ZAP 7
+/// A room with a hole in the hull: for a bot that's seen the hole or been told of it (foundation/atlas_seen.dm), on its way about its day
+/// with no suit on. Nobody else knows it's there.
+#define BOT_HAZARD_SPACED 8
+/// The floor of a room with a fire in it, near the flames: for anybody not there to fight it or dressed for it (keeps_out_of_fire_rooms(),
+/// goals/respond_to_fire.dm). Flames alone (BOT_HAZARD_FIRE) kept a route off the burning tiles and no more: an engineer on its way to an air
+/// alarm was routed through MetaStation's Library, alight behind its glass door, opened the door on it, and burned to death in there
+/// (batch atl_final run6).
+#define BOT_HAZARD_FIRE_ROOM 9
+/// How far from the flames the floor of their room is out of bounds (BOT_HAZARD_FIRE_ROOM): a hallway with a fire at its far end is still walked along
+#define BOT_HAZARD_FIRE_ROOM_NEAR 6
+/// A room bigger than this with a hole in it (a hallway) is out of bounds only this far round the hole.
+#define BOT_HAZARD_SPACED_ROOM 300
+#define BOT_HAZARD_SPACED_NEAR 8
+/// Where a shuttle is about to land: its ripples, the shimmer on every tile of it from ten seconds before (code/modules/shuttle/ripple.dm,
+/// SHUTTLE_RIPPLE_TIME). Whatever is there when it lands is crushed. Nobody steps on to them, whatever they're doing, and anybody on them gets
+/// off (try_escape_landing()). An engineer walking through space to Port Engineering on Hippie crossed the cargo shuttle's dock as it came
+/// in and was crushed, the body gone (Bot Shift drill_customer run2, Morgan Vance).
+#define BOT_HAZARD_LANDING 10
 /// How far a tesla ball's zaps reach (tesla_zap(src, 7, ...) in energy_ball.dm process())
 #define BOT_HAZARD_ZAP_RANGE 7
 /// The crystal's power from which its radiation counts, and how far out it does then: two tiles at 150, five at about 900, six at the most.
@@ -69,6 +87,22 @@ GLOBAL_LIST_EMPTY(bot_beam_seen)
 			GLOB.bot_hazard_turfs[loc] = BOT_HAZARD_BEAM
 			station_picture_changed(loc)
 
+/// A shuttle's landing ripples (BOT_HAZARD_LANDING), for the hazard map's redraws.
+GLOBAL_LIST_EMPTY(bot_landing_ripples)
+
+/// On the map as they come up, not at the next redraw up to three seconds on: the shuttle is ten seconds behind them, and a bot crosses
+/// a dock in two.
+/obj/effect/abstract/ripple/Initialize(mapload, time_left)
+	. = ..()
+	GLOB.bot_landing_ripples += src
+	if(isturf(loc))
+		GLOB.bot_hazard_turfs[loc] = BOT_HAZARD_LANDING
+		station_picture_changed(loc)
+
+/obj/effect/abstract/ripple/Destroy()
+	GLOB.bot_landing_ripples -= src
+	return ..()
+
 /// Having switched an emitter on, it stands where it is and sees where the beam goes before it strolls anywhere: the first shot is
 /// a couple of seconds coming, and where that goes past the first reflector isn't known until it's gone there.
 /datum/bot_brain/proc/watch_emitter_fire()
@@ -78,12 +112,25 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 /// The bots' route planners ask this once a tile, and on nearly every tile it's two list reads.
 /proc/bot_steps_into_hazard(turf/from, turf/T, mob/living/carbon/human/caller)
 	var/hazard = GLOB.bot_hazard_turfs[T]
-	if(!hazard || GLOB.bot_hazard_turfs[from])
+	if(!hazard)
+		return FALSE
+	// On to a shuttle's landing only from on it, on the way off: not from broken glass or a beam's line
+	if(hazard == BOT_HAZARD_LANDING)
+		return GLOB.bot_hazard_turfs[from] != BOT_HAZARD_LANDING
+	// Out of any of them anywhere, but not from the floor round a fire into the flames themselves
+	var/from_hazard = GLOB.bot_hazard_turfs[from]
+	if(from_hazard && !(hazard == BOT_HAZARD_FIRE && from_hazard == BOT_HAZARD_FIRE_ROOM))
 		return FALSE
 	if(hazard == BOT_HAZARD_FIRE)
 		return !caller.bot_brain?.heat_proof()
+	if(hazard == BOT_HAZARD_FIRE_ROOM)
+		var/datum/bot_brain/walker = caller.bot_brain
+		return walker && walker.keeps_out_of_fire_rooms()
 	if(hazard == BOT_HAZARD_GLASS)
 		return !caller.shoes
+	if(hazard == BOT_HAZARD_SPACED)
+		var/datum/bot_brain/knows = caller.bot_brain
+		return knows && knows.route_danger_in(T.loc) && knows.keeps_off_spaced()
 	if(hazard == BOT_HAZARD_RADS)
 		if(bot_rad_suited(caller))
 			return FALSE
@@ -164,10 +211,14 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	for(var/obj/effect/portal/wormhole/W in GLOB.portals)
 		if(isturf(W.loc))
 			hazards[W.loc] = BOT_HAZARD_BALL
+	var/list/flames = list()
 	for(var/obj/effect/hotspot/H as anything in SSair.hotspots)
 		var/turf/T = H?.loc
 		if(T && !hazards[T])
 			hazards[T] = BOT_HAZARD_FIRE
+			flames += T
+	if(length(flames))
+		bot_mark_fire_rooms(hazards, flames)
 	for(var/obj/item/shard/S as anything in bot_instances_of(/obj/item/shard))
 		var/turf/T = S.loc
 		if(isturf(T) && !hazards[T])
@@ -182,8 +233,55 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 			for(var/turf/T as anything in RANGE_TURFS(BOT_HAZARD_GOLIATH_RANGE, G))
 				if(!hazards[T])
 					hazards[T] = BOT_HAZARD_GOLIATH
+	// The floor of a room with a hole in the hull. Only a bot that knows of the hole keeps out (bot_steps_into_hazard()).
+	if(length(GLOB.bot_hull_breaches))
+		bot_mark_spaced_rooms(hazards)
+	// Where a shuttle's about to land, over whatever else is there
+	for(var/obj/effect/abstract/ripple/R as anything in GLOB.bot_landing_ripples)
+		if(isturf(R.loc))
+			hazards[R.loc] = BOT_HAZARD_LANDING
 	station_picture_list_changed(GLOB.bot_hazard_turfs, hazards) // a hazard tile is asked about every search (station_picture.dm)
 	GLOB.bot_hazard_turfs = hazards
+
+/// The floor near the flames in each room with a fire in it (BOT_HAZARD_FIRE_ROOM): the room as the atlas has it, so not through a wall or a
+/// shut door, and not a burn chamber's. A big fire's every tile isn't looked round: only one in each few, as the next ones over are inside
+/// what that one marks but for a tile or two. Only a level the atlas has already: no survey from here.
+/proc/bot_mark_fire_rooms(list/hazards, list/flames)
+	var/list/looked_round = list()
+	for(var/turf/F as anything in flames)
+		if(looked_round[F] || !atlas_any(F.z) || bot_fire_meant_to_burn(F))
+			continue
+		var/datum/atlas_space/S = atlas_space_at(F)
+		if(!S)
+			continue
+		for(var/turf/T as anything in RANGE_TURFS(2, F))
+			looked_round[T] = TRUE
+		for(var/turf/T as anything in RANGE_TURFS(BOT_HAZARD_FIRE_ROOM_NEAR, F))
+			if(!hazards[T] && !T.density && atlas_space_at(T) == S)
+				hazards[T] = BOT_HAZARD_FIRE_ROOM
+
+/// The floor of each room with a hole in the hull (GLOB.bot_hull_breaches): a big room's (a hallway's) only round the hole.
+/proc/bot_mark_spaced_rooms(list/hazards)
+	var/list/done = list()
+	for(var/turf/hole as anything in GLOB.bot_hull_breaches)
+		if(!isspaceturf(hole))
+			continue
+		var/area/A = hole.loc
+		if(!A || done[A])
+			continue
+		var/list/floor = list()
+		for(var/turf/open/T in A)
+			if(T.z == hole.z && !isspaceturf(T))
+				floor += T
+		if(length(floor) > BOT_HAZARD_SPACED_ROOM)
+			for(var/turf/open/T as anything in RANGE_TURFS(BOT_HAZARD_SPACED_NEAR, hole))
+				if(T.loc == A && !isspaceturf(T) && !hazards[T])
+					hazards[T] = BOT_HAZARD_SPACED
+			continue //another hole in it may be far off: looked at on its own
+		done[A] = TRUE
+		for(var/turf/T as anything in floor)
+			if(!hazards[T])
+				hazards[T] = BOT_HAZARD_SPACED
 
 /// The floor a slime could get to, which is the floor of its pen if the doors are shut: wherever the air goes, a few tiles out.
 /// Scientists stroll round their department, and a stroll into a pen let the slime out to feed: three died of it in one batch,
@@ -312,6 +410,25 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	note_no_way_out(out, here)
 	return TRUE
 
+/// Stood where a shuttle's about to land (BOT_HAZARD_LANDING): off it to the nearest floor that isn't, whatever it's doing, as a player
+/// steps off the shimmer. Out in space in a suit, the nearest tile of space off it will do.
+/datum/bot_brain/proc/try_escape_landing()
+	var/turf/here = get_turf(owner)
+	if(!here || GLOB.bot_hazard_turfs[here] != BOT_HAZARD_LANDING || owner.buckled || owner.incapacitated())
+		return FALSE
+	if(pursuing_kind == "flames" && pursue_target && GLOB.bot_hazard_turfs[get_turf(pursue_target)] != BOT_HAZARD_LANDING)
+		return TRUE //on its way off
+	var/turf/out = bot_way_out_of_zap(here, src, isspaceturf(here))
+	if(!out)
+		return FALSE
+	if(state == BOT_STATE_GOAL)
+		drop_goals("a shuttle's coming in where it stands")
+	bot_log(src, "a shuttle's about to land on me at [bot_coord(here)] - getting off to [bot_coord(out)]")
+	bot_tally("got off a shuttle's landing")
+	pursue(out, "flames", force = TRUE)
+	note_no_way_out(out, here)
+	return TRUE
+
 /datum/bot_brain
 	/// Ways out of a hazard (try_escape_zap(), try_escape_radiation()) it was sent for from no_way_out_from and found no route to -> until when
 	var/list/no_way_out_until
@@ -338,7 +455,8 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 /// moment ago, showed it can't get to from here (no_way_out_to()). A Chief Engineer walled in on a tile in the tesla's
 /// reach was sent for the same floor every tenth of a second, a route search each time (Bot Shift blockers13 run11, Pat Holloway);
 /// with nothing it can get to, it's left for the region's twenty seconds.
-/proc/bot_way_out_of_zap(turf/from, datum/bot_brain/bot)
+/// With `space_ok`, a tile of space will do as well: for one already out there in a suit (try_escape_landing()).
+/proc/bot_way_out_of_zap(turf/from, datum/bot_brain/bot, space_ok = FALSE)
 	if(!isturf(from))
 		return null
 	var/list/seen = list()
@@ -364,7 +482,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 				// Nor an emitter's line of fire: a tile a beam crosses is marked as the beam, not as the ball's reach, and the nearest
 				// floor out was the one in front of the tesla's south emitters. An engineer who'd looked in on the engine walked out on
 				// to it and took five beams there over a minute (Bot Shift watch5 run11, Charlie Vasquez).
-				if(!isspaceturf(N) && kind != BOT_HAZARD_ZAP && kind != BOT_HAZARD_BALL && kind != BOT_HAZARD_RADS && kind != BOT_HAZARD_BEAM && !bot?.no_way_out_to(N))
+				if((space_ok || !isspaceturf(N)) && kind != BOT_HAZARD_ZAP && kind != BOT_HAZARD_BALL && kind != BOT_HAZARD_RADS && kind != BOT_HAZARD_BEAM && kind != BOT_HAZARD_LANDING && !bot?.no_way_out_to(N))
 					return N
 				next += N
 		frontier = next
@@ -375,7 +493,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 /// took 597 beams in a shift.
 /proc/bot_borg_steps_into_hazard(turf/from, turf/T)
 	var/hazard = GLOB.bot_hazard_turfs[T]
-	return (hazard == BOT_HAZARD_BEAM || hazard == BOT_HAZARD_BALL) && !GLOB.bot_hazard_turfs[from]
+	return (hazard == BOT_HAZARD_BEAM || hazard == BOT_HAZARD_BALL || hazard == BOT_HAZARD_LANDING) && !GLOB.bot_hazard_turfs[from]
 
 /// Stood in an emitter's line of fire, going nowhere: out of it, to the nearest floor that isn't. Everybody an emitter killed
 /// took the first beam walking and the rest standing where it hit them, four or five beams over ten seconds.

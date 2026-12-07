@@ -48,6 +48,16 @@
 	sleep(wait)
 	next_click_time = max(next_click_time, world.time + click_interval())
 
+/// Before something just taken into a hand is put away: a beat, if the taking was this instant. Taken up (off the floor, out of a
+/// machine or a fridge) is one input and put away (a click on the bag) the next; in one instant the thing went into the bag without
+/// ever being seen in a hand: 63% of the 11,976 pickups followed by a put-away in a 12-shift batch were under 0.2 s apart (bm8a,
+/// tools/bot_gym/hand_gaps.py --pair pickup,unequip). TRUE if it's still in its hands to put away. Sleeps.
+/datum/bot_brain/proc/beat_after_taking(obj/item/I)
+	if(world.time - telemetry_last_pickup_time >= 2)
+		return TRUE
+	hand_beat()
+	return !QDELETED(I) && (I in owner.held_items)
+
 /// How long a beat is, in ds: 0.2-0.4 s for an apex bot, 0.3-0.6 s below. For a step that waits it out itself (wait_for).
 /datum/bot_brain/proc/hand_beat_length()
 	return is_apex() ? rand(2, 4) : rand(3, 6)
@@ -340,10 +350,12 @@
 /// Turns an item in hand on or off (welder, baton, extinguisher safety) the way a player does:
 /// in the active hand, then use it in hand.
 /datum/bot_brain/proc/toggle_in_hand(obj/item/I)
-	if(!ready_in_hand(I))
+	// paced: it sleeps for the click anyway, so a hand emptied for it and the draw are a beat apart (a crowbar put away and the welder
+	// drawn in one instant at a shielded airlock: 16 instant_swaps in a 12-shift batch, bm8a)
+	if(!ready_in_hand(I, TRUE))
 		return FALSE
 	human_pause(I)
-	if(!ready_in_hand(I)) //the pause sleeps, and a fight doesn't wait: an officer's baton could be back on the belt by now
+	if(!ready_in_hand(I, TRUE)) //the pause sleeps, and a fight doesn't wait: an officer's baton could be back on the belt by now
 		return FALSE
 	telemetry_shortcut("attack_self", I, null)
 	I.attack_self(owner)

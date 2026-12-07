@@ -195,6 +195,15 @@
 		var/mob/living/M = A
 		M.swimming = FALSE
 
+/// The first half of a diagonal step off dry floor. atom/movable/Move() makes a diagonal move two straight steps, the up-or-down one
+/// first, so a step past a corner of the pool went into the water at the corner, a fall, though the step was to dry floor. Refused here,
+/// the move goes round by the other corner. The Head of Security climbed out by the filter and was tipped back in that way twice by its
+/// walk, and drowned; the medic dragging it out along the edge drew it back into the water the same way (batch atl_final run5).
+/turf/open/pool/CanPass(atom/movable/mover, turf/target)
+	if(isliving(mover) && mover.moving_diagonally == FIRST_DIAG_STEP && !istype(mover.loc, /turf/open/pool))
+		return FALSE
+	return ..()
+
 /turf/open/pool/Entered(atom/A, turf/OL)
 	..()
 	if(isliving(A))

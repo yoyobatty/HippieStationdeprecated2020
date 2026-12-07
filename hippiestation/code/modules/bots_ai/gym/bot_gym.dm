@@ -362,6 +362,9 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 	start_time = world.time
 	setup()
 	sleep(2 SECONDS) //let doors finish closing and air settle before the clock starts
+	// The atlas of the arena as set up (foundation/atlas.dm): what a crewmember would know of a room like it
+	if(reservation && world.params["bot-atlas"] != "off")
+		atlas_survey_block(reservation.bottom_left_coords[1], reservation.bottom_left_coords[2], reservation.top_right_coords[1], reservation.top_right_coords[2], reservation.bottom_left_coords[3])
 	start_time = world.time
 	if(!spawn_bot())
 		result = BOT_GYM_FAIL

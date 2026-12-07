@@ -74,7 +74,17 @@ GLOBAL_VAR_INIT(bot_poppies_wanted_at, 0)
 /// the cold room and maint, a built station's onto the service corridor (whose area the door's own tile is), and the Cook's food crate
 /// never once reached the kitchen: 22 asks for it in Bot Shifts on MetaStation and built maps, "couldn't find a target" every time.
 /datum/bot_brain/proc/department_doorstep(department, area_type)
+	// The atlas's front doors (foundation/atlas.dm): an airlock with the department on one side and anywhere public on the other. The guess
+	// below wants a hallway tile right outside the airlock: on the Hippie map Cargo has none (its doors open on to the Cargo Office and the
+	// Delivery Office), and Medbay's two main doors and the Bridge's open on to rooms the map doesn't call hallways (atlas self-check,
+	// 2026-12-05): a crate for them was taken to a side door, or nowhere.
 	var/turf/best
+	for(var/datum/atlas_doorway/W as anything in atlas_department_doorways(department, owner.z, area_type))
+		var/turf/T = atlas_doorstep(W, department, area_type)
+		if(T && (!best || get_dist(owner, T) < get_dist(owner, best)))
+			best = T
+	if(best)
+		return best
 	var/list/others = list()
 	for(var/obj/machinery/door/airlock/A as anything in bot_instances_of(/obj/machinery/door/airlock))
 		if(QDELETED(A) || A.z != owner.z || istype(A, /obj/machinery/door/airlock/external))

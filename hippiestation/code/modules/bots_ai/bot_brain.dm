@@ -328,6 +328,7 @@
 			try_get_back_from_breach() //bot_hazards.dm: as drifting back
 			try_step_out_of_beam() //bot_hazards.dm
 			try_escape_zap() //bot_hazards.dm
+			try_escape_landing() //bot_hazards.dm
 			try_step_out_of_mule_route() //bot_mule_traffic.dm
 			notice_open_canister() //foundation/threat_read.dm: getting out of a plasma leak, not an errand either
 			if(world.time >= next_air_check_time)
@@ -379,6 +380,8 @@
 		return
 	if(!rads_noted && owner.radiation > RAD_MOB_SAFE)
 		note_radiation() //bot_hazards.dm
+	if(try_escape_landing()) //bot_hazards.dm: a shuttle about to land on it
+		return
 	if(try_escape_radiation()) //bot_hazards.dm
 		return
 	if(try_step_out_of_beam()) //bot_hazards.dm
@@ -1481,6 +1484,10 @@
 	var/area/A = get_area(T)
 	if(istype(A, /area/shuttle))
 		return FALSE
+	// Nor into a room it's seen open to space, on fire or with a fight in it, or been told is, a while since (foundation/atlas_seen.dm)
+	if(LAZYLEN(dangers_known) || LAZYLEN(fires_known))
+		if(danger_known_in(A))
+			return FALSE
 	// The AI's turrets stun whoever walks in, then keep them stunned: a captain with the access to stroll into the
 	// upload lay there being shot for the rest of the round, 165 times.
 	if(istype(A, /area/ai_monitored/turret_protected))

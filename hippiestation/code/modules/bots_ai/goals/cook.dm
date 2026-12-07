@@ -92,7 +92,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 		return FALSE
 	var/area/AR = get_area(A)
 	// A gym cook put down in the map's own kitchen has all of it, the cold room too (a subtype of the kitchen)
-	return gym_run ? (AR == get_area(owner) || (istype(AR, /area/crew_quarters/kitchen) && istype(get_area(owner), /area/crew_quarters/kitchen))) : istype(AR, /area/crew_quarters/kitchen)
+	return gym_run ? (AR == get_area(owner) || (istype(AR, /area/crew_quarters/kitchen) && istype(get_area(owner), /area/crew_quarters/kitchen))) : atlas_area_is(AR, "kitchen", /area/crew_quarters/kitchen, owner.z) //foundation/atlas_rooms.dm: a map with no kitchen of that type, the room with the kitchen's machines
 
 /// Whether A is in the kitchen and hasn't been written off lately (kitchen_blocked).
 /datum/bot_brain/proc/kitchen_usable(atom/A)
@@ -146,6 +146,8 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	for(var/area/AR as anything in GLOB.sortedAreas)
 		if(istype(AR, /area/crew_quarters/kitchen) && !(AR in .))
 			. += AR
+	if(!gym_run && !atlas_level_has_area_type(/area/crew_quarters/kitchen, owner.z))
+		. |= atlas_rooms_for("kitchen", owner.z) //foundation/atlas_rooms.dm, as in_kitchen()
 
 /// Everything set down in the kitchen - on its floors and tables, not in its closets - looked over once a tick. The cook's planning asks after
 /// a couple of dozen dishes' ingredients at a time, and going through every item of each kind on the station for it (bot_instances_of() and
@@ -502,7 +504,8 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 			if(!bot.owner.put_in_hands(I))
 				break
 			fridge.update_icon()
-			bot.put_away(I, allow_equip = FALSE)
+			if(bot.beat_after_taking(I)) //bot_human.dm: in the hand a beat before it goes in the bag
+				bot.put_away(I, allow_equip = FALSE)
 			taken++
 		if(taken)
 			bot_log(bot, "took [taken] [G.ingredient_type] out of [fridge]")

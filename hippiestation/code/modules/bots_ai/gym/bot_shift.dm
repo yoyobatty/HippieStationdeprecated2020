@@ -1394,6 +1394,10 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 
 /// A drill: a customer nobody is driving turns up at the bar a few minutes in and asks for a drink by name. The
 /// bartender has to mix that one and say it's ready.
+/// The customer goes a little after the drink is out, or when they're tired of waiting: nobody drove it, and kept the shift
+/// through it was shoved about by everybody walking past, into the bar's back door and along the one-wide way behind the bar.
+/// The bartender waited on it there 30 times, 84 s in all (batch atl_final run6, MetaStation, Charlie Vasquez), and others gave
+/// their walks up on it (runs 11 and 12).
 /datum/bot_shift_check/drink_order
 	needs_on_map = /obj/machinery/chem_dispenser/drinks
 	name = "bar: a customer's order mixed (drill)"
@@ -1401,6 +1405,13 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	deadline = 12 MINUTES
 	var/asks_at = 4 MINUTES
 	var/asked = FALSE
+	/// Orders filled when the customer asked: theirs is one after. Any order counted, the drill was done at 2:55, 3:00 and 3:40
+	/// in three shifts of atl_final, before the customer had asked.
+	var/filled_before = 0
+	/// The customer, weakly: one blown up and still held here was a hard delete.
+	var/datum/weakref/customer_ref
+	/// When the customer goes.
+	var/leaves_at
 
 /datum/bot_shift_check/drink_order/proc/served()
 	. = 0
@@ -1429,10 +1440,32 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 			customer.face_atom(counter)
 			customer.say("Bartender, can I get a martini please?")
 			shift.note("[name]: Dana Customer asks for a martini at [get_area_name(spot, TRUE)]")
+			filled_before = served()
+			customer_ref = WEAKREF(customer)
+			leaves_at = world.time + 6 MINUTES //as long as the bartender keeps an order (next_bar_order(), goals/orders.dm)
 	..()
+	customer_leaves()
+
+/// Half a minute after the drink is out, or when the order's gone stale, the customer goes. A dead one stays where it lies.
+/datum/bot_shift_check/drink_order/proc/customer_leaves()
+	var/mob/living/carbon/human/customer = customer_ref?.resolve()
+	if(!customer || QDELETED(customer))
+		customer_ref = null
+		return
+	if(!isnull(done_at))
+		leaves_at = min(leaves_at, world.time + 30 SECONDS)
+	if(world.time < leaves_at)
+		return
+	customer_ref = null
+	if(customer.stat == DEAD)
+		return
+	var/served = !isnull(done_at)
+	customer.say(served ? "Cheers!" : "Forget it.")
+	shift.note("[name]: Dana Customer [served ? "has the drink" : "gives up waiting"] and goes")
+	qdel(customer)
 
 /datum/bot_shift_check/drink_order/done()
-	return served() >= 1
+	return asked && served() > filled_before
 
 /datum/bot_shift_check/drink_order/progress()
 	return asked ? "asked for a martini; [served()] order\s filled" : "nobody has asked yet"

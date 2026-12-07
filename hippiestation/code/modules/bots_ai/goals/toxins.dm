@@ -683,7 +683,13 @@ GLOBAL_DATUM(bot_toxins, /datum/bot_toxins)
 	if(ready(bot) || QDELETED(D) || !bot.owner.Adjacent(D))
 		return FALSE
 	bot.human_pause(D)
+	var/held_before = bot.held_item_count()
 	bot.free_hand_for(null)
+	// A hand made free is an input of its own and the tank taken out the next, a beat later (16 instant_swaps in a 12-shift batch, bm8a)
+	if(bot.held_item_count() < held_before || world.time - bot.telemetry_last_release_time < 2)
+		bot.hand_beat()
+		if(QDELETED(D) || !bot.owner.Adjacent(D))
+			return FALSE
 	if(!lab.hot_tank)
 		var/obj/item/tank/internals/plasma/P = locate() in D
 		if(P && bot.owner.put_in_hands(P))
