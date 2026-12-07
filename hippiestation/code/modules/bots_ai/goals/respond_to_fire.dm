@@ -136,6 +136,27 @@ GLOBAL_LIST_EMPTY(bot_fire_reports)
 /datum/bot_goal/fire_alarm/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/fire_alarm())
 
+/datum/bot_goal/fire_alarm/on_give_up(datum/bot_brain/bot)
+	. = ..()
+	if(!pulling && room)
+		bot.rest_stale_alarm(room)
+
+/datum/bot_brain
+	/// Area -> world.time: a fire alarm reset it gave up on (no way to it) isn't gone for again before then
+	var/list/stale_alarm_rest_until
+	/// Area -> how many times it gave up on resetting that room's alarm
+	var/list/stale_alarm_give_ups
+
+/// A reset given up on rests that room's alarm 10 minutes, then 20, then 40. The alert console lists the alarm again on every read: Bot Shift
+/// tip1207, a Chief Engineer whose card doesn't open the Kitchen walked off to reset its alarm and gave up at once on "no path", three times
+/// 5 minutes apart, and five engineers in the batch did the same (fire_alarm 0/5 in each shift's goals).
+/datum/bot_brain/proc/rest_stale_alarm(area/A)
+	LAZYINITLIST(stale_alarm_give_ups)
+	LAZYINITLIST(stale_alarm_rest_until)
+	var/tries = ++stale_alarm_give_ups[A]
+	stale_alarm_rest_until[A] = world.time + min(10 MINUTES * (2 ** (tries - 1)), 40 MINUTES)
+	bot_log(src, "leaving the fire alarm in [A.name] for [round((stale_alarm_rest_until[A] - world.time) / 600)] minutes")
+
 /datum/bot_strategy/fire_alarm/New()
 	. = ..()
 	steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/work_fire_alarm())
@@ -466,6 +487,8 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	var/best_dist
 	for(var/area/A as anything in fires_known)
 		if(fires_known[A] < world.time || !A.fire || is_type_in_typecache(A, GLOB.bot_cold_by_design_areas) || bot_area_burning(A))
+			continue
+		if(world.time < LAZYACCESS(stale_alarm_rest_until, A)) //gave up on its reset a while ago (rest_stale_alarm())
 			continue
 		var/obj/machinery/firealarm/F = room_fire_alarm(A)
 		if(!F || F.z != owner.z || (gym_run && get_area(F) != get_area(owner))) //a Bot Gym run's own arena: its console lists them all
