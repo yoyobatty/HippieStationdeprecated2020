@@ -30,6 +30,14 @@
 #define BOT_MEGAFAUNA_MEMORY (20 MINUTES)
 /// Out of the fight at this share of health, whatever the bot's nerve, and the medipen a bit above it
 #define BOT_MEGAFAUNA_RETREAT_AT 0.35
+/// Health share a miner with no jaunter and no pen left breaks off at: it has to outrun the drake, and hurt it slows
+#define BOT_MEGAFAUNA_RETREAT_ON_FOOT 0.75
+/// Tiles off a boss that's lost track of it: megafauna chase whatever they're after within aggro_vision_range (18), walls or no walls
+#define BOT_MEGAFAUNA_CLEAR 20
+/// Floor tiles a retreat looks over for the way out (megafauna_hunt/way_out())
+#define BOT_MEGAFAUNA_WAY_OUT_TILES 2000
+/// How many steps off the way out may be: it's picked again on arrival
+#define BOT_MEGAFAUNA_WAY_OUT_STEPS 30
 #define BOT_MEGAFAUNA_PEN_AT 0.55
 /// The longest a fight goes on before it's given up as not going anywhere
 #define BOT_MEGAFAUNA_FIGHT_LIMIT (6 MINUTES)
@@ -231,6 +239,16 @@
 	// the hood up the flames burn out by themselves in a few seconds (the stacks go down) and the heat barely gets through.
 	return boss && !boss.stat && get_dist(bot.owner, boss) < 15
 
+/// A boss after this mob and near enough to keep after it (megafauna chase their target through walls within aggro_vision_range): six
+/// seconds rolling on the floor is it caught. Miners breaking off a drake fight rolled at fifteen tiles, the drake walked the fifteen in the six
+/// seconds, and they were bitten where they lay (gym, 2026-12-07).
+/proc/bot_hunted_by_megafauna(mob/living/L)
+	// Further than it gives up at: its AI looks every couple of seconds, and a miner that rolled at 21 tiles was still its target
+	for(var/mob/living/simple_animal/hostile/megafauna/M in range(BOT_MEGAFAUNA_CLEAR + 10, L))
+		if(!M.stat && M.target == L)
+			return TRUE
+	return FALSE
+
 /// A boss on it and no hunt of its own going: nobody stands and trades blows with a drake by accident. Away, the miners' way home.
 /datum/bot_brain/proc/flee_megafauna(mob/living/user)
 	if(!istype(user, /mob/living/simple_animal/hostile/megafauna) || world.time < next_run_for_it)
@@ -257,7 +275,6 @@
 	var/jaunt_until = 0
 	var/next_signal = 0
 	var/treks = 0
-	var/fighting_on = FALSE
 	var/next_move = 0
 	var/next_pen = 0
 	/// Danger (REF of the effect) -> when it was first seen: it counts once the reaction time has gone by
@@ -486,6 +503,8 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 			var/d = get_dist(T, boss)
 			if(away)
 				score += d * 6
+				if(d <= 1 && !swooping) //backing off with it at its elbow: anywhere but there (a corner had every step at the same distance)
+					score -= 80
 			else
 				if(d <= 1 && !swooping) //up there it bites nothing
 					score -= 80
@@ -505,7 +524,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		// time the flames get there. In a retreat a step still costs something, so it doesn't dither.
 		if(T == here && !away)
 			score -= 6
-		else if(T != here && away)
+		else if(T != here && away && (!boss || get_dist(here, boss) > 2))
 			score -= 3
 		if(isnull(best_score) || score > best_score)
 			best = T
@@ -667,11 +686,21 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 			return step.again(bot, 4)
 	// Out at a third of its health, or a sixth with the drake nearly down and nothing left to heal with: a good player presses a fight it's
 	// winning, and backs out of one it isn't
-	var/retreat_at = (boss.health < boss.maxHealth * 0.25 && !bot.healing_pen()) ? 0.15 : BOT_MEGAFAUNA_RETREAT_AT
-	if(H.health < H.maxHealth * retreat_at || world.time > fight_started + BOT_MEGAFAUNA_FIGHT_LIMIT)
-		// On foot there's no getting away from a drake (its swoop lands on whoever it's after, however far they run): the jaunter out, if
-		// it has one, and otherwise it fights on, which is the better chance
-		var/obj/item/wormhole_jaunter/jaunter = bot.find_carried_tool(/obj/item/wormhole_jaunter)
+	var/obj/item/wormhole_jaunter/jaunter = bot.find_carried_tool(/obj/item/wormhole_jaunter)
+	var/retreat_at = BOT_MEGAFAUNA_RETREAT_AT
+	if(boss.health < boss.maxHealth * 0.25 && !bot.healing_pen())
+		retreat_at = 0.15
+	// On foot with no pen left, out while it still has the legs and the health for it: past forty hurt a body slows (a step took 0.26 s at
+	// 60 health and 0.48 s near the end, against 0.1 s whole), and one bite is forty. Out at half, then at two thirds, a bite and a breath on
+	// the way out were the end of it (gym, 2026-12-07).
+	else if(!jaunter && !bot.healing_pen())
+		retreat_at = BOT_MEGAFAUNA_RETREAT_ON_FOOT
+	// Alight and the heat through the suit, nothing to bring it down, and a roll is six seconds on the floor: out now, and the roll once clear
+	var/cooking = !jaunter && !bot.healing_pen() && H.on_fire && H.bodytemperature > BODYTEMP_HEAT_DAMAGE_LIMIT
+	if(H.health < H.maxHealth * retreat_at || cooking || world.time > fight_started + BOT_MEGAFAUNA_FIGHT_LIMIT)
+		// The jaunter out, if it has one. With none, out on foot: a drake walks a tile in half a second, a miner several, and it gives up on
+		// whoever gets eighteen tiles off (aggro_vision_range). Fighting on was the user's call once (2026-11-29) and lost about two fights in
+		// three; breaking off was ruled in on 2026-12-07.
 		if(jaunter && !is_reserved_level(H.z) && world.time <= fight_started + BOT_MEGAFAUNA_FIGHT_LIMIT)
 			bot_log(bot, "MEGAFAUNA: jaunting out at [H.health] health, it at [boss.health]/[boss.maxHealth]")
 			bot.telemetry_event("megafauna", list("what" = "jaunt", "boss" = boss_name, "health" = H.health, "boss_health" = boss.health))
@@ -681,19 +710,13 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 			step.stage = "jaunt"
 			jaunt_until = world.time + 5 SECONDS
 			return step.again(bot, 2)
-		if(!jaunter && world.time <= fight_started + BOT_MEGAFAUNA_FIGHT_LIMIT)
-			if(!fighting_on)
-				fighting_on = TRUE
-				bot_log(bot, "MEGAFAUNA: hurt ([round(H.health)]) and nowhere to run from it: fighting on")
-				bot_say(H, pick("Come on then!", "Nowhere to go. Fine.", "It's you or me."))
-		else
-			bot_log(bot, "MEGAFAUNA: backing off [boss_name] at [H.health] health, it at [boss.health]/[boss.maxHealth] ([shots] shots, [dodges] dodges)")
-			bot.telemetry_event("megafauna", list("what" = "retreat", "boss" = boss_name, "health" = H.health, "boss_health" = boss.health))
-			bot_tally("megafauna hunts broken off")
-			bot_say(H, pick(";Drake's too much, pulling back.", "Nope. Out.", "Back off, back off!"))
-			retreat_until = world.time + 40 SECONDS
-			step.stage = "retreat"
-			return step.again(bot, 1)
+		bot_log(bot, "MEGAFAUNA: backing off [boss_name] at [H.health] health, it at [boss.health]/[boss.maxHealth] ([shots] shots, [dodges] dodges)")
+		bot.telemetry_event("megafauna", list("what" = "retreat", "boss" = boss_name, "health" = H.health, "boss_health" = boss.health))
+		bot_tally("megafauna hunts broken off")
+		bot_say(H, pick(";Drake's too much, pulling back.", "Nope. Out.", "Back off, back off!"))
+		retreat_until = world.time + 40 SECONDS
+		step.stage = "retreat"
+		return step.again(bot, 1)
 	var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
 	if(!KA)
 		// Knocked out of its hands (thrown by the landing, a roll): picked back up if it's near, as anybody would
@@ -814,17 +837,53 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	var/threat = 0
 	for(var/turf/T in range(1, here))
 		threat = max(threat, danger[T] || 0)
-	if(threat >= 25 || far <= 4) //close, or something coming: a tile at a time, away from it
+	// Something coming down on it: a tile at a time, out from under it. Close with nothing coming, the way out by route: tile by tile a miner
+	// in a corner with the drake beside it found no step that got further off, stood there, and was bitten to death (gym, 2026-12-07).
+	if(threat >= 25 || (far <= 4 && !bot.pursuing_kind && !bot.furthest_open_floor_from(boss, BOT_MEGAFAUNA_CLEAR, min(far, 3))))
 		var/turf/go = best_tile(bot, danger, 0, away = TRUE)
 		if(go && go != here && walk_one(bot, go) && (danger[here] || 0) >= 25)
 			dodges++
 		return step.again(bot, 1)
 	// Otherwise the long way off, by route: down a tunnel, round a corner, out of its reach
 	if(!bot.pursuing_kind || !run_to || get_dist(H, run_to) <= 1)
-		run_to = bot.furthest_open_floor_from(boss, BOT_SIGHT_RANGE + 12)
+		run_to = way_out(bot, min(far, 3))
 		if(run_to)
 			bot.pursue(run_to, "follow", force = TRUE)
 	return step.again(bot, 2)
+
+/// Where to run to: of the floor it can walk to without going back past the boss, the tile furthest from it. The first tile twenty off
+/// (furthest_open_floor_from()) was as often the far end of the boss's own room as the tunnel out, and a miner backed into that end with
+/// the drake following died there (gym, 2026-12-07). A player runs for the way out, the longest run there is.
+/datum/bot_goal/megafauna_hunt/proc/way_out(datum/bot_brain/bot, keep_off)
+	var/turf/start = get_turf(bot.owner)
+	var/turf/from = get_turf(boss)
+	if(!start || !from)
+		return null
+	// Steps from here, kept to what a route search takes on: the far end of a cave 58 steps off came back "no path", and the fallback was the
+	// near end of the drake's room
+	var/list/seen = list()
+	seen[start] = 1
+	var/list/queue = list(start)
+	var/at = 1
+	var/turf/best
+	var/best_dist = get_dist(start, from)
+	while(at <= length(queue) && length(queue) < BOT_MEGAFAUNA_WAY_OUT_TILES)
+		var/turf/T = queue[at++]
+		if(seen[T] > BOT_MEGAFAUNA_WAY_OUT_STEPS)
+			continue
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(T, d)
+			if(!next || seen[next] || next.density || isspaceturf(next) || is_blocked_turf(next, TRUE) || bot_turf_is_deadly(next))
+				continue
+			seen[next] = seen[T] + 1
+			var/dist = get_dist(next, from)
+			if(dist < keep_off)
+				continue //that way's by it
+			queue += next
+			if(dist > best_dist)
+				best = next
+				best_dist = dist
+	return best
 
 /// One look of the looting: the accelerator back if the roll dropped it, out of the last of the fire, the chest opened and what was in it taken (up to four things).
 /datum/bot_goal/megafauna_hunt/proc/loot(datum/bot_brain/bot, datum/bot_step/staged/step)
@@ -999,6 +1058,10 @@ GLOBAL_LIST_EMPTY(bot_boss_loot)
 #undef BOT_MEGAFAUNA_REST
 #undef BOT_MEGAFAUNA_MEMORY
 #undef BOT_MEGAFAUNA_RETREAT_AT
+#undef BOT_MEGAFAUNA_RETREAT_ON_FOOT
+#undef BOT_MEGAFAUNA_CLEAR
+#undef BOT_MEGAFAUNA_WAY_OUT_TILES
+#undef BOT_MEGAFAUNA_WAY_OUT_STEPS
 #undef BOT_MEGAFAUNA_PEN_AT
 #undef BOT_MEGAFAUNA_FIGHT_LIMIT
 #undef BOT_STRANDED_CALL_AFTER

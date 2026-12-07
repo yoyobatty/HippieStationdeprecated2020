@@ -64,29 +64,30 @@
 /// Capstone 1, the megafauna step (goals/megafauna.dm): an ash drake at the far end of a long room, and a geared miner who sees it.
 /datum/bot_scenario/duty/drake_hunt
 	name = "capstone 1: a geared miner sees an ash drake, fights it from range dodging its fire, swoop and lava, and opens its chest"
-	desc = "An ash drake in a big room with a long tunnel out of it to the west in Lavaland's thin air, and a mid-skill bold miner with a kinetic accelerator (a damage mod and a cooldown mod on), two survival medipens in its webbing and an explorer suit. It spots the drake, goes after it, keeps two or three tiles off it while it shoots, gets off fire lines, out of the swoop's circle and off lava warnings, uses a medipen when it's hurt, and once the drake is down opens its chest and takes the loot. Backing off alive when it goes badly is no failure; dying is."
+	desc = "An ash drake in a big room with a long tunnel out of it to the west, on to another cave, in Lavaland's thin air, and a mid-skill bold miner with a kinetic accelerator (a damage mod and a cooldown mod on), two survival medipens in its webbing and an explorer suit. It spots the drake, goes after it, keeps two or three tiles off it while it shoots, gets off fire lines, out of the swoop's circle and off lava warnings, uses a medipen when it's hurt, and once the drake is down opens its chest and takes the loot. Backing off alive when it goes badly is no failure; dying is."
 	job = "Shaft Miner"
 	time_limit = 480 SECONDS
+	blast_margin = 6 //its fire rain lands anywhere within nine tiles of the miner, walls or no walls (drake.dm fire_rain()): out of the arenas beside it
 	// A measure, not a test: a good fight with this kit is won about one time in three (CAPSTONE_SCOPE's bar). Run it by name, a dozen times.
 	ladder_only = TRUE
 	layout = list(
-		"###########################################################",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"#.........................B.......z......................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################...............................#",
-		"###########################################################")
+		"#########################################################################################",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#.......................................................B.......z......................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#....................####################################...............................#",
+		"#########################################################################################")
 	var/mob/living/simple_animal/hostile/megafauna/dragon/drake
 	var/next_note = 0
 	var/retreated_at = 0

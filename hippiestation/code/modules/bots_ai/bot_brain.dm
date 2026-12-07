@@ -706,7 +706,7 @@
 	if(istype(T) && T.active_hotspot)
 		return FALSE
 	// Six seconds on the floor, the gun dropped, with a drake about, is how a hunt ends: not while one is (goals/megafauna.dm holds_off_rolling())
-	if(current_goal?.holds_off_rolling(src))
+	if(current_goal?.holds_off_rolling(src) || bot_hunted_by_megafauna(owner))
 		return FALSE
 	bot_log(src, "on fire - stop, drop and roll")
 	rolled_at = world.time
