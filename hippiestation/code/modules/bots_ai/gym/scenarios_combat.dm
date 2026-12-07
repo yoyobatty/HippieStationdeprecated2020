@@ -190,6 +190,16 @@
 /datum/bot_scenario/combat_smarts/strafe/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
+	// Kept charged, as in the kiting test: its twelve shots are gone in five seconds and his eight take eight. Run dry, it went to
+	// shoving him, he dropped his gun on the floor, his shots stopped and the run timed out (1 run in 8 beside the ash drake, 2026-12-07).
+	// This is about where it stands when he fires, not its ammo.
+	for(var/obj/item/gun/energy/E in bot.GetAllContents())
+		E.cell?.give(E.cell.maxcharge)
+	// And him kept on his feet: his 1000 health isn't what a body goes out at, and seventeen of its shots put him down at 660 with his
+	// gun on the floor, his shots stopped, and the run timed out
+	if(!QDELETED(foe) && foe.stat != DEAD)
+		foe.adjustFireLoss(-foe.getFireLoss())
+		foe.adjustBruteLoss(-foe.getBruteLoss())
 	if(QDELETED(foe))
 		return BOT_GYM_PENDING
 	var/obj/item/gun/G = locate() in foe.held_items
