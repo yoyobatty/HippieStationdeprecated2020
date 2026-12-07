@@ -492,8 +492,50 @@
 		arena_area.firereset(alarm)
 	return ..()
 
+/// Bot Shift tip1207: a Chief Engineer whose card doesn't open the Kitchen went to reset its alarm, gave up at once on "no path", and went
+/// again each time the alert console listed it (three times, 5 minutes apart; five engineers in the batch).
+/datum/bot_scenario/fire_news/false_alarm/no_way
+	name = "fire: an alarm it has no way to is given up on once, and not gone for again when it hears of it again"
+	desc = "The same alarm, walled off from the engineer. It goes for it, finds no way, gives up, and leaves that room's alarm be for a while: told of it again at once, it doesn't set off for it again."
+	layout = list( //the bot's side over 60 open tiles: a smaller arena counts it as shut in, and a shut-in bot goes for no alarm
+		"#######################",
+		"#..A..........#a......#",
+		"#...B.........#.......#",
+		"#.............#.......#",
+		"#.............#.......#",
+		"#.............#.......#",
+		"#######################")
+	time_limit = 30 SECONDS
+	var/told_again_at = 0
+
+/datum/bot_scenario/fire_news/false_alarm/no_way/setup()
+	arena_area.name = "Walled Hall [run_index]" //not the other alarm tests' "Cold Hall": the console lists alarms by name, and the bot went for theirs
+
+/datum/bot_scenario/fire_news/false_alarm/no_way/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/went = 0
+	for(var/line in transcript)
+		if(findtext(line, "off to reset it"))
+			went++
+	if(went > 1)
+		fail_reason = "set off for the alarm again after giving up on it ([went] times)"
+		return BOT_GYM_FAIL
+	if(!told_again_at)
+		if(!bot_transcript_said("giving up on /datum/bot_goal/fire_alarm"))
+			return BOT_GYM_PENDING
+		told_again_at = world.time
+		brain.learn_of_fire(arena_area, "gym: read it at the console again")
+		brain.try_fire_response_round()
+		return BOT_GYM_PENDING
+	return world.time > told_again_at + 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/fire_news/false_alarm/no_way/on_timeout()
+	fail_reason = told_again_at ? "timed out" : "never gave up on the alarm it had no way to"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/fire_news/false_alarm/still_cold
-	name = "fire: an alarm going with nothing burning, the air at it still cold, is left on"
+	name ="fire: an alarm going with nothing burning, the air at it still cold, is left on"
 	desc = "The same alarm, with the air at it still below its cold trip point: reset now, it would go off again at once. The engineer reads it at the console and leaves it."
 	time_limit = 20 SECONDS
 
