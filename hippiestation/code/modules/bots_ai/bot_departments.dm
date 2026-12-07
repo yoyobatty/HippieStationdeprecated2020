@@ -837,6 +837,12 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 /proc/bot_cycled_airlock(obj/machinery/door/airlock/A)
 	if(!A.id_tag)
 		return FALSE
+	// The atlas knows the doors the consoles work (foundation/atlas.dm): a look-up, not every console for every airlock
+	var/datum/atlas_doorway/W = atlas_doorway_of(A)
+	if(W?.cycled_by && !QDELETED(W.cycled_by))
+		return TRUE
+	if(W && !W.cycled_by)
+		return FALSE
 	for(var/obj/machinery/doorButtons/airlock_controller/C as anything in bot_instances_of(/obj/machinery/doorButtons/airlock_controller))
 		if(!QDELETED(C) && (C.interiorAirlock == A || C.exteriorAirlock == A))
 			return TRUE
@@ -845,6 +851,15 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 /// A way in from outside: an airlock of this department with somewhere that isn't the department on the other side of it.
 /datum/bot_brain/proc/find_front_door(department)
 	var/obj/machinery/door/airlock/best
+	// The atlas's (foundation/atlas.dm): somewhere public on the other side, not only a hallway (department_doorstep(), bot_collabs.dm)
+	for(var/datum/atlas_doorway/W as anything in atlas_department_doorways(department, owner.z))
+		var/obj/machinery/door/airlock/A = W.door
+		if(QDELETED(A) || !A.density || A.locked || A.welded || !A.hasPower() || A.security_level || !A.requiresID() || W.cycled_by || W.pair)
+			continue
+		if((!best || get_dist(owner, A) < get_dist(owner, best)) && A.allowed(owner))
+			best = A
+	if(best)
+		return best
 	for(var/obj/machinery/door/airlock/A as anything in bot_instances_of(/obj/machinery/door/airlock))
 		if(QDELETED(A) || A.z != owner.z || !A.density || A.locked || A.welded || !A.hasPower() || A.security_level || !A.requiresID())
 			continue

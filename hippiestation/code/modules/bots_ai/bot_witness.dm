@@ -291,6 +291,7 @@ GLOBAL_LIST_INIT(bot_trespass_lines, list(
 	next_witness_time = world.time + 4 SECONDS
 	if(istype(current_goal, /datum/bot_goal/brig_prisoner) || greytider) //a greytider's got its own troubles, and likes a fight
 		return
+	learn_of_fight(get_area(victim)) //foundation/atlas_seen.dm: no stroll back into it for a while
 	owner.face_atom(assailant)
 	var/courage = nerve
 	var/obj/item/theirs = assailant.get_active_held_item()
@@ -431,6 +432,8 @@ GLOBAL_LIST_INIT(bot_trespass_lines, list(
 /// A look round the room, every few seconds, from process().
 /datum/bot_brain/proc/keep_an_eye_out()
 	next_watch_time = world.time + BOT_WATCH_INTERVAL + rand(0, 2 SECONDS)
+	if(length(GLOB.bot_hull_breaches) || LAZYLEN(dangers_known))
+		look_for_danger_signs() //foundation/atlas_seen.dm: what it sees, in a gym run or a fight as well
 	if(GLOB.bot_reflexes_off || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST || gym_scripted)
 		return
 	if(tell_officer_in_person()) //bot_radio.dm: what it couldn't radio

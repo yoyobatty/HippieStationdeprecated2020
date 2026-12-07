@@ -66,6 +66,9 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	var/telemetry_last_pickup_time = -100
 	/// When it last let go of something it held (put away, set down): the next thing it takes comes a beat later (hand_beat(), bot_human.dm)
 	var/telemetry_last_release_time = -100
+	/// What it let go of then, and the machine it went into if it went into one (telemetry_release_unseen())
+	var/datum/weakref/telemetry_last_release_item
+	var/datum/weakref/telemetry_last_release_into
 	/// What telemetry_clicked() measured for the click in progress, until its event is written.
 	var/list/telemetry_click
 
@@ -312,7 +315,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	var/gap = world.time - telemetry_last_pickup_time
 	telemetry_last_pickup_time = world.time
 	// Something taken in the instant something else was let go of: two inputs in one (a hand put to use takes a moment, hand_beat())
-	if(world.time - telemetry_last_release_time < 2)
+	if(world.time - telemetry_last_release_time < 2 && !telemetry_release_unseen(I, from))
 		telemetry_flag("instant_swap")
 	if(!drawn)
 		if(dist > 1)
@@ -321,6 +324,20 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 			telemetry_flag("pickup_burst")
 	telemetry_event(drawn ? "draw" : "pickup", list("item" = "[I.name]", "type" = bot_telemetry_short(I.type),
 		"from" = from_where, "from_type" = bot_telemetry_short(from?.type), "dist" = dist, "since_last_pickup" = gap))
+
+/// A let-go and a take in one instant that a player makes in one click, or that nobody sees at all, isn't two inputs at once:
+/// - the same thing put away and taken back out in the same tick: it never leaves the hand on screen (picked up, put in the bag and
+///   drawn again; put away at a goal's end and drawn by the next). 170 of the 951 instant_swaps of a 12-shift batch were these (bm8a,
+///   tools/bot_gym/hand_gaps.py --examples), most in the same tick;
+/// - what a machine hands back for the thing put in it: a carton into the grinder gives back its beaker (replace_beaker() drops it at
+///   the machine and puts it in the hand), one click in the game as well.
+/datum/bot_brain/proc/telemetry_release_unseen(obj/item/I, atom/from)
+	if(world.time != telemetry_last_release_time)
+		return FALSE
+	if(telemetry_last_release_item?.resolve() == I)
+		return TRUE
+	var/obj/machinery/M = telemetry_last_release_into?.resolve()
+	return istype(M) && (from == M || (isturf(from) && get_dist(from, M) <= 1))
 
 /mob/living/carbon/human/doUnEquip(obj/item/I, force, newloc, no_move, invdrop = TRUE)
 	if(!bot_brain || !I)
@@ -339,6 +356,8 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	if(. && !QDELETED(I))
 		if(was == "active_hand" || was == "inactive_hand")
 			bot_brain.telemetry_last_release_time = world.time
+			bot_brain.telemetry_last_release_item = WEAKREF(I)
+			bot_brain.telemetry_last_release_into = istype(I.loc, /obj/machinery) ? WEAKREF(I.loc) : null
 		var/now = isturf(I.loc) ? "floor" : "in:[bot_telemetry_short(I.loc?.type)]"
 		bot_brain.telemetry_event(isturf(I.loc) ? "drop" : "unequip", list("item" = "[I.name]", "was" = was, "to" = now))
 

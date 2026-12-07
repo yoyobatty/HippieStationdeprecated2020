@@ -347,6 +347,9 @@
 
 /datum/bot_scenario/duty/crate_in_bad_air/setup()
 	crate = new(first_marker("v"))
+	// Named for its run: the strays list is every arena's, so with two runs at once each bot turned down both crates, and the count below
+	// took the other run's for a second go at its own (ab_gym runs, 2026-12-05)
+	crate.name = "stray crate [run_index]"
 	place("v", crate)
 	GLOB.bot_cargo_strays |= crate
 
@@ -359,7 +362,7 @@
 	var/asked = 0
 	for(var/line in transcript)
 		// Each go at it: turned down for the air or, with no cargo bay on the gym's level to take it to, for that
-		if(findtext(line, "somewhere I can't breathe") || findtext(line, "unload_crate"))
+		if(findtext(line, crate.name) && (findtext(line, "somewhere I can't breathe") || findtext(line, "unload_crate")))
 			asked++
 	if(asked > 1)
 		fail_reason = "went at the crate [asked] times in [round((world.time - started) / 10)] s"

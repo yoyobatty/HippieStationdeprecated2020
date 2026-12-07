@@ -846,6 +846,33 @@
 // exactly like the real input path does, fixes that - it's a no-op returning
 // immediately true whenever gravity's actually present (atoms_movable.dm:
 // "if(has_gravity(src)): return 1"), so this costs nothing outside actual zero-g.
+/datum/bot_brain
+	/// Since when its walk has waited behind somebody it would knock into the water (pushes_into_danger()): ten seconds, then the usual
+	/// stuck handling (a way round, or the walk given up)
+	var/push_wait_since = 0
+
+/// Whether stepping on to `next_node` knocks somebody stood there off dry floor into pool water, or on to lava, a chasm or an open trapdoor.
+/// Walking into somebody swaps places only when both are on help intent; otherwise it pushes them a tile on (living.dm MobBump(), then
+/// PushAM()). Not its own quarry. A Captain stood at the poolside was pushed in twice by crew fighting a traitor round it, the second time
+/// short of breath from the first: it was out cold under the water and drowned (batch atl_after run3, 2026-12-05).
+/datum/bot_brain/proc/pushes_into_danger(turf/next_node)
+	var/turf/here = get_turf(owner)
+	var/dir = get_dir(here, next_node)
+	if(!dir || (dir & (dir - 1))) //a diagonal step pushes nobody (MobBump())
+		return FALSE
+	var/turf/beyond = get_step(next_node, dir)
+	if(!beyond || !bot_sidestep_is_unsafe(next_node, beyond))
+		return FALSE
+	for(var/mob/living/L in next_node)
+		if(L == owner || !L.density || L.anchored || L.buckled || !(L.status_flags & CANPUSH))
+			continue
+		if(L == pursue_target || L == attacker || L == arrest_suspect)
+			continue
+		if(owner.a_intent == INTENT_HELP && L.a_intent == INTENT_HELP)
+			continue //they swap places
+		return TRUE
+	return FALSE
+
 /datum/bot_brain/proc/bot_step_towards(turf/next_node)
 	if(!next_node)
 		return FALSE
@@ -902,6 +929,11 @@
 	// places (living.dm MobBump()) once a second for as long as it lasted: half of what a 12-shift batch counted as pacing (bugs1112base,
 	// 33 of 66). Now they take turns, ten seconds each at most.
 	if(yields_tile(next_node))
+		return FALSE
+	if(pushes_into_danger(next_node))
+		if(!push_wait_since || world.time - push_wait_since > 30 SECONDS)
+			push_wait_since = world.time
+			bot_log(src, "somebody stood at the edge ahead - not walking into them and knocking them in")
 		return FALSE
 	var/list/stood_there
 	if(locate(/mob/living/carbon/human) in next_node)
@@ -1039,6 +1071,8 @@
 /// Dragging something big (an emitter, a canister) with somebody stood in the way. A swap of places (living.dm) leaves what's dragged
 /// behind, as there's somebody now on the tile it was to follow on to, and the pull breaks: an engineer taking an emitter to the blob
 /// lost it on the same crewman three times running. "Coming through" - a bot that's there steps aside off the way, as a crewmate would.
+/// Never into the pool, lava or a chasm (bot_sidestep_is_unsafe()): an officer leading a prisoner up the poolside stepped the Head of
+/// Security aside into the water, and it drowned (batch atl_final run5).
 /datum/bot_brain/proc/haul_past(turf/next_node)
 	var/turf/here = get_turf(owner)
 	var/turf/behind = get_turf(owner.pulling)
@@ -1048,7 +1082,7 @@
 			continue
 		for(var/d in GLOB.alldirs)
 			var/turf/T = get_step(next_node, d)
-			if(!T || T == here || T == behind || T == after || T.density || isspaceturf(T) || is_blocked_turf(T))
+			if(!T || T == here || T == behind || T == after || T.density || isspaceturf(T) || is_blocked_turf(T) || bot_sidestep_is_unsafe(next_node, T))
 				continue
 			if(H.Move(T, d))
 				coming_through(H)
@@ -1069,7 +1103,7 @@
 	var/list/along_it = list()
 	for(var/d in GLOB.alldirs)
 		var/turf/T = get_step(next_node, d)
-		if(!T || T == here || T == behind || T.density || isspaceturf(T) || is_blocked_turf(T))
+		if(!T || T == here || T == behind || T.density || isspaceturf(T) || is_blocked_turf(T) || bot_sidestep_is_unsafe(next_node, T))
 			continue
 		if(current_path && (T in current_path))
 			along_it += T
@@ -1505,6 +1539,18 @@
 	if(beam_wait(next_node))
 		schedule_step(2)
 		return
+	// A shuttle coming in across the way ahead (its ripples, BOT_HAZARD_LANDING, bot_hazards.dm): the route was planned before they came up.
+	// The way's found again, round them. Not from on them: that's the way off (try_escape_landing()).
+	if(GLOB.bot_hazard_turfs[next_node] == BOT_HAZARD_LANDING && GLOB.bot_hazard_turfs[get_turf(owner)] != BOT_HAZARD_LANDING)
+		bot_log(src, "a shuttle's coming in on the way ahead at [bot_coord(next_node)] - finding a way round")
+		bot_tally("kept off a shuttle's landing")
+		current_path = null
+		cancel_step()
+		if(repathing)
+			addtimer(CALLBACK(src, PROC_REF(repath)), 1)
+		else
+			repath()
+		return
 	// A goliath's tentacle showing on the next tile (goals/mining.dm): the walk waits for it to let go, a few deciseconds at a time. A miner
 	// that had stepped off one went straight back on to the one beside it on the way to its seam and was held, and beaten to death (bm_final
 	// run2). Not when it's stood on one already: that's dodge_tentacles()'s to get off.
@@ -1579,6 +1625,8 @@
 		schedule_step(BOT_STEP_WAIT) //letting somebody have the tile it was just swapped off (bot_step_towards()): a wait, not stuck
 	else if(escort_holds_up(next_node))
 		schedule_step(BOT_STEP_WAIT) //a prisoner being led past (escort_waits_on()): a wait, not stuck
+	else if(push_wait_since && world.time - push_wait_since < 10 SECONDS && pushes_into_danger(next_node))
+		schedule_step(BOT_STEP_WAIT) //somebody it would knock into the water (pushes_into_danger()): a wait for them to move, not stuck
 	else if(world.time < floating_until)
 		schedule_step(BOT_STEP_FLOAT_WAIT) //floating with nothing to push off (float_without_a_hold(), bot_hazards.dm): a wait, not stuck
 	else if(quick_step_retries < BOT_QUICK_STEP_RETRIES)

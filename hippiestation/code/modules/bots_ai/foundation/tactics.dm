@@ -241,6 +241,8 @@
 
 /// Ends the opener, saying why: the strike goes ahead either way
 /datum/bot_step/paced/tank_opener/proc/quit(datum/bot_brain/bot, why)
+	if(tank && bot.owner?.pulling == tank)
+		bot.owner.stop_pulling() //the plan's off: the tank isn't dragged round after it
 	bot_log(bot, "TACTIC: leaving the tank ([why])")
 	return FALSE
 

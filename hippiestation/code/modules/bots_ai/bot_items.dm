@@ -176,7 +176,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 
 /// Puts I away the way a person does: picked up if it's lying here, worn if it's clothing, else into the belt, the bag or a pocket. TRUE if it's carried afterwards. Picking up clothing puts it on: why wear() and ready_in_hand() exist.
 /// keep_belt: a belt that would go on but for something loose on the belt slot (loose_for_belt()) stays in hand, for the caller to swap.
-/datum/bot_brain/proc/stow_item(obj/item/I, keep_belt = FALSE, keep_card = FALSE)
+/// paced: from code that can sleep (try_pickup_target()), something picked up is put away a beat after it's in the hand (hand_beat()).
+/datum/bot_brain/proc/stow_item(obj/item/I, keep_belt = FALSE, keep_card = FALSE, paced = FALSE)
 	if(!I || QDELETED(I))
 		return FALSE
 	// Not already on the bot: pick it up first. A player can't clip something to their belt
@@ -200,6 +201,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			return FALSE
 		if(QDELETED(I)) // a stack that merged into the one in hand: it's all there now (it went on to put the empty piece away)
 			return TRUE
+		// Taken up is one input and put away the next, a beat later (beat_after_taking(), bot_human.dm)
+		if(paced && !beat_after_taking(I)) // let go of in the beat (knocked down, taken): carried or not, as it is now
+			return !QDELETED(I) && (I.loc == owner || I.loc?.loc == owner)
 	if(keep_belt && (I in owner.held_items) && loose_for_belt(I))
 		return TRUE
 	if(bot_stows_by_wearing(I) && owner.equip_to_appropriate_slot(I))
@@ -540,7 +544,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	owner.face_atom(get_turf(I)) //a player's click always turns them toward what they click
 	var/held_before = held_item_count()
 	make_room_for_item(wanted)
-	if(held_item_count() < held_before) //something put away or set down for it: an input of its own, and the pickup is the next (bot_human.dm)
+	// Something put away or set down for it, here or by the caller just before: an input of its own, and the pickup is the next (bot_human.dm)
+	if(held_item_count() < held_before || world.time - telemetry_last_release_time < 2)
 		hand_beat()
 		if(QDELETED(I) || get_dist(owner, get_turf(I)) > 1 || on_another(I))
 			return FALSE
@@ -553,7 +558,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			if(QDELETED(I) || get_dist(owner, get_turf(I)) > 1 || on_another(I))
 				return FALSE
 			owner.face_atom(get_turf(I))
-	if(!stow_item(I, keep_belt = TRUE, keep_card = TRUE))
+	if(!stow_item(I, keep_belt = TRUE, keep_card = TRUE, paced = TRUE)) //paced: put away a beat after it is in the hand
 		bot_log_verbose(src, "try_pickup_target: stow_item([I]) failed - active=[owner.get_active_held_item()], inactive=[owner.get_inactive_held_item()], dist=[get_dist(owner, I)], active_hand_index=[owner.active_hand_index], held_items=[owner.held_items], mobility_pickup=[owner.mobility_flags & MOBILITY_PICKUP], I.loc=[I.loc], I.anchored=[I.anchored], I.item_flags=[I.item_flags]")
 		return FALSE
 	// A belt with room, and something loose on the belt slot (a tool goes there by itself when there's no belt): the loose thing in the
@@ -1085,7 +1090,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		var/list/held_before = list()
 		for(var/obj/item/H in owner.held_items)
 			held_before += H
-		S.climb_structure(owner)
+		var/climbed = S.climb_structure(owner)
 		// Wait out the climb stun RIGHT HERE and pick everything back up before the bot
 		// takes another step. This used to be a delayed timer that gave up if the bot had
 		// already wandered off - and the pursuit resumed walking the instant the stun
@@ -1097,6 +1102,12 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			sleep(2)
 			waited_for_grip += 2
 		recover_dropped_tools(get_turf(owner), held_before)
+		// Not over it (a windoor on the table shut on its side, somebody stood on it): a failure to get past it like any other, three and the
+		// walk is given up (handle_blocker_failure()). Counted as cleared, a Warden put behind Robotics' delivery desk climbed at the table
+		// 76 times in 7 minutes, never getting on it (batch atl_after run2, Cam Oyelaran).
+		if(!climbed)
+			bot_log(src, "couldn't get over [S]")
+			return FALSE
 		return TRUE
 	// A crate or a locker in the way: open, it's no obstacle (an open closet isn't dense), and that's how anybody gets past one. A
 	// security officer that had climbed on to a table in a maintenance corner stood there for ten minutes, the crate between it
@@ -2239,8 +2250,15 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	for(var/d in GLOB.cardinals)
 		var/turf/open/floor/F = get_step(owner, d)
 		if(istype(F) && !istype(F, /turf/open/pool))
+			// On its back in the water (a fall knocks anybody down) there's no climbing (pool_main.dm MouseDrop_T()), and a climb takes two
+			// seconds: one at a time. A new one started every tick, each logged, while the Head of Security lay there: "climbing out of the
+			// pool" ten times a second for six seconds (batch atl_final run5).
+			if(owner.lying || world.time < pool_climb_until)
+				return TRUE
+			pool_climb_until = world.time + 3 SECONDS
 			bot_log(src, "climbing out of the pool")
 			F.MouseDrop_T(owner, owner)
+			pool_climb_until = 0
 			return TRUE
 	// Out in the middle, with no edge to climb onto: swim toward the nearest dry floor. Doing nothing here used
 	// to leave the bot treading water until it drowned (11 of 12 bot deaths in a 42-bot chaos round).
@@ -2261,6 +2279,8 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 
 /datum/bot_brain
 	var/next_poolside_note = 0
+	/// A climb out of the pool under way (try_escape_pool()): till when no other starts
+	var/pool_climb_until = 0
 
 /// Somebody (or somewhere) in the pool, with this bot on the side: whether it goes in for them now (bot_may_jump_in(),
 /// bot_pathing_permissive.dm). Null when it does, or when they aren't in the water or it's in already. Otherwise where it waits instead:

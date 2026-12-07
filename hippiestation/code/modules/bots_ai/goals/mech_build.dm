@@ -387,7 +387,7 @@ GLOBAL_LIST_INIT(bot_tool_for_behaviour, list(TOOL_WRENCH = /obj/item/wrench, TO
 		if(istype(R) && ispath(R.result_type, /obj/item/stack/rods))
 			index = i
 			break
-	if(!index || !bot.ready_in_hand(M))
+	if(!index || !bot.ready_in_hand(M, TRUE)) //paced: the welder put away and the metal drawn a beat apart
 		return GOAL_STEP_FAIL
 	bot.human_pause(M)
 	usr = bot.owner

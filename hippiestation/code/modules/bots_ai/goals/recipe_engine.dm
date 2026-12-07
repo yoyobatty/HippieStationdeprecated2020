@@ -1329,7 +1329,8 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		if(!bot.owner.put_in_hands(I))
 			break
 		fridge.update_icon()
-		bot.put_away(I, allow_equip = FALSE)
+		if(bot.beat_after_taking(I)) //bot_human.dm: in the hand a beat before it goes in the bag
+			bot.put_away(I, allow_equip = FALSE)
 		taken++
 	if(taken)
 		bot_log(bot, "took [taken] [bot_cook_name_of(G.ingredient_type)] out of [fridge]")
@@ -1519,7 +1520,8 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			continue
 		if(bot.take_in_hand(F))
 			before_food += F
-			bot.put_away(F, allow_equip = FALSE)
+			if(bot.beat_after_taking(F)) //bot_human.dm
+				bot.put_away(F, allow_equip = FALSE)
 			taken++
 			return TRUE
 	return FALSE
@@ -1615,7 +1617,8 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 					continue
 				if(bot.take_in_hand(F))
 					before_food += F
-					bot.put_away(F, allow_equip = FALSE)
+					if(bot.beat_after_taking(F)) //bot_human.dm
+						bot.put_away(F, allow_equip = FALSE)
 					taken++
 					return TRUE
 			phase = 4
