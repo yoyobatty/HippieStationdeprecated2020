@@ -1426,6 +1426,11 @@
 		pack(/obj/item/seeds/sunflower)
 	pack(/obj/item/plant_analyzer)
 	pack(/obj/item/storage/bag/plants)
+	// Chemistry's beaker, as a station's chemist brings it: a generation that mutated to bear nothing (all three trays, in 2 of ~60 full
+	// gyms) otherwise waits on an order nobody fills, the plants die of age and the line is lost with no seeds left (no seed vendor here).
+	var/obj/item/reagent_containers/glass/beaker/bluespace/D = new(bot)
+	D.reagents.add_reagent(/datum/reagent/diethylamine, 300)
+	bot.equip_to_slot_or_del(D, ITEM_SLOT_BACKPACK)
 	begin_line(/obj/item/seeds/sunflower, "potency", 3, 3)
 
 /datum/bot_scenario/botany/bm2/breed_sunflowers/botany_check()

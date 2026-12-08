@@ -218,6 +218,66 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
 
+/// Bot Shift fire1207 run1, Dana Petrov (HoP), its bag full (21/21): after giving the access, it stood at the ID console with the other card in
+/// hand for 17 s until the goal went quiet and was given up on, four times in the shift (2 m 57 s still at once). The transfer is made and the
+/// goal ends, the card kept in hand to give back.
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full
+	name = "asks: a HoP with its bag and pockets full makes the transfer and gets on, not stood at the console till the goal goes quiet"
+	desc = "The HoP, its ID in its PDA, its bag and both pockets full, takes somebody's card to the console and makes them a Cook. The other card has nowhere to go but its hand. The job's done and the cards are out of the console, and the goal ends, not given up on."
+	forbidden_tells = list("instant_swap")
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/post_spawn()
+	..()
+	var/obj/item/storage/B = bot.back
+	if(istype(B))
+		for(var/i in 1 to 40)
+			var/obj/item/clothing/mask/breath/M = new(bot)
+			if(!SEND_SIGNAL(B, COMSIG_TRY_STORAGE_INSERT, M, bot, TRUE))
+				qdel(M)
+				break
+	for(var/slot in list(ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET))
+		if(!bot.get_item_by_slot(slot))
+			bot.equip_to_slot_or_del(new /obj/item/flashlight(bot), slot)
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/process_transfer"))
+		fail_reason = "gave up on the transfer[transfer.done ? " after making it (stood at the console)" : ""]"
+		return BOT_GYM_FAIL
+	if(transfer.done && other.assignment == "Cook" && !console.scan && !console.modify && bot_transcript_said("goal /datum/bot_goal/process_transfer succeeded"))
+		return BOT_GYM_PASS
+	if(world.time > start_time + 35 SECONDS)
+		fail_reason = "no transfer made (the card says [other.assignment])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// The same with its clicks at the console cut off part way (a timer's call that finds the step's goal changed bows out, and nothing else
+/// clicks): taken up again after half a minute and the transfer finished, not stood at for three minutes and given up (handle_goal()).
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/clicks_cut
+	name = "asks: a HoP whose clicks at the ID console stop part way takes them up again and finishes the transfer"
+	desc = "Its clicks at the console are cut off once it's at them (the step's chain made to bow out). Within a minute it carries on, and the transfer is made and the goal ends."
+	time_limit = 70 SECONDS
+	var/cut_at = 0
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/clicks_cut/check()
+	if(!cut_at)
+		var/datum/bot_strategy/S = brain.current_strategy
+		var/datum/bot_step/step = (S && brain.current_step_index && brain.current_step_index <= length(S.steps)) ? S.steps[brain.current_step_index] : null
+		if(istype(step, /datum/bot_step/paced/reassign_card))
+			step.vars["goal_ref"] = "cut" //its next timer call bows out
+			cut_at = world.time
+			log_line("cut its clicks at the console")
+	if(bot_transcript_said("giving up on /datum/bot_goal/process_transfer"))
+		fail_reason = "gave up on the transfer after its clicks stopped"
+		return BOT_GYM_FAIL
+	if(transfer.done && other.assignment == "Cook" && !console.scan && !console.modify && bot_transcript_said("goal /datum/bot_goal/process_transfer succeeded"))
+		return cut_at ? BOT_GYM_PASS : BOT_GYM_PENDING
+	if(world.time > start_time + 65 SECONDS)
+		fail_reason = cut_at ? "stood at the console with its clicks stopped" : "never had its card in the console to cut the clicks at"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
 /datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL

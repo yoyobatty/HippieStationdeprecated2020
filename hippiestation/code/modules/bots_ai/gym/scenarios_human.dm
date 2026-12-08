@@ -589,6 +589,43 @@
 	keep_burning()
 	return (arena_area.fire && bot_transcript_said("pulled the fire alarm")) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// The g91 full gym: the nearest cabinet was another arena's, with no way to it, and the fire was set off for every second (18 give-ups in 20 s).
+/datum/bot_scenario/fire_news/no_cabinet_way
+	name = "fire: the nearest extinguisher cabinet has no way to it, so it gives up once and doesn't set off for it every second"
+	desc = "An engineer with no extinguisher sees a fire; the only cabinet is walled off. It sets off for it, finds no way, gives up, and leaves that cabinet and the fire be a while."
+	kit_hands = null
+	layout = list( //the bot's side over 60 open tiles: a smaller arena counts it as shut in
+		"#######################",
+		"#.............#E......#",
+		"#...B.........#.......#",
+		"#.............#.......#",
+		"#.........O...#.......#",
+		"#.............#.......#",
+		"#######################")
+	time_limit = 30 SECONDS
+	var/first_give_up = 0
+
+/datum/bot_scenario/fire_news/no_cabinet_way/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	keep_burning()
+	var/gave_up = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/fight_fire"))
+			gave_up++
+	if(gave_up > 1)
+		fail_reason = "set off for the fire again at once after giving up on it ([gave_up] times)"
+		return BOT_GYM_FAIL
+	if(!gave_up)
+		return BOT_GYM_PENDING
+	if(!first_give_up)
+		first_give_up = world.time
+	return world.time > first_give_up + 15 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/fire_news/no_cabinet_way/on_timeout()
+	fail_reason = first_give_up ? "timed out" : "never gave up on the fire with no way to an extinguisher"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/fire_news/no_radio/release_run()
 	var/obj/machinery/firealarm/alarm = first_placed("a")
 	if(alarm && arena_area?.fire)

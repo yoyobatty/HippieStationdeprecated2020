@@ -378,8 +378,11 @@ GLOBAL_LIST_INIT(bot_lethal_symptoms, typecacheof(list(/datum/symptom/fire, /dat
 /// SUCCESS with a virus of more than the flu's one symptom in the beaker.
 /datum/bot_step/paced/evolve_virus/finish(datum/bot_brain/bot)
 	var/datum/disease/advance/D = bot_virus_in(goal.brew)
-	if(!D || length(D.symptoms) <= 1)
+	if(!D)
 		return GOAL_STEP_FAIL
+	if(length(D.symptoms) <= 1)
+		//a dry plasma bottle (used up last time) with the lab's sheets and grinder there: on to grinding them (on_success()), not given up
+		return (!goal.resumed && bot.plasma_to_grind() && bot.virology_grinder()) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 	log_game("BOT SABOTAGE: [key_name(bot.owner)] brewed [D.name] ([bot_virus_symptoms(D)][bot_virus_kills(D) ? ", lethal" : ""]) at [AREACOORD(bot.owner)]")
 	return GOAL_STEP_SUCCESS
 

@@ -650,7 +650,7 @@
 /// Hippie Station's Virology has two plasma sheets and a grinder: a plague that doesn't kill when the bottle's done gets eight more drops
 /datum/bot_scenario/sabotage/virus/grind
 	name = "sabotage: a virologist saboteur out of bottled plasma grinds the lab's plasma sheets for more"
-	desc = "The same, with a grinder (Q) and two plasma sheets (Z) in the lab, and only one drop's worth of plasma in the bottle. It grinds the sheets in the grinder's beaker, takes the beaker out and goes on dropping plasma in. Bots used what was in the bottle and stopped."
+	desc = "The same, with a grinder (Q) and two plasma sheets (Z) in the lab, and the plasma bottle dry. It grinds the sheets in the grinder's beaker, takes the beaker out and goes on dropping plasma in. Bots used what was in the bottle and stopped."
 	time_limit = 150 SECONDS
 	layout = list(
 		"##############",
@@ -675,7 +675,7 @@
 	..()
 	for(var/obj/machinery/smartfridge/F in arena_area)
 		for(var/obj/item/reagent_containers/glass/bottle/plasma/P in F)
-			P.reagents.remove_reagent(/datum/reagent/toxin/plasma, 25) //one drop: not enough to kill, near enough always
+			P.reagents.remove_reagent(/datum/reagent/toxin/plasma, P.reagents.get_reagent_amount(/datum/reagent/toxin/plasma)) //dry: even one drop killed outright in 4 of 60 full gyms, leaving nothing to grind for
 
 /datum/bot_scenario/sabotage/virus/grind/check()
 	if(bot_lost())

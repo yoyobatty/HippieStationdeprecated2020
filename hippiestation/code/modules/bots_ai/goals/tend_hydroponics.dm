@@ -879,12 +879,17 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	var/optional = FALSE
 	/// REF() of the goal the bot was on when the step began, so that a click that wakes after the goal was dropped doesn't act for another.
 	var/goal_ref
+	/// When the next click is due (its timer's wait), for handle_goal() to see a chain of clicks that has stopped (clicks_lost()).
+	var/click_due = 0
+	/// In a click now: one can sleep (a pause, a do_after) and isn't stopped.
+	var/in_click = FALSE
 
 /datum/bot_step/paced/execute(datum/bot_brain/bot)
 	clicks = 0
 	fall_waits = 0 //goals/eat_and_drink.dm
 	nudges = 0 //goals/cook.dm
 	goal_ref = REF(bot.current_goal)
+	click_due = world.time
 	if(!start(bot))
 		return optional ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 	return next_click(bot)
@@ -908,16 +913,20 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	// Down (in crit, stunned, out cold, cuffed): no click till it's up, a look again each second. Bot Shift night28 crew 100: a test on the
 	// experimentor threw the scientist to -30 health, and a tenth of a second later the timer's click ejected the capacitor from the floor.
 	if(!QDELETED(bot?.owner) && bot.owner.incapacitated())
+		click_due = world.time + 1 SECONDS
 		addtimer(CALLBACK(src, PROC_REF(continue_clicks), bot), 1 SECONDS)
 		return GOAL_STEP_PENDING
 	var/clicked = FALSE
 	// A runtime in whatever the click touched (game code included) ends this step as a failure -
 	// left uncaught it killed the timer chain and froze the bot mid-goal for good.
+	in_click = TRUE
 	try
 		clicked = clicks < max_clicks && do_click(bot)
 	catch(var/exception/e)
 		bot_log_exception(bot, "[type]/do_click", e)
 		clicked = FALSE
+	in_click = FALSE
+	click_due = world.time + (wait_for || 3)
 	if(QDELETED(bot?.owner))
 		return GOAL_STEP_FAIL //the body went in a click's pause: nothing to finish with, and advance_goal_step() lets it be (bot_goals.dm)
 	if(clicked)
@@ -933,6 +942,18 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	// Done with it: what was deleted under it is let go of (bot_brain.dm). The barricade a bot had just broken up for planks and the
 	// boiled egg it had just eaten were each a hard delete, held by the step that finished them off.
 	bot_forget_deleted_in(src)
+
+/// Whether its clicks have stopped: none made for half a minute past when the next was due, and none going on. Bot Shift fire1207: a HoP stood
+/// at the ID console three minutes, four times in a shift, with the access given and the other card in hand, no click coming, until
+/// handle_goal() counted the step as failed and gave the transfer up.
+/datum/bot_step/paced/proc/clicks_lost()
+	return !in_click && click_due && world.time > click_due + 30 SECONDS
+
+/// The clicks taken up again from where they stopped (handle_goal(), bot_goals.dm), as the bot it is now on this step of this goal.
+/datum/bot_step/paced/proc/pick_up_clicks(datum/bot_brain/bot)
+	click_due = world.time
+	goal_ref = REF(bot.current_goal)
+	continue_clicks(bot)
 
 /// The timer's call after a click: carries on if the step is still the one the bot is on.
 /datum/bot_step/paced/proc/continue_clicks(datum/bot_brain/bot)

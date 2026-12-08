@@ -930,6 +930,15 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		goal_progress_time = world.time
 	goal_last_handled = world.time
 	var/datum/bot_step/step = (current_strategy && current_step_index && current_step_index <= length(current_strategy.steps)) ? current_strategy.steps[current_step_index] : null
+	// A step of clicks whose chain has stopped (a timer's call that found the bot elsewhere for a moment, say) is taken up again after half a
+	// minute, not left three minutes for the check below to fail it.
+	if(step == goal_watch_step && istype(step, /datum/bot_step/paced))
+		var/datum/bot_step/paced/P = step
+		if(P.clicks_lost())
+			bot_log(src, "[step.type]'s clicks stopped [round((world.time - P.click_due) / 10)] s ago - taking them up again")
+			bot_tally("paced clicks taken up again")
+			INVOKE_ASYNC(P, TYPE_PROC_REF(/datum/bot_step/paced, pick_up_clicks), src)
+			return
 	// A step that isn't a walk has nothing below to notice it has died - whatever was meant to finish it (a timer
 	// chain, a callback, a proc that runtimed) is gone and the bot stands there for good. Long enough that nothing
 	// legitimate looks like it: three minutes on the one step, the last ninety seconds of them without the bot
