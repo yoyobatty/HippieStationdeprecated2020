@@ -881,8 +881,10 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	var/goal_ref
 	/// When the next click is due (its timer's wait), for handle_goal() to see a chain of clicks that has stopped (clicks_lost()).
 	var/click_due = 0
-	/// In a click now: one can sleep (a pause, a do_after) and isn't stopped.
+	/// In a click now: one can sleep (a pause, a do_after) and isn't stopped, for a minute.
 	var/in_click = FALSE
+	/// Counts the clicks begun: a click that wakes to find a later one begun (its chain taken up again) lets that one go on alone.
+	var/click_gen = 0
 
 /datum/bot_step/paced/execute(datum/bot_brain/bot)
 	clicks = 0
@@ -920,11 +922,15 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	// A runtime in whatever the click touched (game code included) ends this step as a failure -
 	// left uncaught it killed the timer chain and froze the bot mid-goal for good.
 	in_click = TRUE
+	var/gen = ++click_gen
 	try
 		clicked = clicks < max_clicks && do_click(bot)
 	catch(var/exception/e)
 		bot_log_exception(bot, "[type]/do_click", e)
 		clicked = FALSE
+	if(gen != click_gen)
+		bot_log(bot, "[type]: a click woke after its clicks were taken up again - letting them go on")
+		return GOAL_STEP_PENDING //not this chain's to end or carry on
 	in_click = FALSE
 	click_due = world.time + (wait_for || 3)
 	if(QDELETED(bot?.owner))
@@ -946,12 +952,15 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 /// Whether its clicks have stopped: none made for half a minute past when the next was due, and none going on. Bot Shift fire1207: a HoP stood
 /// at the ID console three minutes, four times in a shift, with the access given and the other card in hand, no click coming, until
 /// handle_goal() counted the step as failed and gave the transfer up.
+/// A click asleep a minute past when it was due counts too: Bot Shift fc081208 had HoPs stand three minutes with the cards just out of the
+/// console in their hands, mid-click, five times in a batch.
 /datum/bot_step/paced/proc/clicks_lost()
-	return !in_click && click_due && world.time > click_due + 30 SECONDS
+	return click_due && world.time > click_due + (in_click ? 60 SECONDS : 30 SECONDS)
 
 /// The clicks taken up again from where they stopped (handle_goal(), bot_goals.dm), as the bot it is now on this step of this goal.
 /datum/bot_step/paced/proc/pick_up_clicks(datum/bot_brain/bot)
 	click_due = world.time
+	in_click = FALSE
 	goal_ref = REF(bot.current_goal)
 	continue_clicks(bot)
 

@@ -259,6 +259,10 @@
 	desc = "Its clicks at the console are cut off once it's at them (the step's chain made to bow out). Within a minute it carries on, and the transfer is made and the goal ends."
 	time_limit = 70 SECONDS
 	var/cut_at = 0
+	/// Fails if not done by this long after the start.
+	var/deadline = 65 SECONDS
+	/// Also leave the click as if asleep in it (in_click).
+	var/leave_asleep = FALSE
 
 /datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/clicks_cut/check()
 	if(!cut_at)
@@ -268,15 +272,29 @@
 			step.vars["goal_ref"] = "cut" //its next timer call bows out
 			cut_at = world.time
 			log_line("cut its clicks at the console")
+	if(leave_asleep && cut_at && !bot_transcript_said("taking them up again"))
+		var/datum/bot_strategy/S2 = brain.current_strategy
+		var/datum/bot_step/held = (S2 && brain.current_step_index && brain.current_step_index <= length(S2.steps)) ? S2.steps[brain.current_step_index] : null
+		if(istype(held, /datum/bot_step/paced/reassign_card) && ("in_click" in held.vars))
+			held.vars["in_click"] = TRUE //as if a click slept and never came back (kept so: one in flight at the cut clears it)
 	if(bot_transcript_said("giving up on /datum/bot_goal/process_transfer"))
 		fail_reason = "gave up on the transfer after its clicks stopped"
 		return BOT_GYM_FAIL
 	if(transfer.done && other.assignment == "Cook" && !console.scan && !console.modify && bot_transcript_said("goal /datum/bot_goal/process_transfer succeeded"))
 		return cut_at ? BOT_GYM_PASS : BOT_GYM_PENDING
-	if(world.time > start_time + 65 SECONDS)
+	if(world.time > start_time + deadline)
 		fail_reason = cut_at ? "stood at the console with its clicks stopped" : "never had its card in the console to cut the clicks at"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+/// The same with a click that never wakes (in_click left set, the chain cut): Bot Shift fc081208, five HoPs stood three minutes mid-click
+/// with the cards just out of the console in their hands. Taken up again after a minute.
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/clicks_cut/asleep
+	name = "asks: a HoP whose click at the ID console never wakes takes its clicks up again and finishes the transfer"
+	desc = "Its clicks at the console are cut off once it's at them, with a click left as if asleep. Within about a minute and a half it carries on, and the transfer is made and the goal ends."
+	time_limit = 100 SECONDS
+	deadline = 95 SECONDS
+	leave_asleep = TRUE
 
 /datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/check()
 	if(bot_lost())

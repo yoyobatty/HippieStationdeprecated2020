@@ -935,7 +935,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	if(step == goal_watch_step && istype(step, /datum/bot_step/paced))
 		var/datum/bot_step/paced/P = step
 		if(P.clicks_lost())
-			bot_log(src, "[step.type]'s clicks stopped [round((world.time - P.click_due) / 10)] s ago - taking them up again")
+			bot_log(src, "[step.type]'s clicks stopped [round((world.time - P.click_due) / 10)] s ago[P.in_click ? ", one asleep mid-click" : ""] - taking them up again")
 			bot_tally("paced clicks taken up again")
 			INVOKE_ASYNC(P, TYPE_PROC_REF(/datum/bot_step/paced, pick_up_clicks), src)
 			return
