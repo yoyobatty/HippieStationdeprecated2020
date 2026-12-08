@@ -186,6 +186,8 @@ GLOBAL_LIST_EMPTY(bot_fire_reports)
 	/// Nothing else sends it to one. Every engineer and atmos tech used to know of every fire on the station: an atmos tech
 	/// having a drink 105 tiles away set off for a scientist's toxins burn 5 seconds after it was lit.
 	var/list/fires_known
+	/// Area -> world.time it last saw flames there itself (stale_fire_alarm_area() leaves that room's alarm be a while after).
+	var/list/fire_seen_at
 
 /// It now knows there's a fire in A (seen, heard on the radio, an alarm): the fire response goal only goes for fires it knows of, not for every hotspot on the station.
 /datum/bot_brain/proc/learn_of_fire(area/A, how)
@@ -384,6 +386,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 		if(QDELETED(H) || bot_fire_meant_to_burn(H.loc))
 			continue
 		learn_of_fire(get_area(H), "saw it")
+		LAZYSET(fire_seen_at, get_area(H), world.time)
 		if(!seen)
 			seen = H
 	return seen
@@ -419,7 +422,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	var/obj/structure/extinguisher_cabinet/best
 	var/best_dist
 	for(var/obj/structure/extinguisher_cabinet/C as anything in bot_instances_of(/obj/structure/extinguisher_cabinet))
-		if(!C.stored_extinguisher)
+		if(!C.stored_extinguisher || world.time < LAZYACCESS(cabinet_no_way_until, WEAKREF(C)))
 			continue
 		var/turf/T = get_turf(C)
 		if(!T || T.z != owner.z)
@@ -467,7 +470,7 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 		return FALSE
 	if(!LAZYLEN(fires_known)) //none it knows of: no goal to find that out
 		return FALSE
-	if(length(SSair.hotspots) && find_active_fire())
+	if(length(SSair.hotspots) && world.time >= next_fire_fight && find_active_fire())
 		return assign_goal(new /datum/bot_goal/fight_fire())
 	var/area/stale = stale_fire_alarm_area()
 	if(!stale)
@@ -487,6 +490,10 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	var/best_dist
 	for(var/area/A as anything in fires_known)
 		if(fires_known[A] < world.time || !A.fire || is_type_in_typecache(A, GLOB.bot_cold_by_design_areas) || bot_area_burning(A))
+			continue
+		// Flames seen there with its own eyes in the last half minute: one out for a moment isn't the fire gone. A bot pulled the alarm on
+		// flames it saw and reset it 0.7 s later, the fire still burning (the g91 full gym, 2026-12-06). Read on a console or heard of, it goes.
+		if(world.time < LAZYACCESS(fire_seen_at, A) + 30 SECONDS && LAZYACCESS(fire_seen_at, A))
 			continue
 		if(world.time < LAZYACCESS(stale_alarm_rest_until, A)) //gave up on its reset a while ago (rest_stale_alarm())
 			continue
@@ -518,6 +525,8 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	var/area/fire_area
 	/// The burning tile: the fight is with it. Its flame (target) is made again every few ticks while it burns, and a flame gone is no fire out.
 	var/turf/fire_turf
+	/// WEAKREF of the extinguisher cabinet it set off for (ensure_extinguisher), if any
+	var/datum/weakref/cabinet
 
 /datum/bot_goal/fight_fire/resolve_target(datum/bot_brain/bot)
 	var/obj/effect/hotspot/H = bot.find_active_fire()
@@ -541,11 +550,23 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 /datum/bot_goal/fight_fire/on_success(datum/bot_brain/bot)
 	bot.continue_fire_response_round(fire_area)
 
-// No on_give_up cooldown - a fire either goes out (on_success) or the bot's still
-// actively working it (PENDING, spray_fire's own retry loop) - there's no "this specific
-// fire is unreachable forever" failure mode worth remembering the way failed_engine_parts
-// does for a stuck singularity generator; a genuinely unreachable fire just gets
-// re-evaluated fresh (and likely re-picked, or skipped if truly cut off) next cycle.
+/// Given up with no extinguisher in hand: the cabinet it went for is let be a while, and the fire a little. With no way to the nearest
+/// cabinet (another room behind a door, in the gym another arena) it set off for the same one every second, 18 give-ups in 20 s (g91).
+/datum/bot_goal/fight_fire/on_give_up(datum/bot_brain/bot)
+	. = ..()
+	if(bot.find_carried_tool(/obj/item/extinguisher))
+		return
+	if(cabinet)
+		LAZYINITLIST(bot.cabinet_no_way_until)
+		bot.cabinet_no_way_until[cabinet] = world.time + 5 MINUTES
+	bot.next_fire_fight = world.time + 20 SECONDS
+	bot_log(bot, "no extinguisher got for the fire: leaving it 20 s[cabinet ? ", and that cabinet 5 minutes" : ""]")
+
+/datum/bot_brain
+	/// WEAKREF(extinguisher cabinet) -> world.time it's gone for again: given up on with no extinguisher got (fight_fire/on_give_up()).
+	var/list/cabinet_no_way_until
+	/// No fire fought before this: the last one was given up on with no extinguisher in hand.
+	var/next_fire_fight = 0
 
 /datum/bot_strategy/fight_fire/New(turf/spray_from)
 	. = ..()
@@ -575,6 +596,9 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 		return GOAL_STEP_SUCCESS
 	var/obj/structure/extinguisher_cabinet/C = bot.find_extinguisher_cabinet()
 	if(C)
+		var/datum/bot_goal/fight_fire/G = bot.current_goal
+		if(istype(G))
+			G.cabinet = WEAKREF(C)
 		if(!bot.owner.Adjacent(C))
 			bot.pursue(C, "goal", force = TRUE)
 			return GOAL_STEP_PENDING

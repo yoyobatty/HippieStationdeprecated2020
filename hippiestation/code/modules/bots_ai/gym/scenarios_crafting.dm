@@ -390,6 +390,7 @@
 		"#.B.....C....#",
 		"#............#",
 		"##############")
+	var/datum/weakref/lance //the explosive lance, once made
 
 /datum/bot_scenario/griefed/suit/lance/post_spawn()
 	..()
@@ -404,7 +405,13 @@
 		return BOT_GYM_FAIL
 	// The test is the drive. The one holding a lance is always in the blast's heavy ring, and each arm and leg is torn off on a one-in-four
 	// roll there, two at most (human/ex_act()): two lost is death, 7 of the night's 40 runs, whoever drives it (night 2026-12-06).
-	if(bot_transcript_has("driving the explosive lance") && griefer.getBruteLoss() + griefer.getFireLoss() >= 20)
+	if(!lance)
+		var/obj/item/twohanded/spear/explosive/L = locate() in bot.GetAllContents(/obj/item/twohanded/spear/explosive)
+		lance = L ? WEAKREF(L) : null
+	// Driven home: the lance primes its grenade on the hit and is deleted (spear/explosive/afterattack()). The suit's own damage alone
+	// missed 20 in 1 of ~60 full gyms after a drive that landed (armor and the suit's healing).
+	var/went_off = lance && !lance.resolve()
+	if(bot_transcript_has("driving the explosive lance") && (went_off || griefer.getBruteLoss() + griefer.getFireLoss() >= 20))
 		if(bot.stat == DEAD)
 			log_line("died in the blast of the lance it drove in (two limbs off)")
 		return BOT_GYM_PASS
