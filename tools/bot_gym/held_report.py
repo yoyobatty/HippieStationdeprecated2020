@@ -7,6 +7,8 @@ hands the biggest tell (2026-11-28): something in the active hand in 57% of a bo
 screwdrivers, handcuffs, gas masks and a desk lamp carried round on wanders.
 
 Usage: python tools/bot_gym/held_report.py [--top N] <run or batch dir>...  (two dirs: also what's held more in the second)
+       python tools/bot_gym/held_report.py --swaps <run or batch dirs>...  (pooled: hand swaps and held-item changes a minute, what
+       follows a swap, what's taken up and for how long, bots beside the player)
 Output, per argument: the share of between-jobs time with something in a hand (active, other, either), the median and 90th
 percentile of how long a thing stays held once the bot is between jobs, the items held longest in total, and the goals that
 picked those up (from the pickup/draw event that put the item in hand). The player's line is all its awake samples with
@@ -125,6 +127,101 @@ def scan_player(run, out):
                 out['items'][item] += dt
 
 
+def scan_swaps(path, out):
+    """Hand swaps and held-item changes, on a 1 s grid for player and bots alike (the player log samples every 0.5 s, bots every
+    1 s: turing.py's parity rule). A swap is the two hands' things trading places between grid samples; what follows it in the
+    next 6 s says why: the free hand takes something up, the swapped-in thing goes away, the hands swap back, or nothing."""
+    if not path:
+        return
+    seq = collections.defaultdict(list)  # body -> [(t, ah, ih)]
+    for line in logread.lines(path):
+        i = line.find('{')
+        if i < 0 or '"k":"s"' not in line:
+            continue
+        try:
+            r = json.loads(line[i:])
+        except ValueError:
+            continue
+        b = r.get('b')
+        if not b or b == '?' or r.get('hp') is None or r['hp'] <= 0 or r.get('t') is None or r.get('inc') or r.get('stat'):
+            continue
+        if r.get('int') not in (None, 'help'):
+            continue
+        s = seq[b]
+        if s and r['t'] // 10 == s[-1][0] // 10:
+            continue
+        s.append((r['t'], r.get('ah'), r.get('ih')))
+    for b, s in seq.items():
+        for k in range(1, len(s)):
+            (t0, a0, i0), (t1, a1, i1) = s[k - 1], s[k]
+            if t1 - t0 > 20:
+                continue
+            out['time'] += (t1 - t0) / 10.0
+            if (a0, i0) == (a1, i1):
+                continue
+            if a0 == i1 and i0 == a1:
+                kind = 'both full' if a0 and i0 else ('to the free hand' if a0 else 'to the full hand')
+                out['swaps'][kind] += 1
+                out['swap_items'][a1 or i1] += 1
+                after = 'nothing within 6 s'
+                for t2, a2, i2 in s[k + 1:]:
+                    if t2 - t1 > 60:
+                        break
+                    if (a2, i2) == (a1, i1):
+                        continue
+                    if (a2, i2) == (i1, a1):
+                        after = 'swaps back'
+                    elif not a1 and a2:
+                        after = 'the free hand takes something up'
+                    elif a1 and a2 != a1 and i2 == i1:
+                        after = 'the swapped-in thing goes or changes'
+                    else:
+                        after = 'other hand change'
+                    break
+                out['swap_after'][after] += 1
+            else:
+                out['changes'] += 1
+                before, now = collections.Counter(x for x in (a0, i0) if x), collections.Counter(x for x in (a1, i1) if x)
+                for x in now - before:
+                    out['taken'][x] += 1
+                for x in before - now:
+                    out['gone'][x] += 1
+                # How long the new thing stays in hand: a quick in-and-out (a tool used and put back) or carried on
+                for x in now - before:
+                    held = 0
+                    for t2, a2, i2 in s[k + 1:]:
+                        if x not in (a2, i2) or t2 - t1 > 1200:
+                            break
+                        held = (t2 - t1) / 10.0
+                    out['held_for'].append(held)
+
+
+def report_swaps(target, runs):
+    sets = (('bots', 'telemetry'), ('player', 'player'))
+    print('%s: hand swaps (help intent, awake, 1 s grid)' % target)
+    for who, kind in sets:
+        d = {'time': 0.0, 'changes': 0, 'swaps': collections.Counter(), 'swap_items': collections.Counter(),
+             'swap_after': collections.Counter(), 'taken': collections.Counter(), 'gone': collections.Counter(), 'held_for': []}
+        for run in runs:
+            scan_swaps(logread.find(run, kind), d)
+        if not d['time']:
+            continue
+        mins = d['time'] / 60.0
+        n = sum(d['swaps'].values())
+        print('  %-7s %8.0f min: swaps %.3f/min (%d: %s), other held-item changes %.2f/min' % (
+            who, mins, n / mins, n, ', '.join('%s %d' % kv for kv in d['swaps'].most_common()), d['changes'] / mins))
+        if n:
+            print('          then: ' + ', '.join('%s %d%%' % (k, round(100.0 * v / n)) for k, v in d['swap_after'].most_common()))
+            print('          moved: ' + ', '.join('%s %d' % kv for kv in d['swap_items'].most_common(8)))
+        if d['held_for']:
+            hf = sorted(d['held_for'])
+            print('          taken up and held: median %.0f s, under 5 s %d%%, over 60 s %d%%' % (
+                statistics.median(hf), round(100.0 * sum(1 for h in hf if h < 5) / len(hf)),
+                round(100.0 * sum(1 for h in hf if h > 60) / len(hf))))
+            print('          taken up: ' + ', '.join('%s %d' % kv for kv in d['taken'].most_common(14)))
+    print()
+
+
 def blank():
     return {'time': 0.0, 'active': 0.0, 'other': 0.0, 'either': 0.0, 'items': collections.Counter(),
             'by_goal': collections.Counter(), 'goal_items': collections.Counter(), 'stretches': [], 'jobs': {}}
@@ -138,7 +235,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('dirs', nargs='+')
     ap.add_argument('--top', type=int, default=15)
+    ap.add_argument('--swaps', action='store_true', help='hand swaps and held-item changes per minute, bots beside the player')
     args = ap.parse_args()
+    if args.swaps:
+        # All the dirs pooled into one report (the judge's player rounds are many small folders): run it once per set to compare
+        runs = [r for target in args.dirs for r in runs_under(target)]
+        report_swaps('%d dirs' % len(args.dirs) if len(args.dirs) > 1 else args.dirs[0], runs)
+        return
     sets = []
     for target in args.dirs:
         bots, player = blank(), blank()
