@@ -13,6 +13,12 @@ can be screened by how human its bots look.
     python tools/bot_gym/turing.py train [--win 30] [--out data/bot_turing/w30] [--mlp] [--top 12]
     python tools/bot_gym/turing.py score data/bot_turing/w30 <run or batch dir>... [--by goal|state|job|bot] [--top 10]
     python tools/bot_gym/turing.py slice data/bot_turing/w30 --where "move_frac > 0.6" [--calm]   # the tells inside a slice
+    python tools/bot_gym/turing.py train --watcher --out data/bot_turing/w30_watch   # only what another player can see
+    python tools/bot_gym/turing.py score data/bot_turing/w30_watch <batch> --gap 12  # what still sets bots apart from the player
+    python tools/bot_gym/turing.py gait <rounds or batches>...                      # where turning back comes from
+
+Pick the next fix from the watcher judge's --gap list, not the full judge's: the full one's biggest tell (2026-12-09) was hand swaps,
+which only the player's own HUD shows, and the player's held-item changes were mostly an antag drawing and holstering guns.
 
 `train` writes report.txt (the summary it prints), model.json (what `score` reads) and windows.jsonl (every held-out window's
 score and features) to --out. Parsed rounds are cached in data/bot_turing/cache, so a second train takes seconds.
@@ -51,7 +57,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import logread  # noqa: E402
 
-VERSION = 2  # 2: windows keep wall_end
+VERSION = 3  # 2: windows keep wall_end; 3: either_full
 GRID = 10  # deciseconds between the samples everything is put on
 WALL = re.compile(r'^\[(?:\d+-\d+-\d+ )?(\d+:\d+:\d+)')
 CACHE = os.path.join('data', 'bot_turing', 'cache')
@@ -65,7 +71,8 @@ GROUPS = collections.OrderedDict([
               'move_len_mean']),
     ('path', ['straightness', 'unique_tiles', 'revisit_frac', 'backtrack_frac', 'heading_change']),
     ('facing', ['turns_per_min', 'turn_still_frac', 'face_move_frac']),
-    ('hands', ['active_full', 'inactive_full', 'both_full', 'item_changes_per_min', 'swaps_per_min', 'distinct_items']),
+    ('hands', ['active_full', 'inactive_full', 'both_full', 'item_changes_per_min', 'swaps_per_min', 'distinct_items',
+               'either_full']),
     ('intent', ['harm_frac', 'disarm_frac', 'intent_switches_per_min']),
     ('body', ['inc_frac', 'hp_mean', 'hp_min', 'hurt_per_min']),
     ('social', ['near7_mean', 'near2_mean', 'adjacent_frac', 'nearest_mean', 'kept_close_frac']),
@@ -73,7 +80,13 @@ GROUPS = collections.OrderedDict([
 FEATURES = [f for fs in GROUPS.values() for f in fs]
 # What the judge reads. "body" (stunned, health) only says who was in a fight, and the first full train scored better without it
 # (0.864 against 0.853 held out), so it stays in the tells table and the calm/fight split but out of the judge.
-JUDGED = [f for g, fs in GROUPS.items() if g != 'body' for f in fs]
+JUDGED = [f for g, fs in GROUPS.items() if g != 'body' for f in fs if f != 'either_full']  # either_full: the watcher's
+# `train --watcher`: only what another player in the round can see. Which hand is active shows on the holder's own HUD alone (a
+# swap moves nothing on the sprite), and intent shows only through what it does, so those are left out and the hands count as a
+# pair: something held, both held, what's held changing. The full judge saw the player swap hands 1.13 times a minute against
+# the bots' 0.16 and called swaps its biggest tell (2026-12-09), a tell nobody in the game could notice.
+WATCHER = [f for f in JUDGED if f not in ('active_full', 'inactive_full', 'swaps_per_min', 'harm_frac', 'disarm_frac',
+                                          'intent_switches_per_min')] + ['either_full']
 
 
 # ----------------------------------------------------------------------------------------------------------------------------
@@ -313,6 +326,7 @@ def features(seq, soc):
     f['active_full'] = sum(1 for s in seq if s[AH]) / n
     f['inactive_full'] = sum(1 for s in seq if s[IH]) / n
     f['both_full'] = sum(1 for s in seq if s[AH] and s[IH]) / n
+    f['either_full'] = sum(1 for s in seq if s[AH] or s[IH]) / n
     changes = swaps = 0
     for a, b in zip(seq, seq[1:]):
         if (a[AH], a[IH]) == (b[AH], b[IH]):
@@ -543,7 +557,9 @@ def cmd_train(args):
         out_lines.append(s)
 
     runs = args.rounds or find_rounds(args.logs)
-    say('Turing judge v%d, %d s windows (half overlapping), %d candidate rounds' % (VERSION, args.win, len(runs)))
+    judged = WATCHER if args.watcher else JUDGED
+    say('Turing judge v%d, %d s windows (half overlapping), %d candidate rounds%s' % (
+        VERSION, args.win, len(runs), '; watcher features only (what another player can see)' if args.watcher else ''))
     windows, used, spacing = gather(runs, args.win, say=say)
     if len(used) < 3:
         say('Fewer than 3 usable rounds: nothing to hold out.')
@@ -556,7 +572,7 @@ def cmd_train(args):
         say('Parity: raw %s sample spacing (ds: count) %s' % (kind, ', '.join('%g: %d' % kv for kv in sp.most_common(3))))
     folds = folds_of(used, min(args.folds, len(used)))
 
-    prob = cross_validate(windows, JUDGED, folds)
+    prob = cross_validate(windows, judged, folds)
     full = auc(prob, y)
     calm = ctx == 'calm'
     say()
@@ -565,7 +581,7 @@ def cmd_train(args):
     say('  mean P(human): player windows %.2f, bot windows %.2f; bot windows judged human (P > 0.5): %.1f%%' % (
         prob[y == 1].mean(), prob[y == 0].mean(), 100 * (prob[y == 0] > 0.5).mean()))
     if args.mlp:
-        mp = cross_validate(windows, JUDGED, folds, mlp=True)
+        mp = cross_validate(windows, judged, folds, mlp=True)
         say('  a small network on the same features: %.3f (calm %.3f), so combinations add %+.3f' % (
             auc(mp, y), auc(mp[calm], y[calm]), auc(mp, y) - full))
 
@@ -595,11 +611,13 @@ def cmd_train(args):
     say()
     say('ABLATION: held-out AUC with one group of features taken away (a big drop: that group is where the tells are)')
     for g, cols in GROUPS.items():
+        if g != 'body' and not any(c in judged for c in cols):
+            continue
         if g == 'body':
-            p2 = cross_validate(windows, JUDGED + cols, folds)
+            p2 = cross_validate(windows, judged + cols, folds)
             label = 'with'
         else:
-            p2 = cross_validate(windows, [c for c in JUDGED if c not in cols], folds)
+            p2 = cross_validate(windows, [c for c in judged if c not in cols], folds)
             label = 'without'
         a2 = auc(p2, y)
         say('  %-7s %-8s %.3f (%+.3f)   calm %.3f' % (label, g, a2, a2 - full, auc(p2[calm], y[calm])))
@@ -608,12 +626,12 @@ def cmd_train(args):
         say('  only    %-8s %.3f' % (g, auc(p2, y)))
 
     train = balanced_train(windows, random.Random(7))
-    final = Judge(JUDGED).fit(matrix(train, JUDGED), np.array([w[0] for w in train]))
-    Xj = matrix(windows, JUDGED)
+    final = Judge(judged).fit(matrix(train, judged), np.array([w[0] for w in train]))
+    Xj = matrix(windows, judged)
     say()
     say('JUDGE WEIGHTS (standardized; positive = more of it looks human)')
     order = np.argsort(-np.abs(final.coef))
-    say('  ' + ', '.join('%s %+.2f' % (JUDGED[i], final.coef[i]) for i in order[:16]))
+    say('  ' + ', '.join('%s %+.2f' % (judged[i], final.coef[i]) for i in order[:16]))
 
     def show(title, idx, n, key):
         """Up to n windows from idx (in order), one per key, so one stuck bot doesn't fill the list."""
@@ -794,6 +812,29 @@ def cmd_score(args):
             for i in np.argsort(d)[::-1][:4]:
                 print('    %-24s %+.3f   mean %8.3f -> %8.3f' % (judge.cols[i], d[i], results[0]['pull_mean'][i], results[1]['pull_mean'][i]))
 
+    if args.gap:
+        # What still sets each set apart from the player: every feature's mean contribution to the log-odds in the set's calm
+        # windows minus the same in the player's held-out calm windows (windows.jsonl). --pulls measures against the training
+        # mean, which is mostly bots; this measures against the player, so the top line is the tell worth fixing next.
+        player = []
+        with open(os.path.join(args.model, 'windows.jsonl')) as f:
+            for line in f:
+                row = json.loads(line)
+                if row['human'] == 1 and row['ctx'] == 'calm':
+                    player.append((1, row['f'], row))
+        Xp = matrix(player, judge.cols)
+        pull_p = (judge.z(Xp) * judge.coef).mean(0)
+        print('\nWhat still sets calm bot windows apart from the player\'s (%d calm player windows): mean contribution to the '
+              'log-odds, bots minus player; medians player / bots' % len(player))
+        for r in results:
+            ws = [w for w in r['bots'] if w[2]['ctx'] == 'calm']
+            Xb = matrix(ws, judge.cols)
+            gap = (judge.z(Xb) * judge.coef).mean(0) - pull_p
+            print('  %s (%d calm windows), total %+.2f:' % (r['dir'], len(ws), gap.sum()))
+            for i in np.argsort(gap)[:args.gap]:
+                print('    %-24s %+.3f   %8.3f / %8.3f' % (judge.cols[i], gap[i], float(np.nanmedian(Xp[:, i])),
+                                                         float(np.nanmedian(Xb[:, i]))))
+
     print('\nMost bot-like windows (one a bot):')
     worst = []
     for r in results:
@@ -810,6 +851,100 @@ def cmd_score(args):
         print('      ' + story_line(m))
         if len(seen) >= args.top:
             break
+
+
+def cmd_gait(args):
+    """Where backtracking comes from: every turn back (two moving 1 s steps, stops between allowed, pointing apart) sorted by how it
+    happened, with the player's beside the bots'. A walk that turns back mid-stride, one that turns back after a short stop
+    (1-3 s, a look and a change of mind) or a long one (work done, going back the way it came), and how far it went out and came
+    back: a shuffle (out and back 2 tiles or less, someone lining up at a machine) against a real change of way."""
+    sets = collections.OrderedDict()
+    for target in args.dirs:
+        for run in runs_under(target):
+            for cls, kind in (('player', 'player'), ('bots', 'telemetry')):
+                path = logread.find(run, kind)
+                if not path:
+                    continue
+                by, _ = read_file(path, collections.Counter())
+                for name, ticks in by.items():
+                    for seq, ks in segments(ticks):
+                        group = cls if cls == 'player' else 'bots, ' + (majority(s[STATE] for s in seq) or '-')
+                        gait_scan(seq, sets.setdefault(group, gait_blank()))
+                        if cls == 'bots':
+                            gait_scan(seq, sets.setdefault('bots, all', gait_blank()))
+    order = ['player', 'bots, all'] + sorted(k for k in sets if k not in ('player', 'bots, all'))
+    print('Turns back per minute of calm walking (help intent, not stunned), 1 s grid:')
+    for k in order:
+        d = sets.get(k)
+        if not d or d['moving'] < 60:
+            continue
+        mins = d['moving'] / 60.0
+        n = sum(d['kinds'].values())
+        print('  %-22s %6.0f min walking: %.2f/min (%d) | %s | shuffle %d%%, out median %s tiles, back median %s tiles' % (
+            k, mins, n / mins, n, ', '.join('%s %d%%' % (kk, round(100.0 * d['kinds'][kk] / n)) for kk in
+                                            ('mid-stride', 'after 1-3 s', 'after 4+ s') if n),
+            round(100.0 * d['shuffle'] / n) if n else 0, int(np.median(d['out'])) if d['out'] else '-',
+            int(np.median(d['back'])) if d['back'] else '-'))
+        m = sum(d['mid_back'].values())
+        if m:
+            print('  %-22s mid-stride, tiles back before the next stop or turn: %s' % (
+                '', ' '.join('%s%s:%d%%' % (t, '+' if t == 9 else '', round(100.0 * d['mid_back'][t] / m)) for t in range(1, 10))))
+
+
+def gait_blank():
+    return {'moving': 0, 'kinds': collections.Counter(), 'shuffle': 0, 'out': [], 'back': [], 'mid_back': collections.Counter()}
+
+
+def gait_scan(seq, d):
+    calm = [s[INT] == 'help' and not s[INC] for s in seq]
+    steps = []  # (dx, dy, tiles) or None across a z change or a non-calm sample
+    for i, (a, b) in enumerate(zip(seq, seq[1:])):
+        if a[Z] != b[Z] or not calm[i] or not calm[i + 1]:
+            steps.append(None)
+        else:
+            dx, dy = b[X] - a[X], b[Y] - a[Y]
+            steps.append((dx, dy, max(abs(dx), abs(dy))))
+    last = None  # (vector, run length in tiles since the last turn back or long stop)
+    stopped = 0
+    run_tiles = 0
+    pending = None  # a turn back waiting for its "back" length: [out tiles, back tiles]
+    for s in steps:
+        if s is None:
+            last, stopped, run_tiles, pending = None, 0, 0, None
+            continue
+        if s[2] == 0:
+            stopped += 1
+            if pending is not None and stopped >= 2:
+                d['back'].append(pending[1])
+                d['mid_back'][min(pending[1], 9)] += pending[2] == 'mid-stride'
+                d['shuffle'] += pending[0] <= 2 and pending[1] <= 2
+                pending = None
+            continue
+        if s[2] > 6:  # a teleport, a throw, a shuttle: not a step
+            last, stopped, run_tiles, pending = None, 0, 0, None
+            continue
+        d['moving'] += 1
+        if last is not None and last[0] * s[0] + last[1] * s[1] < 0:
+            if pending is not None:
+                d['back'].append(pending[1])
+                d['mid_back'][min(pending[1], 9)] += pending[2] == 'mid-stride'
+                d['shuffle'] += pending[0] <= 2 and pending[1] <= 2
+            kind = 'mid-stride' if stopped == 0 else 'after 1-3 s' if stopped <= 3 else 'after 4+ s'
+            d['kinds'][kind] += 1
+            d['out'].append(run_tiles)
+            pending = [run_tiles, 0, kind]
+            run_tiles = 0
+        if stopped > 3:
+            run_tiles = 0
+        run_tiles += s[2]
+        if pending is not None:
+            pending[1] += s[2]
+        last = (s[0], s[1])
+        stopped = 0
+    if pending is not None:
+        d['back'].append(pending[1])
+        d['mid_back'][min(pending[1], 9)] += pending[2] == 'mid-stride'
+        d['shuffle'] += pending[0] <= 2 and pending[1] <= 2
 
 
 def cmd_slice(args):
@@ -863,12 +998,16 @@ def main():
     t.add_argument('--folds', type=int, default=5)
     t.add_argument('--top', type=int, default=12, help='windows to list in each highlight section')
     t.add_argument('--mlp', action='store_true', help='also try a small network (torch) on the same features')
+    t.add_argument('--watcher', action='store_true', help='judge only on what another player can see (no active hand, no intent)')
+    gt = sub.add_parser('gait', help='where turning back comes from, player beside bots')
+    gt.add_argument('dirs', nargs='+', help='run or batch folders')
     s = sub.add_parser('score')
     s.add_argument('model', help='a train output folder')
     s.add_argument('dirs', nargs='+', help='run folders or batch folders (every run under them)')
     s.add_argument('--by', default='goal', choices=['goal', 'state', 'job', 'name'])
     s.add_argument('--job', default='', help='only the windows of bots with this job ("Janitor"): humanness, groups and windows')
     s.add_argument('--pulls', default='', help='a group (a --by value, "mop_mess"): what pulls its windows toward bot, on average')
+    s.add_argument('--gap', type=int, default=0, help='list the N features that most set calm bot windows apart from the player\'s')
     s.add_argument('--min', type=int, default=20, help='smallest group to list')
     s.add_argument('--top', type=int, default=10, help='bot-like windows to list')
     s.add_argument('--groups', type=int, default=15, help='groups to list in each table')
@@ -881,6 +1020,8 @@ def main():
     elif args.cmd == 'train':
         args.out = args.out or os.path.join('data', 'bot_turing', 'w%d' % args.win)
         cmd_train(args)
+    elif args.cmd == 'gait':
+        cmd_gait(args)
     else:
         cmd_score(args)
 
