@@ -508,3 +508,306 @@
 	if(!was_researched)
 		SSresearch.science_tech.researched_nodes -= "mech_diamond_drill"
 		SSresearch.science_tech.researched_designs -= "mech_diamond_drill"
+
+/// The ground planner (foundation/atlas_ground.dm): a trek across Lavaland with a lava river between, the only way over it far up the river.
+/// Straight at it, the walk met the lava and paced along its bank: none of 11 drake hunts got to the drake (mf1-mf3, 2026-11-29). Reached by
+/// name, so a build without the planner compiles.
+/datum/bot_scenario/ground_plan_river
+	name = "mining: a trek with a lava river in the way and the only crossing far up it walks up the bank, over and down to the spot"
+	desc = "A miner off to a spot across a lava river, the one crossing at the far end of the river from it. It goes up the bank, over and back down to the spot, never onto the lava."
+	job = "Shaft Miner"
+	kit_backpack = list(/obj/item/pickaxe)
+	time_limit = 120 SECONDS
+	layout = list(
+		"##################################",
+		"#................................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#B............a.................Z#",
+		"##################################")
+
+/datum/bot_scenario/ground_plan_river/setup()
+	for(var/turf/T in markers["a"])
+		T.ChangeTurf(/turf/open/lava/smooth, flags = CHANGETURF_IGNORE_AIR)
+
+/datum/bot_scenario/ground_plan_river/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+
+/datum/bot_scenario/ground_plan_river/make_goal()
+	return new /datum/bot_goal/trek_to(first_marker("Z"))
+
+/datum/bot_scenario/ground_plan_river/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("Z")) <= 1)
+		return BOT_GYM_PASS
+	if(bot_transcript_said("giving up on /datum/bot_goal/trek_to"))
+		fail_reason = "gave the trek up at [bot_coord(get_turf(bot))]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// The same river with the one crossing shut by rock: up the bank, the rock dug through, over and down.
+/datum/bot_scenario/ground_plan_river/rock_at_the_crossing
+	name = "mining: a trek with a lava river in the way, the only crossing far up it shut by rock, digs through the rock there and gets to the spot"
+	desc = "As the river above, with a tile of rock in the crossing: the miner walks up the bank, digs it with its pick, crosses and walks down to the spot."
+	layout = list(
+		"##################################",
+		"#.............R..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#.............a..................#",
+		"#B............a.................Z#",
+		"##################################")
+
+/datum/bot_scenario/ground_plan_river/rock_at_the_crossing/setup()
+	..()
+	for(var/turf/T in markers["R"])
+		T.ChangeTurf(/turf/closed/mineral/volcanic, flags = CHANGETURF_IGNORE_AIR)
+
+/// End-game gear (goals/lavaland_gear.dm): a hardsuit out of a necropolis chest in the bag goes on. Before, it stayed in the bag, or went to EVA
+/// as a find for the station. Asked by name, so a build without it compiles.
+/datum/bot_scenario/chest_hardsuit_on
+	name = "mining: a berserker hardsuit out of a necropolis chest in its bag, the miner takes its explorer suit off and puts the hardsuit on"
+	desc = "A miner in its explorer suit with a berserker hardsuit from a tendril's chest in its bag. Between jobs it puts the hardsuit on in place of the explorer suit."
+	job = "Shaft Miner"
+	time_limit = 30 SECONDS
+	layout = list(
+		"#######",
+		"#B....#",
+		"#######")
+	var/obj/item/clothing/suit/space/hardsuit/suit
+	var/asked = 0
+
+/datum/bot_scenario/chest_hardsuit_on/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/hooded/explorer(bot), ITEM_SLOT_OCLOTHING)
+	suit = new /obj/item/clothing/suit/space/hardsuit/ert/paranormal/beserker(get_turf(bot))
+	suit.AddComponent(/datum/component/bot_boss_loot, "tendril")
+	bot.put_in_hands(suit)
+
+/datum/bot_scenario/chest_hardsuit_on/make_goal()
+	return null
+
+/datum/bot_scenario/chest_hardsuit_on/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.wear_suit == suit)
+		return BOT_GYM_PASS
+	if(!brain.current_goal && asked++ % 3 == 0 && hascall(brain, "gear_up_from_loot"))
+		call(brain, "gear_up_from_loot")()
+	return BOT_GYM_PENDING
+
+/// The immortality talisman out of a chest: hurt to a quarter with a goliath at it, the miner uses it and is out of the world for a while.
+/datum/bot_scenario/chest_talisman
+	name = "mining: hurt to a quarter with a goliath on it and an immortality talisman from a chest, the miner uses the talisman"
+	desc = "A miner at a quarter of its health, a goliath beside it after it, the talisman in its bag. It uses the talisman and vanishes out of the goliath's reach."
+	job = "Shaft Miner"
+	time_limit = 20 SECONDS
+	layout = list(
+		"#########",
+		"#B......#",
+		"#########")
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast
+
+/datum/bot_scenario/chest_talisman/post_spawn()
+	var/obj/item/immortality_talisman/T = new(bot.back || get_turf(bot)) //in the bag: no slot takes it
+	T.AddComponent(/datum/component/bot_boss_loot, "tendril")
+	if(!bot.back)
+		bot.put_in_hands(T)
+	for(var/i in 1 to 30) //spread over the limbs, each with its cap: a step at a time to under a quarter
+		if(bot.health <= bot.maxHealth * 0.25)
+			break
+		bot.adjustBruteLoss(5)
+	beast = new(get_step(get_turf(bot), EAST))
+	beast.target = bot
+	beast.melee_damage_lower = 0
+	beast.melee_damage_upper = 0
+
+/datum/bot_scenario/chest_talisman/make_goal()
+	return null
+
+/datum/bot_scenario/chest_talisman/check()
+	if(bot.stat == DEAD)
+		fail_reason = "died"
+		return BOT_GYM_FAIL
+	if(istype(bot.loc, /obj/effect/immortality_talisman))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/chest_talisman/release_run()
+	QDEL_NULL(beast)
+	return ..()
+
+/// ready_in_hand() (bot_human.dm) with no hand that will take the thing: it stays in the bag. Down on the floor (rolling out flames), nothing
+/// goes into a hand (no MOBILITY_PICKUP), and put_in_hands() drops what no hand takes: a drake hunter's only medipen went from its bag to the
+/// floor mid-fight (Bot Shift ground1 run2, Jean Kovac).
+/datum/bot_scenario/draw_with_hands_held
+	name = "items: knocked down, a medipen drawn from the bag stays in the bag, not dropped on the floor"
+	desc = "A miner knocked flat draws a medipen out of its bag. Down, no hand takes it, and the pen stays in the bag."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/obj/item/reagent_containers/hypospray/medipen/pen
+	var/drawn = FALSE
+
+/datum/bot_scenario/draw_with_hands_held/post_spawn()
+	var/obj/item/storage/backpack/bag = bot.back
+	pen = new(bag || bot)
+	for(var/obj/item/I in bot.held_items)
+		qdel(I)
+	bot.put_in_l_hand(new /obj/item/crowbar(bot))
+	bot.put_in_r_hand(new /obj/item/wrench(bot))
+	bot.Paralyze(10 SECONDS)
+
+/datum/bot_scenario/draw_with_hands_held/make_goal()
+	return null
+
+/datum/bot_scenario/draw_with_hands_held/check()
+	if(!drawn)
+		drawn = TRUE
+		log_line("pen in [pen.loc], hands [english_list(bot.held_items, "empty")]")
+		var/got = brain.ready_in_hand(pen)
+		log_line("ready_in_hand: [got], pen in [pen.loc], hands [english_list(bot.held_items, "empty")]")
+		return BOT_GYM_PENDING
+	if(isturf(pen.loc))
+		fail_reason = "the pen is on the floor at [bot_coord(pen.loc)]"
+		return BOT_GYM_FAIL
+	if(pen in bot.GetAllContents())
+		return BOT_GYM_PASS
+	fail_reason = "the pen is in [pen.loc]"
+	return BOT_GYM_FAIL
+
+/// The fire takes the jumpsuit and the belt with it, mid-fight, the jaunter on the belt: picked straight back up. Left on the floor until it
+/// wanted a medipen, a hunter backed off on foot at 20 health without its jaunter, and the drake caught it (Bot Shift route1 run1, Charlie
+/// Vasquez). The jaunt itself can't be tried here: a jaunter doesn't work in reserved space, where the arenas are.
+/datum/bot_scenario/duty/drake_hunt/belt_burnt
+	name = "capstone 1, the jaunter: the belt with the jaunter falls mid-fight, the miner picks it straight back up"
+	desc = "The geared miner, a jaunter on its webbing and a medipen in its bag. Once it's fighting the drake its belt falls at its feet (the jumpsuit burnt away). It has the belt back within four seconds."
+	time_limit = 60 SECONDS
+	ladder_only = FALSE
+	var/dropped_at = 0
+	var/obj/item/belt
+
+/datum/bot_scenario/duty/drake_hunt/belt_burnt/post_spawn()
+	..()
+	var/obj/item/storage/belt/webbing = bot.belt
+	for(var/obj/item/reagent_containers/hypospray/medipen/P in webbing)
+		qdel(P)
+	new /obj/item/wormhole_jaunter(webbing)
+	new /obj/item/reagent_containers/hypospray/medipen/survival(bot.back || webbing) //the kit check wants one: in the bag, not on the belt
+
+/datum/bot_scenario/duty/drake_hunt/belt_burnt/check()
+	if(bot.stat == DEAD)
+		fail_reason = "died"
+		return BOT_GYM_FAIL
+	if(!dropped_at)
+		for(var/line in transcript)
+			if(findtext(line, "fighting it"))
+				dropped_at = world.time
+				belt = bot.belt
+				bot.dropItemToGround(belt)
+				log_line("the belt falls at its feet: [belt] at [bot_coord(get_turf(belt))]")
+				break
+		return BOT_GYM_PENDING
+	if(!QDELETED(belt) && (belt in bot.GetAllContents()))
+		log_line("the belt's back on it after [(world.time - dropped_at) / 10] s")
+		return BOT_GYM_PASS
+	if(world.time > dropped_at + 4 SECONDS)
+		fail_reason = "the belt's still at [QDELETED(belt) ? "nowhere" : bot_coord(get_turf(belt))] after four seconds"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// ready_in_hand() (bot_human.dm) for something inside what the other hand holds: that hand keeps hold of it. A drake hunter with its
+/// accelerator in one hand and its belt (picked up off the floor) in the other set the belt down to free a hand for the jaunter in it, and
+/// died by the drake (Bot Shift route4, Pat Holloway).
+/datum/bot_scenario/draw_from_held_belt
+	name = "items: the accelerator in one hand and a belt in the other, the jaunter on the belt comes out into a hand, the belt kept"
+	desc = "A miner holds its accelerator and its webbing, a jaunter in the webbing. It takes the jaunter in hand. The webbing stays with it, not set down on the floor."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/obj/item/wormhole_jaunter/jaunter
+	var/obj/item/storage/belt/mining/webbing
+	var/drawn = FALSE
+
+/datum/bot_scenario/draw_from_held_belt/post_spawn()
+	for(var/obj/item/I in bot.held_items)
+		qdel(I)
+	if(bot.back)
+		qdel(bot.back) //no room in a bag for the belt (the hunter's was full): set down, if it goes anywhere
+	for(var/obj/item/I in list(bot.l_store, bot.r_store, bot.belt, bot.wear_id))
+		qdel(I)
+	if(bot.w_uniform)
+		qdel(bot.w_uniform) //burnt away, as in the fight: nothing for a belt to hang from
+	webbing = new(get_turf(bot))
+	jaunter = new(webbing)
+	bot.put_in_l_hand(new /obj/item/gun/energy/kinetic_accelerator(bot))
+	bot.put_in_r_hand(webbing)
+	if(bot.get_active_held_item() != webbing)
+		bot.swap_hand() //the belt in the hand it was just picked up with, as in the fight
+
+/datum/bot_scenario/draw_from_held_belt/make_goal()
+	return null
+
+/datum/bot_scenario/draw_from_held_belt/check()
+	if(!drawn)
+		drawn = TRUE
+		var/got = brain.ready_in_hand(jaunter)
+		log_line("ready_in_hand: [got], jaunter in [jaunter.loc], webbing in [webbing.loc], hands [english_list(bot.held_items, "empty")]")
+		return BOT_GYM_PENDING
+	if(isturf(webbing.loc))
+		fail_reason = "the webbing's on the floor"
+		return BOT_GYM_FAIL
+	if(bot.is_holding(jaunter))
+		return BOT_GYM_PASS
+	fail_reason = "the jaunter's in [jaunter.loc]"
+	return BOT_GYM_FAIL
+
+/// warm_up_from_frost() (goals/lavaland_gear.dm): frozen by a watcher's blast, a survival medipen out of the bag. A raider walked on frozen and
+/// died with two in her bag (Bot Shift route4 run1, Shay Okonkwo).
+/datum/bot_scenario/frozen_by_watcher
+	name = "mining: frozen by a watcher's blast, the miner uses a survival medipen from its bag"
+	desc = "A miner with a survival medipen in its bag is chilled to 80 K, as a watcher's freezing blast does. It injects the pen."
+	job = "Shaft Miner"
+	time_limit = 15 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/obj/item/reagent_containers/hypospray/medipen/survival/pen
+
+/datum/bot_scenario/frozen_by_watcher/post_spawn()
+	pen = new(bot.back || get_turf(bot))
+	bot.bodytemperature = 80
+
+/datum/bot_scenario/frozen_by_watcher/make_goal()
+	return null
+
+/datum/bot_scenario/frozen_by_watcher/check()
+	if(bot.reagents?.has_reagent(/datum/reagent/medicine/leporazine))
+		log_line("leporazine in it at [round(bot.bodytemperature)] K")
+		return BOT_GYM_PASS
+	if(bot.stat == DEAD)
+		fail_reason = "died"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING

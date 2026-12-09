@@ -101,16 +101,30 @@
 		return FALSE
 	use_a_working_hand()
 	var/held_before = paced ? held_item_count() : 0
+	// Out of something held in one hand (a belt picked up off the floor, a box): that hand keeps hold of it, and the other's the one freed.
+	// Freed the other way, a drake hunter set its belt down on the floor to jaunt out, with the jaunter still in it, and died by the drake
+	// (Bot Shift route4, Pat Holloway, 2026-12-09).
+	var/obj/item/held_holder
+	for(var/obj/item/held in owner.held_items)
+		if(held != I && (I in held.GetAllContents()))
+			held_holder = held
+			break
+	if(held_holder && owner.get_active_held_item() == held_holder && other_hand_works())
+		owner.swap_hand()
 	if(owner.get_active_held_item() && !owner.get_inactive_held_item() && other_hand_works())
 		owner.swap_hand() //the other hand is free - use it rather than putting something away
 	// The tank it breathes from stays in hand, and the other hand's load is what goes (tidy_hands() keeps it too): in the bag, or on the
 	// floor, the valve's cut off. A Shaft Miner with its belt and pockets full, its oxygen tank in one hand and a looted spear in the other,
 	// put the tank away to draw its pickaxe for each rock on the way to a ruin, couldn't breathe, took it out and opened it again: 408
 	// times in one trip (Bot Shift fin1205c run9, Remy Thackeray).
-	else if(owner.internal && owner.get_active_held_item() == owner.internal && owner.get_inactive_held_item() && owner.get_inactive_held_item() != I && other_hand_works())
+	else if(owner.internal && owner.get_active_held_item() == owner.internal && owner.get_inactive_held_item() && owner.get_inactive_held_item() != I && owner.get_inactive_held_item() != held_holder && other_hand_works())
 		owner.swap_hand()
 	if(owner.get_active_held_item())
 		stow_item(owner.get_active_held_item())
+	// Nowhere to put the other hand's load: that goes down for a moment, not the belt the thing's coming out of (free_hand_for() would
+	// pick the belt, the other hand's)
+	if(held_holder && owner.get_active_held_item() && owner.get_active_held_item() != held_holder && (held_holder in owner.held_items))
+		set_down(owner.get_active_held_item())
 	if(owner.get_active_held_item())
 		free_hand_for(I) //last resort: the verified stow-or-set-down path
 	// Something let go of this instant, here or by the caller (botany_ready() puts the other tools away first, which this didn't count: 57 of 140
@@ -122,6 +136,17 @@
 			holder = holder.loc
 		if(QDELETED(I) || (holder != owner && get_dist(owner, get_turf(I)) > 1) || on_another(I))
 			return FALSE //gone, out of reach by now, or somebody else has it
+	// No hand that will take it (both still full, an arm that holds nothing): it stays where it is. put_in_hands() drops what it can't put in
+	// a hand at the feet, and a drake hunter's medipen went from its bag to the floor that way, both hands full and badly hurt, the one heal it
+	// had gone when it needed it (Bot Shift ground1 run2, Jean Kovac, 2026-12-09).
+	var/free_hand = FALSE
+	for(var/i in 1 to length(owner.held_items))
+		if(owner.can_put_in_hand(I, i))
+			free_hand = TRUE
+			break
+	if(!free_hand)
+		bot_log_verbose(src, "ready_in_hand: no hand free to take [I] (holding [english_list(owner.held_items, "nothing")])")
+		return FALSE
 	if(!owner.put_in_active_hand(I))
 		if(!owner.put_in_hands(I))
 			return FALSE
