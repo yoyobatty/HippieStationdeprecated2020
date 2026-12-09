@@ -17,7 +17,7 @@
 /// How long it stays down there.
 #define BOT_EXPLORE_TRIP (12 MINUTES)
 /// How far from the dock it walks to a ruin.
-#define BOT_EXPLORE_RANGE 110 //routes stop at 250 steps, and most ruins further out are behind rock nobody digs through yet
+#define BOT_EXPLORE_RANGE 200 //the walk out is planned over the whole level (ground_plan(), foundation/atlas_ground.dm); nearest first
 /// Things it brings back before it calls it a haul.
 #define BOT_EXPLORE_HAUL 5
 /// Looks, a second apart, an explorer gives itself to get up after the shuttle lands before the round goes on.
@@ -267,8 +267,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 				nearest = R
 		candidates -= nearest
 		var/turf/spot = bot_ruin_spot(nearest)
-		// With a pick, the rock between is no obstacle: it's dug through on the way (head_for_ruin), the way a miner tunnels.
-		if(spot && (find_carried_tool(/obj/item/pickaxe) || can_walk_lawfully_to(spot)))
+		// With a pick or the accelerator, the rock between is no obstacle: it's dug through on the way (head_for_ruin), the way a miner tunnels.
+		if(spot && (ground_dig_cost() || can_walk_lawfully_to(spot)))
 			return nearest
 		bot_log(src, "can't get to [nearest.ruin_template?.name || "a ruin"] at [bot_coord(get_turf(nearest))] on foot ([spot ? "no way there" : "nowhere to stand in it"])")
 		GLOB.bot_ruins_explored[nearest] = TRUE //nobody's getting in there on foot
@@ -328,6 +328,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 
 /// Where a find goes: an atom to take it to, or null to keep it.
 /datum/bot_brain/proc/spoil_destination(obj/item/I)
+	if(bot_chest_loot(I) && !istype(I, /obj/item/disk))
+		return null //out of a necropolis chest: the finder's, to wear and use (goals/lavaland_gear.dm)
 	if(istype(I, /obj/item/stack/sheet/mineral) || istype(I, /obj/item/stack/ore) || istype(I, /obj/item/stack/spacecash) || istype(I, /obj/item/coin))
 		return cargo_shuttle_floor() || nearest_desk_in(/area/quartermaster)
 	if(istype(I, /obj/item/circuitboard) || istype(I, /obj/item/disk))
@@ -504,7 +506,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 /// what's open, and the last few tiles by the ordinary route in. Lavaland's ruins sit in rock or out past the routes' reach (they
 /// stop at 250 steps); every one the explorers tried by route alone was out of it.
 /datum/bot_step/paced/head_for_ruin
-	max_clicks = 400
+	max_clicks = 900 //a planned walk right across Lavaland, with the digging: a click a second or so
 	/// For a walk out across Lavaland that isn't an explorer's trip (goals/megafauna.dm trek_to): the trip clock doesn't end it
 	var/any_errand = FALSE
 	var/stuck = 0
@@ -519,6 +521,21 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	/// How near the target counts as there when the walk ends: a ruin is looked over from six tiles off; a trek (goals/megafauna.dm
 	/// trek_to) is to the spot itself
 	var/arrive_within = 6
+	/// The way worked out over the whole level (ground_plan(), foundation/atlas_ground.dm), from where it stood: turfs, one step apart
+	var/list/plan
+	/// Where along the plan it is
+	var/plan_at = 1
+	/// A plan being worked out (it takes a moment, async)
+	var/planning = FALSE
+	/// Plans made this walk: a new one each time the ground isn't what the last one said
+	var/plans_made = 0
+	/// No plan found a way, or the plans ran out: the walk goes on as before, straight at it
+	var/plan_failed = FALSE
+	/// Looks in a row the plan's next step wouldn't take
+	var/plan_stuck = 0
+	/// Steps by hand along the plan before the ordinary route's asked again: after one that found no way (a no-way remembered from before a
+	/// door opened), asked again at every step it walked out of the room searching for nothing (gym, blockers ruin_walk_stale_no_way)
+	var/hand_steps = 0
 
 /datum/bot_step/paced/head_for_ruin/start(datum/bot_brain/bot)
 	stuck = 0
@@ -526,6 +543,13 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	look_in = 0
 	near_tries = 0
 	trodden = list()
+	plan = null
+	plan_at = 1
+	planning = FALSE
+	plans_made = 0
+	plan_failed = FALSE
+	plan_stuck = 0
+	hand_steps = 0
 	var/turf/spot = get_turf(bot.current_goal?.target)
 	return spot && bot.owner.z == spot.z
 
@@ -552,6 +576,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	if(get_dist(here, spot) <= 6 && near_tries++ < 2 && bot.pursue(spot, "follow", force = TRUE))
 		wait_for = 10
 		return TRUE
+	// Further off, along the way worked out over the whole level: round the lava and through the rock where that's shorter
+	if(get_dist(here, spot) > arrive_within && !plan_failed && follow_plan(bot, here, spot))
+		return TRUE
 	// Out of the shuttle and the outpost, round a wall, along a path: as far as the ground goes towards it, before the pick comes out.
 	// Every explorer stood at the shuttle's console with its walls on all sides and called it "no way on".
 	// A look that found no way to the ground it saw is followed by a few steps by hand before the next. Looking again after every one, a
@@ -576,36 +603,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		if(!next || bot_turf_is_deadly(next) || istype(next, /turf/closed/mineral/gibtonite))
 			continue
 		if(ismineralturf(next))
-			// No pick: the accelerator, as a miner tunnels with it, a bolt into the rock (it breaks it the way it breaks a goliath's hide)
-			if(!pick)
-				var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
-				if(!KA || !bot.ready_in_hand(KA))
-					continue
-				bot.beat_after_fresh_pickup() //drawn from the bag this instant: a beat before the shot (it fired in the draw's instant)
-				if(KA.can_shoot() && H.is_holding(KA) && ismineralturf(next))
-					H.face_atom(next)
-					H.changeNext_move(CLICK_CD_RANGE)
-					bot.telemetry_clicked(next)
-					INVOKE_ASYNC(KA, TYPE_PROC_REF(/obj/item/gun, afterattack), next, H, FALSE, null)
-				wait_for = 5
-				stuck = 0
-				looked = FALSE
-				look_in--
+			if(dig_into(bot, next, pick))
 				return TRUE
-			if(!bot.ready_in_hand(pick) || !bot.use_tool_on(pick, next))
-				bot_log_verbose(bot, "head_for_ruin: [pick] wouldn't dig [next] at [bot_coord(next)] (in hand: [H.get_active_held_item()])")
-				continue
-			// Into the gap it dug, as dig_out_ore does: the ordinary step after it wouldn't take it onto fresh-dug ground with Lavaland's
-			// thin air on it (bot_reachable_strict()), and it stood at the face it had just opened
-			var/turf/dug = locate(next.x, next.y, next.z)
-			bot_log_verbose(bot, "head_for_ruin: dug at [bot_coord(dug)] ([dug])")
-			if(!ismineralturf(dug) && H.Adjacent(dug))
-				bot.bot_step_towards(dug)
-			wait_for = rand(3, 6)
-			stuck = 0
-			looked = FALSE
-			look_in--
-			return TRUE
+			continue
 		// Not back over ground it has been over twice already. With lava ahead and to the side, the best step from each of two tiles
 		// was the other: two explorers paced the same two tiles at the edge of a lava river for most of a minute, and one burned to
 		// death there.
@@ -633,6 +633,145 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		return FALSE
 	wait_for = 10
 	return TRUE
+
+/// A tile of rock in the way dug into, and the step into the gap: the pick, or with none the accelerator, a bolt into the rock (it breaks it the
+/// way it breaks a goliath's hide). TRUE if it did something about it.
+/datum/bot_step/paced/head_for_ruin/proc/dig_into(datum/bot_brain/bot, turf/next, obj/item/pickaxe/pick)
+	var/mob/living/carbon/human/H = bot.owner
+	if(!pick)
+		var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+		if(!KA || !bot.ready_in_hand(KA))
+			return FALSE
+		bot.beat_after_fresh_pickup() //drawn from the bag this instant: a beat before the shot (it fired in the draw's instant)
+		if(KA.can_shoot() && H.is_holding(KA) && ismineralturf(next))
+			H.face_atom(next)
+			H.changeNext_move(CLICK_CD_RANGE)
+			bot.telemetry_clicked(next)
+			INVOKE_ASYNC(KA, TYPE_PROC_REF(/obj/item/gun, afterattack), next, H, FALSE, null)
+		wait_for = 5
+		stuck = 0
+		looked = FALSE
+		look_in--
+		return TRUE
+	if(!bot.ready_in_hand(pick) || !bot.use_tool_on(pick, next))
+		bot_log_verbose(bot, "head_for_ruin: [pick] wouldn't dig [next] at [bot_coord(next)] (in hand: [H.get_active_held_item()])")
+		return FALSE
+	// Into the gap it dug, as dig_out_ore does: the ordinary step after it wouldn't take it onto fresh-dug ground with Lavaland's
+	// thin air on it (bot_reachable_strict()), and it stood at the face it had just opened
+	var/turf/dug = locate(next.x, next.y, next.z)
+	bot_log_verbose(bot, "head_for_ruin: dug at [bot_coord(dug)] ([dug])")
+	if(!ismineralturf(dug) && H.Adjacent(dug))
+		bot.bot_step_towards(dug)
+	wait_for = rand(3, 6)
+	stuck = 0
+	looked = FALSE
+	look_in--
+	return TRUE
+
+/// One look along the plan (ground_plan(), foundation/atlas_ground.dm): the plan worked out first, then the ordinary route as far along it
+/// as the ground stays open, the rock dug where it says rock, and a new plan when the ground ahead isn't what it said. FALSE when there's no
+/// plan to follow: the walk goes on straight at it, as before.
+/datum/bot_step/paced/head_for_ruin/proc/follow_plan(datum/bot_brain/bot, turf/here, turf/spot)
+	var/mob/living/carbon/human/H = bot.owner
+	if(planning)
+		wait_for = 5
+		return TRUE
+	if(!plan)
+		if(plans_made >= 4)
+			plan_failed = TRUE
+			bot_log(bot, "GROUND: four plans to [bot_coord(spot)] and still no way along them - straight at it")
+			return FALSE
+		plans_made++
+		planning = TRUE
+		INVOKE_ASYNC(src, PROC_REF(make_plan), bot, here, spot)
+		wait_for = 5
+		return TRUE
+	// Where along it: on it, or a tile off it (the route along an open stretch cuts corners)
+	var/at = plan.Find(here, plan_at)
+	if(!at)
+		var/best_dist = 3
+		for(var/i in max(1, plan_at - 4) to min(length(plan), plan_at + 40))
+			var/dist = get_dist(here, plan[i])
+			if(dist < best_dist || (dist == best_dist && at && i > at))
+				best_dist = dist
+				at = i
+		if(!at)
+			bot_log_verbose(bot, "GROUND: off the plan at [bot_coord(here)] - a new one")
+			plan = null
+			wait_for = 2
+			return TRUE
+		if(get_dist(here, plan[at]) >= 1 && !bot.pursuing_kind)
+			// Back on to it
+			if(bot.bot_step_towards(plan[at]))
+				wait_for = rand(2, 4)
+				return TRUE
+	plan_at = at
+	if(plan_at >= length(plan))
+		plan_failed = TRUE //its end: the near tile (ground_plan()'s near), the rest is the walk's own business
+		return FALSE
+	var/turf/next = plan[plan_at + 1]
+	var/kind = ground_kind_now(next)
+	if(kind == GROUND_ROCK)
+		if(get_dist(here, next) > 1)
+			plan = null
+			wait_for = 2
+			return TRUE
+		if(dig_into(bot, next, bot.find_carried_tool(/obj/item/pickaxe)))
+			plan_stuck = 0
+			return TRUE
+		plan_failed = TRUE //nothing to dig with that will
+		return FALSE
+	if(kind == GROUND_BLOCKED && next != spot)
+		bot_log_verbose(bot, "GROUND: [next] at [bot_coord(next)] isn't the way it was - a new plan")
+		plan = null
+		wait_for = 2
+		return TRUE
+	// As far along it as the ground stays open, by the ordinary route (up to twenty tiles on)
+	var/far = plan_at + 1
+	for(var/j in plan_at + 2 to min(plan_at + 20, length(plan)))
+		if(ground_kind_now(plan[j]) != GROUND_OPEN)
+			break
+		far = j
+	if(far > plan_at + 2 && hand_steps <= 0)
+		if(bot.pursue(plan[far], "follow", force = TRUE))
+			plan_stuck = 0
+			wait_for = 10
+			return TRUE
+		hand_steps = 5
+	// A step by hand
+	if(here.bot_reachable_strict(H, next, H.get_idcard(TRUE), TRUE) && bot.bot_step_towards(next))
+		plan_stuck = 0
+		hand_steps--
+		wait_for = rand(2, 4)
+		return TRUE
+	// A shut door in the way: the bump opens it
+	var/obj/machinery/door/shut = locate() in next
+	if(shut && (shut.density || shut.operating) && plan_stuck < 3)
+		plan_stuck++
+		bot.bot_step_towards(next)
+		wait_for = 10
+		return TRUE
+	if(++plan_stuck > 4)
+		bot_log_verbose(bot, "GROUND: stuck at [bot_coord(here)] on the plan - a new one")
+		plan_stuck = 0
+		plan = null
+	wait_for = 5
+	return TRUE
+
+/// Works the plan out (async: a plan across the level sleeps), from where it stood to the spot.
+/datum/bot_step/paced/head_for_ruin/proc/make_plan(datum/bot_brain/bot, turf/from, turf/spot)
+	var/list/got = ground_plan(from, spot, bot.ground_dig_cost(), arrive_within)
+	planning = FALSE
+	if(QDELETED(bot.owner))
+		return
+	plan_at = 1
+	plan_stuck = 0
+	if(!got)
+		plan_failed = TRUE
+		bot_log(bot, "GROUND: no way across to [bot_coord(spot)] from [bot_coord(from)] ([GLOB.ground_plan_last])")
+		return
+	plan = got
+	bot_log(bot, "GROUND: a way to [bot_coord(spot)]: [length(got) - 1] steps, [ground_plan_rock(got)] of them rock ([GLOB.ground_plan_last])")
 
 /// Standing in the tile of a full window, set down there (a swarmer put a miner in one in the Mining Station's Port Wing, and it was stranded
 /// thirty-four minutes: Bot Shift batch bm5_after_1 run7): the route search reads the pane as shut from both sides, going and coming, so

@@ -45,6 +45,8 @@
 			continue
 		if(T in view(BOT_SIGHT_RANGE + 2, owner))
 			LAZYSET(tendrils_seen, REF(T), TRUE)
+			bot_log(src, "TENDRIL: saw one at [bot_coord(get_turf(T))], [get_dist(owner, T)] tiles off")
+			bot_tally("tendrils seen")
 
 /// The nearest necropolis tendril within 35 tiles that this miner has seen and hasn't tried in the last 15 minutes (needs an accelerator), or
 /// null. Seen: a miner doesn't know where a tendril is behind the rock. Every tendril on the level within 35 tiles was known to the duty, and
@@ -349,11 +351,15 @@
 				if(bot.try_pickup_target(I, TRUE))
 					bot.stow_item(I)
 					got += I.name
+					// The finder's (goals/lavaland_gear.dm: worn, fitted or used, not handed in), and seen when it gets home
+					LAZYADD(bot.spoils, WEAKREF(I))
+					I.AddComponent(/datum/component/bot_boss_loot, "tendril")
 			bot_log(bot, "CAPSTONE: necropolis chest off a tendril: [length(got) ? english_list(got) : "nothing I could carry"]")
 			bot.telemetry_event("capstone", list("what" = "necropolis chest", "loot" = english_list(got)))
 			bot_tally("necropolis chests opened")
 			if(length(got))
 				bot_say(H, pick(";Tendril's down. Got the chest.", ";Necropolis chest! [got[1]]."))
+				addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, gear_up_from_loot)), rand(3, 6) SECONDS) //a look at it and on with it
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
 

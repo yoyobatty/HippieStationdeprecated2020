@@ -260,6 +260,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		bot.mining_home_said = null //nothing sends it up now: the next reason is a new trip home, and said
 		if(bot.megafauna_hunter() && (bot.try_mining_points() || bot.megafauna_errand())) //goals/megafauna.dm: the outpost's vendor, then the GPS and the hunt
 			return TRUE
+		// A tendril it has seen, between loads as well: the duty's own look comes only when it's at its ease, and a miner's always at a rock
+		// face. No raid started in seven Bot Shifts (ground1, route1, route2, 2026-12-09) and with none, no necropolis chest and no gear out of one.
+		var/datum/bot_duty/tendril_raid/raid = bot_duty_of(/datum/bot_duty/tendril_raid)
+		if(raid?.try_start(bot))
+			return TRUE
 		return bot.assign_goal(new /datum/bot_goal/mine_ore())
 	if(!is_station_level(bot.my_z()))
 		return FALSE
@@ -407,6 +412,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// move until their tanks ran out.
 /datum/bot_brain/proc/mind_fauna()
 	if((on_lavaland() || gym_run) && !in_mech())
+		if(dying_escape()) //goals/lavaland_gear.dm: the immortality talisman, when it's going badly
+			return
+		if(warm_up_from_frost()) //goals/lavaland_gear.dm: a watcher's freezing blast, the survival pen's leporazine
+			return
 		if(dodge_tentacles())
 			return
 		note_megafauna() //goals/megafauna.dm: where a boss was seen
@@ -775,6 +784,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	return list(S)
 
 /datum/bot_goal/ride_mining_shuttle/on_success(datum/bot_brain/bot)
+	if(istype(bot.suspended_goal, /datum/bot_goal/travel_to))
+		return //a hop of a longer trip (foundation/atlas_levels.dm): that goes on from here
 	bot.continue_mining_round()
 
 /// No way back to the shuttle by any path it knows, out on Lavaland: the long way home over the rock (dig_out_for_air(), refill_internals.dm),

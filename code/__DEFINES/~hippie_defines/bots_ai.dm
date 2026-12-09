@@ -132,3 +132,7 @@
 /// The longest a chemist waits its turn at a chem machine (the heater, the pressure chamber, the ChemMaster) somebody else is working, before it
 /// takes their beaker out and sets it down on the side (goals/chem_lab.dm, goals/synthesize_medicine.dm).
 #define BOT_CHEM_QUEUE_WAIT (90 SECONDS)
+// The ground planner (foundation/atlas_ground.dm): what a tile is to somebody crossing it on foot with a pick
+#define GROUND_OPEN 1
+#define GROUND_ROCK 2
+#define GROUND_BLOCKED 3

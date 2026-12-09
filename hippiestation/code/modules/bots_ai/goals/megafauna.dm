@@ -145,8 +145,8 @@
 		return "a damage mod"
 	if(!healing_pen())
 		return "a medipen"
-	if(!istype(owner.wear_suit, /obj/item/clothing/suit/hooded/explorer) && !istype(owner.wear_suit, /obj/item/clothing/suit/space/hardsuit/mining))
-		return "a suit"
+	if(!istype(owner.wear_suit, /obj/item/clothing/suit/hooded/explorer) && !istype(owner.wear_suit, /obj/item/clothing/suit/space/hardsuit) && !istype(owner.wear_suit, /obj/item/clothing/suit/space/hostile_environment))
+		return "a suit" //an explorer suit, or better: a hardsuit out of a chest (goals/lavaland_gear.dm)
 	// Air for the walk there, the fight and the walk back: a miner set off after a drake 200 tiles away on 87 kPa, turned back for air
 	// and suffocated aboard the shuttle (mf3 run6)
 	var/obj/item/tank/internals/tank = owner.internal || find_carried_tool(/obj/item/tank/internals)
@@ -154,15 +154,16 @@
 		return "air in its tank"
 	return null
 
-/// The boss it means to go after, and where it was last seen: one it saw or heard of, alive, on this level, not rested.
-/datum/bot_brain/proc/megafauna_to_hunt()
+/// The boss it means to go after, and where it was last seen: one it saw or heard of, alive, on this level, not rested. `any_level`: one
+/// on a mining level wherever the bot is (the way back down after it, megafauna_errand()).
+/datum/bot_brain/proc/megafauna_to_hunt(any_level = FALSE)
 	for(var/key in megafauna_seen)
 		var/list/seen = megafauna_seen[key]
 		var/mob/living/M = locate(key)
 		if(!istype(M) || M.stat == DEAD || world.time > seen[2] + BOT_MEGAFAUNA_MEMORY)
 			megafauna_seen -= key
 			return null //once round the list per look, to keep it short
-		if(!bot_huntable_megafauna(M) || M.z != owner.z || LAZYACCESS(megafauna_rests, key) > world.time)
+		if(!bot_huntable_megafauna(M) || (any_level ? !is_mining_level(M.z) : M.z != owner.z) || LAZYACCESS(megafauna_rests, key) > world.time)
 			continue
 		if(gym_run && get_area(M) != get_area(owner))
 			continue
@@ -190,10 +191,12 @@
 /// (goals/mining.dm), since a miner's always at a rock face and the duty seldom gets a look in. TRUE if it's off to do one.
 /datum/bot_brain/proc/megafauna_errand()
 	var/datum/bot_brain/bot = src
-	if((!bot.on_lavaland() && !bot.gym_run) || bot.megafauna_loot_home)
+	if(bot.megafauna_loot_home)
 		return FALSE
 	if(!bot.megafauna_hunter() || bot.owner.health < bot.owner.maxHealth * 0.9 || bot.has_pressing_need() || bot_going_home_soon())
 		return FALSE
+	if(!bot.on_lavaland() && !bot.gym_run)
+		return bot.back_down_after_megafauna()
 	var/mob/living/M = bot.megafauna_to_hunt()
 	if(!M)
 		// Nothing seen yet: a GPS off the outpost's rack, as a miner going after one takes, to find it on the screen
@@ -214,6 +217,33 @@
 		return FALSE
 	LAZYSET(bot.megafauna_rests, REF(M), world.time + BOT_MEGAFAUNA_REST)
 	return bot.assign_goal(new /datum/bot_goal/megafauna_hunt(M))
+
+/// Up on the station with a boss it knows of still alive down there (jaunted out of the fight, home to heal or restock): back down after
+/// it, by the level router (travel_to, foundation/atlas_levels.dm), with its kit. Before the router a hunter that jaunted out of a drake
+/// fight to the station never went back for it. TRUE if it's on its way.
+/datum/bot_brain/proc/back_down_after_megafauna()
+	var/mob/living/M = megafauna_to_hunt(TRUE)
+	if(!M)
+		return FALSE
+	var/key = REF(M)
+	var/list/seen = LAZYACCESS(megafauna_seen, key)
+	var/turf/spot = seen && seen[1]
+	if(!spot)
+		return FALSE
+	var/short = megafauna_kit_short()
+	if(short)
+		bot_log(src, "MEGAFAUNA: not going back down after [M] without [short]")
+		LAZYSET(megafauna_rests, key, world.time + 3 MINUTES)
+		return FALSE
+	if(!level_route_to(spot))
+		LAZYSET(megafauna_rests, key, world.time + 3 MINUTES)
+		return FALSE
+	LAZYSET(megafauna_rests, key, world.time + 3 MINUTES) //the hunt itself rests it when it starts down there
+	bot_log(src, "MEGAFAUNA: going back down after [M], last seen at [bot_coord(spot)]")
+	bot_tally("hunters going back down for a boss")
+	var/datum/bot_goal/travel_to/T = new(spot, "going back down after the [M.name]")
+	T.level_only = TRUE
+	return assign_goal(T)
 
 // ---------------------------------------------------------------------------------------------
 // The hunt
@@ -300,6 +330,8 @@
 	var/list/chest_held
 	/// What it had on its belt and ID slots at the start (weakref -> slot), to pick up if the fire takes the jumpsuit off it
 	var/list/kit_worn
+	/// When it next reaches for its belt on the floor (fight())
+	var/next_regrab = 0
 	var/boss_health_at_start = 0
 
 /datum/bot_goal/megafauna_hunt/New(mob/living/simple_animal/hostile/megafauna/dragon/M)
@@ -655,6 +687,19 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		bot_say(H, pick(";DRAKE'S DOWN!", ";Got the ash drake!", "Yes! YES!"))
 		step.stage = "loot"
 		return step.again(bot, 1 SECONDS)
+	// Its belt on the floor at its feet (the fire took the jumpsuit it hung from): picked straight back up, the jaunter and the pens in it.
+	// Left there until it wanted a pen, a hunter that had bought a jaunter backed off on foot at 20 health without it, and the drake caught
+	// it (Bot Shift route1 run1, Charlie Vasquez, 2026-12-09).
+	if(world.time >= next_regrab && !H.incapacitated())
+		for(var/datum/weakref/ref as anything in kit_worn)
+			var/obj/item/fallen = ref.resolve()
+			if(!fallen || !isturf(fallen.loc) || get_dist(H, fallen) > 1)
+				continue
+			next_regrab = world.time + 2 SECONDS
+			if(bot.try_pickup_target(fallen, TRUE))
+				bot_log(bot, "MEGAFAUNA: grabbed [fallen] off the floor")
+				return step.again(bot, 2)
+			break
 	// Going badly: the medipen first, then out of it
 	// The survival pen is for both: its leporazine brings the heat down (the suit keeps the flames off, not all the heat)
 	if((H.health < H.maxHealth * BOT_MEGAFAUNA_PEN_AT || (H.on_fire && H.bodytemperature > BODYTEMP_HEAT_DAMAGE_LIMIT + 40)) && world.time >= next_pen)
@@ -1106,6 +1151,63 @@ GLOBAL_LIST_EMPTY(bot_boss_loot)
 		if(is_mining_level(M.z) && M.stat != DEAD)
 			bosses += "[M.name] at [M.x],[M.y]"
 	shift.note("megafauna on Lavaland: [english_list(bosses, "none")]")
+	if(world.params["bot-megafauna"] == "2")
+		back_from_a_trip()
+
+/// bot-megafauna=2: the first hunter starts on the station as if back from a trip down, kitted out and knowing where a drake is (a GPS
+/// reading from before): the level router (travel_to, foundation/atlas_levels.dm) takes it back down to it (back_down_after_megafauna()).
+/datum/bot_shift_check/megafauna/proc/back_from_a_trip()
+	var/mob/living/simple_animal/hostile/megafauna/dragon/drake
+	for(var/mob/living/simple_animal/hostile/megafauna/dragon/D in GLOB.mob_living_list)
+		if(is_mining_level(D.z) && D.stat != DEAD && bot_huntable_megafauna(D))
+			drake = D
+			break
+	for(var/datum/bot_shift_member/member as anything in shift.members)
+		var/datum/bot_brain/B = member.brain
+		var/mob/living/carbon/human/H = member.body
+		if(!B || !H || member.job != "Shaft Miner" || !isturf(H.loc) || H.stat)
+			continue //on foot: one in a mech is at its own trip
+		if(!B.megafauna_hunter()) //the test's hunter: the first miner on foot, whoever it is
+			B.skill_override = max(B.get_skill(), 0.7)
+			B.nerve = max(B.nerve, 0.6)
+		// Up on the station by the mining office's shuttle console, if the check found it already down (the miners go down at round start)
+		if(B.on_lavaland())
+			var/obj/docking_port/stationary/home = SSshuttle.getDock("mining_home")
+			var/obj/machinery/computer/console = home && bot_mining_dock_console(home.z)
+			var/turf/by = console && get_step(console, console.dir)
+			if(!by || by.density)
+				by = console && get_turf(console)
+			if(by)
+				B.drop_goals("taken up to the station for the test")
+				H.forceMove(by)
+		var/obj/item/gun/energy/kinetic_accelerator/KA = B.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+		if(!KA)
+			KA = new(H.back || H.drop_location())
+		if(!bot_ka_mods(KA, /obj/item/borg/upgrade/modkit/damage))
+			var/obj/item/borg/upgrade/modkit/damage/mod = new(H)
+			mod.install(KA, H)
+		if(!B.healing_pen())
+			new /obj/item/reagent_containers/hypospray/medipen/survival(H.back || H.drop_location())
+		if(!istype(H.wear_suit, /obj/item/clothing/suit/hooded/explorer))
+			var/obj/item/clothing/suit/hooded/explorer/suit = new(H.drop_location())
+			if(H.wear_suit)
+				H.dropItemToGround(H.wear_suit)
+			H.equip_to_slot_or_del(suit, ITEM_SLOT_OCLOTHING)
+		if(drake)
+			LAZYSET(B.megafauna_seen, REF(drake), list(get_turf(drake), world.time))
+		shift.note("[member.name] starts on the station kitted out for a drake[drake ? ", knowing of [drake] at [drake.x],[drake.y]" : " (no drake on Lavaland)"]: [B.megafauna_kit_short() || "nothing short"]")
+		bot_log(B, "MEGAFAUNA: bot-megafauna=2: kitted out on the station[drake ? ", knowing of [drake] at [bot_coord(get_turf(drake))]" : ""]")
+		if(drake)
+			send_down(B, 0)
+		return
+
+/// The test's hunter goes by the router, not its mining round's ride (which would take it down as well): asked at its first free moment
+/datum/bot_shift_check/megafauna/proc/send_down(datum/bot_brain/B, tries)
+	if(QDELETED(B) || !B.owner || B.on_lavaland() || tries > 60)
+		return
+	if(B.state == BOT_STATE_WANDER && !B.current_goal && B.back_down_after_megafauna())
+		return
+	addtimer(CALLBACK(src, PROC_REF(send_down), B, tries + 1), 2 SECONDS)
 
 /datum/bot_shift_check/megafauna/poll()
 	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
@@ -1135,7 +1237,7 @@ GLOBAL_LIST_EMPTY(bot_boss_loot)
 /datum/bot_shift_check/megafauna/proc/loot_home()
 	. = 0
 	for(var/datum/component/bot_boss_loot/L as anything in GLOB.bot_boss_loot)
-		if(L.came_home)
+		if(L.came_home && L.boss_name != "tendril") //a tendril chest's (goals/necropolis.dm) isn't a boss's
 			.++
 
 /datum/bot_shift_check/megafauna/outcome()
