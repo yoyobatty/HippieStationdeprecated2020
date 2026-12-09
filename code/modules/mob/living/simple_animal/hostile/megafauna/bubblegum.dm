@@ -59,6 +59,7 @@ Difficulty: Hard
 	var/enrage_till = 0
 	var/enrage_time = 70
 	var/revving_charge = FALSE
+	var/turf/charge_to // hippie -- where the charge it's revving or on ends, for the bots that see it coming (bots_ai/goals/megafauna_bosses.dm)
 	gps_name = "Bloody Signal"
 	medal_type = BOSS_MEDAL_BUBBLEGUM
 	score_type = BUBBLEGUM_SCORE
@@ -176,6 +177,7 @@ Difficulty: Hard
 	if(!T)
 		return
 	new /obj/effect/temp_visual/dragon_swoop/bubblegum(T)
+	charge_to = T // hippie
 	charging = TRUE
 	revving_charge = TRUE
 	DestroySurroundings()
@@ -192,6 +194,7 @@ Difficulty: Hard
 	walk(src, 0) // cancel the movement
 	try_bloodattack()
 	charging = FALSE
+	charge_to = null // hippie
 
 /mob/living/simple_animal/hostile/megafauna/bubblegum/proc/get_mobs_on_blood()
 	var/list/targets = ListTargets()
@@ -375,7 +378,7 @@ Difficulty: Hard
 		if(!chargeat)
 			return
 		var/turf/place = locate(chargeat.x + cos(ang) * radius, chargeat.y + sin(ang) * radius, chargeat.z)
-		if(!place)
+		if(!place || place.density || isspaceturf(place)) // hippie -- never into rock or a wall: it stood stuck inside one, idle, the rest of the fight
 			continue
 		if(!nest || nest && nest.parent && get_dist(nest.parent, place) <= nest_range)
 			if(!srcplaced && useoriginal)

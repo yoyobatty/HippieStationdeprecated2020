@@ -33,6 +33,7 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	/obj/item/reagent_containers/hypospray/medipen/survival,
 	/obj/item/wormhole_jaunter,
 	/obj/item/borg/upgrade/modkit/cooldown,
+	/obj/item/hivelordstabilizer, //a core it takes off a legion keeps for the boss, not four minutes (goals/legion_cores.dm)
 	/obj/item/t_scanner/adv_mining_scanner,
 	/obj/item/storage/firstaid/brute,
 ))

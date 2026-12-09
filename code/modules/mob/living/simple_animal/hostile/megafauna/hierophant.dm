@@ -319,6 +319,8 @@ Difficulty: Hard
 		return
 	var/turf/T = get_turf(victim)
 	var/turf/source = get_turf(src)
+	if(!T || !source || (T.z != source.z && victim != spawned_beacon)) // hippie -- not after someone gone to another level: a miner that jaunted out mid blink_spam() had it blink onto the station after it
+		return
 	new /obj/effect/temp_visual/hierophant/telegraph(T, src)
 	new /obj/effect/temp_visual/hierophant/telegraph(source, src)
 	playsound(T,'sound/magic/wand_teleport.ogg', 200, 1)

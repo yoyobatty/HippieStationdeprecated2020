@@ -7,10 +7,12 @@
 	var/see_through = TRUE
 
 /obj/effect/portal/Initialize()
-	. = ..()
+	// The window first: tg's Initialize() links the portal (link_portal(), null for a jaunt tunnel), and the link fills the window. Made
+	// after, every jaunt tunnel threw on a null window and never opened, the jaunter gone (Bot Shift mfboss1 run8, 2026-12-09)
 	if(see_through)
 		vcontents = new
 		vis_contents += vcontents
+	. = ..()
 
 /obj/effect/portal/Destroy()
 	QDEL_NULL(vcontents)
@@ -18,8 +20,8 @@
 
 /obj/effect/portal/link_portal(obj/effect/portal/newlink)
 	. = ..()
-	if(see_through)
-		if(newlink)
+	if(see_through && vcontents)
+		if(newlink?.vcontents)
 			icon = 'hippiestation/icons/effects/portal.dmi'
 			set_emissive_glow(icon_state, alpha = PORTAL_GLOW_ALPHA) // the rim glows through the dark
 			vcontents.vis_contents.Cut()
@@ -36,9 +38,9 @@
 
 /obj/effect/portal/Move(atom/newloc, direct)
 	. = ..()
-	if(!see_through) // no window to show the other side in
+	if(!see_through || !vcontents) // no window to show the other side in
 		return
-	if(linked)
+	if(linked?.vcontents)
 		icon = 'hippiestation/icons/effects/portal.dmi'
 		set_emissive_glow(icon_state, alpha = PORTAL_GLOW_ALPHA) // the rim glows through the dark
 		vcontents.vis_contents.Cut()

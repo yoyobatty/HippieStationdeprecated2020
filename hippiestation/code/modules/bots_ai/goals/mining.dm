@@ -418,6 +418,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return
 		if(dodge_tentacles())
 			return
+		if(mind_cores()) //goals/legion_cores.dm: a core when it's hurt, serum into one, a fresh one picked up
+			return
 		note_megafauna() //goals/megafauna.dm: where a boss was seen
 		note_tendrils() //goals/necropolis.dm: and which tendrils it has seen
 		// A tentacle coming up under it is seen as it comes up (goliath_tentacle/Initialize() below), not left to this look
@@ -1227,6 +1229,12 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		return FALSE
 	if(istype(bot.current_goal, /datum/bot_goal/trek_to))
 		return FALSE //already on the long way back to the outpost, under whose roof the storm's kept off
+	// In a boss fight with the boss close: its blasts and bites kill in seconds, the ash in minutes. The hunt's own retreat takes it out;
+	// dropped for the storm, a hunter popped its capsule six tiles from the hierophant and burnt to death inside, not dodging a thing
+	// (Bot Shift mfboss1 run1, Jude Marlowe, 2026-12-09)
+	var/datum/bot_goal/megafauna_hunt/hunt = bot.current_goal
+	if(istype(hunt) && !QDELETED(hunt.boss) && hunt.boss.stat != DEAD && get_dist(bot.owner, hunt.boss) <= 12)
+		return FALSE
 	// Still running for it when the storm hits: the capsule, if it hasn't been tried.
 	return !istype(bot.current_goal, /datum/bot_goal/shelter_from_storm) || (storm.stage == MAIN_STAGE && storm != bot.capsule_tried_on && bot.find_carried_tool(/obj/item/survivalcapsule))
 
