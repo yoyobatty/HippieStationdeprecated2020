@@ -293,9 +293,11 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/mob/living/simple_animal/friendly/cat.dm (glide matches the step delay: hippiestation/code/modules/glide/glide_match.dm)
 ## code/modules/mob/living/simple_animal/friendly/dog.dm
 ## code/modules/mob/living/simple_animal/hostile/headcrab.dm
-## code/modules/mob/living/simple_animal/hostile/hostile.dm (GainPatience() on a mob being deleted; DestroyObjectsInDirection() looks only at dense machines and structures; FindHidden() with the target gone)
+## code/modules/mob/living/simple_animal/hostile/hostile.dm (GainPatience() on a mob being deleted; DestroyObjectsInDirection() looks only at dense machines and structures; FindHidden() with the target gone; MeleeAction() on a mob deleted while its move slept)
 ## code/modules/mob/living/simple_animal/hostile/jungle/leaper.dm
-## code/modules/mob/living/simple_animal/hostile/megafauna/bubblegum.dm (glide matches the step delay: hippiestation/code/modules/glide/glide_match.dm)
+## code/modules/mob/living/simple_animal/hostile/megafauna/megafauna.dm (devour() on a body already deleted)
+## code/modules/mob/living/simple_animal/hostile/megafauna/bubblegum.dm (glide matches the step delay: hippiestation/code/modules/glide/glide_match.dm; charge_to, where a charge ends, for the bots that see it coming; the hallucination charge skips walls and space, where it stuck itself)
+## code/modules/mob/living/simple_animal/hostile/megafauna/hierophant.dm (blink() won't follow a target to another map level: one that jaunted out mid blink_spam() brought it onto the station)
 ## code/modules/mob/living/simple_animal/hostile/megafauna/drake.dm (crush, fire line and lava fall spread a crowd over ticks; fire and landing hit a mech from their side; the fire arena counts a bot crewman as played, so it gets its safe tiles)
 ## code/modules/mob/living/simple_animal/hostile/wizard.dm (the exile implant goes in a list)
 ## code/modules/mob/living/simple_animal/hostile/retaliate/retaliate.dm (keyed enemies, Retaliate() once a second, allies told only new enemies)

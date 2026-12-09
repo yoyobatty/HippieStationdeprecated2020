@@ -723,6 +723,11 @@
 	// batch storm_after_1 (Corey Ishikawa and Sam Delacroix killed by it, Elliot Mbeki burned walking on into an ash storm).
 	if(!tank_running_out() && (istype(current_goal, /datum/bot_goal/run_from) || istype(current_goal, /datum/bot_goal/shelter_from_storm) || istype(current_goal, /datum/bot_goal/trek_to)))
 		return
+	// Nor out of a boss fight with the boss close: a hunter broke off from the hierophant for a canister at 502 kPa, walked through its
+	// blasts, dropped its accelerator screaming and came back to the fight with nothing to shoot (Bot Shift mfboss1 run10, Parker Osei)
+	var/datum/bot_goal/megafauna_hunt/hunt = current_goal
+	if(!tank_running_out() && istype(hunt) && !QDELETED(hunt.boss) && hunt.boss.stat != DEAD && get_dist(owner, hunt.boss) <= 12)
+		return
 	if(telemetry_action || world.time < mid_click_until)
 		return //mid-click on something - a second from now will do
 	next_air_trip_time = world.time + 10 SECONDS

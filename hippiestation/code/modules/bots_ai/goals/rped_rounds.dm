@@ -227,7 +227,7 @@
 		bot.apc_blocked_until = max(bot.apc_blocked_until, world.time + BOT_APC_FIRE_REST)
 		return
 	LAZYSET(bot.upgrade_blocked, target, world.time + BOT_APC_GIVE_UP_REST) // often a lathe fire under it: unreachable ones are left out when the round's planned
-	bot.apc_round -= target
+	LAZYREMOVE(bot.apc_round, target) //null outside a planned round: "null -= APC" threw on every give-up, 40 times a shift (Bot Shift mfboss3 run, 2026-12-09)
 
 /// A tool of a kind on the bot, fetched if it hasn't one.
 /datum/bot_step/take_tool

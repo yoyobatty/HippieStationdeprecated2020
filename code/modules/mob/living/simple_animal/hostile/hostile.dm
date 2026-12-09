@@ -255,6 +255,8 @@
 
 //What we do after closing in
 /mob/living/simple_animal/hostile/proc/MeleeAction(patience = TRUE)
+	if(QDELETED(src)) // hippie -- deleted while its move slept (bubblegum mid-charge): no timers on a deleted mob
+		return
 	if(rapid_melee > 1)
 		var/datum/callback/cb = CALLBACK(src, PROC_REF(CheckAndAttack))
 		var/delay = SSnpcpool.wait / rapid_melee

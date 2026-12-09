@@ -3513,6 +3513,8 @@
 #include "hippiestation\code\modules\bots_ai\goals\goliath_plates.dm"
 #include "hippiestation\code\modules\bots_ai\goals\mech_upgrade.dm"
 #include "hippiestation\code\modules\bots_ai\goals\megafauna.dm"
+#include "hippiestation\code\modules\bots_ai\goals\megafauna_bosses.dm"
+#include "hippiestation\code\modules\bots_ai\goals\legion_cores.dm"
 #include "hippiestation\code\modules\bots_ai\goals\necropolis.dm"
 #include "hippiestation\code\modules\bots_ai\goals\lavaland_gear.dm"
 #include "hippiestation\code\modules\bots_ai\goals\brig_order.dm"

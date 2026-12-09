@@ -113,7 +113,7 @@
 			devour(L)
 
 /mob/living/simple_animal/hostile/megafauna/proc/devour(mob/living/L)
-	if(!L)
+	if(QDELETED(L)) // hippie -- bubblegum's devour comes on a timer, and the body can be gone by then (gibbed, deleted): no gibs of nothing
 		return FALSE
 	visible_message(
 		"<span class='danger'>[src] devours [L]!</span>",
