@@ -1207,6 +1207,105 @@
 		return "turned at the corner without a step past it"
 	return null
 
+// Turning back on a stroll (change_of_mind(), arrival_overshoot(), bot_human.dm). turing.py gait (2026-12-09): walking, the player turned
+// back from one second to the next 9.5 times a minute against the bots' 3.4. Only on a stroll handle_wander() picked for its own sake
+// (free_stroll_spot). What only the fix adds is reached by name (free_stroll_spot, arrival_overshoot_chance, change_of_mind_chance).
+
+/// A stroll to G as handle_wander() starts one, or (free FALSE) a walk with a reason to end there (a chair, a snack machine)
+/datum/bot_scenario/bmhl/walk/stroll
+	var/set_off = FALSE
+	var/free = TRUE
+	var/overshoot = 0
+	var/change_mind = 0
+
+/datum/bot_scenario/bmhl/walk/stroll/make_goal()
+	return null
+
+/datum/bot_scenario/bmhl/walk/stroll/post_spawn()
+	..()
+	var/list/set_to = list("steps_to_pause" = 999, "overshoot_chance" = 0, "arrival_overshoot_chance" = overshoot, "change_of_mind_chance" = change_mind)
+	for(var/V in set_to)
+		if(V in brain.vars)
+			brain.vars[V] = set_to[V]
+
+/datum/bot_scenario/bmhl/walk/stroll/check()
+	if(!bot || QDELETED(bot) || bot.stat == DEAD)
+		fail_reason = "bot died"
+		return BOT_GYM_FAIL
+	if(!set_off)
+		set_off = TRUE
+		if(free && ("free_stroll_spot" in brain.vars))
+			brain.vars["free_stroll_spot"] = first_marker("G")
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, pursue), first_marker("G"), "wander")
+		return BOT_GYM_PENDING
+	if(brain.pursuing_kind)
+		return BOT_GYM_PENDING
+	var/problem = check_success_conditions()
+	if(problem)
+		fail_reason = problem
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bmhl/walk/stroll/on_timeout()
+	fail_reason = "still walking after [time_limit / 10] s"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bmhl/walk/stroll/past_stop
+	name = "walking: on a stroll it now and then runs a tile past where it meant to stop, and steps back to it"
+	desc = "A stroll east to G, the corridor going on a tile past it (o). With the run-on certain (arrival_overshoot_chance 100), it steps on to o and back to G, and the stroll ends on G."
+	overshoot = 100
+	layout = list(
+		"############",
+		"#B........Go#",
+		"############")
+
+/datum/bot_scenario/bmhl/walk/stroll/past_stop/check_success_conditions()
+	log_line("stood on: [english_list(stood_on)]; ended on [bot_coord(get_turf(bot))]")
+	if(!(first_marker("o") in stood_on))
+		return "stopped on G without running past it"
+	if(get_turf(bot) != first_marker("G"))
+		return "ended on [bot_coord(get_turf(bot))], not back on G"
+	return null
+
+/datum/bot_scenario/bmhl/walk/stroll/to_a_purpose
+	name = "walking: a walk with a reason to end where it does (a chair, a snack machine) never runs past or turns back (control)"
+	desc = "The same corridor, run-on and change of mind both certain, but the walk isn't one handle_wander() picked for its own sake: it ends on G having never stood on o. Passes before the change too."
+	free = FALSE
+	overshoot = 100
+	change_mind = 100
+	layout = list(
+		"############",
+		"#B........Go#",
+		"############")
+
+/datum/bot_scenario/bmhl/walk/stroll/to_a_purpose/check_success_conditions()
+	if(first_marker("o") in stood_on)
+		return "ran past G on a walk that had a reason to stop there"
+	if(get_turf(bot) != first_marker("G"))
+		return "ended on [bot_coord(get_turf(bot))], short of G"
+	return null
+
+/datum/bot_scenario/bmhl/walk/stroll/turn_back
+	name = "walking: once a stroll it now and then changes its mind partway, turns round and walks 3-6 tiles back the way it came"
+	desc = "A stroll east down a 20-tile corridor to G. With a change of mind certain (change_of_mind_chance 100), it turns round a few steps in, walks back three or more tiles without stopping first, and the stroll ends there, short of G."
+	change_mind = 100
+	layout = list(
+		"########################",
+		"#B....................G#",
+		"########################")
+
+/datum/bot_scenario/bmhl/walk/stroll/turn_back/check_success_conditions()
+	var/furthest = 0
+	for(var/turf/T as anything in stood_on)
+		furthest = max(furthest, T.x)
+	var/turf/here = get_turf(bot)
+	log_line("furthest east x=[furthest], ended at x=[here.x] ([length(moved_at)] steps)")
+	if(here == first_marker("G"))
+		return "walked all the way to G without turning back"
+	if(furthest - here.x < 3)
+		return "turned back only [furthest - here.x] tiles"
+	return null
+
 // ---------------------------------------------------------------------------------------------
 // Suiting up: only a storage unit it can get to (find_eva_ssu(), goals/gear_up_eva.dm)
 // ---------------------------------------------------------------------------------------------

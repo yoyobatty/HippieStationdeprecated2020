@@ -1590,6 +1590,22 @@
 		current_path.Insert(1, late_turn) //a list's tiles go in, not the list
 		next_node = late_turn[1]
 		bot_tally("ran a step past a corner")
+	// On a stroll, now and then a turn back: a change of mind partway, or a tile past the stop and back to it (change_of_mind(),
+	// arrival_overshoot(), bot_human.dm).
+	else
+		var/list/turn_back = change_of_mind(next_node)
+		if(turn_back)
+			current_path = turn_back
+			next_node = turn_back[1]
+			bot_tally("turned back on a stroll")
+			bot_log_verbose(src, "changed my mind - back the way I came ([length(turn_back)] tiles)")
+		else
+			var/list/past_stop = arrival_overshoot(next_node)
+			if(past_stop)
+				current_path = current_path.Copy()
+				current_path += past_stop
+				overshot_to = past_stop[1]
+				bot_tally("walked a tile past where it meant to stop")
 	var/turf/left_turf = get_turf(owner)
 	// The glide covers the tile in the time to the next step, as client/Move() sets it for a player. Left at 8, a bot walking (wet
 	// floor, a careful goal) or slowed (hurt, hauling) darted across each tile in a tenth of a second and stood for the rest.
@@ -1615,10 +1631,21 @@
 		var/stepped = get_dir(left_turf, get_turf(owner))
 		straight_steps = stepped == last_step_dir ? straight_steps + 1 : 1
 		last_step_dir = stepped
+		LAZYADD(recent_tiles, left_turf) //change_of_mind(), bot_human.dm: the way back
+		if(length(recent_tiles) > 8)
+			recent_tiles.Cut(1, 2)
+		// Run on past a stroll's stop (arrival_overshoot()): a beat stood there, as a person catches it, before the step back
+		var/beat = 0
+		if(overshot_to)
+			if(get_turf(owner) == overshot_to)
+				beat = rand(2, 4)
+				overshot_to = null
+			else if(!(overshot_to in current_path))
+				overshot_to = null //the walk went another way
 		// Re-invoke ourselves after a normal per-tile delay, same pacing walk_to()'s
 		// Lag parameter used to provide, just driven explicitly instead of trusted to
 		// its own internal continuation. Now and then on a walk at its ease, a moment stood still first (walk_pause(), bot_human.dm).
-		schedule_step(delay + walk_pause(length(current_path) >= 2 ? current_path[2] : null)) //[1] is the tile it's just stepped on to
+		schedule_step(delay + beat + walk_pause(length(current_path) >= 2 ? current_path[2] : null)) //[1] is the tile it's just stepped on to
 	else if(haul_waiting_since && world.time - haul_waiting_since < HAUL_WAIT)
 		schedule_step(BOT_STEP_WAIT) //somebody in the way of what's in tow: wait on them
 	else if(yields_tile(next_node))

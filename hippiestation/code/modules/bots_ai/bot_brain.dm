@@ -1347,6 +1347,7 @@
 			try_next_wander_candidate()
 			return
 		bot_log(src, "wandering to [inside] @ [bot_coord(inside)] ([get_area_name(inside)]), shut in here")
+		free_stroll_spot = inside //a stroll for its own sake: it may turn back on it (bot_human.dm)
 		pursue(inside, "wander")
 		return
 	// Cut off somewhere too big to count as shut in (is_shut_in()'s few dozen tiles): a pick that found no way there measured the tiles it
@@ -1366,6 +1367,7 @@
 			try_next_wander_candidate()
 			return
 		bot_log(src, "wandering to [spot] @ [bot_coord(spot)] ([get_area_name(spot)]), cut off here")
+		free_stroll_spot = spot
 		pursue(spot, "wander")
 		return
 	// Nor somewhere a search from here that found no way went everywhere it could without reaching (known_out_of_reach()): cut off from
@@ -1384,6 +1386,7 @@
 		try_next_wander_candidate()
 		return
 	bot_log(src, "wandering to [T] @ [bot_coord(T)] ([get_area_name(T)])")
+	free_stroll_spot = T
 	pursue(T, "wander")
 
 /// More tiles than this to get to is the station, or enough of it to stroll about as usual (measure_stroll_pocket()).

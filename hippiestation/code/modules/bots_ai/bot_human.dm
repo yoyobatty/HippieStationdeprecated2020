@@ -543,6 +543,84 @@ GLOBAL_LIST_INIT(bot_hurried_goals, typecacheof(list(
 		return null
 	return list(corner, past, corner)
 
+// Turning back on a stroll. Walking, the player turned back from one second to the next 9.5 times a minute against the bots' 3.4
+// (turing.py gait, 2026-12-09: the judge's 35 player rounds, Bot Shift fc081208): a stop run a tile past and stepped back to (+3 tiles,
+// then -1 and stood), and a change of mind partway (on 4 tiles, back 3 or more). A step past a corner and back (corner_overshoot())
+// is over inside a second at a bot's pace and never showed. Only on a stroll handle_wander() picked for its own sake (free_stroll_spot):
+// a walk to a chair, a snack machine or a cell has a reason to end where it does, and an errand loses nothing.
+
+/// Out of a hundred: how often a stroll's last straight step runs a tile past where it meant to stop (arrival_overshoot()).
+#define BOT_ARRIVAL_OVERSHOOT_CHANCE 40
+/// Out of a hundred, once a stroll: how often it turns round partway and walks back the way it came (change_of_mind()).
+#define BOT_CHANGE_OF_MIND_CHANCE 12
+
+/datum/bot_brain
+	/// Its own BOT_ARRIVAL_OVERSHOOT_CHANCE and BOT_CHANGE_OF_MIND_CHANCE, for a gym scenario to set.
+	var/arrival_overshoot_chance = BOT_ARRIVAL_OVERSHOOT_CHANCE
+	var/change_of_mind_chance = BOT_CHANGE_OF_MIND_CHANCE
+	/// Where the stroll under way is to, when handle_wander() picked it for nothing but the walk.
+	var/turf/free_stroll_spot
+	/// The stroll it has rolled for a change of mind already: once a stroll.
+	var/turf/mind_rolled_for
+	/// Steps into the stroll it's counting (stroll_counted_for), and the step a change of mind is rolled at.
+	var/turf/stroll_counted_for
+	var/stroll_steps_seen = 0
+	var/mind_after = 0
+	/// The tiles it last stepped off, oldest first, a few of them (change_of_mind()).
+	var/list/recent_tiles
+	/// The tile it has run on to past a stroll's end: it stands there a beat before stepping back.
+	var/turf/overshot_to
+
+/// A plain stroll (free_stroll_spot), walked at its ease.
+/datum/bot_brain/proc/on_free_stroll()
+	return free_stroll_spot && pursuing_kind == "wander" && pursue_target == free_stroll_spot && walking_at_ease()
+
+/// A clear tile to step on to and off again on a stroll: open floor it may stroll on, nobody and no door on it, nothing coming down on it.
+/datum/bot_brain/proc/clear_to_step_on(turf/T, area/A)
+	if(!istype(T, /turf/open) || (A && get_area(T) != A) || !is_wanderable_turf(T) || is_blocked_turf(T, TRUE) || GLOB.bot_hazard_turfs[T])
+		return FALSE
+	return !(locate(/mob/living) in T) && !(locate(/obj/machinery/door) in T)
+
+/// At the last step of a stroll, after two or more straight the same way: now and then on a tile past it, then back. The tiles to walk
+/// after the stroll's end, or null.
+/datum/bot_brain/proc/arrival_overshoot(turf/next_node)
+	if(length(current_path) != 1 || current_path[1] != next_node || straight_steps < 2 || !(last_step_dir in GLOB.cardinals))
+		return null
+	var/turf/here = get_turf(owner)
+	if(!here || next_node.z != here.z || get_dir(here, next_node) != last_step_dir || !on_free_stroll() || !prob(arrival_overshoot_chance))
+		return null
+	var/turf/past = get_step(next_node, last_step_dir)
+	if(!clear_to_step_on(past, get_area(next_node)) || (locate(/obj/machinery/door) in next_node) || next_node.LinkBlockedWithAccess(past, owner, null))
+		return null
+	return list(past, next_node)
+
+/// Once a stroll, three steps or more into a straight run with a way still to go: now and then it turns round and walks back the way it
+/// came, 3-6 tiles, and the stroll ends there. The tiles back, or null.
+/datum/bot_brain/proc/change_of_mind(turf/next_node)
+	if(!free_stroll_spot || pursue_target != free_stroll_spot || mind_rolled_for == free_stroll_spot)
+		return null
+	// Partway, not as it sets off: the first gym run turned round at the third step every time
+	if(stroll_counted_for != free_stroll_spot)
+		stroll_counted_for = free_stroll_spot
+		stroll_steps_seen = 0
+		mind_after = rand(3, 12)
+	if(++stroll_steps_seen < mind_after || straight_steps < 3 || length(recent_tiles) < 3 || length(current_path) < 4)
+		return null
+	mind_rolled_for = free_stroll_spot
+	if(!prob(change_of_mind_chance) || !on_free_stroll())
+		return null
+	var/turf/here = get_turf(owner)
+	var/list/back = list()
+	var/want = rand(3, min(6, length(recent_tiles)))
+	var/turf/from = here
+	for(var/i in length(recent_tiles) to 1 step -1)
+		var/turf/T = recent_tiles[i]
+		if(length(back) >= want || T.z != here.z || get_dist(from, T) != 1 || !clear_to_step_on(T) || from.LinkBlockedWithAccess(T, owner, null))
+			break
+		back += T
+		from = T
+	return length(back) >= 3 ? back : null
+
 /// Taking something off to put something else on: the old item goes into the bag (through a free
 /// hand, like a player), and only onto the floor if there's truly nowhere to put it. Telemetry
 /// caught bots dropping their shoes and hard hat on the floor when suiting up.
