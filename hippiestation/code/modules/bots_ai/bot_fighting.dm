@@ -177,7 +177,51 @@
 /// Lavaland's wildlife, the way a miner takes it on: the accelerator, point blank if need be, a step back while it recharges, and back
 /// to the shuttle once it's going badly. Four explorers died in one shift each stood toe to toe with a watcher, one shot and then their
 /// fists, from full health to dead. Without a gun it's the ordinary fight (or the ordinary run for it).
+/// The legion (or hivelord) a skull came out of, when there's one in sight to shoot: the skulls die of themselves in ten seconds and it makes
+/// more every few, so shooting them one at a time is a fight with no end. A miner shot eleven skulls in four seconds, two or three always on
+/// it, and was beaten to death without a shot at the legion (Bot Shift mfboss3 run4, Jamie Novak). A player shoots the legion.
+/datum/bot_brain/proc/fauna_spawner_for(mob/living/simple_animal/hostile/asteroid/beast)
+	if(!istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelordbrood))
+		return beast
+	var/mob/living/simple_animal/hostile/asteroid/hivelord/best
+	for(var/mob/living/simple_animal/hostile/asteroid/hivelord/H in view(BOT_SIGHT_RANGE, owner))
+		if(H.stat == CONSCIOUS && !fauna_futile(H) && (!best || get_dist(owner, H) < get_dist(owner, best)))
+			best = H
+	return best || beast
+
+/// A legion (or hivelord) not to be walked up to: hurt below three quarters, or another of them on its feet in sight.
+/datum/bot_brain/proc/keep_off_legions(mob/living/beast)
+	if(!istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelord))
+		return FALSE
+	if(owner.health < owner.maxHealth * 0.75)
+		return TRUE
+	for(var/mob/living/simple_animal/hostile/asteroid/hivelord/other in view(BOT_SIGHT_RANGE, owner))
+		if(other != beast && other.stat == CONSCIOUS)
+			return TRUE
+	return FALSE
+
+/// A legion's skull a step off, swatted with whatever's in hand: a blow of five kills one, and the accelerator's bolt is kept for the legion.
+/// The skulls come every two seconds, as fast as it recharges, so a miner shooting each one as it came never had a shot at the legion
+/// (gym, 2026-12-09). TRUE if it swung.
+/datum/bot_brain/proc/swat_skull()
+	if(world.time < owner.next_move || owner.incapacitated())
+		return FALSE
+	var/obj/item/held = owner.get_active_held_item()
+	if(!held || held.force < 5)
+		return FALSE
+	for(var/mob/living/simple_animal/hostile/asteroid/hivelordbrood/skull in range(1, owner))
+		if(skull.stat == CONSCIOUS && owner.Adjacent(skull))
+			owner.changeNext_move(CLICK_CD_MELEE)
+			owner.face_atom(skull)
+			owner.a_intent = INTENT_HARM
+			telemetry_clicked(skull)
+			held.melee_attack_chain(owner, skull)
+			bot_log(src, "swatting [skull] with [held]")
+			return TRUE
+	return FALSE
+
 /datum/bot_brain/proc/fight_fauna(mob/living/simple_animal/hostile/asteroid/beast)
+	beast = fauna_spawner_for(beast)
 	// Back to the shuttle at half health, a miner; sooner, anybody who isn't one (an explorer out from the station), who's
 	// less to fight with and less idea how. Legions, watchers and goliaths had one or two of them a batch, early on.
 	// Two goliaths on it is a fight nobody wins with an accelerator: one holds, the other beats (fauna_after2: 5 of 12 fauna deaths were
@@ -193,6 +237,17 @@
 		// Into the rock, a miner's way out: a goliath's tentacles come up wherever it can see, and a tunnel a few tiles in is out of its
 		// sight, where running across the open ground was in it the whole way (the user's ruling, 2026-11-30: miners drill out of a
 		// fight they can't win)
+		// But with one a step off, its blows come every couple of seconds while the tunnel's dug a rock at a time: in a pocket it had dug, two
+		// goliaths beside it beat a miner to death long before it was through (Bot Shift mfboss3 run2, Sam Delacroix; gym). A goliath walks a
+		// tile in four seconds, so out on foot first where there's open ground to go, and into the rock from out of their reach.
+		if(goliath_in_reach() && run_on_foot_from(beast))
+			return TRUE
+		// A boss close as well (a watcher at a hunter mid-fight): away from the boss, which kills quicker. A hunter ran from a watcher to a
+		// spot three tiles from the hierophant (Bot Shift mfboss3 run12, Dana Petrov).
+		var/mob/living/boss = boss_near(owner, 9)
+		if(boss)
+			run_from(boss, "hurt, [beast] at me and [boss] close")
+			return TRUE
 		if(drill_away_from(beast))
 			return TRUE
 		run_from(beast, "hurt, and [beast] is still at me")
@@ -231,7 +286,9 @@
 			return TRUE
 	// Ready to shoot, and too far for the shot to get there: the accelerator's bolt goes three tiles and stops, and the bot fired from five and
 	// seven tiles off at a goliath that wasn't scratched. A step in to three, when it comes to that.
-	if(KA.can_shoot() && get_dist(owner, beast) > 3 && world.time >= next_fauna_step)
+	// Not in among a pack of legions, nor hurt, for a shot at one: their skulls come thicker the nearer it is, and a miner at 60 that stepped in to
+	// shoot one of three was bitten down in the swarm (gym, 2026-12-09). From where it is, the skulls swatted as they come.
+	if(KA.can_shoot() && get_dist(owner, beast) > 3 && world.time >= next_fauna_step && !keep_off_legions(beast))
 		next_fauna_step = world.time + 3
 		stop_pursuit()
 		var/turf/closing = get_turf(owner)
@@ -240,14 +297,38 @@
 			step_towards(owner, beast)
 		if(get_turf(owner) != closing)
 			return TRUE
+	if(swat_skull())
+		return TRUE
 	if(try_shoot_at(beast))
 		return TRUE
+	// The legion's skulls between it and the shot: the bolt stops at the first, so the nearest of them, which one bolt kills
+	if(istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelord))
+		var/mob/living/simple_animal/hostile/asteroid/hivelordbrood/skull
+		for(var/mob/living/simple_animal/hostile/asteroid/hivelordbrood/B in view(3, owner))
+			if(B.stat == CONSCIOUS && (!skull || get_dist(owner, B) < get_dist(owner, skull)))
+				skull = B
+		if(skull && try_shoot_at(skull))
+			return TRUE
 	return TRUE
 
 /datum/bot_brain
 	var/next_fauna_step = 0
 	/// Bumped for each kite so that an old one's follow-ups stop
 	var/fauna_kite_chain = 0
+
+/// A goliath on its feet a step off, that can get at it (not behind a window): its blows are 25 a time.
+/datum/bot_brain/proc/goliath_in_reach()
+	for(var/mob/living/simple_animal/hostile/asteroid/goliath/G in range(1, owner))
+		if(G.stat == CONSCIOUS && owner.Adjacent(G))
+			return TRUE
+	return FALSE
+
+/// Out over open ground from the beast, if there's ground to go over: somewhere four tiles or more from it, without a door. TRUE if it's off.
+/datum/bot_brain/proc/run_on_foot_from(mob/living/beast)
+	var/turf/out = furthest_open_floor_from(beast, 8)
+	if(!out || get_dist(out, beast) < 4)
+		return FALSE
+	return run_from(beast, "[beast] a step off: out over the open ground")
 
 /// A tunnel dug away from the beast, a few tiles into the rock beside it, with the pick or the accelerator (head_for_ruin digs: goals/
 /// megafauna.dm trek_to). Only where there's rock to go into on the far side of it from the beast. TRUE if it's on its way.
@@ -266,7 +347,9 @@
 		var/turf/end = next
 		for(var/i in 1 to 3)
 			var/turf/further = get_step(end, d)
-			if(!further || bot_turf_is_deadly(further))
+			// Nor on through what no pick gets through (space past the rock, a wall that won't break): a miner by the edge of the gym's room set
+			// off to dig to a tile of space, found no way, and stood digging the one rock while legions' skulls bit it (gym, 2026-12-09)
+			if(!further || bot_turf_is_deadly(further) || ground_kind_now(further) == GROUND_BLOCKED)
 				break
 			end = further
 		if(get_dist(end, beast) > get_dist(here, beast))
@@ -276,6 +359,7 @@
 		return FALSE
 	var/datum/bot_goal/trek_to/dig = new(best)
 	dig.never_rests = TRUE
+	dig.getaway = TRUE
 	state_before_combat = null
 	drop_goals("drilling away from [beast]")
 	if(!assign_goal(dig))
@@ -472,6 +556,14 @@
 	. = ..()
 	foe_ref = WEAKREF(foe)
 
+/// Running from a beast of Lavaland, its blows on the way are what the run is getting away from, not a fight to turn and take: a miner off
+/// over the open ground from two goliaths turned to fight at the first blow, a tile out of its pocket, and they beat it down there (gym)
+/datum/bot_goal/run_from/fights_it_itself(datum/bot_brain/bot, mob/living/user)
+	var/atom/foe = foe_ref?.resolve()
+	if(!istype(user, /mob/living/simple_animal/hostile/asteroid) || !istype(foe, /mob/living/simple_animal/hostile/asteroid))
+		return FALSE
+	return !!target //a run with somewhere to go: one with none is a fight after all
+
 /datum/bot_goal/run_from/resolve_target(datum/bot_brain/bot)
 	var/atom/foe = foe_ref?.resolve()
 	// Out in air it can't breathe already (Lavaland's), anywhere else in it is no worse: "Back to the shuttle!" went nowhere, every
@@ -589,7 +681,9 @@
 		var/turf/T = queue[at++]
 		for(var/d in GLOB.cardinals)
 			var/turf/next = get_step(T, d)
-			if(!next || seen[next] || next.density || isspaceturf(next) || is_blocked_turf(next, TRUE))
+			// Nor over lava or a chasm: a miner off over the open ground from a goliath picked a tile of lava to run to, found no way to it,
+			// and stood there (Bot Shift mfdeath1 run11, Avery Solano)
+			if(!next || seen[next] || next.density || isspaceturf(next) || bot_turf_is_deadly(next) || is_blocked_turf(next, TRUE))
 				continue
 			seen[next] = TRUE
 			var/dist = get_dist(next, from)

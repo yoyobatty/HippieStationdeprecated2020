@@ -726,9 +726,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		plan = null
 		wait_for = 2
 		return TRUE
-	// As far along it as the ground stays open, by the ordinary route (up to twenty tiles on)
+	// As far along it as the ground stays open, by the ordinary route (up to twenty tiles on, five by a tendril: ground_leg_cap())
 	var/far = plan_at + 1
-	for(var/j in plan_at + 2 to min(plan_at + 20, length(plan)))
+	for(var/j in plan_at + 2 to min(plan_at + ground_leg_cap(here, spot), length(plan)))
 		if(ground_kind_now(plan[j]) != GROUND_OPEN)
 			break
 		far = j

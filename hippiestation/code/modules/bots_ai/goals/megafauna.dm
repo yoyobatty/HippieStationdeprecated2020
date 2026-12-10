@@ -101,6 +101,15 @@ GLOBAL_VAR_INIT(bot_colossus_hunts, world.params["bot-colossus"] == "1")
 /datum/bot_goal/proc/fights_it_itself(datum/bot_brain/bot, mob/living/user)
 	return FALSE
 
+/// A boss on its feet within this many tiles of A, on Lavaland (or in the gym): what's near one waits till it's dead or gone.
+/datum/bot_brain/proc/boss_near(atom/A, range)
+	if(!on_lavaland() && !gym_run)
+		return null
+	for(var/mob/living/simple_animal/hostile/megafauna/M in range(range, A))
+		if(M.stat != DEAD)
+			return M
+	return null
+
 /// A look round for a boss, every few seconds on Lavaland (mind_fauna()): where it was seen is kept, and the first to see it says so.
 /// A hunter with a GPS looks at its screen now and then too: the bosses show on it as signals ("Fiery Signal"), with where they are.
 /datum/bot_brain/proc/note_megafauna()
@@ -411,6 +420,10 @@ GLOBAL_VAR_INIT(bot_colossus_hunts, world.params["bot-colossus"] == "1")
 	lawful = TRUE
 	braves_bad_air = TRUE
 	doing = "heading out across Lavaland"
+
+/datum/bot_goal/trek_to
+	/// Dug away from a beast (drill_away_from(), bot_fighting.dm): not stopped to fight what's at its heels (mind_fauna(), goals/mining.dm)
+	var/getaway = FALSE
 
 /datum/bot_goal/trek_to/New(turf/T)
 	. = ..()

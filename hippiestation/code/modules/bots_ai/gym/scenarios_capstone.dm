@@ -947,9 +947,19 @@
 
 /datum/bot_scenario/hierophant_stays_down/check()
 	if(!blinked_at)
-		var/turf/away = length(SSjob.latejoin_trackers) ? get_turf(pick(SSjob.latejoin_trackers)) : null
-		if(!away) //no arrivals spot in a full gym: the middle of a station level
-			for(var/z in SSmapping.levels_by_trait(ZTRAIT_STATION))
+		// An arrivals spot on another level; in a full gym the gym's room can be on the station's own level, so failing that the middle of any
+		// other level (the full gym of 2026-12-09 found only spots on the boss's own level)
+		var/turf/away
+		for(var/atom/tracker as anything in shuffle(SSjob.latejoin_trackers.Copy()))
+			var/turf/T = get_turf(tracker)
+			if(T && T.z != boss_z)
+				away = T
+				break
+		if(!away)
+			var/list/levels = SSmapping.levels_by_trait(ZTRAIT_STATION) + SSmapping.levels_by_trait(ZTRAIT_MINING)
+			for(var/z in 1 to world.maxz)
+				levels += z
+			for(var/z in levels)
 				if(z != boss_z)
 					away = locate(round(world.maxx / 2), round(world.maxy / 2), z)
 					break
@@ -1124,3 +1134,195 @@
 	cores = 2
 	time_limit = 720 SECONDS //it backs off from whoever it's after, and a fight it loses runs long
 	leaves_it = FALSE
+
+/// Goliaths that are after the miner, the way they come at it on Lavaland: their own minds on, not held off. The miners lost in the boss
+/// batches (mfboss1-3, 2026-12-09) died mostly on the walk, not to the bosses, and goliaths were in eight of eighteen deaths: held and beaten
+/// where it stood in a pocket it had dug, or stood at a tile or two shooting one while it was hurt. Passing is being on its feet at the end.
+/datum/bot_scenario/mining/goliaths_live
+	time_limit = 30 SECONDS
+	kit_hands = list(/obj/item/gun/energy/kinetic_accelerator)
+	kit_backpack = list(/obj/item/pickaxe)
+	var/start_health = 100
+	var/list/goliaths = list()
+	/// Coming at it from the start, or left to find it themselves (as a tendril's goliaths about it are)
+	var/targeted = TRUE
+	/// What stands at each "y"
+	var/beast_type = /mob/living/simple_animal/hostile/asteroid/goliath
+	/// Passing needs them dead as well
+	var/must_kill = FALSE
+
+/datum/bot_scenario/mining/goliaths_live/make_goal()
+	return null
+
+/datum/bot_scenario/mining/goliaths_live/setup()
+	..()
+	// Lavaland's thin air: in a room's the accelerator does a quarter of its damage, and a goliath took eleven shots and was still up
+	for(var/c in markers)
+		for(var/turf/open/F in markers[c])
+			F.air.parse_gas_string(LAVALAND_DEFAULT_ATMOS)
+			F.update_visuals()
+
+/datum/bot_scenario/mining/goliaths_live/post_spawn()
+	..()
+	for(var/turf/T in markers["y"])
+		var/mob/living/simple_animal/hostile/asteroid/G = new beast_type(T)
+		goliaths += G
+		if(targeted)
+			G.GiveTarget(bot)
+	if(start_health < 100)
+		bot.adjustBruteLoss(100 - start_health)
+
+/datum/bot_scenario/mining/goliaths_live/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time >= start_time + time_limit - 1 SECONDS)
+		var/list/dists = list()
+		for(var/mob/living/G in goliaths)
+			dists += "[G.stat == DEAD ? "dead" : get_dist(bot, G)]"
+		log_line("alive at [bot.health] health, the goliaths [english_list(dists)] tiles off")
+		if(bot.stat != CONSCIOUS)
+			fail_reason = "down in crit at [bot.health] health, the goliaths [english_list(dists)] tiles off"
+			return BOT_GYM_FAIL
+		if(must_kill)
+			for(var/mob/living/G in goliaths)
+				if(G.stat != DEAD)
+					fail_reason = "on its feet at [bot.health] health, but [G] still alive [get_dist(bot, G)] tiles off"
+					return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Sam Delacroix's death (Bot Shift mfboss3 run2): a tendril's two goliaths a tile from it in a pocket two tiles long, dug into the rock.
+/datum/bot_scenario/mining/goliaths_live/pocket
+	name = "miner: two goliaths beside the little pocket it's dug, it gets out alive"
+	desc = "A miner at full health in a pocket two tiles long dug into the rock, two goliaths after it on the open ground a tile away. Backing off inside the pocket keeps it in their reach: it digs out, or otherwise gets away, and is alive thirty seconds on."
+	layout = list(
+		"#################################",
+		"#RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#",
+		"#RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#",
+		"#RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#",
+		"#RRRRRRRRRRRRRRB.RRRRRRRRRRRRRRR#",
+		"#RRRRRRRRR.....yy.....RRRRRRRRRR#",
+		"#R.............................R#",
+		"#R.............................R#",
+		"#R.............................R#",
+		"#R.............................R#",
+		"#R.............................R#",
+		"#R.............................R#",
+		"#R.............................R#",
+		"#R.............................R#",
+		"#R.............................R#",
+		"#RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#",
+		"#################################")
+
+/// Toni Achebe's and Jo Sandoval's deaths (mfboss3 run7, mfboss2 run3): hurt to half and less, a goliath a tile or two off, and it stood
+/// there shooting it.
+/datum/bot_scenario/mining/goliaths_live/hurt_open
+	name = "miner: hurt to 45 with a goliath beside it in the open, it gets out alive"
+	desc = "A miner at 45 health on open ground, a goliath after it a tile away. A goliath walks a tile in four seconds and its tentacles reach seven: it gets well clear, and is alive thirty seconds on."
+	start_health = 45
+	layout = list(
+		"#########################",
+		"#.......................#",
+		"#.......................#",
+		"#.......................#",
+		"#..........By...........#",
+		"#.......................#",
+		"#.......................#",
+		"#.......................#",
+		"#########################")
+
+/// As Sam Delacroix was the moment before: the chest off a tendril taken, its two goliaths a tile off and not at it yet, and the pocket behind it
+/// the only way it can stroll. It wandered into the pocket beside them and they held and beat it.
+/datum/bot_scenario/mining/goliaths_live/pocket/quiet
+	name = "miner: two goliaths a tile off that aren't at it yet, the pocket behind it, it gets clear alive"
+	desc = "As the pocket case, but the two goliaths aren't after the miner yet: a tendril's, standing about. It doesn't stroll about beside them, it gets clear first, and is on its feet thirty seconds on."
+	targeted = FALSE
+
+/// Jamie Novak's death (Bot Shift mfboss3 run4): a legion sending its skulls at a miner, who shot skull after skull as they came, two or three
+/// always on it, and never the legion, from full health to dead in three seconds.
+/datum/bot_scenario/mining/goliaths_live/legion
+	name = "miner: a legion sending its skulls at it, it shoots the legion, not skull after skull"
+	desc = "A legion five tiles off, after the miner, its skulls coming. Shooting the skulls as they come is a fight with no end: the miner shoots the legion, is on its feet thirty seconds on, and the legion is dead."
+	beast_type = /mob/living/simple_animal/hostile/asteroid/hivelord/legion
+	must_kill = TRUE
+	layout = list(
+		"###############",
+		"#.............#",
+		"#.............#",
+		"#....B....y...#",
+		"#.............#",
+		"#.............#",
+		"###############")
+
+/// Emery Haldane's death (Bot Shift mfdeath1 run2): the walk to a boss went a tile from a watcher tendril, three watchers came out at once, and
+/// it died where it stood. The way across the room runs straight past a tendril (one that sends nothing out here); the walk goes round it.
+/datum/bot_scenario/mining/walk_round_tendril
+	name = "miner: the straight way across goes past a tendril, the walk goes round it"
+	desc = "A walk across open ground to the far side with a tendril in the middle of the straight way. What lives in a tendril comes out at whoever passes: the walk keeps four tiles or more off it and gets there."
+	job = "Shaft Miner"
+	time_limit = 60 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"###################################",
+		"#.................................#",
+		"#.................................#",
+		"#.................................#",
+		"#.................................#",
+		"#.................................#",
+		"#.................................#",
+		"#.................................#",
+		"#B...............T...............Y#",
+		"#.................................#",
+		"#.................................#",
+		"#.................................#",
+		"#.................................#",
+		"#.................................#",
+		"#.................................#",
+		"#.................................#",
+		"###################################")
+	var/turf/dest
+	var/obj/structure/spawner/lavaland/tendril
+	var/closest = 99
+
+/datum/bot_scenario/mining/walk_round_tendril/setup()
+	..()
+	dest = first_marker("Y")
+	tendril = new /obj/structure/spawner/lavaland(first_marker("T"))
+	qdel(tendril.GetComponent(/datum/component/spawner)) //nothing comes out: the walk's the test
+
+/datum/bot_scenario/mining/walk_round_tendril/make_goal()
+	return new /datum/bot_goal/trek_to(dest)
+
+/datum/bot_scenario/mining/walk_round_tendril/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	closest = min(closest, get_dist(bot, tendril))
+	if(get_dist(bot, dest) <= 1)
+		if(closest < 4)
+			fail_reason = "got there, but went [closest] tiles from the tendril"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	if(!brain.current_goal && world.time > start_time + 4 SECONDS)
+		fail_reason = "gave the walk up at [get_dist(bot, dest)] tiles from the far side"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/walk_round_tendril/release_run()
+	QDEL_NULL(tendril)
+	. = ..()
+
+/// Shay Okonkwo's death (Bot Shift mfdeath1 run1): legions it couldn't see behind the rock sent skull after skull, and the miner, hurt, dug into
+/// the rock, where they followed it and bit it to death. Here three legions sit behind a wall of rock with a gap, sending their skulls through.
+/datum/bot_scenario/mining/goliaths_live/legion_unseen
+	name = "miner: hurt, skulls coming from legions it can't see, it gets away alive"
+	desc = "Hurt to 60, three legions after it from behind the rock, their skulls coming through a gap. Digging into the rock takes them along; it goes off over the open ground and is on its feet thirty seconds on."
+	beast_type = /mob/living/simple_animal/hostile/asteroid/hivelord/legion
+	start_health = 60
+	layout = list(
+		"#####################################",
+		"#yy.RRRRR...........................#",
+		"#y..RRRRR...........................#",
+		"#.......B...........................#",
+		"#...RRRRR...........................#",
+		"#...RRRRR...........................#",
+		"#####################################")

@@ -36,6 +36,12 @@
 /datum/bot_brain/proc/try_self_heal_round()
 	if(!patient_needs_treatment(owner) || bot_healing_in_blood(owner))
 		return FALSE //a pill or a patch it took is still at work: another on top does nothing more
+	// Not with a beast of Lavaland at it: clear of it first. A miner with a legion's skulls on it set its accelerator down to put a patch
+	// on, and was bitten to death picking the gun back up (Bot Shift mfdeath2 run1, Jude Marlowe).
+	if(on_lavaland() || gym_run)
+		var/mob/living/simple_animal/hostile/asteroid/beast = fauna_close(4)
+		if(beast && (beast.melee_damage_upper > 0 || beast.ranged)) //a goldgrub's no danger
+			return FALSE
 	// In a hardsuit or a firesuit, a bandage does nothing (clothing_in_the_way(), treat_patient.dm) and there may be no
 	// patch to stick on over it. The suit isn't coming off out here: medbay's sleeper works through anything.
 	aim_at_worst_wound(owner)

@@ -19,6 +19,11 @@
 #define GROUND_DIG_COST_KA 9
 /// The most tiles a plan opens before it calls it no way. Lavaland is 255 by 255; a plan right across it opens 10,000-20,000.
 #define GROUND_PLAN_MAX_OPEN 45000
+/// How far round a tendril what comes out of it is met, and what a step there costs on top of the step: a walk goes round it unless that's
+/// a long way round. A hunter's walk to a boss went a tile from a watcher tendril, three watchers came out at once and it died where it
+/// stood (Bot Shift mfdeath1 run2, Emery Haldane, 2026-12-09).
+#define GROUND_TENDRIL_REACH 5
+#define GROUND_TENDRIL_COST 4
 /// How long what a tile was is trusted before it's looked at again
 #define GROUND_STALE (3 MINUTES)
 
@@ -53,6 +58,14 @@ GLOBAL_VAR_INIT(ground_plan_last, "")
 		return GROUND_DIG_COST_KA
 	return 0
 
+/// How many tiles of a plan one walk by the ordinary route takes in at a time: short near a tendril the plan goes round, or the ordinary
+/// route between the two ends cuts back in past it (gym: a plan round one at six tiles walked by at two).
+/proc/ground_leg_cap(turf/here, turf/spot)
+	for(var/atom/tendril as anything in GLOB.tendrils)
+		if(!QDELETED(tendril) && tendril.z == here.z && get_dist(tendril, here) <= GROUND_TENDRIL_REACH + 10 && get_dist(tendril, spot) > GROUND_TENDRIL_REACH + 2)
+			return 5
+	return 20
+
 /// The way from `start` to `dest` on their level: a list of turfs, `start` first, one step apart (four ways), ending at `dest` or, when
 /// there's no way to it, at the nearest tile to it within `near` tiles that there is a way to. Rock is crossed when `dig_cost` (a tile of
 /// rock against a tile walked) isn't 0. null when there's no way. Sleeps (CHECK_TICK): call it async.
@@ -78,6 +91,15 @@ GLOBAL_VAR_INIT(ground_plan_last, "")
 	var/dy = dest.y
 	var/list/g = new /list(size)
 	var/list/came = new /list(size)
+	// Round the tendrils on the way, unless it's one of them that's being walked to (a raid)
+	var/list/danger
+	for(var/atom/tendril as anything in GLOB.tendrils)
+		if(QDELETED(tendril) || tendril.z != z || get_dist(tendril, dest) <= GROUND_TENDRIL_REACH + 2)
+			continue
+		if(!danger)
+			danger = new /list(size)
+		for(var/turf/U as anything in RANGE_TURFS(GROUND_TENDRIL_REACH, tendril))
+			danger[ATLAS_INDEX(U)] = TRUE
 	var/list/closed = new /list(size)
 	// The open tiles, a binary heap on f (cost so far plus the distance left), the tile's index beside each
 	var/list/heap_i = list(s)
@@ -156,6 +178,8 @@ GLOBAL_VAR_INIT(ground_plan_last, "")
 				step_cost = dig_cost
 			else
 				continue
+			if(danger && danger[ni])
+				step_cost += GROUND_TENDRIL_COST
 			var/ng = cg + step_cost
 			if(!isnull(g[ni]) && g[ni] <= ng)
 				continue

@@ -1185,6 +1185,9 @@
 
 	if(prob(BOT_STROLL_ITEM_PERCENT))
 		var/atom/goal = find_item_goal()
+		// Nor anything lying by a boss on its feet: a hunter that had run went back for its PDA beside the hierophant (mfboss3 run12, Dana Petrov)
+		if(goal && isturf(goal.loc) && boss_near(goal, 9))
+			goal = null
 		if(goal && !kept_out_of(goal)) //a locker in the room it was just let out of: shut in again for a rummage
 			next_wander_time = world.time + BOT_STROLL_SPACING
 			bot_log(src, "going for [goal] @ [bot_coord(get_turf(goal))] ([get_area_name(goal)])")
@@ -1501,6 +1504,12 @@
 	// Or to a spot an emitter's firing across, or a running tesla could zap (bot_hazards.dm)
 	if(bot_turf_in_beam(T) || bot_turf_in_zap(T))
 		return FALSE
+	// Nor, on Lavaland, beside a beast on its feet: a stroll into the pocket by a tendril's two goliaths was the end of a miner (Bot Shift
+	// mfboss3 run2, Sam Delacroix). Two tiles, as a walk keeps off one (mind_fauna(), goals/mining.dm).
+	if(gym_run || is_mining_level(T.z))
+		for(var/mob/living/simple_animal/hostile/beast in range(2, T))
+			if(beast.stat == CONSCIOUS && (istype(beast, /mob/living/simple_animal/hostile/asteroid) || ismegafauna(beast)))
+				return FALSE
 	// Or into a cell (goals/security_patrol.dm), unless it's the cell it's in itself, so a prisoner still paces its own. An officer's ID
 	// opens the cell door with the timer running: one strolled into Cell 3 for a look round partway through a ten-minute sentence,
 	// swapped places with the janitor in there, and the janitor walked off without its things. And not into an empty one either: a
