@@ -255,7 +255,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	var/obj/docking_port/stationary/dock = bot_mining_dock(R.z)
 	for(var/atom/near in list(R, dock))
 		for(var/obj/structure/ore_box/box in range(30, get_turf(near)))
-			if(isturf(box.loc) && !taken_by_another(box) && can_walk_lawfully_to(box))
+			if(isturf(box.loc) && !taken_by_another(box) && !bot_ore_box_user(box) && can_walk_lawfully_to(box)) //not one a miner on foot is filling (goals/mining_ore_box.dm)
 				return box
 	return null
 
@@ -616,6 +616,10 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	var/phase = "drive"
 	var/delivered = 0
 	var/waited = 0
+	/// Somebody's box it lifted off the input, to set down out of the way.
+	var/obj/lifted
+	var/turf/set_down_at
+	var/lift_tries = 0
 
 /datum/bot_goal/mech_unload/resolve_target(datum/bot_brain/bot)
 	..()
@@ -623,6 +627,14 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	machine = bot_nearest_ore_machine(mech)
 	if(!box || !machine)
 		target = null
+
+/// Somebody's box it lifted off the input isn't kept in the hold, where it'd be taken for the Ripley's own. Set down where the Ripley is,
+/// unless that's the input.
+/datum/bot_goal/mech_unload/on_give_up(datum/bot_brain/bot)
+	if(lifted && mech && (lifted in mech.cargo) && mech.occupant == bot.owner && (!machine || get_turf(mech) != get_step(machine, machine.input_dir)))
+		usr = bot.owner
+		mech.Topic("", list("drop_from_cargo" = REF(lifted)))
+	return ..()
 
 /// The nearest working ore redemption machine on the same level, or null.
 /proc/bot_nearest_ore_machine(atom/A)
@@ -640,6 +652,16 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 		if("drive")
 			if(QDELETED(machine) || !input || input.density)
 				return GOAL_STEP_FAIL
+			// Something loose on the input goes in the hold first, and down somewhere out of the way after. The Ripley pressed against a
+			// miner's empty ore box there for three minutes (Bot Shift orebox5 run6, Casey Nakamura).
+			if(get_dist(mech, input) == 1)
+				for(var/obj/O in input)
+					if(!O.density)
+						continue
+					if((O.anchored && O != lifted) || ++lift_tries > 8) //the clamp holds it anchored while it lifts
+						return GOAL_STEP_FAIL
+					lifted = O
+					return clamp_up(bot, step, O)
 			if(drive_to(bot, input))
 				return step.again(bot, 5)
 			if(get_turf(mech) != input)
@@ -668,6 +690,19 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 				return GOAL_STEP_FAIL
 			return clamp_up(bot, step, box)
 		if("park")
+			if(lifted && (lifted in mech.cargo))
+				if(!set_down_at)
+					set_down_at = bot_ore_box_spot(input, input) || get_turf(mech)
+				if(drive_to(bot, set_down_at))
+					return step.again(bot, 5)
+				if(get_turf(mech) == input)
+					return GOAL_STEP_FAIL
+				usr = bot.owner
+				bot.telemetry_ui_action(mech, "unload [lifted]")
+				mech.Topic("", list("drop_from_cargo" = REF(lifted)))
+				bot_log(bot, "MECH: set [lifted] down out of the way, at [bot_coord(get_turf(mech))]")
+				lifted = null
+				return step.again(bot, 1)
 			var/turf/charger = bot_mech_on_charger(mech) ? get_turf(mech) : bot_mech_charger_near(mech, pilot = bot)
 			if(!charger || bot_mech_on_charger(mech))
 				bot.climb_out_of_mech()
@@ -686,6 +721,12 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	if(!charger || bot_mech_on_charger(mech))
 		bot.climb_out_of_mech()
 		return charger ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	// Something loose on the charger goes in the hold, lifted out of the way with the clamp. The dock's crate was pushed on to it by the
+	// Ripley's own drive in, with the wall behind it, and the pilot pressed the pedal against it for three minutes (Bot Shift orebox2 run1).
+	if(get_dist(mech, charger) == 1)
+		for(var/obj/O in charger)
+			if(O.density && !O.anchored)
+				return ++step.tries > 8 ? GOAL_STEP_FAIL : clamp_up(bot, step, O)
 	if(drive_to(bot, charger))
 		return step.again(bot, 5)
 	return ++step.tries > 5 ? GOAL_STEP_FAIL : step.again(bot, 10)

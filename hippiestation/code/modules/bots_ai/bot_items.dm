@@ -2190,6 +2190,8 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 
 	if(state != BOT_STATE_GOAL || !current_goal || suspended_goal)
 		return FALSE // already mid sub-goal, or nothing sensible to suspend
+	if(riding_sent_shuttle()) //goals/mining.dm
+		return FALSE
 
 	goal_suspend_count++
 	// This cap exists to stop a genuinely pathological case - the sub-goal itself
@@ -2505,6 +2507,13 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 		// as three failures in a fifteenth of a second, a geneticist with a monkey in tow gave up on the DNA scanner every time another monkey of
 		// the pen stood on the tile in front of it: 33 give-ups of research_genes in 12 Bot Shifts (bm8a, Toni Achebe run5).
 		else if(haul_waits_on(T, creature))
+			return FALSE
+		// A legion's skull dies to one blow and comes after the bot whichever way it goes. It gets swatted, or gone round, and the walk
+		// waits on it. Counted as a blocker, three bumps into one in half a second ended a miner's run from the legions, and it stood
+		// swatting skulls until they killed it (gym, 2026-12-10).
+		else if(istype(creature, /mob/living/simple_animal/hostile/asteroid/hivelordbrood))
+			if(!swat_skull())
+				go_round(creature, T)
 			return FALSE
 		else if(creature != pursue_target && go_round(creature, T)) //not past a monster: it's woken, and it's given way to
 			return FALSE

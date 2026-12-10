@@ -159,6 +159,9 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	for(var/obj/item/stack/ore/O in bag)
 		. += O.amount
 
+/datum/bot_brain/proc/satchel_full()
+	return ore_in_satchel() >= BOT_MINER_LOAD
+
 /// The first thing on the miner's list it hasn't got: all of it from the lockers at the dock, or lying about the base.
 /datum/bot_brain/proc/miner_missing_gear()
 	if(!find_carried_tool(/obj/item/pickaxe))
@@ -247,6 +250,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(bot.mech_mining_on_lavaland()) //goals/mining_mech.dm: the mech miner, in the Ripley
 			return TRUE
 		var/why_home = bot.head_back_reason()
+		if(!why_home && bot.satchel_full())
+			if(bot.try_fill_ore_box()) //goals/mining_ore_box.dm
+				return TRUE
+			why_home = bot.head_back_reason() //no box to be had after all. Up it goes with the satchel
 		if(why_home)
 			// A tank that's low is filled at the outpost's canister or rack before it's a reason to go up for one
 			if(why_home == BOT_MINER_TANK_LOW && (bot.swap_to_fresh_tank() || bot.try_refill_internals_round() || bot.try_tank_dispenser()))
@@ -255,6 +262,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 				bot_log(bot, "heading back up: [why_home] ([bot.mining_state_line()])")
 				bot.mining_home_said = why_home
 			bot.mining_home_reason = why_home
+			if(bot.try_bring_ore_box_home(why_home)) //the box it's been filling goes aboard first
+				return TRUE
 			// No path back to the shuttle (out of the Ripley on the far side of rock, or the way shut): dug back, not stood about
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home")) || bot.dig_out_for_air()
 		bot.mining_home_said = null //nothing sends it up now: the next reason is a new trip home, and said
@@ -270,6 +279,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		return FALSE
 	if(bot.ore_in_satchel())
 		return bot.assign_goal(new /datum/bot_goal/deliver_ore())
+	if(bot.try_deliver_ore_box()) //goals/mining_ore_box.dm
+		return TRUE
 	if(bot.mech_station_chores()) //goals/mining_mech.dm: the Ripley's box to the ore machine, its charger
 		return TRUE
 	if(bot.try_mining_points()) //goals/mining_points.dm: the voucher, the points in the machine, the vendor
@@ -360,7 +371,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	mining_home_said = null
 	mining_came_for_air = (why == BOT_MINER_TANK_LOW)
 	var/stayed = mining_since ? world.time - mining_since : BOT_MINER_SHORT_TRIP
-	var/static/list/real_reasons = list("a full satchel", "the shift is ending", "a boss's chest to show off", "been down there long enough")
+	var/static/list/real_reasons = list("a full satchel", "a full ore box", "the shift is ending", "a boss's chest to show off", "been down there long enough")
 	if(stayed >= BOT_MINER_SHORT_TRIP || (why in real_reasons))
 		mining_short_trips = 0
 		return
@@ -393,8 +404,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		return BOT_MINER_TANK_LOW
 	if(bot_going_home_soon())
 		return "the shift is ending"
-	if(ore_in_satchel() >= BOT_MINER_LOAD)
+	if(satchel_full() && !ore_box_for_satchel()) //else it goes in the ore box (goals/mining_ore_box.dm)
 		return "a full satchel"
+	if(ore_box_full())
+		return "a full ore box"
 	if(megafauna_loot_home) //a boss's chest, to show off (goals/megafauna.dm)
 		return "a boss's chest to show off"
 	if(mining_since && world.time > mining_since + BOT_MINER_TRIP_LIMIT)
@@ -510,6 +523,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/list/scores = list() //tile -> how good a step off it is
 	for(var/turf/open/T in range(1, here))
 		if(T == here || is_blocked_turf(T, TRUE) || isspaceturf(T) || (locate(/obj/effect/temp_visual/goliath_tentacle) in T))
+			continue
+		// Only a step it can really take. Out of a pocket dug in the rock, the diagonal has rock at both corners, and a miner tried that
+		// step twice and stood on the tentacle until it grabbed (gym, 2026-12-10)
+		if(!step_goes(here, T))
 			continue
 		// The ground round a fallen tendril about to go (goals/necropolis.dm) only if there's nothing else: held ten seconds there, it goes in
 		var/caving = GLOB.bot_caving_turfs[T]
@@ -957,6 +974,18 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		return GOAL_STEP_SUCCESS
 	return bot_mining_shuttle_at(G.destination == "mining_away" ? "mining_home" : "mining_away") ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
+/// Aboard the mining shuttle it has sent off, or that's on its way with it. Nothing takes it off the shuttle now. A miner pressed send and
+/// went straight off for a fresh tank at the outpost's rack, and the shuttle went up with its Ripley and without it (Bot Shift orebox3
+/// run11, Val Castillo).
+/datum/bot_brain/proc/riding_sent_shuttle()
+	if(!istype(current_goal, /datum/bot_goal/ride_mining_shuttle) || !bot_aboard_mining_shuttle(owner))
+		return FALSE
+	var/obj/docking_port/mobile/M = bot_mining_shuttle()
+	if(M && M.mode != SHUTTLE_IDLE)
+		return TRUE
+	var/datum/bot_step/paced/ride_mining_shuttle/ride = LAZYACCESS(current_strategy?.steps, current_step_index)
+	return istype(ride) && ride.pressed
+
 // ---------------------------------------------------------------------------------------------
 // Finding ore
 // ---------------------------------------------------------------------------------------------
@@ -1141,8 +1170,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// then one tile of rock or one step along the tunnel towards the seam. Square on, never on the diagonal (a tunnel has to be walkable back).
 /datum/bot_step/paced/dig_out_ore/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.owner
-	if(bot.time_to_head_back())
-		bot_log_verbose(bot, "dig_out_ore: time to head back")
+	if(bot.time_to_head_back() || bot.satchel_full())
+		bot_log_verbose(bot, "dig_out_ore: time to head back, or to the ore box")
 		return FALSE
 	// A goliath or a legion close by: the pick down and the beast seen to first (fight_fauna(): the accelerator, a step back while it
 	// recharges). A miner kept digging with a goliath three tiles off, two shots between swings, and was held and beaten to death with the
@@ -1187,7 +1216,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			give_up_on_seam(bot)
 			return TRUE
 		return dig(bot, pick, next)
-	if(bot_tentacle_at(next) && !bot_tentacle_at(here))
+	if(bot_tentacle_at(next))
 		wait_for = 4 //a tentacle's showing on the way: not on to it, it's held whoever stands on it (bm_final run2, run3)
 		return TRUE
 	if(!here.bot_reachable_strict(H, next, H.get_idcard(TRUE), TRUE) || !bot.bot_step_towards(next))
@@ -1309,6 +1338,16 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/obj/item/survivalcapsule/capsule = find_carried_tool(/obj/item/survivalcapsule)
 	if(!capsule || capsule.used)
 		return FALSE
+	// Nothing loose between it and the door either. The ore box a miner had in tow came down inside the shelter with it, on the tile in
+	// front of the door, and it was shut in there for the rest of the shift (Bot Shift orebox3 run11, Val Castillo). A step to one side first.
+	var/turf/here = get_turf(owner)
+	var/obj/in_the_way = capsule_door_line_blocked(capsule, here)
+	if(in_the_way)
+		var/turf/aside = capsule_spot_aside(capsule, here)
+		if(aside && owner.Move(aside, get_dir(here, aside)))
+			capsule_tried_on = null //it hasn't been tried yet, and it's popped from there
+			bot_log(src, "a step to the side to pop [capsule] where [in_the_way] isn't in front of its door")
+			return TRUE
 	// Not where its door would open on rock or lava: the capsule only looks at the ground it covers, and a miner who popped one with
 	// the rock against its door was shut in it, still for 5m 19s and through two more storms (Bot Shift fixes_after_1202 run9, Nico
 	// Faulkner). It looks before taking it out, as somebody does.
@@ -1332,6 +1371,31 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(!south || !center)
 		return null
 	return locate(center.x, center.y - south - 1, center.z)
+
+/// The first loose dense thing on the tiles between `center` and a capsule's door (the door's own tile too), if it were popped there.
+/datum/bot_brain/proc/capsule_door_line_blocked(obj/item/survivalcapsule/capsule, turf/center)
+	var/turf/out = capsule_way_out(capsule, center)
+	if(!out)
+		return null
+	for(var/y in out.y + 1 to center.y - 1)
+		var/turf/T = locate(center.x, y, center.z)
+		for(var/obj/O in T)
+			if(O.density && !O.anchored)
+				return O
+	return null
+
+/// A tile beside the bot to pop a capsule from, with nothing loose on the way to its door and open ground past the door.
+/datum/bot_brain/proc/capsule_spot_aside(obj/item/survivalcapsule/capsule, turf/here)
+	for(var/d in GLOB.cardinals)
+		var/turf/T = get_step(here, d)
+		if(!T || T.density || bot_turf_is_deadly(T) || is_blocked_turf(T, TRUE))
+			continue
+		var/turf/out = capsule_way_out(capsule, T)
+		if(out && !capsule_exit_clear(out))
+			continue
+		if(!capsule_door_line_blocked(capsule, T))
+			return T
+	return null
 
 /// Ground somebody can step out of a shelter onto: open, not lava, not a chasm
 /proc/capsule_exit_clear(turf/T)
@@ -1526,9 +1590,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/left = bot.ore_in_satchel()
 	bot.ores_delivered += load - left
 	bot_log(bot, "emptied [load - left] ore out for the machine")
-	if(!QDELETED(bag) && (bag in H.held_items))
-		if(!H.equip_to_slot_if_possible(bag, ITEM_SLOT_RPOCKET, FALSE, TRUE, TRUE) && !H.equip_to_slot_if_possible(bag, ITEM_SLOT_LPOCKET, FALSE, TRUE, TRUE))
-			H.equip_to_slot_if_possible(bag, ITEM_SLOT_BELT, FALSE, TRUE, TRUE)
+	bot.pocket_ore_satchel(bag) //goals/mining_ore_box.dm
 	if(load == left)
 		return GOAL_STEP_FAIL
 	if(load >= 10 && !bot.gym_scripted && prob(60))

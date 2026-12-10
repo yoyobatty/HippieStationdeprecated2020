@@ -449,6 +449,11 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	var/mob/living/carbon/human/patient = bot.current_goal?.target
 	if(!istype(patient) || QDELETED(patient) || !bot.patient_needs_treatment(patient))
 		return GOAL_STEP_SUCCESS //nothing left to do - either treated already or beyond help
+	// Nobody can put a bruise pack on someone inside a sleeper or a cryo cell. A patient was dragged into a sleeper while a doctor was
+	// treating them, the doctor went on through the sleeper, then let them straight back out as patched up (Bot Shift orebox2 run2).
+	if(!isturf(patient.loc))
+		bot_log(bot, "[patient] is in [patient.loc] now")
+		return GOAL_STEP_SUCCESS
 	if(!bot.owner.Adjacent(patient))
 		// They've walked on since. A doctor asks them to hold still and goes after them - a couple of times, not
 		// round and round the station.

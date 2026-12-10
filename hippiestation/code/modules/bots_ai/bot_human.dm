@@ -429,7 +429,9 @@
 	if(swat_passing_mice())
 		return
 	var/turf/here = get_turf(owner)
-	if(here && (locate(/obj/machinery/door) in here))
+	// Not from inside a mech parked in a doorway. The step took a miner out of its Ripley into the closet past it, with the Ripley left
+	// in the closet's doorway, and it choked in there (Bot Shift orebox2 run11, Remy Thackeray).
+	if(here && !in_mech() && (locate(/obj/machinery/door) in here))
 		var/datum/weather/rad_storm/storm = bot_rad_storm(here.z) //goals/rad_storm.dm
 		for(var/turf/open/T in get_adjacent_open_turfs(here))
 			// In a radiation storm, not out of the doorway into it, nor on to whoever's sheltering just inside: that swaps them into the
@@ -579,16 +581,21 @@ GLOBAL_LIST_INIT(bot_hurried_goals, typecacheof(list(
 // then -1 and stood), and a change of mind partway (on 4 tiles, back 3 or more). A step past a corner and back (corner_overshoot())
 // is over inside a second at a bot's pace and never showed. Only on a stroll handle_wander() picked for its own sake (free_stroll_spot):
 // a walk to a chair, a snack machine or a cell has a reason to end where it does, and an errand loses nothing.
+// Errands run past their stop too now, less often than strolls. Players do it walking up to a console or a person (the user,
+// 2026-12-10). They never change their mind partway.
 
 /// Out of a hundred: how often a stroll's last straight step runs a tile past where it meant to stop (arrival_overshoot()).
 #define BOT_ARRIVAL_OVERSHOOT_CHANCE 40
 /// Out of a hundred, once a stroll: how often it turns round partway and walks back the way it came (change_of_mind()).
 #define BOT_CHANGE_OF_MIND_CHANCE 12
+/// How often, out of a hundred, an errand's walk runs a tile past the spot it was making for (arrival_overshoot()).
+#define BOT_ERRAND_OVERSHOOT_CHANCE 20
 
 /datum/bot_brain
 	/// Its own BOT_ARRIVAL_OVERSHOOT_CHANCE and BOT_CHANGE_OF_MIND_CHANCE, for a gym scenario to set.
 	var/arrival_overshoot_chance = BOT_ARRIVAL_OVERSHOOT_CHANCE
 	var/change_of_mind_chance = BOT_CHANGE_OF_MIND_CHANCE
+	var/errand_overshoot_chance = BOT_ERRAND_OVERSHOOT_CHANCE
 	/// Where the stroll under way is to, when handle_wander() picked it for nothing but the walk.
 	var/turf/free_stroll_spot
 	/// The stroll it has rolled for a change of mind already: once a stroll.
@@ -606,19 +613,26 @@ GLOBAL_LIST_INIT(bot_hurried_goals, typecacheof(list(
 /datum/bot_brain/proc/on_free_stroll()
 	return free_stroll_spot && pursuing_kind == "wander" && pursue_target == free_stroll_spot && walking_at_ease()
 
+/// A walk for a goal with nothing to hurry for. A console, a person, something to pick up.
+/datum/bot_brain/proc/on_errand_at_ease()
+	return pursuing_kind == "goal" && walking_at_ease()
+
 /// A clear tile to step on to and off again on a stroll: open floor it may stroll on, nobody and no door on it, nothing coming down on it.
 /datum/bot_brain/proc/clear_to_step_on(turf/T, area/A)
 	if(!istype(T, /turf/open) || (A && get_area(T) != A) || !is_wanderable_turf(T) || is_blocked_turf(T, TRUE) || GLOB.bot_hazard_turfs[T])
 		return FALSE
 	return !(locate(/mob/living) in T) && !(locate(/obj/machinery/door) in T)
 
-/// At the last step of a stroll, after two or more straight the same way: now and then on a tile past it, then back. The tiles to walk
-/// after the stroll's end, or null.
+/// Now and then a tile past the end of a stroll or an errand and back, when the last two steps or more went straight the same way. The
+/// tiles to walk after the walk's end, or null.
 /datum/bot_brain/proc/arrival_overshoot(turf/next_node)
 	if(length(current_path) != 1 || current_path[1] != next_node || straight_steps < 2 || !(last_step_dir in GLOB.cardinals))
 		return null
 	var/turf/here = get_turf(owner)
-	if(!here || next_node.z != here.z || get_dir(here, next_node) != last_step_dir || !on_free_stroll() || !prob(arrival_overshoot_chance))
+	if(!here || next_node.z != here.z || get_dir(here, next_node) != last_step_dir)
+		return null
+	var/chance = on_free_stroll() ? arrival_overshoot_chance : (on_errand_at_ease() ? errand_overshoot_chance : 0)
+	if(!prob(chance))
 		return null
 	var/turf/past = get_step(next_node, last_step_dir)
 	if(!clear_to_step_on(past, get_area(next_node)) || (locate(/obj/machinery/door) in next_node) || next_node.LinkBlockedWithAccess(past, owner, null))

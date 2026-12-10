@@ -244,6 +244,29 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	/// When it may next go for a fresh tank because there's no canister to refill at
 	var/next_spare_tank_try = 0
 
+/// Goes for a fresh tank from a rack or a locker when there's no air it can get to and its tank is under half full, or it has none. It walks
+/// through the bad air on what's left. A traitor's plasma canister and the fires after it took the station's oxygen down to 9 to 15 kPa, and
+/// five of the crew ran their emergency tanks dry and suffocated with the emergency closets untouched (Bot Shift orebox4 run1).
+/datum/bot_brain/proc/fresh_tank_when_cut_off()
+	if(gym_scripted || !air_give_ups || world.time < next_spare_tank_try || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
+		return FALSE
+	if(air_is_breathable() || !internals_mask() || istype(current_goal, /datum/bot_goal/acquire_item_type/breathing_tank))
+		return FALSE
+	var/obj/item/tank/internals/tank = owner.internal
+	if(istype(tank) && bot_tank_room_pressure(tank) > bot_tank_full_kpa(tank.type) * 0.5)
+		return FALSE
+	if(telemetry_action || world.time < mid_click_until)
+		return FALSE
+	next_spare_tank_try = world.time + 3 MINUTES
+	var/datum/bot_goal/acquire_item_type/breathing_tank/spare = new
+	spare.lawful = TRUE
+	spare.big_ok = can_wear_big_tank()
+	spare.braves_bad_air = TRUE
+	if(!suspend_goal_for(spare))
+		return FALSE
+	bot_log(src, istype(tank) ? "no air I can get to and [tank] down to [round(tank.air_contents.return_pressure())] kPa - going for a fresh tank" : "no air I can get to and no tank - going for one")
+	return TRUE
+
 /// The fullest tank it has about it (on the body, in a hand or in its bag) on the body, and a worse one it was wearing in its bag instead: what's
 /// fetched from a rack when there's no canister to refill at. The valve as the air wants it after. TRUE if it changed anything.
 /datum/bot_brain/proc/swap_to_fresh_tank()
@@ -710,6 +733,7 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	if(!is_tank_refill_job())
 		emergency_internals()
 		get_out_of_bad_air()
+		fresh_tank_when_cut_off()
 		return
 	manage_internals()
 	if(op_team)
@@ -727,9 +751,17 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		return
 	if(istype(current_goal, /datum/bot_goal/refill_internals) || istype(current_goal, /datum/bot_goal/seek_air))
 		return //already on its way
+	// Not off a shuttle it has just sent, even with the tank nearly gone (riding_sent_shuttle(), goals/mining.dm). The ride is short and
+	// there's air at both docks.
+	if(riding_sent_shuttle())
+		return
 	// Not off the mining shuttle or out of the Ripley for it: a miner's refills are at the outpost (goals/mining_mech.dm), and one that broke
 	// off its ride down for a canister in Engineering lost the ride with it and stopped going down at all (Bot Shift, 2026-11-12)
 	if(!tank_running_out() && (istype(current_goal, /datum/bot_goal/ride_mining_shuttle) || istype(current_goal, /datum/bot_goal/mech_errand) || istype(current_goal, /datum/bot_goal/take_mech_down)))
+		return
+	// Nor with its ore box in tow (goals/mining_ore_box.dm). A miner went for a fresh tank at the outpost's rack pulling the box, took it into
+	// the EVA room after it, and the box shut it in a corner there for almost five minutes (Bot Shift orebox4 run8, Kit Brannigan).
+	if(!tank_running_out() && istype(owner.pulling, /obj/structure/ore_box))
 		return
 	// Nor off getting away from something, in out of a storm, or digging off through the rock, for a tank that's only half gone: away first.
 	// Miners a watcher had hurt broke off their run for a canister fifty tiles off with the watcher still at them, three times in Bot Shift
@@ -884,6 +916,9 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	// Nor the ride out by the disposal bin (goals/disposals.dm): as often as not the way out of a room with no air. A bot shut in with the
 	// air gone dropped it 1.9 s into its climb into the bin, found no way to air, and died there (3 of the night's full gyms, night 2026-12-06).
 	if(istype(current_goal, /datum/bot_goal/flush_self))
+		return
+	// Nor the walk to a fresh tank when there's no air to get to (fresh_tank_when_cut_off()). It goes through the bad air on purpose.
+	if(istype(current_goal, /datum/bot_goal/acquire_item_type/breathing_tank) && current_goal.braves_bad_air)
 		return
 	// A hijacker in its fire suit on its tank, in the fire it set on the shuttle (goals/hijack_plasma.dm): that's where it means to be. In
 	// batch hj5 seven had the canister aboard and every one dropped the fire for "can't breathe here" as the plasma came out.

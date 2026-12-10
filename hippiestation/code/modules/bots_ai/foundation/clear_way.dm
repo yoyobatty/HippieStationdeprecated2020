@@ -224,7 +224,9 @@
 		var/obj/O = movables[j]
 		start[j + 1] = (O.x - x0) + (O.y - y0) * w + 1
 		can_push[j] = bot_can_push(O, owner)
-		can_pull[j] = pulls && bot_can_pull(O, owner)
+		// A miner pulls its own ore box at any skill, since it drags it about all shift. Val Castillo's box came down inside his shelter in front
+		// of its door, and he was shut in there for the rest of the shift (Bot Shift orebox3 run11).
+		can_pull[j] = (pulls || O == mining_ore_box?.resolve()) && bot_can_pull(O, owner)
 		var/obj/structure/S = O
 		can_climb[j] = istype(S) && S.climbable
 		var/obj/structure/closet/C = O

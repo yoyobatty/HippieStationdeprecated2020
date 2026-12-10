@@ -883,6 +883,11 @@
 	var/turf/here = get_turf(owner)
 	if(!here || next_node.z != here.z || get_dist(here, next_node) > 1 || bot_turf_is_deadly(get_step(here, get_dir(here, next_node))))
 		return FALSE
+	// Not on to a goliath's tentacle that's showing either (goals/mining.dm). The walk waits for one in do_step_next_node(), but steps by
+	// hand didn't check. A miner that had just stepped off one was put straight back on it by the step back to its way into the rock, and
+	// held there for two goliaths (gym, 2026-12-10).
+	if((gym_run || on_lavaland()) && bot_tentacle_at(next_node) && !in_mech())
+		return FALSE
 	if(SSpathfinder.space_type_cache[next_node.type] && !SSpathfinder.space_type_cache[here.type] && !bot_turf_crossable_without_boots(next_node, owner) && !can_path_through_space())
 		back_off_from_space(here, next_node)
 		return FALSE
@@ -1569,8 +1574,9 @@
 		return
 	// A goliath's tentacle showing on the next tile (goals/mining.dm): the walk waits for it to let go, a few deciseconds at a time. A miner
 	// that had stepped off one went straight back on to the one beside it on the way to its seam and was held, and beaten to death (bm_final
-	// run2). Not when it's stood on one already: that's dodge_tentacles()'s to get off.
-	if((gym_run || on_lavaland()) && bot_tentacle_at(next_node) && !bot_tentacle_at(get_turf(owner)))
+	// run2). It waits when it's stood on one too. A step from one on to the next gets it held all the same, and dodge_tentacles() looks
+	// for a free tile to step to (gym, 2026-12-10). A mech never waits, they can't hold one.
+	if((gym_run || on_lavaland()) && bot_tentacle_at(next_node) && !in_mech())
 		schedule_step(3)
 		return
 	// Into the water off dry floor (bot_steps_into_pool(), bot_pathing_permissive.dm): only if it may go in now (bot_may_jump_in()), not
@@ -1621,7 +1627,7 @@
 				current_path = current_path.Copy()
 				current_path += past_stop
 				overshot_to = past_stop[1]
-				bot_tally("walked a tile past where it meant to stop")
+				bot_tally(pursuing_kind == "goal" ? "walked a tile past an errand's stop" : "walked a tile past where it meant to stop")
 	var/turf/left_turf = get_turf(owner)
 	// The glide covers the tile in the time to the next step, as client/Move() sets it for a player. Left at 8, a bot walking (wet
 	// floor, a careful goal) or slowed (hurt, hauling) darted across each tile in a tenth of a second and stood for the rest.

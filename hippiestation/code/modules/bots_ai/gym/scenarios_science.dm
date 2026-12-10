@@ -543,6 +543,398 @@
 /datum/bot_scenario/mining/lava/on_timeout()
 	return BOT_GYM_PASS
 
+// Ore boxes (goals/mining_ore_box.dm). Letters: o an ore box, d where the box is to go, R the ore redemption machine, its input the tile
+// north of it.
+/datum/bot_scenario/ore_box
+	job = "Shaft Miner"
+	time_limit = 60 SECONDS
+	max_goal_attempts = 2
+	var/obj/structure/ore_box/box
+	var/obj/machinery/mineral/ore_redemption/machine
+	/// Ore put in the satchel before the run
+	var/satchel_ore = 0
+	var/turf/start
+
+/datum/bot_scenario/ore_box/build_tile(turf/T, char)
+	switch(char)
+		if("o")
+			box = place(char, new /obj/structure/ore_box(T))
+		if("R")
+			machine = place(char, new /obj/machinery/mineral/ore_redemption(T))
+		else
+			return ..()
+
+/datum/bot_scenario/ore_box/post_spawn()
+	var/obj/item/storage/bag/ore/bag = new(bot)
+	bot.equip_to_slot_or_del(bag, ITEM_SLOT_RPOCKET)
+	if(satchel_ore)
+		new /obj/item/stack/ore/iron(bag, satchel_ore)
+	ADD_TRAIT(bot, TRAIT_NOBREATH, "bot gym")
+	start = get_turf(bot)
+
+/datum/bot_scenario/ore_box/release_run()
+	brain?.let_go_of_ore_box()
+	return ..()
+
+/datum/bot_scenario/ore_box/fill
+	satchel_ore = 44
+
+/// What the mining duty does on Lavaland with a full satchel (the gym's level isn't Lavaland)
+/datum/bot_scenario/ore_box/fill/issue_goal()
+	goal_attempts++
+	if(!brain.try_fill_ore_box())
+		log_line("no ore box to fill (attempt [goal_attempts]/[max_goal_attempts])")
+
+/datum/bot_scenario/ore_box/fill/far
+	name = "miner: its satchel full and the only ore box 15 tiles off, it empties the satchel into it and pulls the box over to where it's digging"
+	desc = "Miners rode the shuttle up with every full satchel, a trip about every three minutes. Now the satchel goes in an ore box, and a box far from the digging is pulled over and left within ten tiles of it."
+	layout = list(
+		"###################",
+		"#o...............B#",
+		"#.................#",
+		"#.................#",
+		"###################")
+
+/datum/bot_scenario/ore_box/fill/far/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_ore_count(box) < satchel_ore || brain.ore_in_satchel() || bot.pulling == box || brain.current_goal)
+		return BOT_GYM_PENDING
+	if(get_dist(box, start) > 10)
+		fail_reason = "it left the box [get_dist(box, start)] tiles from where it was digging"
+		return BOT_GYM_FAIL
+	if(!brain.find_carried_tool(/obj/item/storage/bag/ore) || !(brain.ore_satchel() in list(bot.r_store, bot.l_store, bot.belt)))
+		fail_reason = "the satchel isn't back where it's worn"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/ore_box/fill/far/on_timeout()
+	fail_reason = "[bot_ore_count(box)] ore in the box, [brain.ore_in_satchel()] in the satchel, the box [get_dist(box, start)] tiles from the digging"
+	return BOT_GYM_FAIL
+
+/// The same on a tank half gone, in Lavaland's air. A miner went for a fresh tank at the outpost's rack with the box in tow, took it into the
+/// EVA room after it, and the box shut it in a corner there for almost five minutes (Bot Shift orebox4 run8, Kit Brannigan).
+/datum/bot_scenario/ore_box/fill/far/tank_half
+	name = "miner: pulling its ore box over on a tank half gone, it doesn't take the box along for a fresh tank"
+	desc = "As the one above, in Lavaland's air, its tank down to two fifths and a tank dispenser beside the way. It gets the box over to its digging before it goes for a tank."
+	layout = list(
+		"###################",
+		"#o...............B#",
+		"#........T........#",
+		"#.................#",
+		"###################")
+	var/obj/item/tank/internals/emergency_oxygen/engi/tank
+
+/datum/bot_scenario/ore_box/fill/far/tank_half/build_tile(turf/T, char)
+	if(char == "T")
+		place(char, new /obj/structure/tank_dispenser/oxygen(T))
+		return
+	return ..()
+
+/datum/bot_scenario/ore_box/fill/far/tank_half/setup()
+	for(var/c in markers)
+		for(var/turf/open/F in markers[c])
+			F.air.parse_gas_string(LAVALAND_DEFAULT_ATMOS)
+			F.update_visuals()
+
+/datum/bot_scenario/ore_box/fill/far/tank_half/post_spawn()
+	..()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	tank = new(bot)
+	bot.equip_to_slot_or_del(tank, ITEM_SLOT_BELT)
+	// the gauge read full when it was handed out (tank_needs_refill()), and it's down to about 400 kPa now
+	brain.last_seen_internals_tank = tank
+	brain.internals_tank_max_pressure_seen = max(tank.air_contents.return_pressure(), 1000)
+	tank.air_contents.parse_gas_string("o2=[round(0.164 * tank.volume, 0.01)];TEMP=293.15")
+	bot.internal = tank
+	log_line("the tank at [round(tank.air_contents.return_pressure())] kPa: low [brain.tank_needs_refill()], running out [brain.tank_running_out()]")
+
+/datum/bot_scenario/ore_box/fill/far/tank_half/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.pulling == box)
+		// The gauge's look, as off the Bot Gym (a gym bot only runs its scenario's errands)
+		brain.gym_scripted = FALSE
+		brain.next_air_trip_time = 0
+		brain.mind_air_supply()
+		brain.gym_scripted = TRUE
+		if(bot.pulling == box && !istype(brain.current_goal, /datum/bot_goal/fill_ore_box))
+			fail_reason = "went off for [brain.current_goal ? brain.current_goal.type : "nothing"] with the box in tow"
+			return BOT_GYM_FAIL
+	return ..()
+
+/datum/bot_scenario/ore_box/fill/near
+	name = "miner: its satchel full and an ore box five tiles off, it empties the satchel into it and leaves the box where it is"
+	desc = "A box already near the digging stays put."
+	time_limit = 30 SECONDS
+	layout = list(
+		"############",
+		"#B....o....#",
+		"#..........#",
+		"############")
+	var/turf/box_was
+
+/datum/bot_scenario/ore_box/fill/near/post_spawn()
+	..()
+	box_was = get_turf(box)
+
+/datum/bot_scenario/ore_box/fill/near/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_ore_count(box) < satchel_ore || brain.ore_in_satchel() || brain.current_goal)
+		return BOT_GYM_PENDING
+	if(get_turf(box) != box_was || bot.pulling == box)
+		fail_reason = "it moved a box that was near enough already"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/ore_box/fill/near/on_timeout()
+	fail_reason = "[bot_ore_count(box)] ore in the box, [brain.ore_in_satchel()] in the satchel"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/ore_box/haul
+	name = "miner: it pulls its ore box through an airlock and leaves it on the spot it was taking it to"
+	desc = "As it takes the box aboard the mining shuttle. The box ends up on the spot itself, not a tile short of it, and the miner lets go."
+	time_limit = 40 SECONDS
+	layout = list(
+		"############",
+		"#B.o....D.d#",
+		"#.......#..#",
+		"############")
+
+/datum/bot_scenario/ore_box/haul/make_goal()
+	return new /datum/bot_goal/haul_ore_box(box, first_marker("d"))
+
+/datum/bot_scenario/ore_box/haul/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(get_turf(box) != first_marker("d") || bot.pulling == box)
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/ore_box/haul/on_timeout()
+	fail_reason = "the box is at [bot_coord(box)], [get_dist(box, first_marker("d"))] tiles from the spot[bot.pulling == box ? ", still pulled" : ""]"
+	return BOT_GYM_FAIL
+
+/// A miner pulling its ore box north let go of it for an ash storm and popped its shelter capsule on the spot. The box came down inside the
+/// shelter on the tile in front of its door, and the miner was shut in for the rest of the shift (Bot Shift orebox3 run11, Val Castillo).
+/// The storm blows on the arenas' whole level, so it runs by name: tools/bot_gym/run_bot_gym.sh "isn't in front of the shelter's door" 1
+/datum/bot_scenario/ore_box/storm_pod
+	name = "miner: an ash storm with its ore box in tow, it pops the capsule where the box isn't in front of the shelter's door"
+	desc = "A miner pulling its ore box north lets go of it for an ash storm and pops its shelter capsule. It pops it from a tile where the box won't be between it and the shelter's door."
+	station_wide = TRUE
+	time_limit = 20 SECONDS
+	blast_margin = 3 //pop_shelter() looks 8 tiles round for a roof, and a step aside took that past the arena's reserved space
+	layout = list(
+		"###########",
+		"#.........#",
+		"#.........#",
+		"#.........#",
+		"#....B....#",
+		"#....o....#",
+		"#.........#",
+		"#.........#",
+		"#.........#",
+		"###########")
+	var/datum/weather/ash_storm/storm
+	var/obj/item/survivalcapsule/capsule
+	var/next_try = 0
+
+/datum/bot_scenario/ore_box/storm_pod/setup()
+	arena_area.outdoors = TRUE
+	var/turf/start = first_marker("B")
+	storm = new(list(start.z))
+	storm.stage = MAIN_STAGE //never telegraphed, so it has no areas to blow on (can_weather_act())
+	SSweather.processing += storm
+
+/datum/bot_scenario/ore_box/storm_pod/post_spawn()
+	..()
+	capsule = new(bot)
+	bot.equip_to_slot_or_del(capsule, ITEM_SLOT_LPOCKET) //the box let go of for the storm (drop_goals()), where it was in tow behind it
+
+/datum/bot_scenario/ore_box/storm_pod/make_goal()
+	return null
+
+/datum/bot_scenario/ore_box/storm_pod/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(capsule) || !capsule.used)
+		if(world.time >= next_try)
+			next_try = world.time + 1 SECONDS
+			INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, pop_shelter)) //what the storm duty does out in the open
+		return BOT_GYM_PENDING
+	// The shelter comes down round the tile it's popped on, its door two tiles south (capsule_way_out())
+	var/turf/center = get_turf(bot)
+	log_line("popped at [bot_coord(center)], the box at [bot_coord(box)]")
+	if(box.x == center.x && box.y < center.y && box.y >= center.y - 2)
+		fail_reason = "popped it with the ore box between it and the shelter's door"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/ore_box/storm_pod/on_timeout()
+	fail_reason = "never popped the capsule"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/ore_box/storm_pod/release_run()
+	if(storm)
+		SSweather.processing -= storm
+		storm.stage = END_STAGE
+		QDEL_NULL(storm)
+	if(!QDELETED(capsule))
+		qdel(capsule)
+	return ..()
+
+/// Below middling skill a bot only pushes things out of its way. Its own ore box in front of a shut door, it pulls that aside too.
+/datum/bot_scenario/ore_box/own_box_pull
+	name = "miner: its own ore box in front of a shut door, a miner of little skill pulls it aside to get out"
+	desc = "A miner of little skill in a small room, its own ore box in the one-tile way out between two walls, in front of the door. Pushing it only pushes it into the door. It pulls the box back into the room and walks out."
+	time_limit = 30 SECONDS
+	layout = list(
+		"#######",
+		"#..G..#",
+		"###D###",
+		"###o###",
+		"#..B..#",
+		"#.....#",
+		"#######")
+
+/datum/bot_scenario/ore_box/own_box_pull/post_spawn()
+	..()
+	brain.skill_override = 0.3
+	brain.mining_ore_box = WEAKREF(box)
+
+/datum/bot_scenario/ore_box/own_box_pull/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("G"))
+
+/datum/bot_scenario/ore_box/own_box_pull/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/door = first_marker("D")
+	return bot.y >= door.y ? BOT_GYM_PASS : BOT_GYM_PENDING //through the doorway, past the box
+
+/datum/bot_scenario/ore_box/own_box_pull/on_timeout()
+	fail_reason = "still shut in behind its ore box"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/ore_box/haul/pocket
+	name = "miner: leaving its ore box on a spot with a dead end dug off it, it steps off the other way, not into the dead end behind the box"
+	desc = "A miner stepped off the spot into the one-tile pocket it had just dug, pulled the box on to the spot and was shut in for four minutes (Bot Shift orebox2 run8). p is the pocket."
+	layout = list(
+		"###############",
+		"#o.B....d.....#",
+		"########p#....#",
+		"###############")
+
+/datum/bot_scenario/ore_box/haul/pocket/check()
+	. = ..()
+	if(. == BOT_GYM_PASS && get_turf(bot) == first_marker("p"))
+		fail_reason = "it shut itself in the pocket behind the box"
+		return BOT_GYM_FAIL
+
+/datum/bot_scenario/ore_box/haul/dropped
+	name = "miner: pulling its ore box when something comes up that can't wait, it lets go of the box"
+	desc = "A miner pulling its box was sent to shelter from a storm, then went on mining with the box still in tow, and the box behind it shut it in its own tunnel (Bot Shift orebox2 run3)."
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/ore_box/haul/dropped/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.pulling != box)
+		return BOT_GYM_PENDING
+	brain.drop_goals("the gym's storm can't wait")
+	if(bot.pulling == box)
+		fail_reason = "still pulling the box with the job dropped"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/ore_box/haul/dropped/on_timeout()
+	fail_reason = "it never had the box in tow"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/ore_box/deliver
+	name = "miner: up at the station with 120 ore in its ore box, it puts the box on the redemption machine's input and pulls it off once it's empty"
+	desc = "The machine empties a box on its input, and ignores ore on the floor under one, so an empty box left there spoils the next satchel."
+	time_limit = 60 SECONDS
+	layout = list(
+		"############",
+		"#B..o......#",
+		"#..........#",
+		"#..........#",
+		"#.......R..#",
+		"############")
+	var/delivered_before = 0
+
+/datum/bot_scenario/ore_box/deliver/post_spawn()
+	..()
+	new /obj/item/stack/ore/iron(box, 50)
+	new /obj/item/stack/ore/iron(box, 50)
+	new /obj/item/stack/ore/glass(box, 20)
+	brain.mining_ore_box = WEAKREF(box)
+	GLOB.bot_ore_box_users[REF(box)] = WEAKREF(brain)
+	delivered_before = brain.ores_delivered
+
+/// What the mining duty does at the station (the gym's level isn't the station's)
+/datum/bot_scenario/ore_box/deliver/issue_goal()
+	goal_attempts++
+	if(!brain.try_deliver_ore_box())
+		log_line("no ore box to deliver (attempt [goal_attempts]/[max_goal_attempts])")
+
+/datum/bot_scenario/ore_box/deliver/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/input = get_step(machine, machine.input_dir)
+	if(bot_ore_count(box) || brain.current_goal || bot.pulling == box)
+		return BOT_GYM_PENDING
+	if(get_turf(box) == input)
+		return BOT_GYM_PENDING
+	if(brain.ores_delivered - delivered_before < 120)
+		fail_reason = "[brain.ores_delivered - delivered_before] ore counted as delivered"
+		return BOT_GYM_FAIL
+	if(brain.my_ore_box())
+		fail_reason = "it still thinks the empty box is its own"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/ore_box/deliver/on_timeout()
+	var/turf/input = get_step(machine, machine.input_dir)
+	fail_reason = "[bot_ore_count(box)] ore left in the box, [get_turf(box) == input ? "still on the input" : "[get_dist(box, input)] tiles from the input"]"
+	return BOT_GYM_FAIL
+
+/// Bot Shift orebox5 run6: every tile by the ore machine in MetaStation's Cargo Office has a vent or a holopad on it. None of them counted as
+/// somewhere to leave a box, and a miner left its empty box on the input. The Ripley pressed against it for three minutes after.
+/datum/bot_scenario/ore_box/deliver/holopads
+	name = "miner: by an ore machine with a holopad on every tile, it still pulls its empty box off the input"
+	desc = "A holopad or a vent under a tile doesn't stop a box being left on it. The miner pulls its emptied box off the input onto one."
+	layout = list(
+		"#########",
+		"#.......#",
+		"#.B.....#",
+		"#..o....#",
+		"####R####",
+		"#########")
+
+/datum/bot_scenario/ore_box/deliver/holopads/build_tile(turf/T, char)
+	if(char != "#" && char != "R")
+		new /obj/machinery/holopad(T)
+	return ..()
+
+/// Somebody's empty box left on the input. The miner pulls it off before it takes its own up.
+/datum/bot_scenario/ore_box/deliver/stray
+	name = "miner: an empty ore box somebody left on the redemption machine's input, it pulls that off before taking its own up"
+	desc = "Nobody's using the box on the input and nobody's coming for it. The miner pulls it out of the way, then puts its own box through."
+	max_goal_attempts = 3
+	var/obj/structure/ore_box/stray
+
+/datum/bot_scenario/ore_box/deliver/stray/post_spawn()
+	..()
+	stray = new(get_step(machine, machine.input_dir))
+
+/datum/bot_scenario/ore_box/deliver/stray/check()
+	. = ..()
+	if(. == BOT_GYM_PASS && get_turf(stray) == get_step(machine, machine.input_dir))
+		fail_reason = "the other box is still on the input"
+		return BOT_GYM_FAIL
+
 // ---------------------------------------------------------------------------------------------
 // Asked for research, the parts first, and the departments' own upgrades
 // ---------------------------------------------------------------------------------------------
@@ -1256,6 +1648,59 @@
 		fail_reason = "its scanner still reads [brain.mining_scan_range()] tiles"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Bot Shift orebox2 run1: a miner shut in the mining dock was buying a scanner when its look for a way out came round. The look shoved
+/// a crate aside and took the miner a tile off with it, the card came back out of the vendor from two tiles away, and the scanner it had
+/// paid 800 points for was left on the floor.
+/datum/bot_scenario/vendor_shut_in
+	name = "miner: buying at the vendor in a room it can't get out of, its look for a way out waits till it has what it bought"
+	desc = "A miner at the equipment vendor with 1,000 points, in a room whose door it has no access to, and a crate beside it with room to shove it along. The look for a way out comes due while it's at the vendor's screen. It buys the scanner and picks it up before it does anything about the crate."
+	job = "Shaft Miner"
+	time_limit = 30 SECONDS
+	layout = list(
+		"#######",
+		"#MBc..#",
+		"###X###",
+		"#.....#",
+		"#######")
+	var/obj/item/card/id/card
+	var/obj/machinery/mineral/equipment_vendor/vendor
+
+/datum/bot_scenario/vendor_shut_in/build_tile(turf/T, char)
+	switch(char)
+		if("M")
+			vendor = place(char, new /obj/machinery/mineral/equipment_vendor(T))
+		if("c")
+			place(char, new /obj/structure/closet/crate(T))
+		if("X")
+			var/obj/machinery/door/airlock/A = place(char, new /obj/machinery/door/airlock(T))
+			A.req_access = list(ACCESS_CAPTAIN)
+		else
+			return ..()
+
+/datum/bot_scenario/vendor_shut_in/post_spawn()
+	card = give_job_id()
+	card.mining_points = 1000
+	brain.skill_override = 0.3
+	brain.playstyle = BOT_STYLE_NORMAL
+	brain.gym_asks_out = TRUE
+	brain.next_shut_in_look = world.time + 10 MINUTES //not till it's at the screen (check())
+
+/datum/bot_scenario/vendor_shut_in/make_goal()
+	return new /datum/bot_goal/buy_mining_gear(vendor)
+
+/datum/bot_scenario/vendor_shut_in/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.mining_scan_range() >= 7)
+		return BOT_GYM_PASS
+	var/obj/item/t_scanner/adv_mining_scanner/left = locate() in get_turf(vendor)
+	if(left && !istype(brain.current_goal, /datum/bot_goal/buy_mining_gear))
+		fail_reason = "left the scanner it bought on the floor, [get_dist(bot, vendor)] tiles from the vendor"
+		return BOT_GYM_FAIL
+	if(bot.Adjacent(vendor) && istype(brain.current_goal, /datum/bot_goal/buy_mining_gear))
+		brain.next_shut_in_look = 0
+	return BOT_GYM_PENDING
 
 // The first nanites (goals/nanites.dm /datum/bot_duty/nanites/first). Letters: N a nanite chamber, K its console, C a Research Director.
 // The duty is named by text: the build before it has no such type. Run these by name: whether anybody has nanites is station-wide.

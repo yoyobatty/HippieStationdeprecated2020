@@ -213,6 +213,9 @@ GLOBAL_VAR(bot_trouble_found)
 		telemetry_event("goal_end", list("goal" = bot_telemetry_short(current_goal.type), "result" = "dropped"))
 		if(istype(current_goal.target, /obj/machinery/computer/card))
 			take_own_card_out_of_console() //bot_hopping.dm: half way through a job at the ID console, its own card is in it
+	// What the jobs had it dragging goes too. A miner pulling its ore box was sent to shelter from a storm, then took the box out mining
+	// with it, and the box behind it shut it in the tunnel it dug for four minutes (Bot Shift orebox2 run3, Rowan Kessler).
+	let_go_of_dropped()
 	stop_pursuit()
 	release_claim(current_goal)
 	release_claim(suspended_goal)
