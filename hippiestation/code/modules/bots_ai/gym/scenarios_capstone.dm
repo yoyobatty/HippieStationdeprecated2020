@@ -437,6 +437,110 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// Bot Shift night4 run12, Toni Achebe: a miner on 215 kPa set off for the outpost's dispenser in an ash storm, stepped out under the sky on the
+/// way, and the storm's duty dropped the fetch. Five times, while the tank ran down to 55 kPa. The storm blows on the arenas' whole level,
+/// so it runs by name: tools/bot_gym/run_bot_gym.sh "goes on to the dispenser" 1
+/datum/bot_scenario/tank_from_dispenser/in_storm
+	name = "miner: its tank nearly empty out in an ash storm, it goes on to the dispenser for a full one, not dropping it for the storm"
+	desc = "The same miner and dispenser, out under the sky with an ash storm blowing. Air comes first. It takes the full tank and puts it on, and the storm's duty leaves it be."
+	station_wide = TRUE
+	lavaland_stand_in = TRUE
+	var/datum/weather/ash_storm/storm
+
+/datum/bot_scenario/tank_from_dispenser/in_storm/setup()
+	..()
+	arena_area.outdoors = TRUE
+	var/turf/start = first_marker("B")
+	storm = new(list(start.z))
+	storm.stage = MAIN_STAGE
+	SSweather.processing += storm
+
+/datum/bot_scenario/tank_from_dispenser/in_storm/post_spawn()
+	..()
+	brain.gym_duties = list(/datum/bot_duty/shelter_from_storm) //the storm may interrupt it, as it does any bot out there
+
+/datum/bot_scenario/tank_from_dispenser/in_storm/check()
+	if(bot_transcript_said("dropping /datum/bot_goal/tank_from_dispenser"))
+		fail_reason = "dropped the fetch for the storm"
+		return BOT_GYM_FAIL
+	return ..()
+
+/datum/bot_scenario/tank_from_dispenser/in_storm/release_run()
+	if(storm)
+		SSweather.processing -= storm
+		storm.stage = END_STAGE
+		QDEL_NULL(storm)
+	return ..()
+
+/// The tank it breathes from is kept in hand when a hand's wanted (free_hand_for(), bot_items.dm). Bot Shift night3 run9, Wren Gallagher: an oxygen
+/// tank in one hand and a ritual dagger off a ruin in the other, it set the tank down for a moment to draw its accelerator at a watcher, walked on
+/// without it, and was stuck in the Labor Camp for thirty minutes with no air to go out in.
+/datum/bot_scenario/breathing_tank_kept_for_a_shot
+	name = "miner: its oxygen tank in one hand and a dagger in the other, nowhere to stow either, it draws the accelerator and keeps the tank"
+	desc = "Breathing from an oxygen tank held in one hand, a ritual dagger in the other, its pockets full and no bag or belt, the accelerator in its suit storage. A goliath three tiles off: it draws the accelerator to shoot it, and it's the dagger that goes, not the tank."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#######",
+		"#B...K#",
+		"#######")
+	var/obj/item/tank/internals/oxygen/tank
+	var/obj/item/gun/energy/kinetic_accelerator/accelerator
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast
+	var/hit = FALSE
+
+/datum/bot_scenario/breathing_tank_kept_for_a_shot/make_goal()
+	return null
+
+/datum/bot_scenario/breathing_tank_kept_for_a_shot/post_spawn()
+	for(var/slot in list(ITEM_SLOT_BACK, ITEM_SLOT_BELT, ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET, ITEM_SLOT_MASK, ITEM_SLOT_OCLOTHING, ITEM_SLOT_SUITSTORE))
+		var/obj/item/worn = bot.get_item_by_slot(slot)
+		if(worn)
+			qdel(worn)
+	for(var/obj/item/held in bot.held_items)
+		qdel(held)
+	bot.equip_to_slot_or_del(new /obj/item/flashlight(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/lighter(bot), ITEM_SLOT_RPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/hooded/explorer(bot), ITEM_SLOT_OCLOTHING)
+	accelerator = new(bot)
+	bot.equip_to_slot_or_del(accelerator, ITEM_SLOT_SUITSTORE)
+	tank = new(bot)
+	bot.put_in_active_hand(tank)
+	bot.put_in_inactive_hand(new /obj/item/melee/cultblade/dagger(bot))
+	bot.internal = tank
+	beast = new(first_marker("K"))
+	beast.toggle_ai(AI_OFF)
+	beast.maxHealth = 5000
+	beast.health = 5000
+	log_line("holding [english_list(bot.held_items)], breathing from [bot.internal], [accelerator.loc == bot ? "the accelerator in suit storage" : "no accelerator"]")
+
+/datum/bot_scenario/breathing_tank_kept_for_a_shot/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!hit)
+		hit = TRUE
+		brain.on_attacked(beast, "attacked", null) //its first blow, as the watcher's was
+		return BOT_GYM_PENDING
+	if(isturf(tank.loc))
+		fail_reason = "set the tank it breathes from down on the floor"
+		return BOT_GYM_FAIL
+	if(beast.health < beast.maxHealth)
+		if(!(tank in bot.held_items) || bot.internal != tank)
+			fail_reason = "shot the goliath, but the tank's [tank.loc == bot ? "not in a hand" : "in [tank.loc]"][bot.internal == tank ? "" : " and it's not breathing from it"]"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/breathing_tank_kept_for_a_shot/on_timeout()
+	fail_reason = "never shot the goliath (nothing tested)"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/breathing_tank_kept_for_a_shot/release_run()
+	if(!QDELETED(beast))
+		qdel(beast)
+	return ..()
+
 /// Goliath hide plates (goals/goliath_plates.dm): a goliath down, its hide cut off with the survival knife and strapped on
 /datum/bot_scenario/goliath_plates
 	name = "miner: a goliath it killed lies there, it cuts the hide off with its knife and straps it onto its explorer suit"
@@ -1169,8 +1273,21 @@
 		goliaths += G
 		if(targeted)
 			G.GiveTarget(bot)
+	// A few at a time till it's there. The server's damage multiplier takes a share off each blow, and "hurt to 45" started at 54, too well to run
+	for(var/i in 1 to 40)
+		if(bot.health <= start_health)
+			break
+		bot.adjustBruteLoss(min(5, bot.health - start_health))
 	if(start_health < 100)
-		bot.adjustBruteLoss(100 - start_health)
+		log_line("at [bot.health] health")
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(note_step))
+
+/// Every step it takes in the transcript, and what it was doing. A miner held in the pocket was logged where the tentacle grabbed it,
+/// a tile from where it had been, and nothing said how it got there.
+/datum/bot_scenario/mining/goliaths_live/proc/note_step(atom/movable/mover, atom/oldloc, direction)
+	SIGNAL_HANDLER
+	var/turf/now = get_turf(mover)
+	log_line("  stepped [bot_coord(oldloc)] -> [bot_coord(now)][bot_tentacle_at(now) ? ", on to a tentacle" : ""] ([brain.current_goal ? brain.current_goal.type : "no goal"], state [brain.state])")
 
 /datum/bot_scenario/mining/goliaths_live/check()
 	if(bot_lost())
@@ -1231,12 +1348,133 @@
 		"#.......................#",
 		"#########################")
 
+/// Hurt past where it runs, a goliath after it three tiles off that hasn't hit it yet: off, not stood shooting at it (mind_fauna(), goals/mining.dm).
+/// In a full gym the "hurt to 45" miner's first run was cut short by a tentacle, and it then stood shooting the goliath three tiles off till it
+/// came up and beat it to death (night 2026-12-10).
+/datum/bot_scenario/mining/hurt_beast_three_off
+	name = "miner: hurt to 45, a goliath three tiles off and after it, it gets away rather than stand shooting"
+	desc = "A miner at 45 health on open ground, a goliath after it three tiles off that isn't moving. Hurt that badly it doesn't stand there shooting it: it's seven tiles or more away inside eight seconds."
+	time_limit = 10 SECONDS
+	kit_hands = list(/obj/item/gun/energy/kinetic_accelerator)
+	kit_backpack = list(/obj/item/pickaxe)
+	layout = list(
+		"#########################",
+		"#.......................#",
+		"#.......................#",
+		"#..........B..K.........#",
+		"#.......................#",
+		"#.......................#",
+		"#########################")
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast/goliath
+
+/datum/bot_scenario/mining/hurt_beast_three_off/make_goal()
+	return null
+
+/datum/bot_scenario/mining/hurt_beast_three_off/post_spawn()
+	..()
+	for(var/i in 1 to 40) //a few at a time: the server's damage multiplier takes a share off each blow
+		if(bot.health <= 45)
+			break
+		bot.adjustBruteLoss(min(5, bot.health - 45))
+	goliath = new(first_marker("K"))
+	goliath.toggle_ai(AI_OFF) //it's what the miner does about it that's tried, not the fight
+	goliath.maxHealth = 5000
+	goliath.health = 5000
+	goliath.target = bot
+	log_line("at [bot.health] health, the goliath [get_dist(bot, goliath)] tiles off")
+
+/datum/bot_scenario/mining/hurt_beast_three_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(get_dist(bot, goliath) >= 7)
+		return BOT_GYM_PASS
+	if(world.time > start_time + 8 SECONDS)
+		fail_reason = "still [get_dist(bot, goliath)] tiles from the goliath eight seconds on[goliath.health < goliath.maxHealth ? ", shooting it" : ""]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/hurt_beast_three_off/release_run()
+	if(!QDELETED(goliath))
+		qdel(goliath)
+	return ..()
+
 /// As Sam Delacroix was the moment before: the chest off a tendril taken, its two goliaths a tile off and not at it yet, and the pocket behind it
 /// the only way it can stroll. It wandered into the pocket beside them and they held and beat it.
 /datum/bot_scenario/mining/goliaths_live/pocket/quiet
 	name = "miner: two goliaths a tile off that aren't at it yet, the pocket behind it, it gets clear alive"
 	desc = "As the pocket case, but the two goliaths aren't after the miner yet: a tendril's, standing about. It doesn't stroll about beside them, it gets clear first, and is on its feet thirty seconds on."
 	targeted = FALSE
+
+/// Rowan Kessler's death (Bot Shift night1 run11): it slipped on the ice of a ruin on Lavaland, and the oxygen tank it was breathing from slid off
+/// across the floor. It walked on to the next ruin with an empty tank on its belt and suffocated on the way.
+/datum/bot_scenario/mining/tank_slips_away
+	name = "miner: slips on a walk across Lavaland and the tank it breathes from slides off, it goes back for it"
+	desc = "Out on Lavaland, breathing from the oxygen tank in its hand, on its way across. It slips, and the tank slides two tiles back. It goes back for it, has it again before it walks on, and breathes from it if the air there can't be breathed."
+	time_limit = 40 SECONDS
+	kit_hands = list(/obj/item/tank/internals/oxygen)
+	// Without it the tank was only gone back for in a round whose Lavaland air was bad. In the rest the bot walked on, and the case failed
+	// 9 of 12 runs tonight.
+	lavaland_stand_in = TRUE
+	layout = list(
+		"######################",
+		"#....................#",
+		"#B.................Y.#",
+		"#....................#",
+		"######################")
+	var/turf/start
+	var/obj/item/tank/internals/oxygen/tank
+	var/slipped = FALSE
+
+/datum/bot_scenario/mining/tank_slips_away/post_spawn()
+	..()
+	REMOVE_TRAIT(bot, TRAIT_NOBREATH, "bot gym") //it breathes here: that's the test
+	for(var/obj/item/tank/internals/other in bot.GetAllContents())
+		if(!istype(other, /obj/item/tank/internals/oxygen))
+			qdel(other) //the survival box's tank, which Rowan Kessler had breathed empty
+	if(!istype(bot.wear_mask, /obj/item/clothing/mask/gas/explorer))
+		qdel(bot.wear_mask)
+		bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	tank = locate() in bot.held_items
+	if(tank && bot.internal != tank)
+		tank.toggle_internals(bot)
+	start = get_turf(bot)
+
+/datum/bot_scenario/mining/tank_slips_away/make_goal()
+	return new /datum/bot_goal/trek_to(first_marker("Y"))
+
+/datum/bot_scenario/mining/tank_slips_away/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(tank))
+		fail_reason = "the tank's gone"
+		return BOT_GYM_FAIL
+	if(!slipped)
+		if(get_dist(bot, start) >= 5 && !bot.incapacitated())
+			slipped = TRUE
+			bot.slip(20, null, NONE, 20, TRUE)
+			var/turf/slid_to = locate(bot.x - 2, bot.y, bot.z)
+			if(isturf(tank.loc) || bot.is_holding(tank))
+				bot.dropItemToGround(tank, TRUE)
+				tank.forceMove(slid_to)
+			log_line("slipped at [bot_coord(bot)], the tank slid to [bot_coord(tank)]")
+		else if(world.time > start_time + 15 SECONDS)
+			fail_reason = "never walked off from where it started"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	if(get(tank, /mob/living) == bot && bot.internal == tank)
+		log_line("has the tank again and breathes from it")
+		return BOT_GYM_PASS
+	// Each round draws its own Lavaland air, and Lavaland's floor keeps going back to it. In some rounds there's oxygen enough to breathe.
+	if(get(tank, /mob/living) == bot && brain.air_is_breathable() && world.time >= start_time + 15 SECONDS)
+		log_line("has the tank again, in air it can breathe ([brain.air_trouble(get_turf(bot)) || "nothing wrong with it"])")
+		return BOT_GYM_PASS
+	if(world.time >= start_time + time_limit - 1 SECONDS)
+		if(get(tank, /mob/living) == bot)
+			fail_reason = "has the tank again, but never opened its valve"
+		else
+			fail_reason = "left the tank it breathed from on the floor, [get_dist(bot, tank)] tiles off"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
 
 /// Jamie Novak's death (Bot Shift mfboss3 run4): a legion sending its skulls at a miner, who shot skull after skull as they came, two or three
 /// always on it, and never the legion, from full health to dead in three seconds.
@@ -1253,6 +1491,73 @@
 		"#.............#",
 		"#.............#",
 		"###############")
+
+// Where the legion is each second, with the skulls and the charge, whatever's in the line of fire, the bot's state and its timers. The
+// transcript had the bot's steps and swats and nothing on why it went twenty seconds without a shot.
+/datum/bot_scenario/mining/goliaths_live/legion/check()
+	var/mob/living/legion = length(goliaths) ? goliaths[1] : null
+	if(legion && legion.stat != DEAD && bot.stat != DEAD)
+		var/skulls = 0
+		for(var/mob/living/simple_animal/hostile/asteroid/hivelordbrood/S in range(2, bot))
+			if(S.stat == CONSCIOUS)
+				skulls++
+		var/obj/item/gun/energy/kinetic_accelerator/KA = brain.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
+		var/list/blocking = list()
+		for(var/turf/T in getline(bot, legion))
+			if(T == get_turf(bot) || T == get_turf(legion))
+				continue
+			for(var/mob/living/L in T)
+				blocking += "[L]"
+		log_line("  the legion [get_dist(bot, legion)] tiles off on [legion.health], [skulls] skulls by the bot, [KA?.can_shoot() ? "charged" : "not charged"][brain.keep_off_legions(legion) ? ", kept off" : ""], bot on [bot.health], [brain.state][length(blocking) ? ", [english_list(blocking)] in the line" : ""][world.time < brain.next_taser_time ? ", shot timer" : ""][world.time < bot.next_move ? ", click timer" : ""]")
+	return ..()
+
+/// Three of a lone legion's own skulls on a hurt miner were taken for a pack of legions (legion_pack(), bot_fighting.dm). It ran from a
+/// legion one shot from dead and was fifteen seconds getting its next shot off (gym, 2026-12-10). Here the skulls don't die and nothing moves.
+/datum/bot_scenario/mining/goliaths_live/legion/own_skulls
+	name = "miner: hurt to 70, a lone legion five tiles off and three of its skulls on it, it shoots the legion rather than run"
+	desc = "One legion five tiles off, three skulls next to a miner on 70 health. Three skulls of a legion it can see aren't a pack of legions. It shoots the legion inside eight seconds and doesn't run."
+	time_limit = 10 SECONDS
+	targeted = FALSE
+	start_health = 70
+	layout = list(
+		"#############",
+		"#...s.......#",
+		"#...sB....y.#",
+		"#...s.......#",
+		"#############")
+	var/list/skulls = list()
+
+/datum/bot_scenario/mining/goliaths_live/legion/own_skulls/post_spawn()
+	..()
+	for(var/mob/living/simple_animal/hostile/asteroid/hivelord/L in goliaths)
+		L.toggle_ai(AI_OFF)
+	for(var/turf/T in markers["s"])
+		var/mob/living/simple_animal/hostile/asteroid/hivelordbrood/legion/skull = new(T)
+		skull.toggle_ai(AI_OFF)
+		skull.status_flags |= GODMODE
+		skulls += skull
+
+/datum/bot_scenario/mining/goliaths_live/legion/own_skulls/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/mob/living/legion = goliaths[1]
+	if(!brain.attacker && length(skulls))
+		brain.on_attacked(skulls[1], "attacked", null) //as a skull's bite starts it
+	if(istype(brain.current_goal, /datum/bot_goal/run_from))
+		fail_reason = "ran from the legion with [legion.health] health left on it"
+		return BOT_GYM_FAIL
+	if(legion.health < legion.maxHealth)
+		return BOT_GYM_PASS
+	if(world.time > start_time + 8 SECONDS)
+		fail_reason = "never shot the legion, [get_dist(bot, legion)] tiles off with the skulls on it"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/goliaths_live/legion/own_skulls/release_run()
+	for(var/mob/living/skull in skulls)
+		if(!QDELETED(skull))
+			qdel(skull)
+	return ..()
 
 /// Emery Haldane's death (Bot Shift mfdeath1 run2): the walk to a boss went a tile from a watcher tendril, three watchers came out at once, and
 /// it died where it stood. The way across the room runs straight past a tendril (one that sends nothing out here); the walk goes round it.
@@ -1326,3 +1631,54 @@
 		"#...RRRRR...........................#",
 		"#...RRRRR...........................#",
 		"#####################################")
+
+/// No stroll goes anywhere near a boss on its feet (try_next_wander_candidate(), bot_brain.dm). A miner idling on Lavaland strolled into the
+/// hierophant's arena not long after calling it in on the radio, and was killed there (Bot Shift night4 run4, Ray Dubois).
+/datum/bot_scenario/stroll_clear_of_boss
+	name = "lavaland: a stroll keeps clear of a boss on its feet"
+	desc = "A miner at the end of a long hall, the hierophant fifteen tiles off at the other end. It picks a few strolls, and none of them is within twelve tiles of the hierophant."
+	job = "Shaft Miner"
+	time_limit = 12 SECONDS
+	layout = list(
+		"##################",
+		"#................#",
+		"#B..............H#",
+		"#................#",
+		"##################")
+	var/mob/living/simple_animal/hostile/megafauna/hierophant/boss
+	var/picks = 0
+
+/datum/bot_scenario/stroll_clear_of_boss/make_goal()
+	return null
+
+/datum/bot_scenario/stroll_clear_of_boss/post_spawn()
+	boss = new(first_marker("H"))
+	boss.toggle_ai(AI_OFF)
+
+/datum/bot_scenario/stroll_clear_of_boss/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/spot = brain.free_stroll_spot
+	if(brain.pursuing_kind == "wander" && isturf(spot) && get_dist(spot, boss) <= 12)
+		fail_reason = "strolled to [bot_coord(spot)], [get_dist(spot, boss)] tiles from the hierophant"
+		return BOT_GYM_FAIL
+	if(get_dist(bot, boss) <= 12)
+		fail_reason = "walked to [get_dist(bot, boss)] tiles from the hierophant"
+		return BOT_GYM_FAIL
+	if(!brain.pursuing_kind)
+		if(picks >= 6)
+			return BOT_GYM_PASS
+		picks++
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, begin_wander_pick))
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/stroll_clear_of_boss/on_timeout()
+	if(picks >= 3)
+		return BOT_GYM_PASS //a few picks made, none near it
+	fail_reason = "only [picks] strolls picked (nothing tested)"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/stroll_clear_of_boss/release_run()
+	if(!QDELETED(boss))
+		qdel(boss)
+	return ..()

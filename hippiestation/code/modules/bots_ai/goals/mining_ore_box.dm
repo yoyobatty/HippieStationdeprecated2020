@@ -120,16 +120,22 @@ GLOBAL_LIST_EMPTY(bot_ore_box_users)
 	var/obj/structure/ore_box/box = my_ore_box()
 	if(!box || box.z != owner.z || bot_ore_count(box) < BOT_ORE_BOX_WORTH || bot_aboard_mining_shuttle(box))
 		return FALSE
-	if(!bot_mining_shuttle_at("mining_away") || get_dist(owner, box) > BOT_ORE_BOX_HAUL)
+	if(!bot_mining_shuttle_at("mining_away"))
 		return FALSE
 	var/turf/aboard = bot_shuttle_parking(box)
-	if(!aboard)
+	if(!aboard || !ore_box_in_haul_reach(box, aboard, why == "the shift is ending"))
 		return FALSE
 	if(!assign_goal(new /datum/bot_goal/haul_ore_box(box, aboard)))
 		mining_box_rest_until = world.time + BOT_ORE_BOX_REST
 		return FALSE
 	bot_log(src, "taking [box] up with me, [bot_ore_count(box)] ore in it")
 	return TRUE
+
+/// The box near enough the shuttle to pull aboard, and the miner near enough the box to go back for it. Only the miner's distance from the
+/// box was counted. Kit Brannigan dug its way 60 tiles off from a box with 185 ore in it, went up with 4 in the satchel, and the box sat out
+/// in the wastes for the rest of the shift (Bot Shift night4 run4). With the shift ending there's no time for a long walk back.
+/datum/bot_brain/proc/ore_box_in_haul_reach(obj/structure/ore_box/box, turf/aboard, hurry = FALSE)
+	return get_dist(box, aboard) <= BOT_ORE_BOX_HAUL && get_dist(owner, box) <= BOT_ORE_BOX_HAUL * (hurry ? 1 : 2)
 
 /// Up at the station, it takes its box to the redemption machine's input and pulls it off again once the machine has emptied it. TRUE if
 /// it's gone to.

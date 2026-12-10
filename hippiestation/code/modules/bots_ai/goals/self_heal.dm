@@ -87,6 +87,8 @@
 /datum/bot_brain
 	/// Until when there's no point looking for bandages again: it looked, and there were none to be had.
 	var/no_medical_supplies_until = 0
+	/// Looks in a row that found none (self_treat). Each one waits longer for the next.
+	var/no_medical_supplies_times = 0
 
 /datum/bot_step/self_treat
 	// One-shot per strategy attempt, same idea as treat_patient's own tried_restock - a
@@ -98,6 +100,7 @@
 
 /datum/bot_step/self_treat/execute(datum/bot_brain/bot)
 	if(!bot.patient_needs_treatment(bot.owner))
+		bot.no_medical_supplies_times = 0
 		return GOAL_STEP_SUCCESS //nothing left to do
 	bot.aim_at_worst_wound(bot.owner)
 	var/obj/item/clothing/covering = bot.clothing_in_the_way(bot.owner)
@@ -111,13 +114,18 @@
 			if(bot.restock_medical_supplies(bot_needs_antitox(bot.owner), bot.owner))
 				bot_log(bot, "hurt and out of medical supplies - going to restock")
 				return GOAL_STEP_PENDING
-		bot_log(bot, "hurt and nothing reachable to restock medical supplies with")
-		bot.no_medical_supplies_until = world.time + 5 MINUTES
+		// 5 minutes, then 10, then 20 while there's still none. A miner a little hurt out on Lavaland looked every 5 minutes and gave it up
+		// each time, five times over (Bot Shift night2 run11, Devon Whitfield).
+		var/rest = 5 MINUTES * (2 ** min(bot.no_medical_supplies_times, 2))
+		bot.no_medical_supplies_times++
+		bot_log(bot, "hurt and nothing reachable to restock medical supplies with - not looking again for [rest / (1 MINUTES)] minutes")
+		bot.no_medical_supplies_until = world.time + rest
 		return GOAL_STEP_FAIL
 	var/hurt_before = bot.owner.getBruteLoss() + bot.owner.getFireLoss() + bot.owner.getToxLoss()
 	var/dose_before = I.reagents?.total_volume
 	bot.owner.changeNext_move(CLICK_CD_MELEE)
 	bot_log(bot, "treating myself with [I]")
+	bot.help_intent_for_self() //goals/eat_and_drink.dm
 	// Unlike treating ANOTHER patient (treat_patient.dm's own step, which heals
 	// synchronously - stack/medical/attack()'s do_mob channel only triggers when M ==
 	// user), self-application always goes through that channel (a real few-second "you
@@ -180,6 +188,10 @@
 	var/atom/M = bot.find_reachable_healing_machine(bot.owner, TRUE)
 	if(!M)
 		return
+	// Not a sleeper with nothing in it for what's wrong. A Head of Personnel poisoned to 15 health climbed in, got nothing (no antitoxin in a
+	// stock sleeper) and lay there three minutes (Bot Shift night3 run3, Shay Okonkwo).
+	if(istype(M, /obj/machinery/sleeper) && !bot_sleeper_dose_for(M, bot.owner, outside = TRUE) && !bot_has_medicine_in(bot.owner))
+		return
 	target = bot.owner
 	machine_target = M
 
@@ -210,11 +222,21 @@
 /datum/bot_step/load_self
 	var/atom/machine_target
 	var/doses = 0
+	/// Looks in a row with nothing to give it and no better for it
+	var/idle_looks = 0
+	var/last_health
+
+/// Anything medicinal working in it now
+/proc/bot_has_medicine_in(mob/living/carbon/H)
+	for(var/datum/reagent/R as anything in H?.reagents?.reagent_list)
+		if(istype(R, /datum/reagent/medicine))
+			return TRUE
+	return FALSE
 
 /// What a sleeper's occupant wants next, from what's wrong with them: epinephrine in crit (the only thing the sleeper gives then), saline
 /// when short of blood, perfluorodecalin for suffocation, then bicaridine or kelotane for the worse of brute and burn. Null if nothing it
-/// can give now helps.
-/proc/bot_sleeper_dose_for(obj/machinery/sleeper/S, mob/living/carbon/human/H)
+/// can give now helps. `outside`: asked before getting in, when the sleeper can't say yet what it would let it have.
+/proc/bot_sleeper_dose_for(obj/machinery/sleeper/S, mob/living/carbon/human/H, outside = FALSE)
 	if(S.bot_panel_wrong && S.scrambled_chems) //goals/medical_rounds.dm bot_sleeper_inject(): its buttons don't give what they say
 		return null
 	var/list/wants = list()
@@ -224,6 +246,8 @@
 		wants += /datum/reagent/medicine/salglu_solution
 	if(H.getOxyLoss() > 30)
 		wants += /datum/reagent/medicine/perfluorodecalin
+	if(H.getToxLoss() > 10)
+		wants += /datum/reagent/medicine/antitoxin //an upgraded sleeper's
 	var/brute = H.getBruteLoss()
 	var/burn = H.getFireLoss()
 	if(brute >= burn && brute > 10)
@@ -231,7 +255,7 @@
 	else if(burn > 10)
 		wants += list(/datum/reagent/medicine/kelotane, /datum/reagent/medicine/bicaridine)
 	for(var/chem in wants)
-		if((chem in S.available_chems) && S.chem_allowed(chem) && !(burn <= 10 && chem == /datum/reagent/medicine/kelotane) && !(brute <= 10 && chem == /datum/reagent/medicine/bicaridine))
+		if((chem in S.available_chems) && (outside || S.chem_allowed(chem)) && !(burn <= 10 && chem == /datum/reagent/medicine/kelotane) && !(brute <= 10 && chem == /datum/reagent/medicine/bicaridine))
 			return chem
 	return null
 
@@ -242,7 +266,13 @@
 	var/datum/reagent/chem = bot_sleeper_dose_for(S, H)
 	if(chem && bot_sleeper_inject(S, chem, H, bot)) //goals/medical_rounds.dm
 		doses++
+		idle_looks = 0
 		bot_log(bot, "dosed myself with [initial(chem.name)] in [S] (health [round(H.health)])")
+	else if(!isnull(last_health) && H.health <= last_health + 1)
+		idle_looks++
+	else
+		idle_looks = 0
+	last_health = H.health
 	addtimer(CALLBACK(src, PROC_REF(treat_on), bot, bot.current_goal, S), 4 SECONDS)
 
 /// Four seconds into the sleeper: done once it's well (80 health) or has had its doses (22), out of the step if it's left the machine, otherwise another dose.
@@ -255,6 +285,12 @@
 		return
 	if(bot.owner.health >= 80 || ++doses > 22)
 		bot.advance_goal_step(TRUE)
+		return
+	// Nothing more it can give, and no better for what's in it: out, where it lay till the three minutes were up (convalescing(), bot_goals.dm)
+	if(idle_looks >= 2 && bot.owner.health > 0 && !bot.owner.incapacitated()) //in crit it's the best place for it
+		bot_log(bot, "[S] has nothing for what's wrong with me - getting out")
+		S.relaymove(bot.owner)
+		bot.advance_goal_step(S.occupant != bot.owner)
 		return
 	treat_tick(bot, S)
 

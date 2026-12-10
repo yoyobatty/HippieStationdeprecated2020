@@ -105,6 +105,15 @@
 	if(bot_bleed_rate(P) <= 0 || S.patched >= 8 || (!S.patched && !bot_bleeding_out(P)))
 		return FALSE
 	aim_at_worst_wound(P) //treat_patient.dm
+	// Not through a suit a bandage can't get through (clothing_in_the_way(), treat_patient.dm). An officer put eight bruise packs on a
+	// prisoner in a nanosuit in a few seconds, none of which did anything (Bot Shift night4 run1, Robin Castellanos). They're off to a
+	// doctor in their cuffs, the same as with nothing to patch them with.
+	var/obj/item/clothing/covering = clothing_in_the_way(P)
+	if(covering)
+		if(!S.told_medical)
+			S.told_medical = TRUE
+			bot_log(src, "[P] is bleeding and I can't get at it through [P.p_their()] [covering.name]")
+		return FALSE
 	var/obj/item/I = pick_treatment_item(P)
 	if(!I)
 		// They go to a doctor in their cuffs (process_prisoner, security_patrol.dm). Asking one to come to the cell got "come by Medbay

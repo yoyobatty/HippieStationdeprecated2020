@@ -199,7 +199,9 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	// Sitting down, nobody turns - a player in a chair reaches for what's beside them without their sprite
 	// moving either (face_atom() does nothing while buckled). Recorded, but not a tell.
 	var/seated = !!owner.buckled
-	if(!facing && !seated)
+	// Nor in crit: face_atom() turns nobody who isn't fully conscious, a player included. An engineer was beaten into crit between
+	// reaching for a door and clicking it (Bot Shift night3 run5, Wren Gallagher).
+	if(!facing && !seated && owner.stat == CONSCIOUS)
 		telemetry_flag("not_facing_target")
 	return list("tx" = TT.x, "ty" = TT.y, "d" = owner.dir, "facing" = facing, "seated" = seated)
 

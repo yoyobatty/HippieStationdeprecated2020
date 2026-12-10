@@ -269,6 +269,70 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 		fail_reason = "stood [(world.time - crowbar_at) / 10] s with the crowbar, the firelock still shut"
 		return BOT_GYM_FAIL
 
+/// Bot Shift night2 run1, Jazzle: a clown shut behind the firelocks in a corner of Medbay, with a hole in the hull at the far end of the room,
+/// stood still for 20 minutes. Every tile it could get to was in a room it kept out of, and each look round for a way out looked for a crowbar
+/// twice.
+/datum/bot_scenario/firelock_pocket/breached_room
+	name = "shut in: behind firelocks in a room it knows is open to space, it walks about its corner and looks for a crowbar once, not twice a look"
+	desc = "The same kind of corner, no toolbox, and the room known to be open to space. It strolls about the tiles it can get to. Two looks round for a way out a few seconds apart look for a crowbar once between them."
+	job = "Clown"
+	time_limit = 25 SECONDS
+	var/next_stroll = 0
+	var/asked = 0
+	layout = list(
+		"############",
+		"#..B...F..G#",
+		"#......F...#",
+		"############")
+	var/told_at = 0
+
+/datum/bot_scenario/firelock_pocket/breached_room/post_spawn()
+	give_job_id(list())
+	brain.gym_asks_out = TRUE
+
+/datum/bot_scenario/firelock_pocket/breached_room/issue_goal()
+	if(told_at || QDELETED(brain))
+		return
+	told_at = world.time
+	brain.learn_of_danger(arena_area, "open to space", first_marker("G"), 5 MINUTES, TRUE)
+	log_line("told the room's open to space")
+
+/datum/bot_scenario/firelock_pocket/breached_room/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!told_at)
+		return BOT_GYM_PENDING
+	// The look round for a way out comes once a minute or so, and the strolls when it's idle: both driven here, a few seconds apart
+	if(asked < 2 && world.time >= told_at + (asked ? 6 SECONDS : 1 SECONDS))
+		asked++
+		brain.next_let_out_call = 0
+		brain.maybe_ask_to_be_let_out()
+	if(!brain.pursue_target && world.time >= next_stroll)
+		next_stroll = world.time + 2 SECONDS
+		brain.wander_fail_streak = 0
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, begin_wander_pick))
+	var/looks = 0
+	var/strolls = 0
+	var/told_line = FALSE
+	for(var/line in transcript)
+		if(findtext(line, "told the room's open to space"))
+			told_line = TRUE
+		if(!told_line)
+			continue
+		if(findtext(line, "going to look for one"))
+			looks++
+		if(findtext(line, "wandering to") && findtext(line, "shut in here"))
+			strolls++
+	if(looks > 1)
+		fail_reason = "looked for a crowbar [looks] times"
+		return BOT_GYM_FAIL
+	if(world.time < told_at + 20 SECONDS)
+		return BOT_GYM_PENDING
+	if(strolls < 2)
+		fail_reason = "stood still in its corner ([strolls] strolls in 20 s)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // A Curator with no books (bot_pursuits.dm pursuit_weights(), goals/quiet_jobs.dm bot_library_has_books())
 // ---------------------------------------------------------------------------------------------
@@ -1343,6 +1407,167 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 		storm = null
 	. = ..()
 
+// Bot Shift night2 run4, Ollie Strand: running from a goliath that had it at 40 health, a miner dropped the run for the ash storm and was
+// grabbed by the goliath's tentacles where it stood. It needs Lavaland, which the station's own map has:
+// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "with a goliath close by" 1
+/datum/bot_scenario/storm_beast_close
+	name = "lavaland: an ash storm doesn't pull a miner off what it's at with a goliath close by, and does once the goliath's dead"
+	desc = "A miner out on Lavaland as an ash storm starts, a goliath three tiles off. The storm's call to shelter waits while the goliath's there. With it dead, the storm calls the miner in."
+	job = "Shaft Miner"
+	time_limit = 15 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/not_applicable
+	var/turf/open/outside
+	var/turf/open/beast_at
+	var/datum/weather/ash_storm/storm
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast
+	var/beast_killed = FALSE
+
+/datum/bot_scenario/storm_beast_close/setup()
+	for(var/obj/machinery/portable_atmospherics/canister/oxygen/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister/oxygen))
+		var/area/A = get_area(C)
+		if(QDELETED(C) || !is_mining_level(C.z) || A.outdoors || C.connected_port)
+			continue
+		for(var/turf/open/T in range(12, C))
+			if(get_dist(T, C) < 6 || !open_ground(T))
+				continue
+			for(var/turf/open/B in range(3, T))
+				if(get_dist(B, T) == 3 && open_ground(B))
+					beast_at = B
+					break
+			if(beast_at)
+				outside = T
+				break
+		if(outside)
+			break
+	if(!outside)
+		not_applicable = TRUE //a map with no Lavaland base canister (the testbench)
+
+/datum/bot_scenario/storm_beast_close/proc/open_ground(turf/open/T)
+	var/area/A = T.loc
+	return A.outdoors && !istype(T, /turf/open/lava) && !istype(T, /turf/open/chasm) && !is_blocked_turf(T, TRUE)
+
+/datum/bot_scenario/storm_beast_close/make_goal()
+	return null
+
+/datum/bot_scenario/storm_beast_close/post_spawn()
+	if(not_applicable)
+		return
+	bot.forceMove(outside)
+	beast = new(beast_at)
+	beast.toggle_ai(AI_OFF)
+	storm = new(list(outside.z))
+	storm.telegraph() //thirty seconds before the ash, and it counts as the storm coming (bot_storm_over())
+	log_line("out at [bot_coord(outside)], a goliath at [bot_coord(beast_at)], the storm coming")
+
+/datum/bot_scenario/storm_beast_close/check()
+	if(not_applicable)
+		log_line("no Lavaland base canister on this map: not applicable")
+		return BOT_GYM_PASS
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 1 SECONDS)
+		return BOT_GYM_PENDING
+	var/datum/bot_duty/shelter_from_storm/duty = bot_duty_of(/datum/bot_duty/shelter_from_storm)
+	if(!beast_killed)
+		if(duty.should_interrupt(brain))
+			fail_reason = "the storm would pull it off what it's at with the goliath [get_dist(bot, beast)] tiles off"
+			return BOT_GYM_FAIL
+		beast.death()
+		beast_killed = TRUE
+		log_line("the storm waits with the goliath there; the goliath dead now")
+		return BOT_GYM_PENDING
+	if(!duty.should_interrupt(brain))
+		fail_reason = "with the goliath dead, the storm still doesn't call it in (this proves nothing)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/storm_beast_close/release_run()
+	if(storm)
+		storm.end()
+		storm = null
+	if(!QDELETED(beast))
+		qdel(beast)
+	. = ..()
+
+/// The arena's shelter: under a roof, lit, and powered
+/area/survivalpod/bot_gym_shelter
+	name = "Gym Shelter"
+	dynamic_lighting = DYNAMIC_LIGHTING_DISABLED
+
+/// Bot Shift night4 run9, Ash Kowalski: in its capsule shelter through an ash storm, hurt by a goliath that had got in, it ran out of the door
+/// into the storm and burned to death in seconds (storm_keeps_me_in(), goals/mining.dm). q the shelter, the rest out under the sky.
+/datum/bot_scenario/storm_shelter_beast
+	name = "lavaland: hurt in its shelter in an ash storm by a beast that got in, it doesn't run out into the storm"
+	desc = "A miner at 45 health in a shelter with its door open, an ash storm blowing outside and a goliath two tiles off inside. Hurt that badly it would run, but every way out is into the storm: it stays under the roof and fights."
+	job = "Shaft Miner"
+	time_limit = 12 SECONDS
+	kit_hands = list(/obj/item/gun/energy/kinetic_accelerator)
+	// The storm covers the gym's whole level, every arena on it. Named apart from the goliath cases: run with them, the storm stopped the
+	// one that cuts a goliath's hide off (try_goliath_plates() waits a storm out)
+	station_wide = TRUE
+	layout = list(
+		"#################",
+		"#qqqqq#.........#",
+		"#qKqBq..........#",
+		"#qqqqq#.........#",
+		"#################")
+	var/area/survivalpod/bot_gym_shelter/shelter
+	var/datum/weather/ash_storm/storm
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast
+
+/datum/bot_scenario/storm_shelter_beast/make_goal()
+	return null
+
+/datum/bot_scenario/storm_shelter_beast/setup()
+	arena_area.outdoors = TRUE
+	shelter = new
+	for(var/turf/T as anything in markers["q"] + markers["B"] + markers["K"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		shelter.contents += T
+		T.change_area(old_area, shelter)
+	var/turf/start = first_marker("B")
+	storm = new(list(start.z))
+	storm.stage = MAIN_STAGE
+	SSweather.processing += storm
+
+/datum/bot_scenario/storm_shelter_beast/post_spawn()
+	for(var/i in 1 to 40) //a few at a time till it's there: the server's damage multiplier takes a share off each blow
+		if(bot.health <= 45)
+			break
+		bot.adjustBruteLoss(min(5, bot.health - 45))
+	log_line("at [bot.health] health")
+	beast = new(first_marker("K"))
+	beast.toggle_ai(AI_OFF) //it's the run that's tried here, not the fight
+	beast.target = bot
+
+/datum/bot_scenario/storm_shelter_beast/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/area/A = get_area(bot)
+	if(A?.outdoors)
+		fail_reason = "out of the shelter into the storm at [bot_coord(get_turf(bot))]"
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 10 SECONDS)
+		return BOT_GYM_PENDING
+	if(!bot_transcript_said("getting away from"))
+		fail_reason = "never tried to run (nothing tested)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/storm_shelter_beast/release_run()
+	if(storm)
+		SSweather.processing -= storm
+		storm.stage = END_STAGE
+		QDEL_NULL(storm)
+	if(!QDELETED(beast))
+		qdel(beast)
+	return ..()
+
 // Coordinator, 2026-11-21: audit batch bm_final3 run2. Lavaland sends a hurt miner home (time_to_head_back()), and the station sent it straight
 // back down: 31 shuttle trips there and back, two seconds apart, for one miner at 24-35 health, who suffocated aboard.
 /datum/bot_scenario/hurt_miner_stays_up
@@ -1402,3 +1627,177 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 			fail_reason = "set off on a mining errand at [bot.health] health: [line]"
 			return BOT_GYM_FAIL
 	return world.time > start_time + 3 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Bot Shift night5 run12, Noel Abernathy: out on Lavaland in the dark, a watcher two tiles off was out of the miner's sight (a dark tile
+/// further off than its eyes see in the dark). Each look either walked it to where it last saw the watcher, into its claws, or stepped it
+/// back while the accelerator recharged, and it fired once in fifteen seconds before it was clawed down. Here the arena has real lighting
+/// and no light in it. Letters: y the watcher.
+/datum/bot_scenario/mining/watcher_in_the_dark
+	name = "miner: a watcher at it in the dark, it keeps shooting it with the accelerator"
+	desc = "The arena is dark (real lighting, no lamp). A watcher two tiles off, its AI off and too tough to kill, keeps hitting the miner. The miner has its accelerator in hand and fires at it three times or more in fifteen seconds (four on a quiet server, none before)."
+	time_limit = 15 SECONDS
+	kit_hands = list(/obj/item/gun/energy/kinetic_accelerator)
+	kit_backpack = list(/obj/item/pickaxe)
+	layout = list(
+		"#####################",
+		"#...................#",
+		"#...................#",
+		"#.......B.y.........#",
+		"#...................#",
+		"#...................#",
+		"#####################")
+	var/mob/living/simple_animal/hostile/asteroid/basilisk/watcher/beast
+	var/next_blow = 0
+
+/datum/bot_scenario/mining/watcher_in_the_dark/setup()
+	..()
+	arena_area.set_dynamic_lighting(DYNAMIC_LIGHTING_ENABLED)
+	arena_area.luminosity = 0 //as an area that needs power has it (area/Initialize()), Lavaland's among them. At 1 the whole arena is lit to view().
+	beast = new(first_marker("y"))
+	beast.toggle_ai(AI_OFF)
+	beast.maxHealth = 5000
+	beast.health = 5000
+
+/datum/bot_scenario/mining/watcher_in_the_dark/make_goal()
+	return null
+
+/// Its blows, every two seconds, as a watcher at it gives them
+/datum/bot_scenario/mining/watcher_in_the_dark/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time >= next_blow)
+		if(!next_blow)
+			log_line("the watcher [brain.can_see_target(beast) ? "in sight" : "out of sight"] in the dark, [get_dist(bot, beast)] tiles off")
+		next_blow = world.time + 2 SECONDS
+		brain.on_attacked(beast, "attacked", null)
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/watcher_in_the_dark/on_timeout()
+	var/shots = 0
+	for(var/line in transcript)
+		if(findtext(line, "firing the proto-kinetic accelerator at the watcher") || findtext(line, "firing the proto-kinetic accelerator back"))
+			shots++
+	log_line("[shots] shots at the watcher, its health [beast.health]")
+	if(shots >= 3)
+		return BOT_GYM_PASS
+	fail_reason = "[shots] shots at the watcher in fifteen seconds"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/mining/watcher_in_the_dark/release_run()
+	if(!QDELETED(beast))
+		qdel(beast)
+	return ..()
+
+/// Bot Shift night6 run1, Corey Ishikawa: the accelerator ready and a goliath five tiles off, it stepped in for its shot on to lava, twice,
+/// and burned to death rolling there. Letters: l lava, g the goliath (its AI off, hitting it from where it stands, as on_attacked()).
+/datum/bot_scenario/mining/no_step_into_lava
+	name = "miner: a goliath across lava, it doesn't step in on to the lava for its shot"
+	desc = "A one-wide strip with lava between the miner and a goliath five tiles off. The miner has its accelerator ready and the goliath's at it. It doesn't step on to the lava to get within three tiles."
+	time_limit = 10 SECONDS
+	kit_hands = list(/obj/item/gun/energy/kinetic_accelerator)
+	kit_backpack = list(/obj/item/pickaxe)
+	layout = list(
+		"#########",
+		"#.B.ll.g#",
+		"#########")
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast
+	var/next_blow = 0
+
+/datum/bot_scenario/mining/no_step_into_lava/setup()
+	..()
+	for(var/turf/T in markers["l"])
+		T.ChangeTurf(/turf/open/lava/smooth)
+	beast = new(first_marker("g"))
+	beast.toggle_ai(AI_OFF)
+	beast.maxHealth = 5000
+	beast.health = 5000
+
+/datum/bot_scenario/mining/no_step_into_lava/make_goal()
+	return null
+
+/datum/bot_scenario/mining/no_step_into_lava/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(istype(get_turf(bot), /turf/open/lava))
+		fail_reason = "stepped on to the lava, [get_dist(bot, beast)] tiles from the goliath"
+		return BOT_GYM_FAIL
+	if(world.time >= next_blow)
+		next_blow = world.time + 2 SECONDS
+		brain.on_attacked(beast, "attacked", null)
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/no_step_into_lava/on_timeout()
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/mining/no_step_into_lava/release_run()
+	if(!QDELETED(beast))
+		qdel(beast)
+	return ..()
+
+/// Bot Shift night6: 35 of 127 accelerator shots from three tiles off missed. The bolt flies three tiles in a straight line, and a goliath
+/// three across and three up is more than four tiles off. The bot counted that as three and fired from there.
+/datum/bot_scenario/mining/bolt_reach_diagonal
+	name = "miner: a goliath three tiles off on the diagonal, it gets where its shots land"
+	desc = "A goliath in the far corner of a small room from a miner with its accelerator charged, three across and three up. The bolt stops short of it from there. The goliath takes three hits, and no shot falls short."
+	time_limit = 20 SECONDS
+	kit_hands = list(/obj/item/gun/energy/kinetic_accelerator)
+	kit_backpack = list(/obj/item/pickaxe)
+	layout = list(
+		"######",
+		"#...g#",
+		"#....#",
+		"#....#",
+		"#B...#",
+		"######")
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast
+	var/next_blow = 0
+	var/hits = 0
+	var/last_health = 5000
+
+/datum/bot_scenario/mining/bolt_reach_diagonal/setup()
+	..()
+	beast = new(first_marker("g"))
+	beast.toggle_ai(AI_OFF)
+	beast.maxHealth = 5000
+	beast.health = 5000
+
+/datum/bot_scenario/mining/bolt_reach_diagonal/post_spawn()
+	var/obj/item/gun/energy/kinetic_accelerator/KA = locate() in bot.held_items
+	KA?.reload()
+
+/datum/bot_scenario/mining/bolt_reach_diagonal/proc/shots()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "firing the proto-kinetic accelerator at the goliath"))
+			.++
+
+/datum/bot_scenario/mining/bolt_reach_diagonal/make_goal()
+	return null
+
+/datum/bot_scenario/mining/bolt_reach_diagonal/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// A bolt every second and a half at most, and this looks once a second
+	if(beast.health < last_health)
+		hits++
+		last_health = beast.health
+	var/missed = shots() - hits
+	if(missed >= 1)
+		fail_reason = "[missed] shots fell short, [hits] hit, the miner [abs(bot.x - beast.x)] across and [abs(bot.y - beast.y)] up from it"
+		return BOT_GYM_FAIL
+	if(hits >= 3)
+		log_line("[hits] hits and [missed] short")
+		return BOT_GYM_PASS
+	if(world.time >= next_blow)
+		next_blow = world.time + 2 SECONDS
+		brain.on_attacked(beast, "attacked", null)
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/bolt_reach_diagonal/on_timeout()
+	fail_reason = "[hits] hits in 20 seconds, [shots() - hits] short"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/mining/bolt_reach_diagonal/release_run()
+	if(!QDELETED(beast))
+		qdel(beast)
+	return ..()

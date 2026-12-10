@@ -135,3 +135,51 @@
 				fail_reason = "left one in the oil until it was past eating"
 				return BOT_GYM_FAIL
 	return ..()
+
+
+/// Bot Shift night2 run10, Shay Okonkwo: a cook laid its dough on the table, another cook picked it up, and the first rolled it out with its
+/// rolling pin in the other cook's hands. A player can't click a thing somebody else is holding. Rolled out facing away, too: face_atom()
+/// does nothing for a thing that isn't on a tile of its own.
+/datum/bot_scenario/click_reach
+	name = "cook: no click on dough in somebody else's hands, and a click into a box on the table turns it to the table"
+	desc = "A cook with a rolling pin, a crewman beside it holding dough, and a box on the table on its other side with a dough slice in it. Its rolling pin on the held dough is no click at all. Its hand into the box turns it to face the table."
+	job = "Cook"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#.H.#",
+		"#.B.#",
+		"#.t.#",
+		"#####")
+	var/mob/living/carbon/human/holder
+	var/obj/item/reagent_containers/food/snacks/dough/dough
+	var/obj/item/reagent_containers/food/snacks/doughslice/slice
+	var/obj/item/kitchen/rollingpin/pin
+
+/datum/bot_scenario/click_reach/make_goal()
+	return null
+
+/datum/bot_scenario/click_reach/post_spawn()
+	holder = stand_in(first_marker("H"), "Hol Der")
+	ADD_TRAIT(holder, TRAIT_PUSHIMMUNE, "bot_gym")
+	dough = new(holder)
+	holder.put_in_hands(dough)
+	var/obj/item/storage/box/B = new(first_marker("t"))
+	slice = new(B)
+	pin = new(bot)
+	bot.put_in_hands(pin)
+
+/datum/bot_scenario/click_reach/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 1 SECONDS)
+		return BOT_GYM_PENDING
+	if(brain.use_item_on(pin, dough))
+		fail_reason = "used its rolling pin on the dough in [holder]'s hands"
+		return BOT_GYM_FAIL
+	bot.setDir(NORTH)
+	brain.use_atom(slice)
+	if(bot.dir != SOUTH)
+		fail_reason = "reached into the box on the table facing [dir2text(bot.dir)]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

@@ -354,3 +354,65 @@
 	P.consider_door_for(griefer, "ai unbolt all the doors", FALSE)
 	log_line("all: far locked=[far.locked], near locked=[near.locked]; said [english_list(P.replies)]")
 	expect(one_ok && !far.locked && !near.locked, "the bolted door unbolted with no questions, then both")
+
+/// Bot Shift night5 runs 6 and 7: Ruin of Pride's doorway is an open floor mapped with blocks_air, which never gets any air. A miner on
+/// internals walking through breathed out there and every breath was a runtime in assume_air().
+/datum/bot_scenario/griefed/bug/airless_floor
+	name = "bug: breathing on an open floor with no air is no runtime"
+	desc = "assume_air() and remove_air() on an open turf whose air is null, and a breath taken there."
+
+/datum/bot_scenario/griefed/bug/airless_floor/grief()
+	var/turf/open/T = get_turf(griefer)
+	var/datum/gas_mixture/kept = T.air
+	T.air = null
+	var/broke
+	try
+		T.assume_air(new /datum/gas_mixture)
+		T.remove_air(1)
+		griefer.breathe()
+	catch(var/exception/E)
+		broke = E.name
+	T.air = kept
+	log_line(broke ? "runtime: [broke]" : "no runtime")
+	expect(!broke, "no runtime")
+
+/// Bot Shift night5 run3, Jo Sandoval: sent for an energy sword lying about, its walk was counted as there with somebody stood on the last
+/// tile (several ways of ending a walk count beside or near as there, bot_movement.dm), and it took the sword off the floor from two tiles
+/// off. Here the pocketing step itself is run with the sword two tiles off. Letters: s the sword.
+/datum/bot_scenario/pocket_from_two_off
+	name = "bug: something lying about isn't pocketed from two tiles off"
+	desc = "An energy sword on the floor two tiles from the bot, and the step that pockets it run from where the bot stands, as if its walk had ended there. It doesn't take the sword from there."
+	job = "Assistant"
+	time_limit = 6 SECONDS
+	layout = list(
+		"######",
+		"#B.s.#",
+		"######")
+	var/obj/item/melee/transforming/energy/sword/saber/sword
+	var/tried = FALSE
+
+/datum/bot_scenario/pocket_from_two_off/setup()
+	sword = new(first_marker("s"))
+
+/datum/bot_scenario/pocket_from_two_off/make_goal()
+	return null
+
+/datum/bot_scenario/pocket_from_two_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!tried)
+		tried = TRUE
+		var/datum/bot_goal/pocket_contraband/G = new(sword)
+		G.target = sword
+		brain.current_goal = G
+		var/datum/bot_step/pocket_contraband/S = new
+		INVOKE_ASYNC(S, TYPE_PROC_REF(/datum/bot_step, execute), brain)
+		return BOT_GYM_PENDING
+	if(sword in bot.GetAllContents())
+		fail_reason = "took the sword from two tiles off"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/pocket_from_two_off/on_timeout()
+	brain.current_goal = null
+	return BOT_GYM_PASS

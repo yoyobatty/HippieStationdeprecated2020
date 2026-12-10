@@ -195,13 +195,17 @@
 /datum/bot_brain/proc/keep_off_legions(mob/living/beast)
 	return istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelord) && legion_pack(beast)
 
-/// More than one legion at it. Another of them on its feet in sight besides `beast`, or three skulls or more on the bot, two tiles off at
-/// most. One legion sends a skull every two seconds, and with them swatted as they come it seldom has more than one or two on it. Skulls
-/// round the legion itself don't count, they bunch there as they come out.
+/// More than one legion at it. Another of them on its feet in sight besides `beast`, or with no legion in sight, three skulls or more on
+/// the bot, two tiles off at most. One legion sends a skull every two seconds, and with them swatted as they come it seldom has more than
+/// one or two on it. Skulls round the legion itself don't count, they bunch there as they come out.
 /datum/bot_brain/proc/legion_pack(mob/living/beast)
 	for(var/mob/living/simple_animal/hostile/asteroid/hivelord/other in view(BOT_SIGHT_RANGE, owner))
 		if(other != beast && other.stat == CONSCIOUS)
 			return TRUE
+	// The skulls count only when the legion sending them is out of sight. Three of one legion's own skulls on a miner at 70 sent it running
+	// from a legion one shot from dead, and fifteen seconds went by before its next shot (gym, 2026-12-10).
+	if(istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelord))
+		return FALSE
 	var/skulls = 0
 	for(var/mob/living/simple_animal/hostile/asteroid/hivelordbrood/skull in view(2, owner))
 		if(skull.stat == CONSCIOUS && ++skulls >= 3)
@@ -230,6 +234,11 @@
 
 /datum/bot_brain/proc/fight_fauna(mob/living/simple_animal/hostile/asteroid/beast)
 	beast = fauna_spawner_for(beast)
+	// Already digging its way off from them (drill_away_from()), it keeps at it. Each look tried a run on foot first, which dropped the tunnel
+	// and found no way past them, and a miner by two goliaths started its tunnel over three times (gym, 2026-12-10).
+	var/datum/bot_goal/trek_to/digging = current_goal
+	if(istype(digging) && digging.getaway && world.time < digging.getaway_until)
+		return TRUE
 	// Back to the shuttle at half health, a miner; sooner, anybody who isn't one (an explorer out from the station), who's
 	// less to fight with and less idea how. Legions, watchers and goliaths had one or two of them a batch, early on.
 	// Two goliaths on it is a fight nobody wins with an accelerator: one holds, the other beats (fauna_after2: 5 of 12 fauna deaths were
@@ -254,7 +263,9 @@
 		// But with one a step off, its blows come every couple of seconds while the tunnel's dug a rock at a time: in a pocket it had dug, two
 		// goliaths beside it beat a miner to death long before it was through (Bot Shift mfboss3 run2, Sam Delacroix; gym). A goliath walks a
 		// tile in four seconds, so out on foot first where there's open ground to go, and into the rock from out of their reach.
-		if(goliath_in_reach() && run_on_foot_from(beast))
+		if((goliath_in_reach() || world.time < broke_out_until) && run_on_foot_from(beast))
+			return TRUE
+		if(goliath_in_reach() && break_out_from(beast))
 			return TRUE
 		// A boss close as well (a watcher at a hunter mid-fight): away from the boss, which kills quicker. A hunter ran from a watcher to a
 		// spot three tiles from the hierophant (Bot Shift mfboss3 run12, Dana Petrov).
@@ -293,30 +304,42 @@
 	// miner shooting one point blank was beaten to death in twenty seconds. From three tiles off, held is all it is: they're slow. A step
 	// back keeps them there, and the shot comes between steps. (Running from them instead left a goliath stood in the only tunnel home,
 	// and the miner behind it ran out of air.)
+	var/reach = bot_ka_range(KA)
 	if(!harmless && get_dist(owner, beast) <= 2 && world.time >= next_fauna_step)
-		next_fauna_step = world.time + 6
-		stop_pursuit()
-		var/turf/was = get_turf(owner)
-		step_back_from(beast)
-		if(get_turf(owner) != was)
-			return TRUE
+		var/turf/shot_from = fauna_shot_tile(beast, reach)
+		// Two tiles off with no tile three off to shoot from, as in a tunnel on the diagonal, it shoots from here. Stepping back put it
+		// where the bolt falls short, and the step in came straight after.
+		if(shot_from || get_dist(owner, beast) < 2 || !KA.can_shoot())
+			next_fauna_step = world.time + 6
+			stop_pursuit()
+			var/turf/was = get_turf(owner)
+			if(shot_from)
+				step_towards(owner, shot_from)
+			else
+				step_back_from(beast)
+			if(get_turf(owner) != was)
+				return TRUE
 	// Ready to shoot, and too far for the shot to get there: the accelerator's bolt goes three tiles and stops, and the bot fired from five and
 	// seven tiles off at a goliath that wasn't scratched. A step in to three, when it comes to that.
 	// Not in among a pack of legions for a shot at one (keep_off_legions()). Their skulls come thicker the nearer it is, and a miner at 60 that
 	// stepped in to shoot one of three was bitten down in the swarm (gym, 2026-12-09). From where it is, the skulls swatted as they come.
-	if(KA.can_shoot() && get_dist(owner, beast) > 3 && world.time >= next_fauna_step && !keep_off_legions(beast))
+	if(KA.can_shoot() && !bot_bolt_reaches(owner, beast, reach) && world.time >= next_fauna_step && !keep_off_legions(beast))
 		next_fauna_step = world.time + 3
 		stop_pursuit()
 		var/turf/closing = get_turf(owner)
-		var/turf/ahead = get_step_towards(owner, beast)
-		if(!ahead || !bot_tentacle_at(ahead)) //not on to a tentacle that's showing (step_back_from(), goals/security_tactics.dm)
-			step_towards(owner, beast)
+		var/turf/ahead = fauna_shot_tile(beast, reach) || get_step_towards(owner, beast)
+		// Not on to a tentacle that's showing (step_back_from(), goals/security_tactics.dm), out into the storm, or into lava. A miner stepped in
+		// on to lava for its shot at a goliath and burned to death rolling there (Bot Shift night6 run1, Corey Ishikawa).
+		if(ahead && !bot_tentacle_at(ahead) && !storm_shuts_out(ahead) && !bot_turf_is_deadly(ahead) && bot_diagonal_clear(closing, ahead))
+			step_towards(owner, ahead)
 		if(get_turf(owner) != closing)
 			return TRUE
 	// The legion first when it's in the bolt's reach. Swatting each skull as it came, a miner never got its next shot off at a legion three
 	// tiles off, and the legion lived out the fight on 35 health (gym, 2026-12-10)
-	if(istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelord) && KA.can_shoot() && get_dist(owner, beast) <= 3 && world.time >= owner.next_move && try_shoot_at(beast))
-		return TRUE
+	if(istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelord) && KA.can_shoot() && get_dist(owner, beast) <= 3)
+		if(world.time >= owner.next_move && try_shoot_at(beast))
+			return TRUE
+		watch_for_shot_at(beast, KA)
 	if(swat_skull())
 		return TRUE
 	if(try_shoot_at(beast))
@@ -330,6 +353,33 @@
 		if(skull && try_shoot_at(skull))
 			return TRUE
 	return TRUE
+
+/datum/bot_brain
+	/// A watch_for_shot_at() is going
+	var/watching_for_shot = FALSE
+
+/// The accelerator is charged and the legion in the bolt's reach, but a skull's in the line or the last swing isn't done. It shoots the
+/// moment the line's clear, as a player clicks it, and swats a skull that comes up beside it meanwhile. Left to the next look a second on,
+/// there was always another skull in the way by then. A miner swatted skull after skull with the legion three tiles off on 35 health and
+/// fired once in twenty seconds (gym, 2026-12-10). It doesn't fire through the skulls. They come out on the legion's own tile and walk
+/// down the line at the bot, and shots that way killed the newest skull every time and left the legion untouched.
+/datum/bot_brain/proc/watch_for_shot_at(mob/living/beast, obj/item/gun/energy/kinetic_accelerator/KA)
+	set waitfor = FALSE
+	if(watching_for_shot)
+		return
+	watching_for_shot = TRUE
+	for(var/i in 1 to 20)
+		sleep(1)
+		if(QDELETED(owner) || QDELETED(beast) || QDELETED(KA) || beast.stat == DEAD || owner.incapacitated() || !KA.can_shoot() || get_dist(owner, beast) > 3)
+			break
+		if(world.time < owner.next_move)
+			continue
+		if(has_clear_shot(beast))
+			if(try_shoot_at(beast))
+				break
+			continue
+		swat_skull()
+	watching_for_shot = FALSE
 
 /datum/bot_brain
 	var/next_fauna_step = 0
@@ -354,6 +404,8 @@
 /// megafauna.dm trek_to). Only where there's rock to go into on the far side of it from the beast. TRUE if it's on its way.
 /datum/bot_brain/proc/drill_away_from(mob/living/beast)
 	if(!on_lavaland() && !gym_run)
+		return FALSE
+	if(storm_keeps_me_in()) //a tunnel dug out of the rock is under the sky
 		return FALSE
 	if(!find_carried_tool(/obj/item/pickaxe) && !find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
 		return FALSE
@@ -380,12 +432,67 @@
 	var/datum/bot_goal/trek_to/dig = new(best)
 	dig.never_rests = TRUE
 	dig.getaway = TRUE
+	dig.getaway_until = world.time + 20 SECONDS
 	state_before_combat = null
 	drop_goals("drilling away from [beast]")
 	if(!assign_goal(dig))
 		return FALSE
 	bot_log(src, "into the rock away from [beast], to [bot_coord(best)]")
 	bot_tally("drilled away from fauna")
+	return TRUE
+
+/datum/bot_brain
+	/// Through the side of a pocket (break_out_from()): off over the open ground at the next look
+	var/broke_out_until = 0
+
+/// Out of a pocket through its side, with goliaths at its mouth: the one rock beside it that opens on to the open ground, clear of their
+/// reach, dug through and then off over the ground the moment it's through (trek_to on_success()). A tunnel straight back into the rock was a dead
+/// end. Their tentacles came up under the miner in it with nowhere to step but back beside them, and the gym's pocket cases lost most
+/// runs that way (night 2026-12-10). TRUE if it's digging.
+/datum/bot_brain/proc/break_out_from(mob/living/beast)
+	if(!on_lavaland() && !gym_run)
+		return FALSE
+	if(storm_keeps_me_in())
+		return FALSE
+	if(!find_carried_tool(/obj/item/pickaxe) && !find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
+		return FALSE
+	var/turf/here = get_turf(owner)
+	var/list/goliaths = list()
+	for(var/mob/living/simple_animal/hostile/asteroid/goliath/G in range(8, owner))
+		if(G.stat == CONSCIOUS)
+			goliaths += G
+	var/turf/best_rock
+	var/best_score
+	for(var/d in GLOB.cardinals)
+		var/turf/rock = get_step(here, d)
+		if(ground_kind_now(rock) != GROUND_ROCK)
+			continue
+		for(var/turf/open/out in orange(1, rock))
+			if(out == here || ground_kind_now(out) != GROUND_OPEN || is_blocked_turf(out, TRUE) || !step_goes(rock, out))
+				continue
+			var/nearest = INFINITY
+			for(var/mob/living/G as anything in goliaths)
+				nearest = min(nearest, get_dist(out, G))
+			if(nearest < 2 || bot_ways_off(out) < 4)
+				continue //in their reach, or another pocket
+			var/score = min(nearest, 6) * 2 + bot_ways_off(out)
+			if(!best_rock || score > best_score)
+				best_rock = rock
+				best_score = score
+	if(!best_rock)
+		return FALSE
+	var/datum/bot_goal/trek_to/dig = new(best_rock)
+	dig.never_rests = TRUE
+	dig.getaway = TRUE
+	dig.getaway_until = world.time + 8 SECONDS
+	dig.breaking_out_from = WEAKREF(beast)
+	state_before_combat = null
+	drop_goals("breaking out from [beast]")
+	if(!assign_goal(dig))
+		return FALSE
+	broke_out_until = world.time + 15 SECONDS //and off over the ground once through, in their reach or not
+	bot_log(src, "out through the side of the pocket from [beast], by [bot_coord(best_rock)]")
+	bot_tally("broke out from fauna")
 	return TRUE
 
 /// One step away from the beast while the accelerator recharges, and the next a few deciseconds on for as long as it does: the brain ticks once a
@@ -426,14 +533,54 @@
 	var/here_dist = get_dist(here, beast)
 	var/best_score = 2 * here_dist + bot_ways_off(here)
 	var/turf/best
+	var/kept_in = storm_keeps_me_in()
 	for(var/turf/open/T in orange(1, here))
 		var/dist = get_dist(T, beast)
-		if(dist < here_dist || is_blocked_turf(T) || bot_turf_is_deadly(T) || bot_tentacle_at(T) || !bot_diagonal_clear(here, T))
+		if(dist < here_dist || is_blocked_turf(T) || bot_turf_is_deadly(T) || bot_tentacle_at(T) || !bot_diagonal_clear(here, T) || storm_shuts_out(T, kept_in))
 			continue
 		var/score = 2 * dist + bot_ways_off(T)
 		if(score > best_score)
 			best = T
 			best_score = score
+	return best
+
+/// How many tiles the accelerator's bolt flies before it stops, range modkits counted (kinetic_accelerator.dm).
+/proc/bot_ka_range(obj/item/gun/energy/kinetic_accelerator/KA)
+	var/obj/item/projectile/kinetic/bolt = /obj/item/projectile/kinetic
+	. = initial(bolt.range)
+	for(var/obj/item/borg/upgrade/modkit/range/M in KA?.modkits)
+		. += M.modifier
+
+/// Whether a bolt shot from `from` gets into `target`'s tile. It flies its tiles in a straight line, and three tiles off on the diagonal is
+/// more than four tiles away. Miners fired from spots like that and missed, 35 of 127 shots from three tiles off (Bot Shift night6).
+/proc/bot_bolt_reaches(atom/from, atom/target, reach)
+	var/dx = abs(target.x - from.x)
+	var/dy = abs(target.y - from.y)
+	var/far = max(dx, dy)
+	if(!far)
+		return TRUE
+	var/near = min(dx, dy)
+	// The line crosses into the target's tile half a tile before its middle
+	return (far - 0.5) * sqrt(1 + (near / far) ** 2) <= reach
+
+/// A tile to shoot the beast from, here or one beside it: three tiles off it or more, in the bolt's reach (bot_bolt_reaches()), clear the
+/// way fauna_kite_tile() wants it, and the one with the most ways off. Null if there's none.
+/datum/bot_brain/proc/fauna_shot_tile(mob/living/beast, reach)
+	var/turf/here = get_turf(owner)
+	if(!here)
+		return null
+	var/kept_in = storm_keeps_me_in()
+	var/turf/best
+	var/best_ways = -1
+	for(var/turf/open/T in range(1, here))
+		if(get_dist(T, beast) < 3 || !bot_bolt_reaches(T, beast, reach))
+			continue
+		if(T != here && (is_blocked_turf(T) || bot_turf_is_deadly(T) || bot_tentacle_at(T) || !bot_diagonal_clear(here, T) || storm_shuts_out(T, kept_in)))
+			continue
+		var/ways = bot_ways_off(T) + (T == here)
+		if(ways > best_ways)
+			best = T
+			best_ways = ways
 	return best
 
 /// Whether a step from `start` to the tile `dest` beside it goes over nothing deadly and no tentacle showing. A diagonal step is made as two
@@ -458,8 +605,9 @@
 	var/here_dist = get_dist(here, beast)
 	var/best_ways = bot_ways_off(here)
 	var/turf/best
+	var/kept_in = storm_keeps_me_in()
 	for(var/turf/open/T in orange(1, here))
-		if(get_dist(T, beast) < here_dist || is_blocked_turf(T, TRUE) || bot_turf_is_deadly(T) || bot_tentacle_at(T))
+		if(get_dist(T, beast) < here_dist || is_blocked_turf(T, TRUE) || bot_turf_is_deadly(T) || bot_tentacle_at(T) || storm_shuts_out(T, kept_in))
 			continue
 		var/ways = bot_ways_off(T)
 		if(ways > best_ways)
@@ -491,10 +639,10 @@
 	if(world.time < next_taser_time)
 		return FALSE
 	var/obj/item/gun/G = find_carried_tool(/obj/item/gun)
-	if(G && !G.can_shoot()) //the first one it found is empty: another that isn't
+	if(G && (!G.can_shoot() || !bot_gun_shoots_others(G))) //the first one it found is empty, or fires at nobody else: another that will
 		G = null
 		for(var/obj/item/gun/other in owner.GetAllContents())
-			if(other.can_shoot())
+			if(other.can_shoot() && bot_gun_shoots_others(other))
 				G = other
 				break
 	if(!G)
@@ -509,6 +657,12 @@
 	INVOKE_ASYNC(G, TYPE_PROC_REF(/obj/item/gun, afterattack), target, owner, FALSE, null)
 	keep_firing_on(target, "combat")
 	return TRUE
+
+/// Whether G fires at anybody but whoever holds it. A Russian revolver's mechanism won't let it, and a miner with the cursed one off a
+/// Lavaland ruin pulled the trigger at a watcher a hundred times in nine seconds (Bot Shift night4 run10, Harper Nwosu). The reverse
+/// revolver shoots whoever pulls the trigger.
+/proc/bot_gun_shoots_others(obj/item/gun/G)
+	return !istype(G, /obj/item/gun/ballistic/revolver/russian) && !istype(G, /obj/item/gun/ballistic/revolver/reverse)
 
 /datum/bot_brain
 	var/next_reload_time = 0
@@ -592,8 +746,10 @@
 	// From a beast of Lavaland, clear of any other beast about too (other_fauna_about()). Run from one of two goliaths, the way out went past
 	// the other, and it was given up at the first bump with the pair of them beating it (gym, 2026-12-10).
 	var/list/beasts = bot.other_fauna_about(foe)
+	// Under a roof in an ash storm, the run stays under it (storm_keeps_me_in(), goals/mining.dm). The walk to the outpost is out in it.
+	var/kept_in = bot.storm_keeps_me_in()
 	// On Lavaland, back towards the outpost, not some spot on the station it's a shuttle ride from.
-	var/obj/machinery/suit_storage_unit/mining/outpost = bot.on_lavaland() ? bot.lavaland_outpost() : null
+	var/obj/machinery/suit_storage_unit/mining/outpost = bot.on_lavaland() && !kept_in ? bot.lavaland_outpost() : null
 	if(outpost && get_dist(outpost, bot.owner) > 3)
 		// But not past the beast: a goliath between it and the outpost reaches seven tiles with its tentacles, and a miner who ran for home
 		// that way was held and beaten to death (tank_disp6: 13 of 32 fauna deaths were on a run home, most of them to goliaths). Away from
@@ -632,7 +788,7 @@
 		var/turf/T = i <= length(away_spots) ? away_spots[i] : (bot.gym_run ? bot.pick_local_destination() : (bot.pick_poi_destination() || bot.pick_local_destination()))
 		// Not into air it can't breathe from air it can: assign_goal() refuses that, and a bot that picked a breached room ran nowhere.
 		// Nor on to a shut door or a machine: a spot is somewhere to stand, and the walk there ends on it or not at all.
-		if(!T || is_blocked_turf(T, TRUE) || (!braves_bad_air && bot.in_bad_air(T)))
+		if(!T || is_blocked_turf(T, TRUE) || (!braves_bad_air && bot.in_bad_air(T)) || bot.storm_shuts_out(T, kept_in))
 			continue
 		var/away = foe_at ? get_dist(T, foe_at) : 0
 		if(foe_at && away <= near_now)
@@ -676,6 +832,15 @@
 		if(past_it)
 			bot_log_verbose(bot, "run_from: the way to [best] @ [bot_coord(best)] goes by [foe]")
 			continue
+		var/out_in_it = FALSE
+		if(kept_in)
+			for(var/turf/on_the_way as anything in route)
+				if(!bot.is_under_cover(on_the_way))
+					out_in_it = TRUE
+					break
+		if(out_in_it)
+			bot_log_verbose(bot, "run_from: the way to [best] @ [bot_coord(best)] goes out into the storm")
+			continue
 		target = best
 	bot.end_reach_scope()
 	// None of them: the furthest floor it can walk to without a door (from somebody, without going by them). The flood that found it
@@ -683,7 +848,7 @@
 	// stayed beside it.
 	if(!target && length(away_spots) && foe_at)
 		var/turf/far = away_spots[1]
-		if(get_dist(far, foe_at) > near_now && (braves_bad_air || !bot.in_bad_air(far)))
+		if(get_dist(far, foe_at) > near_now && (braves_bad_air || !bot.in_bad_air(far)) && !bot.storm_shuts_out(far, kept_in))
 			bot_log_verbose(bot, "run_from: none of the spots, so the furthest floor it can walk to, [far] @ [bot_coord(far)]")
 			target = far
 

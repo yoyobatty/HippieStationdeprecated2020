@@ -1767,6 +1767,95 @@
 	return (far in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 // ---------------------------------------------------------------------------------------------
+// MetaStation's first-aid case in Medbay Storage (case_windoor_between(), bot_movement.dm)
+// ---------------------------------------------------------------------------------------------
+
+/// q, Q, u: the case, three glass tables from the top. Windows round the outside, a windoor for Medbay on the middle one's open side,
+/// brute kits on the bottom one and burn kits on the middle one, as on the map. y: a brute kit lying across the room.
+/// Bot Shift night3: 119 walks for these kits over the six MetaStation shifts, every one "no path".
+/datum/bot_scenario/blockers/first_aid_case
+	name = "blockers: a doctor after a brute kit in MetaStation's first-aid case opens its windoor, takes one and shuts it"
+	desc = "The kits on the bottom table are only reached across its corner from in front of the windoor, with the windoor open. The reach check counted the floor beside the case, the walk found nowhere to stand, and doctors set off for them every few minutes all shift."
+	job = "Medical Doctor"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#######",
+		"#q....#",
+		"#Q..B.#",
+		"#u....#",
+		"##....#",
+		"#######")
+	var/obj/item/storage/firstaid/brute/kit
+	var/obj/machinery/door/window/case_door
+
+/datum/bot_scenario/blockers/first_aid_case/setup()
+	var/turf/top = first_marker("q")
+	var/turf/middle = first_marker("Q")
+	var/turf/bottom = first_marker("u")
+	for(var/turf/T in list(top, middle, bottom))
+		place("q", new /obj/structure/table/glass(T))
+	for(var/d in list(NORTH, EAST, WEST))
+		place("q", new /obj/structure/window/reinforced(top, d))
+	for(var/d in list(SOUTH, EAST))
+		place("q", new /obj/structure/window/reinforced(bottom, d))
+	case_door = place("Q", new /obj/machinery/door/window/eastleft(middle, EAST))
+	case_door.req_access = list(ACCESS_MEDICAL)
+	kit = place("u", new /obj/item/storage/firstaid/brute(bottom))
+	place("Q", new /obj/item/storage/firstaid/fire(middle))
+
+/datum/bot_scenario/blockers/first_aid_case/post_spawn()
+	give_job_id(list(ACCESS_MEDICAL))
+
+/datum/bot_scenario/blockers/first_aid_case/make_goal()
+	var/datum/bot_goal/acquire_item_type/get = new
+	get.item_type = /obj/item/storage/firstaid/brute
+	get.lawful = TRUE
+	return get
+
+/datum/bot_scenario/blockers/first_aid_case/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("no path to"))
+		fail_reason = "found no way to the case"
+		return BOT_GYM_FAIL
+	if(!(kit in bot.GetAllContents()))
+		return BOT_GYM_PENDING
+	if(!case_door.density)
+		return BOT_GYM_PENDING //shut again after
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/blockers/first_aid_case/no_access
+	name = "blockers: a bot whose ID doesn't open MetaStation's first-aid case goes for the kit across the room, not the one in the case"
+	desc = "No Medbay access: the kits in the case are none of its business. It used to set off for them, find no way, and only then try the next."
+	job = "Assistant"
+	layout = list(
+		"############",
+		"#q.........#",
+		"#Q.B.......#",
+		"#u........y#",
+		"##.........#",
+		"############")
+	var/obj/item/storage/firstaid/brute/far
+
+/datum/bot_scenario/blockers/first_aid_case/no_access/setup()
+	..()
+	far = place("y", new /obj/item/storage/firstaid/brute(first_marker("y")))
+
+/datum/bot_scenario/blockers/first_aid_case/no_access/post_spawn()
+	give_job_id(list())
+
+/datum/bot_scenario/blockers/first_aid_case/no_access/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("no path to"))
+		fail_reason = "set off for the kit in the case"
+		return BOT_GYM_FAIL
+	if(kit in bot.GetAllContents())
+		fail_reason = "took the kit out of the case without the access"
+		return BOT_GYM_FAIL
+	return (far in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+// ---------------------------------------------------------------------------------------------
 // An everyday fetch's nearest sources out of its way (goals/acquire_item_type.dm nearest_lawful_source())
 // ---------------------------------------------------------------------------------------------
 
@@ -2204,6 +2293,327 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// Bot Shift night2 (MetaStation): the box of beakers in Medbay Storage stands on a table with windows on three sides and another table on the
+/// fourth. No way to it, and chemists set off for it every couple of minutes, 30 times in five shifts.
+/datum/bot_scenario/item_behind_glass
+	name = "fetch: a thing it found no way to is left longer each time it's tried again"
+	desc = "A beaker it can see behind glass, with no way to it. The fetch gives up and leaves it 2 minutes. Tried again straight after, it gives up again and leaves it longer."
+	job = "Assistant"
+	time_limit = 15 SECONDS
+	// More than 60 tiles to walk about. In a smaller room it's shut in (is_shut_in(), bot_doors.dm) and knows there's no way to the beaker
+	// without setting off.
+	layout = list(
+		"################",
+		"#B.............#",
+		"#..............#",
+		"#..www.........#",
+		"#..wbw.........#",
+		"#..www.........#",
+		"#..............#",
+		"################")
+	var/obj/item/reagent_containers/glass/beaker/beaker
+	var/first_rest = 0
+
+/datum/bot_scenario/item_behind_glass/setup()
+	beaker = new(first_marker("b"))
+
+/datum/bot_scenario/item_behind_glass/make_goal()
+	var/datum/bot_goal/acquire_item_type/G = new
+	G.item_type = /obj/item/reagent_containers/glass/beaker
+	return G
+
+/datum/bot_scenario/item_behind_glass/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/key = "[/datum/bot_goal/acquire_item_type] [REF(beaker)]"
+	var/rest = LAZYACCESS(brain.give_up_rests, key) - world.time
+	if(rest <= 0)
+		return BOT_GYM_PENDING
+	if(!first_rest)
+		first_rest = rest
+		LAZYSET(brain.give_up_rests, key, 0)
+		brain.region_floods = null //the search that found no way is as old as the rest, which is up
+		log_line("left [round(rest / 10)] s; the beaker looked for again straight away")
+		var/datum/bot_goal/acquire_item_type/G = new
+		G.item_type = /obj/item/reagent_containers/glass/beaker
+		brain.assign_goal(G)
+		return BOT_GYM_PENDING
+	if(rest <= first_rest)
+		fail_reason = "left it [round(rest / 10)] s the second time, no longer than the first ([round(first_rest / 10)] s)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/item_behind_glass/on_timeout()
+	fail_reason = first_rest ? "never gave it up a second time" : "never gave it up"
+	return BOT_GYM_FAIL
+
+/// Bot Shift night1 run12, Toni Achebe: a botanist without its ID set off for the seed extractor in Hydroponics and gave it up at the door,
+/// 4 times in 3 minutes.
+/datum/bot_scenario/seed_extractor_behind_door
+	name = "botany: a seed extractor behind a door its ID doesn't open isn't one it sets off for"
+	desc = "A seed extractor behind a Hydroponics door and a botanist with no ID. There's no seed extractor to go to. With its ID back, there is."
+	job = "Botanist"
+	time_limit = 5 SECONDS
+	layout = list(
+		"#########",
+		"#B..a.z.#",
+		"#########")
+
+/datum/bot_scenario/seed_extractor_behind_door/setup()
+	var/obj/machinery/door/airlock/A = place("a", new /obj/machinery/door/airlock(first_marker("a")))
+	A.req_access = list(ACCESS_HYDROPONICS)
+	place("z", new /obj/machinery/seed_extractor(first_marker("z")))
+
+/datum/bot_scenario/seed_extractor_behind_door/make_goal()
+	return null
+
+/datum/bot_scenario/seed_extractor_behind_door/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 1 SECONDS)
+		return BOT_GYM_PENDING
+	if(brain.find_seed_extractor())
+		fail_reason = "picked the seed extractor behind the door, with no ID"
+		return BOT_GYM_FAIL
+	give_job_id(list(ACCESS_HYDROPONICS))
+	brain.region_floods = null
+	brain.no_path_memo = null
+	if(brain.find_seed_extractor() != first_placed("z"))
+		fail_reason = "SETUP: with its ID, still no seed extractor"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Bot Shift night1 run4, Jordan Blake: a flash and a bat in its hands and nowhere to put either, a Head of Personnel went for the same can of
+/// Space Cola 5 times in 3 minutes and gave it up at the pick-up each time.
+/datum/bot_scenario/litter_hands_full
+	name = "tidying: with both hands full and nowhere to put either, it leaves the litter be a while"
+	desc = "A toolbox in each hand, an empty can by a bin. The pick-up fails, and the tidying doesn't start again on the next look."
+	job = "Assistant"
+	time_limit = 15 SECONDS
+	kit_hands = list(/obj/item/storage/toolbox/mechanical, /obj/item/storage/toolbox/electrical)
+	layout = list(
+		"#######",
+		"#B.o.k#",
+		"#######")
+
+/datum/bot_scenario/litter_hands_full/setup()
+	place("o", new /obj/item/reagent_containers/food/drinks/soda_cans/cola(first_marker("o")))
+	place("k", new /obj/machinery/disposal/bin(first_marker("k")))
+
+/datum/bot_scenario/litter_hands_full/post_spawn()
+	var/obj/item/reagent_containers/food/drinks/soda_cans/cola/can = first_placed("o")
+	can.reagents.clear_reagents()
+	brain.pursuit = BOT_PURSUIT_UPKEEP
+
+/datum/bot_scenario/litter_hands_full/make_goal()
+	return null
+
+/datum/bot_scenario/litter_hands_full/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/tidy_up)
+	if(!bot_transcript_said("giving up on /datum/bot_goal/tidy_litter"))
+		if(!brain.current_goal && !D.try_start(brain))
+			fail_reason = "SETUP: the tidying never started"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	if(brain.current_goal)
+		return BOT_GYM_PENDING
+	if(D.try_start(brain))
+		fail_reason = "went for the litter again with both hands still full"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Bot Shift night2 run11, Devon Whitfield: a miner a little hurt out on Lavaland, with no bandages anywhere it could get to, looked every 5
+/// minutes and gave it up each time, five times over.
+/datum/bot_scenario/self_heal_none
+	name = "self-heal: hurt with nothing anywhere to treat itself with, the next look waits longer"
+	desc = "Hurt, and no bandages to be had. The look gives up and rests 5 minutes. Looked at again, with still none, the rest is 10 minutes."
+	job = "Assistant"
+	time_limit = 15 SECONDS
+	layout = list(
+		"#####",
+		"#.B.#",
+		"#####")
+	var/looked_again = FALSE
+
+/datum/bot_scenario/self_heal_none/post_spawn()
+	bot.adjustBruteLoss(30)
+
+/datum/bot_scenario/self_heal_none/make_goal()
+	return new /datum/bot_goal/self_heal()
+
+/datum/bot_scenario/self_heal_none/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/list/looks = list()
+	for(var/line in transcript)
+		if(findtext(line, "nothing reachable to restock"))
+			looks += line
+	if(length(looks) == 1 && !looked_again)
+		looked_again = TRUE
+		brain.no_medical_supplies_until = 0
+		log_line("the bandages looked for again straight away")
+		brain.assign_goal(new /datum/bot_goal/self_heal())
+		return BOT_GYM_PENDING
+	if(length(looks) < 2)
+		return BOT_GYM_PENDING
+	if(!findtext(looks[2], "for 10 minutes"))
+		fail_reason = "the second look waited no longer than the first"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/self_heal_none/on_timeout()
+	fail_reason = "never gave up on finding bandages twice"
+	return BOT_GYM_FAIL
+
+/// Bot Shift night4 run1: an assistant at 27 health fetched a bruise pack it had nothing to put on, and gave itself up for five minutes.
+/// Letters: k a bruise pack, o ointment.
+/datum/bot_scenario/self_heal_burns
+	name = "self-heal: burnt with no cuts, a bruise pack nearer and ointment further off, it fetches the ointment and treats its burns"
+	desc = "Burnt and not cut, with a bruise pack two tiles off and ointment six. The bruise pack does nothing for burns: it goes past it for the ointment and puts that on."
+	job = "Assistant"
+	time_limit = 40 SECONDS
+	layout = list(
+		"##########",
+		"#B.k....o#",
+		"##########")
+
+/datum/bot_scenario/self_heal_burns/setup()
+	for(var/turf/T as anything in markers["k"])
+		place("k", new /obj/item/stack/medical/bruise_pack(T))
+	for(var/turf/T as anything in markers["o"])
+		place("o", new /obj/item/stack/medical/ointment(T))
+
+/datum/bot_scenario/self_heal_burns/post_spawn()
+	bot.adjustFireLoss(40)
+
+/datum/bot_scenario/self_heal_burns/make_goal()
+	return new /datum/bot_goal/self_heal()
+
+/datum/bot_scenario/self_heal_burns/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.getFireLoss() <= 35)
+		log_line("burns down to [round(bot.getFireLoss())]")
+		return BOT_GYM_PASS
+	if(bot_transcript_said("nothing reachable to restock"))
+		fail_reason = "gave up on itself with the ointment lying there"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/self_heal_burns/on_timeout()
+	fail_reason = "never treated its burns"
+	return BOT_GYM_FAIL
+
+/// Bot Shift night4 run1: two bots went for the one bruise pack in the Pool. The one that didn't get it counted it as picked up, had nothing
+/// to put on and gave itself up for five minutes. Letters: k the bruise pack it goes for, h somebody standing by it, j another bruise pack.
+/datum/bot_scenario/self_heal_taken
+	name = "self-heal: somebody else picks up the bruise pack it's going for, it goes for the next one"
+	desc = "Cut, with a bruise pack eight tiles off and somebody standing by it, and another further on. The bystander picks the near one up as the bot sets off for it. It goes on to the other one and puts that on."
+	job = "Assistant"
+	time_limit = 40 SECONDS
+	layout = list(
+		"################",
+		"#B.......k....j#",
+		"#........h.....#",
+		"################")
+	var/mob/living/carbon/human/taker
+	var/taken = FALSE
+
+/datum/bot_scenario/self_heal_taken/setup()
+	for(var/char in list("k", "j"))
+		for(var/turf/T as anything in markers[char])
+			place(char, new /obj/item/stack/medical/bruise_pack(T))
+
+/datum/bot_scenario/self_heal_taken/post_spawn()
+	bot.adjustBruteLoss(40)
+	taker = stand_in(first_marker("h"), "Jean Bystander")
+	ADD_TRAIT(taker, TRAIT_PUSHIMMUNE, "gym")
+
+/datum/bot_scenario/self_heal_taken/make_goal()
+	return new /datum/bot_goal/self_heal()
+
+/datum/bot_scenario/self_heal_taken/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/stack/medical/bruise_pack/near = first_placed("k")
+	if(!taken && !QDELETED(near) && isturf(near.loc) && brain.pursue_target == near && !QDELETED(taker))
+		taken = TRUE
+		taker.put_in_hands(near)
+		log_line("the bystander picked up the near bruise pack as the bot set off for it")
+	if(bot.getBruteLoss() <= 35)
+		log_line("cuts down to [round(bot.getBruteLoss())]")
+		return BOT_GYM_PASS
+	if(bot_transcript_said("nothing reachable to restock"))
+		fail_reason = "gave up on itself with the other bruise pack lying there"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/self_heal_taken/on_timeout()
+	fail_reason = "never treated its cuts"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/self_heal_taken/Destroy()
+	QDEL_NULL(taker)
+	return ..()
+
+/// Bot Shift night1 run1, Frankie Dunmore: cut off from Hydroponics by a hallway open to space, the botanist set off for its trays and gave
+/// up every two minutes, 12 times in 25 minutes. The wait now grows each time there's still no way to the bay (leave_bay_for_now()).
+/datum/bot_scenario/botany/bay_cut_off
+	name = "blockers: a botanist with no way to the bay leaves the trays longer the second time"
+	desc = "The thirsty tray is behind an Engineering door. The botanist sets off, finds no way, and leaves the trays 2 minutes. Looked at again straight away, it still finds no way and leaves them 4 minutes."
+	time_limit = 40 SECONDS
+	max_goal_attempts = 6
+	layout = list(
+		"####################",
+		"#B.................#",
+		"#..................#",
+		"#..................#",
+		"#..................#",
+		"#..............#D###",
+		"#..............#.O.#",
+		"####################")
+	var/asked_again = FALSE
+
+/datum/bot_scenario/botany/bay_cut_off/build_tile(turf/T, char)
+	if(char == "O")
+		place(char, new /obj/machinery/hydroponics(T))
+		return
+	return ..()
+
+/datum/bot_scenario/botany/bay_cut_off/post_spawn()
+	..()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_ENGINE)
+	plant(first_placed("O"), /obj/item/seeds/wheat, water = 3)
+	var/obj/item/reagent_containers/glass/bucket/B = new(get_turf(bot))
+	B.reagents.add_reagent(/datum/reagent/water, 70)
+	bot.put_in_hands(B)
+
+/datum/bot_scenario/botany/bay_cut_off/botany_check()
+	var/list/waits = list()
+	for(var/line in transcript)
+		var/at = findtext(line, "no way to the bay")
+		if(at)
+			waits += copytext(line, at)
+	if(!length(waits))
+		return BOT_GYM_PENDING
+	if(!asked_again)
+		asked_again = TRUE
+		log_line("the trays looked at again straight away")
+		brain.next_botany_check_time = 0
+		brain.botany_rest_until = 0
+		brain.resting_trays = null
+		brain.no_path_memo = null
+		return BOT_GYM_PENDING
+	if(length(waits) < 2)
+		return BOT_GYM_PENDING
+	if(!findtext(waits[2], "for 4 minutes"))
+		fail_reason = "the second time it waited as long as the first ([waits[2]])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /// Cut off in a pocket too big to count as shut in (is_shut_in()'s few dozen tiles): the firelocks a traitor's plasma fire brought down round
 /// a stretch of maintenance, a storeroom and some hallway. Its strolls were picked across the station and beside it through the walls, 238
 /// route searches for "no path" in four minutes of the log's clock (Bot Shift blockers9 run2, Jamie Novak). The first pick that finds no way
@@ -2278,6 +2688,81 @@
 		brain.wander_fail_streak = 0 //a full stroll of twelve picks each time, as after one that got somewhere
 		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, begin_wander_pick))
 	return BOT_GYM_PENDING
+
+/// A fetch from inside such a pocket: the nearest crowbar is through the wall, in the sealed room beside it, and the other is at the far end
+/// of the pocket. A chemist cut off in part of Medbay went for a first-aid kit, a crowbar, a crate and a syringe gun beyond the firelocks one
+/// after another, each a search for "no path" (Bot Shift night3 run4, Sam Delacroix). What's outside the pocket is passed over now
+/// (can_stand_at(), goals/acquire_item_type.dm).
+/datum/bot_scenario/blockers/stroll_cut_off_pocket/fetch
+	name = "blockers: cut off in a pocket, a fetch goes for the crowbar in the pocket, not the nearer one through the wall"
+	desc = "The bot in the same 64-tile pocket, which it has measured, a crowbar three tiles off in the sealed room beside it and another fifteen tiles up the pocket. It goes for the one up the pocket without a search for the other."
+	job = "Assistant"
+	time_limit = 40 SECONDS
+	layout = list(
+		"##################",
+		"#......#..#......#",
+		"#......#.y#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#.....n#.B#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"#......#..#......#",
+		"##################")
+	var/obj/item/crowbar/near
+	var/obj/item/crowbar/far
+
+/datum/bot_scenario/blockers/stroll_cut_off_pocket/fetch/setup()
+	near = place("n", new /obj/item/crowbar(first_marker("n")))
+	far = place("y", new /obj/item/crowbar(first_marker("y")))
+	bot_note_mapped(near) //laid out for the scenario: common knowledge, as what the map puts down
+	bot_note_mapped(far)
+
+/datum/bot_scenario/blockers/stroll_cut_off_pocket/fetch/make_goal()
+	brain.measure_stroll_pocket() //as after a stroll that found no way
+	if(!brain.stroll_pocket_here())
+		fail_reason = "the pocket wasn't measured"
+		return null
+	var/datum/bot_goal/acquire_item_type/get = new
+	get.item_type = /obj/item/crowbar
+	return get
+
+/datum/bot_scenario/blockers/stroll_cut_off_pocket/fetch/check()
+	if(fail_reason)
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("no path to"))
+		fail_reason = "went for the crowbar through the wall"
+		return BOT_GYM_FAIL
+	if(near in bot.GetAllContents())
+		fail_reason = "took the crowbar through the wall"
+		return BOT_GYM_FAIL
+	return (far in bot.GetAllContents()) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 /// A walk to a ruin whose look finds no way to the ground it can see, though there is one: a search from inside the mining shuttle, its door
 /// shut then, was still remembered (region_floods, bot_pathing_permissive.dm) once the door had opened, and the miner looked again after
@@ -2470,12 +2955,13 @@
 	if(LAZYACCESS(brain.unpack_blocked, REF(crate)))
 		fail_reason = "gave the crate up"
 		return BOT_GYM_FAIL
-	if(!(crate in GLOB.bot_delivered_crates) && crate.opened)
+	// The glass out counts as well as the lid up. The doctor shuts the crate after, and a full gym's check came round once it was shut again.
+	if(!(crate in GLOB.bot_delivered_crates) && (crate.opened || !(locate(/obj/item/stack/sheet/glass) in crate)))
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
 /datum/bot_scenario/duty/crate_on_flaps_tile/on_timeout()
-	fail_reason = crate.opened ? "opened it but left it on the list" : "never opened the crate"
+	fail_reason = (crate.opened || !(locate(/obj/item/stack/sheet/glass) in crate)) ? "opened it but left it on the list" : "never opened the crate"
 	return BOT_GYM_FAIL
 
 /datum/bot_scenario/duty/crate_on_flaps_tile/release_run()
@@ -3607,6 +4093,96 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// Bot Shift night4 run2, Noel Abernathy: on its way to a call, a scientist met an officer leading a prisoner the other way in a one-wide
+/// maintenance corridor. The officer waited for it to move ("Excuse me, coming through"), it waited for them to pass, and after ten seconds
+/// it gave the call up. About 50 walks went that way in four batches. It backs down the corridor to the side passage now, and lets them by
+/// (escort_traffic(), bot_movement.dm).
+/datum/bot_scenario/blockers/escort_head_on
+	name = "blockers: an officer leading a prisoner the other way down a one-wide corridor is let by, not given up on"
+	desc = "A one-wide corridor with a side passage two tiles behind the bot. An officer leading a man in cuffs comes the other way, going on past the side passage. The bot backs to the side passage, steps in, lets them by, and goes on."
+	max_goal_attempts = 1
+	time_limit = 40 SECONDS
+	layout = list(
+		"#####################",
+		"##############.######",
+		"##############.######",
+		"#G..po......B......K#",
+		"#####################")
+	var/mob/living/carbon/human/leader
+	var/mob/living/carbon/human/prisoner
+	var/bot_got_there = FALSE
+
+/datum/bot_scenario/blockers/escort_head_on/post_spawn()
+	prisoner = stand_in(first_marker("p"), "Pat Cuffed")
+	prisoner.handcuffed = new /obj/item/restraints/handcuffs(prisoner)
+	prisoner.update_handcuffed()
+	leader = second_bot(first_marker("o"), "Officer Oduya")
+	leader.start_pulling(prisoner)
+	var/datum/bot_goal/gym_reach/G = new
+	G.target = first_marker("K")
+	leader.bot_brain.assign_goal(G)
+
+/datum/bot_scenario/blockers/escort_head_on/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(prisoner.pulledby != leader && get_turf(leader) != first_marker("K"))
+		fail_reason = "the officer lost hold of the prisoner"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/gym_reach"))
+		fail_reason = "gave the walk up at the escort"
+		return BOT_GYM_FAIL
+	if(!bot_got_there)
+		if(get_turf(bot) != first_marker("G"))
+			return BOT_GYM_PENDING
+		bot_got_there = TRUE
+		if(!bot_transcript_said("stepping out of the way of"))
+			fail_reason = "got there without meeting them: the test's timing is off"
+			return BOT_GYM_FAIL
+	// Past it, the officer stops in the corridor to give a prisoner in crit CPR, and gets to the far end after the bot's at its own (full gym, 2026-12-10)
+	if(get_turf(leader) != first_marker("K"))
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/blockers/escort_head_on/on_timeout()
+	fail_reason = bot_got_there ? "the officer didn't get past" : "never got where it was going"
+	return BOT_GYM_FAIL
+
+/// Bot Shift night4 run1, Robin Castellanos: an officer taking a dying prisoner to Medbay met another officer and his prisoner in a
+/// maintenance corridor, and the two waited on each other till the one going to Medbay gave up. The prisoner died where they were left.
+/// The one whose prisoner is down goes first (escort_gives_way(), bot_movement.dm).
+/datum/bot_scenario/blockers/escort_head_on/both_leading
+	name = "blockers: two officers leading prisoners meet in a one-wide corridor, and the one whose prisoner is down goes first"
+	desc = "The bot leads a man in cuffs on his feet; the officer coming the other way drags one in cuffs who's down in crit. The bot gives way: it backs into the side passage, its prisoner with it, and goes on once they're past."
+	layout = list(
+		"#####################",
+		"##############.######",
+		"##############.######",
+		"#G..po......Bq.....K#",
+		"#####################")
+	var/mob/living/carbon/human/mine
+
+/datum/bot_scenario/blockers/escort_head_on/both_leading/post_spawn()
+	..()
+	prisoner.adjustBruteLoss(110) //down in crit, dragged (as brigged/crit_escort)
+	prisoner.adjustOxyLoss(30)
+	prisoner.updatehealth()
+	mine = stand_in(first_marker("q"), "Quinn Cuffed")
+	mine.handcuffed = new /obj/item/restraints/handcuffs(mine)
+	mine.update_handcuffed()
+	bot.start_pulling(mine)
+
+/datum/bot_scenario/blockers/escort_head_on/both_leading/check()
+	if(prisoner.stat == DEAD)
+		fail_reason = "the prisoner in crit died on the way"
+		return BOT_GYM_FAIL
+	if(prisoner.stat == CONSCIOUS)
+		fail_reason = "setup: the prisoner isn't down"
+		return BOT_GYM_FAIL
+	. = ..()
+	if(. == BOT_GYM_PASS && bot.pulling != mine)
+		fail_reason = "let go of its own prisoner"
+		return BOT_GYM_FAIL
+
 /// Bot Shift fin1205b run6, Parker Osei: shut in Hydroponics by a fire's firelocks, a roboticist took the firelock in the kitchen's counter
 /// (a reinforced table between two windoors) for the way out. Nowhere beside it to stand and pry it from, the walk there was given up four
 /// times running. A firelock counts only if it can be reached by hand from in here (firelock_shutting_me_in(), goals/acquire_tool.dm). A
@@ -3665,3 +4241,42 @@
 	name = "blockers: shut in, a firelock down in a plain doorway is taken for the way out"
 	desc = "As the counter, but the doorway holds only the firelock: that one is a way out to pry."
 	counter = FALSE
+
+/// Beepsky (tg's secbot) after somebody an officer has cuffed already lets them be. Its hunt stunned whoever it caught up with and never looked
+/// at the cuffs, and while the officer led them off it stunned the prisoner 21 times in under a minute (Bot Shift night4 run1).
+/datum/bot_scenario/blockers/beepsky_cuffed_target
+	name = "blockers: Beepsky after somebody an officer has cuffed already, it lets them be"
+	desc = "Beepsky is hunting somebody stood beside it who's in cuffs already. It goes back to its patrol without stunning them."
+	time_limit = 8 SECONDS
+	layout = list(
+		"######",
+		"#B.pk#",
+		"######")
+	var/mob/living/carbon/human/prisoner
+	var/mob/living/simple_animal/bot/secbot/beepsky
+
+/datum/bot_scenario/blockers/beepsky_cuffed_target/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/beepsky_cuffed_target/post_spawn()
+	prisoner = stand_in(first_marker("p"), "Cuffed Carl")
+	prisoner.handcuffed = new /obj/item/restraints/handcuffs(prisoner)
+	prisoner.update_handcuffed()
+	beepsky = new(first_marker("k"))
+	beepsky.target = prisoner
+	beepsky.mode = BOT_HUNT
+
+/datum/bot_scenario/blockers/beepsky_cuffed_target/check()
+	if(prisoner.IsParalyzed())
+		fail_reason = "Beepsky stunned [prisoner] in cuffs"
+		return BOT_GYM_FAIL
+	if(world.time - start_time >= 5 SECONDS)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/beepsky_cuffed_target/release_run()
+	if(!QDELETED(beepsky))
+		qdel(beepsky)
+	if(!QDELETED(prisoner))
+		qdel(prisoner)
+	return ..()

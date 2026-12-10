@@ -126,6 +126,7 @@
 		bot_log(src, "MECH: couldn't get into [M]")
 		return FALSE
 	bot_log(src, "MECH: in [M]")
+	M.bot_crew_rode = TRUE
 	return TRUE
 
 /// Out of the exosuit it's in (the eject button). TRUE once it's out, or if it wasn't in one.

@@ -437,6 +437,10 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	/// What it's going for first: something in the room, or the window that's in the way.
 	var/obj/first_target
 
+/datum/bot_goal/tide/smash
+	/// The brain's count of things smashed when the first spree of this goal began. A spree run again (a stun broke its clicks off) counts from here.
+	var/smashed_at_start = -1
+
 /datum/bot_goal/tide/smash/New(area/where)
 	. = ..()
 	place = where
@@ -516,7 +520,12 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 	mark = null
 	announced = FALSE
 	smashed_before = bot.things_smashed
-	return !!bot.mischief_weapon()
+	var/datum/bot_goal/tide/smash/G = bot.current_goal
+	if(istype(G))
+		if(G.smashed_at_start < 0)
+			G.smashed_at_start = bot.things_smashed
+		smashed_before = G.smashed_at_start
+	return !!bot.mischief_weapon() || bot.things_smashed > smashed_before
 
 /// One swing a second at the best thing in reach (a word at the first, a pocket for something worth having now and then), walking on to the next.
 /// Ends when the time's up, it's laid out, or it has nothing left to swing at.
@@ -715,7 +724,10 @@ GLOBAL_LIST_INIT(bot_radio_mouthing, list(
 
 /datum/bot_step/paced/eat_the_banana/do_click(datum/bot_brain/bot)
 	var/obj/item/reagent_containers/food/snacks/grown/banana/B = bot.find_carried_tool(/obj/item/reagent_containers/food/snacks/grown/banana)
-	if(!B || !bot.use_item_on(B, bot.owner))
+	if(!B)
+		return FALSE
+	bot.help_intent_for_self() //goals/eat_and_drink.dm
+	if(!bot.use_item_on(B, bot.owner))
 		return FALSE
 	wait_for = 15
 	return TRUE

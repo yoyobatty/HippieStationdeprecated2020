@@ -12,6 +12,8 @@
 #define BOT_SOLAR_REST (10 MINUTES)
 /// Between two looks at how dark it is (3-5 seconds).
 #define BOT_DARK_CHECK_GAP rand(3 SECONDS, 5 SECONDS)
+/// How long it's been light round about before a light that's on goes off again.
+#define BOT_LIGHT_OFF_AFTER (5 MINUTES)
 
 /datum/bot_brain
 	var/solar_consoles_set = 0
@@ -142,6 +144,8 @@
 	var/next_light_check = 0
 	/// Looks in a row that came back dark (or, with the light on, lit): it takes a couple before the light is touched.
 	var/light_votes = 0
+	/// When it's been light round about since, with its light on (0: it hasn't).
+	var/light_lit_since = 0
 
 /// The PDA this bot has about it somewhere its light would show: in a hand, on the belt, in the ID slot or a pocket.
 /datum/bot_brain/proc/handy_pda()
@@ -186,6 +190,17 @@
 	// With the light on, not by what it lights itself: at a desk in a small lab, the walls a tile or two off, it saw its own light, put it
 	// out, saw the dark, and put it on again, every second or two (Bot Shift ev1204 run12, Avery Solano in Genetics)
 	var/dark = in_the_dark(P.fon ? CEILING(P.f_lum, 1) : 0)
+	// On, it stays on until it's been light for a good while. A person who's put their light on leaves it on from maint into a hallway and
+	// back. Bots put theirs out in each lit hallway, 30 to 60 times a shift for a scientist (Bot Shift night5), and the logged player
+	// touched theirs in one round of 659.
+	if(P.fon && !isnull(dark) && !dark)
+		if(!light_lit_since)
+			light_lit_since = world.time
+		if(world.time < light_lit_since + BOT_LIGHT_OFF_AFTER)
+			light_votes = 0
+			return
+	else if(dark)
+		light_lit_since = 0
 	if(isnull(dark) || dark == !!P.fon)
 		light_votes = 0
 		return
@@ -205,3 +220,4 @@
 #undef BOT_DARK_LUMCOUNT
 #undef BOT_SOLAR_REST
 #undef BOT_DARK_CHECK_GAP
+#undef BOT_LIGHT_OFF_AFTER

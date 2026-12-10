@@ -19,6 +19,9 @@
 #define BOT_CHEM_SUIT "suit"
 /// The longest a machine gets to do what it's asked.
 #define BOT_CHEM_MACHINE_LIMIT (2 MINUTES)
+/// How far past the reading the heater is set for a stage wanted to the degree. Set one kelvin over, it crept up the last degree for a dozen
+/// seconds with the superboom already made in it, and superboom left alone can go off by itself (gym, 2026-12-10).
+#define BOT_CHEM_EXACT_MARGIN 3
 /// Between one needle and the next.
 #define BOT_NEEDLE_REST (6 SECONDS)
 /// Times a bot jostled away from the machine it's working steps back up to it before it gives the batch up.
@@ -378,9 +381,9 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 			steps += new /datum/bot_step/paced/grind_poppy(M)
 			continue
 		steps += to_machine
-		var/margin //how far past the value the heater is set: "exact" is a kelvin, a number is that many, nothing is thirty
+		var/margin //how far past the value the heater is set: "exact" is BOT_CHEM_EXACT_MARGIN, a number is that many, nothing is thirty
 		if(length(stage) > 2)
-			margin = stage[3] == "exact" ? 1 : (isnum(stage[3]) ? stage[3] : (stage[3] == "atleast" ? "atleast" : null))
+			margin = (stage[3] == "exact" || stage[3] == "atleast" || isnum(stage[3])) ? stage[3] : null
 		steps += new /datum/bot_step/paced/run_chem_machine(M, stage[1], length(stage) > 1 ? stage[2] : 0, margin)
 	if(G.recipe["form"] == "grenade")
 		steps += new /datum/bot_step/paced/assemble_grenade()
@@ -400,7 +403,7 @@ GLOBAL_LIST_INIT(bot_chemist_stock, list(
 	steps += new /datum/bot_step/produce_medicine(G.master)
 	if(G.fridge && !G.for_self)
 		var/datum/bot_step/move_to/to_fridge = new()
-		to_fridge.step_target = G.fridge
+		to_fridge.step_target = bot_fridge_spot(G.fridge, G.master) || G.fridge
 		steps += to_fridge
 		steps += new /datum/bot_step/store_products(G.fridge)
 
@@ -501,12 +504,46 @@ GLOBAL_LIST_EMPTY(bot_chem_machine_claims)
 	if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)))
 		bot_log(bot, "can't use [machine]: [QDELETED(machine) ? "it's gone" : (!bot.owner.Adjacent(machine) ? "not beside it" : "it's off or broken")]")
 		return FALSE
+	clear_left_beaker(bot)
 	if(machine_beaker() || !bot.chem_machine_free_for_me(machine))
 		queue_until = world.time + BOT_CHEM_QUEUE_WAIT
 		bot_log(bot, "[machine] is in use ([machine_beaker() || "somebody's about to put a beaker in"]) - waiting my turn")
 		return TRUE
 	bot.claim_chem_machine(machine)
 	return load_machine(bot)
+
+/// A beaker left in the machine that nobody's working with is taken out and put down beside it, the way a player clears a machine somebody
+/// walked off from. A chemist knocked off its spot gave its batch up with its beaker still in the heater, and the chemists after it each
+/// waited ninety seconds for that beaker and gave their batches up too (Bot Shift orebox5 run11). Left alone: a beaker whose chemist still
+/// has the machine and is by it, or one with a person stood at the machine. TRUE if it took one out.
+/datum/bot_step/paced/run_chem_machine/proc/clear_left_beaker(datum/bot_brain/bot)
+	var/obj/item/reagent_containers/left = machine_beaker()
+	if(!left || QDELETED(machine) || !bot.owner.Adjacent(machine))
+		return FALSE
+	var/list/claim = GLOB.bot_chem_machine_claims[WEAKREF(machine)]
+	if(claim && world.time <= claim[2])
+		var/datum/weakref/who_ref = claim[1]
+		var/datum/bot_brain/who = who_ref.resolve()
+		if(who && who != bot && !QDELETED(who.owner) && who.owner.stat == CONSCIOUS && get_dist(who.owner, machine) <= 3)
+			return FALSE
+	for(var/mob/living/carbon/human/H in range(1, machine))
+		if(H != bot.owner && H.stat == CONSCIOUS && !H.bot_brain)
+			return FALSE
+	bot.human_pause(machine)
+	if(QDELETED(machine) || machine_beaker() != left || !bot.owner.Adjacent(machine))
+		return FALSE
+	switch_machine(FALSE, bot)
+	bot.press(machine, "eject")
+	if(machine_beaker() == left)
+		return FALSE
+	GLOB.bot_chem_machine_claims -= WEAKREF(machine) //whoever had it isn't at it
+	bot_log(bot, "[left] left in [machine] with nobody at it - taking it out")
+	bot_tally("chem machine cleared of a left beaker")
+	if(bot.is_carried(left))
+		var/obj/structure/table/T = locate() in orange(1, bot.owner)
+		if(!T || !bot.use_item_on(left, T))
+			bot.set_down_for_good(left)
+	return TRUE
 
 /// Its beaker into the machine and the machine on.
 /datum/bot_step/paced/run_chem_machine/proc/load_machine(datum/bot_brain/bot)
@@ -521,7 +558,7 @@ GLOBAL_LIST_EMPTY(bot_chem_machine_claims)
 	var/obj/machinery/chem_heater/H = machine
 	if(istype(H))
 		// The temperature typed into the window, then the power button: two clicks. It only ever creeps up on what it's set to.
-		bot.press(H, "temperature", list("target" = value + (job == "cool" ? -1 : 1) * (isnum(exact) ? exact : 30)))
+		bot.press(H, "temperature", list("target" = value + (job == "cool" ? -1 : 1) * (isnum(exact) ? exact : (exact == "exact" ? BOT_CHEM_EXACT_MARGIN : 30))))
 		bot.human_pause(machine)
 	switch_machine(TRUE, bot)
 	ends_at = world.time + BOT_CHEM_MACHINE_LIMIT
@@ -532,6 +569,7 @@ GLOBAL_LIST_EMPTY(bot_chem_machine_claims)
 	if(queue_until)
 		if(QDELETED(machine) || !bot.owner.Adjacent(machine) || (machine.stat & (NOPOWER|BROKEN)))
 			return FALSE
+		clear_left_beaker(bot)
 		if(machine_beaker() || !bot.chem_machine_free_for_me(machine))
 			if(world.time > queue_until)
 				bot_log(bot, "[machine] still in use - giving the batch up")
@@ -596,7 +634,7 @@ GLOBAL_LIST_EMPTY(bot_chem_machine_claims)
 		return GOAL_STEP_FAIL
 	// The pressure gauge falls the moment it's off, and a recipe set to the degree goes off a few degrees on: those are switched off and
 	// the beaker taken out in the same breath. The rest gets a person's beat before the click.
-	var/in_one_breath = job == "press" || exact == 1
+	var/in_one_breath = job == "press" || exact == "exact"
 	if(!in_one_breath)
 		bot.human_pause(machine)
 	// Knocked off its spot in that beat: stepped back before the buttons are pressed, which the machine hands the beaker to whoever's beside it
@@ -904,6 +942,7 @@ GLOBAL_LIST_EMPTY(bot_chem_machine_claims)
 #undef BOT_CHEM_GRENADE
 #undef BOT_CHEM_SUIT
 #undef BOT_CHEM_MACHINE_LIMIT
+#undef BOT_CHEM_EXACT_MARGIN
 #undef BOT_NEEDLE_REST
 #undef BOT_CHEM_STEP_BACKS
 

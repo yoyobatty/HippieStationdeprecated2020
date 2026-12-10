@@ -61,12 +61,15 @@
 	return FALSE
 
 /// An IV drip in Medbay with nobody on it, the nearest to the patient. `anywhere`: one out of Medbay too (the Brig keeps one), if it can
-/// walk to it, for a patient Security's keeping for a doctor.
+/// walk to it, for a patient Security's keeping for a doctor. Not one stood in air nobody can breathe: a doctor took a patient down in the
+/// hall into Medbay Central while it was open to space, put them on the drip there and left them, and they suffocated (Bot Shift night3 run4).
 /datum/bot_brain/proc/free_iv_drip_near(atom/A, reach = 25, anywhere = FALSE)
 	var/obj/machinery/iv_drip/best
 	var/best_dist
 	for(var/obj/machinery/iv_drip/D as anything in bot_instances_of(/obj/machinery/iv_drip))
 		if(QDELETED(D) || D.attached || D.anchored || D.z != A.z || !isturf(D.loc) || istype(D, /obj/machinery/iv_drip/saline) || !(anywhere || in_my_medbay(D)))
+			continue
+		if(air_trouble(D.loc))
 			continue
 		var/dist = get_dist(A, D)
 		if(dist <= reach && (!best || dist < best_dist) && (!anywhere || in_my_medbay(D) || can_walk_lawfully_to(D)))

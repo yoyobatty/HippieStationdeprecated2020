@@ -47,6 +47,10 @@
 /// The bot miner who works the Ripley.
 GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 
+/obj/mecha
+	/// A bot's been in it this round (climb_into_mech()): the crew's, wherever it's left
+	var/bot_crew_rode = FALSE
+
 /datum/bot_brain
 	/// Times it drove off from the wildlife this trip.
 	var/mech_retreats = 0
@@ -107,6 +111,8 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 			continue
 		if(gym_run && get_area(R) != get_area(owner))
 			continue
+		if(!knows_of_ripley(R, here))
+			continue
 		if(taken_by_another(R) || LAZYACCESS(mech_given_up_until, REF(R)) > world.time)
 			continue
 		var/dist = get_dist(here, R)
@@ -114,6 +120,14 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 			best = R
 			best_dist = dist
 	return best
+
+/// Whether it knows this Ripley's there: the station's own, one the crew's been in, or one it can see. Lavaland's wrecked Ripley ruin put
+/// one 180 tiles out in the wastes, and the pilot at the outpost set off for it, found no way there and tried again every couple of
+/// minutes (Bot Shift night4 run12, Toni Achebe).
+/datum/bot_brain/proc/knows_of_ripley(obj/mecha/working/ripley/R, turf/here)
+	if(R.bot_crew_rode || in_mech() == R || is_station_level(R.z))
+		return TRUE
+	return get_dist(here, R) <= world.view && (R in view(world.view, owner))
 
 /// The mech miner's Ripley, fitted and with its box, under the same roof as the pilot (aboard the shuttle with it, or in the outpost):
 /// in an ash storm it gets in it and goes, as the ash is nothing to a Ripley. Null for anybody else, or a Ripley out on the rock.

@@ -148,6 +148,17 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// Super capacitors researched (adv_power) and only the metal and glass off the floor in the lathe. Science's round planned super capacitors,
+/// the lathe couldn't pay for them, nothing was printed and the bench rested three minutes at a time (full gym, 2026-12-10).
+/datum/bot_scenario/duty/bench/round/no_gold
+	name = "upgrades alone: super capacitors researched and no gold in the lathe, the round fits advanced ones rather than none"
+	station_wide = TRUE // Every other arena in the round would see the super capacitors researched. Run it by name, on its own.
+	desc = "As a whole round's parts and then the machines, with super capacitors researched and no gold to print them with. It prints advanced capacitors, a tier down, and fits them."
+
+/datum/bot_scenario/duty/bench/round/no_gold/setup()
+	..()
+	SSresearch.science_tech.research_node_id("adv_power", TRUE, FALSE)
+
 // Tonight's full gyms (night 2026-12-05): 13 of the 14 upgrade scenario fails had the lathe malfunction, and the scientist caught fire at the
 // machine it was fitting, dropped and rolled, and left the machine out of its rounds for half an hour.
 /datum/bot_scenario/duty/bench/round/caught_fire
@@ -466,6 +477,51 @@
 		return BOT_GYM_FAIL
 	return brain.ore_in_satchel() ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Not off to the next rock face with a beast after it (mine_ore/resolve_target(), goals/mining.dm). A miner with a goliath at its heels set
+/// off for rock ten tiles away twice in a few seconds, and gave each walk up as the goliath caught it (Bot Shift night4 run12, Toni Achebe).
+/datum/bot_scenario/mining/beast_at_heels
+	name = "miner: a goliath after it, it doesn't walk off to the rock face till the goliath's gone"
+	desc = "A miner with its accelerator, a seam behind rock, and a goliath four tiles off that's after it. For six seconds it doesn't set off for the rock. With the goliath gone it digs out the ore."
+	kit_backpack = list(/obj/item/t_scanner/adv_mining_scanner/lesser, /obj/item/gun/energy/kinetic_accelerator)
+	layout = list(
+		"###########",
+		"#B.....RRR#",
+		"#......ROR#",
+		"#....K.RRR#",
+		"###########")
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast/goliath
+	var/gone_at = 0
+
+/datum/bot_scenario/mining/beast_at_heels/post_spawn()
+	..()
+	goliath = new(first_marker("K"))
+	goliath.toggle_ai(AI_OFF)
+	goliath.maxHealth = 5000
+	goliath.health = 5000
+	goliath.target = bot
+	gone_at = world.time + 6 SECONDS
+
+/datum/bot_scenario/mining/beast_at_heels/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!QDELETED(goliath))
+		if(istype(brain.current_goal, /datum/bot_goal/mine_ore) && brain.current_goal.target)
+			fail_reason = "set off for the rock at [bot_coord(get_turf(brain.current_goal.target))] with the goliath after it"
+			return BOT_GYM_FAIL
+		if(world.time < gone_at)
+			return BOT_GYM_PENDING
+		log_line("didn't go for the rock with the goliath after it; the goliath goes")
+		QDEL_NULL(goliath)
+		return BOT_GYM_PENDING
+	if(!brain.current_goal)
+		brain.assign_goal(new /datum/bot_goal/mine_ore())
+	return brain.ore_in_satchel() ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/beast_at_heels/release_run()
+	if(!QDELETED(goliath))
+		qdel(goliath)
+	return ..()
+
 /datum/bot_scenario/mining/corner
 	name = "miner's tunnel to a seam off to one side can be walked back out of"
 	time_limit = 90 SECONDS
@@ -776,6 +832,75 @@
 	return BOT_GYM_FAIL
 
 /datum/bot_scenario/ore_box/storm_pod/release_run()
+	if(storm)
+		SSweather.processing -= storm
+		storm.stage = END_STAGE
+		QDEL_NULL(storm)
+	if(!QDELETED(capsule))
+		qdel(capsule)
+	return ..()
+
+/// The storm's duty looks again a second or two after it pops the capsule, before the shelter has come down. It used to set off for a roof
+/// then, and gave the walk up a moment later (Bot Shift night4 run4, Ray Dubois). Now it waits for the capsule. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "waits for the shelter to come down" 1
+/datum/bot_scenario/storm_capsule_waits
+	name = "miner: an ash storm and no roof near, it pops the capsule and waits for the shelter to come down"
+	desc = "A miner out in the open as an ash storm blows, with no roof anywhere near. The storm's duty pops its capsule, and its next looks leave it waiting while the shelter comes down around it. No walk to a roof is started."
+	job = "Shaft Miner"
+	station_wide = TRUE
+	lavaland_stand_in = TRUE
+	time_limit = 20 SECONDS
+	blast_margin = 3
+	layout = list(
+		"###########",
+		"#.........#",
+		"#.........#",
+		"#.........#",
+		"#....B....#",
+		"#.........#",
+		"#.........#",
+		"#.........#",
+		"#.........#",
+		"###########")
+	var/datum/weather/ash_storm/storm
+	var/obj/item/survivalcapsule/capsule
+	var/next_look = 0
+
+/datum/bot_scenario/storm_capsule_waits/setup()
+	arena_area.outdoors = TRUE
+	var/turf/start = first_marker("B")
+	storm = new(list(start.z))
+	storm.stage = MAIN_STAGE
+	SSweather.processing += storm
+
+/datum/bot_scenario/storm_capsule_waits/post_spawn()
+	capsule = new(bot)
+	capsule.can_use_on_station = TRUE //the arenas aren't on the mining level, and off it a capsule only opens emagged
+	bot.equip_to_slot_or_del(capsule, ITEM_SLOT_LPOCKET)
+
+/datum/bot_scenario/storm_capsule_waits/make_goal()
+	return null
+
+/datum/bot_scenario/storm_capsule_waits/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "/datum/bot_goal/shelter_from_storm"))
+			fail_reason = "set off for a roof while the shelter came down"
+			return BOT_GYM_FAIL
+	if(QDELETED(capsule) && !brain.out_in_the_open())
+		return BOT_GYM_PASS //it's deleted once the shelter's down
+	if(world.time >= next_look)
+		next_look = world.time + 5 //the duty's own looks are 1 to 2 seconds apart
+		var/datum/bot_duty/shelter_from_storm/duty = bot_duty_of(/datum/bot_duty/shelter_from_storm)
+		INVOKE_ASYNC(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), brain)
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/storm_capsule_waits/on_timeout()
+	fail_reason = QDELETED(capsule) ? "the shelter came down and it's still out in the open" : (capsule.used ? "the shelter never came down around it" : "never popped the capsule")
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/storm_capsule_waits/release_run()
 	if(storm)
 		SSweather.processing -= storm
 		storm.stage = END_STAGE
@@ -1144,6 +1269,17 @@
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// The same with super capacitors researched and no gold in the techfab. It couldn't pay for them, printed nothing, and left the bench alone
+/// for five minutes (full gym, 2026-12-10).
+/datum/bot_scenario/duty/department_upgrades/no_gold
+	name = "upgrades alone: a keen engineer with super capacitors researched and no gold in the techfab fits an advanced one rather than none"
+	station_wide = TRUE // Every other arena in the round would see the super capacitors researched. Run it by name, on its own.
+	desc = "As the engineer fitting the recharger, with super capacitors researched and no gold to print them with. It prints an advanced capacitor, a tier down, and fits it."
+
+/datum/bot_scenario/duty/department_upgrades/no_gold/setup()
+	..()
+	SSresearch.science_tech.research_node_id("adv_power", TRUE, FALSE)
+
 /// The same, with a table by the techfab: once the recharger's done, the RPED goes on it rather than round with the engineer for the rest of the
 /// shift (return_department_rped(), goals/rnd_bench.dm).
 /datum/bot_scenario/duty/department_upgrades/rped_left
@@ -1254,11 +1390,29 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	var/obj/machinery/power/apc/A = first_placed("a")
-	if(!istype(A?.cell, /obj/item/stock_parts/cell/high))
+	// A high-capacity cell or better. Research from another arena can make super cells the best the techfab prints.
+	if(!A?.cell || A.cell.maxcharge < 10000)
 		return BOT_GYM_PENDING
 	if(A.opened || !A.locked || !A.coverlocked)
 		return BOT_GYM_PENDING
 	return BOT_GYM_PASS
+
+/// The same with hyper cells researched and no gold or silver in the techfab. It planned hyper cells, printed none, and planned them again
+/// every second for the whole case (gym, 2026-12-10).
+/datum/bot_scenario/duty/apc_cells/no_gold
+	name = "upgrades alone: hyper cells researched and no gold in the techfab, the engineer fits a super cell rather than none"
+	desc = "As the engineer swapping the APC's cell, with hyper cells researched and no gold or silver to print them with. It prints a super cell, a tier down, and fits it."
+	station_wide = TRUE // Every other arena in the round would see the hyper cells researched. Run it by name, on its own.
+
+/datum/bot_scenario/duty/apc_cells/no_gold/setup()
+	..()
+	SSresearch.science_tech.research_node_id("adv_power", TRUE, FALSE)
+
+/datum/bot_scenario/duty/apc_cells/no_gold/check()
+	. = ..()
+	var/obj/machinery/power/apc/A = first_placed("a")
+	if(. == BOT_GYM_PASS && !istype(A?.cell, /obj/item/stock_parts/cell/super))
+		return BOT_GYM_PENDING
 
 // The night's full gyms (night 2026-12-06): the techfab malfunctioned as it printed the cell and set the floor round it alight, the engineer
 // gave the APC up getting out of the flames, and five minutes' rest for the APC and ten for the duty ran the clock out.
@@ -1845,6 +1999,33 @@
 	if(!glass_cleared && !glass_was_wanted)
 		GLOB.bot_wanted_minerals -= MAT_GLASS
 	..()
+
+/// No dropper in the lab, the only one out in the hall (nearest_loose_item(), goals/xeno_extracts.dm). Bot Shift night3 run2, Noel Abernathy: its
+/// loaded dropper went flying when it slipped in a hallway, and the extract was given up four times in ten minutes.
+/datum/bot_scenario/duty/xeno_extract_metal/dropper_outside
+	name = "xenobiology: no dropper in the lab, it fetches the one lying in the hall and makes its metal, not given up"
+	desc = "As the metal extract, but the only dropper is out in the hall through the gap in the wall, not in the lab. It fetches that one and makes its metal."
+	layout = list(
+		"###############",
+		"#B..Q..G..#uuu#",
+		"#..h.b.......d#",
+		"#........N#uuu#",
+		"###############")
+
+/datum/bot_scenario/duty/xeno_extract_metal/dropper_outside/setup()
+	..()
+	var/area/bot_gym/hall = new
+	for(var/turf/T as anything in markers["u"] + markers["d"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		hall.contents += T
+		T.change_area(old_area, hall)
+
+/datum/bot_scenario/duty/xeno_extract_metal/dropper_outside/check()
+	if(brain.xeno_extract_rest_until) //set only when an errand with the extracts is given up
+		fail_reason = "gave up on the extract"
+		return BOT_GYM_FAIL
+	return ..()
 
 /// The steroid off a purple extract, on the baby slime in the pen, from the console: one more extract out of it.
 /datum/bot_scenario/duty/slimes/steroid

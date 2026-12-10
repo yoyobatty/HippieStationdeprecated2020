@@ -601,8 +601,15 @@ GLOBAL_LIST_INIT(bot_harmless_symptoms, typecacheof(list(/datum/symptom/beard, /
 	var/patched = have[1] >= BOT_POWER_PATCHES && have[2] >= BOT_POWER_PATCHES
 	if(patched && carried_chems(BOT_POWER_HEAL_KIND) >= BOT_POWER_PATCHES)
 		return FALSE
-	var/obj/machinery/vending/V = patched ? null : find_nanomed()
-	if(V && can_afford_from(V, /obj/item/reagent_containers/pill/patch/styptic)) //bot_knowledge.dm: the Plus charges, and broke is broke
+	// A NanoMed with a kind it's short of. Two brute patches on it and the burn ones sold out, a chemist went back to the NanoMed for none
+	// 4 times in 14 minutes (Bot Shift night1 run3, Pat Holloway).
+	var/list/kinds = list()
+	if(have[1] < BOT_POWER_PATCHES)
+		kinds += /obj/item/reagent_containers/pill/patch/styptic
+	if(have[2] < BOT_POWER_PATCHES)
+		kinds += /obj/item/reagent_containers/pill/patch/silver_sulf
+	var/obj/machinery/vending/V = patched ? null : find_nanomed(kinds)
+	if(V && can_afford_from(V, kinds[1])) //bot_knowledge.dm: the Plus charges, and broke is broke
 		LAZYSET(power_rests, "heals", world.time + BOT_POWER_RUNG_REST / 2)
 		return assign_goal(new /datum/bot_goal/patch_up/power(V))
 	// The good stuff: Chemistry's own pills (tricordrazine, the fluorides, goals/chem_lab.dm), asked for on the radio.

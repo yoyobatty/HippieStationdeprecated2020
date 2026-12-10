@@ -96,16 +96,32 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 	// A floor tile to count from: not the doorway, where the shutters and the armory's airlock stand. In fin1205c (Hippie Station) the first
 	// tile the Warden could get beside was the doorway (115,177), 15 of 65 rounds ended "no way to the floor - leaving it" at it with the
 	// shutters down, run1 Charlie Vasquez three times in two game minutes, and none of them pressed the button.
-	var/turf/inside
-	for(var/turf/open/T in A)
-		if(T.density || (locate(/obj/structure/rack) in T) || (locate(/obj/structure/table) in T) || (locate(/obj/machinery/door) in T))
-			continue
-		if(shut || bot.can_walk_lawfully_to(T)) //with the shutters down nothing in there can be walked to yet
-			inside = T
-			break
+	// The nearest tile, not the armory's first. On MetaStation the first was boxed in by the portable flashers, the route search took
+	// them for things it could push out of the way, and the Warden radioed "Stuck in Armory" (Bot Shift night2 run5, Vic Sorrento).
+	var/turf/inside = bot.armory_spot_with_a_way(A, shut) //with the shutters down nothing in there can be walked to yet
 	if(!inside)
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/armory_round(A, inside))
+
+/// A tile of the armory to stand on and count from: not under a rack or a table, nor in a doorway.
+/proc/bot_armory_count_spot(turf/T)
+	return !T.density && !(locate(/obj/structure/rack) in T) && !(locate(/obj/structure/table) in T) && !(locate(/obj/machinery/door) in T)
+
+/// The nearest tile of the armory to count from that there's a way to, of the closest few. Null if none of them. `any_way` takes the
+/// nearest whether there's a way to it or not.
+/datum/bot_brain/proc/armory_spot_with_a_way(area/A, any_way = FALSE)
+	var/list/spots = list()
+	for(var/turf/open/T in A)
+		if(bot_armory_count_spot(T))
+			spots[T] = get_dist(owner, T)
+	sortTim(spots, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE)
+	var/tries = 0
+	for(var/turf/T in spots)
+		if(any_way || can_walk_lawfully_onto(T))
+			return T
+		if(++tries >= 4)
+			break
+	return null
 
 /datum/bot_goal/armory_round
 	lawful = TRUE
@@ -117,6 +133,8 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 	var/turf/charging_from
 	/// Times it has pressed the shutters' button this round
 	var/presses = 0
+	/// Whether `inside` has been looked at again with the shutters up
+	var/spot_checked = FALSE
 
 /datum/bot_goal/armory_round/New(area/A, turf/T)
 	. = ..()
@@ -143,6 +161,16 @@ GLOBAL_LIST_EMPTY(bot_armory_counts)
 					step.tries = 0
 					step.stage = "open"
 					return step.again(bot, 5)
+				// The tile was picked with the shutters down, when nothing in there could be walked to. On Hippie Station it was the corner
+				// behind the portable flashers, and the Warden radioed "Stuck in Armory" on most of its rounds (Bot Shift night2, 16 give-ups).
+				if(!spot_checked)
+					spot_checked = TRUE
+					if(!bot.can_walk_lawfully_onto(inside))
+						var/turf/T = bot.armory_spot_with_a_way(armory)
+						bot_log(bot, "ARMORY: no way onto [inside] [COORD(inside)] - [T ? "counting from [COORD(T)]" : "nowhere in there with a way to it"]")
+						if(T)
+							inside = T
+							target = T
 				return step.go_to(bot, inside)
 			step.tries = 0
 			step.stage = "count"

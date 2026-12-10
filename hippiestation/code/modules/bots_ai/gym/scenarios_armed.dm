@@ -236,6 +236,34 @@
 		return BOT_GYM_FAIL
 	return (get_dist(prisoner, first_marker("M")) <= 1 && prisoner.handcuffed && bot.pulling != prisoner) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// The same with a kit in the Brig, the prisoner in a thick suit that won't come off. Bandages do nothing through it, and an officer put
+/// eight on a prisoner's nanosuit in a few seconds (Bot Shift night4 run1, Robin Castellanos). It takes them to a doctor in their cuffs.
+/datum/bot_scenario/brigged/bleeding/no_kit/suited
+	name = "brig: a bleeding prisoner in a suit that won't come off goes to a doctor in their cuffs, no bandages through the suit"
+	desc = "The same, with a first aid kit in the Brig, and the prisoner in a bio suit that won't come off. A bandage does nothing through it. The officer doesn't try: it takes them to Medbay (M) in their cuffs."
+	layout = list(
+		"#########",
+		"#BC..ikM#",
+		"####d####",
+		"###...###",
+		"###..l###",
+		"#########")
+
+/datum/bot_scenario/brigged/bleeding/no_kit/suited/post_spawn()
+	..()
+	var/obj/item/clothing/suit/bio_suit/suit = new(prisoner)
+	if(prisoner.wear_suit)
+		qdel(prisoner.wear_suit)
+	prisoner.equip_to_slot_or_del(suit, ITEM_SLOT_OCLOTHING)
+	ADD_TRAIT(suit, TRAIT_NODROP, "bot_gym")
+
+/datum/bot_scenario/brigged/bleeding/no_kit/suited/check()
+	for(var/line in transcript)
+		if(findtext(line, "patching up"))
+			fail_reason = "put a bandage on them through the bio suit"
+			return BOT_GYM_FAIL
+	return ..()
+
 /// Went for the officer the moment the cuffs came off: cuffed again, and this time left in them (goals/released_prisoner.dm). In
 /// play5f run6 a prisoner was uncuffed, punched the officer and was cuffed again six times over in the one cell.
 /datum/bot_scenario/brigged/fights_uncuffing
@@ -524,6 +552,23 @@
 	if(get_dist(bot, prisoner) > 3 && !istype(brain.current_goal, /datum/bot_goal/brig_prisoner))
 		fail_reason = "left them in Medbay"
 		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// Bot Shift night3 run9, Emery Haldane: an officer brought a prisoner to Medbay Central and nobody came for them. It stood there with them
+/// for three minutes, the stall check failed the wait, and it walked off and left them in Medbay in cuffs.
+/datum/bot_scenario/brigged/pale/nobody_comes
+	name = "brig: a prisoner taken to Medbay that no doctor comes for goes back to the Brig, not left there"
+	desc = "The pale prisoner goes to Medbay (M), and no doctor comes. The officer waits with them a while, then takes them back and cells them."
+	time_limit = 170 SECONDS
+
+/datum/bot_scenario/brigged/pale/nobody_comes/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("has gone quiet on /datum/bot_step/paced/guard_in_medbay"))
+		fail_reason = "stood with them till the stall check failed the wait, then left them"
+		return BOT_GYM_FAIL
+	if(timer.timing)
+		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
 /// Somebody dangerous who needs a doctor stays in Security: kept by the door, and Medical called there

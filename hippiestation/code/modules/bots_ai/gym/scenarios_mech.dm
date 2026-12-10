@@ -253,6 +253,50 @@
 		fail_reason = "the other box is on the input again"
 		return BOT_GYM_FAIL
 
+/// Bot Shift night4 run12, Toni Achebe: Lavaland's wrecked Ripley ruin put one 180 tiles out in the wastes, and the pilot at the outpost set
+/// off for a Ripley it had never seen, found no way there, and tried again every couple of minutes. Letters: Y a fitted Ripley, walled off.
+/datum/bot_scenario/mech_unseen_ripley
+	name = "mech miner: a Ripley off the station it's never seen or been in isn't the one it goes for"
+	desc = "A fitted Ripley behind a wall in the far corner, off the station, that nobody's been in. The miner doesn't count it as its Ripley. Once one of the crew has been in it, it does."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	layout = list(
+		"############",
+		"#B......#.Y#",
+		"#.......#..#",
+		"############")
+	var/obj/mecha/working/ripley/R
+
+/datum/bot_scenario/mech_unseen_ripley/setup()
+	R = new /obj/mecha/working/ripley/mining_roundstart(first_marker("Y"))
+	place("Y", R)
+
+/// No errand: which Ripley it counts as its own is asked directly (mining_ripley())
+/datum/bot_scenario/mech_unseen_ripley/issue_goal()
+	return
+
+/datum/bot_scenario/mech_unseen_ripley/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 2 SECONDS)
+		return BOT_GYM_PENDING
+	if(!bot_mech_drill(R) || !bot_mech_clamp(R) || !bot_mech_ore_box(R))
+		fail_reason = "SETUP: the Ripley isn't fitted"
+		return BOT_GYM_FAIL
+	if(R in view(world.view, bot))
+		fail_reason = "SETUP: the Ripley's in sight"
+		return BOT_GYM_FAIL
+	if(brain.mining_ripley() == R)
+		fail_reason = "counts a Ripley it's never seen as its own"
+		return BOT_GYM_FAIL
+	if(!("bot_crew_rode" in R.vars))
+		return BOT_GYM_PENDING
+	R.vars["bot_crew_rode"] = TRUE
+	if(brain.mining_ripley() != R)
+		fail_reason = "won't count one the crew's been in"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/mech_doorway_fidget
 	name = "mech miner: idle in its Ripley parked in a doorway, it stays in the Ripley"
 	desc = "An idle bot steps off a doorway it's stood in. From a Ripley parked in a closet's doorway, that step took the miner out of it into the closet, where it choked (Bot Shift orebox2 run11). The pilot stays in."

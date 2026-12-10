@@ -330,7 +330,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		spares += waiting
 	for(var/id in .)
 		var/datum/design/D = SSresearch.techweb_design_by_id(id)
-		var/rating = bot_design_rating(D)
+		var/rating = LAZYACCESS(round_step_downs, id) || bot_design_rating(D)
 		for(var/obj/item/stock_parts/part in spares)
 			if(!.[id])
 				break
@@ -466,6 +466,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 			return bot.assign_goal(new /datum/bot_goal/put_rped_back/scrap_only(rped))
 		bot.upgrade_round = bot.plan_upgrade_round(rped)
 		bot.upgrade_round_fitting = FALSE
+		bot.round_step_downs = null
 		if(!length(bot.upgrade_round))
 			// Junk alone only with an analyzer to put it through: with none in the lab, it was taken to the lathe and set down again on every
 			// look, nothing changed (gym, night 2026-12-05)
@@ -486,7 +487,8 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 			// night 2026-12-05)
 			if(room_left >= 1)
 				for(var/id in to_print)
-					if(bot.print_or_ask(lathe, SSresearch.techweb_design_by_id(id), min(to_print[id], room_left)))
+					var/datum/design/D = SSresearch.techweb_design_by_id(id)
+					if(bot.print_or_ask(lathe, bot.round_step_down(lathe, D) || D, min(to_print[id], room_left)))
 						return TRUE
 			bot_log_verbose(bot, "R&D bench: [english_list(to_print)] not printed, [room_left < 1 ? "no room left in the RPED ([bot_rped_room(rped)] free, [bot_prints_waiting(lathe, /obj/item/stock_parts)] waiting)" : "the lathe's short"] - off fitting the round")
 		// Printed, or the silo's short: off round with what there is
@@ -506,6 +508,8 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	var/list/upgrade_round
 	/// Fitting's begun: nothing more gets printed until the round's done.
 	var/upgrade_round_fitting = FALSE
+	/// Design id -> the rating of the part printed in its place this round, a tier down from what the lathe couldn't pay for (round_step_down())
+	var/list/round_step_downs
 	/// When it'll next try printing a bluespace RPED.
 	var/brped_print_after = 0
 
@@ -563,6 +567,48 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 			ask_for_materials(short)
 			return FALSE
 	return assign_goal(new /datum/bot_goal/print_design(L, D, amount))
+
+/// The part to print a tier down when the lathe can't pay for the one the round wants. It's the best of the same kind below it that the lathe
+/// can pay for, if that still beats one of that kind in the round's machines, and what the better part needs is asked for all the same. With
+/// super capacitors researched and no gold in the lathe, a scientist planned a round of them, printed nothing and rested the bench, and an
+/// engineer at its techfab did the same, with advanced ones there to be printed (full gym, 2026-12-10). Null if the lathe can pay for D, or
+/// nothing below it will do.
+/datum/bot_brain/proc/round_step_down(obj/machinery/rnd/production/L, datum/design/D)
+	var/list/short = list()
+	if(!D || bot_lathe_can_afford(L, D, 1, short))
+		return null
+	var/kind
+	for(var/k in GLOB.bot_part_designs)
+		if(ispath(D.build_path, k))
+			kind = k
+			break
+	if(!kind)
+		return null
+	var/worst
+	for(var/obj/machinery/M as anything in upgrade_round)
+		if(QDELETED(M))
+			continue
+		for(var/obj/item/stock_parts/part in M.component_parts)
+			if(istype(part, kind) && (isnull(worst) || part.get_part_rating() < worst))
+				worst = part.get_part_rating()
+	if(isnull(worst))
+		return null
+	var/below = FALSE
+	for(var/id in GLOB.bot_part_designs[kind])
+		if(id == D.id)
+			below = TRUE
+			continue
+		var/datum/design/lower = below && bot_researched_design(id)
+		if(!lower || bot_design_rating(lower) <= worst || !bot_lathe_can_afford(L, lower, 1))
+			continue
+		ask_for_materials(short)
+		LAZYSET(round_step_downs, D.id, bot_design_rating(lower))
+		var/list/names = list()
+		for(var/mat in short)
+			names += lowertext(CallMaterialName(mat))
+		bot_log(src, "R&D bench: no [english_list(names)] for [D.name], printing [lower.name] instead")
+		return lower
+	return null
 
 // ---------------------------------------------------------------------------------------------
 // Stocking the lathe
@@ -1403,6 +1449,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 	if(!length(bot.upgrade_round))
 		bot.upgrade_round = bot.plan_upgrade_round(rped, TRUE)
 		bot.upgrade_round_fitting = FALSE
+		bot.round_step_downs = null
 		if(!length(bot.upgrade_round))
 			return FALSE
 	if(!bot.upgrade_round_fitting)
@@ -1413,6 +1460,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 			if(!fab.stored_research.researched_designs[id])
 				bot.telemetry_ui_action(fab, "sync")
 				fab.update_research()
+			part = bot.round_step_down(fab, part) || part
 			// Only as much as the RPED will take, as Science's bench: one printed regardless with no room left waited on the tile, wouldn't go
 			// in, and was printed again
 			var/room_left = bot_rped_room(rped) - bot_prints_waiting(fab, /obj/item/stock_parts)

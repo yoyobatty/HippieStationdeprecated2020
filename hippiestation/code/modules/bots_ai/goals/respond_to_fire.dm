@@ -476,6 +476,13 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 	if(!stale)
 		return FALSE
 	LAZYREMOVE(fires_known, stale) //one trip to it: no way to the alarm isn't tried again every few seconds
+	// Not through a door its card doesn't open. Engineers set off for the Kitchen's alarm and gave up at once on "no path", 62 of the 99
+	// fire alarm give-ups in Bot Shift batch night1. Whoever works there resets it.
+	var/obj/machinery/firealarm/F = room_fire_alarm(stale)
+	if(F && !can_walk_lawfully_to(F))
+		bot_log(src, "nothing burning in [stale.name], but its fire alarm's behind doors I can't open")
+		rest_stale_alarm(stale)
+		return FALSE
 	bot_log(src, "nothing burning in [stale.name], and its fire alarm going: off to reset it")
 	return try_fire_alarm(stale, FALSE)
 

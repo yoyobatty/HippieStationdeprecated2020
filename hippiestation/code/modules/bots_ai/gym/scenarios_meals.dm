@@ -60,6 +60,23 @@
 		fail_reason = "walked to the machine with food in its bag"
 		return BOT_GYM_FAIL
 
+/// Bot Shift night2 run11, Pat Holloway: a miner left on harm intent from shooting at the fauna took out the same 4no raisins four times
+/// in 9 minutes. Each click hit it with them and none went down.
+/datum/bot_scenario/duty/meal/from_pocket/on_harm_intent
+	name = "hungry bot on harm intent puts it back to help and eats"
+	desc = "Hungry, a bag of raisins in its bag, and still on harm intent from a fight. It switches back to help and eats them."
+	kit_backpack = list(/obj/item/reagent_containers/food/snacks/no_raisin)
+
+/datum/bot_scenario/duty/meal/from_pocket/on_harm_intent/post_spawn()
+	..()
+	bot.a_intent = INTENT_HARM
+
+/datum/bot_scenario/duty/meal/from_pocket/on_harm_intent/check()
+	if(bot_transcript_said("giving up on /datum/bot_goal/have_meal"))
+		fail_reason = "gave up the meal with the raisins in hand"
+		return BOT_GYM_FAIL
+	return ..()
+
 /datum/bot_scenario/duty/meal/off_the_counter
 	name = "hungry bot takes a dish off the counter"
 	desc = "A burger left out on a table. It picks it up and eats it rather than going to a machine."

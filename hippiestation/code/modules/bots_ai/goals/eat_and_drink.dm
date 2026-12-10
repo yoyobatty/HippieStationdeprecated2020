@@ -429,6 +429,14 @@ GLOBAL_LIST_INIT(bot_ethereal_food, typecacheof(list(
 		// instant: 381 of the 383 instant_swaps in have_drink and have_meal in a 12-shift batch were here (bm8a)
 		wear(cover, slot, TRUE) //goals/engineer_gear.dm; out of reach (it has walked off), or on somebody else now, and it stays where it is
 
+/// Switches to help intent before it uses something on itself, as a player presses 1. On harm intent food used on yourself hits you
+/// with it (snacks/attack()), and a beaker or a bottle gets splashed over you (glass/attack()). TRUE if it had to switch.
+/datum/bot_brain/proc/help_intent_for_self()
+	if(owner.a_intent == INTENT_HELP)
+		return FALSE
+	owner.a_intent = INTENT_HELP
+	return TRUE
+
 /datum/bot_step/paced/eat_food/do_click(datum/bot_brain/bot)
 	if(QDELETED(food) || !food.reagents?.total_volume || bites >= 40)
 		return FALSE
@@ -449,6 +457,11 @@ GLOBAL_LIST_INIT(bot_ethereal_food, typecacheof(list(
 				G.mouth_stays_covered = TRUE
 			return FALSE
 		wait_for = 5
+		return TRUE
+	// A miner still on harm intent from shooting at the fauna took out the same 4no raisins four times in 9 minutes and never got a bite
+	// down (Bot Shift night2 run11, Pat Holloway).
+	if(bot.help_intent_for_self())
+		wait_for = 2
 		return TRUE
 	var/before = food.reagents.total_volume
 	bot.use_item_on(food, bot.owner)
@@ -563,6 +576,9 @@ GLOBAL_LIST_INIT(bot_ethereal_food, typecacheof(list(
 		if(gulps || !bot.uncover_mouth_for(drink))
 			return FALSE
 		wait_for = 5
+		return TRUE
+	if(bot.help_intent_for_self())
+		wait_for = 2
 		return TRUE
 	var/before = drink.reagents.total_volume
 	bot.use_item_on(drink, bot.owner)

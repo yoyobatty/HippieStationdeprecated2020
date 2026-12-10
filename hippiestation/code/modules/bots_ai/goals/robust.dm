@@ -487,12 +487,13 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 		no_heal_until = world.time + BOT_ROBUST_REST
 
 /// The nearest NanoMed (wall or standing) it can get to, for a patch or a heal between fights.
-/datum/bot_brain/proc/find_nanomed()
+/// `kinds`: the patches it's after. One with any of them in stock will do.
+/datum/bot_brain/proc/find_nanomed(list/kinds = list(/obj/item/reagent_containers/pill/patch/styptic))
 	var/obj/machinery/vending/best
 	var/best_dist
 	for(var/path in list(/obj/machinery/vending/wallmed, /obj/machinery/vending/medical))
 		for(var/obj/machinery/vending/V as anything in bot_instances_of(path))
-			if(QDELETED(V) || V.z != owner.z || (V.stat & (BROKEN|NOPOWER)) || V.panel_open || !length(vendor_stock(V, list(/obj/item/reagent_containers/pill/patch/styptic))))
+			if(QDELETED(V) || V.z != owner.z || (V.stat & (BROKEN|NOPOWER)) || V.panel_open || !length(vendor_stock(V, kinds)))
 				continue
 			if(gym_run && get_area(V) != get_area(owner))
 				continue

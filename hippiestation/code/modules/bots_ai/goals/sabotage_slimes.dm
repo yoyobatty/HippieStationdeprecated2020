@@ -286,7 +286,7 @@ GLOBAL_VAR_INIT(bot_loose_slime_any, FALSE)
 /// A gun that hurts a slime: anything but a laser or the like, which heals one (slime bullet_act()).
 /datum/bot_brain/proc/slime_gun()
 	for(var/obj/item/gun/G in owner.GetAllContents(/obj/item/gun))
-		if(!G.can_shoot())
+		if(!G.can_shoot() || !bot_gun_shoots_others(G))
 			continue
 		var/obj/item/ammo_casing/casing = G.chambered
 		if(!casing && istype(G, /obj/item/gun/energy))

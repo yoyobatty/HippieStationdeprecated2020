@@ -85,8 +85,14 @@
 	if(!length(.) && length(hot) && (bot_rad_suited(owner) || find_rad_suit()))
 		. = hot //with a radiation suit on (/datum/bot_step/suit_up_for_rads)
 
+/datum/bot_brain
+	/// Until when only a radiation suit it has counts: the last one it went for couldn't be got (/datum/bot_step/suit_up_for_rads).
+	var/no_rad_suit_until = 0
+
 /// A radiation suit it has, or one lying about or in a closet it can open, on this level.
 /datum/bot_brain/proc/find_rad_suit()
+	if(world.time < no_rad_suit_until)
+		return locate(/obj/item/clothing/suit/radiation) in owner.GetAllContents()
 	for(var/obj/item/clothing/suit/radiation/R as anything in bot_instances_of(/obj/item/clothing/suit/radiation))
 		var/turf/T = get_turf(R)
 		if(QDELETED(R) || !T || T.z != owner.z)
@@ -238,6 +244,9 @@
 		bot_log(bot, "suited up against the crystal's radiation")
 		return bot_rad_suited(bot.owner) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 	if(fetched)
+		// The one it went for couldn't be got, and the engine parts that need one are left alone a while. A saboteur set off for the
+		// radiation closet in a lab it had no way into, four times in 18 minutes (Bot Shift night2 run6, Cam Oyelaran).
+		bot.no_rad_suit_until = world.time + 15 MINUTES
 		return GOAL_STEP_FAIL
 	fetched = TRUE
 	var/datum/bot_goal/acquire_item_type/fetch = new

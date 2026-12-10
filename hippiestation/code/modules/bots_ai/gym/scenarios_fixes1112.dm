@@ -1207,6 +1207,54 @@
 		"######################")
 	bad_lines = list("no water to be had", "no water for the mop bucket", "giving up on /datum/bot_goal/fill_bucket", "no bucket it can get to", "nowhere to get a")
 
+/// Bot Shift night2 run4, Devon Whitfield: a scientist shut in Hydroponics set off for each of the three R&D consoles in turn, and gave each
+/// up on "no path", 6 times in 8 minutes.
+/datum/bot_scenario/research_cut_off
+	name = "research: a scientist with no way to the console by its own doors doesn't set off for it"
+	desc = "A scientist behind an Engineering door, the R&D console the other side of it, and points to spend. The research duty starts nothing. With the door gone, it starts the research."
+	job = "Scientist"
+	time_limit = 6 SECONDS
+	layout = list(
+		"##########",
+		"#B#.....C#",
+		"#.a......#",
+		"##########")
+	var/door_gone = FALSE
+
+/datum/bot_scenario/research_cut_off/setup()
+	var/obj/machinery/door/airlock/engineering/D = place("a", new /obj/machinery/door/airlock/engineering(first_marker("a")))
+	D.req_access = list(ACCESS_ENGINE)
+	var/obj/machinery/computer/rdconsole/core/C = place("C", new /obj/machinery/computer/rdconsole/core(first_marker("C")))
+	C.stored_research.add_points_all(100000)
+
+/datum/bot_scenario/research_cut_off/post_spawn()
+	give_job_id(list(ACCESS_RESEARCH, ACCESS_TOX))
+
+/datum/bot_scenario/research_cut_off/make_goal()
+	return null
+
+/datum/bot_scenario/research_cut_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 1 SECONDS)
+		return BOT_GYM_PENDING
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/research)
+	if(!door_gone)
+		if(D.try_start(brain))
+			fail_reason = "set off for the console with no way to it ([brain.current_goal?.type])"
+			return BOT_GYM_FAIL
+		door_gone = TRUE
+		qdel(first_placed("a"))
+		brain.region_floods = null
+		brain.no_path_memo = null
+		brain.reach_floods = null
+		log_line("the door's gone")
+		return BOT_GYM_PENDING
+	if(!D.try_start(brain))
+		fail_reason = "SETUP: with the door gone, the duty still started nothing"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // The R&D bench: a lathe left with its panel off (goals/rnd_bench.dm fit_upgrades)
 // ---------------------------------------------------------------------------------------------
@@ -4425,7 +4473,7 @@
 /datum/bot_scenario/fixes1112/brig2_pug/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
-	if(bot_transcript_said("is in the way with Pat Prisoner in tow"))
+	if(bot_transcript_said("is in the way and I've got Pat Prisoner in tow"))
 		fail_reason = "stood waiting on the pug in the doorway with the prisoner in tow"
 		return BOT_GYM_FAIL
 	if(bot_transcript_said("has stalled with nothing walking it") || bot_transcript_said("giving up on /datum/bot_goal/brig_prisoner"))
@@ -4796,10 +4844,12 @@
 	job = "Atmospheric Technician"
 	kit_hands = list(/obj/item/extinguisher)
 	time_limit = 25 SECONDS
+	// The fire six tiles off, in sight from where it stands (FIRE_SIGHT_RANGE). Eleven off, it saw the fire only if its wander took it east, and
+	// in 4 of the night's 7 full gyms it paced the west end and never did (night 2026-12-10).
 	layout = list(
 		"################",
 		"#..............#",
-		"#.B..........O.#",
+		"#.B.....O......#",
 		"#..............#",
 		"################")
 	/// Where the fight_fire goal chose to spray from, once it had one

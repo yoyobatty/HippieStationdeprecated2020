@@ -297,8 +297,10 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		for(var/slot in list(ITEM_SLOT_BELT, ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET, ITEM_SLOT_SUITSTORE, ITEM_SLOT_DEX_STORAGE))
 			if(owner.equip_to_slot_if_possible(best, slot, FALSE, TRUE, TRUE))
 				break
-	// A big tank only goes in a suit's storage: what's there already (the accelerator, a flashlight) into the bag to make room, as a miner does
-	if(owner.is_holding(best) && owner.wear_suit && owner.s_store && !istype(owner.s_store, /obj/item/tank))
+	// A big tank only goes in a suit's storage: what's there already (the accelerator, a flashlight) into the bag to make room, as a miner does.
+	// Only a suit that takes tanks. A botanist took the plant analyzer out of its apron for a tank the apron won't hold and put it straight
+	// back off the floor (Bot Shift night3 run12, Perry Nakata).
+	if(owner.is_holding(best) && owner.wear_suit && owner.s_store && !istype(owner.s_store, /obj/item/tank) && is_type_in_list(best, owner.wear_suit.allowed))
 		var/obj/item/stored = owner.s_store
 		if(owner.temporarilyRemoveItemFromInventory(stored))
 			owner.put_in_hands(stored)
@@ -531,6 +533,8 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 
 /datum/bot_brain
 	var/next_air_check_time = 0
+	/// When it next looks for a fuller tank than the low one it's breathing from (swap_from_low_tank())
+	var/next_low_tank_look = 0
 	/// When the bot will next break off what it's doing over a low tank - a trip that didn't work out isn't retried at once.
 	var/next_air_trip_time = 0
 	var/internals_opened_at = 0
@@ -570,6 +574,7 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 /// shut again once they can breathe. Only the jobs that go out into space used to: officers, an assistant and a doctor suffocated in a
 /// Brig whose air had gone bad, a full tank in their bags, eight of the crew in one shift.
 /datum/bot_brain/proc/emergency_internals()
+	swap_from_low_tank()
 	var/obj/item/tank/tank = owner.internal
 	if(tank)
 		// Not between the bay and a shuttle full of air it can't breathe, at work in there on its tank (kit_up_for_air(), below)
@@ -600,10 +605,10 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		return
 	tank = eva_tank()
 	if(!tank)
+		// The fullest, not the first one found: a miner opened the 55 kPa tank in its bag with a 607 kPa one beside it (swap_from_low_tank())
 		for(var/obj/item/tank/internals/T in owner.GetAllContents())
-			if(bot_tank_breathable(T) && T.air_contents.return_pressure() > BOT_TANK_DRY)
+			if(bot_tank_breathable(T) && T.air_contents.return_pressure() > BOT_TANK_DRY && (!tank || T.air_contents.return_pressure() > tank.air_contents.return_pressure()))
 				tank = T
-				break
 		if(!tank || !ready_in_hand(tank))
 			return
 		// On the belt or in a pocket, where the valve stays in reach and the hands stay free (dress_for_lavaland(), goals/mining.dm).
@@ -624,7 +629,11 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	var/obj/item/tank/tank = owner.internal
 	if(!tank || !bot_tank_breathable(tank) || bot_tank_room_pressure(tank) <= BOT_OWN_AIR_KPA)
 		return FALSE
-	return air_kit_for(A) == "mask"
+	var/kit = air_kit_for(A)
+	// Or air that's only cold, with itself still warm (bot_cold.dm). On the tank its lungs never feel it, and the body keeps itself warm in
+	// air only this cold. In Bot Shift night5 run9 the station's air went to 258 K, two under the lungs' first cold level, and bots with
+	// their valves open gave up 118 trips for air in one shift.
+	return kit == "mask" || (!kit && turf_air_just_cold(get_turf(A)))
 
 /// Could this bot breathe the air on T without coming to harm? Oxygen, plasma, CO2 and temperature against
 /// its own lungs' limits, the ones check_breath() (lungs.dm) goes by. `margin`: well inside them (air_trouble()).
@@ -678,6 +687,7 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 /// where it can. On the tank's own switch (toggle_internals(), what the HUD button calls), so it needs a
 /// mask the same as a player does. A dry tank comes off whatever's going on, if there's air to breathe instead.
 /datum/bot_brain/proc/manage_internals()
+	swap_from_low_tank()
 	if(!is_tank_refill_job())
 		return
 	var/breathable = air_is_breathable()
@@ -716,6 +726,20 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		internals_clean_since = 0
 		bot_log(src, "opened the valve on [tank] and started breathing from it ([round(tank.air_contents.return_pressure())] kPa)")
 		telemetry_event("internals", list("tank" = "[tank]", "on" = TRUE, "kpa" = round(tank.air_contents.return_pressure())))
+
+/// Breathing from a tank under a third full with a much fuller one about it (in a hand, the bag, the suit's storage): that one on instead
+/// (swap_to_fresh_tank()), with a look every ten seconds. A miner knocked down by the shuttle's launch lost the 607 kPa tank it was breathing
+/// from out of its hand, opened the 55 kPa one in its bag on the next breath, put the big one in its suit's storage, and went on breathing
+/// from the small one till it was empty. It died of it on the shuttle home (Bot Shift night4 run5, Terry Mwangi). Called with the valve's own
+/// checks (manage_internals(), emergency_internals()).
+/datum/bot_brain/proc/swap_from_low_tank()
+	var/obj/item/tank/internals/tank = owner.internal
+	if(!istype(tank) || world.time < next_low_tank_look || owner.incapacitated() || telemetry_action || world.time < mid_click_until)
+		return FALSE
+	next_low_tank_look = world.time + 10 SECONDS
+	if(tank.air_contents.return_pressure() >= bot_tank_full_kpa(tank.type) / 3)
+		return FALSE
+	return swap_to_fresh_tank()
 
 /// Down to a quarter of what this tank has held: enough to get indoors on, not to set out with.
 /datum/bot_brain/proc/tank_running_out()
@@ -928,8 +952,11 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		return
 	if(!in_the_flames() && (turf_air_is_breathable(get_turf(owner)) || is_space_protected_without_boots() || working_on_internals_at(get_turf(owner)) || on_own_air_in(get_turf(owner))))
 		return
-	// The mask's just gone on, and the valve's next: not off at a run in between, in air that wants no more than the mask
-	if(world.time < internals_mask_on_at + 3 SECONDS && air_kit_for(get_turf(owner)) == "mask")
+	// The mask's just gone on, and the valve's next: not off at a run in between, in air that wants no more than the mask or is only cold.
+	// In cold air the bot put its mask on and left in the same tick (full gym, night 2026-12-10).
+	var/turf/here = get_turf(owner)
+	var/kit_here = air_kit_for(here)
+	if(world.time < internals_mask_on_at + 3 SECONDS && (kit_here == "mask" || (!kit_here && turf_air_just_cold(here))))
 		return
 	next_air_trip_time = world.time + 3 SECONDS //a fire spreads faster than the ten this used to wait
 	bad_air_area = get_area(owner)
@@ -958,8 +985,12 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		|| istype(current_goal, /datum/bot_goal/seek_air) || istype(current_goal, /datum/bot_goal/evacuate) || is_eva_ready())
 		return FALSE
 	var/area/here = get_area(owner)
+	// A cold room it got out of chilled is fine again once it's warmed up (bot_cold.dm). A cook in and out of MetaStation's cold room for
+	// a recipe got cold through and got out, and for three minutes after every way into the kitchen went through it. Four dishes in a row
+	// were given up (Bot Shift night4 run2, Drew Halvorsen).
+	var/warm = owner.bodytemperature >= BODYTEMP_COLD_DAMAGE_LIMIT + 10
 	for(var/turf/T as anything in path)
-		if(T.loc != here && LAZYACCESS(bad_air_areas, T.loc) > world.time)
+		if(T.loc != here && LAZYACCESS(bad_air_areas, T.loc) > world.time && !(warm && turf_air_just_cold(T)))
 			return TRUE
 	return FALSE
 

@@ -149,3 +149,72 @@
 		fail_reason = "losing three quarters of the oxygen did not trigger a refill"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Breathing from a tank that's nearly empty in air it can't breathe, a full one in the suit's storage: that one goes on (swap_from_low_tank(),
+/// goals/refill_internals.dm). A miner opened the 55 kPa emergency tank in its bag, put its 607 kPa tank in the suit's storage, and breathed
+/// from the small one till it ran out on the shuttle home (Bot Shift night4 run5, Terry Mwangi).
+/datum/bot_scenario/low_tank_full_one_worn
+	name = "internals: breathing from a nearly empty tank with a full one in its suit storage, it changes over"
+	desc = "A miner in air with no oxygen in it is breathing from a 55 kPa emergency tank. A full oxygen tank sits in its suit's storage. It puts the full one on and breathes from that."
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	job = "Shaft Miner"
+	time_limit = 30 SECONDS
+	var/obj/item/tank/internals/low
+	var/obj/item/tank/internals/full
+
+/datum/bot_scenario/low_tank_full_one_worn/post_spawn()
+	for(var/obj/item/tank/internals/T in bot.GetAllContents())
+		qdel(T)
+	for(var/obj/item/old in list(bot.wear_suit, bot.wear_mask))
+		qdel(old)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/hooded/explorer(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	low = new /obj/item/tank/internals/emergency_oxygen(bot)
+	low.air_contents.moles[/datum/gas/oxygen] *= 0.055
+	full = new /obj/item/tank/internals/oxygen(bot)
+	place_tanks()
+	for(var/turf/open/T in arena_area)
+		T.air.moles[/datum/gas/nitrogen] += T.air.moles[/datum/gas/oxygen]
+		T.air.moles[/datum/gas/oxygen] = 0
+		T.air_update_turf()
+	log_line("breathing from [low] at [round(low.air_contents.return_pressure())] kPa, [full] at [round(full.air_contents.return_pressure())] kPa")
+
+/datum/bot_scenario/low_tank_full_one_worn/proc/place_tanks()
+	bot.equip_to_slot_or_del(low, ITEM_SLOT_BELT)
+	bot.equip_to_slot_or_del(full, ITEM_SLOT_SUITSTORE)
+	low.toggle_internals(bot)
+
+/datum/bot_scenario/low_tank_full_one_worn/make_goal()
+	return null
+
+/datum/bot_scenario/low_tank_full_one_worn/issue_goal()
+	return
+
+/datum/bot_scenario/low_tank_full_one_worn/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.internal == full)
+		return BOT_GYM_PASS
+	if(bot.getOxyLoss() > 40)
+		fail_reason = "suffocating on [bot.internal || "no tank"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// The same two tanks both in the bag and no valve open yet: the fuller one is the one opened. It took the first it found.
+/datum/bot_scenario/low_tank_full_one_worn/both_in_bag
+	name = "internals: no valve open and two tanks in the bag, it opens the fuller one"
+	desc = "The same miner with both tanks in its backpack, the nearly empty one put in first, and nothing open. It gets the full one out and breathes from that."
+
+/datum/bot_scenario/low_tank_full_one_worn/both_in_bag/place_tanks()
+	var/obj/item/storage/bag = bot.back
+	low.forceMove(bag)
+	full.forceMove(bag)
+
+/datum/bot_scenario/low_tank_full_one_worn/both_in_bag/check()
+	if(bot.internal && bot.internal == low)
+		fail_reason = "opened [low] at [round(low.air_contents.return_pressure())] kPa with [full] in the bag"
+		return BOT_GYM_FAIL
+	return ..()

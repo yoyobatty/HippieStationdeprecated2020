@@ -142,3 +142,39 @@
 		fail_reason = "never worked out it was stuck behind them"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// A stroll to a locker past the two it can't get by. Strolling to a crate wedged behind the portable flashers in MetaStation's Brig Control,
+/// the Warden radioed that it was stuck five times in a shift and went back for the crate every three minutes (Bot Shift night4 run8).
+/datum/bot_scenario/clear_way/low_skill_asks/stroll
+	name = "low skill: strolling to a locker past two it can't get by, it doesn't radio that it's stuck or keep going back"
+	desc = "The same two locked lockers, with an unlocked one beyond them the bot strolls over to look in. It can't get past and goes off somewhere else, without saying on the radio that it's stuck, and leaves that locker alone for a good while."
+	layout = list(
+		"##############",
+		"#...######...#",
+		"#B...QQ.....q#",
+		"#...######...#",
+		"##############")
+
+/datum/bot_scenario/clear_way/low_skill_asks/stroll/make_goal()
+	return null
+
+/datum/bot_scenario/clear_way/low_skill_asks/stroll/post_spawn()
+	..()
+	brain.pursue(first_placed("q"), "locker")
+
+/datum/bot_scenario/clear_way/low_skill_asks/stroll/check()
+	if(bot_transcript_said("with no way past it I can see"))
+		fail_reason = "radioed that it was stuck while out for a stroll"
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("couldn't reach locker"))
+		return BOT_GYM_PENDING
+	var/rest = LAZYACCESS(brain.let_go_of, WEAKREF(first_placed("q"))) - world.time
+	if(rest < 10 MINUTES)
+		fail_reason = "back for the locker in [DisplayTimeText(max(rest, 0))]"
+		return BOT_GYM_FAIL
+	log_line("left the locker alone for [DisplayTimeText(rest)]")
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/clear_way/low_skill_asks/stroll/on_timeout()
+	fail_reason = "never set off for the locker"
+	return BOT_GYM_FAIL

@@ -329,3 +329,88 @@
 		fail_reason = "the mop isn't in hand after"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Bot Shift night1 run3, Pat Holloway: two brute patches on it and the NanoMed's burn ones sold out, a chemist went back to it for none
+/// 4 times in 14 minutes.
+/datum/bot_scenario/stock_up_sold_out
+	name = "powergaming: a NanoMed out of the patches it's short of isn't one to stock up at"
+	desc = "Two brute patches on it, none for burns, and the NanoMed has brute patches but no burn ones. The stock-up starts nothing. With burn patches back in, it goes."
+	job = "Chemist"
+	time_limit = 6 SECONDS
+	kit_backpack = list(/obj/item/reagent_containers/pill/patch/styptic, /obj/item/reagent_containers/pill/patch/styptic)
+	layout = list(
+		"#######",
+		"#B.n..#",
+		"#######")
+	var/restocked = FALSE
+
+/datum/bot_scenario/stock_up_sold_out/setup()
+	var/obj/machinery/vending/medical/V = place("n", new /obj/machinery/vending/medical(first_marker("n")))
+	V.onstation = FALSE //free
+	for(var/datum/data/vending_product/R in V.product_records)
+		if(R.product_path == /obj/item/reagent_containers/pill/patch/silver_sulf)
+			R.amount = 0
+
+/datum/bot_scenario/stock_up_sold_out/post_spawn()
+	give_job_id(list(ACCESS_CHEMISTRY, ACCESS_MEDICAL))
+
+/datum/bot_scenario/stock_up_sold_out/make_goal()
+	return null
+
+/datum/bot_scenario/stock_up_sold_out/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 1 SECONDS)
+		return BOT_GYM_PENDING
+	LAZYREMOVE(brain.power_rests, "heals")
+	var/started = brain.try_power_heals() && istype(brain.current_goal, /datum/bot_goal/patch_up/power)
+	if(!restocked)
+		if(started)
+			fail_reason = "set off for a NanoMed with no burn patches, two brute ones already on it"
+			return BOT_GYM_FAIL
+		restocked = TRUE
+		var/obj/machinery/vending/medical/V = first_placed("n")
+		for(var/datum/data/vending_product/R in V.product_records)
+			if(R.product_path == /obj/item/reagent_containers/pill/patch/silver_sulf)
+				R.amount = 5
+		log_line("burn patches back in")
+		return BOT_GYM_PENDING
+	if(!started)
+		fail_reason = "SETUP: with burn patches in, the stock-up still started nothing"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+
+/// Bot Shift night1 run1, Alexis Byrne: its mop somewhere it had found no way into lately, a janitor took up each mess, was turned down for
+/// the fetch before it set off, and took up the next. That happened 10 times in the shift.
+/datum/bot_scenario/janitor_mop_no_way_lately
+	name = "janitor: a mop it found no way to lately puts the mopping off a minute"
+	desc = "A mop it can see and a stain, and the mop's spot is somewhere it found no way into a moment ago. The mess is given up, and the janitor doesn't take up the next one straight after."
+	job = "Janitor"
+	time_limit = 10 SECONDS
+	strict_mess = TRUE
+	layout = list(
+		"##########",
+		"#B....o.p#",
+		"##########")
+	var/obj/item/mop/mop
+
+/datum/bot_scenario/janitor_mop_no_way_lately/setup()
+	place("o", new /obj/effect/decal/cleanable/blood(first_marker("o")))
+	mop = new(first_marker("p"))
+
+/datum/bot_scenario/janitor_mop_no_way_lately/post_spawn()
+	LAZYSET(brain.no_way_into, brain.no_way_key(mop), world.time + 5 MINUTES)
+
+/datum/bot_scenario/janitor_mop_no_way_lately/make_goal()
+	return new /datum/bot_goal/mop_mess(first_placed("o"))
+
+/datum/bot_scenario/janitor_mop_no_way_lately/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("giving up on /datum/bot_goal/mop_mess"))
+		return BOT_GYM_PENDING
+	if(brain.janitor_can_get_mop())
+		fail_reason = "still counts on the mop it was just turned down for"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

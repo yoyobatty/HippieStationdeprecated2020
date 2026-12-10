@@ -1435,6 +1435,10 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	var/lower_line = lowertext(raw_message)
 	if(!bot_line_calls_security(lower_line, T))
 		return
+	// Not a call it already knows it has no way to. An officer let into Engineering with no way back out took four calls in a row from in
+	// there, gave each up on "no path" and radioed "Responding to a call" after every give-up (Bot Shift night1 run7, Dana Petrov).
+	if(cut_off_from(T))
+		return
 	// Somebody's already going: a couple of officers answer a cry for help, three one that says there's trouble, and the rest carry on with
 	// what they're at. In the shift batches play1114b and gen1116f two calls in three took four or more officers off their posts at once,
 	// all five or six of them on a third of them.
@@ -1446,7 +1450,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	var/datum/bot_goal/respond_to_call/G = new()
 	G.caller_turf = T
 	G.caller_name = L.name
-	if(assign_goal(G))
+	if(assign_goal(G) && current_goal == G)
 		// On the channel it came over, a beat after hearing it, and said once by whoever's first (worth_saying()). It was always ":s", Security's own channel,
 		// which the caller couldn't hear unless they were an officer: "security help" on Common got four identical answers nobody but Security could read.
 		say_after_typing(radio_freq ? "[bot_radio_prefix(radio_freq)]Responding to a call from [L.name] in [get_area_name(T, TRUE)]." : "On my way.")
@@ -1944,7 +1948,8 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 		return FALSE
 	// Nobody's locked up dying. A cook cuffed at -4 health was dragged to a cell and left: he died there 3 minutes later. Down or pale
 	// from losing blood, they're taken to Medbay instead (security_medevac.dm), or failing a way there, Medical is called to them.
-	if(bot_prisoner_needs_medbay(H))
+	// Not when it's just brought them back from Medbay with nobody coming for them (guard_in_medbay). They're celled and patched up there.
+	if(bot_prisoner_needs_medbay(H) && !(LAZYACCESS(medevac_nobody_came, H) > world.time))
 		// Somebody dangerous doesn't leave Security: kept in the Brig, and Medical's called there (security_medevac.dm). With no doctor
 		// after a while, into the cell regardless, patched up there.
 		if(bot_prisoner_dangerous(H))

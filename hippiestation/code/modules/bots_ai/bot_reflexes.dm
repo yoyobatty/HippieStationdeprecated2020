@@ -112,6 +112,8 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	/// What was just knocked out of its hands, as weakrefs, and when.
 	var/list/knocked_away
 	var/knocked_away_at = 0
+	/// Till when its goal's clicks wait while it goes back for the tank it breathes from (try_recover_knocked_item())
+	var/taking_back_until = 0
 	/// When somebody last landed a disarm on it, whatever came of it (species.dm)
 	var/last_disarmed_at = 0
 	/// What was in its hands the last time it could use them, as weakrefs, and whether it's been put down since.
@@ -422,7 +424,27 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 			var/datum/weakref/held = WEAKREF(I)
 			if(held)
 				LAZYOR(bot_brain.hands_were, held)
+				bot_brain.note_air_dropped(I)
 	return ..()
+
+/// A slip that sends what's in its hands flying (turf/open/handle_slip()'s force_drop) drops each before the fall does
+/mob/living/carbon/human/accident(obj/item/I)
+	if(bot_brain && I)
+		bot_brain.note_air_dropped(I)
+	return ..()
+
+/// The tank it breathes from is about to fall from its hand, out where there's nothing else to breathe: it goes on the knocked-away list now,
+/// and the walk it was on stops. Up from a slip, its walk went on before the brain's next look saw the tank on the floor, and it was out of
+/// sight by the look after (gym "the tank it breathes from slides off").
+/datum/bot_brain/proc/note_air_dropped(obj/item/I)
+	if(GLOB.bot_reflexes_off || !istype(I, /obj/item/tank/internals) || !bot_tank_breathable(I) || !(on_lavaland() || !air_is_breathable()))
+		return
+	var/datum/weakref/ref = WEAKREF(I)
+	if(!ref)
+		return
+	LAZYOR(knocked_away, ref)
+	knocked_away_at = world.time
+	stop_pursuit()
 
 /// A slime on its head: pulled at until it comes off, which is a click on it with an empty hand (slime attack_hand()). Left alone
 /// it eats you, slowly, and you go on about your day until you fall over.
@@ -494,22 +516,26 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 		return FALSE
 	if(owner.next_move > world.time)
 		return FALSE
+	// The tank it breathes from, out where there's nothing else to breathe, is gone back for whatever it's doing. A miner slipped on the ice in
+	// a ruin and its oxygen tank went sliding off. It walked on, and suffocated on the empty one on its belt (Bot Shift night1 run11, Rowan Kessler).
+	var/lifeline = istype(I, /obj/item/tank/internals) && bot_tank_breathable(I) && (on_lavaland() || !air_is_breathable())
 	if(!owner.Adjacent(I))
 		// Not walked off for in the middle of a job at its machine (a paced step, or stood by the job's target), out of a fight: the step
 		// failed the moment it was left, and the job was given up. A gym engineer whose jumpsuit had burnt away walked off for its fallen ID
 		// 0.1 s into a print at the techfab, and the print and the APC it was for were given up (night 2026-12-06). Gone back for once the
 		// step's done: it's remembered for BOT_KNOCKED_ITEM_MEMORY.
-		if(state == BOT_STATE_GOAL && (istype(step_now, /datum/bot_step/paced) || (current_goal?.target && owner.Adjacent(current_goal.target))))
+		if(!lifeline && state == BOT_STATE_GOAL && (istype(step_now, /datum/bot_step/paced) || (current_goal?.target && owner.Adjacent(current_goal.target))))
 			return FALSE
 		// A weapon or a tool a step or three off goes back in the hand before anything else: an officer knocked flat by a nanosuit got up,
 		// went on with the arrest four tiles away, and left his energy gun on the floor where he fell. Anything less, or further, is let be.
 		// Off the list if it's left there, or the next thing knocked away never gets looked at. A traitor pushed off the kit its nanosuit
 		// had it drop never went back for its ID. Its backpack was ahead of the ID on the list, and a bag wasn't worth the walk (gym "pushed
 		// off its kit").
-		if(get_dist(owner, I) > 3 || !worth_going_back_for(I))
+		var/reach = lifeline ? 6 : 3 //a slip on the ice slides it a way off
+		if(get_dist(owner, I) > reach || !worth_going_back_for(I))
 			LAZYREMOVE(knocked_away, ref)
 			return FALSE
-		if(owner.buckled || owner.pulledby || !(I in view(3, owner)))
+		if(owner.buckled || owner.pulledby || !(I in view(reach, owner)))
 			return FALSE
 		if(pursuing_kind != "follow" || pursue_target != I)
 			// No way to it from here (across a window, behind a door it can't open): left where it fell, not tried again every second
@@ -517,6 +543,8 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 				bot_log(src, "can't get to [I] - leaving it")
 				LAZYREMOVE(knocked_away, ref)
 				return FALSE
+			if(lifeline)
+				taking_back_until = world.time + 5 SECONDS
 		return TRUE
 	// While somebody keeps knocking things out of its hand, it only takes back what it could hit them with. A traitor took its spare
 	// insulated gloves back off the floor 21 times in three minutes, one disarm after another (batch assess1 run9).
@@ -527,8 +555,32 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	LAZYREMOVE(knocked_away, ref)
 	bot_log(src, "picking [I] back up")
 	bot_tally("picked back up")
+	if(lifeline)
+		// The walk it was on waits till it has the tank. It was walked off again as it bent for it, and left it (gym "the tank it breathes
+		// from slides off").
+		taking_back_until = world.time + 3 SECONDS
+		INVOKE_ASYNC(src, PROC_REF(take_back_air), I)
+		return TRUE
 	INVOKE_ASYNC(src, PROC_REF(take_back), I)
 	return TRUE
+
+/// take_back() for the tank it breathes from, and the walk it was on goes on once it has it
+/datum/bot_brain/proc/take_back_air(obj/item/I)
+	take_back(I)
+	taking_back_until = 0
+
+/// Whether the tank it breathes from is on the floor close by, out where there's nothing else to breathe, and the reflex is going back for it
+/// (try_recover_knocked_item()): its goal's clicks wait till it has it (paced next_click(), goals/tend_hydroponics.dm).
+/datum/bot_brain/proc/taking_back_air()
+	if(world.time < taking_back_until)
+		return TRUE
+	if(!length(knocked_away) || world.time > knocked_away_at + BOT_KNOCKED_ITEM_MEMORY)
+		return FALSE
+	for(var/datum/weakref/ref in knocked_away)
+		var/obj/item/tank/internals/T = ref.resolve()
+		if(istype(T) && isturf(T.loc) && get_dist(owner, T) <= 6 && bot_tank_breathable(T) && (on_lavaland() || !air_is_breathable()))
+			return TRUE
+	return FALSE
 
 /// What this step picks back up itself if a knockdown takes it out of the hand (try_recover_knocked_item() leaves it to it), or null.
 /datum/bot_step/proc/own_item()
@@ -538,7 +590,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 /datum/bot_brain/proc/worth_going_back_for(obj/item/I)
 	if(bot_armed_bomb(I)) //bot_items.dm: a tank bomb set going is run from, not picked back up
 		return FALSE
-	return istype(I, /obj/item/gun) || istype(I, /obj/item/melee) || I.force >= 10 || istype(I, /obj/item/restraints) || istype(I, /obj/item/card/id) || istype(I, /obj/item/storage/part_replacer) || istype(I, /obj/item/storage/backpack) || istype(I, /obj/item/storage/belt) || is_tool_or_toolbox(I) || I == current_goal?.target
+	return istype(I, /obj/item/gun) || istype(I, /obj/item/melee) || I.force >= 10 || istype(I, /obj/item/restraints) || istype(I, /obj/item/card/id) || istype(I, /obj/item/storage/part_replacer) || istype(I, /obj/item/storage/backpack) || istype(I, /obj/item/storage/belt) || is_tool_or_toolbox(I) || I == current_goal?.target || (istype(I, /obj/item/tank/internals) && bot_tank_breathable(I))
 
 /// A gun, a club, cuffs, a tool or anything that hits hard.
 /datum/bot_brain/proc/could_hit_back_with(obj/item/I)

@@ -115,6 +115,20 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 
 #undef BOT_CHEM_REACH
 
+/// Where to stand to reach the fridge F from the room the ChemMaster M is in, nearest M, or null if nowhere in there will do.
+/// MetaStation's chemical fridge is set in the wall between Chemistry and Medbay with a table in front of it on the lab side. Walking to it
+/// went to the one straight-on tile, Medbay's, out through the airlock and back every batch (Bot Shift night4). A player in the lab reaches
+/// it across the corner of the table.
+/proc/bot_fridge_spot(atom/F, atom/M)
+	var/area/lab = get_area(M)
+	var/turf/best
+	for(var/turf/open/T in orange(1, F))
+		if(get_area(T) != lab || is_blocked_turf(T, TRUE) || (locate(/obj/machinery/door) in T) || !T.Adjacent(F, F))
+			continue
+		if(!best || get_dist(M, T) < get_dist(M, best))
+			best = T
+	return best
+
 /// An empty beaker it's carrying, in a hand, a pocket or the bag, or inside a box in the bag (not a drinks bottle: bot_counts_as(), bot_knowledge.dm).
 /datum/bot_brain/proc/find_empty_beaker()
 	for(var/obj/item/reagent_containers/glass/beaker/B in owner.GetAllContents())
@@ -339,7 +353,7 @@ GLOBAL_LIST_INIT(bot_medicine_recipes, list(
 	)
 	if(fridge)
 		var/datum/bot_step/move_to/to_fridge = new()
-		to_fridge.step_target = F
+		to_fridge.step_target = bot_fridge_spot(F, M) || F
 		steps += to_fridge
 		steps += new /datum/bot_step/store_products(F)
 

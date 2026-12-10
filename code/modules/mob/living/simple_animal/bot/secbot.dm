@@ -289,6 +289,11 @@ Auto Patrol: []"},
 				return
 
 			if(target)		// make sure target exists
+				// hippie start -- somebody else has cuffed them already: they aren't stunned again while they're led away
+				if(target.handcuffed)
+					back_to_idle()
+					return
+				// hippie end
 				if(Adjacent(target) && isturf(target.loc))	// if right next to perp
 					stun_attack(target)
 

@@ -252,6 +252,119 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+/// Bot Shift night4 run5, Noel Abernathy: a Chief Engineer with its arm cut off fetched its gloves, couldn't put them on (they want two
+/// hands) and went on trying, four times in eight minutes. Letters: y insulated gloves.
+/datum/bot_scenario/gear_one_arm
+	name = "engineer gear: a station engineer with an arm cut off doesn't go for the gloves it can't put on"
+	desc = "A station engineer missing its left arm, with insulated gloves on the floor a few tiles off. Gloves go on two hands, so it leaves them be."
+	job = "Station Engineer"
+	layout = list(
+		"#########",
+		"#B..y...#",
+		"#########")
+	time_limit = 150 SECONDS
+	var/next_check = 0
+	var/checks = 0
+
+/datum/bot_scenario/gear_one_arm/setup()
+	for(var/turf/T as anything in markers["y"])
+		place("y", new /obj/item/clothing/gloves/color/yellow(T))
+
+/datum/bot_scenario/gear_one_arm/post_spawn()
+	var/obj/item/bodypart/arm = bot.get_bodypart(BODY_ZONE_L_ARM)
+	arm?.drop_limb()
+	qdel(arm)
+
+/// The idle check bot_brain.dm makes every 30-60 s, as gear_none_to_be_had makes it
+/datum/bot_scenario/gear_one_arm/issue_goal()
+	if(world.time < next_check || brain.current_goal)
+		return
+	next_check = world.time + rand(300, 600)
+	checks++
+	if(brain.try_engineer_gear_round())
+		log_line("the gear check set it going")
+
+/datum/bot_scenario/gear_one_arm/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.get_num_arms(FALSE) >= 2)
+		fail_reason = "SETUP: the arm is still on"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("going to get insulated gloves"))
+		fail_reason = "went for gloves it can't put on one-handed"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/gear_one_arm/on_timeout()
+	if(checks < 2)
+		fail_reason = "the gear check was only made [checks] time\s"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Bot Shift night4 run5, Noel Abernathy again: with the arm gone its one hand held a first-aid kit and its bag was full, and every crowbar,
+/// flash and flashlight it went for after that wouldn't go in its hand, ten minutes of it. Letters: c crowbar.
+/datum/bot_scenario/one_arm_hand_full
+	name = "one arm: an assistant with its one hand full sets it down for the crowbar it's sent for"
+	desc = "An assistant missing its left arm, a first-aid kit in its right hand and no bag, sent for a crowbar on the floor. It sets the kit down, takes the crowbar and keeps it."
+	job = "Assistant"
+	layout = list(
+		"#########",
+		"#B...c..#",
+		"#########")
+	time_limit = 90 SECONDS
+	var/obj/item/storage/firstaid/regular/kit
+	var/carried_since = 0
+	var/setup_checked = FALSE
+
+/datum/bot_scenario/one_arm_hand_full/setup()
+	for(var/obj/item/crowbar/C in placed["c"])
+		bot_note_mapped(C)
+
+/datum/bot_scenario/one_arm_hand_full/post_spawn()
+	var/obj/item/bodypart/arm = bot.get_bodypart(BODY_ZONE_L_ARM)
+	arm?.drop_limb()
+	qdel(arm)
+	qdel(bot.back)
+	for(var/obj/item/I in bot.held_items)
+		qdel(I)
+	kit = new(get_turf(bot))
+	bot.put_in_r_hand(kit)
+	bot.swap_hand(2)
+
+/datum/bot_scenario/one_arm_hand_full/make_goal()
+	var/datum/bot_goal/acquire_item_type/G = new
+	G.item_type = /obj/item/crowbar
+	return G
+
+/datum/bot_scenario/one_arm_hand_full/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.get_num_arms(FALSE) >= 2)
+		fail_reason = "SETUP: the arm is still on"
+		return BOT_GYM_FAIL
+	if(!setup_checked)
+		setup_checked = TRUE
+		if(!bot.is_holding(kit))
+			fail_reason = "SETUP: the kit isn't in its hand"
+			return BOT_GYM_FAIL
+	var/obj/item/crowbar/C = locate() in bot.held_items
+	if(!C)
+		C = locate() in bot.GetAllContents()
+	if(C)
+		if(!carried_since)
+			carried_since = world.time
+			log_line("got the crowbar")
+		else if(world.time > carried_since + 10 SECONDS)
+			return BOT_GYM_PASS
+	else if(carried_since)
+		fail_reason = "let go of the crowbar again"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/one_arm_hand_full/on_timeout()
+	fail_reason = "never got the crowbar"
+	return BOT_GYM_FAIL
+
 // Bot Shift night25 crew 40 (2026-12-05): no officer's locker on that map, and the officer's trip for a security belt went to the Chief
 // Engineer's toolbox: acquire_tool's fallback for a job that wants any tool (goals/engineer_gear.dm wear_item).
 /// Letters: q a mechanical toolbox.
@@ -716,6 +829,35 @@
 	desc = "A cola vendor of the Space Cola brand, cracked. Its board builds the plain cola vendor. The engineer put it back and called the job failed, because what stood there was not the brand it had been."
 	machine_type = /obj/machinery/vending/cola/red
 
+/// Bot Shift night4 run2, Jean Kovac: the power cell inside the tablet computer in its bag counted as the soda dispenser's. It put the rest of
+/// the parts in, found no cell to put in and gave the job up, four times.
+/datum/bot_scenario/duty/machine_wreck/no_cell
+	name = "rebuild: a soda dispenser with its cell gone and a tablet computer in the engineer's bag, it fetches a cell and builds it"
+	desc = "A destroyed soda dispenser with its power cell taken away, a spare cell a few tiles off, and a tablet computer in the engineer's bag. The cell inside the tablet isn't one it can put in."
+	machine_type = /obj/machinery/chem_dispenser/drinks
+
+/datum/bot_scenario/duty/machine_wreck/no_cell/setup()
+	..()
+	for(var/turf/T in markers["M"])
+		for(var/obj/item/stock_parts/cell/C in range(1, T))
+			qdel(C)
+	for(var/turf/T in markers["p"])
+		new /obj/item/stock_parts/cell/high(T)
+
+/datum/bot_scenario/duty/machine_wreck/no_cell/post_spawn()
+	..()
+	var/obj/item/storage/backpack/bag = bot.back
+	if(istype(bag))
+		new /obj/item/modular_computer/tablet/preset/cheap(bag)
+
+/datum/bot_scenario/duty/machine_wreck/no_cell/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/rebuild_machine"))
+		fail_reason = "gave the job up with the spare cell lying there"
+		return BOT_GYM_FAIL
+	return ..()
+
 
 
 // ---------------------------------------------------------------------------------------------
@@ -896,5 +1038,84 @@
 		return BOT_GYM_PENDING
 	if(world.time - start_time < 6 SECONDS)
 		fail_reason = "the sliver in the bin in [(world.time - start_time) / 10] s: quicker than the scalpel takes"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+
+/// Bot Shift night2 run12, Quinn Larsen: an atmos tech cuffed in a brig cell set off for every air alarm the station pushed to it and gave
+/// each up on "no path", 21 times in 13 minutes.
+/datum/bot_scenario/cuffed_alarm
+	name = "atmos: a cuffed atmos tech hears the station's air alarms and goes for none of them"
+	desc = "An atmos tech in cuffs. The station pushes it an air alarm, and it doesn't take the job on. Out of the cuffs, the next alarm is looked at."
+	job = "Atmospheric Technician"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#.B.#",
+		"#####")
+	var/uncuffed_at = 0
+
+/datum/bot_scenario/cuffed_alarm/make_goal()
+	return null
+
+/datum/bot_scenario/cuffed_alarm/post_spawn()
+	bot.handcuffed = new /obj/item/restraints/handcuffs(bot)
+	bot.update_handcuffed()
+
+/datum/bot_scenario/cuffed_alarm/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 1 SECONDS)
+		return BOT_GYM_PENDING
+	if(!uncuffed_at)
+		brain.triggerAlarm("Atmosphere", arena_area, null, null)
+		if(bot_transcript_said("clean_contamination"))
+			fail_reason = "took on an air alarm in its cuffs"
+			return BOT_GYM_FAIL
+		QDEL_NULL(bot.handcuffed)
+		bot.update_handcuffed()
+		uncuffed_at = world.time
+		return BOT_GYM_PENDING
+	brain.triggerAlarm("Atmosphere", arena_area, null, null)
+	if(bot_transcript_said("clean_contamination"))
+		return BOT_GYM_PASS
+	fail_reason = "out of the cuffs, never looked at the alarm either"
+	return BOT_GYM_FAIL
+
+
+/// Bot Shift night2 run6, Cam Oyelaran: a saboteur set off for the radiation suit closet in a lab it had no way into, four times in 18
+/// minutes. Each time the engine part that needed the suit was picked again.
+/datum/bot_scenario/rad_suit_not_got
+	name = "sabotage: a radiation suit it went for and couldn't get doesn't count for a while"
+	desc = "A radiation suit on the floor it knows of. Its suit-up step's fetch came back with none, and the suit no longer counts as one it can get, so the parts in among the crystal's radiation aren't picked again straight away."
+	job = "Assistant"
+	time_limit = 5 SECONDS
+	layout = list(
+		"#####",
+		"#B.r#",
+		"#####")
+
+/datum/bot_scenario/rad_suit_not_got/make_goal()
+	return null
+
+/datum/bot_scenario/rad_suit_not_got/post_spawn()
+	new /obj/item/clothing/suit/radiation(first_marker("r"))
+
+/datum/bot_scenario/rad_suit_not_got/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 1 SECONDS)
+		return BOT_GYM_PENDING
+	brain.glance_at_items()
+	if(!brain.find_rad_suit())
+		fail_reason = "SETUP: doesn't know of the suit on the floor"
+		return BOT_GYM_FAIL
+	var/datum/bot_step/suit_up_for_rads/step = new
+	step.fetched = TRUE
+	if(step.execute(brain) != GOAL_STEP_FAIL)
+		fail_reason = "SETUP: the step didn't fail with no suit fetched"
+		return BOT_GYM_FAIL
+	if(brain.find_rad_suit())
+		fail_reason = "still counts the suit it couldn't get"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS

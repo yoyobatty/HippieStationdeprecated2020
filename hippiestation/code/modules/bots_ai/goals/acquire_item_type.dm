@@ -17,8 +17,13 @@
 /// nearest was in a room with no air, and never looked at the one on the next table: three of four operations tried went that way.
 /// Nor one it's given up on a few times running (note_give_up(), bot_goals.dm): the goal was turned down at that one and nothing else
 /// was looked at, so the nearest pair of zipties, in a maintenance room nobody had a way into, stood between a Warden and the next pair.
+/// Nor one beyond the tiles it knows it's cut off among (cut_off_from(), bot_brain.dm). A chemist shut in part of Medbay by firelocks went
+/// for a first-aid kit, a crowbar, a crate and a syringe gun outside it one after another, and found no way to each (Bot Shift night3 run4,
+/// Sam Delacroix).
 /datum/bot_goal/acquire_item_type/proc/can_stand_at(datum/bot_brain/bot, atom/source)
 	if(bot.give_up_rests && world.time < LAZYACCESS(bot.give_up_rests, "[type] [REF(source)]"))
+		return FALSE
+	if(bot.cut_off_from(get_turf(source), TRUE))
 		return FALSE
 	return braves_bad_air || !bot.in_bad_air(source) || bot.is_eva_ready()
 
@@ -30,8 +35,11 @@
 	if(!target || !bot.no_way_to(target))
 		return
 	var/key = give_up_key()
-	if(LAZYACCESS(bot.give_up_rests, key) < world.time + 2 MINUTES) //not cut short if note_give_up() just set a longer one
-		LAZYSET(bot.give_up_rests, key, world.time + 2 MINUTES)
+	// Twice as long each time running (grown_rest()). MetaStation's box of beakers in Medbay Storage stands on a table with windows on three
+	// sides and another table on the fourth, and chemists set off for it every couple of minutes (Bot Shift night2: 30 walks with no way in five shifts).
+	var/rest = bot.grown_rest(key, 2 MINUTES)
+	if(LAZYACCESS(bot.give_up_rests, key) < world.time + rest) //not cut short if note_give_up() just set a longer one
+		LAZYSET(bot.give_up_rests, key, world.time + rest)
 
 /// Whether this one, lying about, is what's wanted. Kinds the game files under the type that nobody would take for one aren't
 /// (bot_counts_as(), bot_knowledge.dm).

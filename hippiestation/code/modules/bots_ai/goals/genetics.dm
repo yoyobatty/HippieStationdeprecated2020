@@ -37,7 +37,7 @@
 /// the room. Somebody worked through is let out for a fresh one: going back to them was 25-32 give-ups a shift.
 /datum/bot_brain/proc/genetics_subject(obj/machinery/dna_scannernew/scanner)
 	var/mob/living/carbon/inside = scanner.occupant
-	if(istype(inside) && inside.stat != DEAD && bot_genes_left(inside, scanner))
+	if(istype(inside) && inside.stat != DEAD && bot_genes_left(inside, scanner, src))
 		return inside
 	var/list/monkeys = list()
 	for(var/mob/living/carbon/monkey/M in range(10, scanner))
@@ -51,13 +51,17 @@
 	return null
 
 /// Whether there's a gene in somebody still to work out: a monkey always has (it'll be made a person), a person until every gene
-/// in them is showing, stored or already known to the station.
-/proc/bot_genes_left(mob/living/carbon/C, obj/machinery/dna_scannernew/scanner)
+/// in them is showing, stored or already known to the station. A gene filled in all the way that won't come on counts only if `bot`
+/// still has its guesses at it (work_gene's pick_gene() leaves the rest alone). Counted as left, a geneticist took the same person up
+/// again and gave them up at the console, 4 times in 5 minutes (Bot Shift night1 run7, Robin Castellanos).
+/proc/bot_genes_left(mob/living/carbon/C, obj/machinery/dna_scannernew/scanner, datum/bot_brain/bot)
 	if(ismonkey(C))
 		return TRUE
 	var/obj/machinery/computer/scan_consolenew/console = scanner.locate_computer(/obj/machinery/computer/scan_consolenew)
 	for(var/path in C.dna?.mutation_index)
 		if(path == RACEMUT || C.dna.get_mutation(path) || console?.get_valid_mutation(path) || (path in console?.stored_research?.discovered_mutations))
+			continue
+		if(!bot_gene_hidden(C.dna.mutation_index[path]) && !LAZYACCESS(bot?.gene_guesses, "[REF(C)]|[path]"))
 			continue
 		return TRUE
 	return FALSE

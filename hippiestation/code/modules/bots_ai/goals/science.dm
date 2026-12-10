@@ -133,7 +133,9 @@ GLOBAL_LIST_EMPTY(bot_research_wanted)
 	interval_max = 1500
 
 /datum/bot_duty/research/try_start(datum/bot_brain/bot)
-	var/obj/machinery/computer/rdconsole/C = bot.find_rd_console()
+	// One it can walk to by its own doors. A scientist shut in Hydroponics set off for each of the three consoles in turn and gave each up
+	// on "no path", 6 times in 8 minutes (Bot Shift night2 run4, Devon Whitfield).
+	var/obj/machinery/computer/rdconsole/C = bot.find_rd_console(TRUE)
 	if(!C || !bot.next_research_node(C))
 		return FALSE
 	return bot.assign_goal(new /datum/bot_goal/research())
@@ -144,7 +146,7 @@ GLOBAL_LIST_EMPTY(bot_research_wanted)
 	doing = "doing some research"
 
 /datum/bot_goal/research/resolve_target(datum/bot_brain/bot)
-	target = bot.find_rd_console()
+	target = bot.find_rd_console(TRUE)
 
 /datum/bot_goal/research/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/research/S = new

@@ -59,9 +59,10 @@
 // ---------------------------------------------------------------------------------------------
 
 /// Whether a walk that found no way at all looks for one past things that could be moved. Not a stroll: somebody out for a walk who
-/// finds the way blocked goes somewhere else.
+/// finds the way blocked goes somewhere else. Nor a look in a locker on the way: strolling over to the crate wedged behind MetaStation's portable
+/// flashers in Brig Control, bots tried to shove past them and gave up, 11 times in the 12 shifts of Bot Shift night4.
 /datum/bot_brain/proc/can_route_through_movables()
-	return pursuing_kind && pursuing_kind != "wander" && !in_mech()
+	return pursuing_kind && pursuing_kind != "wander" && pursuing_kind != "locker" && !in_mech()
 
 /// do_repath()'s last pass (bot_movement.dm), in the order it tries the destination and the tiles beside it.
 /datum/bot_brain/proc/route_through_movables(turf/destination, list/adjacent_candidates, adjacent_first, obj/item/card/id/id_card)
@@ -131,6 +132,10 @@
 /// No way past that it can see: it says so, now and then, as a player does in maintenance.
 /datum/bot_brain/proc/say_stuck_behind(obj/first)
 	if(world.time < next_stuck_call || gone_loud())
+		return
+	// Not on a stroll, where it's only out for a look and goes somewhere else. Each time it strolled to a crate wedged behind the portable
+	// flashers, the Warden radioed "Stuck in Brig Control, something's blocking the way" (Bot Shift night4 run8, five times).
+	if(pursuing_kind == "wander" || pursuing_kind == "locker" || pursuing_kind == "item")
 		return
 	next_stuck_call = world.time + CW_STUCK_CALL_REST
 	bot_log(src, "stuck behind [first] with no way past it I can see - saying so")
