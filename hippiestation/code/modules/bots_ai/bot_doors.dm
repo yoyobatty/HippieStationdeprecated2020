@@ -83,7 +83,9 @@ GLOBAL_VAR_INIT(bot_door_button_cache_size, -1)
 	// for them every few minutes all shift (Bot Shift night3: 119 walks over the six MetaStation shifts).
 	var/atom/movable/reach = (ismovable(A) && isturf(A.loc)) ? A : null
 	for(var/turf/D in (list(T) + adjacent_turf_candidates(T, reach)))
-		if(length(bot_path_to(D, /turf/proc/Distance_cardinal, /turf/proc/bot_reachable_strict, id_card, !can_path_through_space())))
+		var/list/path = bot_path_to(D, /turf/proc/Distance_cardinal, /turf/proc/bot_reachable_strict, id_card, !can_path_through_space())
+		// Not past AI turrets that are on with no AI to turn them off. The walk would be given up at their door (goals/silicon_ai_turrets.dm).
+		if(length(path) && !turrets_shut_path(path))
 			. = TRUE
 			break
 	pathing_no_tailgating = FALSE

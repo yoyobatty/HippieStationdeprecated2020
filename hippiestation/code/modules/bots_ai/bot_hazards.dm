@@ -517,6 +517,112 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		return TRUE
 	return FALSE
 
+/// The first field generator along `dir` from T within `reach` steps with nothing solid between, as list(generator, steps). Null if there's none.
+/proc/bot_field_generator_along(turf/T, dir, reach)
+	for(var/steps in 1 to reach)
+		T = get_step(T, dir)
+		if(!T || T.density)
+			return null
+		if(GLOB.bot_field_generator_turfs[T])
+			var/obj/machinery/field/generator/G = locate() in T
+			return G ? list(G, steps) : null
+	return null
+
+/// Whether a containment field is up on T, or comes up there once the generators either side of it are both on. That's the line between two of
+/// them no more than eight tiles apart (setup_field() in field_generator.dm) with one of them on.
+/proc/bot_turf_on_field_line(turf/T)
+	if(GLOB.bot_field_turfs[T])
+		return TRUE
+	for(var/dir in list(NORTH, EAST))
+		var/list/one = bot_field_generator_along(T, dir, 7)
+		if(!one)
+			continue
+		var/list/other = bot_field_generator_along(T, turn(dir, 180), 8 - one[2])
+		if(!other)
+			continue
+		var/obj/machinery/field/generator/first = one[1]
+		var/obj/machinery/field/generator/second = other[1]
+		if(first.active || second.active)
+			return TRUE
+	return FALSE
+
+/// Whether a field generator that's on will shut in whoever stands on T. That's its line (bot_turf_on_field_line()), the generator's own tile, and
+/// inside the ring, where every way runs into one of those within eight tiles.
+/proc/bot_turf_in_field_ring(turf/T)
+	if(!isturf(T) || !length(GLOB.bot_field_generator_turfs))
+		return FALSE
+	var/near = FALSE
+	for(var/obj/machinery/field/generator/G as anything in bot_instances_of(/obj/machinery/field/generator))
+		if(!QDELETED(G) && G.active && G.z == T.z && get_dist(G, T) <= 9)
+			near = TRUE
+			break
+	if(!near)
+		return FALSE
+	if(GLOB.bot_field_generator_turfs[T] || bot_turf_on_field_line(T))
+		return TRUE
+	for(var/dir in GLOB.cardinals)
+		var/turf/step = T
+		var/shut = FALSE
+		for(var/i in 1 to 8)
+			step = get_step(step, dir)
+			if(!step || step.density)
+				break
+			if(GLOB.bot_field_generator_turfs[step] || bot_turf_on_field_line(step))
+				shut = TRUE
+				break
+		if(!shut)
+			return FALSE
+	return TRUE
+
+/// Stood where a field generator that's on will shut it in (bot_turf_in_field_ring()) with nothing to do there. It walks off to the nearest floor
+/// out of the ring. The field comes up about fifteen seconds after the generators at both ends are on, and whoever's on its line is shocked and
+/// shut in where they stand. A Chief Engineer switched on the last generator of the tesla's ring, strolled on to its line and stood there. The
+/// field came up round it, and it suffocated there when its tank ran out 14 minutes later (Bot Shift night6 run9, Bailey Rourke).
+/datum/bot_brain/proc/try_step_off_field_line()
+	var/turf/here = get_turf(owner)
+	if(!here || owner.buckled || owner.incapacitated() || !bot_turf_in_field_ring(here))
+		return FALSE
+	if(pursuing_kind == "flames" && pursue_target && !bot_turf_in_field_ring(get_turf(pursue_target)))
+		return TRUE //on its way out
+	if(state != BOT_STATE_WANDER || current_goal || (pursuing_kind && length(current_path)))
+		return FALSE
+	var/turf/out = bot_way_out_of_field_ring(here, src)
+	if(!out)
+		return FALSE
+	bot_log(src, "stood where the field generators will shut it in at [bot_coord(here)] - getting out to [bot_coord(out)]")
+	bot_tally("got off a field line")
+	pursue(out, "flames", force = TRUE)
+	note_no_way_out(out, here)
+	return TRUE
+
+/// The nearest floor out of every field generator's ring (bot_turf_in_field_ring()), by the way air goes and eight tiles out at most. A floor a
+/// search of its showed it can't get to from here a moment ago is passed over (no_way_out_to()).
+/proc/bot_way_out_of_field_ring(turf/from, datum/bot_brain/bot)
+	var/list/seen = list()
+	seen[from] = TRUE
+	var/list/frontier = list(from)
+	for(var/depth in 1 to 8)
+		var/list/next = list()
+		for(var/turf/T as anything in frontier)
+			var/list/around = isopenturf(T) ? T:atmos_adjacent_turfs : null
+			if(!length(around) && isspaceturf(T)) // space keeps no adjacency to space
+				around = list()
+				for(var/dir in GLOB.cardinals)
+					var/turf/N = get_step(T, dir)
+					if(N && !N.density)
+						around += N
+			for(var/turf/N as anything in around)
+				if(seen[N])
+					continue
+				seen[N] = TRUE
+				if(is_blocked_turf(N, TRUE) || bot_turf_is_deadly(N))
+					continue
+				if(!isspaceturf(N) && !GLOB.bot_hazard_turfs[N] && !bot_turf_in_field_ring(N) && !bot?.no_way_out_to(N))
+					return N
+				next += N
+		frontier = next
+	return null
+
 /// Follows an emitter's muzzle out to the first thing that would stop its beam.
 /proc/bot_mark_beam(list/hazards, obj/machinery/power/emitter/E)
 	var/turf/T = get_turf(E)

@@ -243,6 +243,8 @@
 /// "no path" every time, and tried again every two or three minutes until the tank ran dry (three of the six refill_internals give-ups were that
 /// one canister). Here an airless room, a canister behind a window in a room with air, and its rest run out between two trips: the second
 /// failure is let be for longer than the first.
+/// The room is over BOT_SHUT_IN_TILES. In a smaller one it knows it's shut in away from the canister and never makes the trip at all
+/// (cut_off_from() in find_oxygen_canister()).
 /datum/bot_scenario/bm8core/canister_across_the_window
 	name = "core: a canister it has no way to is let be longer each time it fails"
 	desc = "Stood in a room with no air, with the only canister behind a window. The trip for it fails and the canister is let be for a couple of minutes; the rest runs out and the trip fails again, and this time it's let be for longer."
@@ -250,11 +252,13 @@
 	time_limit = 30 SECONDS
 	max_goal_attempts = 1
 	layout = list(
-		"#########",
-		"#Bvvv#..#",
-		"#vvvvW.O#",
-		"#vvvv#..#",
-		"#########")
+		"##################",
+		"#Bvvvvvvvvvvvv#..#",
+		"#vvvvvvvvvvvvvW.O#",
+		"#vvvvvvvvvvvvv#..#",
+		"#vvvvvvvvvvvvv#..#",
+		"#vvvvvvvvvvvvv#..#",
+		"##################")
 	var/obj/machinery/portable_atmospherics/canister/oxygen/canister
 	var/phase = 0
 	var/first_rest = 0
@@ -288,6 +292,7 @@
 				fail_reason = "the canister it couldn't get to wasn't let be at all (nothing tested)"
 				return BOT_GYM_FAIL
 			brain.failed_refill_canisters[canister] = world.time //its couple of minutes run out
+			brain.region_floods = null //and so has the search that found no way
 			brain.no_refill_canister_until = 0
 			brain.next_air_trip_time = world.time + 1 MINUTES //not off to air in the meantime
 			phase = 1

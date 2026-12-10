@@ -4280,3 +4280,83 @@
 	if(!QDELETED(prisoner))
 		qdel(prisoner)
 	return ..()
+
+// ---------------------------------------------------------------------------------------------
+// Inside a ring of field generators as they're switched on
+// ---------------------------------------------------------------------------------------------
+
+/// Bot Shift night6 run9, Bailey Rourke: a Chief Engineer switched on the last field generator of the tesla's ring, strolled to it and stopped
+/// beside it on its line. The field came up round it there, it had no way anywhere, and it suffocated when its tank ran out 14 minutes later.
+/datum/bot_scenario/blockers/field_ring_switched_on
+	name = "blockers: inside a ring of field generators just switched on, it gets out and doesn't stop in the ring"
+	desc = "Four field generators (Q) round the bot, all just switched on, the fields 15 seconds off. Nothing to do. It walks out of the ring before the fields come up, and never stands still on a generator's line or inside the ring."
+	job = "Assistant"
+	time_limit = 30 SECONDS
+	layout = list(
+		"###########",
+		"#.........#",
+		"#.Q.....Q.#",
+		"#.........#",
+		"#....B....#",
+		"#.........#",
+		"#.Q.....Q.#",
+		"#.........#",
+		"###########")
+	var/list/gens = list()
+	var/turf/last_spot
+	var/still_for = 0
+
+/datum/bot_scenario/blockers/field_ring_switched_on/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/field_ring_switched_on/post_spawn()
+	brain.gym_scripted = FALSE
+	for(var/turf/T as anything in markers["Q"])
+		var/obj/machinery/field/generator/G = new(T)
+		G.anchored = TRUE
+		G.state = 2 //welded down
+		G.power = 500 //enough to hold the fields up past the end of the test
+		G.turn_on()
+		gens += G
+
+/// Whether T is on the ring of generators or inside it: between their rows and their columns, the edges counted.
+/datum/bot_scenario/blockers/field_ring_switched_on/proc/in_ring(turf/T)
+	var/low_x = INFINITY
+	var/high_x = -INFINITY
+	var/low_y = INFINITY
+	var/high_y = -INFINITY
+	for(var/turf/Q as anything in markers["Q"])
+		low_x = min(low_x, Q.x)
+		high_x = max(high_x, Q.x)
+		low_y = min(low_y, Q.y)
+		high_y = max(high_y, Q.y)
+	return T && T.x >= low_x && T.x <= high_x && T.y >= low_y && T.y <= high_y
+
+/datum/bot_scenario/blockers/field_ring_switched_on/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!brain.first_look_at)
+		return BOT_GYM_PENDING
+	var/turf/here = get_turf(bot)
+	if(in_ring(here))
+		still_for = (here == last_spot) ? still_for + 1 : 0
+		if(still_for >= 2)
+			fail_reason = "stood still in the ring at [bot_coord(here)] for 2 s"
+			return BOT_GYM_FAIL
+	else
+		still_for = 0
+	last_spot = here
+	// The fields come up 15 s after the generators are switched on
+	if(world.time - start_time >= 20 SECONDS)
+		if(in_ring(here))
+			fail_reason = "shut in the ring when the fields came up, at [bot_coord(here)]"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/field_ring_switched_on/release_run()
+	for(var/obj/machinery/field/generator/G as anything in gens)
+		if(!QDELETED(G))
+			qdel(G)
+	gens.Cut()
+	return ..()
