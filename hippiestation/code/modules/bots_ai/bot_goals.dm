@@ -758,7 +758,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	var/wander_before = next_wander_time
 	current_goal?.on_success(src)
 	var/wait_asked = next_wander_time != wander_before ? next_wander_time : 0 //see end_goal()
-	if(current_goal?.flavor_success)
+	if(current_goal?.flavor_success && someone_to_talk_to()) //"Found a screwdriver." to an empty room, otherwise
 		bot_say(owner, current_goal.flavor_success)
 	end_goal()
 	if(wait_asked > next_wander_time)

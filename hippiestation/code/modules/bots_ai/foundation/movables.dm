@@ -27,6 +27,18 @@ GLOBAL_LIST_INIT(bot_never_movable_types, typecacheof(list(/obj/structure/window
 		return FALSE
 	return bot_can_push(O, user) || bot_can_pull(O, user)
 
+/// A morgue or crematorium tray that's out and could be rolled back in by a click on its drawer. Not with somebody alive lying on it.
+/proc/bot_tray_goes_back(obj/structure/tray/tray)
+	if(!istype(tray) || !isturf(tray.loc))
+		return FALSE
+	var/obj/structure/bodycontainer/drawer = tray.connected
+	if(!istype(drawer) || drawer.connected != tray || drawer.locked)
+		return FALSE
+	for(var/mob/living/L in tray.loc)
+		if(L.stat != DEAD)
+			return FALSE
+	return TRUE
+
 /// Whether `user` could shove O along by walking into it: not fixed down, and strong enough for its weight.
 /proc/bot_can_push(obj/O, mob/living/user)
 	return !O.anchored && (user ? user.move_force : MOVE_FORCE_DEFAULT) >= O.move_resist * MOVE_FORCE_PUSH_RATIO

@@ -301,6 +301,10 @@ GLOBAL_LIST_EMPTY(bot_open_trapdoors)
 	// The climbing pass run for somebody hemmed in on an everyday errand (pathing_climb_only, bot_movement.dm):
 	// the ordinary rules, plus over the furniture - no forcing doors, no breaking anything.
 	var/mob/living/carbon/human/walker = caller
+	// A morgue tray left out goes back in its drawer when the bot gets to it (clear_one_blocker(), bot_items.dm). An officer looking in
+	// the drawers either side of the morgue's aisle rolled the trays out round itself and stood there for nine minutes (assess2 run9).
+	if(istype(walker) && walker.bot_brain && istype(O, /obj/structure/tray) && bot_tray_goes_back(O) && !(LAZYACCESS(walker.bot_brain.failed_blockers, O) > world.time))
+		return TRUE
 	// The last route search (foundation/clear_way.dm): something in the way that could be moved out of it.
 	// Not one it has just failed to get out of the way, or given up on (clear_way_past(), handle_blocker_failure()): this branch came before
 	// both, so every walk after a give-up planned through the same thing again. A portable flasher in a corridor: 80 give-ups in 12 Bot

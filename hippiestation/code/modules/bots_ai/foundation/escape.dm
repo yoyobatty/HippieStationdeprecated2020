@@ -17,11 +17,13 @@
 
 /// Breaks what's in its way when there's no other way, calm or not (above).
 /datum/bot_brain/proc/breaks_out()
+	if(measuring_shut_in) //not kept: the shut-in flood's FALSE stood for the rest of the tick's route searches
+		return FALSE
 	if(breaks_out_at == world.time)
 		return breaks_out_known
 	breaks_out_at = world.time
 	breaks_out_known = FALSE
-	if(!pursuing_kind || pursuing_kind == "wander" || measuring_shut_in || !is_apex() || pursuit_is_lawful())
+	if(!pursuing_kind || pursuing_kind == "wander" || !is_apex() || pursuit_is_lawful())
 		return FALSE
 	// An arrest only for a major crime: the user's ruling (2026-11-04), breaking in to chase is for serious crimes only
 	// (minor_arrest_at_door(), goals/security_patrol.dm). An apex officer broke the Head of Security's office window with a baton over
@@ -166,7 +168,8 @@ GLOBAL_LIST_INIT(bot_wall_cut_tools, list(/obj/item/weldingtool, /obj/item/wrenc
 		return step.again(bot, 5)
 	var/before = "[wall.type]|[G?.type]|[G?.state]"
 	bot.use_tool_on(I, G || wall) //walls.dm try_decon(), girders.dm wrench_act()/screwdriver_act(): it waits out the tool there
-	if("[wall.type]|[locate(/obj/structure/girder) in wall]" == before && ++step.tries > 4)
+	G = locate() in wall
+	if("[wall.type]|[G?.type]|[G?.state]" == before && ++step.tries > 4)
 		return GOAL_STEP_FAIL
 	return step.again(bot, 3)
 

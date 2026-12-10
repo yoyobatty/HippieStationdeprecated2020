@@ -111,6 +111,7 @@
 	var/next_engineering_check_time = 0 //Hippie. Paces try_engineering_round() (goals/setup_tesla_engine.dm).
 	var/next_atmos_check_time = 0 //Hippie. Paces try_atmos_round() (goals/setup_atmospherics.dm).
 	var/next_contamination_check_time = 0 //Hippie. Paces try_contamination_round() (goals/respond_to_contamination.dm).
+	var/next_seen_hazard_try = 0 //Hippie. When a hazard it can see, with nothing it could do about it a moment ago, is looked at again.
 	var/next_fire_check_time = 0 //Hippie. Paces try_fire_response_round() (goals/respond_to_fire.dm).
 	var/next_refill_check_time = 0 //Hippie. Paces try_refill_internals_round() (goals/refill_internals.dm).
 	var/next_self_heal_check_time = 0 //Hippie. Paces try_self_heal_round() (goals/self_heal.dm).
@@ -301,6 +302,12 @@
 /// When the brain first looked (process()), as a world.time; 0 before. A gym scenario that hurts the bot from its start waits for it: every
 /// arena of a full gym's part starts in the same second, and in that crowd the first look came 3 to 5 s after the bot spawned (night 2026-12-05).
 /datum/bot_brain/var/first_look_at = 0
+/// When the state handler of the tick still going started (process()), 0 when none is; the state it started in; and the last one logged
+/datum/bot_brain/var/handler_since = 0
+/datum/bot_brain/var/handler_state
+/datum/bot_brain/var/handler_skip_noted = 0
+/// world param bot-tick-guard=off: ticks run their handlers over a sleeping one's again, for A/B
+GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 
 /datum/bot_brain/process(delta_time)
 	if(QDELETED(owner))
@@ -470,24 +477,38 @@
 		catch(var/exception/duty_error)
 			bot_log_exception(src, "check_duty_interrupts", duty_error)
 
-	try
-		switch(state)
-			if(BOT_STATE_COMBAT)
-				handle_combat()
-			if(BOT_STATE_GOAL)
-				handle_goal()
-			if(BOT_STATE_ARREST)
-				handle_arrest()
-			else
-				handle_wander()
-	catch(var/exception/e)
-		if(QDELETED(src) || QDELETED(owner)) //see below: the body went while this tick slept, and what was left of it read a null owner
-			log_runtime("BOT AI: a tick outlived its body (state=[state]): [e] at [e.file]:[e.line]")
-			return
-		if(bot_exception_worth_telling(e))
-			message_admins("<span class='danger'>BOT AI EXCEPTION</span> [ADMIN_FLW(owner)] [owner] in [state]: [e]")
-		log_runtime("BOT AI EXCEPTION ([owner], state=[state]): [e] at [e.file]:[e.line][bot_exception_stack(e)]")
-		GLOB.bot_shift?.note_bot_exception("BOT AI EXCEPTION ([owner], state=[state]): [e] at [e.file]:[e.line]") //gym/bot_shift.dm
+	// This proc doesn't wait for what it calls (process() has waitfor 0), so a handler that sleeps (a route search, a click's pause) was
+	// still going when the next second's tick ran a second one beside it, on the same goals. The reflexes above still run every tick.
+	if(handler_since && world.time < handler_since + 30 SECONDS && !GLOB.bot_tick_guard_off)
+		if(handler_skip_noted != handler_since)
+			handler_skip_noted = handler_since
+			bot_log(src, "TICK: the [handler_state] tick from [round((world.time - handler_since) / 10, 0.1)] s ago is still going, not starting another")
+		bot_tally("brain ticks that waited for the last one")
+	else
+		if(handler_since)
+			bot_log(src, "TICK: the [handler_state] tick from [round((world.time - handler_since) / 10)] s ago never came back - going on without it")
+			bot_tally("brain ticks that never came back")
+		handler_since = world.time || 1
+		handler_state = state
+		try
+			switch(state)
+				if(BOT_STATE_COMBAT)
+					handle_combat()
+				if(BOT_STATE_GOAL)
+					handle_goal()
+				if(BOT_STATE_ARREST)
+					handle_arrest()
+				else
+					handle_wander()
+		catch(var/exception/e)
+			if(QDELETED(src) || QDELETED(owner)) //see below: the body went while this tick slept, and what was left of it read a null owner
+				log_runtime("BOT AI: a tick outlived its body (state=[state]): [e] at [e.file]:[e.line]")
+				return
+			if(bot_exception_worth_telling(e))
+				message_admins("<span class='danger'>BOT AI EXCEPTION</span> [ADMIN_FLW(owner)] [owner] in [state]: [e]")
+			log_runtime("BOT AI EXCEPTION ([owner], state=[state]): [e] at [e.file]:[e.line][bot_exception_stack(e)]")
+			GLOB.bot_shift?.note_bot_exception("BOT AI EXCEPTION ([owner], state=[state]): [e] at [e.file]:[e.line]") //gym/bot_shift.dm
+		handler_since = 0
 
 	// A click can sleep (human_pause(), a do_after(), a rune's chant) and the body be gibbed before it wakes: the human's Destroy() deletes
 	// this brain, which stops processing and lets go of its owner. Nothing keeps ticking; this is the one tick unwinding, with nobody to drive.
@@ -503,7 +524,11 @@
 	// there's nothing to do, so calling it broadly here is cheap.
 	if(world.time >= next_id_consolidation_check_time)
 		next_id_consolidation_check_time = world.time + rand(150, 400)
-		consolidate_id_into_pda()
+		// Not halfway through a run of clicks. A HoP's own card went into its PDA in the middle of a transfer at the ID console, and the
+		// transfer failed on the spot (full gym, the HoP whose bag hasn't room for a card).
+		var/datum/bot_step/doing = (current_strategy && current_step_index <= length(current_strategy.steps)) ? current_strategy.steps[current_step_index] : null
+		if(!istype(doing, /datum/bot_step/paced))
+			consolidate_id_into_pda()
 
 /datum/bot_brain
 	/// Ran from a fight: not again before this.
@@ -930,11 +955,9 @@
 		idle_fidget()
 		return
 
-	// What it's after this part of the shift (bot_pursuits.dm): bored of it yet. Out for a social, the bar comes before work now and then.
+	// What it's after this part of the shift (bot_pursuits.dm): bored of it yet
 	if(!gone_loud() && !gym_run)
 		mind_pursuit()
-		if(pursuit == BOT_PURSUIT_SOCIAL && prob(40) && run_duties(BOT_DUTY_LEISURE))
-			return
 
 	// A blob in sight, for anybody armed (goals/blob.dm).
 	if(world.time >= next_blob_check)
@@ -991,6 +1014,11 @@
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
 			return
+
+	// Out for a social, the bar comes before work now and then. It used to come before the blob, the wait for the shuttle or out of an
+	// ash storm, and a patient in crit too.
+	if(pursuit == BOT_PURSUIT_SOCIAL && !gone_loud() && !gym_run && prob(40) && run_duties(BOT_DUTY_LEISURE))
+		return
 
 	// Engineers/Atmos Techs get dressed for space BEFORE any of the tesla-engine work
 	// below - checked first so gearing up always wins over resuming the tesla checklist.
@@ -1051,11 +1079,14 @@
 		var/obj/effect/hotspot/fire_seen = can_see_active_fire()
 		if(fire_seen)
 			report_fire(get_area(fire_seen)) //goals/respond_to_fire.dm
-	if(is_atmos_response_job() && can_see_atmos_hazard())
+	if(is_atmos_response_job() && world.time >= next_seen_hazard_try && can_see_atmos_hazard())
 		if(try_contamination_round())
 			if(owner.buckled)
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
 			return
+		// No alarm it could set scrubbing, so not every second while the hazard's in sight. Atmos Techs by a dead alarm or a burning
+		// room looked 426 times in one shift, nearly all within three seconds of the last (batch assess2 run1).
+		next_seen_hazard_try = world.time + 10 SECONDS
 
 	// Lower priority than seeing the actual hazard directly (above) - a console just
 	// points the bot toward something it can't necessarily see yet (goals/check_alert_
@@ -1302,12 +1333,19 @@
 	/// goals/acquire_tool.dm), and until when its strolls keep out of it (kept_out_of())
 	var/list/let_out_of
 	var/let_out_of_until = 0
+	var/let_out_at = 0
 
 /// Whether `A` is in the room it was let out of a moment ago, or at its edge (a locker against its wall): not somewhere to stroll or rummage
 /// for three minutes. Back in while the door stood open, it was shut in again (try_next_wander_candidate()).
 /datum/bot_brain/proc/kept_out_of(atom/A)
 	var/turf/T = get_turf(A)
 	if(!T || world.time >= let_out_of_until || !let_out_of)
+		return FALSE
+	// Still in there half a minute after it was let out, or back in, every stroll would be kept out of the room it's in. An assistant let
+	// out of Engineering by the supermatter's door got too close to the crystal, came back in away from its radiation and stood still for
+	// three minutes (assess2 run10, Jo Sandoval). Inside it for the first moments is only the walk out.
+	if(world.time > let_out_at + 30 SECONDS && let_out_of[get_turf(owner)])
+		let_out_of = null
 		return FALSE
 	if(let_out_of[T])
 		return TRUE
@@ -1500,6 +1538,10 @@
 		return FALSE
 	// Bare plating out in the open, like the floor round the tesla: nobody takes a stroll in a vacuum.
 	if(istype(A, /area/space))
+		return FALSE
+	// Nor on to air it can't breathe, without its own on. Cut off in a hallway with a trace of plasma in it, a bot strolled on to the plasma
+	// and went off for air again, 127 times in two minutes (Bot Shift gait1209 run1, Corey Ishikawa).
+	if(!owner.internal && !is_mining_level(T.z) && !turf_air_is_breathable(T) && !is_space_protected_without_boots())
 		return FALSE
 	// Or to a spot an emitter's firing across, or a running tesla could zap (bot_hazards.dm)
 	if(bot_turf_in_beam(T) || bot_turf_in_zap(T))

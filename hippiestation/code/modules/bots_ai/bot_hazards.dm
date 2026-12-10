@@ -263,16 +263,21 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 /// The floor of each room with a hole in the hull (GLOB.bot_hull_breaches): a big room's (a hallway's) only round the hole.
 /proc/bot_mark_spaced_rooms(list/hazards)
 	var/list/done = list()
+	var/list/floors = list() //"area z" -> its floor. A hallway with ten holes in it was counted out ten times every refresh.
 	for(var/turf/hole as anything in GLOB.bot_hull_breaches)
 		if(!isspaceturf(hole))
 			continue
 		var/area/A = hole.loc
 		if(!A || done[A])
 			continue
-		var/list/floor = list()
-		for(var/turf/open/T in A)
-			if(T.z == hole.z && !isspaceturf(T))
-				floor += T
+		var/key = "[REF(A)] [hole.z]"
+		var/list/floor = floors[key]
+		if(!floor)
+			floor = list()
+			for(var/turf/open/T in A)
+				if(T.z == hole.z && !isspaceturf(T))
+					floor += T
+			floors[key] = floor
 		if(length(floor) > BOT_HAZARD_SPACED_ROOM)
 			for(var/turf/open/T as anything in RANGE_TURFS(BOT_HAZARD_SPACED_NEAR, hole))
 				if(T.loc == A && !isspaceturf(T) && !hazards[T])
@@ -533,6 +538,8 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		return FALSE
 	if(pursuing_kind == "flames" && pursue_target && GLOB.bot_hazard_turfs[get_turf(pursue_target)] != BOT_HAZARD_RADS)
 		return TRUE //on its way out
+	if(walking_out_of_rads())
+		return FALSE
 	var/turf/out = bot_way_out_of_rads(here, src)
 	if(!out)
 		return FALSE
@@ -548,6 +555,24 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	pursue(out, "flames", force = TRUE)
 	note_no_way_out(out, here)
 	return TRUE
+
+/// Its walk takes it out of the radiation within a ring's width (six tiles round a crystal at full power), and none of the rest of the
+/// walk is in it. A bot shut in by the ring gets to cross it (bot_pathing_permissive.dm), and it was turned back at the near edge
+/// whenever its brain looked before the middle.
+/datum/bot_brain/proc/walking_out_of_rads()
+	if(!pursuing_kind || !length(current_path))
+		return FALSE
+	var/in_rads = 0
+	var/out = FALSE
+	for(var/turf/T as anything in current_path)
+		if(GLOB.bot_hazard_turfs[T] == BOT_HAZARD_RADS)
+			if(out)
+				return FALSE
+			if(++in_rads > 12)
+				return FALSE
+		else
+			out = TRUE
+	return out
 
 /datum/bot_brain
 	var/rads_noted = FALSE

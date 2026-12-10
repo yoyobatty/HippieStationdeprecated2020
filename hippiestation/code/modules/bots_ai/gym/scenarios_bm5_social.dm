@@ -104,12 +104,14 @@
 		if(world.time >= leaves_at)
 			mule.forceMove(get_step(mule, EAST)) //driven off
 		return BOT_GYM_PENDING
-	if(!(crate in GLOB.bot_delivered_crates) && crate.opened)
+	// The silver's out of it. Crates are shut again after, and a busy gym's check could miss the moment it stood open (full gym 20).
+	var/silver_in = locate(/obj/item/stack/sheet/mineral/silver) in crate
+	if(!(crate in GLOB.bot_delivered_crates) && !silver_in)
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
 /datum/bot_scenario/duty/collect_under_mule/on_timeout()
-	fail_reason = crate.opened ? "opened it but left it on the list" : "never opened the crate once the MULE had gone"
+	fail_reason = (locate(/obj/item/stack/sheet/mineral/silver) in crate) ? "never took the silver out once the MULE had gone" : "took the silver out but left it on the list"
 	return BOT_GYM_FAIL
 
 /datum/bot_scenario/duty/collect_under_mule/release_run()
@@ -233,6 +235,59 @@
 
 /datum/bot_scenario/conversation_kept_back/on_timeout()
 	fail_reason = started ? "the conversation was still going with nothing said" : "never started a conversation"
+	return BOT_GYM_FAIL
+
+/// A conversation about somebody that ends before its first line (the listener walked off) leaves the listener's view of them alone.
+/// The listener used to take it on board when the conversation was planned out, before a word of it was said.
+/datum/bot_scenario/conversation_opinion_unsaid
+	name = "social: a word about somebody that never gets said doesn't change what the other one thinks of them"
+	desc = "It can't stand somebody and starts to tell a colleague so, but the colleague walks off before the first line. Nothing was said, so the colleague thinks of them what it did before."
+	layout = list(
+		"################",
+		"#B.b..........o#",
+		"#.............s#",
+		"################")
+	time_limit = 12 SECONDS
+	var/mob/living/carbon/human/other
+	var/mob/living/carbon/human/subject
+	var/before
+	var/started = FALSE
+
+/datum/bot_scenario/conversation_opinion_unsaid/issue_goal()
+	return
+
+/datum/bot_scenario/conversation_opinion_unsaid/post_spawn()
+	other = second_bot(first_marker("b"), "Ray Listener")
+	subject = stand_in(first_marker("s"), "Mel Meanie")
+	brain.threads_in_gym = TRUE
+	brain.thread_topic_wanted = "opinion"
+	brain.feel(subject, -5, "took my toolbox")
+	before = other.bot_brain.regard_of(subject)
+	addtimer(CALLBACK(src, PROC_REF(begin)), 2 SECONDS)
+
+/datum/bot_scenario/conversation_opinion_unsaid/proc/begin()
+	if(result != BOT_GYM_PENDING || QDELETED(bot) || QDELETED(other))
+		return
+	started = brain.start_thread(other)
+	if(started)
+		log_line("the listener walks off before the first line")
+		other.forceMove(first_marker("o"))
+
+/datum/bot_scenario/conversation_opinion_unsaid/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!started)
+		return BOT_GYM_PENDING
+	var/now = other.bot_brain.regard_of(subject)
+	if(now != before)
+		fail_reason = "it thinks less of them from a line nobody said ([before] to [now])"
+		return BOT_GYM_FAIL
+	if(brain.thread)
+		return BOT_GYM_PENDING
+	return world.time > start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/conversation_opinion_unsaid/on_timeout()
+	fail_reason = started ? "the conversation was still going with the listener gone" : "never started a conversation"
 	return BOT_GYM_FAIL
 
 // ---------------------------------------------------------------------------------------------

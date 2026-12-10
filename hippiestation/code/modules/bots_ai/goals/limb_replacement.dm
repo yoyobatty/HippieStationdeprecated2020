@@ -193,6 +193,11 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 	var/datum/bot_goal/get_limb_back/G = bot.current_goal
 	return istype(G) && !QDELETED(G.table) && (G.robot_arm || !QDELETED(G.limb))
 
+/datum/bot_brain
+	/// Weakref of an item -> until when it's left where it was put (set_down_for_good()). What's knocked out of its hands isn't picked back up
+	/// if it's on here (bot_reflexes.dm try_recover_knocked_item()).
+	var/list/left_for_good
+
 /// Put down where it is and left there: out of the hands and off the list of things knocked out of them, and of things set down for
 /// a moment (bot_items.dm), so nothing has it picked up again.
 /datum/bot_brain/proc/set_down_for_good(obj/item/I)
@@ -200,9 +205,15 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 		return
 	if(is_carried(I) && ready_in_hand(I))
 		owner.dropItemToGround(I)
+	LAZYSET(left_for_good, WEAKREF(I), world.time + BOT_LIMB_WAIT)
 	for(var/datum/weakref/W as anything in knocked_away)
 		if(W.resolve() == I)
 			LAZYREMOVE(knocked_away, W)
+	// Nor from the hands it had at its last look. The climb on to the table stuns it, and a look after the stun found the arm on the
+	// floor and listed it as knocked away again: the bot took it back up off the table and the doctor had nothing to put on (full gym 15).
+	for(var/datum/weakref/W as anything in hands_were)
+		if(W.resolve() == I)
+			hands_were -= W
 	LAZYREMOVE(set_down_items, I)
 
 /// Up off the table, if it's lying on it.
@@ -267,6 +278,11 @@ GLOBAL_LIST_INIT(bot_limb_jobs, list("Medical Doctor", "Chief Medical Officer", 
 		wait_for = 1 SECONDS
 		return TRUE
 	if(!called_at)
+		// Not till the arm's lying beside it. The climb's stun knocked it out of the hand, the bot was already reaching for it when the
+		// arm was put down, and it was back in the hand as the call went out: the doctor heard it, saw no arm, and didn't come (full gym 15).
+		if(!G.robot_arm && !bot_limb_beside(H))
+			wait_for = 1 SECONDS
+			return TRUE
 		called_at = world.time
 		var/where = get_area_name(G.table, TRUE)
 		var/limb_name = parse_zone(G.zone)

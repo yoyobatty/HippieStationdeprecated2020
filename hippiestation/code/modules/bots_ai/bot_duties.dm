@@ -88,6 +88,8 @@ GLOBAL_LIST_INIT(bot_duties, init_bot_duties())
 	var/list/duties
 	/// Duty -> world.time it's next worth a look.
 	var/list/duty_next_check
+	/// Duty -> until when it doesn't take the bot off a goal again, having done that and then not started (check_duty_interrupts())
+	var/list/duty_interrupt_rest
 	var/next_duty_interrupt_time = 0
 	/// A Bot Gym bot is only ever pulled off its goal by these duty types (gym/bot_gym.dm).
 	var/list/gym_duties
@@ -187,11 +189,20 @@ GLOBAL_VAR(bot_trouble_found)
 			continue
 		if(loud && !is_type_in_typecache(D, GLOB.bot_duties_when_loud))
 			continue
+		if(LAZYACCESS(duty_interrupt_rest, D) > world.time)
+			continue
 		if(!D.should_interrupt(src))
 			continue
+		var/had = current_goal?.type
 		drop_goals("[D.name] can't wait")
 		duty_next_check[D] = world.time + D.next_look(src)
-		D.try_start(src)
+		if(!D.try_start(src) && had)
+			bot_log(src, "DUTY: dropped [had] for [D.name], and then it didn't start")
+			bot_tally("goals dropped for a duty that then didn't start")
+			// Not again till its next look. In a rad storm with no shelter it could get to, an officer seeing a prisoner out of the Brig took
+			// the job up again and the shelter duty dropped it again, ten times in a few seconds (assess2 run2). Between goals the duty still
+			// looks as it always does.
+			LAZYSET(duty_interrupt_rest, D, world.time + D.next_look(src))
 		return
 
 /// Lets go of whatever the bot is on, fetches included, for something that can't wait. Not a failure:

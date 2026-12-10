@@ -151,8 +151,11 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 	catch(var/exception/e)
 		bot_log_exception(bot, "[bot.current_goal?.type] staged", e)
 		result = GOAL_STEP_FAIL
-	if(result != GOAL_STEP_PENDING)
-		bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
+	// A look can sleep (a tool's use, a click's pause). If the bot's on another goal or step when it wakes, the result isn't theirs to carry,
+	// the same as run_current_step() (bot_goals.dm)
+	if(result == GOAL_STEP_PENDING || QDELETED(bot) || bot.current_goal != goal || !bot.on_this_step(src))
+		return
+	bot.advance_goal_step(result == GOAL_STEP_SUCCESS)
 
 /datum/bot_step/staged/execute(datum/bot_brain/bot)
 	if(!bot.current_goal)

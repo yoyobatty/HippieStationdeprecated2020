@@ -212,6 +212,51 @@
 		return BOT_GYM_FAIL
 	return (knocked && brain.is_carried(tool)) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Batch assess1 run9: a traitor being disarmed over and over took its spare insulated gloves back off the floor 21 times in three minutes.
+/datum/bot_scenario/griefed/disarmed_again
+	name = "griefing: disarmed again and again, it leaves what it can't fight with on the floor till the griefer stops, then takes it"
+	desc = "Somebody knocks a paper out of its hand every second. Grabbing it back each time is no use in a fight, so it's left there while the disarming goes on and picked up once it stops."
+	layout = list(
+		"#######",
+		"#.BC..#",
+		"#######")
+	kit_hands = list(/obj/item/paper)
+	var/obj/item/paper/sheet
+	var/disarms = 0
+	var/stopped_at = 0
+
+/datum/bot_scenario/griefed/disarmed_again/grief()
+	sheet = locate() in bot.held_items
+	keep_at_it("disarm", 10)
+
+/datum/bot_scenario/griefed/disarmed_again/proc/disarm()
+	if(++disarms > 12)
+		stopped_at = world.time
+		log_line("the griefer stops")
+		return FALSE
+	griefer_hand(INTENT_DISARM)
+	return TRUE
+
+/datum/bot_scenario/griefed/disarmed_again/proc/grabs()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "picking ") && findtext(line, "paper back up"))
+			.++
+
+/datum/bot_scenario/griefed/disarmed_again/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!stopped_at)
+		if(grabs())
+			fail_reason = "took the paper back [grabs()] times while it was being disarmed"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	return brain.is_carried(sheet) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/griefed/disarmed_again/on_timeout()
+	fail_reason = stopped_at ? "never took the paper back once the griefer stopped" : "the griefer never got through its disarms"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/griefed/locked_in
 	name = "griefing: shut in a welded locker, it breaks out"
 	desc = "Stuffed in a locker and welded in. It leans on the door the way a player does until it gives."

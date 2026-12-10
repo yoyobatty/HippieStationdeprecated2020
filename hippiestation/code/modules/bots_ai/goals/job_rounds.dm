@@ -129,7 +129,7 @@ GLOBAL_LIST_INIT(bot_round_machines, list(
 	bot.owner.face_atom(M)
 	bot.human_pause(M)
 	bot_tally("round stops")
-	if(at == length(G.stops) && prob(20))
+	if(at == length(G.stops) && prob(20) && bot.someone_to_talk_to())
 		bot_say(bot.owner, pick("All looks fine.", "Everything's in order.", "Nothing wrong here.", "Rounds done."))
 	at++
 	tries = 0

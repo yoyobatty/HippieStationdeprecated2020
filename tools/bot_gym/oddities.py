@@ -10,9 +10,12 @@ just doing something no person would. This looks at where bots are and what they
   zloop      A bot changing z-level four or more times inside five game minutes (shuttle and Lavaland back-and-forth).
   placeloop  A bot going between the same two rooms (areas) three or more times round inside ten game minutes, with no more than
              two minutes in either; hallways, maintenance and short pass-throughs don't count as rooms.
-  repeat     The same bot starting the same goal on the same target five or more times inside ten game minutes, whatever the outcome
-             (a loop that sometimes succeeds and sometimes gives up shows in neither of the other loop scanners).
-  churn      The same bot picking up the same kind of item four or more times inside five game minutes (pick up, put down, again).
+  repeat     The same bot starting the same goal on the same target five or more times inside ten game minutes, with at least one of
+             them not a success (a loop that sometimes succeeds and sometimes gives up shows in neither of the other loop scanners).
+             Every one a success is work (a janitor at its sink, a miner on "the volcanic floor"): 637 of 969 finds in gait1209 were.
+  churn      The same bot picking up the same item again after setting it down on the floor, three or more times inside five game
+             minutes (pick up, put down, again). Picking up ten tomatoes from a harvest isn't: it counted every pickup of a kind
+             before, and normal jobs were 938 finds in gait1209.
   dept       A bot with no goal standing about (wander state) for a minute or more in another department's rooms: an engineer idling
              in Medbay, a cook in the Armory.
 
@@ -316,6 +319,9 @@ def find_repeat(run, bot, job, evs):
             if n >= 5:
                 t0, t1 = lst[i]['t'], lst[j]['t']
                 res = collections.Counter(e.get('result') for e in ends.get((goal or '').split('/')[0], []) if t0 <= e['t'] <= t1 + 600)
+                if res and set(res) <= {'success', 'dropped'} and res['success']:
+                    i = j + 1
+                    continue
                 out.append((n * 60, 'repeat', '%s %s (%s) %s-%s started %s on %s %d times (%s)%s' % (
                     os.path.basename(run), bot, job, fmt_t(t0), fmt_t(t1), goal, target or '-', n,
                     ', '.join('%s %d' % r for r in res.most_common()) or 'no ends',
@@ -327,10 +333,27 @@ def find_repeat(run, bot, job, evs):
 
 
 def find_churn(run, bot, job, evs):
-    picks = collections.defaultdict(list)
+    # Pickups and floor drops by item name (a drop event has no type). A pickup counts when the last thing that happened to an item of
+    # that name was this bot setting it down on the floor.
+    seq = collections.defaultdict(list)
     for e in evs:
         if e.get('ev') == 'pickup':
-            picks[e.get('type') or e.get('item')].append(e)
+            seq[e.get('item')].append(('pick', e))
+        elif e.get('ev') == 'drop' and e.get('to') == 'floor':
+            seq[e.get('item')].append(('drop', e))
+    picks = {}
+    for item, lst in seq.items():
+        again = []
+        put_down = False
+        for what, e in lst:
+            if what == 'pick':
+                if put_down:
+                    again.append(e)
+                put_down = False
+            else:
+                put_down = True
+        if again:
+            picks[item] = again
     out = []
     for kind, lst in picks.items():
         i = 0
@@ -339,9 +362,9 @@ def find_churn(run, bot, job, evs):
             while j + 1 < len(lst) and lst[j + 1]['t'] - lst[i]['t'] <= 3000:
                 j += 1
             n = j - i + 1
-            if n >= 4:
+            if n >= 3:
                 goals = collections.Counter(e.get('g') or '-' for e in lst[i:j + 1]).most_common(3)
-                out.append((n * 50, 'churn', '%s %s (%s) %s-%s picked up %s %d times: goals %s' % (
+                out.append((n * 50, 'churn', '%s %s (%s) %s-%s picked %s up again %d times: goals %s' % (
                     os.path.basename(run), bot, job, fmt_t(lst[i]['t']), fmt_t(lst[j]['t']), kind, n,
                     ', '.join('%s x%d' % g for g in goals))))
                 i = j + 1

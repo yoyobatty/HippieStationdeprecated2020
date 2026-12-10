@@ -619,6 +619,7 @@
 		if(inside)
 			bot.let_out_of = inside
 			bot.let_out_of_until = world.time + 3 MINUTES
+			bot.let_out_at = world.time
 		for(var/d in GLOB.cardinals)
 			var/turf/beyond = get_step(F, d)
 			if(isopenturf(beyond) && !is_blocked_turf(beyond, TRUE) && !LAZYACCESS(inside, beyond))

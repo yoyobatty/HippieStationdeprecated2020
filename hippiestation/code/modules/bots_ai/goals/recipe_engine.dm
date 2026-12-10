@@ -467,14 +467,17 @@ GLOBAL_LIST_EMPTY(bot_ways_by_path)
 				return S
 	return null
 
-/// Where the cook would get a reagent from: a container of it lying in the kitchen, in a closet, on sale; or the sink, for water.
+/// Where the cook would get a reagent from: a container of it lying in the kitchen, in a closet, on sale; or the sink, for water. Not one on
+/// the prep table: the plan asks this when it wants more than it has, and what's on the prep table is counted already. With its hands full a
+/// cook laid its carton of milk on the prep table for the cheese wheel, still wanted more milk, and fetched the nearest carton, the one it
+/// had just laid down: 37 times in five minutes (batch assess2 run1, Nico Faulkner). The same as for soybeans (engine_source_for_item()).
 /datum/bot_brain/proc/engine_source_for_fluid(reagent_path, obj/structure/table/prep)
 	var/datum/bot_cook_source/S
 	var/obj/structure/table/serving = engine_serving_table() || find_serving_table()
 	var/atom/best
 	var/best_dist
 	for(var/obj/item/reagent_containers/RC in kitchen_census()) //goals/cook.dm
-		if(!bot_engine_fluid_container(RC) || QDELETED(RC) || !isturf(RC.loc) || LAZYACCESS(kitchen_blocked, RC) > world.time || !RC.reagents || !RC.is_drainable() || !engine_loose_ok(RC, serving, prep) || RC.anchored)
+		if(!bot_engine_fluid_container(RC) || QDELETED(RC) || !isturf(RC.loc) || (prep && RC.loc == prep.loc) || LAZYACCESS(kitchen_blocked, RC) > world.time || !RC.reagents || !RC.is_drainable() || !engine_loose_ok(RC, serving, prep) || RC.anchored)
 			continue
 		if(!bot_engine_count_fluid(list(RC), reagent_path))
 			continue

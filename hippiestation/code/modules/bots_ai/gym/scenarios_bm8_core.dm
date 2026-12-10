@@ -590,6 +590,17 @@
 	log_line("looked for a canister [asked] time\s")
 	return BOT_GYM_PASS
 
+/// The same tank, already down to a tenth before the bot first looks at it. Its first reading was taken for full, and it never looked for a
+/// canister (full gym 14, the case above failing when the bot's first look came after the drain).
+/datum/bot_scenario/bm8core/refill_none_to_be_had/low_from_the_start
+	name = "core: a tank already down to a tenth when it first looks counts as low"
+	desc = "An engineer whose emergency tank is at a tenth from the start, in a room with no canister. It looks for one, finds none, and looks again no sooner than a minute on."
+
+/datum/bot_scenario/bm8core/refill_none_to_be_had/low_from_the_start/post_spawn()
+	..()
+	tank.air_contents.remove_ratio(0.9)
+	drained = TRUE
+
 // ---------------------------------------------------------------------------------------------
 // A cigarette lit: the pack put away, then the lighter
 // ---------------------------------------------------------------------------------------------

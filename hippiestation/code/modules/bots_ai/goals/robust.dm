@@ -264,11 +264,19 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 		return FALSE
 	bot_log(src, "put the nanosuit on")
 	for(var/obj/item/I in keeping)
-		if(QDELETED(I) || !isturf(I.loc) || get_dist(H, I) > 1)
+		if(QDELETED(I) || !isturf(I.loc))
 			continue
-		human_pause(I)
-		if(H.incapacitated())
-			break
+		if(get_dist(H, I) <= 1)
+			human_pause(I)
+			if(H.incapacitated())
+				break
+		// Pushed off the pile, it goes back for the rest as for anything knocked out of its hands (bot_reflexes.dm). A traitor shoved along
+		// as it picked its kit back up took its T-ray scanner off the floor two tiles away (batch assess1 run3, Jo Sandoval).
+		if(QDELETED(I) || !isturf(I.loc) || !H.Adjacent(I))
+			if(!QDELETED(I) && isturf(I.loc))
+				LAZYADD(knocked_away, WEAKREF(I))
+				knocked_away_at = world.time
+			continue
 		if(H.put_in_hands(I) && !H.equip_to_appropriate_slot(I))
 			stow_or_drop(I)
 

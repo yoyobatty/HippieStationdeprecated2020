@@ -252,6 +252,39 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
 
+/// Batch assess2: a HoP's bag full to the last space (21/21) had no room for even the other card, and it stood at the console three
+/// minutes trying to put it away. The bag above still has room for a card.
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/brim
+	name = "asks: a HoP whose bag hasn't room for even a card makes the transfer and gets on, the card kept in hand to give back"
+	desc = "As the one above, with the bag topped up with paper till nothing more goes in. The other card can't go in the bag, so it's kept in hand, and the goal ends in seconds."
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/brim/post_spawn()
+	..()
+	var/obj/item/storage/B = bot.back
+	if(istype(B))
+		for(var/i in 1 to 30)
+			var/obj/item/paper/P = new(bot)
+			if(!SEND_SIGNAL(B, COMSIG_TRY_STORAGE_INSERT, P, bot, TRUE))
+				qdel(P)
+				break
+
+/// Full gym, the case above: its first brain tick came late on a busy server, its tidying up (the card into the PDA) ran halfway through
+/// the transfer, and the transfer failed on the spot. Here the tidying up is due on every tick of the clicks at the console.
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/brim/tidy_midway
+	name = "asks: a HoP due to tuck its card into its PDA while at the ID console leaves it till the transfer's made"
+	desc = "As the one above, with its card tidying (into the PDA, the PDA on) due on every tick while it clicks at the console. The transfer is made and the goal ends."
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/brim/tidy_midway/post_spawn()
+	..()
+	addtimer(CALLBACK(src, PROC_REF(tidy_due)), 1)
+
+/datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/brim/tidy_midway/proc/tidy_due()
+	if(result != BOT_GYM_PENDING || QDELETED(brain))
+		return
+	if(brain.current_strategy && brain.current_step_index <= length(brain.current_strategy.steps) && istype(brain.current_strategy.steps[brain.current_step_index], /datum/bot_step/paced))
+		brain.next_id_consolidation_check_time = 0
+	addtimer(CALLBACK(src, PROC_REF(tidy_due)), 1)
+
 /// The same with its clicks at the console cut off part way (a timer's call that finds the step's goal changed bows out, and nothing else
 /// clicks): taken up again after half a minute and the transfer finished, not stood at for three minutes and given up (handle_goal()).
 /datum/bot_scenario/bm8soc_hop_dropped_mid_transfer/bag_full/clicks_cut

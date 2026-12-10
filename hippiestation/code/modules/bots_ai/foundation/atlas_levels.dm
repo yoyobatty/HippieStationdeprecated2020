@@ -25,7 +25,7 @@
 	var/cpu_before = M.atlas_cpu_ms
 	M.atlas_building = TRUE
 	try
-		M.atlas_survey(x1, y1, x2, y2, TRUE)
+		M.atlas_survey(x1, y1, x2, y2, TRUE, TRUE)
 	catch(var/exception/e) //not left marked busy for good, every later survey put off for ever
 		stack_trace("atlas survey of ([x1],[y1])-([x2],[y2]) on [z] failed: [e]")
 	M.atlas_building = FALSE

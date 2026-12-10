@@ -80,7 +80,9 @@ GROUPS = collections.OrderedDict([
 FEATURES = [f for fs in GROUPS.values() for f in fs]
 # What the judge reads. "body" (stunned, health) only says who was in a fight, and the first full train scored better without it
 # (0.864 against 0.853 held out), so it stays in the tells table and the calm/fight split but out of the judge.
-JUDGED = [f for g, fs in GROUPS.items() if g != 'body' for f in fs if f != 'either_full']  # either_full: the watcher's
+# unique_tiles is move_frac again (r 0.98 over the 2026-12-09 watcher windows), and the judge weighed it +0.75, "human", though bots have
+# more of it. Without it the held-out AUC is the same (0.780), so it's only in the tells table now.
+JUDGED = [f for g, fs in GROUPS.items() if g != 'body' for f in fs if f not in ('either_full', 'unique_tiles')]  # either_full: the watcher's
 # `train --watcher`: only what another player in the round can see. Which hand is active shows on the holder's own HUD alone (a
 # swap moves nothing on the sprite), and intent shows only through what it does, so those are left out and the hands count as a
 # pair: something held, both held, what's held changing. The full judge saw the player swap hands 1.13 times a minute against
@@ -622,7 +624,12 @@ def cmd_train(args):
         a2 = auc(p2, y)
         say('  %-7s %-8s %.3f (%+.3f)   calm %.3f' % (label, g, a2, a2 - full, auc(p2[calm], y[calm])))
     for g, cols in GROUPS.items():
-        p2 = cross_validate(windows, cols, folds)
+        # Only the group's features the judge reads (body has none, and is shown whole). This used to take the whole group, so the
+        # watcher's "only hands" got back the active hand and the swaps, which only the player's own HUD shows.
+        only = cols if g == 'body' else [c for c in cols if c in judged]
+        if not only:
+            continue
+        p2 = cross_validate(windows, only, folds)
         say('  only    %-8s %.3f' % (g, auc(p2, y)))
 
     train = balanced_train(windows, random.Random(7))

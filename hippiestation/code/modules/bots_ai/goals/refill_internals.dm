@@ -97,7 +97,9 @@
 		return FALSE
 	if(tank != last_seen_internals_tank)
 		last_seen_internals_tank = tank
-		internals_tank_max_pressure_seen = 0
+		// Full is what a new one of its kind holds, as anybody reading the gauge knows. Its first reading was taken for full, and a tank
+		// already down to a tenth when the bot first looked at it was never low (gym "a tank run low and no canister", in a full gym).
+		internals_tank_max_pressure_seen = bot_tank_full_kpa(tank.type)
 	// By how much gas is in it, at room temperature: its pressure follows its temperature, and a tank warmed by the engine then cooled
 	// in space read as half empty with all its air still in it. A Chief Engineer out by the tesla set off for a canister every few
 	// seconds and gave up every time, with 422 kPa in its tank (install_check3, 2026-11-30).
@@ -115,6 +117,17 @@
 	if(!air || !air.volume)
 		return 0
 	return air.total_moles() * R_IDEAL_GAS_EQUATION * T20C / air.volume
+
+/// Tank type -> what a new one reads at room temperature (bot_tank_full_kpa()).
+GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
+
+/// What a new tank of this type reads at room temperature. One is made the first time a type's asked about, read and thrown away.
+/proc/bot_tank_full_kpa(path)
+	if(!(path in GLOB.bot_tank_full_kpa))
+		var/obj/item/tank/T = new path(null)
+		GLOB.bot_tank_full_kpa[path] = bot_tank_room_pressure(T)
+		qdel(T)
+	return GLOB.bot_tank_full_kpa[path]
 
 /// The pressure a refill stops at: back above the halfway mark that sent the bot here, with a little headroom so it
 /// doesn't qualify as low again the moment it's put back on
@@ -833,9 +846,18 @@
 	var/turf/here = get_turf(owner)
 	var/turf/best
 	var/best_dist
+	// Shut in or cut off (is_shut_in(), measure_stroll_pocket()), only the floor it can get to. The nearest air was past the cut each time,
+	// tile after tile of the same hallway (Bot Shift gait1209 run1, Corey Ishikawa: 127 trips for air given up in two minutes).
+	var/list/pocket
+	if(shut_in_result && shut_in_region?[here])
+		pocket = shut_in_region
+	else if(stroll_pocket && world.time < stroll_pocket_until && stroll_pocket[here])
+		pocket = stroll_pocket
 	for(var/turf/open/floor/T in RANGE_TURFS(BOT_AIR_SEARCH_RANGE, here))
 		var/dist = get_dist(here, T)
 		if(best && dist >= best_dist)
+			continue
+		if(pocket && !pocket[T])
 			continue
 		if(air_unreachable && LAZYACCESS(air_unreachable, air_fail_key(T)) > world.time)
 			continue
@@ -914,6 +936,7 @@
 /datum/bot_goal/seek_air/on_give_up(datum/bot_brain/bot)
 	bot.note_air_unreachable(get_turf(target))
 	bot.air_give_ups++
+	bot.measure_stroll_pocket() //shut in or cut off, the next look for air keeps to where it can get (find_breathable_turf())
 	var/other_air = bot.find_breathable_turf()
 	if(other_air)
 		bot.next_air_trip_time = world.time + 3 SECONDS

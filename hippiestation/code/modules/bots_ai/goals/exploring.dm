@@ -150,9 +150,14 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			return TRUE
 		bot.explore_blocked_until = world.time + 2 MINUTES //nowhere to fill it just now: not down there on what's left
 		return FALSE
-	if(!bot.exploring_since)
+	var/first_go = !bot.exploring_since
+	if(!bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle/exploring("mining_away")))
+		return FALSE
+	// Said once the ride is on. A bot shut in a maintenance pocket told the crew it was off to Lavaland 25 times in a minute, the ride
+	// turned down every time (batch assess1 run5, Jo Sandoval).
+	if(first_go)
 		bot_say(bot.owner, pick(";Heading down to Lavaland, gonna check out a ruin.", "Off exploring. Back in a bit.", ";Anyone want anything from Lavaland?"))
-	return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle/exploring("mining_away"))
+	return TRUE
 
 /datum/bot_brain
 	var/explorer_suit_tried_until = 0

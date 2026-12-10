@@ -388,12 +388,14 @@ GLOBAL_LIST_EMPTY(bot_caving_turfs)
 /obj/effect/collapse/proc/bot_mark_caving()
 	for(var/turf/T in range(2, src))
 		GLOB.bot_caving_turfs[T] = src
+		station_picture_changed(T) //bare basalt is open floor in the route engine's picture until it's told
 
 /obj/effect/collapse/Destroy()
 	var/list/gone = list()
 	for(var/T in GLOB.bot_caving_turfs)
 		if(GLOB.bot_caving_turfs[T] == src)
 			gone += T
+			station_picture_changed(T)
 	GLOB.bot_caving_turfs -= gone
 	return ..()
 
