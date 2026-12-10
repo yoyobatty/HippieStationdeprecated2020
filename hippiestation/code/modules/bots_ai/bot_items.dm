@@ -327,9 +327,15 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /// Down for a moment, to be picked back up (go_back_for_set_down()): a scientist set the RPED down three times for something else and
 /// walked off from it each time.
 /datum/bot_brain/proc/set_down(obj/item/I)
+	// Not with no gravity, where it floats off. A Chief Engineer outside the AI satellite set its RPED down to take out a crowbar for an APC,
+	// and a moment later it was out of reach. The cell swap failed, twice in two trips (Bot Shift night5 run1, Sam Delacroix).
+	if(!owner.has_gravity())
+		bot_log_verbose(src, "not setting [I] down here: there's no gravity to keep it")
+		return FALSE
 	bot_log(src, "setting [I] down for a moment")
 	owner.dropItemToGround(I)
 	LAZYADD(set_down_items, I)
+	return TRUE
 
 /// A tank bomb that's been set going: its valve open, its timer running, or sitting on the launch driver. Nobody goes back for one of
 /// those to tidy it up. A scientist launched the bomb, then went "back for the tank transfer valve" it had set down for a moment earlier

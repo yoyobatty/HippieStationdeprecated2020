@@ -107,6 +107,35 @@
 	fail_reason = "never went in ([brain.last_path_fail_reason || "no give-up"])"
 	return BOT_GYM_FAIL
 
+/// Bot Shift night5 run1 (Sam Delacroix) and night6 run12 (Remy Thackeray): the satellite's turrets on and no AI, and engineers still set off
+/// for APCs past the Antechamber, giving each up at its door in turn.
+/datum/bot_scenario/ai_turrets/not_planned
+	name = "turrets: with a room's turrets on and no AI aboard, an errand in it counts as out of reach"
+	desc = "The same room, no AI aboard. The spot inside it isn't somewhere the bot can walk to (can_walk_lawfully_to()) while its turret is on, so no errand is planned there. With the turret off it is."
+	time_limit = 10 SECONDS
+	/// When the turret was turned off, after the first look
+	var/off_at = 0
+
+/datum/bot_scenario/ai_turrets/not_planned/make_goal()
+	return null
+
+/datum/bot_scenario/ai_turrets/not_planned/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!off_at)
+		if(brain.can_walk_lawfully_to(first_marker("G")))
+			fail_reason = "counts the spot in the room as somewhere to walk to, with its turret on and no AI aboard"
+			return BOT_GYM_FAIL
+		turret.setState(FALSE, FALSE)
+		off_at = world.time
+		return BOT_GYM_PENDING
+	if(world.time <= off_at) //the turret answer is kept for the tick (bot_live_ai_turrets())
+		return BOT_GYM_PENDING
+	if(!brain.can_walk_lawfully_to(first_marker("G")))
+		fail_reason = "SETUP: no way to the spot in the room with its turret off either"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /// The AI aboard: it turns the room's turrets off for the bot, and back on once it's gone. A bot AI made for the run: station-wide, never
 /// with the rest, as an AI answers every arena.
 /datum/bot_scenario/ai_turrets/with_ai

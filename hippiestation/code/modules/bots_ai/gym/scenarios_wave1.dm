@@ -197,6 +197,118 @@
 	for(var/obj/machinery/vending/V in placed["Q"])
 		qdel(V)
 
+/// Bot Shift night6 run11, Lane Sorensen: turned down for a 42 cr cocoa with 15 cr on the card, the assistant then wouldn't buy a 10 cr snack,
+/// and gave up on six snack machines in turn.
+/datum/bot_scenario/vend_broke_buys_cheaper
+	name = "vending: turned down for something dear, it still buys something it can afford"
+	desc = "A bot with 15 credits is turned down at one machine for a 50 credit snack. It buys a 10 credit snack at the next machine, and doesn't try a second one there with 5 credits left."
+	job = "Assistant"
+	time_limit = 30 SECONDS
+	layout = list(
+		"#####",
+		"#QBP#",
+		"#####")
+	var/done = FALSE
+	var/obj/item/bought
+
+/datum/bot_scenario/vend_broke_buys_cheaper/make_goal()
+	return null
+
+/datum/bot_scenario/vend_broke_buys_cheaper/setup()
+	var/obj/machinery/vending/snack/bot_gym_counting/dear = place("Q", new /obj/machinery/vending/snack/bot_gym_counting(first_marker("Q")))
+	dear.onstation = TRUE
+	dear.default_price = 50
+	var/obj/machinery/vending/snack/bot_gym_counting/cheap = place("P", new /obj/machinery/vending/snack/bot_gym_counting(first_marker("P")))
+	cheap.onstation = TRUE
+	cheap.default_price = 10
+
+/datum/bot_scenario/vend_broke_buys_cheaper/post_spawn()
+	..()
+	var/obj/item/card/id/C = give_job_id()
+	C.registered_account.adjust_money(15 - C.registered_account.account_balance)
+	INVOKE_ASYNC(src, PROC_REF(shop))
+
+/datum/bot_scenario/vend_broke_buys_cheaper/proc/shop()
+	var/list/snacks = list()
+	var/obj/machinery/vending/cheap = first_placed("P")
+	for(var/datum/data/vending_product/R in cheap.product_records)
+		if(!R.custom_price && R.amount > 0)
+			snacks += R.product_path
+		if(length(snacks) >= 2)
+			break
+	brain.vend_from(first_placed("Q"), snacks[1])
+	bought = brain.vend_from(cheap, snacks[1])
+	brain.vend_from(cheap, snacks[2])
+	done = TRUE
+
+/datum/bot_scenario/vend_broke_buys_cheaper/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!done)
+		return BOT_GYM_PENDING
+	var/obj/machinery/vending/snack/bot_gym_counting/dear = first_placed("Q")
+	var/obj/machinery/vending/snack/bot_gym_counting/cheap = first_placed("P")
+	if(dear.refusals != 1)
+		fail_reason = "SETUP: the 50 cr machine turned it down [dear.refusals] times"
+		return BOT_GYM_FAIL
+	if(!bought)
+		fail_reason = "didn't buy the 10 cr snack with 15 cr on its card"
+		return BOT_GYM_FAIL
+	if(cheap.refusals)
+		fail_reason = "bought one, then was turned down for a second with 5 cr left"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Bot Shift night5 run1, Sam Delacroix: outside the AI satellite, with no gravity, a Chief Engineer set its RPED down for a moment to take
+/// out a crowbar for an APC, and a moment later it was out of reach. The cell swap failed, twice in two trips.
+/datum/bot_scenario/no_set_down_weightless
+	name = "hands: with no gravity, it doesn't set what's in its hand down to free the hand"
+	desc = "A bot in an arena with no gravity, a sheet of paper in its hand. Asked to set it down for a moment, it keeps hold of it."
+	job = "Assistant"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/obj/item/paper/sheet
+	var/asked = FALSE
+
+/datum/bot_scenario/no_set_down_weightless/make_goal()
+	return null
+
+/datum/bot_scenario/no_set_down_weightless/setup()
+	weightless_arena()
+
+/datum/bot_scenario/no_set_down_weightless/post_spawn()
+	..()
+	sheet = new(bot)
+	bot.put_in_active_hand(sheet)
+
+/datum/bot_scenario/no_set_down_weightless/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!asked)
+		asked = TRUE
+		if(sheet.loc != bot || bot.has_gravity())
+			fail_reason = "SETUP: [sheet] not in its hand, or there's gravity here"
+			return BOT_GYM_FAIL
+		brain.set_down(sheet)
+	if(sheet.loc != bot)
+		fail_reason = "set [sheet] down with no gravity, at [bot_coord(get_turf(sheet))]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/no_set_down_weightless/release_run()
+	if(!QDELETED(sheet))
+		qdel(sheet)
+	return ..()
+
+/datum/bot_scenario/vend_broke_buys_cheaper/release_run()
+	for(var/obj/machinery/vending/V in placed["Q"] + placed["P"])
+		qdel(V)
+	if(!QDELETED(bought))
+		qdel(bought)
+
 /// The new-ID duty was Security's alone: bm3_setK run2's only cargo technician came out of the brig with no card, couldn't get into the
 /// cargo bay, and gave up on the supply console every few seconds for the rest of the shift.
 /datum/bot_scenario/chat/officer_with_no_id_asks_the_hop/cargo

@@ -122,6 +122,21 @@
 		return bot.owner.pulling != C //start_pulling() returns nothing useful (treat_patient.dm): look, and try again if not
 	if(get_dist(bot.owner, C) > 4)
 		return FALSE
+	// Across a corner of the pen's glass from it, it steps on to the tile beside it that the monkey can be reached from. MetaStation's pen
+	// has a windoor in the middle of its glass front. A geneticist stood at the windoor's corner trying the diagonal step at every click,
+	// and gave the job up four times in seven minutes (Bot Shift night6 run8, Morgan Vance).
+	var/turf/here = get_turf(bot.owner)
+	if(get_dist(here, C) == 1)
+		var/towards = get_dir(here, C)
+		for(var/d in list(towards & (NORTH|SOUTH), towards & (EAST|WEST)))
+			var/turf/side = d ? get_step(here, d) : null
+			if(!side || side == get_turf(C) || side.density || !side.Adjacent(C))
+				continue
+			if(!bot.bot_step_towards(side))
+				var/obj/machinery/door/shut = bot.door_between(side)
+				if(shut && !shut.operating)
+					INVOKE_ASYNC(bot, TYPE_PROC_REF(/datum/bot_brain, use_atom), shut)
+			return TRUE
 	var/turf/next = get_step_towards(bot.owner, C)
 	if(next)
 		bot.owner.Move(next, get_dir(bot.owner, next))

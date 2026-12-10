@@ -663,6 +663,14 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	var/vend_broke_until = 0
 	var/vend_broke_balance = 0
 
+/// What V charges `account` for one of R, the way its vend button works it out (hippiestation/code/modules/vending/_vending.dm).
+/datum/bot_brain/proc/vend_price(obj/machinery/vending/V, datum/data/vending_product/R, datum/bank_account/account)
+	if((R in V.hidden_records) || (R in V.coin_records))
+		return R.custom_premium_price || V.extra_price //contraband costs even staff
+	if(account?.account_job && account.account_job.paycheck_department == V.payment_department)
+		return 0 //the botanist's own department's machine
+	return R.custom_price || V.default_price
+
 /// Presses the vend button for product_path. Returns the dispensed item (on the vendor's tile,
 /// where a player picks it up from) or null.
 /datum/bot_brain/proc/vend_from(obj/machinery/vending/V, product_path)
@@ -674,10 +682,13 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 		bot_log(src, "[V] has no [product_path] left")
 		return null
 	var/datum/data/vending_product/R = records[1]
+	// Only for what costs more than is on the card. An assistant turned down for a 42 cr cocoa with 15 cr left wouldn't buy a 10 cr bag of
+	// chips after it, and went round six snack machines giving each up in turn (Bot Shift night6 run11, Lane Sorensen).
 	if(V.onstation && world.time < vend_broke_until)
 		var/obj/item/card/id/card = owner.get_idcard(TRUE)
-		if(card?.registered_account && card.registered_account.account_balance <= vend_broke_balance)
-			bot_log(src, "not trying [V] for [R.name]: [card.registered_account.account_balance] cr on my card, and it turned me down a moment ago")
+		var/datum/bank_account/broke = card?.registered_account
+		if(broke && broke.account_balance <= vend_broke_balance && vend_price(V, R, broke) > broke.account_balance)
+			bot_log(src, "not trying [V] for [R.name]: [broke.account_balance] cr on my card, and it turned me down a moment ago")
 			return null //a player whose card was refused doesn't try the next thing on the list straight after
 	telemetry_action = "vend [R.name] from [V]"
 	human_pause(V)
@@ -696,11 +707,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 				flick(V.icon_deny, V)
 			return null
 		var/datum/bank_account/account = C.registered_account
-		var/price = R.custom_price || V.default_price
-		if(account.account_job && account.account_job.paycheck_department == V.payment_department)
-			price = 0 //the botanist's own department's machine
-		if(R in V.hidden_records)
-			price = R.custom_premium_price || V.extra_price //contraband costs even staff
+		var/price = vend_price(V, R, account)
 		if(price && !account.adjust_money(-price))
 			bot_log(src, "can't afford [R.name] from [V] ([price] cr, [account.account_balance] on my card)")
 			vend_broke_until = world.time + 5 MINUTES

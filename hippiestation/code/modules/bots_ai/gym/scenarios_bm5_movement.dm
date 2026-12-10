@@ -985,6 +985,56 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+/// Bot Shift night6 run8, Morgan Vance: MetaStation's monkey pen has glass along its front and a windoor in the middle of it. The walk to a
+/// monkey beside the windoor ended at the windoor's corner, and the grab tried the corner step at every click. It gave the job up four times
+/// in seven minutes.
+/datum/bot_scenario/genetics_monkey_by_the_windoor
+	name = "genetics: a monkey beside the pen's windoor, it goes in by the windoor and takes hold of it"
+	desc = "A monkey pen two tiles wide with glass along its front and a windoor in it (Q), the monkey (p) in the other tile. The geneticist goes in by the windoor and takes hold of the monkey. It doesn't stand at the windoor's corner and give the job up."
+	job = "Geneticist"
+	time_limit = 30 SECONDS
+	layout = list(
+		"########",
+		"#B..sk.#",
+		"#......#",
+		"#......#",
+		"##pQ####",
+		"########")
+	var/obj/machinery/computer/scan_consolenew/console
+	var/mob/living/carbon/monkey/monkey
+
+/datum/bot_scenario/genetics_monkey_by_the_windoor/post_spawn()
+	give_job_id(list(ACCESS_GENETICS, ACCESS_RESEARCH, ACCESS_MEDICAL))
+	new /obj/machinery/dna_scannernew(first_marker("s"))
+	console = new(first_marker("k"))
+	var/turf/pen = first_marker("p")
+	var/obj/structure/window/reinforced/glass = new(pen)
+	glass.setDir(NORTH)
+	new /obj/machinery/door/window/northleft(first_marker("Q"))
+	monkey = new(pen)
+	monkey.notransform = TRUE //it stays on its tile. One that wandered on to the windoor's tile was taken from in front of it.
+
+/datum/bot_scenario/genetics_monkey_by_the_windoor/make_goal()
+	return new /datum/bot_goal/research_genes(console)
+
+/datum/bot_scenario/genetics_monkey_by_the_windoor/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!console.connected)
+		fail_reason = "SETUP: the console isn't joined to the scanner"
+		return BOT_GYM_FAIL
+	if(bot.pulling == monkey || console.connected.occupant == monkey)
+		return BOT_GYM_PASS
+	if(bot_transcript_said("giving up on /datum/bot_goal/research_genes"))
+		fail_reason = "gave the job up with [monkey] at [bot_coord(get_turf(monkey))], itself at [bot_coord(get_turf(bot))]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/genetics_monkey_by_the_windoor/release_run()
+	if(!QDELETED(monkey))
+		qdel(monkey)
+	return ..()
+
 // ---------------------------------------------------------------------------------------------
 // A walk with something in tow that comes loose (bot_movement.dm go_back_for_load(); bm5_ev1 run9, Emery Haldane and the monkeys)
 // ---------------------------------------------------------------------------------------------

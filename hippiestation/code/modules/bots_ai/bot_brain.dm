@@ -335,6 +335,7 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 			try_get_back_from_breach() //bot_hazards.dm: as drifting back
 			try_step_out_of_beam() //bot_hazards.dm
 			try_escape_zap() //bot_hazards.dm
+			try_step_off_field_line() //bot_hazards.dm
 			try_escape_landing() //bot_hazards.dm
 			try_step_out_of_mule_route() //bot_mule_traffic.dm
 			notice_open_canister() //foundation/threat_read.dm: getting out of a plasma leak, not an errand either
@@ -394,6 +395,8 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	if(try_step_out_of_beam()) //bot_hazards.dm
 		return
 	if(try_escape_zap()) //bot_hazards.dm
+		return
+	if(try_step_off_field_line()) //bot_hazards.dm
 		return
 	if(try_step_out_of_mule_route()) //bot_mule_traffic.dm: stood in a MULE's way
 		return
@@ -1588,6 +1591,10 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 		return FALSE
 	// Or to a spot an emitter's firing across, or a running tesla could zap (bot_hazards.dm)
 	if(bot_turf_in_beam(T) || bot_turf_in_zap(T))
+		return FALSE
+	// Nor where a field generator that's on will shut it in. A Chief Engineer strolled to the generator it had just switched on, stopped beside
+	// it on its line, and the field came up round it there (Bot Shift night6 run9, Bailey Rourke).
+	if(bot_turf_in_field_ring(T))
 		return FALSE
 	// Nor, on Lavaland, beside a beast on its feet: a stroll into the pocket by a tendril's two goliaths was the end of a miner (Bot Shift
 	// mfboss3 run2, Sam Delacroix). Two tiles, as a walk keeps off one (mind_fauna(), goals/mining.dm).

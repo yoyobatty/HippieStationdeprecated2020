@@ -216,6 +216,24 @@ GLOBAL_LIST_EMPTY(bot_turret_waiters)
 	finish_pursuit(FALSE)
 	return TRUE
 
+/// The first room on `path` whose AI turrets are on with no AI to turn them off, not counting the room it's in. turret_hold() gives a walk
+/// through one up at its door. With the satellite's turrets on and no AI, engineers still set off for APCs, tools and telecomms past the
+/// Antechamber and gave each up at its door in turn: five in eleven minutes for one (Bot Shift night5 run1, Sam Delacroix), and a crowbar
+/// six times for another (night4).
+/datum/bot_brain/proc/turrets_shut_path(list/path)
+	if(!length(path) || bot_ai_can_open_doors())
+		return null
+	var/area/in_room = get_area(owner)
+	var/area/last
+	for(var/turf/T as anything in path)
+		var/area/A = T.loc
+		if(A == last)
+			continue
+		last = A
+		if(A != in_room && istype(A, /area/ai_monitored/turret_protected) && bot_live_ai_turrets(A))
+			return A
+	return null
+
 /// The room with AI turrets on that the next tile or the one after it is in, if it isn't the room it's in
 /datum/bot_brain/proc/turret_room_ahead()
 	if(!current_path || !current_path.len)

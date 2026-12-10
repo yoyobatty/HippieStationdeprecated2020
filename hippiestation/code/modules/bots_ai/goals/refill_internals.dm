@@ -150,6 +150,8 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		var/turf/T = get_turf(C)
 		if(!T || T.z != owner.z)
 			continue
+		if(gym_run && T.loc != get_area(owner))
+			continue //a Bot Gym bot only uses its own arena's things
 		if(C.air_contents.return_pressure() < min_pressure)
 			continue //not worth the trip - it couldn't fill the tank to the target
 		// The nearest canister used to be picked every time, reachable or not: one bot gave up on the same one 22 times
@@ -159,6 +161,10 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		if(retry_at && world.time < retry_at)
 			continue
 		if(!turf_air_is_breathable(T))
+			continue
+		// Nor one it already knows it's cut off from. Shut in by the tesla's field, a Chief Engineer went for every oxygen canister on the
+		// station in turn, 23 give-ups in four minutes (Bot Shift night6 run9, Bailey Rourke).
+		if(cut_off_from(T, TRUE))
 			continue
 		var/dist = get_dist(bot_turf, C)
 		if(!best || dist < best_dist)
