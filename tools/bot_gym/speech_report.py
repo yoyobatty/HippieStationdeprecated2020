@@ -14,7 +14,8 @@ Timewarp makes the logs' wall clock run 8-15x fast, so game time is scaled: the 
   - bursts: 3+ lines from one bot in 10 game seconds (--bursts N shows N of them), 4+ radio lines in 5 game seconds
   - radio by channel
   - --grep: print every matching line (time, bot, text) for reading them in context; --show caps how many
-HTML entities in the logs are unescaped; names are kept.
+HTML entities in the logs are unescaped; names are kept. Lines a drink or a condition made them say (`FORCED by manhattan`,
+Tourette's) aren't theirs and are left out; the count is printed.
 """
 import collections
 import html
@@ -22,8 +23,12 @@ import os
 import re
 import sys
 
-SAY = re.compile(r"^\[(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)\.(\d+)\] SAY: bot-[^/]+/\(([^)]+)\) (?:\(([^)]*)\) )?\"(.*?)\"(?: FORCED by \S+)? \(.*?\((\d+), (\d+), (\d+)\)\)")
+SAY = re.compile(r"^\[(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)\.(\d+)\] SAY: bot-[^/]+/\(([^)]+)\) (?:\(([^)]*)\) )?\"(.*?)\"(?: FORCED by (\S+))? \(.*?\((\d+), (\d+), (\d+)\)\)")
 TC = re.compile(r"^\[(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)\.(\d+)\] TCOMMS: bot-[^/]+/\(([^)]+)\) \[([^\]]+)\] \(spans:[^)]*\) \"(.*?)\" \(language")
+
+
+# What made them say the lines left out (read_run() adds to it): the drink or condition, and how many
+FORCED = collections.Counter()
 
 
 def secs(m):
@@ -46,7 +51,10 @@ def read_run(run):
                 continue
             m = SAY.match(line)
             if m:
-                spoken.append((secs(m), m[8], html.unescape(m[10]), (int(m[11]), int(m[12]), int(m[13]))))
+                if m[11]:
+                    FORCED[m[11]] += 1
+                    continue
+                spoken.append((secs(m), m[8], html.unescape(m[10]), (int(m[12]), int(m[13]), int(m[14]))))
     t = os.path.join(run, "telecomms.log")
     if os.path.exists(t):
         for line in open(t, encoding="utf8", errors="replace"):
@@ -55,14 +63,21 @@ def read_run(run):
             m = TC.match(line)
             if m:
                 radio.append((secs(m), m[8], html.unescape(m[10]), m[9]))
-    # A radio line is in game.log as a SAY as well, and a numbered frequency (an ambient relay of the room's speech) logs twice
+    # A radio line is in game.log as a SAY as well, and a numbered frequency (an ambient relay of the room's speech) logs twice.
+    # The SAY is logged a few ms before telecomms.log has the line. An accent, a slur or a garbled relay changes the radio's text
+    # ("sure thing" and "Sure thing-a"), so a SAY by the same bot just before one of its radio lines is that line. In gait1209 all
+    # 475 such pairs within 20 ms were one line; 769 slurred or accented ones got counted twice before.
     tc = collections.defaultdict(list)
+    tc_by_bot = collections.defaultdict(list)
     for r in radio:
         tc[(r[1], norm(r[2]))].append(r[0])
+        tc_by_bot[r[1]].append(r[0])
     real_spoken = []
     for s in spoken:
         near = tc.get((s[1], norm(s[2])))
         if near and any(abs(t - s[0]) < 1.5 for t in near):
+            continue
+        if any(0 <= t - s[0] <= 0.05 for t in tc_by_bot.get(s[1], ())):
             continue
         real_spoken.append(s)
     radio = [r for r in radio if not re.match(r"^\d+\.\d+$", r[3])]
@@ -202,6 +217,8 @@ def main():
             total_r / max(1.0, game_min) / nb0, sum(own_repeat.values()), echo_total, sum(near_echo.values()), len(bursts), len(rbursts)))
         return
     print("runs %d, game minutes %.0f; %d spoken, %d radio" % (len(runs), game_min, total_s, total_r))
+    if FORCED:
+        print("left out, said because a drink or a condition made them: %d (%s)" % (sum(FORCED.values()), ", ".join("%s %d" % kv for kv in FORCED.most_common(5))))
     nb = 30.0 # a Bot Shift's crew
     print("per bot per game minute (30 bots a run): spoken %.2f, radio %.2f" % (
         total_s / max(1.0, game_min) / nb, total_r / max(1.0, game_min) / nb))

@@ -1887,6 +1887,45 @@
 		return BOT_GYM_FAIL
 	return bot.back ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Batch assess1 run3, Jo Sandoval: shoved along while it picked its kit back up off the floor after the nanosuit went on, it took its
+/// T-ray scanner up from two tiles away. Here it's pushed two tiles off the pile as soon as the suit's on.
+/datum/bot_scenario/fixes1112/ae_duty/traitor/hijacker_suits_up/shoved_off_the_pile
+	name = "robust: pushed off its kit as it picks it back up after the nanosuit, it doesn't take it up from two tiles off"
+	desc = "As the hijacker who suits up, pushed two tiles along the moment the nanosuit's on. What's left of its kit on the floor is walked back for, not picked up from where it stands."
+	layout = list(
+		"#######",
+		"#B....#",
+		"#######")
+	time_limit = 30 SECONDS
+	var/shoved = FALSE
+	/// What it had on its back and its ID slot before it changed
+	var/obj/item/pack
+	var/obj/item/card
+
+/datum/bot_scenario/fixes1112/ae_duty/traitor/hijacker_suits_up/shoved_off_the_pile/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!shoved)
+		if(!pack)
+			pack = bot.back
+			card = bot.wear_id
+		if(bot_transcript_said("put the nanosuit on"))
+			shoved = TRUE
+			var/turf/T = get_step(get_step(bot, EAST), EAST)
+			if(T && !T.density)
+				bot.forceMove(T)
+				log_line("pushed two tiles east, off its kit")
+		return BOT_GYM_PENDING
+	if(!brain.nanosuit_on())
+		return BOT_GYM_PENDING
+	var/list/on_it = bot.GetAllContents()
+	return ((!pack || (pack in on_it)) && (!card || (card in on_it))) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/fixes1112/ae_duty/traitor/hijacker_suits_up/shoved_off_the_pile/on_timeout()
+	var/list/on_it = bot.GetAllContents()
+	fail_reason = "left [(pack && !(pack in on_it)) ? pack : card] on the floor two tiles off"
+	return BOT_GYM_FAIL
+
 // Pets (goals/leisure.dm), as /datum/bot_scenario/duty/leisure/pet (scenarios_leisure.dm): corgis that stay put on each i.
 
 /datum/bot_scenario/fixes1112/ae_duty/pet
@@ -3558,6 +3597,38 @@
 				brain.assign_goal(new /datum/bot_goal/walk_up_to(first_marker("o")))
 			if(get_dist(bot, first_marker("o")) <= 1)
 				return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Batch assess2 run2: in a rad storm with no shelter it could get to, an officer seeing a prisoner out of the Brig dropped the job for the
+/// shelter duty. The duty didn't start, the officer took the job up again, and the duty dropped it again, ten times in a few seconds.
+/datum/bot_scenario/fixes1112/rad/no_shelter
+	name = "rad storm: no shelter it can get to, its errand isn't dropped for one again and again"
+	desc = "A radiation storm is blowing and there's no shelter anywhere. Sent down the hall, and sent again whenever it has no errand, the bot gets there. The shelter duty takes it off the walk once at most."
+	tunnel_chars = list()
+	time_limit = 30 SECONDS
+	layout = list(
+		"#################################",
+		"#B.............................o#",
+		"#################################")
+
+/datum/bot_scenario/fixes1112/rad/no_shelter/post_spawn()
+	..()
+	brain.gym_duties = list(/datum/bot_duty/rad_shelter)
+
+/datum/bot_scenario/fixes1112/rad/no_shelter/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/drops = 0
+	for(var/line in transcript)
+		if(findtext(line, "DUTY: dropped"))
+			drops++
+	if(drops > 1)
+		fail_reason = "its errand dropped for the shelter it couldn't get to [drops] times"
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("o")) <= 1)
+		return BOT_GYM_PASS
+	if(!brain.current_goal)
+		brain.assign_goal(new /datum/bot_goal/walk_up_to(first_marker("o")))
 	return BOT_GYM_PENDING
 
 /// Stood in the tunnel's doorway, an airlock with the hall to the north of it: what idle_fidget() does about it

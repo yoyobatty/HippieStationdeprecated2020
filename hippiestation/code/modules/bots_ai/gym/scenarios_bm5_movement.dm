@@ -121,6 +121,46 @@
 /obj/machinery/airalarm/gym_severe/process()
 	danger_level = 2
 
+/// Batch assess2 run1: Atmos Techs in sight of an alarm reading severe with no power to set scrubbing, or of a burning room, looked for an
+/// alarm to answer every second they could see it, 426 times in the shift.
+/datum/bot_scenario/dead_alarm_in_sight
+	name = "atmos: a dead alarm reading severe in sight isn't looked into every second"
+	desc = "An Atmos Tech with nothing to do and a broken air alarm stuck on severe across the room. There's nothing it can do about it: it looks a few times in twenty seconds, not twenty."
+	job = "Atmospheric Technician"
+	layout = list(
+		"#########",
+		"#B.....a#",
+		"#########")
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/dead_alarm_in_sight/setup()
+	for(var/turf/T in markers["a"])
+		var/obj/machinery/airalarm/gym_severe/AA = new(T)
+		AA.danger_level = 2
+		AA.stat |= BROKEN
+		place("a", AA)
+
+/datum/bot_scenario/dead_alarm_in_sight/post_spawn()
+	brain.gym_scripted = FALSE
+
+/datum/bot_scenario/dead_alarm_in_sight/make_goal()
+	return null
+
+/datum/bot_scenario/dead_alarm_in_sight/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 20 SECONDS)
+		return BOT_GYM_PENDING
+	var/looks = 0
+	for(var/line in transcript)
+		if(findtext(line, "couldn't find a target for /datum/bot_goal/clean_contamination"))
+			looks++
+	if(looks > 5)
+		fail_reason = "looked for an alarm to answer [looks] times in 20 s"
+		return BOT_GYM_FAIL
+	log_line("looked [looks] time\s")
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/alarm_out_of_reach
 	name = "atmos: an air alarm it can't walk to is left alone for a while, not gone for again"
 	desc = "A room's alarm reads severe but sits behind a window with no way in. The engineer gives that goal up once; the next look for an alarm to answer doesn't offer the same one again."

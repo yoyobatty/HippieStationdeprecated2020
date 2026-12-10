@@ -677,7 +677,11 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 		return active
 	var/list/times
 	if(fexists(BOT_GYM_TIMES_FILE))
-		times = json_decode(file2text(BOT_GYM_TIMES_FILE))
+		// A broken file splits the suite evenly. Its runtime stopped every shard and the whole gym ran nothing (full gym 19).
+		try
+			times = json_decode(file2text(BOT_GYM_TIMES_FILE))
+		catch
+			log_world("BOT GYM: [BOT_GYM_TIMES_FILE] doesn't read, splitting without it")
 	if(!islist(times))
 		times = list()
 	var/list/weights = list()

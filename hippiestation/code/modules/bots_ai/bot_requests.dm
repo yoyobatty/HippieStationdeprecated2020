@@ -1024,6 +1024,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		if(inside) //not back in while the door's open, if it's shut in still on the far side (try_next_wander_candidate(), bot_brain.dm)
 			theirs.let_out_of = inside
 			theirs.let_out_of_until = world.time + 3 MINUTES
+			theirs.let_out_at = world.time
 		if(theirs.current_goal)
 			theirs.drop_goals("the door's open")
 		// Through that door may be only a lobby with another pair of doors beyond it (both Brigs'): it looks again once it's through and

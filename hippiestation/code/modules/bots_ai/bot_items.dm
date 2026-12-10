@@ -842,6 +842,14 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(istype(O, /obj/machinery/field))
 		bot_log(src, "[O] is an active containment field - nothing I can do but go around it")
 		return FALSE
+	var/obj/structure/tray/tray = O
+	if(istype(tray))
+		var/obj/structure/bodycontainer/drawer = tray.connected
+		if(!bot_tray_goes_back(tray) || !owner.Adjacent(drawer))
+			return FALSE
+		bot_log(src, "rolling [tray] back into [drawer]")
+		use_atom(drawer)
+		return tray.loc == drawer
 	// A firelock (firedoor.dm) IS an /obj/machinery/door, so without this it fell
 	// straight into the generic door branch below - which tries wire-hacking
 	// (try_hack_door: pulses WIRE_BOLTS/WIRE_OPEN, airlock-specific wire constants a
@@ -2214,6 +2222,7 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	// which resumes the suspended goal and nulls suspended_goal before it returns - read
 	// its name first (this was the "Cannot read null.type" exception).
 	var/suspended_name = "[suspended_goal.type]"
+	var/datum/bot_goal/parked = suspended_goal
 	if(assign_goal(sub_goal))
 		bot_log(src, "need something for [suspended_name] - going to fetch it")
 		return TRUE
@@ -2225,13 +2234,25 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	// on a map with no toolbelt, say) would silently eat into the same limited budget
 	// real fetches need.
 	goal_suspend_count--
-	current_goal = suspended_goal
-	current_strategy = suspended_strategy
-	current_step_index = suspended_step_index
+	// assign_goal() can sleep (its route search), and something else can take over meanwhile. Another goal begun keeps the bot; the parked
+	// one is let go. A fight begun keeps its state, and the goal comes back after it. This used to set GOAL whatever had happened.
+	if(current_goal && current_goal != parked)
+		bot_log(src, "[suspended_name] was set aside for a fetch, and [current_goal.type] began meanwhile - letting [suspended_name] go")
+		suspended_goal = null
+		suspended_strategy = null
+		suspended_step_index = 0
+		return FALSE
+	if(suspended_goal)
+		current_goal = suspended_goal
+		current_strategy = suspended_strategy
+		current_step_index = suspended_step_index
 	suspended_goal = null
 	suspended_strategy = null
 	suspended_step_index = 0
-	state = BOT_STATE_GOAL
+	if(state == BOT_STATE_WANDER)
+		state = BOT_STATE_GOAL
+	else if(state_before_combat == BOT_STATE_WANDER)
+		state_before_combat = BOT_STATE_GOAL
 	return FALSE
 
 // Getting out of a pool is also a MouseDrop_T mechanic (drag yourself onto an

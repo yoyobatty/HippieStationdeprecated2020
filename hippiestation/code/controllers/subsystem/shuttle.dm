@@ -312,6 +312,10 @@ SUBSYSTEM_DEF(shuttle)
 /datum/controller/subsystem/shuttle/proc/autoEvac()
 	if (!SSticker.IsRoundInProgress())
 		return
+	// Nothing on a Bot Gym's station level can call the shuttle, so the first arena AI to die or console to break called the real one.
+	// Every bot on that server after it acted as if the shift was ending (full gym of 2026-12-09: 19 of 20 failures on that one server).
+	if(GLOB.bot_gym_running)
+		return
 
 	var/callShuttle = 1
 

@@ -102,6 +102,33 @@
 		return BOT_GYM_FAIL
 	return bot.get_bodypart(BODY_ZONE_R_ARM) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Full gym 15: the climb on to the table stuns the bot, and its first look after the stun came once the arm was down on the table. That
+/// look listed the arm as knocked out of its hand, the bot took it back up, and the doctor found no arm by the table to put on. Here the
+/// look after the stun is made to come then, every time.
+/datum/bot_scenario/one_arm_to_medbay/late_look
+	name = "limbs: its first look after the climb's stun comes once the arm's on the table, and the arm's left there for the doctor"
+	desc = "As the arm case before it, with the bot's look at what was knocked out of its hands coming just after it's put the arm down on the table. It leaves the arm there and the doctor puts it back on."
+	var/looked_late = FALSE
+	/// Times it had gone to pick the arm back up when the late look was set going
+	var/picked_before = 0
+
+/datum/bot_scenario/one_arm_to_medbay/late_look/proc/arm_pickups()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "picking the right arm back up"))
+			.++
+
+/datum/bot_scenario/one_arm_to_medbay/late_look/check()
+	if(!looked_late && !QDELETED(arm) && isturf(arm.loc) && bot.loc == arm.loc && bot.resting)
+		looked_late = TRUE
+		picked_before = arm_pickups()
+		brain.floored = TRUE //what the climb's stun leaves for its next look (bot_reflexes.dm mind_hands())
+		log_line("its look after the stun is due now, with the arm on the table")
+	if(looked_late && arm_pickups() > picked_before)
+		fail_reason = "took the arm back up off the table, and the doctor had nothing to put on"
+		return BOT_GYM_FAIL
+	return ..()
+
 /datum/bot_scenario/limb_call_not_taken_unreachable
 	name = "limbs: a doctor with no way to the operating table doesn't take the call for an arm"
 	desc = "A bot's on the operating table with its arm beside it and calls for somebody. The only doctor is behind a door their ID doesn't open: they said they were coming, and never could."

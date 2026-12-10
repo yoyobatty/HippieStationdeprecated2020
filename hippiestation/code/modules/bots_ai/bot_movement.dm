@@ -1175,12 +1175,14 @@
 	var/tries = 0
 	var/door_waits = 0
 	var/clicked = FALSE
+	var/serial = pursuit_serial
 	while(tries++ < 6)
-		if(QDELETED(owner) || QDELETED(lost) || !isturf(lost.loc) || owner.incapacitated() || state == BOT_STATE_COMBAT)
+		// A new walk only waits a tick on busy_clearing (pursue()) and then walks the bot too, so this one stops as soon as there is one.
+		if(QDELETED(owner) || QDELETED(lost) || !isturf(lost.loc) || owner.incapacitated() || state == BOT_STATE_COMBAT || pursuit_serial != serial)
 			break
 		if(owner.Adjacent(lost))
 			human_pause(lost)
-			if(QDELETED(lost) || !owner.Adjacent(lost))
+			if(QDELETED(lost) || !owner.Adjacent(lost) || pursuit_serial != serial)
 				continue
 			owner.face_atom(lost)
 			owner.start_pulling(lost)
@@ -1407,10 +1409,17 @@
 	if(hauling_step && haul_load && owner.pulling != haul_load)
 		var/atom/movable/lost = haul_load
 		haul_load = null
-		if(go_back_for_load(lost))
-			schedule_step(BOT_STEP_WAIT) //hold of it again: on from where it is (the way is found again if it's off it)
-			return
+		var/serial = pursuit_serial
+		var/got_it = go_back_for_load(lost)
 		if(QDELETED(owner))
+			return
+		if(pursuit_serial != serial)
+			// Another walk began while it went back. That walk carries on by itself. This one used to stop it, and tell a step it was
+			// done with that it had let go.
+			bot_tally("walks begun while it went back for its load")
+			return
+		if(got_it)
+			schedule_step(BOT_STEP_WAIT) //hold of it again: on from where it is (the way is found again if it's off it)
 			return
 		bot_log(src, "let go of [lost] on the way - the walk stops here")
 		stop_pursuit()
@@ -1528,6 +1537,13 @@
 	if(!next_node)
 		finish_pursuit(TRUE) //beside it is as good as on it
 		return
+	// Into another room: a look into it first, as anybody does from the door. Its look round comes every few seconds, and a bot that
+	// opened an airlock on to a room open to space was in the room before it saw the hole, and walked on through (gym "atlas: the short
+	// way is through a room it can see is open to space").
+	if(length(GLOB.bot_hull_breaches) && next_node.loc != get_area(owner))
+		look_for_danger_signs() //foundation/atlas_seen.dm: one that sees a hole on the way drops this route and plans another
+		if(!current_path)
+			return
 	// An emitter that's come on across the way since this stroll was planned (bot_hazards.dm): it isn't worth it, and the
 	// next one's planned with the beam on the map.
 	if(beam_ahead(next_node))
@@ -1626,6 +1642,13 @@
 		// not just at the pre-picked destination - see grab_passing_tools() (bot_items.dm).
 		grab_passing_tools()
 		swat_passing_mice() //bot_human.dm - crew squash mice in passing (they chew cables)
+		// Either can take a moment (a reach, a few swings), and a tool picked up can finish the errand. If this walk was ended or
+		// replaced in that moment, the rest of this step isn't its to take.
+		if(QDELETED(owner))
+			return
+		if(pursuit_serial != expected_serial || pursuing_kind != expected_kind || pursue_target != expected_target)
+			bot_tally("walks ended or replaced while it grabbed or swatted something in passing")
+			return
 		// Same idea, security-flavored - see close_airlock_behind()'s own comment.
 		close_airlock_behind(left_turf)
 		var/stepped = get_dir(left_turf, get_turf(owner))

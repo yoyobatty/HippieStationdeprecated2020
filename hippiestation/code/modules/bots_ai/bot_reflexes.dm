@@ -112,6 +112,8 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	/// What was just knocked out of its hands, as weakrefs, and when.
 	var/list/knocked_away
 	var/knocked_away_at = 0
+	/// When somebody last landed a disarm on it, whatever came of it (species.dm)
+	var/last_disarmed_at = 0
 	/// What was in its hands the last time it could use them, as weakrefs, and whether it's been put down since.
 	var/list/hands_were
 	var/floored = FALSE
@@ -475,8 +477,10 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	if(!I)
 		LAZYREMOVE(knocked_away, ref)
 		return FALSE
-	if(!isturf(I.loc))
+	if(!isturf(I.loc) || LAZYACCESS(left_for_good, ref) > world.time) //put down on purpose and left (goals/limb_replacement.dm set_down_for_good())
 		LAZYREMOVE(knocked_away, ref)
+		if(isturf(I.loc))
+			return FALSE
 		var/mob/living/thief = bot_outermost_holder(I)
 		if(isliving(thief) && thief != owner && !bot_means_well(thief))
 			add_grudge(thief, 3)
@@ -499,7 +503,13 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 			return FALSE
 		// A weapon or a tool a step or three off goes back in the hand before anything else: an officer knocked flat by a nanosuit got up,
 		// went on with the arrest four tiles away, and left his energy gun on the floor where he fell. Anything less, or further, is let be.
-		if(get_dist(owner, I) > 3 || !worth_going_back_for(I) || owner.buckled || owner.pulledby || !(I in view(3, owner)))
+		// Off the list if it's left there, or the next thing knocked away never gets looked at. A traitor pushed off the kit its nanosuit
+		// had it drop never went back for its ID. Its backpack was ahead of the ID on the list, and a bag wasn't worth the walk (gym "pushed
+		// off its kit").
+		if(get_dist(owner, I) > 3 || !worth_going_back_for(I))
+			LAZYREMOVE(knocked_away, ref)
+			return FALSE
+		if(owner.buckled || owner.pulledby || !(I in view(3, owner)))
 			return FALSE
 		if(pursuing_kind != "follow" || pursue_target != I)
 			// No way to it from here (across a window, behind a door it can't open): left where it fell, not tried again every second
@@ -508,6 +518,10 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 				LAZYREMOVE(knocked_away, ref)
 				return FALSE
 		return TRUE
+	// While somebody keeps knocking things out of its hand, it only takes back what it could hit them with. A traitor took its spare
+	// insulated gloves back off the floor 21 times in three minutes, one disarm after another (batch assess1 run9).
+	if(world.time < last_disarmed_at + 5 SECONDS && !could_hit_back_with(I))
+		return FALSE
 	if(pursue_target == I)
 		stop_pursuit()
 	LAZYREMOVE(knocked_away, ref)
@@ -520,11 +534,15 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 /datum/bot_step/proc/own_item()
 	return null
 
-/// Worth a step or three back for, with somebody at it: a weapon, cuffs, a tool, an ID, the RPED, what the job's about.
+/// Worth a step or three back for, with somebody at it: a weapon, cuffs, a tool, an ID, the RPED, its bag or belt, what the job's about.
 /datum/bot_brain/proc/worth_going_back_for(obj/item/I)
 	if(bot_armed_bomb(I)) //bot_items.dm: a tank bomb set going is run from, not picked back up
 		return FALSE
-	return istype(I, /obj/item/gun) || istype(I, /obj/item/melee) || I.force >= 10 || istype(I, /obj/item/restraints) || istype(I, /obj/item/card/id) || istype(I, /obj/item/storage/part_replacer) || is_tool_or_toolbox(I) || I == current_goal?.target
+	return istype(I, /obj/item/gun) || istype(I, /obj/item/melee) || I.force >= 10 || istype(I, /obj/item/restraints) || istype(I, /obj/item/card/id) || istype(I, /obj/item/storage/part_replacer) || istype(I, /obj/item/storage/backpack) || istype(I, /obj/item/storage/belt) || is_tool_or_toolbox(I) || I == current_goal?.target
+
+/// A gun, a club, cuffs, a tool or anything that hits hard.
+/datum/bot_brain/proc/could_hit_back_with(obj/item/I)
+	return istype(I, /obj/item/gun) || istype(I, /obj/item/melee) || istype(I, /obj/item/restraints) || bot_weapon_force(I) >= 10 || is_tool_or_toolbox(I)
 
 /// Picks I back up, in hand again for a fight; if it didn't go, it's remembered a little longer.
 /datum/bot_brain/proc/take_back(obj/item/I)
@@ -539,7 +557,7 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	// The pickup pauses like a click does, and a busy server or a wander leg can carry the bot a tile off in that time: the item was
 	// struck off the list before the pause, so a missed grab meant the gun stayed on the floor for good (the "knocked flat" gym
 	// scenario failed that way under load). Still on the floor close by, it goes back on the list and is tried again.
-	if(!QDELETED(I) && isturf(I.loc) && owner && get_dist(owner, I) <= 3)
+	if(!QDELETED(I) && isturf(I.loc) && owner && get_dist(owner, I) <= 3 && !(LAZYACCESS(left_for_good, WEAKREF(I)) > world.time))
 		LAZYADD(knocked_away, WEAKREF(I))
 
 #undef BOT_GRUDGE_FADE

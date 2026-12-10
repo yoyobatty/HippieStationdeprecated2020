@@ -61,6 +61,8 @@ GLOBAL_VAR_INIT(hurt_sounds_enabled, FALSE)
 			target.w_uniform.add_fingerprint(user)
 		var/randomized_zone = ran_zone(user.zone_selected)
 		SEND_SIGNAL(target, COMSIG_HUMAN_DISARM_HIT, user, user.zone_selected)
+		if(target.bot_brain)
+			target.bot_brain.last_disarmed_at = world.time //bot_reflexes.dm: while this keeps up, it only takes back what it can hit back with
 		var/obj/item/bodypart/affecting = target.get_bodypart(randomized_zone)
 		var/randn = rand(1, 100)
 		if(randn <= 25)

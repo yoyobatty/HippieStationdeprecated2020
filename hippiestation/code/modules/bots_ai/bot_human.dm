@@ -202,12 +202,18 @@
 /// Its own card, held, with nowhere to wear it: no ID slot without a jumpsuit, and no PDA worn to put it in (card_back_in_pda()). Kept in
 /// hand, where a door or a machine reads it (allowed(): the active hand or the ID slot; a door swaps hands for it,
 /// swap_card_into_hand_for(), bot_doors.dm). In the bag it opens nothing: a gym engineer whose jumpsuit burnt away picked its ID back up,
-/// the pickup put it in the bag, and the APC wouldn't unlock to it (night 2026-12-06).
+/// the pickup put it in the bag, and the APC wouldn't unlock to it (night 2026-12-06). Its PDA with its card in counts too, since a door
+/// reads the card through it.
 /datum/bot_brain/proc/keeps_card_in_hand(obj/item/I)
-	var/obj/item/card/id/card = I
-	if(!istype(card) || !(card in owner.held_items) || owner.wear_id)
+	if(!I || !(I in owner.held_items) || owner.wear_id)
 		return FALSE
-	return card.registered_name == owner.real_name && !owner.can_equip(card, ITEM_SLOT_ID, TRUE, TRUE)
+	var/obj/item/card/id/card = I
+	if(istype(I, /obj/item/pda))
+		var/obj/item/pda/P = I
+		card = P.id
+	if(!istype(card))
+		return FALSE
+	return card.registered_name == owner.real_name && !owner.can_equip(I, ITEM_SLOT_ID, TRUE, TRUE)
 
 /// Puts a held item away - an equipment slot, the belt, backpack or pocket storage - never on the
 /// floor and never back into a hand. Returns TRUE if it left the hands.

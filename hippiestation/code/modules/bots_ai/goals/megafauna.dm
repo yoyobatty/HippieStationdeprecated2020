@@ -194,18 +194,21 @@ GLOBAL_VAR_INIT(bot_colossus_hunts, world.params["bot-colossus"] == "1")
 /// The boss it means to go after, and where it was last seen: one it saw or heard of, alive, on this level, not rested. `any_level`: one
 /// on a mining level wherever the bot is (the way back down after it, megafauna_errand()).
 /datum/bot_brain/proc/megafauna_to_hunt(any_level = FALSE)
+	var/list/stale
 	for(var/key in megafauna_seen)
 		var/list/seen = megafauna_seen[key]
 		var/mob/living/M = locate(key)
 		if(!istype(M) || M.stat == DEAD || world.time > seen[2] + BOT_MEGAFAUNA_MEMORY)
-			megafauna_seen -= key
-			return null //once round the list per look, to keep it short
+			LAZYADD(stale, key) //a dead one used to end the look there, and the live ones behind it waited for the next
+			continue
 		if(!bot_huntable_megafauna(M, src) || (any_level ? !is_mining_level(M.z) : M.z != owner.z) || LAZYACCESS(megafauna_rests, key) > world.time)
 			continue
 		if(gym_run && get_area(M) != get_area(owner))
 			continue
-		return M
-	return null
+		. = M
+		break
+	if(stale)
+		megafauna_seen -= stale
 
 /datum/bot_duty/megafauna_hunt
 	name = "hunting a megafauna"
@@ -824,12 +827,14 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		if(jaunter && !is_reserved_level(H.z) && world.time <= fight_started + fight_limit())
 			bot_log(bot, "MEGAFAUNA: jaunting out at [H.health] health, it at [boss.health]/[boss.maxHealth]")
 			bot.telemetry_event("megafauna", list("what" = "jaunt", "boss" = boss_name, "health" = H.health, "boss_health" = boss.health))
-			bot_tally("megafauna hunts jaunted out of")
 			if(bot.ready_in_hand(jaunter))
+				bot_tally("megafauna hunts jaunted out of")
 				jaunter.attack_self(H) //the wormhole opens beside it, and it walks in (try_move_adjacent())
-			step.stage = "jaunt"
-			jaunt_until = world.time + 5 SECONDS
-			return step.again(bot, 2)
+				step.stage = "jaunt"
+				jaunt_until = world.time + 5 SECONDS
+				return step.again(bot, 2)
+			// It didn't come to hand. It used to wait five seconds for a wormhole that never opened, stood beside the boss.
+			bot_log(bot, "MEGAFAUNA: the jaunter didn't come to hand, out on foot")
 		bot_log(bot, "MEGAFAUNA: backing off [boss_name] at [H.health] health, it at [boss.health]/[boss.maxHealth] ([shots] shots, [dodges] dodges)")
 		bot.telemetry_event("megafauna", list("what" = "retreat", "boss" = boss_name, "health" = H.health, "boss_health" = boss.health))
 		bot_tally("megafauna hunts broken off")

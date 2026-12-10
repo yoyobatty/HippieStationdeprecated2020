@@ -114,7 +114,7 @@ GLOBAL_VAR_INIT(bot_cores_off, world.params["bot-cores"] == "off")
 	if(length(cores) >= BOT_CORES_CARRIED || fighting_boss || state == BOT_STATE_COMBAT || in_mech())
 		return FALSE
 	for(var/obj/item/organ/regenerative_core/C in view(5, H))
-		if(C.inert || !isturf(C.loc) || bot_turf_is_deadly(get_turf(C)))
+		if(C.inert || !isturf(C.loc) || bot_turf_is_deadly(get_turf(C)) || boss_near(C, 9))
 			continue
 		if(!LAZYACCESS(cores_seen_at, REF(C)))
 			LAZYSET(cores_seen_at, REF(C), world.time)

@@ -205,9 +205,12 @@
 			pick_pursuit("no space suit to be had")
 			return FALSE
 		return assign_goal(new /datum/bot_goal/space_suit_up(U || owner))
-	if(!exploring_since)
+	var/first_go = !exploring_since
+	if(!assign_goal(new /datum/bot_goal/explore_ruin/space(R)))
+		return FALSE
+	if(first_go) //once the trip is on, as on Lavaland (goals/exploring.dm)
 		bot_say(owner, pick(";Going out on an EVA, gonna check out a ruin.", "Off out into space for a bit. Back soon.", ";Anyone want anything from out there? Heading to a space ruin."))
-	return assign_goal(new /datum/bot_goal/explore_ruin/space(R))
+	return TRUE
 
 // ---------------------------------------------------------------------------------------------
 // Suiting up

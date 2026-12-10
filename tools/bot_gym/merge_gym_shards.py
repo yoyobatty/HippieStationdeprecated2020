@@ -191,7 +191,8 @@ def main():
             took[r["name"]] = max(took.get(r["name"], 0), r["seconds"])
     if took:
         times.update(took)
-        tmp = TIMES_FILE + ".tmp"
+        # A tmp file of its own. Two gyms finishing at once wrote into the same one, and the times file came out broken.
+        tmp = "%s.%d.tmp" % (TIMES_FILE, os.getpid())
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump(times, f, indent=0, sort_keys=True)
         os.replace(tmp, TIMES_FILE)

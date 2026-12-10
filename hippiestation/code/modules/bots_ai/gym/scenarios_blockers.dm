@@ -1626,6 +1626,44 @@
 		qdel(box)
 	. = ..()
 
+/// Bot Shift gait1209 run1, Corey Ishikawa: cut off in a hallway with a trace of plasma in it, a doctor went for the nearest air every time,
+/// past the cut, and gave up 127 trips in two minutes. Here a room with plasma in the air, good air through a window close by, and more
+/// at the end of its own pocket through an airlock. Letters: p plasma in the air, k good air it can get to, q good air past the window.
+/datum/bot_scenario/blockers/air_it_can_get_to
+	name = "blockers: plasma in the air, the nearest air past a window, it goes for the air it can get to"
+	desc = "Plasma in the room's air, good air through a window a step away and more through an airlock at the far end. It gives up on the window's side once at most and walks through the airlock to the air."
+	time_limit = 45 SECONDS
+	layout = list(
+		"#######################",
+		"#kkkkkkkkk#ppppppp#qqq#",
+		"#kkkkkkkkkDppppppBWqqq#",
+		"#kkkkkkkkk#ppppppp#qqq#",
+		"#######################")
+
+/datum/bot_scenario/blockers/air_it_can_get_to/setup()
+	for(var/turf/open/T as anything in markers["p"] + markers["B"])
+		T.air.assert_gas(/datum/gas/plasma)
+		T.air.moles[/datum/gas/plasma] = 0.08 //0.08 kPa, over the 0.05 lungs take, and under it once the airlock lets it into the room beyond
+		T.air_update_turf()
+
+/datum/bot_scenario/blockers/air_it_can_get_to/make_goal()
+	return new /datum/bot_goal/seek_air
+
+/datum/bot_scenario/blockers/air_it_can_get_to/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/give_ups = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/seek_air"))
+			give_ups++
+	if(give_ups > 1)
+		fail_reason = "gave up on air [give_ups] times"
+		return BOT_GYM_FAIL
+	var/turf/open/here = get_turf(bot)
+	if(istype(here) && here.x < first_marker("D").x && brain.turf_air_is_breathable(here))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
 // ---------------------------------------------------------------------------------------------
 // An injector for somebody there's no way to
 // ---------------------------------------------------------------------------------------------
@@ -2443,6 +2481,91 @@
 /datum/bot_scenario/duty/crate_on_flaps_tile/release_run()
 	GLOB.bot_delivered_crates -= crate
 	return ..()
+
+/// Batch assess1 run5: a miner jaunted out of a drake fight with its jumpsuit burnt away put its PDA in the bag with its ID in it, and sat
+/// shut in a maintenance pocket for minutes.
+/datum/bot_scenario/duty/no_jumpsuit_card_in_bag
+	name = "blockers: no jumpsuit and its PDA in the bag, it takes the PDA out and gets through its own door"
+	desc = "Its jumpsuit's gone, so there's no ID slot, and its PDA with its ID in is in the bag. The door to the goal takes maintenance access, which its ID has. It takes the PDA out and holds it, and then the door opens to it."
+	duty_type = /datum/bot_duty/get_my_card_back
+	job = "Shaft Miner"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#B..D..G#",
+		"#########")
+	var/obj/item/pda/pda
+
+/datum/bot_scenario/duty/no_jumpsuit_card_in_bag/setup()
+	var/obj/machinery/door/airlock/A = locate() in first_marker("D")
+	A.req_access_txt = "12"
+	A.req_access = null
+
+/datum/bot_scenario/duty/no_jumpsuit_card_in_bag/post_spawn()
+	qdel(bot.w_uniform)
+	var/obj/item/card/id/C = new(bot)
+	C.access = list(ACCESS_MAINT_TUNNELS)
+	C.registered_name = bot.real_name
+	pda = new /obj/item/pda/shaftminer(bot)
+	C.forceMove(pda)
+	pda.id = C
+	if(!bot.equip_to_slot_if_possible(pda, ITEM_SLOT_BACKPACK, disable_warning = TRUE))
+		log_line("SETUP: no bag for the PDA")
+
+/// The duty while the PDA's in the bag, and once it's in hand, the walk through the door.
+/datum/bot_scenario/duty/no_jumpsuit_card_in_bag/issue_goal()
+	if(!(pda in bot.held_items))
+		return ..()
+	goal_attempts++
+	var/datum/bot_goal/gym_reach/G = new
+	G.target = first_marker("G")
+	log_line("issuing goal [G.type] (attempt [goal_attempts]/[max_goal_attempts])")
+	if(!brain.assign_goal(G))
+		log_line("assign_goal refused")
+
+/datum/bot_scenario/duty/no_jumpsuit_card_in_bag/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/airlock/A = locate() in first_marker("D")
+	if(!A || A.obj_integrity < A.max_integrity || A.obj_flags & EMAGGED || A.wires.is_cut(WIRE_POWER1))
+		fail_reason = "broke or hacked its own door"
+		return BOT_GYM_FAIL
+	return get_turf(bot) == first_marker("G") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/no_jumpsuit_card_in_bag/on_timeout()
+	fail_reason = (pda in bot.held_items) ? "held the PDA but never got through" : "left the PDA in the bag"
+	return BOT_GYM_FAIL
+
+/// Batch assess2 run9: an officer searching for somebody opened the morgue drawers either side of the aisle it stood in. The trays came out
+/// north and south of it, and it stood there with no way anywhere for nine minutes.
+/datum/bot_scenario/blockers/morgue_trays_round_it
+	name = "blockers: morgue trays rolled out either side of it in the aisle, it rolls one back in and goes"
+	desc = "The bot stands in a one-tile morgue aisle with a drawer's tray out in front of it and another behind. Sent up the aisle, it rolls the tray in front back into its drawer and walks on."
+	time_limit = 20 SECONDS
+	layout = list(
+		"#####",
+		"##G##",
+		"##.##",
+		"#M.##",
+		"##B##",
+		"#N.##",
+		"#####")
+	var/obj/structure/bodycontainer/morgue/ahead
+	var/obj/structure/bodycontainer/morgue/behind
+
+/datum/bot_scenario/blockers/morgue_trays_round_it/setup()
+	ahead = new(first_marker("M"))
+	ahead.setDir(EAST)
+	behind = new(first_marker("N"))
+	behind.setDir(EAST)
+
+/datum/bot_scenario/blockers/morgue_trays_round_it/post_spawn()
+	ahead.open()
+	behind.open()
+
+/datum/bot_scenario/blockers/morgue_trays_round_it/on_timeout()
+	fail_reason = "still boxed in, [get_dist(bot, first_marker("G"))] tiles from the goal"
+	return BOT_GYM_FAIL
 
 /// A cook cut off from the kitchen by a breach went back to cooking as each two-minute rest of "no way in there" ran out, gave up again at
 /// once, and again: seven times in 18 minutes (Bot Shift blockers9 run6, Bailey Rourke; run2, Corey Ishikawa, shut in by a fire). The same

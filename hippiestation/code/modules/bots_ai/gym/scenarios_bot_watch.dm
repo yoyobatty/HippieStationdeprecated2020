@@ -432,6 +432,35 @@ GLOBAL_VAR_INIT(bot_gym_watch_scale_was, 1)
 	log_line("[inside] stroll\s about the room, [failed] to places it had no way to")
 	return BOT_GYM_PASS
 
+/// Batch assess2 run10, Jo Sandoval: let out of a room, the bot came back into it (away from the supermatter's radiation). Its strolls
+/// kept out of the room it had been let out of for three minutes, and that was every stroll it had.
+/datum/bot_scenario/bot_watch/found/shut_in_strolls/back_in
+	name = "watch found: back in the room it was let out of a moment ago, a bot strolls about in it, not stood still for three minutes"
+	desc = "As the shut-in room above, with the bot let out of this room a minute ago and back in it. It strolls about the room."
+
+/datum/bot_scenario/bot_watch/found/shut_in_strolls/back_in/post_spawn()
+	..()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	brain.let_out_of = list()
+	for(var/turf/open/T in range(4, bot))
+		if(T.x < A.x)
+			brain.let_out_of[T] = TRUE
+	brain.let_out_of_until = world.time + 2 MINUTES
+	brain.let_out_at = world.time - 1 MINUTES
+
+/datum/bot_scenario/bot_watch/found/shut_in_strolls/back_in/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/inside = 0
+	for(var/line in transcript)
+		if(findtext(line, "shut in here"))
+			inside++
+	return inside >= 2 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/bot_watch/found/shut_in_strolls/back_in/on_timeout()
+	fail_reason = "stood still, no strolls about the room"
+	return BOT_GYM_FAIL
+
 /// Bot Shift watch4 run1 and run10, flagged bad_air_no_tank 51 times and shut_in 37: a traitor opened a plasma canister in a hallway and a
 /// thin haze, 0.05 to 0.3 kPa, spread over half the station in patches. Bots on their tanks dropped their work to "get out", turned down
 /// every job in it ("somewhere I can't breathe and I'm not suited up", mask on and valve open), and shut the valve on each good tile and

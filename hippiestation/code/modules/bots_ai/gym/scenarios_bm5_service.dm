@@ -533,3 +533,42 @@
 		fail_reason = "found [where || "no source"] for one more soybean, not the one on the far table"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Batch assess2 run1, Nico Faulkner: the same with a carton of milk for a cheese wheel. Hands full, the cook laid the milk on the prep table,
+/// the plan still wanted more milk, and the nearest carton to fetch was the one it had just laid: 37 times in five minutes.
+/datum/bot_scenario/kitchen/prep_table_not_a_source/milk
+	name = "kitchen engine: more milk is fetched from elsewhere, not taken back off the prep table the carton was laid on"
+	desc = "A carton of milk stands on the prep table and another on the far table. Asked where it'd get more milk from, the cook goes for the far one: the one on the prep table is already counted for the dish."
+
+/datum/bot_scenario/kitchen/prep_table_not_a_source/milk/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 2 SECONDS)
+		return BOT_GYM_PENDING
+	var/obj/structure/table/prep = brain.find_prep_table()
+	if(!prep)
+		fail_reason = "no prep table found in the arena"
+		return BOT_GYM_FAIL
+	var/obj/item/laid = new /obj/item/reagent_containers/food/condiment/milk(prep.loc)
+	var/obj/item/far
+	for(var/turf/T in markers["q"])
+		far = new /obj/item/reagent_containers/food/condiment/milk(T)
+		break
+	if(!far)
+		fail_reason = "no far table"
+		return BOT_GYM_FAIL
+	var/turf/beside = get_step(prep, WEST)
+	if(beside && !beside.density)
+		bot.forceMove(beside)
+	brain.kitchen_census_time = 0 //the census is cached: look again with the two cartons down
+	var/datum/bot_cook_source/S = brain.engine_source_for_fluid(/datum/reagent/consumable/milk, prep)
+	var/atom/where = S?.where
+	qdel(laid)
+	qdel(far)
+	if(where == laid)
+		fail_reason = "would fetch the milk off the prep table it's already counted on"
+		return BOT_GYM_FAIL
+	if(where != far)
+		fail_reason = "found [where || "no source"] for more milk, not the carton on the far table"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

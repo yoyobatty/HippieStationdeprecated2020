@@ -56,7 +56,7 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	var/datum/bot_brain/b
 	/// What it's about: "gossip", "joke", "complain", "about", "work", "opinion" or "plan".
 	var/topic
-	/// list(list(1 or 2, line)): who says what, in order
+	/// list(list(1 or 2, line, callback or null)): who says what, in order, and what happens once each line is said
 	var/list/script = list()
 	/// How far through the script it is.
 	var/beat = 0
@@ -83,12 +83,13 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	a = null
 	b = null
 	fact = null
+	script = null //its callbacks can point back at the thread
 	return ..()
 
-/// Adds a line to the script: `who` is 1 for the one who started it, 2 for the other.
-/datum/bot_thread/proc/add(who, line)
+/// Adds a line to the script: `who` is 1 for the one who started it, 2 for the other. `then` runs once the line has been said.
+/datum/bot_thread/proc/add(who, line, datum/callback/then)
 	if(line)
-		script += list(list(who, line))
+		script += list(list(who, line, then))
 
 /// Starts a conversation with another bot standing by, if they're both free for it. TRUE if one started.
 /datum/bot_brain/proc/start_thread(mob/living/carbon/human/company)
@@ -137,9 +138,8 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 			var/list/J = bot_fresh_pick(a, GLOB.bot_jokes)
 			add(1, pick("Heard a good one. ", "Okay, okay. ", "") + J[1])
 			add(2, b.mood_pick(list("Go on.", "What?", "Ha, what?"), list("Go on.", "Dunno, what?", "What?"), list("I'm going to regret asking. What?", "...What.", "Get on with it.")))
-			add(1, J[2])
+			add(1, J[2], CALLBACK(src, PROC_REF(joke_told)))
 			add(2, b.mood_pick(list("Hahaha.", "Ha! Good one.", "lol"), list("Ha.", "That's terrible.", "lol"), list("...I'm leaving.", "Awful.", "Wow.")))
-			a.last_joke_at = world.time
 			return TRUE
 		if("complain")
 			var/list/C = bot_fresh_pick(a, GLOB.bot_complaints)
@@ -173,10 +173,11 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 			var/mine = a.regard_of(subject)
 			var/theirs = b.regard_of(subject)
 			var/why = LAZYACCESS(a.regard_why, subject.real_name)
+			var/datum/callback/heard = CALLBACK(src, PROC_REF(heard_opinion), WEAKREF(subject), mine > 0 ? 0.5 : -0.75, "[a.owner.first_name()] says [why ? bot_why_line(why) : "so"]")
 			if(mine > 0)
-				add(1, pick("[them]'s alright, you know.", "Have you met [them]? Good sort.") + (why ? " [capitalize(bot_why_line(why))]." : ""))
+				add(1, pick("[them]'s alright, you know.", "Have you met [them]? Good sort.") + (why ? " [capitalize(bot_why_line(why))]." : ""), heard)
 			else
-				add(1, pick("Have you had to deal with [them]?", "[them]'s a nightmare.", "Watch out for [them].") + (why ? " [capitalize(bot_why_line(why))]." : ""))
+				add(1, pick("Have you had to deal with [them]?", "[them]'s a nightmare.", "Watch out for [them].") + (why ? " [capitalize(bot_why_line(why))]." : ""), heard)
 			if((mine > 0) == (theirs > 0) && abs(theirs) >= 1)
 				add(2, mine > 0 ? pick("Yeah, [them]'s alright.", "Agreed.") : pick("Ugh, tell me about it.", "Yeah, [them]'s a pain.", "Don't get me started."))
 			else if(abs(theirs) >= 1)
@@ -184,19 +185,33 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 				add(1, pick("Each to their own.", "Your call.", "Just saying."))
 			else
 				add(2, pick("Don't really know them.", "Huh. I'll keep that in mind.", "Noted."))
-			b.feel(subject, mine > 0 ? 0.5 : -0.75, "[a.owner.first_name()] says [why ? bot_why_line(why) : "so"]")
 			return TRUE
 		if("plan")
 			add(1, pick("Bar after this?", "Fancy a drink later?", "Want to grab something to eat?", "Break soon? I'm starving."))
 			if(b.will_hang_out_with(a.owner))
-				add(2, pick("Sure, why not.", "Go on then.", "Yeah, I could do with a break.", "You're buying."))
+				add(2, pick("Sure, why not.", "Go on then.", "Yeah, I could do with a break.", "You're buying."), CALLBACK(src, PROC_REF(break_agreed)))
 				add(1, pick("Meet you there.", "Great.", "Nice."))
-				addtimer(CALLBACK(a, TYPE_PROC_REF(/datum/bot_brain, plan_a_break), WEAKREF(b.owner)), 12 SECONDS) //bot_hangouts.dm
 			else
 				add(2, pick("Can't, too much on.", "Maybe later.", "Not today.", "I'm good, thanks."))
 				add(1, pick("Fair enough.", "Suit yourself.", "Another time."))
 			return TRUE
 	return FALSE
+
+/// The other one takes on what it's been told about somebody.
+/datum/bot_thread/proc/heard_opinion(datum/weakref/subject_ref, amount, why)
+	var/mob/living/subject = subject_ref?.resolve()
+	if(subject && b)
+		b.feel(subject, amount, why)
+
+/// For the "lol" a while after (bot_banter.dm).
+/datum/bot_thread/proc/joke_told()
+	if(a)
+		a.last_joke_at = world.time
+
+/// The other one said yes to a break together.
+/datum/bot_thread/proc/break_agreed()
+	if(a && b)
+		addtimer(CALLBACK(a, TYPE_PROC_REF(/datum/bot_brain, plan_a_break), WEAKREF(b.owner)), 8 SECONDS) //bot_hangouts.dm
 
 /// Gossip, with a question about it and the answer.
 /datum/bot_thread/proc/gossip_script(datum/bot_fact/F)
@@ -259,10 +274,10 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	var/datum/bot_brain/speaker = L[1] == 1 ? a : b
 	var/line = L[2]
 	var/wait = bot_typing_time(line) + (beat == 1 ? 0 : rand(5, 15))
-	addtimer(CALLBACK(src, PROC_REF(say_line), speaker, line), wait)
+	addtimer(CALLBACK(src, PROC_REF(say_line), speaker, line, L[3]), wait)
 
 /// Says the next line. A line that's kept back (bot_say()) ends the conversation: the other would be answering nothing.
-/datum/bot_thread/proc/say_line(datum/bot_brain/speaker, line)
+/datum/bot_thread/proc/say_line(datum/bot_brain/speaker, line, datum/callback/then)
 	if(QDELETED(src) || !still_talking())
 		qdel(src)
 		return
@@ -276,6 +291,9 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	if(beat == 1 && fact)
 		a.told_fact(fact, b.owner)
 	speaker.chatted_with(listener.owner)
+	// What a line changes only happens once it's been said. A listener who walked off before a word was said used to have
+	// changed its mind about somebody already, and could be sent on a break it never agreed to.
+	then?.Invoke()
 	next_line()
 
 /// Both still up and about, not fighting or turned, within BOT_THREAD_RANGE of each other, and it's under two minutes.

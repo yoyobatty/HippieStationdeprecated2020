@@ -63,11 +63,28 @@ def report(directory, compare):
     print(f"Pathfinding per shift: {search['searches'] // count} searches, {search['turfs'] // count} turfs, "
           f"{search['failed'] // count} failed.")
 
-    failed_runs = [data for data in runs if data["failures"]]
-    if failed_runs or missing:
-        print(f"\nFAILED SHIFTS: {len(failed_runs)} of {count}" + (f", and no results from {', '.join(missing)}" if missing else ""))
-        for data in failed_runs:
-            print(f"  {data['run']}: {data['failures']} failure(s) ({data.get('map')}) - {data['path']}/summary.txt")
+    # A shift's failures count every death and every department check not met as well, and 11 of 12 shifts were FAILED on that
+    # (gait1209: 30 deaths, the traitor check 10 times). Those have their own lines below. What's listed here is what's broken:
+    # runtimes, bot exceptions, and bots frozen or looking robotic.
+    def broken(data):
+        found = [f"{len(data['runtimes'])} runtime(s)"] if data.get("runtimes") else []
+        if data.get("bot_exceptions"):
+            found.append(f"{len(data['bot_exceptions'])} bot exception(s)")
+        for member in data.get("members", []):
+            found += [f"{member.get('name')}: {problem[:80]}" for problem in member.get("problems", []) if not problem.startswith("died")]
+        return found
+    broken_runs = [(data, broken(data)) for data in runs]
+    broken_runs = [(data, found) for data, found in broken_runs if found]
+    if broken_runs or missing:
+        print(f"\nBROKEN SHIFTS: {len(broken_runs)} of {count}" + (f", and no results from {', '.join(missing)}" if missing else ""))
+        for data, found in broken_runs:
+            more = f"; and {len(found) - 4} more" if len(found) > 4 else ""
+            print(f"  {data['run']} ({data.get('map')}): " + "; ".join(found[:4]) + more)
+    else:
+        print("\nBROKEN SHIFTS: none")
+    died = [member for data in runs for member in data.get("members", []) if member.get("died_at") is not None]
+    shifts_with_deaths = sum(1 for data in runs if any(member.get("died_at") is not None for member in data.get("members", [])))
+    print(f"Deaths: {len(died)} in all, in {shifts_with_deaths} shifts (death_story.py tells each).")
 
     checks = collections.defaultdict(collections.Counter)
     details = collections.defaultdict(list)

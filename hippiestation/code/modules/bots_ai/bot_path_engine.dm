@@ -233,6 +233,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 	var/mob/living/carbon/human/H = caller
 	var/space_ok = istype(H) && H.bot_brain && H.bot_brain.may_cross_space()
 	var/list/trapdoors
+	var/list/caving
 	var/list/field_turfs
 	var/list/generator_turfs
 	var/list/hazards
@@ -264,6 +265,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 			// the turf lists, only when there's anything in them (mostly there isn't): the hazards are a new list every few seconds,
 			// and one kept from before a yield told the station picture a new hazard tile was open floor
 			trapdoors = length(GLOB.bot_open_trapdoors) ? GLOB.bot_open_trapdoors : null
+			caving = length(GLOB.bot_caving_turfs) ? GLOB.bot_caving_turfs : null
 			field_turfs = length(GLOB.bot_field_turfs) ? GLOB.bot_field_turfs : null
 			generator_turfs = length(GLOB.bot_field_generator_turfs) ? GLOB.bot_field_generator_turfs : null
 			hazards = length(GLOB.bot_hazard_turfs) ? GLOB.bot_hazard_turfs : null
@@ -291,7 +293,7 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 		for(var/i in 1 to length(out))
 			var/turf/T = out[i]
 			var/bits = 0
-			var/listed = (trapdoors && trapdoors[T]) || (field_turfs && field_turfs[T]) || (generator_turfs && generator_turfs[T] && bot_turf_has_active_field(T))
+			var/listed = (trapdoors && trapdoors[T]) || (caving && caving[T]) || (field_turfs && field_turfs[T]) || (generator_turfs && generator_turfs[T] && bot_turf_has_active_field(T))
 			var/blocked = T.density || listed
 			// space, the deadly kinds of floor (bot_turf_is_deadly()) and pools, in one look at the type
 			var/special = !blocked && special_types[T.type]

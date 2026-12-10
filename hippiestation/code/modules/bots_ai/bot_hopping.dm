@@ -525,12 +525,14 @@ GLOBAL_VAR(bot_power_out_drill)
 	if(own && C.scan == own)
 		C.eject_id_scan(owner)
 		return TRUE
+	// A card with nowhere to go stays in hand, and that's the end of the clicks. Each try used to count as a click made, and a HoP with
+	// its bag full tried to put the other card away every half second for three minutes, till the goal went quiet and the transfer was
+	// given up (14 to 20 times a batch, assess2).
 	if(own && (own in owner.held_items))
 		wear_card(own)
-		return TRUE
+		return !(own in owner.held_items)
 	if(other && (other in owner.held_items))
-		put_away(other)
-		return TRUE
+		return put_away(other)
 	return FALSE
 
 /datum/bot_step/hand_back_card
@@ -601,8 +603,34 @@ GLOBAL_VAR(bot_power_out_drill)
 /datum/bot_duty/get_my_card_back/try_start(datum/bot_brain/bot)
 	if(bot.gone_loud()) //goals/robust.dm: no name to keep up
 		return FALSE
+	if(bot.state == BOT_STATE_WANDER && !bot.owner.incapacitated() && !bot.owner.handcuffed)
+		var/obj/item/bagged = bot.own_card_in_bag()
+		if(bagged && bot.ready_in_hand(bagged))
+			bot_log(bot, "took [bagged] out of the bag, with no jumpsuit to wear it on")
+			return FALSE
 	var/obj/item/card/id/card = bot.my_card_to_fetch()
 	return card ? bot.assign_goal(new /datum/bot_goal/take_item/exact/my_card(card)) : FALSE
+
+/// Its own card in its bag, by itself or in its PDA, with no jumpsuit to wear it on and nothing in hand a door reads. In the bag it opens
+/// nothing. A miner jaunted out of a drake fight with its jumpsuit burnt away, put its PDA in the bag with the ID still in it, and sat shut
+/// in a maintenance pocket for minutes asking the HoP for a new one (batch assess1 run5, Jo Sandoval).
+/datum/bot_brain/proc/own_card_in_bag()
+	if(owner.wear_id || owner.w_uniform || route_card())
+		return null
+	var/list/carried = owner.GetAllContents()
+	var/obj/item/found
+	for(var/obj/item/pda/P in carried)
+		if(P.id?.registered_name == owner.real_name)
+			found = P
+			break
+	if(!found)
+		for(var/obj/item/card/id/card in carried)
+			if(card.registered_name == owner.real_name && !istype(card.loc, /obj/item/pda))
+				found = card
+				break
+	if(!found || owner.can_equip(found, ITEM_SLOT_ID, TRUE, TRUE)) //one it can wear isn't this
+		return null
+	return found
 
 /datum/bot_goal/take_item/exact/my_card
 	doing = "getting my ID back"

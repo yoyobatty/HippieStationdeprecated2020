@@ -209,5 +209,6 @@ GLOBAL_LIST_INIT(bot_personal_objective_lines, list(
 	goal.lawful = TRUE
 	if(!assign_goal(goal))
 		return FALSE
-	bot_say(owner, line[2])
+	if(someone_to_talk_to()) //bot_chatter.dm. Said to nobody, "I need a screwdriver." was a tell (Bot Shift gait1209: 26 times).
+		bot_say(owner, line[2])
 	return TRUE

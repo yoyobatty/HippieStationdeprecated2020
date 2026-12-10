@@ -58,6 +58,8 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 	var/list/doorways = list()
 	/// How long the survey took, ms of CPU (without the waits)
 	var/atlas_cpu_ms = 0
+	/// Surveys finished on this level, to tell whether another finished while a buffered one waited (atlas_survey())
+	var/surveys_done = 0
 
 /// A stretch of floor you can walk round without opening a door
 /datum/atlas_space
@@ -298,7 +300,7 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 	M.atlas_survey(max(1, x1 - 1), max(1, y1 - 1), min(world.maxx, x2 + 1), min(world.maxy, y2 + 1), FALSE)
 
 /// Reads the tiles of a block, then works out its spaces and doorways afresh (a space reaching into the block from outside is redone whole)
-/datum/tactical_map/proc/atlas_survey(x1, y1, x2, y2, waits)
+/datum/tactical_map/proc/atlas_survey(x1, y1, x2, y2, waits, buffered = FALSE)
 	var/cpu_started = TICK_USAGE_REAL
 	var/cpu = 0
 	var/size = world.maxx * world.maxy
@@ -307,12 +309,18 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 		tile_edges = new /list(size)
 		space_of = new /list(size)
 		tile_area = new /list(size)
+	// A resurvey of a built level is worked out in a copy and swapped in once the floods are done. Mid-survey the live one had the block's
+	// tiles at 0 and the spaces gone from it nulled, for the seconds a Lavaland resurvey takes (the mining shuttle docking): any bot that
+	// looked then saw no room there. Not the first build: a gym arena surveyed meanwhile would be lost at the swap.
+	var/list/sp = buffered ? space_of.Copy() : space_of
+	var/done_before = surveys_done
 	var/maxx = world.maxx
 	var/list/edge_doors = list()
 	var/list/full_doors = list()
 	var/list/firelocks = list()
 	var/list/redo = list() //tile indexes to flood from
 	var/list/gone = list() //spaces surveyed again
+	var/list/made = list() //spaces worked out here
 	// 1: what each tile is
 	for(var/y in y1 to y2)
 		for(var/x in x1 to x2)
@@ -359,10 +367,10 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 			tile_kind[i] = kind
 			tile_edges[i] = edges
 			tile_area[i] = T.loc
-			var/old = space_of[i]
+			var/old = sp[i]
 			if(old)
 				gone |= old //a list of space numbers: gone[old] indexed a plain list by number, out of bounds on any block surveyed twice
-			space_of[i] = 0
+			sp[i] = 0
 			if(kind == ATLAS_FLOOR)
 				redo += i
 		if(waits)
@@ -375,9 +383,80 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 		if(!S)
 			continue
 		for(var/i in S.tiles)
-			if(space_of[i] == n)
-				space_of[i] = 0
+			if(sp[i] == n)
+				sp[i] = 0
 				redo += i
+	// 2: the spaces, by floods over the numbers
+	var/list/step_of = list(maxx, -maxx, 1, -1) //NORTH, SOUTH, EAST, WEST
+	var/list/dirs = list(NORTH, SOUTH, EAST, WEST)
+	var/maxy = world.maxy
+	for(var/start in redo)
+		if(sp[start] || tile_kind[start] != ATLAS_FLOOR)
+			continue
+		var/datum/atlas_space/S = new
+		S.z = z
+		spaces += S
+		S.id = length(spaces)
+		made += S
+		sp[start] = S.id
+		var/list/queue = S.tiles
+		queue += start
+		var/at = 1
+		while(at <= length(queue))
+			var/i = queue[at++]
+			var/x = ((i - 1) % maxx) + 1
+			var/y = round((i - 1) / maxx) + 1
+			var/area/A = tile_area[i]
+			S.areas[A] = (S.areas[A] || 0) + 1
+			var/near_space = FALSE
+			for(var/k in 1 to 4)
+				var/d = dirs[k]
+				if((d == NORTH && y >= maxy) || (d == SOUTH && y <= 1) || (d == EAST && x >= maxx) || (d == WEST && x <= 1))
+					continue
+				var/j = i + step_of[k]
+				var/kind = tile_kind[j]
+				if(kind == ATLAS_VOID)
+					near_space = TRUE
+					continue
+				if(kind != ATLAS_FLOOR || sp[j])
+					continue
+				if((tile_edges[i] & d) || (tile_edges[j] & REVERSE_DIR(d)))
+					continue
+				sp[j] = S.id
+				queue += j
+			if(near_space)
+				S.exposed++
+			if(waits && !(at % 500))
+				cpu += TICK_USAGE_REAL - cpu_started
+				CHECK_TICK
+				cpu_started = TICK_USAGE_REAL
+		var/best = 0
+		for(var/area/A as anything in S.areas)
+			if(S.areas[A] > best)
+				best = S.areas[A]
+				S.main_area = A
+	if(sp != space_of)
+		if(surveys_done == done_before)
+			space_of = sp
+		else
+			// Another survey finished while this one waited (a Bot Gym arena, atlas_survey_block()). Swapped in whole, this copy would undo
+			// that one's work. Only the tiles this survey worked out go back.
+			var/list/live = space_of
+			for(var/y in y1 to y2)
+				for(var/x in x1 to x2)
+					var/i = (y - 1) * maxx + x
+					live[i] = sp[i]
+			for(var/i in redo)
+				live[i] = sp[i]
+			for(var/datum/atlas_space/S as anything in made)
+				for(var/i in S.tiles)
+					live[i] = sp[i]
+	surveys_done++
+	// The spaces gone, retired now the new ones are in: nothing below waits
+	for(var/n in gone)
+		var/datum/atlas_space/S = spaces[n]
+		if(!S)
+			continue
 		for(var/datum/atlas_doorway/W as anything in S.doorways)
 			if(!QDELETED(W.door) && W.door.z == z && !(W.door in full_doors) && !(W.door in edge_doors)) //not one gone off with its shuttle: its tile here is somewhere else now
 				if(W.edge_dir)
@@ -399,54 +478,6 @@ GLOBAL_LIST_EMPTY(atlas_hint_danger)
 			W.not_a_way = TRUE
 		S.doorways.Cut()
 		spaces[n] = null
-	// 2: the spaces, by floods over the numbers
-	var/list/step_of = list(maxx, -maxx, 1, -1) //NORTH, SOUTH, EAST, WEST
-	var/list/dirs = list(NORTH, SOUTH, EAST, WEST)
-	var/maxy = world.maxy
-	for(var/start in redo)
-		if(space_of[start] || tile_kind[start] != ATLAS_FLOOR)
-			continue
-		var/datum/atlas_space/S = new
-		S.z = z
-		spaces += S
-		S.id = length(spaces)
-		space_of[start] = S.id
-		var/list/queue = S.tiles
-		queue += start
-		var/at = 1
-		while(at <= length(queue))
-			var/i = queue[at++]
-			var/x = ((i - 1) % maxx) + 1
-			var/y = round((i - 1) / maxx) + 1
-			var/area/A = tile_area[i]
-			S.areas[A] = (S.areas[A] || 0) + 1
-			var/near_space = FALSE
-			for(var/k in 1 to 4)
-				var/d = dirs[k]
-				if((d == NORTH && y >= maxy) || (d == SOUTH && y <= 1) || (d == EAST && x >= maxx) || (d == WEST && x <= 1))
-					continue
-				var/j = i + step_of[k]
-				var/kind = tile_kind[j]
-				if(kind == ATLAS_VOID)
-					near_space = TRUE
-					continue
-				if(kind != ATLAS_FLOOR || space_of[j])
-					continue
-				if((tile_edges[i] & d) || (tile_edges[j] & REVERSE_DIR(d)))
-					continue
-				space_of[j] = S.id
-				queue += j
-			if(near_space)
-				S.exposed++
-			if(waits && !(at % 500))
-				cpu += TICK_USAGE_REAL - cpu_started
-				CHECK_TICK
-				cpu_started = TICK_USAGE_REAL
-		var/best = 0
-		for(var/area/A as anything in S.areas)
-			if(S.areas[A] > best)
-				best = S.areas[A]
-				S.main_area = A
 	for(var/obj/machinery/door/firedoor/F as anything in firelocks)
 		var/datum/atlas_space/S = atlas_space_index(ATLAS_INDEX(F))
 		if(S)
