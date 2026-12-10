@@ -40,6 +40,71 @@
 		return BOT_GYM_PENDING
 	return BOT_GYM_PASS
 
+/// As the officer above, with the path finder as busy as in a full gym: every one of its slots held for five seconds from when the officer
+/// first sees the body. In the night's tenth full gym the way to the body took two and a half seconds to work out, and the officer walked
+/// on to the end of its errand meanwhile (see_to_body()). The slots are the whole server's, so it runs on its own.
+/datum/bot_scenario/body_found/officer_busy/crowded
+	name = "bodies: an officer on an errand comes across a body with the path finder busy, it stops for the body, not walk on past it"
+	desc = "As the officer on an errand who comes across a body, but the path finder's slots are all taken for five seconds from the moment it does, as in a crowded full gym. It stops for the body there and then, and brings it to Medbay once the way's worked out."
+	station_wide = TRUE //it holds every path finder slot on the server
+	layout = list(
+		"##############",
+		"#B..K......G.#",
+		"#M...........#",
+		"##############",
+		"#h############",
+		"##############")
+	/// SSpathfinder.mobs slots it holds, and till when
+	var/list/held_slots
+	var/hold_until = 0
+
+/datum/bot_scenario/body_found/officer_busy/crowded/post_spawn()
+	..()
+	body.forceMove(first_marker("h")) //walled in out of sight till the walk has its route
+	brain.bodies_seen = null
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(crowd_in))
+
+/// On its first step: check() comes round once a second at best, and a busy server's gym let the officer reach the far end first.
+/datum/bot_scenario/body_found/officer_busy/crowded/proc/crowd_in()
+	SIGNAL_HANDLER
+	UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
+	INVOKE_ASYNC(src, PROC_REF(hold_slots)) //getfree() can sleep
+
+/datum/bot_scenario/body_found/officer_busy/crowded/proc/hold_slots()
+	hold_until = world.time + 5 SECONDS
+	held_slots = list()
+	var/datum/flowcache/slots = SSpathfinder.mobs
+	while(slots.run < slots.lcount)
+		held_slots += slots.getfree(bot)
+	body.forceMove(first_marker("K"))
+	log_line("holding all [length(held_slots)] path finder slots for five seconds, the body [get_dist(bot, body)] tiles off")
+	brain.look_round_the_room() //the look keep_an_eye_out() takes, now and not at check()'s next turn
+
+/datum/bot_scenario/body_found/officer_busy/crowded/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(hold_until && world.time >= hold_until)
+		let_slots_go()
+	if(hold_until && get_dist(bot, body) <= 4)
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, look_round_the_room)) //its search can wait out the hold, and the judging doesn't
+	if(get_dist(body, first_marker("M")) > 1 || bot.pulling == body)
+		if(get_dist(bot, first_marker("G")) <= 1 && bot.pulling != body)
+			fail_reason = "walked past the body to where it was going"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/body_found/officer_busy/crowded/proc/let_slots_go()
+	for(var/l in held_slots)
+		SSpathfinder.mobs.found(l)
+	held_slots = null
+
+/datum/bot_scenario/body_found/officer_busy/crowded/release_run()
+	if(bot)
+		UnregisterSignal(bot, COMSIG_MOVABLE_MOVED)
+	let_slots_go()
+	return ..()
+
 // ---------------------------------------------------------------------------------------------
 // A new ID (bot_hopping.dm consider_new_id())
 // ---------------------------------------------------------------------------------------------

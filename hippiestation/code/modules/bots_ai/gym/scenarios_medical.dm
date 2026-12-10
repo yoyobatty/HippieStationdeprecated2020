@@ -241,6 +241,18 @@
 		return BOT_GYM_PENDING
 	return BOT_GYM_PASS
 
+/datum/bot_scenario/patient/cloning/on_timeout()
+	var/mob/living/carbon/human/clone = patient_brain?.owner
+	if(!clone || clone == patient)
+		fail_reason = "no clone came out"
+	else if(!isturf(clone.loc))
+		fail_reason = "the clone's still in [clone.loc]"
+	else if(clone.stat != CONSCIOUS)
+		fail_reason = "the clone's out but not awake ([clone.stat])"
+	else
+		fail_reason = "the clone's up without its [clone.wear_id != patient_id ? "ID" : ""][clone.wear_id != patient_id && !clone.w_uniform ? " or " : ""][!clone.w_uniform ? "jumpsuit" : ""] (ID [patient_id ? "in [patient_id.loc]" : "gone"]), on [patient_brain.current_goal ? patient_brain.current_goal.type : "no goal"]"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/patient/poisoned
 	name = "doctor gives a poisoned patient charcoal from the toxin kit"
 	desc = "The patient has 40 toxin damage, what radiation sickness does, and not a scratch. The doctor feeds them a charcoal pill out of the pill bottle in its bag. Doctors used to see to brute and burn and nothing else: 21 of a crew died of radiation in one shift."
@@ -393,6 +405,138 @@
 		fail_reason = "set about shocking back somebody with no blood to live on"
 		return BOT_GYM_FAIL
 	return world.time > start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/revive/poisoned
+	name = "doctor leaves somebody dead with a lethal injection still in them to the cloner"
+	desc = "Just dead, with the execution syringe's poisons still in them. Nothing in a dead body is used up, and the paddles brought a murderer back twice in a minute to die again of it."
+	time_limit = 15 SECONDS
+
+/datum/bot_scenario/revive/poisoned/post_spawn()
+	..()
+	patient.reagents.add_reagent_list(list(/datum/reagent/toxin/plasma = 15, /datum/reagent/toxin/formaldehyde = 15, /datum/reagent/toxin/cyanide = 10))
+
+/datum/bot_scenario/revive/poisoned/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.pulling == patient || (locate(/obj/item/twohanded/shockpaddles) in bot.held_items) || bot_transcript_said("bot_strategy/revive"))
+		fail_reason = "set about shocking back somebody [patient.bot_executed ? "put to death" : "still full of poison"]"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/revive/poisoned/executed
+	name = "doctor leaves somebody Security put to death where they lie"
+	desc = "Just dead, put to death by Security, and nothing in them. The sentence was death."
+
+/datum/bot_scenario/revive/poisoned/executed/post_spawn()
+	patient = stand_in(first_marker("C"), "Pat Patient")
+	patient.adjustOxyLoss(200)
+	patient.death()
+	patient.bot_executed = TRUE
+
+/// Bot Shift night5 run12, Skyler Voss: at -67 from suffocation, put in a sleeper three tiles from a cold cryo cell with cryoxadone in it.
+/// Below -25 a sleeper's panel gives nothing but epinephrine, and he died in it. Letters: C the patient, s the sleeper, y the cryo cell.
+/datum/bot_scenario/deep_crit_to_cryo
+	name = "doctor takes somebody too far gone for a sleeper to the cryo cell"
+	desc = "Somebody at -67 from suffocation, a sleeper beside them and a cold cryo cell with cryoxadone in it across the room. Below -25 the sleeper's panel only gives epinephrine. They go in the cryo cell, and get better there."
+	job = "Medical Doctor"
+	time_limit = 60 SECONDS
+	layout = list(
+		"##########",
+		"#B..Cs..y#",
+		"##########")
+	var/mob/living/carbon/human/patient
+	var/obj/machinery/sleeper/sleeper
+	var/obj/machinery/atmospherics/components/unary/cryo_cell/cell
+	var/in_at = 0
+	var/in_health = 0
+
+/datum/bot_scenario/deep_crit_to_cryo/setup()
+	sleeper = place("s", new /obj/machinery/sleeper(first_marker("s")))
+	cell = place("y", new /obj/machinery/atmospherics/components/unary/cryo_cell(first_marker("y")))
+	cell.beaker = new /obj/item/reagent_containers/glass/beaker/large(cell)
+	cell.beaker.reagents.add_reagent(/datum/reagent/medicine/cryoxadone, 50)
+	var/datum/gas_mixture/air1 = cell.airs[1]
+	air1.parse_gas_string("o2=100;TEMP=73") //as the freezer on its loop leaves it
+
+/datum/bot_scenario/deep_crit_to_cryo/post_spawn()
+	patient = stand_in(first_marker("C"), "Pat Patient")
+	patient.adjustOxyLoss(167)
+	patient.reagents.add_reagent(/datum/reagent/medicine/epinephrine, 15) //to last the test
+	patient.updatehealth()
+	patient.update_stat()
+
+/datum/bot_scenario/deep_crit_to_cryo/make_goal()
+	return new /datum/bot_goal/escort_to_sleeper()
+
+/datum/bot_scenario/deep_crit_to_cryo/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(patient.loc == sleeper)
+		fail_reason = "put them in the sleeper at [round(patient.health)] health"
+		return BOT_GYM_FAIL
+	if(patient.stat == DEAD)
+		fail_reason = "the patient died [patient.loc == cell ? "in the cryo cell" : "before going in"]"
+		return BOT_GYM_FAIL
+	if(patient.loc != cell)
+		return BOT_GYM_PENDING
+	if(!in_at)
+		in_at = world.time
+		in_health = patient.health
+		log_line("in the cryo cell at [round(patient.health)] health")
+	return patient.health >= in_health + 10 ? BOT_GYM_PASS : BOT_GYM_PENDING //getting better in there
+
+/datum/bot_scenario/deep_crit_to_cryo/on_timeout()
+	fail_reason = in_at ? "at [round(patient.health)] health [round((world.time - in_at) / 10)] s after going in at [round(in_health)]" : "never took them to a machine"
+	return BOT_GYM_FAIL
+
+/// Bot Shift night6 run2, Robin Castellanos: both of MetaStation's cryo cells ran their 30 unit beakers dry inside four minutes and nobody
+/// changed them. Somebody in one got better for a few seconds and then died in there. Letters: y the cryo cell, b a fresh beaker of cryoxadone.
+/datum/bot_scenario/cryo_beaker_spent
+	name = "doctor swaps a used-up beaker in a cryo cell with somebody in it for a fresh one"
+	desc = "A cryo cell with somebody in crit inside, its beaker down to 1 unit of cryoxadone, and a fresh beaker of cryoxadone on the floor. The doctor takes the old one out and puts the fresh one in."
+	job = "Medical Doctor"
+	time_limit = 25 SECONDS
+	layout = list(
+		"##########",
+		"#B..b..Cy#",
+		"##########")
+	var/obj/machinery/atmospherics/components/unary/cryo_cell/cell
+	var/mob/living/carbon/human/patient
+
+/datum/bot_scenario/cryo_beaker_spent/setup()
+	cell = place("y", new /obj/machinery/atmospherics/components/unary/cryo_cell(first_marker("y")))
+	cell.beaker = new /obj/item/reagent_containers/glass/beaker/cryoxadone(cell)
+	cell.beaker.reagents.remove_all(29)
+	place("b", new /obj/item/reagent_containers/glass/beaker/cryoxadone(first_marker("b")))
+
+/datum/bot_scenario/cryo_beaker_spent/post_spawn()
+	patient = stand_in(first_marker("C"), "Pat Patient")
+	patient.adjustOxyLoss(150)
+	patient.reagents.add_reagent(/datum/reagent/medicine/epinephrine, 15) //to last the test
+	patient.updatehealth()
+	patient.update_stat()
+	cell.open_machine()
+	cell.close_machine(patient)
+	cell.on = TRUE
+	cell.update_icon()
+
+/datum/bot_scenario/cryo_beaker_spent/proc/cryo_left()
+	return cell.beaker?.reagents?.get_reagent_amount(/datum/reagent/medicine/cryoxadone) || 0
+
+/datum/bot_scenario/cryo_beaker_spent/make_goal()
+	return new /datum/bot_goal/load_cryo_beaker()
+
+/datum/bot_scenario/cryo_beaker_spent/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(patient.loc != cell)
+		fail_reason = "the patient's out of the cell"
+		return BOT_GYM_FAIL
+	return cryo_left() >= 5 ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/cryo_beaker_spent/on_timeout()
+	fail_reason = "the cell's beaker has [round(cryo_left(), 0.1)] units of cryoxadone in it"
+	return BOT_GYM_FAIL
 
 /datum/bot_scenario/griefed/first_aid
 	name = "a doctor with no sleeper and no table for somebody in crit keeps them alive where they lie"

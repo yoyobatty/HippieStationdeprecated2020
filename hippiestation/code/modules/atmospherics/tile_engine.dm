@@ -1410,7 +1410,14 @@ GLOBAL_LIST_INIT(tile_engine_expose_turfs, typecacheof(list(/turf/open/floor/min
 	return air
 
 /turf/open/assume_air(datum/gas_mixture/giver)
+	if(!air) // An open turf mapped with blocks_air never gets any (Ruin of Pride's doorway). Breathing out in that doorway was a runtime.
+		return FALSE
 	TILE_ENGINE_TOUCH(src)
+	return ..()
+
+/turf/open/remove_air(amount)
+	if(!air) // The same doorway, with nothing there to breathe in
+		return null
 	return ..()
 
 /turf/open/copy_air_with_tile(turf/open/T)

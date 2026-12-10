@@ -411,6 +411,12 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 			return new /datum/bot_goal/botany_project_errand/clear_lab_tray(H) //mutated the wrong way into a dead end
 	var/obj/item/seeds/seed = carried_plain_seed(parent)
 	if(seed && mutating < BOT_MUTATION_TRAYS)
+		// The last of the parent there is to be had is grown for its seed first. The MegaSeed has three packs of tomatoes and a tomato turns
+		// blue one time in three: the bluespace tomato project mutated pack after pack the wrong way, and was dropped when the shelf ran out
+		// (the night's eleventh full gym, 2026-12-10).
+		if(last_seed_of(parent) && !growing_for_seed(parent))
+			bot_log(src, "the last [seed.plantname] seeds - growing them for more seed before any more get mutated")
+			return plant_project_seed_goal(seed, parent)
 		return plant_project_seed_goal(seed, species)
 	if(mutating)
 		if(!P.asked_for_mutagen || (world.time > P.mutagen_ask_after && !carried_mutagen() && !find_loose_mutagen()))
@@ -499,6 +505,11 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	var/obj/item/best
 	for(var/turf/T as anything in spots)
 		for(var/obj/item/I in T)
+			// One it set down itself to free a hand is left to go_back_for_set_down(). With its hands full of bluespace tomatoes and no
+			// room in the bag, a botanist set one down to pick up the next and picked that one up again, 73 times till the gym case ran out
+			// (full gym, 2026-12-10).
+			if(I in set_down_items)
+				continue
 			var/obj/item/seeds/sd = I.bot_plant_seed()
 			if(sd && R.is_result(sd) && botany_in_reach(I) && (!best || get_dist(owner, I) < get_dist(owner, best)))
 				best = I
@@ -542,6 +553,21 @@ GLOBAL_VAR_INIT(bot_gaia_capstone_started, FALSE)
 	return null
 
 /// The seed vendor that sells species, stock or contraband.
+/// Whether the one plain seed of `species` in the bag is all there is of it: none on a seed vendor's shelf either.
+/datum/bot_brain/proc/last_seed_of(species)
+	var/count = 0
+	for(var/obj/item/seeds/S as anything in carried_seeds())
+		if(bot_seed_is_plain(S, species) && ++count > 1)
+			return FALSE
+	return count == 1 && !find_seed_vendor_for(species)
+
+/// A project tray growing `species` to harvest, for its seed (obtain_species_goal()).
+/datum/bot_brain/proc/growing_for_seed(species)
+	for(var/obj/machinery/hydroponics/H in botany_project?.lab_trays)
+		if(botany_project.lab_trays[H] == species && H.myseed && !H.dead && H.myseed.type == species)
+			return TRUE
+	return FALSE
+
 /datum/bot_brain/proc/find_seed_vendor_for(species)
 	for(var/obj/machinery/vending/hydroseeds/V as anything in bot_instances_of(/obj/machinery/vending/hydroseeds))
 		if(!botany_in_reach(V) || (V.stat & (BROKEN|NOPOWER)))

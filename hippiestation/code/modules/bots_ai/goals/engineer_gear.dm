@@ -39,6 +39,12 @@
 		.[/obj/item/clothing/mask/gas/sechailer] = ITEM_SLOT_MASK
 	if(!is_power_engineer_job())
 		return
+	// Gloves go on two hands (species can_equip()). A Chief Engineer with its arm cut off fetched its gloves, couldn't put them on and went
+	// on trying, four times in eight minutes (Bot Shift night4 run5, Noel Abernathy).
+	if(owner.get_num_arms(FALSE) < 2)
+		if(work_role() == "Chief Engineer")
+			.[/obj/item/clothing/neck/cloak/ce] = ITEM_SLOT_NECK
+		return
 	if(work_role() == "Chief Engineer")
 		.[/obj/item/clothing/gloves/chief_engineer] = ITEM_SLOT_GLOVES //their locker's advanced insulated gloves
 		.[/obj/item/clothing/neck/cloak/ce] = ITEM_SLOT_NECK

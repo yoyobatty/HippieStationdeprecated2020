@@ -31,6 +31,25 @@
 		return BOT_GYM_FAIL
 	return world.time > start_time + 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Bot Shift night2 run3, Harper Nwosu: a doctor walked back to the same patient in a nanosuit each time its 3 minute rest ran out.
+/datum/bot_scenario/patient/nanosuit_patient/left_be
+	name = "doctor: a patient in a nanosuit is left be for longer than a patient it just couldn't treat"
+	desc = "As above. Once it has seen the suit won't come off, the patient is left be for ten minutes, since the suit won't come off later either."
+
+/datum/bot_scenario/patient/nanosuit_patient/left_be/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("won't come off") || brain.current_goal)
+		if(world.time > start_time + 18 SECONDS)
+			fail_reason = "never saw the nanosuit won't come off, which proves nothing"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	var/left_be = LAZYACCESS(brain.untreatable_patients, WEAKREF(patient)) - world.time
+	if(left_be < 8 MINUTES)
+		fail_reason = "left the patient be for only [round(left_be / 600, 0.1)] minutes"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /// fin1205c: the engineering and atmospherics hardsuits were stripped off patients 21 times and 12 of those failed, several within 20 ms: the strip
 /// menu stops when the patient steps off, and these patients were on their feet (run5 Drew Halvorsen at Sam Delacroix's hardsuit).
 /datum/bot_scenario/patient/hardsuit_walker

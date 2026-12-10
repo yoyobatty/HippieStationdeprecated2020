@@ -90,6 +90,10 @@
 			continue
 		if(world.time < B.next_security_call_time || B.gym_run && get_area(B.owner) != get_area(T))
 			continue
+		// An officer shut in Brig Control was sent to three calls for backup in a row and gave each up on "no path" at once (Bot Shift
+		// night2 run8, Casey Nakamura).
+		if(B.cut_off_from(T))
+			continue
 		B.next_security_call_time = world.time + BOT_BACKUP_GAP
 		if(B.state == BOT_STATE_GOAL)
 			B.abandon_goals_for_arrest()
@@ -284,7 +288,7 @@ GLOBAL_VAR_INIT(bot_next_keep_clear, 0)
 		return
 	// Not backwards into the lava, nor on to a goliath's tentacle that's showing: a miner kiting one stepped straight back on to the one it had
 	// stepped off a moment before, and was held ten seconds and beaten (gym, night 2026-12-05)
-	if(T && !T.density && !is_blocked_turf(T, TRUE) && !bot_turf_is_deadly(T) && !bot_tentacle_at(T))
+	if(T && !T.density && !is_blocked_turf(T, TRUE) && !bot_turf_is_deadly(T) && !bot_tentacle_at(T) && !storm_shuts_out(T))
 		step_towards(owner, T)
 
 /// Hurt badly enough that it shouldn't stay on somebody dangerous, whether it can see them right now or not
@@ -361,7 +365,7 @@ GLOBAL_VAR_INIT(bot_next_keep_clear, 0)
 /// officers stood off from somebody cutting down the crew with an energy sword without firing once.
 /datum/bot_brain/proc/find_usable_gun()
 	for(var/obj/item/gun/G in owner.GetAllContents())
-		if(!can_pull_trigger(G))
+		if(!can_pull_trigger(G) || !bot_gun_shoots_others(G))
 			continue
 		if(G.can_shoot() || bot_gun_has_a_shot(G))
 			return G

@@ -278,6 +278,16 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 			return B
 	return null
 
+/// The nearest one lying on the floor on this level that nobody's after, wherever it is.
+/datum/bot_brain/proc/nearest_loose_item(path)
+	var/obj/item/best
+	for(var/obj/item/I as anything in bot_instances_of(path))
+		if(QDELETED(I) || !isturf(I.loc) || I.z != my_z() || taken_by_another(I) || known_out_of_reach(get_turf(I)))
+			continue
+		if(!best || get_dist(owner, I) < get_dist(owner, best))
+			best = I
+	return best
+
 /datum/bot_brain/proc/lab_machine(path)
 	for(var/obj/machinery/M as anything in bot_instances_of(path))
 		if(!QDELETED(M) && M.z == my_z() && in_xenobiology(M) && !(M.stat & (NOPOWER|BROKEN)))
@@ -351,7 +361,9 @@ GLOBAL_LIST_INIT(bot_slime_potions, list(/obj/item/slimepotion/slime/steroid, /o
 					bot.put_away(leftover)
 			var/obj/item/reagent_containers/dropper/D = locate() in H.GetAllContents(/obj/item/reagent_containers/dropper)
 			if(!D)
-				D = bot.lab_item(/obj/item/reagent_containers/dropper)
+				// None in the lab: the nearest one lying anywhere. A scientist slipped on the way to the lab, its loaded dropper went flying, and the
+				// extract was given up four times in ten minutes with the dropper still lying in the hallway (Bot Shift night3 run2, Noel Abernathy).
+				D = bot.lab_item(/obj/item/reagent_containers/dropper) || bot.nearest_loose_item(/obj/item/reagent_containers/dropper)
 				return D ? step.fetch(bot, D) : GOAL_STEP_FAIL
 			if(!D.reagents.has_reagent(reagent))
 				if(D.reagents.total_volume)

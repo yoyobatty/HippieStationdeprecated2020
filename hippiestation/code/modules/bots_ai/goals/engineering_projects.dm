@@ -689,9 +689,15 @@ GLOBAL_LIST_INIT(bot_rebuildable_types, typecacheof(list(/obj/structure/frame/ma
 /datum/bot_brain/proc/parts_at_hand(turf/T, path)
 	. = 0
 	var/list/found = bot_loose_parts(T, path)
-	for(var/obj/item/I in owner.GetAllContents())
+	// Only what it can take out and put in (find_carried_tool()). The power cell inside a tablet computer counted as the one a soda dispenser
+	// wants. The engineer put the rest in, had no cell to put in and gave the job up, four times (Bot Shift night4 run2, Jean Kovac).
+	for(var/obj/item/I in owner)
 		if(istype(I, path))
 			found += I
+	for(var/obj/item/storage/S in owner)
+		for(var/obj/item/I in S)
+			if(istype(I, path))
+				found += I
 	for(var/obj/item/I as anything in found)
 		var/obj/item/stack/S = I
 		. += istype(S) ? S.get_amount() : 1

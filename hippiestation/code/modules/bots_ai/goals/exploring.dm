@@ -91,6 +91,12 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		if(bot.miner_ore_first())
 			return FALSE //a miner digs first: the mining round has it (goals/mining.dm), and the ruin waits for its first load at the machine
 		bot.exploring_since = bot.exploring_since || world.time //down on the mining round's ride: the trip clock starts here (cleared home, note_trip_home())
+		// Not on to the next ruin on an empty tank, or one that's under half. An explorer sat out its last air in a ruin with air in it, set off
+		// for another ruin 167 steps off, and suffocated on the way (Bot Shift night1 run2, Casey Nakamura).
+		if(!bot.explore_time_up() && (!bot.ready_for_lavaland() || bot.tank_needs_refill()))
+			var/obj/item/tank/internals/tank = bot.eva_tank()
+			bot_log(bot, "not off to another ruin on [tank ? "[round(tank.air_contents.return_pressure())] kPa" : "no air"] - heading home")
+			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle/exploring("mining_home"))
 		var/obj/effect/landmark/ruin/R = bot.explore_time_up() ? null : bot.ruin_to_explore()
 		if(!R)
 			if(!bot.explore_time_up())
@@ -566,8 +572,20 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/turf/here = get_turf(H)
 	if(!spot || !here || (!any_errand && bot.explore_time_up()) || H.incapacitated())
 		return FALSE
-	if(get_dist(here, spot) <= 1 || here.z != spot.z)
+	if(get_dist(here, spot) <= min(arrive_within, 1) || here.z != spot.z)
 		return FALSE //there, or carried off by the shuttle
+	// Getting away, into the gap the moment it's dug. The walk into it by route came a second later, and a goliath shoved in first and
+	// pushed the miner into a dead end the tentacles had opened (gym, night 2026-12-10).
+	var/datum/bot_goal/trek_to/trek = bot.current_goal
+	if(istype(trek) && trek.getaway && get_dist(here, spot) == 1 && ground_kind_now(spot) == GROUND_OPEN && !bot_tentacle_at(spot) && bot.step_goes(here, spot))
+		H.Move(spot, get_dir(here, spot))
+		if(get_turf(H) == spot)
+			return FALSE
+	// Out of the pocket another way. A step off a tentacle took a miner out on to the open ground, and the plan walked it back in past the
+	// goliaths to the rock it had meant to dig (gym, night 2026-12-10). It runs from where it is.
+	if(istype(trek) && trek.breaking_out_from && get_dist(here, spot) > 1)
+		trek.got_out = TRUE
+		return FALSE
 	if(bot.pursuing_kind)
 		wait_for = 10 //walking it, by route
 		return TRUE
@@ -578,7 +596,10 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		return TRUE
 	// Close, by route: twice, and then the pick. With rock between and no way round, the walk failed every second and it stood at the rock
 	// face until the step ran out, the pick in its bag (the dig_out_for_air gym, 2026-11-29)
-	if(get_dist(here, spot) <= 6 && near_tries++ < 2 && bot.pursue(spot, "follow", force = TRUE))
+	// Not when it's getting away into the rock. The route's search counts no creatures, and the way to the floor by the rock it was to dig
+	// went past the goliath it was getting away from. It waited for the goliath to move while the pair of them beat it (gym, night 2026-12-10).
+	var/digging_away = istype(trek) && trek.getaway && ismineralturf(spot)
+	if(!digging_away && get_dist(here, spot) <= 6 && near_tries++ < 2 && bot.pursue(spot, "follow", force = TRUE))
 		wait_for = 10
 		return TRUE
 	// Further off, along the way worked out over the whole level: round the lava and through the rock where that's shorter
@@ -643,9 +664,15 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 /// way it breaks a goliath's hide). TRUE if it did something about it.
 /datum/bot_step/paced/head_for_ruin/proc/dig_into(datum/bot_brain/bot, turf/next, obj/item/pickaxe/pick)
 	var/mob/living/carbon/human/H = bot.owner
-	if(!pick)
+	// Digging away from a beast (drill_away_from()), the accelerator before the pick. A bolt breaks the rock at once and it's ready again
+	// in a second and a half, and the pick takes four seconds a tile. A miner by two goliaths took twelve seconds over one tile with the pick.
+	var/datum/bot_goal/trek_to/trek = bot.current_goal
+	var/running = istype(trek) && trek.getaway
+	if(!pick || (running && bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)))
 		var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
-		if(!KA || !bot.ready_in_hand(KA))
+		// Paced. Putting the pick away is one input and the draw is the next. In one instant it was 12 instant_swaps in a 12-shift batch
+		// (Bot Shift night4, tools/bot_gym/hand_gaps.py).
+		if(!KA || !bot.ready_in_hand(KA, TRUE))
 			return FALSE
 		bot.beat_after_fresh_pickup() //drawn from the bag this instant: a beat before the shot (it fired in the draw's instant)
 		if(KA.can_shoot() && H.is_holding(KA) && ismineralturf(next))
@@ -653,12 +680,12 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			H.changeNext_move(CLICK_CD_RANGE)
 			bot.telemetry_clicked(next)
 			INVOKE_ASYNC(KA, TYPE_PROC_REF(/obj/item/gun, afterattack), next, H, FALSE, null)
-		wait_for = 5
+		wait_for = running ? 2 : 5
 		stuck = 0
 		looked = FALSE
 		look_in--
 		return TRUE
-	if(!bot.ready_in_hand(pick) || !bot.use_tool_on(pick, next))
+	if(!bot.ready_in_hand(pick, TRUE) || !bot.use_tool_on(pick, next))
 		bot_log_verbose(bot, "head_for_ruin: [pick] wouldn't dig [next] at [bot_coord(next)] (in hand: [H.get_active_held_item()])")
 		return FALSE
 	// Into the gap it dug, as dig_out_ore does: the ordinary step after it wouldn't take it onto fresh-dug ground with Lavaland's
@@ -838,6 +865,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 /datum/bot_step/paced/head_for_ruin/finish(datum/bot_brain/bot)
 	var/turf/spot = get_turf(bot.current_goal?.target)
 	var/turf/here = get_turf(bot.owner)
+	var/datum/bot_goal/trek_to/trek = bot.current_goal
+	if(istype(trek) && trek.got_out)
+		return GOAL_STEP_SUCCESS
 	if(any_errand && spot && here && here.z != spot.z)
 		return GOAL_STEP_SUCCESS //a trek carried off by the shuttle on the way: home
 	return (spot && get_dist(bot.owner, spot) <= arrive_within) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL

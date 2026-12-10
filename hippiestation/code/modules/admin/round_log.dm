@@ -128,6 +128,13 @@ GLOBAL_VAR_INIT(round_log_quiet, FALSE)
 
 /// Who last hurt this mob, from the round log, for its death line: "last hurt by X, 12 s before"
 /proc/round_log_last_hurt(mob/living/victim)
+	var/list/entry = round_log_last_hurt_entry(victim)
+	if(!entry)
+		return "nobody hurt them in the last 3 minutes"
+	return "last hurt by [entry[RL_CKEY] ? "[entry[RL_CKEY]]/" : ""]([entry[RL_NAME]]), [round((world.time - entry[RL_TIME]) / 10)] s before"
+
+/// The round log's line for the last time something hurt this mob, in the last 3 minutes. Null if nothing did.
+/proc/round_log_last_hurt_entry(mob/living/victim)
 	var/list/log = GLOB.round_log
 	var/since = world.time - 3 MINUTES
 	for(var/i in log.len to max(1, log.len - 3000) step -1)
@@ -138,8 +145,14 @@ GLOBAL_VAR_INIT(round_log_quiet, FALSE)
 			continue
 		var/datum/weakref/target = entry[RL_TREF]
 		if(target && target.resolve() == victim)
-			return "last hurt by [entry[RL_CKEY] ? "[entry[RL_CKEY]]/" : ""]([entry[RL_NAME]]), [round((world.time - entry[RL_TIME]) / 10)] s before"
-	return "nobody hurt them in the last 3 minutes"
+			return entry
+	return null
+
+/// Whoever last hurt this mob in the last 3 minutes (round_log_last_hurt_entry()), or null if nothing did or they're gone.
+/proc/round_log_last_hurt_by(mob/living/victim)
+	var/list/entry = round_log_last_hurt_entry(victim)
+	var/datum/weakref/ref = entry?[RL_REF]
+	return ref?.resolve()
 
 /// The round log's lines between two world.times (of one category if given), at most `count`, newest last: the MC watchdog's
 /// freeze and lag reports (mc_watchdog.dm)

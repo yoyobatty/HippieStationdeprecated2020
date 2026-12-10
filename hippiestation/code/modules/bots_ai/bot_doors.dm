@@ -72,16 +72,32 @@ GLOBAL_VAR_INIT(bot_door_button_cache_size, -1)
 	var/turf/T = get_turf(A)
 	if(!T || QDELETED(owner))
 		return FALSE
-	if(get_turf(owner) == T || owner.Adjacent(A))
+	if(get_turf(owner) == T || owner.Adjacent(A) || (isitem(A) && case_windoor_between(get_turf(owner), A)))
 		return TRUE
 	var/obj/item/card/id/id_card = route_card()
 	begin_reach_scope()
 	. = FALSE
 	pathing_no_tailgating = strict || !is_shut_in()
-	for(var/turf/D in (list(T) + adjacent_turf_candidates(T)))
+	// Stood where a hand reaches it from, the same as the walk there goes by (repath(), bot_movement.dm). MetaStation's first-aid kits in
+	// Medbay Storage stand in a glass case: the tile beside it was walkable, the walk found nowhere to reach them from, and bots set off
+	// for them every few minutes all shift (Bot Shift night3: 119 walks over the six MetaStation shifts).
+	var/atom/movable/reach = (ismovable(A) && isturf(A.loc)) ? A : null
+	for(var/turf/D in (list(T) + adjacent_turf_candidates(T, reach)))
 		if(length(bot_path_to(D, /turf/proc/Distance_cardinal, /turf/proc/bot_reachable_strict, id_card, !can_path_through_space())))
 			. = TRUE
 			break
+	pathing_no_tailgating = FALSE
+	end_reach_scope()
+
+/// can_walk_lawfully_to() for standing on T itself. A tile beside it doesn't count, and a walk to a floor tile stands on it.
+/datum/bot_brain/proc/can_walk_lawfully_onto(turf/T)
+	if(!T || QDELETED(owner))
+		return FALSE
+	if(get_turf(owner) == T)
+		return TRUE
+	begin_reach_scope()
+	pathing_no_tailgating = !is_shut_in()
+	. = length(bot_path_to(T, /turf/proc/Distance_cardinal, /turf/proc/bot_reachable_strict, route_card(), !can_path_through_space())) > 0
 	pathing_no_tailgating = FALSE
 	end_reach_scope()
 

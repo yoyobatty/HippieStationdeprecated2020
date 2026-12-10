@@ -1355,7 +1355,11 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	var/datum/weather/rad_storm/storm = bot_rad_storm(owner.z)
 	if(storm && !out_in_rads(storm))
 		return FALSE
-	if(is_shut_in(TRUE) && shove_aside_what_shuts_me_in())
+	// Not shoved through while it's at work at what its goal is about. A miner had just paid for a scanner, the look came between the purchase
+	// and the pickup, and it shoved the crate along a tile and left the scanner on the floor (gym "buying at the vendor in a room it can't get
+	// out of", 5 to 9 runs in 10, 2026-12-10).
+	var/at_work = state == BOT_STATE_GOAL && current_goal?.target && owner.Adjacent(current_goal.target)
+	if(!at_work && is_shut_in(TRUE) && shove_aside_what_shuts_me_in())
 		return TRUE
 	// A blast door shutting it in with its button in the room: a person presses the button before shouting for somebody to come. The walk finds it
 	// anyway once it wants out (shutter_button_in_reach(), bot_doors.dm), but only after the call: the HoS shut the Bridge doors on himself at the start

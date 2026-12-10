@@ -82,6 +82,8 @@
 		return FALSE
 	if(H.suiciding || H.hellbound || HAS_TRAIT(H, TRAIT_HUSK) || HAS_TRAIT(H, TRAIT_BADDNA) || !H.has_dna())
 		return FALSE
+	if(H.bot_executed)
+		return FALSE //somebody Security put to death stays dead, and goes to the morgue (civilians.dm)
 	return !!H.bot_brain || !!H.mind.get_ghost() //a player has to be there to come back to it
 
 /// The nearest body it can get to, and get to the scanner from.

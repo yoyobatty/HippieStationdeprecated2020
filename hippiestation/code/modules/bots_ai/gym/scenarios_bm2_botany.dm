@@ -862,6 +862,57 @@
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// The station's MegaSeed has three packs of tomatoes; this one has one. The last pack is grown for its seed before any of it is mutated
+/// (obtain_species_goal(), goals/botany_projects.dm). Mutated straight off it goes the wrong way two times in three, and the project was
+/// dropped with nothing left to try again with (the night's eleventh full gym, 2026-12-10, with nine packs gone).
+/datum/bot_scenario/botany/bm2/project/two_hops/one_pack
+	name = "bm2 botany: bluespace tomatoes with one pack of tomatoes on the shelf, it grows that pack for seed first"
+	desc = "As the bluespace tomatoes, with a single pack of tomato seeds on the MegaSeed. A tomato turns blue one time in three, and mutated straight off two times in three there's nothing left to try again with. It grows the pack out, takes the seeds off its tomatoes, and mutates those."
+
+/datum/bot_scenario/botany/bm2/project/two_hops/one_pack/setup()
+	..()
+	for(var/obj/machinery/vending/V in placed["M"])
+		for(var/datum/data/vending_product/R in V.product_records)
+			if(R.product_path == /obj/item/seeds/tomato)
+				R.amount = 1
+
+/datum/bot_scenario/botany/bm2/project/two_hops/one_pack/botany_check()
+	if(bot_transcript_said("Bluespace Tomato Plants abandoned"))
+		fail_reason = "dropped the project with no tomatoes left to mutate"
+		return BOT_GYM_FAIL
+	return ..()
+
+/// The bluespace tomatoes made, two in its hands, a third at its feet, and no room in its bag or pockets. To take the third it sets one down,
+/// and that one was the next to be picked up: 73 swaps till the gym case ran out (full gym, 2026-12-10).
+/datum/bot_scenario/botany/bm2/project/two_hops/hands_full
+	name = "bm2 botany: bluespace tomatoes in both hands, another at its feet and no room in the bag, it doesn't swap them back and forth"
+	desc = "As the bluespace tomatoes, with three made: two in its hands, one at its feet, the bag and pockets full. It may swap one for the one on the floor once, then gets on with showing them off, not setting one down and picking it up again."
+	time_limit = 30 SECONDS
+	kit_hands = list(/obj/item/reagent_containers/food/snacks/grown/tomato/blue/bluespace, /obj/item/reagent_containers/food/snacks/grown/tomato/blue/bluespace)
+	kit_backpack = list(/obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/crowbar, /obj/item/pen)
+
+/datum/bot_scenario/botany/bm2/project/two_hops/hands_full/post_spawn()
+	..()
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+	new /obj/item/reagent_containers/food/snacks/grown/tomato/blue/bluespace(get_turf(bot))
+
+/datum/bot_scenario/botany/bm2/project/two_hops/hands_full/botany_check()
+	if(!recipe)
+		fail_reason = "no projects out of the mutation graph"
+		return BOT_GYM_FAIL
+	var/swaps = 0
+	for(var/line in transcript)
+		if(findtext(line, "setting the bluespace tomato down"))
+			swaps++
+	if(swaps >= 3)
+		fail_reason = "set a bluespace tomato down [swaps] times to pick another up"
+		return BOT_GYM_FAIL
+	if(world.time >= start_time + 25 SECONDS)
+		log_line("set a bluespace tomato down [swaps] times")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
 /datum/bot_scenario/botany/bm2/sweep/picks_what_is_wanted
 	name = "bm2 botany sweep: which crop a line goes for when Chemistry wants poppies or the fridge is short"
 	desc = "A farmer picks a crop for a line again and again: with Chemistry asking for poppies it picks poppies most of the time. With the fridge stuffed with wheat it picks wheat less often, but only once it has looked at the fridge: from across the room, never having been beside it, it knows nothing of what is in it; and after it has walked away and the wheat has been taken out it still goes by what it last saw."

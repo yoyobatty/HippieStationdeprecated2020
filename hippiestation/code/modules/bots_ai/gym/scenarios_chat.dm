@@ -532,3 +532,48 @@
 		if(findtext(lowertext(line), where))
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+
+/// Bot Shift night2 run10, Jesse Okafor: another miner's kinetic bolt hit it for nothing, a goliath killed it a couple of minutes later, and its ghost said
+/// "well lane killed me".
+/datum/bot_scenario/ghost_blame
+	name = "chat: a bot hit by somebody, then killed by a beast, doesn't blame the somebody"
+	desc = "A crewman's hit lands on it, then a goliath's. How it died, as its ghost tells it, names nobody. The other way round, the crewman's hit last, it names the crewman."
+	job = "Shaft Miner"
+	time_limit = 5 SECONDS
+	layout = list(
+		"######",
+		"#B.CG#",
+		"######")
+	var/mob/living/carbon/human/crewman
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast
+
+/datum/bot_scenario/ghost_blame/make_goal()
+	return null
+
+/datum/bot_scenario/ghost_blame/post_spawn()
+	crewman = stand_in(first_marker("C"), "Lane Testman")
+	beast = new(first_marker("G"))
+	beast.toggle_ai(AI_OFF)
+
+/datum/bot_scenario/ghost_blame/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 1 SECONDS)
+		return BOT_GYM_PENDING
+	log_combat(crewman, bot, "shot", "the kinetic force")
+	log_combat(beast, bot, "attacked")
+	var/list/how = brain.how_i_died()
+	if(how[2])
+		fail_reason = "its ghost would blame [how[2]], with the goliath's hit after theirs"
+		return BOT_GYM_FAIL
+	log_combat(crewman, bot, "punched")
+	how = brain.how_i_died()
+	if(how[2] != crewman.real_name)
+		fail_reason = "with the crewman's hit last, its ghost would blame [how[2] || "nobody"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/ghost_blame/release_run()
+	QDEL_NULL(beast)
+	return ..()

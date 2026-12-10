@@ -639,6 +639,11 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	var/walking_for_footing = FALSE
 	/// Set by a Bot Gym scenario: the chance it sees something, instead of the usual.
 	var/footing_attention
+	/// mind_the_footing() wants the walk to wait a moment (pick_up_in_the_way()). The walk clears it.
+	var/footing_wait = FALSE
+	/// A peel or a bar of soap it's picking up out of the way (weakref), and until when that's let take.
+	var/datum/weakref/slip_pickup
+	var/slip_pickup_until = 0
 
 /// What stepping on to T would put it on the floor with, as it's dressed: "wet" (water, which walking over is fine on), "slip" (a peel,
 /// soap, lube or ice, which walking won't help with), or null.
@@ -735,7 +740,36 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		current_path.Cut(1, 2)
 		current_path.Insert(1, aside, past, beyond)
 		return aside
+	pick_up_in_the_way(next)
 	return next
+
+/// No way round what's slippery on `next`, a maintenance corridor one tile wide. A peel or a bar of soap is picked up first, as a person
+/// does, and the walk waits for it (footing_wait). An officer walking a prisoner went down on the same peel four times in a row, let go of
+/// the prisoner each time and gave up taking them in (Bot Shift night2 run1, Alex Reyes). Three seconds at most, then it walks on.
+/datum/bot_brain/proc/pick_up_in_the_way(turf/next)
+	var/obj/item/thing
+	for(var/obj/item/I in next)
+		if(!I.anchored && I.w_class <= WEIGHT_CLASS_NORMAL && I.datum_components && I.GetComponent(/datum/component/slippery))
+			thing = I
+			break
+	if(!thing)
+		return
+	if(slip_pickup?.resolve() == thing)
+		if(world.time < slip_pickup_until)
+			footing_wait = TRUE //still at it
+		return
+	if(!hand_free_for_pickup() || owner.incapacitated())
+		return
+	slip_pickup = WEAKREF(thing)
+	slip_pickup_until = world.time + 3 SECONDS
+	footing_wait = TRUE
+	bot_log(src, "no way round the [thing] at [bot_coord(next)] - picking it up")
+	INVOKE_ASYNC(src, PROC_REF(take_up_slip_thing), thing)
+
+/// Picked up and put in the bag (put_away(), bot_human.dm).
+/datum/bot_brain/proc/take_up_slip_thing(obj/item/thing)
+	if(try_pickup_target(thing) && !QDELETED(thing) && (thing in owner.held_items))
+		put_away(thing, allow_equip = FALSE)
 
 /// What's slippery there, for the log.
 /datum/bot_brain/proc/slip_thing(turf/T)

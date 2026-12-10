@@ -755,6 +755,9 @@ GLOBAL_VAR(bot_law_drill_verdict)
 
 /datum/bot_goal/collect_prisoner/on_give_up(datum/bot_brain/bot)
 	case.officer_ref = null
+	// Somebody else's for a while. An officer with no way to the Brig set off for the cells and gave up on "no path" 16 times in seven
+	// minutes (Bot Shift night2 run7, Jamie Novak).
+	case.pass_over(bot.owner, 90 SECONDS)
 
 /// At the cell of somebody to be taken to the Prison Wing: the arrest that brings them out. When that doesn't start, the officer says why in
 /// the log and passes the case on to the next. Shift batch play1114b: Wardens ran to the cell, started nothing, wandered off, and

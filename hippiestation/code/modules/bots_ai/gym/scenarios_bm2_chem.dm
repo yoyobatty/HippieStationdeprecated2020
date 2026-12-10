@@ -739,6 +739,43 @@
 	if(text2path("/datum/bot_planner")) //the fix's: by name, so "before" compiles
 		call("/proc/bot_note_chem_demand")(/datum/reagent/medicine/potass_iodide, first_marker("B"))
 
+/// MetaStation's chemical fridge is set in the wall between Chemistry and Medbay, a table beside it on the lab side and an airlock above it.
+/// The only straight-on tile to it is Medbay's, and every batch the chemist went out through the airlock to put it away and came back
+/// (Bot Shift night4). Letters: Y the fridge, A the airlock, o the floor on the far side, t the table.
+/datum/bot_scenario/chem_planned/picks/demand/wall_fridge
+	name = "chem picks: the fridge set in the lab's wall with a table beside it, the chemist puts its pills away from inside"
+	desc = "As the potassium iodide a doctor went without, with the fridge in the wall and a table in front of it. The chemist reaches it across the corner of the table, as a player does, and doesn't go out through the airlock and round to it."
+	layout = list(
+		"###########",
+		"#ooo#D...M#",
+		"#oooA.....#",
+		"#oooYt..B.#",
+		"#ooo#..b..#",
+		"###########")
+	var/went_out = FALSE
+
+/datum/bot_scenario/chem_planned/picks/demand/wall_fridge/build_tile(turf/T, char)
+	if(char == "A")
+		place(char, new /obj/machinery/door/airlock(T))
+		return
+	return ..()
+
+/datum/bot_scenario/chem_planned/picks/demand/wall_fridge/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/here = get_turf(bot)
+	if(!went_out && ((here in markers["o"]) || (here in markers["A"])))
+		went_out = TRUE
+		log_line("went out through the airlock")
+	for(var/obj/item/reagent_containers/C in fridge.contents)
+		if(C.reagents.get_reagent_amount(/datum/reagent/medicine/potass_iodide) >= 5)
+			if(went_out)
+				fail_reason = "went out through the airlock and round to the fridge"
+				return BOT_GYM_FAIL
+			log_line("[C] in the fridge, put there from inside the lab")
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
 /// Asked at the counter: "Chemist, can I get some perfluorodecalin please?"
 /datum/bot_scenario/chem_planned/picks/asked
 	name = "chem picks: somebody at the counter asks the chemist for perfluorodecalin, and gets it"

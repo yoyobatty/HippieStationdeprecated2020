@@ -506,3 +506,46 @@
 
 /datum/bot_scenario/duty/civilian/checkpoint_post/cargo/engineer/post_spawn()
 	give_job_id(list(ACCESS_ENGINE, ACCESS_ENGINE_EQUIP, ACCESS_CONSTRUCTION, ACCESS_MAINT_TUNNELS, ACCESS_EXTERNAL_AIRLOCKS))
+
+/// Bot Shift night2 run5 and run9: Hippie's Robotics Lab has a morgue drawer of its own. Doctors took bodies from the hall outside towards it
+/// and gave up at the lab's door, 11 times in two shifts.
+/datum/bot_scenario/morgue_drawer_behind_door
+	name = "morgue: a drawer behind a door its ID doesn't open isn't the one it takes the body to"
+	desc = "A body by a drawer behind a Robotics door, and another drawer further off that the doctor can walk to. It picks the one it can get to."
+	job = "Medical Doctor"
+	time_limit = 5 SECONDS
+	layout = list(
+		"###########",
+		"#Q...#.P..#",
+		"#....#....#",
+		"#B...a..K.#",
+		"###########")
+	var/mob/living/carbon/human/body
+
+/datum/bot_scenario/morgue_drawer_behind_door/setup()
+	var/obj/machinery/door/airlock/A = place("a", new /obj/machinery/door/airlock(first_marker("a")))
+	A.req_access = list(ACCESS_ROBOTICS)
+	place("P", new /obj/structure/bodycontainer/morgue(first_marker("P")))
+	place("Q", new /obj/structure/bodycontainer/morgue(first_marker("Q")))
+
+/datum/bot_scenario/morgue_drawer_behind_door/post_spawn()
+	give_job_id(list(ACCESS_MEDICAL, ACCESS_MORGUE))
+	body = stand_in(first_marker("K"), "Dee Parted")
+	body.death()
+
+/datum/bot_scenario/morgue_drawer_behind_door/make_goal()
+	return null
+
+/datum/bot_scenario/morgue_drawer_behind_door/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 1 SECONDS)
+		return BOT_GYM_PENDING
+	if(!brain.morgue_standing_spot(first_placed("P")) || !brain.morgue_standing_spot(first_placed("Q")))
+		fail_reason = "SETUP: a drawer with no room to work at it"
+		return BOT_GYM_FAIL
+	var/obj/structure/bodycontainer/morgue/M = brain.find_free_morgue(body)
+	if(M != first_placed("Q"))
+		fail_reason = "picked [M ? "the drawer behind the Robotics door" : "no drawer"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

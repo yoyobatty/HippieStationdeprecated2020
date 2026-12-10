@@ -1320,9 +1320,9 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 /datum/bot_shift_check/floors_mopped/proc/tally()
 	. = list(0, 0)
 	for(var/datum/bot_shift_member/member as anything in shift.members)
-		if(member.brain && (member.job in jobs))
-			.[1] += member.brain.tiles_mopped
-			.[2] += member.brain.lights_replaced
+		if(member.job in jobs)
+			.[1] += member.tally_of("tiles_mopped")
+			.[2] += member.tally_of("lights_replaced")
 
 /datum/bot_shift_check/floors_mopped/done()
 	var/list/work = tally()
@@ -1347,8 +1347,8 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 /datum/bot_shift_check/kitchen_serving/proc/served()
 	. = 0
 	for(var/datum/bot_shift_member/member as anything in shift.members)
-		if(member.brain && (member.job in jobs))
-			. += member.brain.dishes_served
+		if(member.job in jobs)
+			. += member.tally_of("dishes_served")
 
 /datum/bot_shift_check/kitchen_serving/done()
 	return served() >= 3
@@ -1361,8 +1361,7 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	if(!isnull(done_at))
 		var/eaten = 0
 		for(var/datum/bot_shift_member/member as anything in shift.members)
-			if(member.brain)
-				eaten += member.brain.meals_eaten
+			eaten += member.tally_of("meals_eaten")
 		. += " - [served()] dishes put out by the end, and the crew ate [eaten] meal\s between them"
 
 /datum/bot_shift_check/bar_serving
@@ -1374,8 +1373,8 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 /datum/bot_shift_check/bar_serving/proc/served()
 	. = 0
 	for(var/datum/bot_shift_member/member as anything in shift.members)
-		if(member.brain && (member.job in jobs))
-			. += member.brain.drinks_served
+		if(member.job in jobs)
+			. += member.tally_of("drinks_served")
 
 /datum/bot_shift_check/bar_serving/done()
 	return served() >= 2
@@ -1388,8 +1387,7 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 	if(!isnull(done_at))
 		var/drunk = 0
 		for(var/datum/bot_shift_member/member as anything in shift.members)
-			if(member.brain)
-				drunk += member.brain.drinks_drunk
+			drunk += member.tally_of("drinks_drunk")
 		. += " - [served()] poured by the end, and the crew had [drunk] drink\s between them (machines included)"
 
 /// A drill: a customer nobody is driving turns up at the bar a few minutes in and asks for a drink by name. The
@@ -1416,8 +1414,8 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 /datum/bot_shift_check/drink_order/proc/served()
 	. = 0
 	for(var/datum/bot_shift_member/member as anything in shift.members)
-		if(member.brain && (member.job in jobs))
-			. += member.brain.orders_filled
+		if(member.job in jobs)
+			. += member.tally_of("orders_filled")
 
 /datum/bot_shift_check/drink_order/poll()
 	if(!asked && shift.elapsed() >= asks_at)
@@ -1483,8 +1481,8 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 /datum/bot_shift_check/supply_request/proc/ordered()
 	. = 0
 	for(var/datum/bot_shift_member/member as anything in shift.members)
-		if(member.brain && (member.job in jobs))
-			. += member.brain.requests_ordered
+		if(member.job in jobs)
+			. += member.tally_of("requests_ordered")
 
 /datum/bot_shift_check/supply_request/poll()
 	if(!asked && shift.elapsed() >= asks_at)
@@ -1528,9 +1526,9 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 /datum/bot_shift_check/cargo_delivery/proc/tally()
 	. = list(0, 0)
 	for(var/datum/bot_shift_member/member as anything in shift.members)
-		if(member.brain && (member.job in jobs))
-			.[1] += member.brain.orders_placed
-			.[2] += member.brain.crates_unloaded
+		if(member.job in jobs)
+			.[1] += member.tally_of("orders_placed")
+			.[2] += member.tally_of("crates_unloaded")
 
 /datum/bot_shift_check/cargo_delivery/done()
 	var/list/work = tally()
@@ -1556,8 +1554,8 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 /datum/bot_shift_check/research_done/proc/unlocked()
 	. = 0
 	for(var/datum/bot_shift_member/member as anything in shift.members)
-		if(member.brain && (member.job in jobs))
-			. += member.brain.nodes_researched
+		if(member.job in jobs)
+			. += member.tally_of("nodes_researched")
 
 /datum/bot_shift_check/research_done/done()
 	return unlocked() >= 3
@@ -1577,6 +1575,11 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 
 /// What each member's brain had counted when last read, so a member who died (the brain goes with the body) still counts
 /datum/bot_shift_member/var/list/last_tallies
+
+/// One of the brain's counters, or what it had counted when the brain went. A janitor that mopped and then died was down as
+/// "0 tiles mopped" (Bot Shift night4 run1).
+/datum/bot_shift_member/proc/tally_of(tally)
+	return brain ? brain.vars[tally] : LAZYACCESS(last_tallies, tally)
 
 /datum/bot_shift_check/counted/proc/count(tally = counter)
 	. = 0
@@ -1718,8 +1721,8 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 /datum/bot_shift_check/medibot_built/proc/built()
 	. = 0
 	for(var/datum/bot_shift_member/member as anything in shift.members)
-		if(member.brain && (member.job in jobs))
-			. += member.brain.bots_built
+		if(member.job in jobs)
+			. += member.tally_of("bots_built")
 
 /datum/bot_shift_check/medibot_built/done()
 	return built() >= 1

@@ -144,7 +144,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	return world.time < SSticker.round_start_time + BOT_MINER_FIRST_LOAD_BY
 
 /datum/bot_brain/proc/on_lavaland()
-	return is_mining_level(my_z()) //from inside an exosuit its own z is 0 (goals/mech_pilot.dm), and the Ripley's pilot is out there too
+	return is_mining_level(my_z()) || gym_run?.lavaland_stand_in //from inside an exosuit its own z is 0 (goals/mech_pilot.dm), and the Ripley's pilot is out there too
+
+/// A gym arena that's out on Lavaland as far as the bot's concerned. Arenas are built on a reserved level, not the mining one.
+/datum/bot_scenario/var/lavaland_stand_in = FALSE
 
 /datum/bot_brain/proc/ore_satchel()
 	for(var/obj/item/storage/bag/ore/bag in owner)
@@ -458,10 +461,22 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			stop_pursuit()
 			fight_fauna(close)
 			return
+		// Hurt past where it runs, with a beast after it anywhere in its tentacles' reach: off, not stood shooting at it from three tiles. A miner
+		// at 45 whose first run a tentacle cut short stood and shot a goliath three tiles off until it came up and beat it to death (gym, 2026-12-10).
+		if(owner.health <= owner.maxHealth * max(0.5, health_to_run_at()) && world.time >= next_run_for_it)
+			var/mob/living/simple_animal/hostile/asteroid/after_me = beast_hunting_me(7)
+			if(after_me)
+				stop_pursuit()
+				fight_fauna(after_me)
+				return
 	// A tendril raid picks its own shots, the tendril first (goals/necropolis.dm staged_work()): this shot the goliath by it each time the
 	// accelerator came ready, the tendril took three shots in thirty seconds, and the next goliath came out to the first (gym, night 2026-12-05)
 	var/datum/bot_goal/tendril_raid/raid = current_goal
 	if(istype(raid) && state == BOT_STATE_GOAL && raid.holds_the_fight(src))
+		return
+	// Digging its way off from a beast (drill_away_from()), the accelerator's charge is for the rock. Shots at the goliaths in passing took it,
+	// out came the pick, each shot stopped the pick, and the goliaths it was getting away from quietly came at it (gym, 2026-12-10).
+	if(istype(getaway) && getaway.getaway)
 		return
 	// The legion before its skulls (fauna_spawner_for(), bot_fighting.dm), and a skull a step off swatted, not shot
 	if(swat_skull())
@@ -521,6 +536,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(!under || under.icon_state == "Goliath_tentacle_retract")
 		return FALSE //none, or it's already let go
 	var/list/scores = list() //tile -> how good a step off it is
+	var/kept_in = storm_keeps_me_in()
 	for(var/turf/open/T in range(1, here))
 		if(T == here || is_blocked_turf(T, TRUE) || isspaceturf(T) || (locate(/obj/effect/temp_visual/goliath_tentacle) in T))
 			continue
@@ -533,6 +549,9 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(!caving && bot_turf_is_deadly(T))
 			continue
 		var/score = caving ? -100 : 0
+		// Out of the shelter's door into the storm only if there's no step off it indoors. Held ten seconds is worse than a second of ash
+		if(storm_shuts_out(T, kept_in))
+			score -= 50
 		for(var/mob/living/simple_animal/hostile/asteroid/beast in view(BOT_SIGHT_RANGE, owner))
 			if(beast.stat == CONSCIOUS)
 				score += get_dist(T, beast) //away from them, the nearer ones counting as much as the far
@@ -544,6 +563,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		score -= (get_dist(here, T) > 1 ? 5 : 0)
 		scores[T] = score
 	if(!length(scores))
+		bot_log_verbose(src, "a goliath's tentacle under me at [bot_coord(here)] - nowhere to step off it")
 		return FALSE
 	stop_pursuit()
 	// The best first, and the next if that step doesn't take: a hunter tried the same step off three times, it never moved, and the tentacle
@@ -1093,7 +1113,23 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 
 /// Somewhere to scan from: where it's standing, if that's beside rock it hasn't tried, or else the nearest place that is.
 /datum/bot_goal/mine_ore/resolve_target(datum/bot_brain/bot)
+	// Not off to the next rock face with a beast after it. A miner with a goliath at its heels set off for rock ten tiles away twice in a few
+	// seconds, and gave each walk up as the goliath caught it (Bot Shift night4 run12, Toni Achebe).
+	if(bot.beast_hunting_me())
+		target = null
+		return
 	target = bot.find_rock_face()
+
+/// A beast of Lavaland on its feet within `range` that's after this bot, and not one it has given up shooting at (fauna_futile()), while it
+/// has the accelerator to fight it with. With one at its heels a miner deals with it first (mind_fauna()) before walking to the next rock face.
+/// Without the accelerator it isn't stood there waiting for it.
+/datum/bot_brain/proc/beast_hunting_me(range = 7)
+	if(!(on_lavaland() || gym_run) || !find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
+		return null
+	for(var/mob/living/simple_animal/hostile/asteroid/beast in range(range, owner))
+		if(beast.stat == CONSCIOUS && beast.target == owner && !fauna_futile(beast))
+			return beast
+	return null
 
 /datum/bot_goal/mine_ore/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/mining/S = new
@@ -1274,6 +1310,21 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/area/A = T.loc
 	return !A.outdoors
 
+/// Under a roof with an ash storm coming or blowing over this level, and nothing on it that keeps the ash off. Whatever it's getting away
+/// from, it doesn't go out into that. A miner hurt by a goliath that had got into its capsule shelter ran out of the door into the storm, and
+/// burned to death in a few seconds (Bot Shift night4 run9, Ash Kowalski).
+/datum/bot_brain/proc/storm_keeps_me_in()
+	if(out_in_the_open())
+		return FALSE
+	var/datum/weather/ash_storm/storm = bot_storm_over(my_z())
+	return storm && !storm.is_ash_immune(owner)
+
+/// A tile out under the sky while the storm keeps it in (storm_keeps_me_in()). `kept_in` is that answer if the caller already has it.
+/datum/bot_brain/proc/storm_shuts_out(turf/T, kept_in = -1)
+	if(kept_in == -1)
+		kept_in = storm_keeps_me_in()
+	return kept_in && T && !is_under_cover(T)
+
 /datum/bot_duty/shelter_from_storm
 	name = "sheltering from the storm"
 	tier = BOT_DUTY_URGENT
@@ -1291,7 +1342,9 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// Going for air isn't dropped for the storm: no air kills quicker than the ash, and the canister is under the base's roof anyway.
 	// A miner with its tank at 406 kPa set off for the base's canister, dropped it for the storm the same second, and again every
 	// second after, while the tank ran down to nothing (audit batch bm_final3 run8).
-	if(istype(bot.current_goal, /datum/bot_goal/refill_internals) || istype(bot.current_goal, /datum/bot_goal/seek_air))
+	// Nor a full tank from the outpost's dispenser. A miner on 215 kPa set off for it, stepped out under the sky on the way and dropped it
+	// for the storm five times, while the tank ran down to 55 (Bot Shift night4 run12, Toni Achebe).
+	if(istype(bot.current_goal, /datum/bot_goal/refill_internals) || istype(bot.current_goal, /datum/bot_goal/seek_air) || istype(bot.current_goal, /datum/bot_goal/tank_from_dispenser))
 		return FALSE
 	if(istype(bot.current_goal, /datum/bot_goal/trek_to))
 		return FALSE //already on the long way back to the outpost, under whose roof the storm's kept off
@@ -1305,6 +1358,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// way to a roof, and strolled back for its PDA beside the hierophant (Bot Shift mfboss3 run12, Dana Petrov)
 	if(bot.boss_near(bot.owner, 12))
 		return FALSE
+	// Nor with a beast of Lavaland close by. A miner running from a goliath that had it at 40 health dropped the run for the storm and was
+	// grabbed by its tentacles where it stood (Bot Shift night2 run4, Ollie Strand).
+	for(var/mob/living/simple_animal/hostile/asteroid/beast in range(5, bot.owner))
+		if(beast.stat == CONSCIOUS && !istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelordbrood))
+			return FALSE
 	// Still running for it when the storm hits: the capsule, if it hasn't been tried.
 	return !istype(bot.current_goal, /datum/bot_goal/shelter_from_storm) || (storm.stage == MAIN_STAGE && storm != bot.capsule_tried_on && bot.find_carried_tool(/obj/item/survivalcapsule))
 
@@ -1314,12 +1372,20 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		return TRUE
 	if(!bot.on_lavaland() || !bot_storm_over(bot.owner.z) || bot.in_mech())
 		return FALSE
+	// The capsule takes five seconds to come down around it, and it waits for that. A miner popped one and set off the same second for a
+	// roof ten tiles off, and gave that walk up a moment later (Bot Shift night4 run4, Ray Dubois).
+	if(world.time < bot.capsule_popping_until)
+		return TRUE
 	if(bot.out_in_the_open())
 		if(bot.pop_shelter())
 			return TRUE
 		return bot.assign_goal(new /datum/bot_goal/shelter_from_storm())
 	bot.holding_duty = src
 	return FALSE
+
+/datum/bot_brain
+	/// Until when the capsule it popped is still coming down around it (pop_shelter())
+	var/capsule_popping_until = 0
 
 /// The survival capsule from the locker, when the storm is on it and a roof is further off than it can run. It takes five seconds
 /// and comes down around the bot, so it needs a clear patch of ground.
@@ -1361,6 +1427,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	stop_pursuit()
 	INVOKE_ASYNC(capsule, TYPE_PROC_REF(/obj/item, attack_self), owner)
 	hold_still_for(7 SECONDS)
+	capsule_popping_until = world.time + 7 SECONDS
 	return TRUE
 
 /// Where a capsule's door would open if it were popped around `center` (survival_pod.dm loads it centred): the tile past its airlock.

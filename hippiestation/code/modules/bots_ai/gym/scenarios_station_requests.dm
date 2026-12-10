@@ -829,6 +829,7 @@
 	var/obj/structure/closet/crate/crate
 	var/mob/living/simple_animal/bot/mulebot/mule
 	var/set_down_at
+	var/obj/item/stack/sheet/mineral/silver/silver
 
 /datum/bot_scenario/duty/collect_off_mule/setup()
 	arena_area.department = "science"
@@ -837,7 +838,7 @@
 	mule.home_destination = null
 	crate = new(get_turf(mule))
 	crate.name = "silver sheets crate"
-	new /obj/item/stack/sheet/mineral/silver(crate, 20)
+	silver = new(crate, 20)
 	mule.load(crate)
 	GLOB.bot_delivered_crates[crate] = list("science", null)
 
@@ -857,7 +858,8 @@
 			mule.unload(WEST)
 			crate.forceMove(get_step(mule, WEST))
 		return BOT_GYM_PENDING
-	if(!(crate in GLOB.bot_delivered_crates) && crate.opened)
+	// The silver out is what counts. It shuts the crate after, and both can happen between two checks.
+	if(!(crate in GLOB.bot_delivered_crates) && (crate.opened || QDELETED(silver) || silver.loc != crate))
 		return BOT_GYM_PASS
 	if(!(crate in GLOB.bot_delivered_crates))
 		fail_reason = "the crate came off the list of delivered crates unopened"

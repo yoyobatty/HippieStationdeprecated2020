@@ -618,6 +618,11 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 		return
 
 	if(!visible)
+		// A beast of Lavaland's in sight range in the dark, seen or felt a moment ago, is fought the miners' way all the same (fight_fauna()),
+		// the accelerator fired where it is. Out there an unlit tile two off is out of sight. A miner walked to where it last saw a watcher,
+		// into its claws, and stepped back while it recharged, and fired once in fifteen seconds before it went down (Bot Shift night5 run12).
+		if(istype(attacker, /mob/living/simple_animal/hostile/asteroid) && get_dist(owner, attacker) <= BOT_SIGHT_RANGE && world.time - max(combat_last_seen, last_hit_by_attacker) <= 5 SECONDS && fight_fauna(attacker))
+			return
 		// Getting away from a fuel tank they're dragging, or keeping clear of it, and out of sight of them behind it (foundation/threat_read.dm):
 		// not back to where they were. Its back to them on its way out, it turned a second into it to go back past the tank (gym, night
 		// 2026-12-06).
@@ -1386,7 +1391,7 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	// (Bot Shift watch6, twelve shifts).
 	if(is_shut_in() && LAZYACCESS(shut_in_region, get_turf(owner)) && length(shut_in_region) > 1)
 		var/turf/inside = pick(shut_in_region)
-		if(inside == get_turf(owner) || inside == failed_wander_spot || !is_wanderable_turf(inside) || kept_out_of(inside))
+		if(inside == get_turf(owner) || inside == failed_wander_spot || !is_wanderable_turf(inside, TRUE) || kept_out_of(inside) || boss_near(inside, 12))
 			try_next_wander_candidate()
 			return
 		bot_log(src, "wandering to [inside] @ [bot_coord(inside)] ([get_area_name(inside)]), shut in here")
@@ -1403,7 +1408,7 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 		var/turf/spot
 		for(var/i in 1 to 8) //no route searched for these: a few looks at once, not a pick of the twelve each
 			var/turf/T = pick(pocket)
-			if(T != get_turf(owner) && T != failed_wander_spot && is_wanderable_turf(T) && !kept_out_of(T) && wander_area_ok(get_area(T)) && !known_out_of_reach(T))
+			if(T != get_turf(owner) && T != failed_wander_spot && is_wanderable_turf(T, TRUE) && !kept_out_of(T) && wander_area_ok(get_area(T)) && !known_out_of_reach(T) && !boss_near(T, 12))
 				spot = T
 				break
 		if(!spot)
@@ -1421,7 +1426,9 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 		T = prob(BOT_STROLL_POI_PERCENT) ? pick_poi_destination() : pick_local_destination()
 		if(!T)
 			T = pick_local_destination()
-		if(kept_out_of(T) || (T && known_out_of_reach(T)))
+		// Nor anywhere near a boss on its feet. A miner idling on Lavaland strolled into the hierophant's arena not long after calling it in
+		// on the radio ("Keep clear."), and the hierophant killed it there (Bot Shift night4 run4, Ray Dubois).
+		if(kept_out_of(T) || (T && (known_out_of_reach(T) || boss_near(T, 12))))
 			T = null
 		if(T)
 			break
@@ -1455,6 +1462,37 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 		stroll_pocket = null //out of it: the station again
 		return null
 	return stroll_pocket
+
+/// Whether what it knows says there's no way from here to `T`: the tiles it's shut in among (is_shut_in(), a flood of a few dozen tiles at
+/// most), its stroll pocket, or a search a few seconds ago that found no way. Searches for no route. `beside`: a tile next to `T` will do,
+/// for something picked up or used from beside it.
+/datum/bot_brain/proc/cut_off_from(turf/T, beside = FALSE)
+	var/turf/here = get_turf(owner)
+	if(!T || !here)
+		return FALSE
+	// A vending machine, a locker or a table is reached from beside it, and no flood of the floor takes its tile in. The tiles round it count
+	// for it. Without them every fetch in a gym arena (a room shut in) from a vending machine or a locker was turned down (full gym, 2026-12-10).
+	// A locker opened since the flood was taken isn't dense any more, and its tile still isn't in it.
+	var/list/spots = list(T)
+	if(beside || T.density || is_blocked_turf(T, TRUE))
+		for(var/turf/near in orange(1, T))
+			spots += near
+	var/list/pocket = stroll_pocket_here()
+	if(pocket && !bot_tiles_take_in(pocket, spots))
+		return TRUE
+	if(is_shut_in() && LAZYACCESS(shut_in_region, here) && !bot_tiles_take_in(shut_in_region, spots))
+		return TRUE
+	for(var/turf/spot as anything in spots)
+		if(!known_out_of_reach(spot))
+			return FALSE
+	return TRUE
+
+/// Whether any of `spots` is one of `tiles` (a list keyed by turf)
+/proc/bot_tiles_take_in(list/tiles, list/spots)
+	for(var/turf/spot as anything in spots)
+		if(tiles[spot])
+			return TRUE
+	return FALSE
 
 /// Whether a search from where it stands that found no way, a few seconds ago, already went everywhere it could and never reached `T`
 /// (region_floods, bot_pathing_permissive.dm): a pocket pick there would be another search for "no path".
@@ -1513,8 +1551,9 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 /// Whether a stroll may end on this turf: open floor with nothing dense on it (T.density is the TURF's own, FALSE under a table or a
 /// rack, so a stroll was sent to climb onto one; the exception is a bot already on a table, for whom the next table tile is an ordinary
 /// step, bot_items.dm clear_one_blocker()), not on a shuttle, under the AI's turrets, in space, in a beam or a tesla's reach, in a cell
-/// (cell_timer_at()), behind plastic flaps or in the kitchen's cold room. The reasons are with each check.
-/datum/bot_brain/proc/is_wanderable_turf(turf/T)
+/// (cell_timer_at()), behind plastic flaps or in the kitchen's cold room. The reasons are with each check. `shut_in_here`: a stroll among the
+/// tiles it's shut in or cut off among, where the room it stands in is no danger to keep out of.
+/datum/bot_brain/proc/is_wanderable_turf(turf/T, shut_in_here = FALSE)
 	if(!T || T.density || isspaceturf(T) || !istype(T, /turf/open) || istype(T, /turf/open/pool) || bot_turf_is_deadly(T)) //nobody strolls into the pool (bot_steps_into_pool())
 		return FALSE
 	// Shuttles (the arrivals shuttle especially, but any of them - cargo, mining, escape,
@@ -1530,8 +1569,10 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	var/area/A = get_area(T)
 	if(istype(A, /area/shuttle))
 		return FALSE
-	// Nor into a room it's seen open to space, on fire or with a fight in it, or been told is, a while since (foundation/atlas_seen.dm)
-	if(LAZYLEN(dangers_known) || LAZYLEN(fires_known))
+	// Nor into a room it's seen open to space, on fire or with a fight in it, or been told is, a while since (foundation/atlas_seen.dm).
+	// The room it's shut in is where it is anyway. A clown shut behind the firelocks in a corner of Medbay with a hole in the far end stood
+	// still for 20 minutes, every tile it could get to in a room it kept out of (Bot Shift night2 run1, Jazzle).
+	if((LAZYLEN(dangers_known) || LAZYLEN(fires_known)) && !(shut_in_here && A == get_area(owner)))
 		if(danger_known_in(A))
 			return FALSE
 	// The AI's turrets stun whoever walks in, then keep them stunned: a captain with the access to stroll into the
@@ -1906,6 +1947,10 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 	break_pact_with(user) //goals/robust.dm
 	if(findtext(what_done, "handcuffed"))
 		cuffed_lawfully = bot_is_officer(user)
+		// Cuffed in the middle of a smash or a raid, the trouble's over. The spree's next try found the toolbox gone and counted as given up,
+		// windows broken or not (Bot Shift night4: 34 of 60 smash give-ups had smashed something first).
+		if(istype(current_goal, /datum/bot_goal/tide))
+			drop_goals("caught at it")
 	// A law-abiding crewmember doesn't fight the officer arresting them - they protest. A traitor or a rioter isn't one,
 	// and somebody in a security uniform beating it half to death isn't arresting anybody.
 	if(!is_security_job() && bot_is_officer(user) && !resists_arrest() && !officer_out_of_line(user, what_done))

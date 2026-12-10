@@ -654,6 +654,56 @@
 		return BOT_GYM_FAIL
 	return brain.things_smashed >= 3 ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Bot Shift night4: 60 smash sprees given up in 12 shifts, 52 of them ended by Security cuffing the tider, and 34 of those after it had broken
+/// something. The spree's next try found the toolbox gone and counted the lot as a give-up.
+/datum/bot_scenario/duty/greytide/smash/caught
+	name = "greytide: cuffed mid-spree, the smashing's over, not given up"
+	desc = "An assistant smashing up a room is cuffed by an officer after its first hit. It stops there. The spree isn't given up or tried again."
+	layout = list(
+		"############",
+		"#B.T...www.#",
+		"#......www.#",
+		"#O.......V.#",
+		"############")
+	time_limit = 60 SECONDS
+	var/mob/living/carbon/human/officer
+	var/cuffed_at = 0
+
+/datum/bot_scenario/duty/greytide/smash/caught/post_spawn()
+	..()
+	officer = stand_in(first_marker("O"), "Officer Oz")
+
+/datum/bot_scenario/duty/greytide/smash/caught/issue_goal()
+	if(!cuffed_at)
+		..()
+
+/datum/bot_scenario/duty/greytide/smash/caught/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!cuffed_at)
+		if(brain.things_smashed < 1)
+			return BOT_GYM_PENDING
+		var/obj/item/restraints/handcuffs/cuffs = new(get_turf(officer))
+		officer.put_in_hands(cuffs)
+		cuffs.apply_cuffs(bot, officer)
+		log_combat(officer, bot, "handcuffed")
+		cuffed_at = world.time
+		log_line("cuffed after [brain.things_smashed] smashed")
+		return BOT_GYM_PENDING
+	if(bot_transcript_said("giving up on /datum/bot_goal/tide/smash"))
+		fail_reason = "gave the smash up after it was cuffed, with [brain.things_smashed] smashed"
+		return BOT_GYM_FAIL
+	if(istype(brain.current_goal, /datum/bot_goal/tide))
+		if(world.time > cuffed_at + 15 SECONDS)
+			fail_reason = "still on [brain.current_goal.type] 15 s after the cuffs went on"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	return world.time > cuffed_at + 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/greytide/smash/caught/release_run()
+	QDEL_NULL(officer)
+	return ..()
+
 /datum/bot_scenario/duty/greytide/not_the_hull
 	name = "greytide: leaves a window on to space alone"
 	desc = "Windows between it and space. It breaks plenty, but nothing that lets the air out: a griefing player answers for a hole in the hull, a bot just kills the shift."

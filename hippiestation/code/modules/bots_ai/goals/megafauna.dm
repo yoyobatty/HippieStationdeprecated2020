@@ -427,13 +427,29 @@ GLOBAL_VAR_INIT(bot_colossus_hunts, world.params["bot-colossus"] == "1")
 /datum/bot_goal/trek_to
 	/// Dug away from a beast (drill_away_from(), bot_fighting.dm): not stopped to fight what's at its heels (mind_fauna(), goals/mining.dm)
 	var/getaway = FALSE
+	/// Till when a getaway tunnel is kept at, whatever the fight looks like meanwhile (fight_fauna())
+	var/getaway_until = 0
+	/// Through the side of a pocket from this beast (break_out_from()): off over the ground from it the moment it's through
+	var/datum/weakref/breaking_out_from
+	/// Out of the pocket before the rock was through (head_for_ruin)
+	var/got_out = FALSE
 
 /datum/bot_goal/trek_to/New(turf/T)
 	. = ..()
 	target = T
 
+/// Digging away from a beast of Lavaland, its blows are what it's getting away from. The first one turned the bot round to fight it, and
+/// the tunnel's steps stopped while the fight went on. Two goliaths beat a miner in its pocket for the rest of the minute with the rock
+/// half dug (gym, night 2026-12-10).
+/datum/bot_goal/trek_to/fights_it_itself(datum/bot_brain/bot, mob/living/user)
+	return getaway && world.time < getaway_until && istype(user, /mob/living/simple_animal/hostile/asteroid)
+
 /// Arrived: a miner goes back to its round (the shuttle, the canister, what it came back for).
 /datum/bot_goal/trek_to/on_success(datum/bot_brain/bot)
+	var/mob/living/beast = breaking_out_from?.resolve()
+	if(istype(beast) && beast.stat == CONSCIOUS)
+		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, run_on_foot_from), beast), TRUE)
+		return
 	if(bot.is_miner())
 		bot.continue_mining_round() //at the outpost: the shuttle, the canister, whatever it came back for
 
@@ -468,6 +484,10 @@ GLOBAL_VAR_INIT(bot_colossus_hunts, world.params["bot-colossus"] == "1")
 	// To the spot: a walk that ended "no way on" two to six tiles short counted as there (a ruin's six), so a stranded miner's call for help
 	// (on_give_up()) never came, and its round went on (on_success()) from the rock face (found with the shelter dig-out, dd5b44d7)
 	walk.arrive_within = 1
+	// A getaway tunnel is dug all the way to its end. Stopped a tile short, it was two tiles deep, and a miner sat at the end of it in the
+	// goliaths' sight while they walked up (gym, 2026-12-10).
+	if(getaway)
+		walk.arrive_within = 0
 	S.steps = list(walk)
 	return list(S)
 

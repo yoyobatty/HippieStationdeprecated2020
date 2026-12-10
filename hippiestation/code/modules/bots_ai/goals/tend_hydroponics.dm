@@ -70,6 +70,8 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	/// When the botany round is next looked at (handle_wander(), bot_brain.dm): every five to fifteen seconds, or sooner when a
 	/// project asks (botany_projects.dm).
 	var/next_botany_check_time = 0
+	/// How many times in a row it found no way to the bay (leave_bay_for_now())
+	var/bay_cut_off_times = 0
 	/// Tray -> world.time before it's worth another visit (a visit that couldn't fix everything).
 	var/list/resting_trays
 	/// Supply key ("bucket", "seeds"...) -> world.time before trying to fetch it again.
@@ -109,7 +111,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	// Shut in (is_shut_in(), bot_doors.dm) where the bay can't be got to: not set off for, given up and looked at again two minutes later. A
 	// botanist in the Brig went for the trays and a cultivator that way for twenty minutes (fin1205b run2, Jesse Okafor).
 	if(H && is_shut_in() && !can_walk_lawfully_to(H))
-		next_botany_check_time = max(next_botany_check_time, world.time + 2 MINUTES)
+		leave_bay_for_now()
 		return FALSE
 	// After a round of the bay a botanist takes a breather (note_tray_visit()): a tray whose plant is dying still brings it back, the rest waits.
 	if(H && world.time < botany_rest_until && last_tray_score < BOT_BOTANY_URGENT)
@@ -633,16 +635,18 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 
 /// The nearest seed extractor that works, in reach.
 /datum/bot_brain/proc/find_seed_extractor()
-	var/obj/machinery/seed_extractor/best
-	var/best_dist
+	var/list/extractors = list()
 	for(var/obj/machinery/seed_extractor/E as anything in bot_instances_of(/obj/machinery/seed_extractor))
 		if(!botany_in_reach(E) || (E.stat & (BROKEN|NOPOWER)))
 			continue
-		var/dist = get_dist(owner, E)
-		if(!best || dist < best_dist)
-			best = E
-			best_dist = dist
-	return best
+		extractors[E] = get_dist(owner, E)
+	sortTim(extractors, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE)
+	// The nearest it can walk to by its own doors. A botanist without its ID set off for the one in Hydroponics and gave it up at the door,
+	// 4 times in 3 minutes (Bot Shift night1 run12, Toni Achebe).
+	for(var/obj/machinery/seed_extractor/E as anything in extractors)
+		if(can_walk_lawfully_to(E))
+			return E
+	return null
 
 /// Whether supply `key` ("bucket", "seeds", "water"...) failed to be got lately and isn't tried again yet (botany_supply_blocked).
 /datum/bot_brain/proc/is_botany_supply_blocked(key)
@@ -760,6 +764,7 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	return list(new /datum/bot_strategy/tend_tray())
 
 /datum/bot_goal/tend_tray/on_success(datum/bot_brain/bot)
+	bot.bay_cut_off_times = 0
 	bot.continue_botany_round()
 
 /datum/bot_goal/tend_tray/on_give_up(datum/bot_brain/bot)
@@ -771,8 +776,15 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	// the rest of the bay is as open as ever. A generated station's bay with one tray boxed in by the others held its botanist out of the
 	// whole bay two minutes at a time, every time the tray came up (the map generator's crew 120 n17 build, 2026-12-05).
 	if(bot.no_way_to(target) && length(bot.adjacent_turf_candidates(get_turf(target))))
-		bot.next_botany_check_time = max(bot.next_botany_check_time, world.time + 2 MINUTES)
-		bot_log(bot, "no way to the bay - leaving the trays for now")
+		var/wait = bot.leave_bay_for_now()
+		bot_log(bot, "no way to the bay - leaving the trays for [wait / (1 MINUTES)] minutes")
+
+/// The trays wait 2 minutes, then 4, then 8 while there's still no way to the bay. Two minutes each time, a botanist cut off from Hydroponics by
+/// a hallway open to space set off for its trays and gave up 12 times in 25 minutes (Bot Shift night1 run1, Frankie Dunmore).
+/datum/bot_brain/proc/leave_bay_for_now()
+	. = 2 MINUTES * (2 ** min(bay_cut_off_times, 2))
+	bay_cut_off_times++
+	next_botany_check_time = max(next_botany_check_time, world.time + .)
 
 /datum/bot_strategy/tend_tray/New()
 	. = ..()
@@ -917,6 +929,11 @@ GLOBAL_LIST_INIT(bot_botany_crops, list(
 	if(!QDELETED(bot?.owner) && bot.owner.incapacitated())
 		click_due = world.time + 1 SECONDS
 		addtimer(CALLBACK(src, PROC_REF(continue_clicks), bot), 1 SECONDS)
+		return GOAL_STEP_PENDING
+	// No click while it's gone back for the tank it breathes from (try_recover_knocked_item(), bot_reflexes.dm).
+	if(!QDELETED(bot?.owner) && bot.taking_back_air())
+		click_due = world.time + 5
+		addtimer(CALLBACK(src, PROC_REF(continue_clicks), bot), 5)
 		return GOAL_STEP_PENDING
 	var/clicked = FALSE
 	// A runtime in whatever the click touched (game code included) ends this step as a failure -

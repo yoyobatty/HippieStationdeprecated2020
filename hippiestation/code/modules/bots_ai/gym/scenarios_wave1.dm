@@ -1507,6 +1507,41 @@
 /datum/bot_scenario/sleeper_doses_itself/release_run()
 	qdel(sleeper)
 
+/// Bot Shift night3 run3, Shay Okonkwo: poisoned down to 15 health, it climbed into a stock sleeper, which has nothing for poison, and lay
+/// there three minutes getting nothing.
+/datum/bot_scenario/sleeper_doses_itself/poisoned
+	name = "sleeper: poisoned, it doesn't lie in a sleeper that has nothing for poison"
+	desc = "A bot at 70 toxin damage beside a stock sleeper (no antitoxin in it). It doesn't climb in."
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/sleeper_doses_itself/poisoned/post_spawn()
+	bot.adjustToxLoss(70)
+
+/datum/bot_scenario/sleeper_doses_itself/poisoned/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.loc == sleeper)
+		fail_reason = "climbed into a sleeper with nothing in it for poison"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 15 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// The same sleeper with a beating on top: it's dosed for the brute, and climbs out once there's nothing more it gives and nothing working.
+/datum/bot_scenario/sleeper_doses_itself/poisoned/and_beaten
+	name = "sleeper: beaten and poisoned, it climbs out once the sleeper's done all it can"
+	desc = "A bot at 30 brute and 60 toxin damage beside a stock sleeper. It climbs in for the brute and is dosed for it, and gets out once there's nothing left the sleeper gives it."
+	time_limit = 150 SECONDS
+
+/datum/bot_scenario/sleeper_doses_itself/poisoned/and_beaten/post_spawn()
+	bot.adjustBruteLoss(30)
+	bot.adjustToxLoss(60)
+
+/datum/bot_scenario/sleeper_doses_itself/poisoned/and_beaten/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_transcript_said("climbed into"))
+		return BOT_GYM_PENDING
+	return bot.loc != sleeper ? BOT_GYM_PASS : BOT_GYM_PENDING
+
 // ---------------------------------------------------------------------------------------------
 // The Warden's armory round (goals/warden_armory.dm)
 // ---------------------------------------------------------------------------------------------

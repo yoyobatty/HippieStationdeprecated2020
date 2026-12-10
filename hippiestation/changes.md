@@ -61,6 +61,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/datums/components/squeak.dm (a pile of squeaky things squeaks once for each thing that comes onto it; the pile's remembered movers are kept by REF(), so a crossed squeaky toy holds nothing that gets deleted)
 ## code/datums/datumvars.dm
 ## code/datums/diseases/\_MobProcs.dm
+## code/datums/diseases/advance/symptoms/heal.dm (plasma fixation reads the visible amount of plasma from GAS_META)
 ## code/datums/elements/atmos_sensitive.dm
 ## code/datums/helper_datums/getrev.dm
 ## code/datums/hud.dm
@@ -287,9 +288,10 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/mob/living/silicon/pai/pai_shell.dm
 ## code/modules/mob/living/silicon/robot/robot.dm
 ## code/modules/mob/living/simple_animal/bot/bot.dm (scan() shuffles and checks only what's of the type it's after; an EMP'd bot destroyed before it comes back on stays off)
-## code/modules/mob/living/simple_animal/bot/ed209bot.dm
+## code/modules/mob/living/simple_animal/bot/ed209bot.dm (a target somebody else has cuffed isn't stunned again while they're led away)
 ## code/modules/mob/living/simple_animal/bot/medbot.dm
 ## code/modules/mob/living/simple_animal/bot/mulebot.dm (user, not usr: null when a bot does it)
+## code/modules/mob/living/simple_animal/bot/secbot.dm (a target somebody else has cuffed isn't stunned again while they're led away)
 ## code/modules/mob/living/simple_animal/friendly/cat.dm (glide matches the step delay: hippiestation/code/modules/glide/glide_match.dm)
 ## code/modules/mob/living/simple_animal/friendly/dog.dm
 ## code/modules/mob/living/simple_animal/hostile/headcrab.dm

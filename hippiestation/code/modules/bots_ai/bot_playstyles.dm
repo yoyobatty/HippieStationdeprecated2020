@@ -226,6 +226,11 @@ GLOBAL_LIST_INIT(bot_style_kits, list(
 	if(!istype(I) || QDELETED(I) || !isturf(I.loc))
 		bot_log(bot, "[I] isn't lying there any more")
 		return GOAL_STEP_FAIL
+	// The walk counts as there with somebody stood on its last tile, and a bot picked an energy sword up off the floor two tiles off
+	// (Bot Shift night5 run3, Jo Sandoval).
+	if(!bot.owner.Adjacent(I))
+		bot_log(bot, "can't reach [I] from here")
+		return GOAL_STEP_FAIL
 	bot.human_pause(I)
 	if(QDELETED(I) || !isturf(I.loc))
 		bot_log(bot, "[I] went before it got it")
@@ -304,11 +309,22 @@ GLOBAL_LIST_EMPTY(bot_bodies_reported)
 		return
 	if(state == BOT_STATE_GOAL && !(current_goal && (bot_goal_can_wait(current_goal) || (officer && can_drop_for_call())))) //goals/carry_casualty.dm
 		return
-	var/turf/spot = medbay_drop_spot() //goals/security_medevac.dm
-	if(!spot || taken_by_another(H) || in_bad_air(H) || !can_walk_lawfully_to(H))
+	if(taken_by_another(H) || in_bad_air(H))
 		return
+	// It stops what it's doing before the ways to the body and to Medbay are worked out. Each search waits its turn for the path finder,
+	// two and a half seconds in a full gym, and an officer walked on to the end of its errand past the body meanwhile (night 2026-12-10).
+	// handle_wander() sits out the wait (goal_chain_pending), so nothing else walks it off either.
 	if(state == BOT_STATE_GOAL)
 		drop_goals("bringing [H]'s body out")
+	goal_chain_pending = TRUE
+	var/turf/spot = medbay_drop_spot() //goals/security_medevac.dm
+	var/way = spot && can_walk_lawfully_to(H)
+	goal_chain_pending = FALSE
+	if(QDELETED(src) || QDELETED(H) || H.pulledby || state != BOT_STATE_WANDER)
+		return
+	if(!way)
+		bot_log(src, "no way to bring [H]'s body out")
+		return
 	if(assign_goal(new /datum/bot_goal/carry_casualty/body(H, spot)))
 		next_body_carry = world.time + 5 MINUTES
 		bot_log(src, "taking [H]'s body to Medbay")

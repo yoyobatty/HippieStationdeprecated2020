@@ -321,3 +321,175 @@
 /datum/bot_scenario/duty/panel/armory_shutters/round/release_run()
 	var/list/counts = GLOB.vars["bot_armory_counts"]
 	counts -= REF(room)
+
+/// Bot Shift night2 (Hippie Station), 16 give-ups in 12 shifts: the round's tile to count from is picked with the shutters down, when nothing in
+/// there can be walked to, and it took the first tile of the armory there is. On Hippie Station that's the corner behind the portable
+/// flashers. With the shutters up there was no way to it, and the Warden gave the walk up and radioed "Stuck in Armory".
+/datum/bot_scenario/duty/panel/armory_shutters/round/corner
+	name = "warden: an armory round that picked a corner there's no way to counts from a tile it can get to"
+	desc = "As the round with the shutters down, but the tile it picked to count from is a corner of the armory it can stand beside but not get onto, as the corner behind the flashers. With the shutters up it counts from a tile it can walk to, and doesn't give the walk up or radio that it's stuck."
+	layout = list(
+		"###########################",
+		"#B.................########",
+		"#..................########",
+		"#................o.pqqqqq##",
+		"#########################k#",
+		"###########################")
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/corner/setup()
+	..()
+	var/turf/T = first_marker("k")
+	var/area/old_area = T.loc
+	old_area.contents -= T
+	room.contents += T
+	T.change_area(old_area, room)
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/corner/issue_goal()
+	var/obj/machinery/door/poddoor/D = first_placed("p")
+	if(!D.density || D.operating || brain.current_goal)
+		return
+	goal_attempts++
+	log_line("issuing the armory round to count from the walled-off corner")
+	brain.assign_goal(new /datum/bot_goal/armory_round(room, first_marker("k")))
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/corner/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/walk_up_to") || bot_transcript_said("Stuck in"))
+		fail_reason = "gave up its walk to the corner"
+		return BOT_GYM_FAIL
+	return ..()
+
+/// Bot Shift night2 run5, Vic Sorrento: the round's own pick of a tile to count from was the armory's first tile. On MetaStation that's boxed
+/// in by the portable flashers, and the Warden gave its walk up and radioed "Stuck in Armory".
+/datum/bot_scenario/duty/panel/armory_shutters/round/nearest
+	name = "warden: an armory round counts from the tile nearest it, not the armory's first"
+	desc = "The same armory with the shutters down, and a corner of it further off that comes first in the armory's own order. The round picks the tile nearest the Warden to count from."
+	layout = list(
+		"###########################",
+		"#B.................########",
+		"#..................########",
+		"#................o.pqqqqq##",
+		"#########################k#",
+		"###########################")
+	var/turf/picked
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/nearest/setup()
+	..()
+	var/turf/T = first_marker("k")
+	var/area/old_area = T.loc
+	old_area.contents -= T
+	room.contents += T
+	T.change_area(old_area, room)
+
+/datum/bot_scenario/duty/panel/armory_shutters/round/nearest/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_goal/armory_round/G = brain.current_goal
+	if(!picked && istype(G))
+		picked = G.inside
+		log_line("picked [COORD(picked)] to count from")
+		var/turf/nearest = first_marker("q")
+		if(picked != nearest)
+			fail_reason = "picked [COORD(picked)], not the nearest tile [COORD(nearest)]"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Bot Shift night1 run7, Dana Petrov: an officer let into Engineering, with no way back out by its own doors, took four calls in a row from
+/// in there. Each one ended on "no path" at once, and it radioed "Responding to a call" after every give-up.
+/datum/bot_scenario/shut_in_officer_call
+	name = "security: an officer shut in where its ID doesn't open takes no call from outside, and radios nothing"
+	desc = "An officer stands in a small room behind an Engineering door. Somebody outside shouts for Security: it takes no call and says nothing. With the door opened up to it, the same shout is a call it takes."
+	job = "Security Officer"
+	layout = list(
+		"###############",
+		"#B..#.........#",
+		"#...D.........#",
+		"#...#.........#",
+		"###############")
+	time_limit = 20 SECONDS
+	var/mob/living/carbon/human/shouter
+	var/called_at = 0
+	var/opened_at = 0
+
+/datum/bot_scenario/shut_in_officer_call/issue_goal()
+	return
+
+/datum/bot_scenario/shut_in_officer_call/post_spawn()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_ENGINE)
+	shouter = stand_in(locate(A.x + 7, A.y, A.z), "Shou Ter")
+	ADD_TRAIT(shouter, TRAIT_PUSHIMMUNE, "bot_gym")
+
+/datum/bot_scenario/shut_in_officer_call/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!called_at)
+		if(world.time < start_time + 3 SECONDS || brain.current_goal)
+			return BOT_GYM_PENDING
+		called_at = world.time
+		log_line("shout from outside, the door shut to it")
+		brain.on_heard_security_call(shouter, "Help! Security!", FREQ_COMMON)
+		return BOT_GYM_PENDING
+	if(!opened_at)
+		if(bot_transcript_said("trying /datum/bot_strategy/respond_to_call") || bot_transcript_said("Responding to a call"))
+			fail_reason = "took a call from outside a room it can't get out of"
+			return BOT_GYM_FAIL
+		if(world.time < called_at + 4 SECONDS)
+			return BOT_GYM_PENDING
+		var/obj/machinery/door/airlock/A = first_placed("D")
+		A.req_access = null
+		opened_at = world.time
+		brain.next_security_call_time = 0
+		brain.shut_in_checked_at = -1000
+		brain.shut_in_wide_until = 0
+		brain.stroll_pocket = null
+		brain.region_floods = null
+		brain.no_path_memo = null
+		log_line("door opened up to it, the same shout again")
+		brain.on_heard_security_call(shouter, "Help! Security!", FREQ_COMMON)
+		if(!istype(brain.current_goal, /datum/bot_goal/respond_to_call))
+			fail_reason = "with the way open, it didn't take the call either: this proves nothing"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Bot Shift night2 run8, Casey Nakamura: shut in Brig Control, an officer was sent to three calls for backup in a row, each from
+/// somewhere it had no way to, and gave each up on "no path" at once.
+/datum/bot_scenario/shut_in_officer_call/backup
+	name = "security: an officer shut in where its ID doesn't open isn't sent to a call for backup outside"
+	desc = "The same small room behind an Engineering door. A call for backup goes out from outside: it isn't sent. With the door opened up to it, the same call sends it."
+
+/datum/bot_scenario/shut_in_officer_call/backup/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!called_at)
+		if(world.time < start_time + 3 SECONDS || brain.current_goal)
+			return BOT_GYM_PENDING
+		called_at = world.time
+		log_line("backup called from outside, the door shut to it")
+		bot_dispatch_security_now(get_turf(shouter), shouter.name, shouter)
+		return BOT_GYM_PENDING
+	if(!opened_at)
+		if(bot_transcript_said("trying /datum/bot_strategy/respond_to_call") || istype(brain.current_goal, /datum/bot_goal/respond_to_call))
+			fail_reason = "sent to a call from outside a room it can't get out of"
+			return BOT_GYM_FAIL
+		if(world.time < called_at + 4 SECONDS)
+			return BOT_GYM_PENDING
+		var/obj/machinery/door/airlock/A = first_placed("D")
+		A.req_access = null
+		opened_at = world.time
+		brain.next_security_call_time = 0
+		brain.shut_in_checked_at = -1000
+		brain.shut_in_wide_until = 0
+		brain.stroll_pocket = null
+		brain.region_floods = null
+		brain.no_path_memo = null
+		log_line("door opened up to it, the same call again")
+		bot_dispatch_security_now(get_turf(shouter), shouter.name, shouter)
+		if(!istype(brain.current_goal, /datum/bot_goal/respond_to_call))
+			fail_reason = "with the way open, it wasn't sent either: this proves nothing"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING

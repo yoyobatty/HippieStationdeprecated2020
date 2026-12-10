@@ -360,6 +360,10 @@
 	time_limit = 500 SECONDS
 	kit_backpack = list(/obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large, /obj/item/reagent_containers/glass/beaker/large)
 
+/datum/bot_scenario/chem_brew/superboom
+	var/made_at = 0
+	var/made_logged = FALSE
+
 /datum/bot_scenario/chem_brew/superboom/brew()
 	var/finder = text2path("/proc/bot_sabotage_brew") // the fix's: a build without it has no such brew
 	return finder ? call(finder)(/datum/reagent/superboom) : null
@@ -367,6 +371,16 @@
 /datum/bot_scenario/chem_brew/superboom/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
+	// How long the superboom sits in the heater once it's made. Unstabilised it can go off by itself, and two full gyms lost the bot to it there.
+	var/obj/machinery/chem_heater/H = locate() in range(3, bot)
+	var/obj/item/reagent_containers/B = H?.beaker
+	if(B?.reagents.get_reagent_amount(/datum/reagent/superboom))
+		if(!made_at)
+			made_at = world.time
+			log_line("superboom made in the heater at [round(B.reagents.chem_temp, 0.1)] K")
+	else if(made_at && !made_logged)
+		made_logged = TRUE
+		log_line("superboom in the heater for [(world.time - made_at) / 10] s")
 	for(var/obj/item/reagent_containers/pill/P in bot.GetAllContents(/obj/item/reagent_containers/pill))
 		var/amount = P.reagents.get_reagent_amount(/datum/reagent/superboom)
 		if(amount >= 8)

@@ -389,7 +389,7 @@
 		environment = M.loc.return_air()
 	if(environment)
 		gases = environment.moles
-		if(gases[/datum/gas/plasma] && gases[/datum/gas/plasma] > gases[/datum/gas/plasma][GAS_META][META_GAS_MOLES_VISIBLE])  //if there's enough plasma in the air to see
+		if(gases[/datum/gas/plasma] && gases[/datum/gas/plasma] > GAS_META[META_GAS_MOLES_VISIBLE][/datum/gas/plasma])  //if there's enough plasma in the air to see // hippie -- our moles list holds plain numbers and the old line runtimed on it every Life tick
 			. += power * 0.5
 	if(M.reagents.has_reagent(/datum/reagent/toxin/plasma))
 		. +=  power * 0.75

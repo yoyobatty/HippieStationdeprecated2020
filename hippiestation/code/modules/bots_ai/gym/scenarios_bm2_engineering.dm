@@ -277,6 +277,23 @@
 	desc = "A bomb destroyed an SMES. Its frame, board, cells, cable and capacitor lie on the floor. It puts the SMES back together."
 	machine_type = /obj/machinery/power/smes
 
+/// Bot Shift night4 run2, Jean Kovac: the bar's soda dispenser smashed. The engineer got there with the parts and gave it up at the first
+/// click, four times in twelve minutes.
+/datum/bot_scenario/duty/machine_wreck/soda
+	name = "rebuild: the bar's smashed soda dispenser is put back together"
+	desc = "The bar's soda dispenser was destroyed: frame, board and parts on the floor. The engineer puts it back."
+	machine_type = /obj/machinery/chem_dispenser/drinks
+
+/// On the bar counter, as it stands on the bar: the frame and its parts on a table
+/datum/bot_scenario/duty/machine_wreck/soda/on_counter
+	name = "rebuild: the bar's smashed soda dispenser on its counter is put back together"
+	desc = "The soda dispenser stood on the bar counter, and its frame, board and parts are on the table now. The engineer puts it back."
+
+/datum/bot_scenario/duty/machine_wreck/soda/on_counter/setup()
+	for(var/turf/T in markers["M"])
+		new /obj/structure/table(T)
+	..()
+
 /datum/bot_scenario/duty/machine_wreck/missing_part
 	name = "rebuild: a machine that lost a part to the blast gets the part from a shelf"
 	desc = "An autolathe's destroyed and one of its matter bins is gone. The engineer fetches another from where it's lying and finishes the machine."

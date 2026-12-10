@@ -468,7 +468,7 @@ GLOBAL_LIST_INIT(bot_accusation_words, list("is a traitor", "is traitor", "trait
 		return TRUE
 	say_after_typing(bot_radio_prefix(radio_freq) + pick("I'll have a look at [accused.first_name()].", "Noted. I'll check on [accused.first_name()].", "Got it, I'll keep an eye on them."))
 	bot_log(src, "going to look at [accused] for [talker]")
-	if(state == BOT_STATE_WANDER || (state == BOT_STATE_GOAL && current_goal?.lawful))
+	if((state == BOT_STATE_WANDER || (state == BOT_STATE_GOAL && current_goal?.lawful)) && !cut_off_from(get_turf(accused)))
 		var/datum/bot_goal/respond_to_call/G = new()
 		G.caller_turf = get_turf(accused)
 		G.caller_name = accused.name

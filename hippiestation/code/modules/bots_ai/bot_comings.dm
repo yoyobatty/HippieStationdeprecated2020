@@ -179,6 +179,12 @@ GLOBAL_VAR_INIT(bot_ghosts_last_said, 0)
 /// How it died, as it'd put it: list(what, who)
 /datum/bot_brain/proc/how_i_died()
 	var/killer = (owner.last_assailant && world.time - owner.last_assailant_at < 3 MINUTES && owner.last_assailant != owner.real_name) ? owner.last_assailant : null
+	// Not somebody who hurt it if something else hurt it after them. A miner's kinetic bolt hit the miner beside it for nothing, a goliath killed
+	// that one a couple of minutes later, and its ghost said the other miner killed it (Bot Shift night2 run10, Jesse Okafor).
+	if(killer)
+		var/mob/living/carbon/human/last = round_log_last_hurt_by(owner)
+		if(last && (!istype(last) || last.real_name != killer))
+			killer = null
 	var/what
 	if(isspaceturf(get_turf(owner)) || owner.getOxyLoss() > 100)
 		what = "air"

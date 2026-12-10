@@ -137,13 +137,22 @@
 	// The best cell its own lathe makes: Engineering's can't make a bluespace one (Science's department flag only), and every engineer
 	// in a batch of six shifts gave up for want of one
 	var/datum/design/D
+	var/datum/design/best
+	var/list/short = list()
 	for(var/id in GLOB.bot_part_designs[/obj/item/stock_parts/cell])
 		var/datum/design/candidate = bot_researched_design(id)
-		if(candidate && bot.fab_can_print(fab, candidate))
+		if(!candidate || !bot.fab_can_print(fab, candidate))
+			continue
+		best = best || candidate
+		// The best one it can pay for. With hyper cells researched and no gold or silver in the techfab, the round planned hyper cells,
+		// printed none, and planned them again every second for the whole gym case (2026-12-10).
+		if(bot_lathe_can_afford(fab, candidate, 1, candidate == best ? short : null))
 			D = candidate
 			break
+	if(best && D != best)
+		bot.ask_for_materials(short)
 	if(!D)
-		bot_log_verbose(bot, "APC cells: [fab] makes no cell that's been researched")
+		bot_log_verbose(bot, "APC cells: [fab] makes no cell that's been researched[best ? " and it can pay for" : ""]")
 		bot.apc_blocked_until = world.time + BOT_APC_REST
 		return FALSE
 	var/value = bot_design_rating(D)
@@ -1048,6 +1057,7 @@ GLOBAL_LIST_EMPTY(bot_vendors_low)
 			return bot.suspend_goal_for(new /datum/bot_goal/walk_up_to(crate)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 		if(!crate.opened)
 			bot.human_pause(crate)
+			bot.owner.face_atom(crate)
 			bot.telemetry_clicked(crate)
 			crate.open(bot.owner)
 			if(!crate.opened)

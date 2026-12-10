@@ -15,6 +15,8 @@
 
 /// How far, in tiles, a doctor goes for somebody walking about hurt, or in crit on the floor.
 #define BOT_TREAT_RANGE 40
+/// Units of cryoxadone (or the like) under which a cryo cell's beaker counts as used up.
+#define BOT_CRYO_BEAKER_SPENT 5
 /// How far it goes for somebody down to take to a machine, or a body for the paddles.
 #define BOT_DOWNED_RANGE 60
 /// How far from the bot a wall defibrillator is still worth the trip.
@@ -172,11 +174,14 @@
 	// chemist hears Medbay's gone without
 	if(try_fridge_medicine(antitox, patient))
 		return TRUE
-	var/burn_first = owner.getFireLoss() > owner.getBruteLoss()
+	// The one who's hurt, not the one fetching. A doctor went by its own cuts and burns for somebody else's.
+	var/mob/living/carbon/human/hurt = patient || owner
+	var/burn_first = hurt.getFireLoss() > hurt.getBruteLoss()
 	// A kit with something in it for cuts or burns: the kinds that have (wound_kit, below), the one for the worse of them first.
 	var/list/wanted = antitox ? list(/obj/item/storage/pill_bottle/charcoal, /obj/item/storage/firstaid/toxin) : (burn_first ? list(/obj/item/storage/firstaid/fire, /obj/item/storage/firstaid/regular) : list(/obj/item/storage/firstaid/brute, /obj/item/storage/firstaid/regular))
 	if(!antitox)
-		wanted += list(/obj/item/storage/firstaid/ancient, /obj/item/storage/firstaid/tactical, burn_first ? /obj/item/storage/firstaid/brute : /obj/item/storage/firstaid/fire, /obj/item/stack/medical/bruise_pack, /obj/item/stack/medical/ointment)
+		wanted += list(/obj/item/storage/firstaid/ancient, /obj/item/storage/firstaid/tactical, burn_first ? /obj/item/storage/firstaid/brute : /obj/item/storage/firstaid/fire)
+		wanted += burn_first ? list(/obj/item/stack/medical/ointment, /obj/item/stack/medical/bruise_pack) : list(/obj/item/stack/medical/bruise_pack, /obj/item/stack/medical/ointment)
 		// And failing those, a patch from a NanoMed on the wall: there's one in most hallways, anybody's card buys from it, and
 		// a patch is what it sells for cuts (styptic) and burns (silver sulfadiazine). Somebody hurt with no kit in reach by
 		// its own doors gave up on itself with one of those a few steps away: 66 times in twelve shifts.
@@ -184,6 +189,17 @@
 			wanted += list(/obj/item/reagent_containers/pill/patch/silver_sulf, /obj/item/reagent_containers/pill/patch/styptic)
 		else
 			wanted += list(/obj/item/reagent_containers/pill/patch/styptic, /obj/item/reagent_containers/pill/patch/silver_sulf)
+		// Only what heals what they've got. Somebody with no cuts fetched the bruise pack lying nearer than the ointment, couldn't put it on
+		// anything (pick_treatment_item()) and gave itself up for five minutes (Bot Shift night4 run1, an assistant at 27 health).
+		var/cuts = hurt.getBruteLoss() > 0
+		var/burns = hurt.getFireLoss() > 0
+		for(var/path in wanted.Copy())
+			if(!cuts && (ispath(path, /obj/item/storage/firstaid/brute) || ispath(path, /obj/item/stack/medical/bruise_pack) || ispath(path, /obj/item/reagent_containers/pill/patch/styptic)))
+				wanted -= path
+			else if(!burns && (ispath(path, /obj/item/storage/firstaid/fire) || ispath(path, /obj/item/stack/medical/ointment) || ispath(path, /obj/item/reagent_containers/pill/patch/silver_sulf)))
+				wanted -= path
+			else if(!cuts && !burns)
+				wanted -= path
 	for(var/wanted_type in wanted)
 		var/datum/bot_goal/acquire_item_type/sub = ispath(wanted_type, /obj/item/storage/firstaid) && !antitox ? new /datum/bot_goal/acquire_item_type/wound_kit() : new()
 		sub.item_type = wanted_type
@@ -255,6 +271,9 @@
 	// them stopping at once on "it appears to be stuck" (run6: Lee Montague, three times in a minute at Toni Achebe). Nothing's said or tried.
 	if(HAS_TRAIT(covering, TRAIT_NODROP))
 		bot_log(src, "[patient]'s [covering.name] won't come off")
+		// It won't come off later either. A doctor walked back to the same nanosuit as each 3 minute rest ran out (Bot Shift night2 run3,
+		// Harper Nwosu).
+		LAZYSET(untreatable_patients, WEAKREF(patient), world.time + 10 MINUTES)
 		return FALSE
 	bot_say(owner, pick("Hold still, [patient.first_name()] - that [covering.name] has to come off.", "I can't treat you through that [covering.name]. Hold still."))
 	bot_log(src, "taking [patient]'s [covering.name] off to get at the wound")
@@ -417,7 +436,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 
 /// For the next few minutes this patient is somebody else's problem: nothing the bot had got through to them.
 /datum/bot_goal/treat_patient/on_give_up(datum/bot_brain/bot)
-	if(target)
+	if(target && LAZYACCESS(bot.untreatable_patients, WEAKREF(target)) < world.time + 3 MINUTES)
 		LAZYSET(bot.untreatable_patients, WEAKREF(target), world.time + 3 MINUTES)
 
 /datum/bot_strategy/treat/New()
@@ -650,6 +669,14 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		if(I in owner.held_items)
 			owner.dropItemToGround(I)
 
+/// Whether a body still holds five units or more of poison, enough to kill them again once they're back.
+/proc/bot_still_poisoned(mob/living/carbon/human/H)
+	var/units = 0
+	for(var/datum/reagent/toxin/T in H.reagents?.reagent_list)
+		if(T.toxpwr > 0)
+			units += T.volume
+	return units >= 5
+
 /datum/bot_goal/revive_patient
 	exclusive = TRUE //one doctor to a body
 	/// The wall mount the paddles come from and the body goes to.
@@ -682,6 +709,11 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		// two minutes the paddles are good for, so that's a body for the cloner. One who'd been beaten to death was shocked back
 		// twenty times in a shift by three doctors in turn, and died twenty times.
 		if(H.blood_volume < BLOOD_VOLUME_SAFE && !(NOBLOOD in H.dna?.species?.species_traits))
+			continue
+		// Nobody shocks back somebody Security put to death. Nor anybody still full of poison, which a dead body doesn't use up, as it
+		// kills them again a few seconds later. A murderer given a lethal injection was shocked back twice in a minute and died both
+		// times, and the doctors went on to clone him (Bot Shift night5 run3).
+		if(H.bot_executed || bot_still_poisoned(H))
 			continue
 		var/dist = get_dist(bot.owner, H)
 		if(dist > BOT_DOWNED_RANGE)
@@ -825,8 +857,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 // ============================================================
 // Escort: drag an incapacitated (but alive) patient to the nearest sleeper, or a cryo
 // cell if no sleeper's reachable - a bandage doesn't fix someone who's unconscious,
-// they need real medical machinery. Sleepers are always preferred since they need no
-// setup; a cryo cell is still worth using even with no beaker loaded yet (the
+// they need real medical machinery. Sleepers are preferred since they need no
+// setup (not for somebody too far gone for a sleeper's panel, find_reachable_healing_machine()); a cryo cell is still worth using even with no beaker loaded yet (the
 // temperature-induced sleep/stabilization in cryo_cell/process() applies regardless of
 // whether a beaker's present - requiring one first used to deadlock escort entirely
 // against load_cryo_beaker, which only ever runs when there's nobody to escort).
@@ -843,18 +875,43 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		return TRUE
 	return is_security_job() && istype(where, /area/security)
 
+/// A cryo cell that heals whoever goes in now: powered, its air cold, and cryoxadone or clonexadone in its beaker.
+/proc/bot_cryo_cell_ready(obj/machinery/atmospherics/components/unary/cryo_cell/C)
+	if(!istype(C) || (C.stat & (BROKEN|NOPOWER)) || bot_cryo_chem_in(C.beaker) < BOT_CRYO_BEAKER_SPENT)
+		return FALSE
+	var/datum/gas_mixture/air1 = C.airs[1]
+	return air1 && air1.temperature < T0C
+
+/// How much cryoxadone, clonexadone and pyroxadone there is in a beaker, all told.
+/proc/bot_cryo_chem_in(obj/item/reagent_containers/B)
+	if(!B?.reagents)
+		return 0
+	return B.reagents.get_reagent_amount(/datum/reagent/medicine/cryoxadone) + B.reagents.get_reagent_amount(/datum/reagent/medicine/clonexadone) + B.reagents.get_reagent_amount(/datum/reagent/medicine/pyroxadone)
+
 /// The nearest free sleeper, or cryo cell if there's no sleeper. walking_in: it's going in on its own feet, so only one it can walk to by
 /// a lawful route. Hurt crew were sent for the nearest sleeper behind Medbay's doors, found no way in, and gave up (shift fix1109a, 7 times).
 /datum/bot_brain/proc/find_reachable_healing_machine(mob/living/patient, walking_in = FALSE)
-	for(var/path in list(/obj/machinery/sleeper, /obj/machinery/atmospherics/components/unary/cryo_cell))
+	// Below a sleeper's min_health its panel gives nothing but epinephrine. Somebody that far gone goes to a cryo cell that's cold and has
+	// its cryoxadone in, if there is one. A man at -67 from suffocation lay in a sleeper three tiles from a working cryo cell, was given
+	// epinephrine every couple of minutes, and died (Bot Shift night5 run12, Skyler Voss).
+	var/list/kinds = list(/obj/machinery/sleeper, /obj/machinery/atmospherics/components/unary/cryo_cell)
+	var/obj/machinery/sleeper/proto = /obj/machinery/sleeper
+	if(patient && patient.health < initial(proto.min_health))
+		kinds.Insert(1, "cold cryo")
+	for(var/kind in kinds)
+		var/path = kind == "cold cryo" ? /obj/machinery/atmospherics/components/unary/cryo_cell : kind
 		var/list/by_dist = list()
 		for(var/obj/machinery/M as anything in bot_instances_of(path))
 			if(M.z != owner.z || !healing_machine_is_ours(M))
+				continue
+			if(kind == "cold cryo" && !bot_cryo_cell_ready(M))
 				continue
 			var/obj/machinery/sleeper/S = M
 			var/obj/machinery/atmospherics/components/unary/cryo_cell/C = M
 			if((istype(S) && S.occupant) || (istype(C) && C.occupant))
 				continue
+			if(istype(S) && air_trouble(S.loc))
+				continue //the sleeper's occupant breathes the room's air (free_iv_drip_near())
 			var/dist = get_dist(patient, M)
 			if(dist <= BOT_DOWNED_RANGE)
 				by_dist[M] = dist
@@ -1153,14 +1210,21 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 				return F
 	return null
 
-/// A cryo cell with nothing in it, beaker or occupant, within reach.
+/// A cryo cell within reach with no beaker in it or a used-up one, and one with somebody in it before any other. A cell only ever had the
+/// beaker it started the round with. On MetaStation both of its 30 unit beakers ran dry inside four minutes, and somebody put in a cell
+/// after that got better for a few seconds and then died in it of suffocation (Bot Shift night6 run2, Robin Castellanos).
 /datum/bot_brain/proc/find_empty_cryo_cell()
+	var/obj/machinery/atmospherics/components/unary/cryo_cell/found
 	for(var/obj/machinery/atmospherics/components/unary/cryo_cell/C as anything in bot_instances_of(/obj/machinery/atmospherics/components/unary/cryo_cell))
-		if(C.z != owner.z || C.beaker || C.occupant)
+		if(C.z != owner.z || bot_cryo_chem_in(C.beaker) >= BOT_CRYO_BEAKER_SPENT || get_dist(owner, C) > BOT_CRYO_SETUP_REACH)
 			continue
-		if(get_dist(owner, C) <= BOT_CRYO_SETUP_REACH)
+		if(gym_run && get_area(C) != get_area(owner))
+			continue
+		if(C.occupant)
 			return C
-	return null
+		if(!found)
+			found = C
+	return found
 
 /// A beaker of the cryo chemical (cryoxadone, clonexadone or pyroxadone: medicine_reagents.dm) sitting out somewhere in Medbay that it can walk
 /// to, for the cryo tubes: the pre-made batch off the shelf, as a doctor takes it. Null if there's none, and then the chemist's told (the
@@ -1313,7 +1377,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	/// The cell it's for.
 	var/obj/machinery/atmospherics/components/unary/cryo_cell/cell
 
-/// An empty cryo cell and a beaker of cryoxadone to put in it. With no beaker the chemist's told Medbay's gone without, and it's not looked for again for two minutes.
+/// A cryo cell with no beaker or a used-up one, and a beaker of cryoxadone to put in it. With no beaker the chemist's told Medbay's gone without, and it's not looked for again for two minutes.
 /datum/bot_goal/load_cryo_beaker/resolve_target(datum/bot_brain/bot)
 	if(world.time < bot.next_cryo_beaker_look)
 		return //it's looked, and there was none: not a look at every beaker in Medbay each time its round comes by
@@ -1355,9 +1419,9 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	. = ..()
 	cell = C
 
-/// The beaker (wherever it's stowed) into the cryo cell. Done if somebody has seen to it.
+/// The beaker (wherever it's stowed) into the cryo cell, the used-up one taken out first. Done if somebody has seen to it.
 /datum/bot_step/load_beaker/execute(datum/bot_brain/bot)
-	if(!cell || QDELETED(cell) || cell.beaker || cell.occupant)
+	if(!cell || QDELETED(cell) || bot_cryo_chem_in(cell.beaker) >= BOT_CRYO_BEAKER_SPENT)
 		return GOAL_STEP_SUCCESS //already sorted, by us or someone else
 	if(!bot.owner.Adjacent(cell))
 		return GOAL_STEP_FAIL
@@ -1375,6 +1439,14 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	if(!(B in bot.owner.GetAllContents()) && (!isturf(B.loc) || B.loc != get_turf(bot.owner)))
 		bot_log_verbose(bot, "load_beaker: [B] is no longer with us (loc=[B.loc])")
 		return GOAL_STEP_FAIL
+	// The cell won't take a second beaker. The old one comes out off its panel, into the hand, and is set down.
+	var/obj/item/spent = cell.beaker
+	if(spent)
+		if(!bot.press_button(cell, "ejectbeaker") || cell.beaker)
+			return GOAL_STEP_FAIL
+		if(spent.loc == bot.owner)
+			bot.owner.dropItemToGround(spent)
+		bot_log(bot, "took the used-up [spent] out of [cell]")
 	bot.owner.changeNext_move(CLICK_CD_MELEE)
 	bot.use_item_on(B, cell)
 	bot_log(bot, "loaded [B] into [cell]")
@@ -1613,3 +1685,4 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 #undef BOT_TREAT_USELESS
 #undef BOT_TREAT_CHASES
 #undef BOT_TREAT_FAR
+#undef BOT_CRYO_BEAKER_SPENT

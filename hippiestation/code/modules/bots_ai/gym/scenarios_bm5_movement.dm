@@ -940,6 +940,51 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// Bot Shift night1 run7, Robin Castellanos: every gene left in the person in the scanner was filled in and wouldn't come on, which the
+/// console's gene pick leaves alone. They still counted as somebody to work on, and the geneticist took them up and gave them up 4 times running.
+/datum/bot_scenario/genetics_worked_through
+	name = "genetics: somebody whose genes left are all filled in and won't come on isn't one to work on"
+	desc = "A person in the scanner, every gene in them filled in with no letter hidden, none on, and no guesses at them kept. They're not who it works on. One gene with a hidden letter again, they are."
+	job = "Geneticist"
+	time_limit = 5 SECONDS
+	layout = list(
+		"#######",
+		"#B..s.#",
+		"#######")
+	var/obj/machinery/dna_scannernew/scanner
+	var/mob/living/carbon/human/person
+
+/datum/bot_scenario/genetics_worked_through/make_goal()
+	return null
+
+/datum/bot_scenario/genetics_worked_through/post_spawn()
+	scanner = new(first_marker("s"))
+	person = stand_in(get_step(first_marker("s"), EAST), "Cristopher Testraub")
+	person.dna.generate_dna_blocks()
+	for(var/path in person.dna.mutation_index)
+		person.dna.mutation_index[path] = replacetext(person.dna.mutation_index[path], "X", "A")
+	scanner.open_machine()
+	scanner.close_machine(person)
+
+/datum/bot_scenario/genetics_worked_through/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(scanner.occupant != person || !length(person.dna.mutation_index))
+		fail_reason = "SETUP: [person] not in the scanner, or no genes ([length(person.dna.mutation_index)])"
+		return BOT_GYM_FAIL
+	if(brain.genetics_subject(scanner))
+		fail_reason = "counts [person] as somebody to work on, every gene filled in"
+		return BOT_GYM_FAIL
+	for(var/path in person.dna.mutation_index)
+		if(path == RACEMUT)
+			continue
+		person.dna.mutation_index[path] = "X" + copytext(person.dna.mutation_index[path], 2)
+		break
+	if(brain.genetics_subject(scanner) != person)
+		fail_reason = "SETUP: with a letter hidden again, [person] still isn't somebody to work on"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // A walk with something in tow that comes loose (bot_movement.dm go_back_for_load(); bm5_ev1 run9, Emery Haldane and the monkeys)
 // ---------------------------------------------------------------------------------------------
@@ -991,6 +1036,27 @@
 /datum/bot_scenario/dragged_thing_comes_loose/on_timeout()
 	fail_reason = "never got to the end with the monkey: it's [bot.pulling == monkey ? "in tow" : "[get_dist(bot, monkey)] tiles off"], the bot [get_dist(bot, first_marker("G"))] tiles from the end"
 	return BOT_GYM_FAIL
+
+/// Bot Shift night4 run7, Jude Marlowe: in a pen full of monkeys another monkey stood by the one left behind. The geneticist tried the tile
+/// straight back to it till its tries ran out and gave the job up, three times in five minutes.
+/datum/bot_scenario/dragged_thing_comes_loose/blocked_way_back
+	name = "hauling: what it drags comes loose with something on the tile straight back to it, it goes round and takes hold again"
+	desc = "The same walk in a wider corridor. When the monkey comes loose a girder stands on the tile between the bot and the monkey. The bot steps round it to the monkey instead of giving the walk up."
+	layout = list(
+		"#################",
+		"#...............#",
+		"#.....qB.....G..#",
+		"#...............#",
+		"#################")
+
+/datum/bot_scenario/dragged_thing_comes_loose/blocked_way_back/come_loose()
+	..()
+	if(!knocked_loose)
+		return
+	var/turf/between = get_step(monkey, EAST)
+	if(between && !between.density && !(bot in between))
+		new /obj/structure/girder(between)
+		log_line("a girder stands between the bot and the monkey")
 
 // ---------------------------------------------------------------------------------------------
 // Its card goes back in the PDA, where doors read it (bot_human.dm card_back_in_pda(); bm5_ev1 run7, Avery Solano: id=none on 147 of 208 walks)

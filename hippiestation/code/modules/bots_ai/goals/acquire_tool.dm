@@ -534,6 +534,8 @@
 /datum/bot_brain
 	/// When it may next say on the radio that it's shut in behind a firelock with nothing to open it with
 	var/next_pry_out_call = 0
+	/// Till when it doesn't look for a crowbar again to pry its way out with, after a look that found none (try_pry_my_way_out())
+	var/no_crowbar_for_pry_until = 0
 
 /// A firelock that's down, not welded and not holding back a fire, on the edge of the pocket this bot's shut in (is_shut_in(), bot_doors.dm).
 /datum/bot_brain/proc/firelock_shutting_me_in()
@@ -572,12 +574,17 @@
 			bot_tally("firelocks pried to get out")
 			return TRUE
 		return FALSE
+	if(world.time < no_crowbar_for_pry_until)
+		return FALSE
 	bot_log(src, "shut in behind [F] with no crowbar on me - going to look for one")
 	var/datum/bot_goal/acquire_tool/fetch = new /datum/bot_goal/acquire_tool(/obj/item/crowbar)
 	fetch.for_prying_out = TRUE
 	if(assign_goal(fetch))
 		bot_tally("firelock escapes")
 		return TRUE
+	// None to be had, and none looked for again for a minute. Shut in a corner of Medbay with none, a clown looked twice at every look round
+	// for a way out, for 20 minutes (Bot Shift night2 run1, Jazzle).
+	no_crowbar_for_pry_until = world.time + 1 MINUTES
 	if(!quiet && !gym_scripted && world.time >= next_pry_out_call)
 		next_pry_out_call = world.time + 10 MINUTES
 		say_after_typing(";Anyone near [get_area_name(owner, TRUE)]? I'm shut in behind a firelock and I've nothing to pry it with.")

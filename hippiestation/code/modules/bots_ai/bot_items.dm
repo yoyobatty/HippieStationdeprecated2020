@@ -36,6 +36,9 @@
 #define BOT_LET_GO_REST (10 MINUTES)
 /// A thing a stroll set off for and found no way to (a locker behind a window, an item in a room it has no way into) isn't set off for again this long.
 #define BOT_STROLL_PICK_REST (3 MINUTES)
+/// The same for a locker, which stays where it is. The Warden went back every three minutes to a crate wedged behind MetaStation's portable
+/// flashers in Brig Control, five times in a shift (Bot Shift night4 run8).
+#define BOT_STROLL_LOCKER_REST (15 MINUTES)
 /// Both hands full and nowhere to put either at a stroll's pick-up: nothing more is looked for to pick up this long, while they stay full.
 #define BOT_HANDS_FULL_REST (2 MINUTES)
 /// A doctor shut out of Security asks on the radio no oftener than this.
@@ -95,16 +98,29 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	/obj/item/multitool,
 )))
 
+/// Whether a player stood where the bot is could click A: not a thing in somebody else's hands or pockets, which Adjacent() lets through. A
+/// cook rolled out the dough another cook had just picked up off the table, in the other cook's hands (Bot Shift night2 run10, Shay Okonkwo).
+/datum/bot_brain/proc/can_click_on(atom/A)
+	for(var/atom/holder = A.loc; holder && !isturf(holder); holder = holder.loc)
+		if(ismob(holder))
+			return holder == owner
+	return TRUE
+
+/// Turns to face A, as a player's click does. face_atom() does nothing for a thing in a box or bag on the table, which has no place of its
+/// own. It faces the tile the box is on instead.
+/datum/bot_brain/proc/face_for_click(atom/A)
+	owner.face_atom((isturf(A) || isturf(A.loc)) ? A : get_turf(A))
+
 /// A bare-hand click on A, as a player does it: a pause for the reaction, turn to face it, then attack_hand(). FALSE if it isn't within reach.
 /datum/bot_brain/proc/use_atom(atom/A)
-	if(!A || QDELETED(A) || !owner.Adjacent(A))
+	if(!A || QDELETED(A) || !owner.Adjacent(A) || !can_click_on(A))
 		return FALSE
 	human_pause(A) //bot_human.dm
-	if(QDELETED(A) || !owner.Adjacent(A))
+	if(QDELETED(A) || !owner.Adjacent(A) || !can_click_on(A))
 		return FALSE
-	if(beat_after_fresh_pickup() && (QDELETED(A) || !owner.Adjacent(A)))
+	if(beat_after_fresh_pickup() && (QDELETED(A) || !owner.Adjacent(A) || !can_click_on(A)))
 		return FALSE
-	owner.face_atom(A) //a player's click always turns them toward what they click
+	face_for_click(A) //a player's click always turns them toward what they click
 	telemetry_clicked(A) //bot_telemetry.dm
 	A.attack_hand(owner)
 	return TRUE
@@ -334,7 +350,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /datum/bot_brain/proc/go_back_for_set_down()
 	if(!set_down_items)
 		return FALSE
-	if(owner.get_active_held_item() && owner.get_inactive_held_item())
+	// A free hand that works. With one arm and that hand full, picking it back up would set down what's in it.
+	if(!hand_free_for_pickup())
 		return FALSE
 	// Sat down, it goes back for it once it's up. A walk started from the chair goes nowhere: a Head of Personnel sat at the desk with a
 	// walk back to the banana lamp it had set down, two tiles off, and stood "stuck" in it for 638 s (stuck_walks.py, hands1128_after run1).
@@ -477,7 +494,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /// each a route search for "no path" (Bot Shift fin1205b run10, Dana Petrov); others, nine times for one locker.
 /datum/bot_brain/proc/note_stroll_pick_failed(atom/A)
 	if(A && !QDELETED(A))
-		LAZYSET(let_go_of, WEAKREF(A), world.time + BOT_STROLL_PICK_REST)
+		LAZYSET(let_go_of, WEAKREF(A), world.time + (istype(A, /obj/structure/closet) ? BOT_STROLL_LOCKER_REST : BOT_STROLL_PICK_REST))
 
 /// A stroll's pick-up (find_item_goal()): a hand freed only by putting something away (the belt, the bag, a pocket), never by setting
 /// down what it carries. Both hands full and nowhere to put either, it leaves the thing where it is and doesn't come back for it a while
@@ -487,6 +504,10 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /// doctor went for four paper cups of a pile on one tile in turn, each left (Bot Shift blockers9 run2, Jamie Novak; 82 of the batch's 310
 /// "no hand free" came within a few seconds of the same bot's last).
 /datum/bot_brain/var/hands_full_until = 0
+
+/// Both hands full and nowhere to put either: nothing more is looked for to pick up for a while (hands_full_until).
+/datum/bot_brain/proc/note_hands_full()
+	hands_full_until = world.time + BOT_HANDS_FULL_REST
 
 /datum/bot_brain/proc/stroll_pickup(obj/item/I)
 	if(!istype(I) || QDELETED(I))
@@ -499,7 +520,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(!hand_free_for_pickup())
 		bot_log(src, "no hand free for [I] - leaving it")
 		LAZYSET(let_go_of, WEAKREF(I), world.time + BOT_LET_GO_REST)
-		hands_full_until = world.time + BOT_HANDS_FULL_REST
+		note_hands_full()
 		return FALSE
 	return try_pickup_target(I)
 
@@ -527,6 +548,14 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(get_dist(owner, get_turf(I)) > 1)
 		bot_log_verbose(src, "try_pickup_target: [I] is out of reach ([get_dist(owner, get_turf(I))] tiles)")
 		return FALSE
+	// In a case behind its shut windoor: opened first, as a player gets at what's in one, and shut again after (case_windoor_between())
+	var/obj/machinery/door/window/case_door = wanted && !owner.Adjacent(I) && case_windoor_between(get_turf(owner), I)
+	if(case_door)
+		bot_log(src, "opening [case_door] for [I]")
+		use_atom(case_door) //door.dm try_to_activate_door()
+		if(QDELETED(I) || QDELETED(case_door) || case_door.density || !owner.Adjacent(I))
+			bot_log(src, "couldn't get at [I] past [case_door]")
+			return FALSE
 	human_pause(I) //bot_human.dm - one pickup per click, not a handful in the same instant
 	if(QDELETED(I))
 		return FALSE
@@ -553,7 +582,15 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	// No hand free (both full with tools it keeps hold of, or one arm gone and the other full): stow_item() puts one thing away first, an
 	// input of its own as well
 	if(I.loc != owner && I.loc?.loc != owner && !owner.handcuffed && (owner.mobility_flags & MOBILITY_PICKUP) && use_a_working_hand() && owner.get_active_held_item() && !hand_free_for_pickup())
-		if(put_away(owner.get_active_held_item()))
+		var/obj/item/held = owner.get_active_held_item()
+		var/freed = put_away(held)
+		// With one arm, make_room_for_item() has no other hand to empty. What it was sent for gets the hand, as it would with two. A Chief
+		// Engineer who'd lost an arm held a first-aid kit with its bag full, and every crowbar, flash and flashlight it went for after that
+		// failed to pick up, ten minutes of it (Bot Shift night4 run5, Noel Abernathy).
+		if(!freed && wanted && !traitor_keeps_hold_of(held))
+			set_down(held)
+			freed = TRUE
+		if(freed)
 			hand_beat()
 			if(QDELETED(I) || get_dist(owner, get_turf(I)) > 1 || on_another(I))
 				return FALSE
@@ -576,6 +613,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	LAZYREMOVE(set_down_items, I) //in hand again: where it goes down next is no longer "for a moment"
 	tidy_hands_at = max(tidy_hands_at, world.time + rand(20, 50)) //a look at it in hand before it's put away (tidy_hands(), bot_human.dm)
 	bot_log(src, "picked up [I]")
+	if(case_door && !QDELETED(case_door) && !case_door.density && owner.Adjacent(case_door))
+		hand_beat()
+		use_atom(case_door)
 	return TRUE
 
 /// In somebody else's hands or on them. Taken or put on from there, it leaves their slot still holding it: two engineers grabbed one
@@ -594,10 +634,10 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 /// A click on A with I: I drawn into the active hand first (one beat for the draw, the click the next), a reaction at a new target, turned to face it. TRUE if the click was made. `harm` swings
 /// in harm intent (a weapon on a door or a table). Sleeps.
 /datum/bot_brain/proc/use_item_on(obj/item/I, atom/A, harm = FALSE)
-	if(!I || QDELETED(I) || !A || QDELETED(A) || !owner.Adjacent(A))
+	if(!I || QDELETED(I) || !A || QDELETED(A) || !owner.Adjacent(A) || !can_click_on(A))
 		return FALSE
 	human_pause(A) //bot_human.dm
-	if(QDELETED(I) || QDELETED(A) || !owner.Adjacent(A))
+	if(QDELETED(I) || QDELETED(A) || !owner.Adjacent(A) || !can_click_on(A))
 		return FALSE
 	// Knocked down in the pause (a shock, a stun): a player's click does nothing then (mob/ClickOn(): incapacitated, restraints aside), and
 	// this goes straight to the item's attack chain, past that check
@@ -614,7 +654,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	// Drawn by the caller in this instant (botany_ready(), say), or something else just came into its hands: still two inputs
 	if(beat_after_fresh_pickup() && (QDELETED(I) || QDELETED(A) || !owner.Adjacent(A) || owner.get_active_held_item() != I))
 		return FALSE
-	owner.face_atom(A)
+	if(!can_click_on(A)) //picked up by somebody else in the beats above
+		return FALSE
+	face_for_click(A)
 	telemetry_clicked(A) //bot_telemetry.dm
 	var/old_intent = owner.a_intent
 	if(harm)
@@ -674,7 +716,11 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		if(first && first != needed && (!second || second == needed))
 			owner.swap_hand()
 			return
-		if(first && second && first != needed && second != needed && bot_keeps_in_hand(first) && !bot_keeps_in_hand(second))
+		// The tank it breathes from is kept before anything else, a weapon too. A miner with a ritual dagger in one hand and its oxygen tank in
+		// the other set the tank down for a moment to draw its accelerator at a watcher, never went back for it, and was stuck on Lavaland
+		// with no air for thirty minutes (Bot Shift night3 run9, Wren Gallagher)
+		var/breathing = owner.internal
+		if(first && second && first != needed && second != needed && (first == breathing ? second != breathing : (second != breathing && bot_keeps_in_hand(first) && !bot_keeps_in_hand(second))))
 			owner.swap_hand()
 	var/obj/item/active = owner.get_active_held_item()
 	if(active && active != needed && active != keep_axe)
@@ -2802,5 +2848,6 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 #undef BOT_SET_DOWN_SIGHT
 #undef BOT_LET_GO_REST
 #undef BOT_STROLL_PICK_REST
+#undef BOT_STROLL_LOCKER_REST
 #undef BOT_HANDS_FULL_REST
 #undef BOT_KNOCK_REST

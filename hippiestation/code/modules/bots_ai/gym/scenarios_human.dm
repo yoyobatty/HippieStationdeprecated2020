@@ -493,10 +493,11 @@
 	return ..()
 
 /// Bot Shift tip1207: a Chief Engineer whose card doesn't open the Kitchen went to reset its alarm, gave up at once on "no path", and went
-/// again each time the alert console listed it (three times, 5 minutes apart; five engineers in the batch).
+/// again each time the alert console listed it (three times, 5 minutes apart; five engineers in the batch). Since night1 (2026-12-10) it looks
+/// for a way first and doesn't set off at all.
 /datum/bot_scenario/fire_news/false_alarm/no_way
-	name = "fire: an alarm it has no way to is given up on once, and not gone for again when it hears of it again"
-	desc = "The same alarm, walled off from the engineer. It goes for it, finds no way, gives up, and leaves that room's alarm be for a while: told of it again at once, it doesn't set off for it again."
+	name = "fire: an alarm it has no way to isn't set off for, nor when it hears of it again"
+	desc = "The same alarm, walled off from the engineer. It sees there's no way to it and leaves that room's alarm be for a while: told of it again at once, it still doesn't set off for it."
 	layout = list( //the bot's side over 60 open tiles: a smaller arena counts it as shut in, and a shut-in bot goes for no alarm
 		"#######################",
 		"#..A..........#a......#",
@@ -518,11 +519,11 @@
 	for(var/line in transcript)
 		if(findtext(line, "off to reset it"))
 			went++
-	if(went > 1)
-		fail_reason = "set off for the alarm again after giving up on it ([went] times)"
+	if(went)
+		fail_reason = "set off for an alarm it has no way to ([went] times)"
 		return BOT_GYM_FAIL
 	if(!told_again_at)
-		if(!bot_transcript_said("giving up on /datum/bot_goal/fire_alarm"))
+		if(!bot_transcript_said("behind doors I can't open"))
 			return BOT_GYM_PENDING
 		told_again_at = world.time
 		brain.learn_of_fire(arena_area, "gym: read it at the console again")
@@ -531,7 +532,7 @@
 	return world.time > told_again_at + 5 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 /datum/bot_scenario/fire_news/false_alarm/no_way/on_timeout()
-	fail_reason = told_again_at ? "timed out" : "never gave up on the alarm it had no way to"
+	fail_reason = told_again_at ? "timed out" : "never saw it had no way to the alarm"
 	return BOT_GYM_FAIL
 
 /datum/bot_scenario/fire_news/false_alarm/still_cold
@@ -659,6 +660,16 @@
 		fail_reason = "slipped"
 		return BOT_GYM_FAIL
 	return get_turf(bot) == first_marker("G") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Bot Shift night2 run1, Alex Reyes: in a maintenance corridor one tile wide there's no way round a peel. An officer walking a prisoner
+/// went down on the same one four times in a row and gave up taking them in.
+/datum/bot_scenario/banana_peel/no_way_round
+	name = "footing: a banana peel in a corridor one tile wide is picked up, not run on to"
+	desc = "The same peel, in a corridor with no room to step round it. It picks the peel up and goes on."
+	layout = list(
+		"###########",
+		"#B...p...G#",
+		"###########")
 
 /// Slipped on a peel it didn't see (bot_hazards.dm human/slip()): it knows it's there after, and steps round it on the way back.
 /datum/bot_scenario/banana_peel/slipped_once

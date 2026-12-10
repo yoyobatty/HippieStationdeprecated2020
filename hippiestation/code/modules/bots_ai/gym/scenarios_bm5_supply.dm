@@ -1107,6 +1107,23 @@
 		goliath = null
 	. = ..()
 
+/// Bot Shift night4 run10, Harper Nwosu: a cursed Russian revolver off a ruin in its hand, and it pulled the trigger at a watcher a hundred
+/// times in nine seconds. The revolver won't fire at anyone but whoever holds it.
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/russian_revolver
+	name = "mining: a goliath in the way and a cursed Russian revolver in its hand, the miner shoots it with the accelerator instead"
+	desc = "As the goliath in the tunnel with both hands full, a cursed Russian revolver in one of them. That won't fire at the goliath: the accelerator comes out and the goliath is shot."
+	kit_hands = list(/obj/item/gun/ballistic/revolver/russian/soul, /obj/item/stack/spacecash/c100)
+
+/datum/bot_scenario/bm5_goliath_in_the_way_hands_full/russian_revolver/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("firing the cursed Russian revolver"))
+		fail_reason = "pulled the cursed Russian revolver's trigger at the goliath"
+		return BOT_GYM_FAIL
+	if(QDELETED(goliath) || goliath.stat == DEAD || goliath.health < goliath.maxHealth)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
 /// The same on the way to a tendril (the goal Jamie Novak was on): the tendril at the tunnel's far end, the goliath stood in between.
 /datum/bot_scenario/bm5_goliath_in_the_way_hands_full/tendril
 	name = "mining: a goliath stood in the way to a tendril, both hands full, the miner shoots it rather than walk into it"

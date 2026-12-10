@@ -396,6 +396,45 @@
 	GLOB.bot_cases -= case
 	return ..()
 
+/// Bot Shift night2 run7, Jamie Novak: an officer with no way to the Brig was sent for a lifer every half minute, and gave up on "no path"
+/// 16 times in seven minutes.
+/datum/bot_scenario/brigged/perma_collect/cut_off
+	name = "brig: an officer with no way to the cell gives the lifer up to somebody else after one try"
+	desc = "The officer's walled off from the cell. Its walk for the lifer finds no way, and the case is passed on: it isn't sent again a few seconds later, and again."
+	time_limit = 12 SECONDS
+	layout = list(
+		"#########",
+		"#B#C.i..#",
+		"####d####",
+		"###...###",
+		"###..l###",
+		"#########")
+	var/next_send = 0
+
+/datum/bot_scenario/brigged/perma_collect/cut_off/make_goal()
+	return null
+
+/datum/bot_scenario/brigged/perma_collect/cut_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// The duty (carry_out_verdict) sends whoever bot_warden() names, and that skips an officer the case is passed over by
+	if(world.time >= next_send && !brain.current_goal && !case.passed_over_by(bot))
+		next_send = world.time + 1 SECONDS
+		brain.assign_goal(new /datum/bot_goal/collect_prisoner(case))
+	if(world.time < start_time + time_limit - 1 SECONDS)
+		return BOT_GYM_PENDING
+	var/gave_up = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/collect_prisoner"))
+			gave_up++
+	if(!gave_up)
+		fail_reason = "SETUP: never set off for the cell"
+		return BOT_GYM_FAIL
+	if(gave_up > 1)
+		fail_reason = "sent for the lifer and gave up [gave_up] times"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /area/security/prison/bot_gym
 	name = "Prison Wing (gym)"
 	requires_power = FALSE
@@ -1748,6 +1787,38 @@
 		fail_reason = "the patient died"
 		return BOT_GYM_FAIL
 	return drip.attached == patient ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Bot Shift night3 run4, Blake Ferreira: a doctor took a prisoner down in the hall into Medbay Central while it was open to space, gave
+/// them blood on the drip there and left them, and they suffocated with a full tank and a mask on.
+// Layout letter J: a drip in a room with no air.
+/datum/bot_scenario/give_blood/down/no_air
+	name = "medical rounds: somebody down and short of blood goes on a drip in air, not the nearer one in a room with none"
+	desc = "Down and short of blood, with two free drips: the nearer one in a room with no air behind a door, the other in the room they're in. The doctor uses the one in the air. It went for the other, couldn't take it out of the room with no air, and gave up over and over while the patient got no blood."
+	layout = list(
+		"##############",
+		"#B..K......I.#",
+		"#Z....C......#",
+		"######D#######",
+		"######v#######",
+		"######vJ######",
+		"##############")
+	var/obj/machinery/iv_drip/no_air_drip
+
+/datum/bot_scenario/give_blood/down/no_air/setup()
+	..()
+	var/turf/open/T = first_marker("J")
+	T.air.parse_gas_string("TEMP=2.7")
+	T.update_visuals()
+	no_air_drip = place("J", new /obj/machinery/iv_drip(T))
+
+/datum/bot_scenario/give_blood/down/no_air/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/open/T = get_turf(patient)
+	if(no_air_drip.attached == patient || (istype(T) && !T.air?.total_moles()))
+		fail_reason = "took them into the room with no air"
+		return BOT_GYM_FAIL
+	return ..()
 
 /datum/bot_scenario/give_blood/drifts
 	name = "medical rounds: the pale patient is asked to stay put before the doctor goes for the blood"

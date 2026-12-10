@@ -416,6 +416,9 @@
 	if(!isturf(pursue_target) && owner.Adjacent(pursue_target))
 		finish_pursuit(TRUE)
 		return FALSE
+	if(isitem(pursue_target) && case_windoor_between(get_turf(owner), pursue_target)) //in front of the case it's in: the pickup opens it
+		finish_pursuit(TRUE)
+		return FALSE
 
 	var/obj/item/card/id/id_card = escort_card() || route_card() //escort_card(): bot_chatter.dm, somebody getting the doors for it
 	// The same walk from the same tile by the same rules (reach_rules(): its card, its tools, the doors it has given up on) a moment after a
@@ -683,9 +686,9 @@
 					break
 			if(blocked || (doorway && !has_door))
 				continue
-			if(corners && !dest.Adjacent(neighbor))
+			if(corners && !dest.Adjacent(neighbor) && !(reach && case_windoor_between(neighbor, reach)))
 				continue
-			if(reach && !neighbor.Adjacent(reach, reach, owner)) //stood here, as the bot would reach for it
+			if(reach && !neighbor.Adjacent(reach, reach, owner) && !case_windoor_between(neighbor, reach)) //stood here, as the bot would reach for it
 				continue
 			var/d2 = get_dist(owner, neighbor)
 			var/insert_at = candidates.len + 1
@@ -696,6 +699,27 @@
 			candidates.Insert(insert_at, neighbor)
 			dists.Insert(insert_at, d2)
 	return candidates
+
+/// A shut windoor its card opens that's all that keeps a hand on T from `reach`: a display case's. MetaStation keeps its first-aid kits in a
+/// glass case in Medbay Storage, three tables long, and the only way in is the windoor on the middle table. Returns the windoor.
+/datum/bot_brain/proc/case_windoor_between(turf/T, atom/movable/reach)
+	var/turf/at = get_turf(reach)
+	if(!T || !at || get_dist(T, at) != 1)
+		return
+	var/obj/item/card/id/card = route_card()
+	for(var/d in list(0) + GLOB.cardinals)
+		var/turf/C = d ? get_step(at, d) : at
+		if(!C || get_dist(T, C) > 1)
+			continue
+		for(var/obj/machinery/door/window/W in C)
+			if(!W.density || W.operating || (W.stat & (NOPOWER|BROKEN)) || !W.check_access(card))
+				continue
+			// The game's own Adjacent() asked as if it stood open. Nothing sleeps in between, so nothing else ever sees it open.
+			W.density = FALSE
+			var/reached = T.Adjacent(reach, reach, owner)
+			W.density = TRUE
+			if(reached)
+				return W
 
 // Passes 1-2 of the pathfind cascade: a legit (fully unlocked) route, then one
 // allowing hacking/breaking through locked doors and windows - but never climbing.
@@ -924,7 +948,7 @@
 				return TRUE
 			if(!haul_waiting_since)
 				haul_waiting_since = world.time
-				bot_log(src, "[in_way] is in the way with [owner.pulling] in tow - waiting for them to move")
+				bot_log(src, "[in_way] is in the way and I've got [owner.pulling] in tow - waiting for them to move")
 			coming_through(in_way)
 			return FALSE
 	haul_waiting_since = 0
@@ -1006,6 +1030,172 @@
 		if(L != owner && bot_escort_in_way(L, owner))
 			return TRUE
 	return FALSE
+
+/// Stepping out of the way of somebody leading a prisoner (escort_traffic()): who, and till when at most. Who it last stepped aside for,
+/// and when that ended: the same one again straight after is waited on as before (escort_waits_on()).
+/datum/bot_brain/var/datum/weakref/escort_dodging
+/datum/bot_brain/var/escort_dodge_until = 0
+/// The tiles it stepped off to get out of their way, the one it stood on when it saw them first: their way on (escort_gone_by())
+/datum/bot_brain/var/list/escort_dodge_lane
+/datum/bot_brain/var/datum/weakref/escort_dodged
+/datum/bot_brain/var/escort_dodged_at = -INFINITY
+#define BOT_ESCORT_DODGE_TIME (20 SECONDS)
+/// How many tiles of an escort's way on count as "coming this way"
+#define BOT_ESCORT_ROUTE 12
+
+/// Before each step of a walk, after mule_traffic(): somebody leading a prisoner coming at it along its way. Nobody gets past them (living.dm
+/// MobBump()), and they wait on whoever's in theirs ("coming through", haul_past()). The two waited on each other till the one with nobody in
+/// tow gave its walk up, about 50 walks in four batches of twelve shifts (Bot Shift night1 to night4). An officer taking a dying prisoner to
+/// Medbay met another officer and his prisoner in a maintenance corridor that way, gave up, and the prisoner died where they were left
+/// (night4 run1, Robin Castellanos). It steps out of their way as it does for a MULE (dodge_step(), bot_mule_traffic.dm): to the side, or back
+/// down a one-wide corridor till there's room, and waits there till they've gone by. With a prisoner of its own it gives way unless its
+/// own is the one in a bad way (escort_gives_way()). TRUE if this step is taken up with it.
+/datum/bot_brain/proc/escort_traffic()
+	if(!current_path || !current_path.len || state == BOT_STATE_COMBAT || owner.buckled || in_mech())
+		return FALSE
+	var/turf/here = get_turf(owner)
+	if(!here)
+		return FALSE
+	var/mob/living/leader = escort_dodging?.resolve()
+	if(leader)
+		if(world.time < escort_dodge_until && !escort_gone_by(leader, here))
+			if(escort_route_has(leader, here) || (isliving(owner.pulling) && escort_route_has(leader, get_turf(owner.pulling))))
+				escort_dodge_step(leader, here)
+			schedule_step(max(2, owner.movement_delay()))
+			return TRUE
+		escort_dodging = null
+		escort_dodge_lane = null
+		escort_dodged = WEAKREF(leader)
+		escort_dodged_at = world.time
+		if(world.time >= escort_dodge_until)
+			bot_log(src, "[leader] isn't coming past - on my way")
+			escort_dodged_at = world.time + 30 SECONDS //and not again for a while
+		else
+			bot_log(src, "[leader] has gone past - on my way again")
+		return FALSE
+	leader = escort_coming_at(here)
+	if(!leader || (escort_dodged?.resolve() == leader && world.time < escort_dodged_at + 10 SECONDS) || !escort_gives_way(leader))
+		return FALSE
+	escort_dodge_lane = list()
+	if(!escort_dodge_step(leader, here))
+		escort_dodge_lane = null
+		return FALSE //nowhere to step to: waited on as before (escort_waits_on())
+	escort_dodging = WEAKREF(leader)
+	escort_dodge_until = world.time + BOT_ESCORT_DODGE_TIME
+	bot_log(src, "stepping out of the way of [leader] and [leader.pulling]")
+	schedule_step(max(2, owner.movement_delay()))
+	return TRUE
+
+/// Somebody leading a prisoner, or the prisoner, on one of the next two tiles of its way, and the way they're going comes through where it
+/// stands. The one leading.
+/datum/bot_brain/proc/escort_coming_at(turf/here)
+	var/at = current_path.Find(here)
+	for(var/i in at + 1 to min(at + 2, length(current_path)))
+		var/turf/T = current_path[i]
+		if(!(locate(/mob/living) in T))
+			continue
+		for(var/mob/living/L in T)
+			if(L == owner || !bot_escort_in_way(L, owner))
+				continue
+			var/mob/living/leader = (L.pulledby && L.restrained()) ? L.pulledby : L
+			if(leader != owner && leader.stat == CONSCIOUS && escort_route_has(leader, here))
+				return leader
+	return null
+
+/// Whether `T` is on the next BOT_ESCORT_ROUTE tiles of `leader`'s way: its walk if it's one of the crew on one, else straight ahead of it.
+/datum/bot_brain/proc/escort_route_has(mob/living/leader, turf/T)
+	var/turf/from = get_turf(leader)
+	if(!T || !from || T.z != from.z)
+		return FALSE
+	var/mob/living/carbon/human/crew = leader
+	if(istype(crew) && crew.bot_brain)
+		var/list/route = crew.bot_brain.current_path
+		if(!length(route))
+			return FALSE //not going anywhere
+		var/start = max(1, route.Find(from))
+		for(var/i in start to min(start + BOT_ESCORT_ROUTE, length(route)))
+			if(route[i] == T)
+				return TRUE
+		return FALSE
+	var/turf/ahead = from
+	for(var/i in 1 to BOT_ESCORT_ROUTE / 2)
+		ahead = get_step(ahead, leader.dir)
+		if(!ahead)
+			return FALSE
+		if(ahead == T)
+			return TRUE
+	return FALSE
+
+/// They've gone by: down, gone, leading nobody now, or neither they nor their prisoner within a tile and their way not coming back past it.
+/// One of the crew stopped short of it isn't (an officer stopped on the way to give its prisoner CPR, the way it was going forgotten while
+/// it did): the bot stepped back out in front of it, and had to step aside again when it went on.
+/datum/bot_brain/proc/escort_gone_by(mob/living/leader, turf/here)
+	if(QDELETED(leader) || leader.stat != CONSCIOUS || !isliving(leader.pulling) || leader.z != here.z)
+		return TRUE
+	if(get_dist(leader, here) <= 1 || get_dist(leader.pulling, here) <= 1)
+		return FALSE
+	var/mob/living/carbon/human/crew = leader
+	if(istype(crew) && crew.bot_brain && !length(crew.bot_brain.current_path) && get_dist(leader, here) <= BOT_ESCORT_ROUTE)
+		return FALSE
+	// Not while they're on, or still coming to, the tiles it got off. Asked of the tiles beside it, a bot two tiles down a side passage
+	// (with its own prisoner behind it) was "gone by" the moment it got there, and walked back out in front of them.
+	var/turf/leader_at = get_turf(leader)
+	var/turf/led_at = get_turf(leader.pulling)
+	for(var/turf/T as anything in escort_dodge_lane)
+		if(T == leader_at || T == led_at || escort_route_has(leader, T))
+			return FALSE
+	return TRUE
+
+/// Whether it's the one to give way to `leader`: always with nobody in tow. Both leading somebody, the one whose prisoner is down goes first,
+/// as a medevac does; else whoever's ref is lower, the same answer from both sides. Hauling a crate or a machine it doesn't (haul_past()).
+/datum/bot_brain/proc/escort_gives_way(mob/living/leader)
+	if(!owner.pulling)
+		return TRUE
+	var/mob/living/mine = owner.pulling
+	if(!istype(mine))
+		return FALSE
+	var/mob/living/theirs = leader.pulling
+	var/mine_down = mine.stat != CONSCIOUS
+	var/theirs_down = istype(theirs) && theirs.stat != CONSCIOUS
+	if(mine_down != theirs_down)
+		return theirs_down
+	var/mob/living/carbon/human/crew = leader
+	if(!istype(crew) || !crew.bot_brain)
+		return TRUE //somebody who isn't one of the crew won't
+	return REF(owner) < REF(leader)
+
+/// A step off `leader`'s way: to the side if there's a tile off it, else back from them (a one-wide corridor: back to where there's room).
+/// What it's leading comes along behind (a pull follows on, atom/movable/Move()). TRUE if it stepped.
+/datum/bot_brain/proc/escort_dodge_step(mob/living/leader, turf/here)
+	if(owner.incapacitated() || !(owner.mobility_flags & MOBILITY_MOVE))
+		return FALSE
+	var/turf/side
+	var/turf/back
+	for(var/d in GLOB.cardinals)
+		var/turf/T = get_step(here, d)
+		if(!T || T.density || is_blocked_turf(T, TRUE) || bot_turf_is_deadly(T))
+			continue
+		var/mob/living/there = locate() in T
+		if(there && there != owner.pulling)
+			continue
+		if(!escort_route_has(leader, T) && get_dist(T, leader) > 1 && T != get_turf(leader.pulling))
+			if(!there) //its own prisoner's tile is only a way back
+				side = T
+				break
+		if(get_dist(T, leader) > get_dist(here, leader) && (!back || get_dist(T, leader) > get_dist(back, leader)))
+			back = T
+	var/turf/to_tile = side || back
+	if(!to_tile)
+		return FALSE
+	// Back on to its own prisoner's tile: the two swap places, which needs help intent (living.dm MobBump()). step_to() won't walk into them.
+	if(owner.pulling && get_turf(owner.pulling) == to_tile)
+		owner.a_intent = INTENT_HELP
+	owner.set_glide_size(DELAY_TO_GLIDE_SIZE(max(1, owner.movement_delay())))
+	step(owner, get_dir(here, to_tile))
+	if(get_turf(owner) != to_tile)
+		return FALSE
+	LAZYOR(escort_dodge_lane, here)
+	return TRUE
 
 /// `person` is leading somebody in restraints, or is in restraints and led by somebody other than `me`: MobBump() (living.dm) lets nobody push past.
 /proc/bot_escort_in_way(mob/living/person, mob/living/me)
@@ -1207,12 +1397,28 @@
 					INVOKE_ASYNC(src, PROC_REF(use_atom), shut)
 				door_waits++
 				tries--
+			// Round whatever's on the tile straight back. In a pen full of monkeys another monkey stood by the one left behind, and the geneticist
+			// tried that one tile till its tries ran out and gave the job up, three times in five minutes (Bot Shift night4 run7, Jude Marlowe).
+			else if(toward && side_step_toward(lost, toward))
+				sleep(max(1, owner.movement_delay()))
+				continue
 			sleep(BOT_STEP_RETRY)
 			continue
 		sleep(max(1, owner.movement_delay()))
 	busy_clearing = FALSE
 	if(QDELETED(owner))
 		return FALSE
+
+/// A step on to another tile beside it that's nearer A than it is, not the blocked one. TRUE if it took one.
+/datum/bot_brain/proc/side_step_toward(atom/A, turf/blocked)
+	var/turf/here = get_turf(owner)
+	var/dist = get_dist(here, A)
+	for(var/turf/T in orange(1, here))
+		if(T == blocked || get_dist(T, A) >= dist)
+			continue
+		if(bot_step_towards(T))
+			return TRUE
+	return FALSE
 
 /// A shut door between its tile and the next one (a windoor on the edge between, or a door on the next tile), or null: go_back_for_load()
 /// opens it.
@@ -1382,6 +1588,9 @@
 	// A MULE on the move ahead of it or coming at it (bot_mule_traffic.dm): walked behind, or stepped out of the way of
 	if(mule_traffic())
 		return
+	// Somebody leading a prisoner coming at it: out of their way (escort_traffic())
+	if(escort_traffic())
+		return
 	// Short of a room whose AI turrets are on (goals/silicon_ai_turrets.dm): held there for the AI to turn them off, not walked into
 	if(turret_hold())
 		return
@@ -1539,6 +1748,10 @@
 		if(isliving(chaser))
 			try_slip_trap(chaser)
 	next_node = mind_the_footing(next_node) //bot_hazards.dm
+	if(footing_wait)
+		footing_wait = FALSE
+		schedule_step(5)
+		return
 	if(!next_node)
 		finish_pursuit(TRUE) //beside it is as good as on it
 		return
@@ -1738,6 +1951,8 @@
 	// A MULE that came on to the tile as it stepped (bot_mule_traffic.dm): the same wait or step aside, not being stuck
 	if(mule_traffic())
 		return
+	if(escort_traffic())
+		return
 
 	// Fully mobile per every check above, yet the last attempt still didn't move it -
 	// try again directly; this alone resolves most single-step misses (seen right
@@ -1795,6 +2010,8 @@
 	pursue_target = null
 
 #undef HAUL_WAIT
+#undef BOT_ESCORT_DODGE_TIME
+#undef BOT_ESCORT_ROUTE
 #undef BOT_HAUL_REGRABS
 #undef BOT_HAUL_REGRAB_RANGE
 #undef BOT_STEP_WAIT

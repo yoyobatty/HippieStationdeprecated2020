@@ -345,6 +345,55 @@
 		return BOT_GYM_FAIL
 	return world.time > start_time + 3 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Bot Shift night3 run12: three crew fetched a fresh emergency tank with their belt and pockets full. To make room, each took what was in
+/// its suit storage out for a tank the suit won't hold (a botanist's apron, a chef's), and put it straight back on from the floor: nine
+/// "equip_without_holding" tells in the shift (Perry Nakata's plant analyzer, Max Adeyemi's pill, Emery Haldane's knife).
+/datum/bot_scenario/bm8core/tank_not_into_apron
+	name = "core: a fresh tank with nowhere to wear it doesn't shuffle what's in the apron"
+	desc = "A botanist in its apron with the plant analyzer in the apron's storage, belt and pockets full, no bag, the tank in one hand and a cultivator in the other. The apron won't take the tank, and the analyzer stays put."
+	job = "Botanist"
+	time_limit = 6 SECONDS
+	max_goal_attempts = 1
+	kit_hands = list(/obj/item/tank/internals/emergency_oxygen, /obj/item/cultivator)
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/obj/item/plant_analyzer/analyzer
+	var/swapped = FALSE
+
+/datum/bot_scenario/bm8core/tank_not_into_apron/post_spawn()
+	for(var/obj/item/tank/internals/other in bot.GetAllContents())
+		if(!bot.is_holding(other))
+			qdel(other)
+	for(var/obj/item/I in list(bot.back, bot.belt, bot.l_store, bot.r_store, bot.s_store, bot.wear_suit))
+		qdel(I)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/apron(bot), ITEM_SLOT_OCLOTHING)
+	analyzer = new(bot)
+	bot.equip_to_slot_or_del(analyzer, ITEM_SLOT_SUITSTORE)
+	bot.equip_to_slot_or_del(new /obj/item/storage/belt/utility(bot), ITEM_SLOT_BELT)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+	if(!bot.get_item_by_slot(ITEM_SLOT_MASK))
+		bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+
+/datum/bot_scenario/bm8core/tank_not_into_apron/make_goal()
+	return null
+
+/datum/bot_scenario/bm8core/tank_not_into_apron/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!swapped)
+		swapped = TRUE
+		brain.swap_to_fresh_tank()
+	if(bot.s_store != analyzer)
+		fail_reason = "the plant analyzer's out of the apron ([analyzer ? bot_item_where(bot, analyzer) : "gone"])"
+		return BOT_GYM_FAIL
+	if(LAZYACCESS(brain.telemetry_flags, "equip_without_holding"))
+		fail_reason = "put something on straight off the floor"
+		return BOT_GYM_FAIL
+	return world.time > start_time + 2 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
 // ---------------------------------------------------------------------------------------------
 // Going round somebody, with water on the one side there's room
 // ---------------------------------------------------------------------------------------------

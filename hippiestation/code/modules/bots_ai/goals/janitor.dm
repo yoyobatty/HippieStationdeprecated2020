@@ -408,18 +408,31 @@
 /datum/bot_step/prepare_to_mop/proc/fetch(datum/bot_brain/bot, key, item_type)
 	if(key in tried)
 		bot_log(bot, "nowhere to get a [key]")
+		no_kit_for_now(bot, key)
 		return GOAL_STEP_FAIL
 	tried += key
 	// The one there's a way to, not the nearest (janitor_kit_to_fetch()): into a hand, never onto the head (goals/take_item.dm)
 	var/obj/item/kit = bot.janitor_kit_to_fetch(item_type)
 	if(!kit)
 		bot_log(bot, "no [key] there's a way to")
+		no_kit_for_now(bot, key)
 		return GOAL_STEP_FAIL
 	var/datum/bot_goal/take_item/exact/get = new(kit) //goals/robotics.dm
 	get.doing = "getting the [key]"
 	if(bot.suspend_goal_for(get))
 		return GOAL_STEP_PENDING
+	// Turned down before it set off ("no way into where the mop is lately"). The same night the janitor gave up 10 more messes this way.
+	no_kit_for_now(bot, key)
 	return GOAL_STEP_FAIL
+
+/// The mop or bucket it went for couldn't be got, and the round mops nothing for a minute. A janitor slipped by the pool dropped its mop in
+/// air too cold to breathe, and took up the next mess and gave it up on "nowhere to get a mop" 13 times in four minutes (Bot Shift night1
+/// run1, Alexis Byrne). janitor_can_get_mop() saw a way to the mop that the fetch's own walk kept clear of.
+/datum/bot_step/prepare_to_mop/proc/no_kit_for_now(datum/bot_brain/bot, key)
+	if(key == "mop")
+		bot.janitor_no_mop_until = max(bot.janitor_no_mop_until, world.time + 1 MINUTES)
+	else if(key == "bucket")
+		bot.janitor_dry_until = max(bot.janitor_dry_until, world.time + 1 MINUTES)
 
 /// The nearest loose mop or bucket it knows of that there's a way to, from wherever on the station it's standing: the one a fetch goes
 /// for. The nearest as the crow flies (find_loose_item()) was as often as not behind a door a janitor's ID doesn't open (Meta's spare

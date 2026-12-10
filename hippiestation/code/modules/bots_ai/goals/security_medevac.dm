@@ -14,6 +14,8 @@
 	var/turf/gym_brig_spot
 	/// Prisoners it's kept in the Brig for a doctor: who -> when
 	var/list/brig_care_tried
+	/// Prisoners it took to Medbay that no doctor came for: who -> when it'll take them again
+	var/list/medevac_nobody_came
 
 /// Down, or pale from losing blood: wants a doctor, not a cell
 /proc/bot_prisoner_needs_medbay(mob/living/carbon/human/H)
@@ -161,6 +163,10 @@
 	var/datum/bot_goal/brig_prisoner/medevac/goal
 	var/until = 0
 	var/seen_to = FALSE
+	/// No doctor came in the time: back to the Brig with them
+	var/nobody_came = FALSE
+	var/asked_at = 0
+	var/patched = 0
 	/// Where the prisoner was when there was no way to them
 	var/turf/no_way_at
 
@@ -169,16 +175,43 @@
 	goal = G
 
 /datum/bot_step/paced/guard_in_medbay/start(datum/bot_brain/bot)
-	until = world.time + 4 MINUTES
+	// Inside the three minutes the stall check gives a step (handle_goal(), bot_goals.dm). It was four, the check failed the step first, and
+	// the officer walked off and left the prisoner cuffed in Medbay (Bot Shift night3 run9, Emery Haldane).
+	until = world.time + 150 SECONDS
+	asked_at = world.time
 	return TRUE
 
 /datum/bot_step/paced/guard_in_medbay/do_click(datum/bot_brain/bot)
 	var/mob/living/carbon/human/P = goal.target
-	if(!istype(P) || QDELETED(P) || P.stat == DEAD || world.time > until)
+	if(!istype(P) || QDELETED(P) || P.stat == DEAD)
 		return FALSE
 	if(!bot_prisoner_needs_medbay(P) && bot_bleed_rate(P) <= 0)
 		seen_to = TRUE
 		return FALSE
+	// A doctor's put them on a drip: kept here till it's in
+	if(bot_on_a_drip(P))
+		until = max(until, world.time + 20 SECONDS)
+		wait_for = 20
+		return TRUE
+	if(world.time > until)
+		nobody_came = !bot_medic_at(P)
+		return FALSE
+	// A minute and no doctor on the way: it patches them up with what it has on it, as it does by the Brig's front door (brig_care_wait)
+	if(world.time > asked_at + 1 MINUTES && !bot_medical_coming_for(P))
+		if(patched < 8 && bot_bleed_rate(P) > 0 && bot.owner.Adjacent(P))
+			bot.aim_at_worst_wound(P) //treat_patient.dm
+			var/obj/item/I = bot.pick_treatment_item(P)
+			if(I)
+				patched++
+				bot_log(bot, "no doctor yet - patching up [P] with [I] myself")
+				bot.use_item_on(I, P)
+				return TRUE
+		if(world.time > asked_at + 90 SECONDS)
+			nobody_came = TRUE
+			bot_log(bot, "no doctor's coming for [P] - back to the Brig with them")
+			bot_say(bot.owner, ":m Nobody's come for [P.name]. I'm taking them back to the Brig.")
+			bot_tally("taken to Medbay, nobody came")
+			return FALSE
 	// Taken somewhere its card doesn't open (Surgery): it waits where it is till they're moved, not a search every look (25 of the
 	// repeated "no path" searches in 12 Bot Shifts, mule3)
 	if(get_dist(bot.owner, P) > 2 && !(bot.no_way_to(P) && get_turf(P) == no_way_at))
@@ -191,8 +224,11 @@
 	var/mob/living/carbon/human/P = goal.target
 	if(!istype(P) || QDELETED(P))
 		return GOAL_STEP_SUCCESS
-	if(seen_to && P.handcuffed)
-		bot_log(bot, "[P]'s been seen to - back to the Brig with them")
+	if((seen_to || nobody_came) && P.handcuffed)
+		if(seen_to)
+			bot_log(bot, "[P]'s been seen to - back to the Brig with them")
+		else
+			LAZYSET(bot.medevac_nobody_came, P, world.time + 5 MINUTES) //seen to in the cell meanwhile, not walked straight back
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_brig_escort), P))
 	else
 		LAZYSET(bot.failed_brig_targets, P, world.time + 3 MINUTES) //the cell once they're seen to
@@ -422,6 +458,13 @@
 	wait_for = 10 //looked at every second: a doctor who's walked into somebody gives up in about four
 	return TRUE
 
+/// A doctor beside them
+/proc/bot_medic_at(mob/living/carbon/human/P)
+	for(var/mob/living/carbon/human/doc in range(1, P))
+		if(doc != P && doc.stat == CONSCIOUS && !doc.restrained() && bot_is_medic(doc))
+			return TRUE
+	return FALSE
+
 /// Somebody down in a cell, seen: let out and taken to Medbay
 /datum/bot_duty/prisoner_down
 	name = "seeing to a prisoner who's collapsed"
@@ -448,6 +491,8 @@
 			if((!tried || world.time > tried + 5 MINUTES) && bot.start_brig_care(P, T))
 				bot_say(bot.owner, ":s [P.name]'s collapsed in [T.name] - getting them out for a doctor.")
 				return TRUE
+			continue
+		if(LAZYACCESS(bot.medevac_nobody_came, P) > world.time)
 			continue
 		if(bot.start_medevac(P, T))
 			bot_say(bot.owner, ":s [P.name]'s collapsed in [T.name] - getting them to Medbay.")

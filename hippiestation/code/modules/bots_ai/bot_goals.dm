@@ -448,8 +448,37 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	// which reads exactly like the bot pulling a duplicate out of thin air even though
 	// nothing was actually duplicated.
 	if(!isturf(I.loc))
-		return GOAL_STEP_SUCCESS
+		if(get(I.loc, /mob) == bot.owner)
+			return GOAL_STEP_SUCCESS
+		return went_for_another(bot, I)
 	return bot.try_pickup_target(I, TRUE) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL //what the errand's for: room is made for it (make_room_for_item())
+
+/datum/bot_step/pickup_item
+	/// It's gone for the next one once already, after somebody else took the one it was going for.
+	var/went_for_next = FALSE
+
+/// Somebody else picked it up first. Two bots went for the one bruise pack in the Pool and the one that didn't get it counted it as picked
+/// up. It went to put it on, had nothing to put on, and gave itself up for five minutes (Bot Shift night4 run1). It goes for the next nearest.
+/datum/bot_step/pickup_item/proc/went_for_another(datum/bot_brain/bot, obj/item/taken)
+	var/datum/bot_goal/acquire_item_type/G = bot.current_goal
+	if(!istype(G) || went_for_next)
+		return GOAL_STEP_FAIL
+	went_for_next = TRUE
+	var/atom/old = G.target
+	G.target = null
+	G.resolve_target(bot)
+	if(!istype(G.target, /obj/item) || G.target == taken)
+		G.target = old
+		return GOAL_STEP_FAIL
+	bot_log(bot, "somebody else took [taken], going for [G.target] instead")
+	bot.current_step_index = 1
+	addtimer(CALLBACK(src, PROC_REF(set_off_again), bot, G), 1)
+	return GOAL_STEP_PENDING
+
+/datum/bot_step/pickup_item/proc/set_off_again(datum/bot_brain/bot, datum/bot_goal/G)
+	if(QDELETED(bot?.owner) || bot.current_goal != G || bot.current_step_index != 1)
+		return
+	bot.run_current_step()
 
 /datum/bot_brain
 	var/datum/bot_goal/current_goal

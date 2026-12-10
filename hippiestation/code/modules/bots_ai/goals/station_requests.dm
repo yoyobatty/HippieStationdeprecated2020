@@ -206,7 +206,7 @@ GLOBAL_DATUM(bot_station_request_listener, /datum/bot_station_request_listener)
 	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
 		if(QDELETED(B) || QDELETED(B.owner) || B.owner.stat != CONSCIOUS || !B.is_security_job() || B.goal_chain_pending || !B.can_drop_for_call())
 			continue
-		if(B.owner.z != there.z || B.owner.handcuffed)
+		if(B.owner.z != there.z || B.owner.handcuffed || B.cut_off_from(there))
 			continue
 		if(B.gym_run && (!asker || get_area(asker) != get_area(B.owner)))
 			continue //a Bot Gym bot only hears its own arena

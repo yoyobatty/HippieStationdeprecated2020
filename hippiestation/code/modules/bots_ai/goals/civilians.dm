@@ -490,10 +490,9 @@ GLOBAL_LIST_INIT(bot_captain_greetings, list(
 			return T
 	return null
 
-/// An empty, shut morgue drawer with room to work at it, the nearest to `near`.
+/// An empty, shut morgue drawer with room to work at it, the nearest to `near` that the bot can walk to by its own doors.
 /datum/bot_brain/proc/find_free_morgue(atom/near)
-	var/obj/structure/bodycontainer/morgue/best
-	var/best_dist
+	var/list/drawers = list()
 	for(var/obj/structure/bodycontainer/morgue/M as anything in bot_instances_of(/obj/structure/bodycontainer/morgue))
 		if(QDELETED(M) || M.z != owner.z || M.locked || !M.connected || M.connected.loc != M)
 			continue
@@ -501,11 +500,17 @@ GLOBAL_LIST_INIT(bot_captain_greetings, list(
 			continue
 		if((locate(/mob/living) in M) || LAZYACCESS(morgue_blocked, M) > world.time || !morgue_standing_spot(M))
 			continue
-		var/dist = get_dist(near, M)
-		if(!best || dist < best_dist)
-			best = M
-			best_dist = dist
-	return best
+		drawers[M] = get_dist(near, M)
+	sortTim(drawers, GLOBAL_PROC_REF(cmp_numeric_asc), TRUE)
+	// Hippie's Robotics Lab has a drawer of its own. Doctors took bodies from the hall outside towards it and gave up at the lab's door, 11
+	// times in two shifts (Bot Shift night2 run5 and run9).
+	var/tries = 0
+	for(var/obj/structure/bodycontainer/morgue/M as anything in drawers)
+		if(can_walk_lawfully_onto(morgue_standing_spot(M)))
+			return M
+		if(++tries >= 3)
+			break
+	return null
 
 /datum/bot_duty/morgue
 	name = "the morgue"

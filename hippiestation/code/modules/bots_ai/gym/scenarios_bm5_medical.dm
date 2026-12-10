@@ -173,6 +173,14 @@
 	H.beaker = theirs
 	H.update_icon()
 
+/datum/bot_scenario/chem_brew/heater_busy/post_spawn()
+	..()
+	// Whose beaker it is, stood at the heater. A beaker left in a heater with nobody at it gets taken out (heater_left below).
+	var/obj/machinery/chem_heater/H = first_placed("H")
+	var/mob/living/carbon/human/chemist = stand_in(locate(H.x + 1, H.y, H.z), "Alexis Byrne")
+	ADD_TRAIT(chemist, TRAIT_PUSHIMMUNE, "bot_gym")
+	chemist.setDir(get_dir(chemist, H))
+
 /datum/bot_scenario/chem_brew/heater_busy/check()
 	var/obj/machinery/chem_heater/H = first_placed("H")
 	if(!freed && world.time >= start_time + 15 SECONDS)
@@ -180,6 +188,28 @@
 		H.replace_beaker()
 	if(bot_transcript_said("giving up on"))
 		fail_reason = "gave the batch up at a heater somebody else was using"
+		return BOT_GYM_FAIL
+	return ..()
+
+/// Bot Shift orebox5 run11: a chemist knocked off its spot at the heater gave its batch up with its beaker still in the heater. Shay Okonkwo,
+/// Rowan Kessler and Emery Haldane each waited ninety seconds for that beaker, and each gave their batch up.
+/datum/bot_scenario/chem_brew/heater_left
+	name = "chem: a beaker's been left in the heater with nobody at it, so it takes it out and makes its sleep toxin"
+	desc = "A beaker of water in the heater, nobody's batch and nobody stood at the heater, and it stays there. A player takes it out and gets on with their own."
+	label = "sleep toxin"
+	time_limit = 150 SECONDS
+	var/obj/item/reagent_containers/glass/beaker/left
+
+/datum/bot_scenario/chem_brew/heater_left/setup()
+	var/obj/machinery/chem_heater/H = first_placed("H")
+	left = new(H)
+	left.reagents.add_reagent(/datum/reagent/water, 30)
+	H.beaker = left
+	H.update_icon()
+
+/datum/bot_scenario/chem_brew/heater_left/check()
+	if(bot_transcript_said("giving up on"))
+		fail_reason = "gave the batch up at a heater with a beaker left in it"
 		return BOT_GYM_FAIL
 	return ..()
 

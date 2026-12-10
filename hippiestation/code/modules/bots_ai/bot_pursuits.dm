@@ -145,6 +145,8 @@ GLOBAL_LIST_INIT(bot_litter_types, typecacheof(list(/obj/item/trash, /obj/item/c
 /datum/bot_duty/tidy_up/try_start(datum/bot_brain/bot)
 	if(bot.pursuit != BOT_PURSUIT_UPKEEP)
 		return FALSE
+	if(world.time < bot.hands_full_until && !bot.hand_free_for_pickup())
+		return FALSE
 	var/obj/item/litter
 	for(var/obj/item/I in view(5, bot.owner))
 		if(isturf(I.loc) && is_type_in_typecache(I, GLOB.bot_litter_types) && !bot.taken_by_another(I) && (!istype(I, /obj/item/reagent_containers) || !I.reagents?.total_volume))
@@ -214,7 +216,13 @@ GLOBAL_LIST_INIT(bot_litter_types, typecacheof(list(/obj/item/trash, /obj/item/c
 	if(!isturf(I.loc) || !bot.owner.Adjacent(I))
 		return GOAL_STEP_FAIL
 	bot.try_pickup_target(I)
-	return bot.is_carried(I) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	if(bot.is_carried(I))
+		return GOAL_STEP_SUCCESS
+	// Both hands full and nowhere to put either: no tidying while that lasts. A Head of Personnel with a flash and a bat in its hands went for
+	// the same can 5 times in 3 minutes (Bot Shift night1 run4, Jordan Blake).
+	if(!bot.hand_free_for_pickup())
+		bot.note_hands_full() //bot_items.dm
+	return GOAL_STEP_FAIL
 
 /datum/bot_step/bin_litter
 	var/obj/machinery/disposal/bin/bin
