@@ -796,6 +796,16 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	owner.stop_pulling()
 	bot_log(src, "letting go of [dragged]: what it was for is off")
 
+/// The same for jobs put down for a duty that can't wait (drop_goals()). The one put off for this one goes as well, and its haul with it.
+/datum/bot_brain/proc/let_go_of_dropped()
+	var/atom/movable/dragged = owner?.pulling
+	if(!dragged || isliving(dragged))
+		return
+	if(dragged != haul_load && dragged != current_goal?.target && dragged != suspended_goal?.target)
+		return
+	owner.stop_pulling()
+	bot_log(src, "letting go of [dragged]: what it was for is off")
+
 /datum/bot_brain
 	/// give_up_key() -> times running the bot has given up on it.
 	var/list/give_up_streaks

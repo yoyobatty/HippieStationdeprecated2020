@@ -189,14 +189,22 @@
 			best = H
 	return best || beast
 
-/// A legion (or hivelord) not to be walked up to: hurt below three quarters, or another of them on its feet in sight.
+/// A legion (or hivelord) not to be walked up to, one of a pack (legion_pack()). A lone one is walked up to and shot however hurt the bot is.
+/// Kept off when hurt, a miner swatted a lone legion's skulls for ten seconds at a time from just out of the bolt's reach, and it never died
+/// (gym, 2026-12-10).
 /datum/bot_brain/proc/keep_off_legions(mob/living/beast)
-	if(!istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelord))
-		return FALSE
-	if(owner.health < owner.maxHealth * 0.75)
-		return TRUE
+	return istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelord) && legion_pack(beast)
+
+/// More than one legion at it. Another of them on its feet in sight besides `beast`, or three skulls or more on the bot, two tiles off at
+/// most. One legion sends a skull every two seconds, and with them swatted as they come it seldom has more than one or two on it. Skulls
+/// round the legion itself don't count, they bunch there as they come out.
+/datum/bot_brain/proc/legion_pack(mob/living/beast)
 	for(var/mob/living/simple_animal/hostile/asteroid/hivelord/other in view(BOT_SIGHT_RANGE, owner))
 		if(other != beast && other.stat == CONSCIOUS)
+			return TRUE
+	var/skulls = 0
+	for(var/mob/living/simple_animal/hostile/asteroid/hivelordbrood/skull in view(2, owner))
+		if(skull.stat == CONSCIOUS && ++skulls >= 3)
 			return TRUE
 	return FALSE
 
@@ -231,9 +239,15 @@
 		if(G.stat == CONSCIOUS)
 			goliaths++
 	var/outnumbered = goliaths >= 2
-	if((outnumbered || owner.health <= owner.maxHealth * max(is_miner() ? 0.5 : 0.7, health_to_run_at())) && world.time >= next_run_for_it)
-		next_run_for_it = world.time + 30 SECONDS
-		bot_say(owner, outnumbered ? pick("Two of them, nope.", ";Goliaths, a pair of them, I'm off.", "Not both of you.") : pick("Nope, nope, nope.", "Too much, I'm out.", "Back to the shuttle!", ";Getting chewed up out here, heading back."))
+	// A pack of legions too, once it's hurt. Their skulls come thick, and a miner that waited for half health had two seconds left to get
+	// going in (gym, 2026-12-10).
+	var/legions = istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelord) || istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelordbrood)
+	var/pack = legions && owner.health < owner.maxHealth * 0.75 && legion_pack(beast)
+	if((outnumbered || pack || owner.health <= owner.maxHealth * max(is_miner() ? 0.5 : 0.7, health_to_run_at())) && world.time >= next_run_for_it)
+		// Off again a few seconds on if they're still at it. A miner's run from the legions ended with their skulls still on it, and the
+		// half minute it had to wait for another was the rest of its life (gym, 2026-12-10).
+		next_run_for_it = world.time + 5 SECONDS
+		bot_say(owner, outnumbered ? pick("Two of them, nope.", ";Goliaths, a pair of them, I'm off.", "Not both of you.") : pack ? pick("Too many skulls, I'm out.", ";Bunch of legions out here, heading back.", "Nope, not all of you.") : pick("Nope, nope, nope.", "Too much, I'm out.", "Back to the shuttle!", ";Getting chewed up out here, heading back."))
 		// Into the rock, a miner's way out: a goliath's tentacles come up wherever it can see, and a tunnel a few tiles in is out of its
 		// sight, where running across the open ground was in it the whole way (the user's ruling, 2026-11-30: miners drill out of a
 		// fight they can't win)
@@ -248,7 +262,9 @@
 		if(boss)
 			run_from(boss, "hurt, [beast] at me and [boss] close")
 			return TRUE
-		if(drill_away_from(beast))
+		// Not into the rock from legions. Their skulls come down the tunnel after it, and a hurt miner that dug in from them was bitten to
+		// death in there (Bot Shift mfdeath1 run1, Shay Okonkwo)
+		if(!legions && drill_away_from(beast))
 			return TRUE
 		run_from(beast, "hurt, and [beast] is still at me")
 		return TRUE
@@ -286,8 +302,8 @@
 			return TRUE
 	// Ready to shoot, and too far for the shot to get there: the accelerator's bolt goes three tiles and stops, and the bot fired from five and
 	// seven tiles off at a goliath that wasn't scratched. A step in to three, when it comes to that.
-	// Not in among a pack of legions, nor hurt, for a shot at one: their skulls come thicker the nearer it is, and a miner at 60 that stepped in to
-	// shoot one of three was bitten down in the swarm (gym, 2026-12-09). From where it is, the skulls swatted as they come.
+	// Not in among a pack of legions for a shot at one (keep_off_legions()). Their skulls come thicker the nearer it is, and a miner at 60 that
+	// stepped in to shoot one of three was bitten down in the swarm (gym, 2026-12-09). From where it is, the skulls swatted as they come.
 	if(KA.can_shoot() && get_dist(owner, beast) > 3 && world.time >= next_fauna_step && !keep_off_legions(beast))
 		next_fauna_step = world.time + 3
 		stop_pursuit()
@@ -297,6 +313,10 @@
 			step_towards(owner, beast)
 		if(get_turf(owner) != closing)
 			return TRUE
+	// The legion first when it's in the bolt's reach. Swatting each skull as it came, a miner never got its next shot off at a legion three
+	// tiles off, and the legion lived out the fight on 35 health (gym, 2026-12-10)
+	if(istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelord) && KA.can_shoot() && get_dist(owner, beast) <= 3 && world.time >= owner.next_move && try_shoot_at(beast))
+		return TRUE
 	if(swat_skull())
 		return TRUE
 	if(try_shoot_at(beast))
@@ -569,6 +589,9 @@
 	// Out in air it can't breathe already (Lavaland's), anywhere else in it is no worse: "Back to the shuttle!" went nowhere, every
 	// spot it thought of being open ground it couldn't breathe on unsuited, and a goliath beat an explorer to death where it stood.
 	braves_bad_air = bot.in_bad_air(get_turf(bot.owner))
+	// From a beast of Lavaland, clear of any other beast about too (other_fauna_about()). Run from one of two goliaths, the way out went past
+	// the other, and it was given up at the first bump with the pair of them beating it (gym, 2026-12-10).
+	var/list/beasts = bot.other_fauna_about(foe)
 	// On Lavaland, back towards the outpost, not some spot on the station it's a shuttle ride from.
 	var/obj/machinery/suit_storage_unit/mining/outpost = bot.on_lavaland() ? bot.lavaland_outpost() : null
 	if(outpost && get_dist(outpost, bot.owner) > 3)
@@ -577,7 +600,7 @@
 		// it first, and home once out of its reach.
 		var/atom/beast = foe_ref?.resolve()
 		if(isliving(beast) && get_dist(beast, bot.owner) <= 8 && get_dist(beast, outpost) <= get_dist(bot.owner, outpost) + 2)
-			var/turf/away = bot.furthest_open_floor_from(beast, 10, get_dist(beast, bot.owner))
+			var/turf/away = bot.furthest_open_floor_from(beast, 10, get_dist(beast, bot.owner), beasts)
 			if(away && get_dist(away, beast) > get_dist(bot.owner, beast))
 				target = away
 				return
@@ -598,7 +621,10 @@
 		// Down whatever corridor gets it furthest from it, as well as the places it knows of, which may all be the wrong side of it
 		// (or, in an arena, a few tiles off). Straight away from it ran into walls: from beside it on a diagonal, "away" is a wall.
 		// From anybody, not only a bomb: the places it knows of can all be behind doors its ID doesn't open, and this one never is.
-		var/turf/far = bot.furthest_open_floor_from(foe, radius ? radius : 12, keep_off)
+		// From a beast of Lavaland, a good way further than it is now. A legion keeps after whoever's within nine tiles and its skulls
+		// within ten, and a miner hurt by skulls ran to twelve tiles from the legion, five from where it stood, and they followed it there.
+		var/enough = radius ? radius : (istype(foe, /mob/living/simple_animal/hostile/asteroid) ? max(12, near_now + 12) : 12)
+		var/turf/far = bot.furthest_open_floor_from(foe, enough, keep_off, beasts)
 		if(far)
 			away_spots += far
 	var/list/spots = list() //somewhere to run to -> how good a place it is
@@ -642,6 +668,11 @@
 				if(get_dist(on_the_way, foe_at) < keep_off)
 					past_it = TRUE
 					break
+		if(!past_it && beasts)
+			for(var/turf/on_the_way as anything in route)
+				if(bot_too_near_any(on_the_way, beasts))
+					past_it = TRUE
+					break
 		if(past_it)
 			bot_log_verbose(bot, "run_from: the way to [best] @ [bot_coord(best)] goes by [foe]")
 			continue
@@ -664,9 +695,26 @@
 		S.steps += new /datum/bot_step/paced/keep_clear(foe)
 	return list(S)
 
+/// The other beasts of Lavaland on their feet within eight tiles of it, besides `foe`, when `foe` is one, each with how near a way out
+/// may go to it. A tile off one further off than that, and never nearer one beside it than it is now. Stood in a pocket with a goliath on
+/// each side, every way out starts beside them both. Legions' skulls aren't counted, a blow kills one. Null if none, or `foe` is no beast.
+/datum/bot_brain/proc/other_fauna_about(atom/foe)
+	if(!istype(foe, /mob/living/simple_animal/hostile/asteroid))
+		return null
+	for(var/mob/living/simple_animal/hostile/asteroid/other in view(8, owner))
+		if(other != foe && other.stat == CONSCIOUS && !istype(other, /mob/living/simple_animal/hostile/asteroid/hivelordbrood))
+			LAZYSET(., other, min(2, get_dist(owner, other)))
+
+/// Whether T is nearer any of `keep` (a thing to how near is allowed, other_fauna_about()) than it may go.
+/proc/bot_too_near_any(turf/T, list/keep)
+	for(var/atom/A as anything in keep)
+		if(get_dist(T, A) < keep[A])
+			return TRUE
+	return FALSE
+
 /// The open floor it can walk to, without a door, that's furthest from A: a flood out from where it stands, a few hundred tiles at
 /// most, stopping at the first one out of reach of it. With keep_off, never by way of floor nearer A than that.
-/datum/bot_brain/proc/furthest_open_floor_from(atom/A, enough, keep_off = 0)
+/datum/bot_brain/proc/furthest_open_floor_from(atom/A, enough, keep_off = 0, list/avoid)
 	var/turf/start = get_turf(owner)
 	var/turf/from = get_turf(A)
 	if(!start || !from)
@@ -687,8 +735,8 @@
 				continue
 			seen[next] = TRUE
 			var/dist = get_dist(next, from)
-			if(dist < keep_off)
-				continue //that way's by it
+			if(dist < keep_off || (avoid && bot_too_near_any(next, avoid)))
+				continue //that way's by it, or by another
 			queue += next
 			if(dist > best_dist)
 				best = next

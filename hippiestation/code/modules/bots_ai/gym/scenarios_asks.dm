@@ -1460,6 +1460,61 @@
 		F.update_visuals()
 		SSair.add_to_active(F)
 
+/// Bot Shift orebox4 run1: a traitor's plasma canister and the fires after it took the station's oxygen down to 9 to 15 kPa. Five of the crew
+/// ran their emergency tanks dry where they stood and suffocated, with the emergency closets untouched.
+/datum/bot_scenario/fresh_tank_when_cut_off
+	name = "survival: no air it can get to and its emergency tank under half, it gets a fresh tank out of a closet"
+	desc = "The room's oxygen is gone (8 kPa, the pressure fine) and there's no way out. The bot is on an emergency tank a fifth full, and a closet at the far end has a full one in it. It goes and gets it, and breathes from that one."
+	job = "Assistant"
+	layout = list(
+		"###########",
+		"#B.......C#",
+		"#.........#",
+		"###########")
+	time_limit = 60 SECONDS
+	var/obj/item/tank/internals/emergency_oxygen/old_tank
+	var/obj/item/tank/internals/emergency_oxygen/spare
+
+/datum/bot_scenario/fresh_tank_when_cut_off/build_tile(turf/T, char)
+	if(char == "C")
+		var/obj/structure/closet/C = place(char, new /obj/structure/closet(T))
+		spare = new(C)
+		return
+	return ..()
+
+/datum/bot_scenario/fresh_tank_when_cut_off/setup()
+	for(var/char in markers)
+		for(var/turf/open/F in markers[char])
+			F.air.parse_gas_string("o2=8;n2=95;TEMP=293.15")
+			F.update_visuals()
+			SSair.add_to_active(F)
+
+/datum/bot_scenario/fresh_tank_when_cut_off/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	old_tank = new(bot)
+	bot.equip_to_slot_or_del(old_tank, ITEM_SLOT_BELT)
+	old_tank.air_contents.parse_gas_string("o2=[round(0.2 * old_tank.air_contents.total_moles(), 0.001)];TEMP=293.15")
+	bot.internal = old_tank
+	brain.note_seen(spare, get_turf(first_placed("C")))
+
+/datum/bot_scenario/fresh_tank_when_cut_off/make_goal()
+	return null
+
+/datum/bot_scenario/fresh_tank_when_cut_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.internal == spare)
+		return BOT_GYM_PASS
+	// What it does about the air off the Bot Gym (a gym bot only runs its scenario's errands)
+	brain.gym_scripted = FALSE
+	brain.mind_air_supply()
+	brain.gym_scripted = TRUE
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/fresh_tank_when_cut_off/on_timeout()
+	fail_reason = "breathing from [bot.internal || "nothing"], [round(old_tank.air_contents.return_pressure())] kPa left in its own tank, [brain.current_goal ? brain.current_goal.type : "no goal"]"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/space_suit_up
 	name = "pursuits: suiting up for a space ruin, it takes the suit, helmet and mask from the unit and puts the jetpack on"
 	desc = "Off to a space ruin: the suit, the helmet and the mask out of EVA's suit storage and on, the tank where it can reach it, the backpack down by the unit, and a jetpack on the back, switched on."

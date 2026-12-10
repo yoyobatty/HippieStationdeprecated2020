@@ -98,6 +98,14 @@
 	else if(held >= BOT_MECH_EXCUSE_ME)
 		coming_through(in_way)
 
+/// A bot pilot gets out by go_out() only (climb_out_of_mech()). A plain step from inside, as idle_fidget() took off a doorway, left the
+/// Ripley behind it in the doorway with nothing said about getting out (Bot Shift orebox2 run11).
+/obj/mecha/Exit(atom/movable/leaving, atom/newloc)
+	var/mob/living/carbon/human/H = leaving
+	if(H == occupant && istype(H) && H.bot_brain && isturf(newloc))
+		return FALSE
+	return ..()
+
 /datum/bot_brain/proc/mech_step_later(obj/mecha/M, d)
 	if(QDELETED(M) || owner?.loc != M)
 		return

@@ -232,6 +232,113 @@
 /datum/bot_scenario/mech_unload
 	var/last_said
 
+/// Bot Shift orebox5 run6: a foot miner left its empty ore box on the input, and the Ripley pressed against it for three minutes.
+/datum/bot_scenario/mech_unload/stray_box
+	name = "mech miner: an empty ore box left on the ore machine's input, it lifts it off with the clamp and sets it down out of the way"
+	desc = "Somebody's box is on the input. The miner lifts it into the hold, unloads its own, clamps that back and sets the other box down off the input before parking."
+	var/obj/structure/ore_box/stray
+
+/datum/bot_scenario/mech_unload/stray_box/setup()
+	..()
+	stray = new(get_step(machine, machine.input_dir))
+
+/datum/bot_scenario/mech_unload/stray_box/check()
+	. = ..()
+	if(. != BOT_GYM_PASS)
+		return
+	if(stray in R.cargo)
+		fail_reason = "kept the other box in the hold"
+		return BOT_GYM_FAIL
+	if(get_turf(stray) == get_step(machine, machine.input_dir))
+		fail_reason = "the other box is on the input again"
+		return BOT_GYM_FAIL
+
+/datum/bot_scenario/mech_doorway_fidget
+	name = "mech miner: idle in its Ripley parked in a doorway, it stays in the Ripley"
+	desc = "An idle bot steps off a doorway it's stood in. From a Ripley parked in a closet's doorway, that step took the miner out of it into the closet, where it choked (Bot Shift orebox2 run11). The pilot stays in."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#######",
+		"#B.D..#",
+		"#######")
+	var/obj/mecha/working/ripley/ripley
+	var/fidgets = 0
+
+/datum/bot_scenario/mech_doorway_fidget/setup()
+	ripley = new /obj/mecha/working/ripley/mining_roundstart(first_marker("D"))
+
+/datum/bot_scenario/mech_doorway_fidget/post_spawn()
+	bot.forceMove(get_turf(ripley))
+	ripley.moved_inside(bot)
+
+/datum/bot_scenario/mech_doorway_fidget/make_goal()
+	return null //idle_fidget() from check()
+
+/datum/bot_scenario/mech_doorway_fidget/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!brain.in_mech())
+		fail_reason = "stepped out of the Ripley off the doorway"
+		return BOT_GYM_FAIL
+	if(++fidgets > 5)
+		return BOT_GYM_PASS
+	brain.next_fidget_time = 0
+	brain.idle_fidget()
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mech_doorway_fidget/release_run()
+	if(bot && brain?.in_mech())
+		ripley.go_out()
+	if(!QDELETED(ripley))
+		qdel(ripley)
+	. = ..()
+
+/datum/bot_scenario/mech_charger_crate
+	name = "mech miner: a crate pushed onto the Ripley's charger, it lifts it off with the clamp and parks on the charger"
+	desc = "The mining dock's crate sits beside the charger, and the Ripley's drive in pushed it on to it with the wall behind. The pilot pressed the pedal against it for three minutes (Bot Shift orebox2 run1). Now the clamp puts it in the hold."
+	job = "Shaft Miner"
+	time_limit = 60 SECONDS
+	layout = list(
+		"#########",
+		"#B.Y....#",
+		"#.......#",
+		"#Z......#",
+		"#########")
+	var/obj/mecha/working/ripley/R
+	var/obj/structure/closet/crate/crate
+
+/datum/bot_scenario/mech_charger_crate/setup()
+	for(var/turf/T in markers["Y"])
+		R = new /obj/mecha/working/ripley/mining_roundstart(T)
+		place("Y", R)
+	for(var/turf/T in markers["Z"])
+		var/turf/floor = get_step(T, EAST)
+		floor.ChangeTurf(/turf/open/floor/mech_bay_recharge_floor)
+		var/obj/machinery/mech_bay_recharge_port/P = new(T)
+		P.setDir(EAST)
+		place("Z", P)
+		crate = new(get_step(T, EAST))
+
+/datum/bot_scenario/mech_charger_crate/make_goal()
+	return new /datum/bot_goal/mech_to_charger(R)
+
+/datum/bot_scenario/mech_charger_crate/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!bot_mech_on_charger(R) || brain.in_mech())
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/mech_charger_crate/on_timeout()
+	fail_reason = "the Ripley [bot_mech_on_charger(R) ? "is on the charger" : "isn't on the charger"], the crate [crate?.loc == R ? "in the hold" : "at [bot_coord(crate)]"]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/mech_charger_crate/release_run()
+	if(R)
+		qdel(R)
+	. = ..()
+
 // Robotics repairs (goals/robot_repairs.dm). Letters: o a dented cyborg, Y a damaged Ripley.
 /datum/bot_scenario/duty/robot_repair
 	duty_type = /datum/bot_duty/repair_robots

@@ -1186,7 +1186,7 @@
 		if(must_kill)
 			for(var/mob/living/G in goliaths)
 				if(G.stat != DEAD)
-					fail_reason = "on its feet at [bot.health] health, but [G] still alive [get_dist(bot, G)] tiles off"
+					fail_reason = "on its feet at [bot.health] health, but [G] still alive at [G.health] health [get_dist(bot, G)] tiles off"
 					return BOT_GYM_FAIL
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING

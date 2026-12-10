@@ -455,7 +455,9 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 
 	// Shut in somewhere its ID doesn't open (bot_requests.dm): a look every minute or so, and a call for somebody
 	// to come and get the door.
-	if(world.time >= next_shut_in_look)
+	// Not while its last tick is still asleep in a step. A miner buying a scanner at the vendor was shoved a tile off by this look between
+	// its clicks, took its card back out of the vendor from two tiles away and left the scanner on the floor (Bot Shift orebox2 run1).
+	if(world.time >= next_shut_in_look && !(handler_since && world.time < handler_since + 30 SECONDS))
 		next_shut_in_look = world.time + rand(400, 700)
 		try
 			maybe_ask_to_be_let_out()

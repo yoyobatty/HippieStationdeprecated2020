@@ -1217,13 +1217,16 @@
 	var/free = TRUE
 	var/overshoot = 0
 	var/change_mind = 0
+	var/errand_overshoot = 0
+	/// The walk's kind for pursue(). "goal" is an errand's walk.
+	var/walk_kind = "wander"
 
 /datum/bot_scenario/bmhl/walk/stroll/make_goal()
 	return null
 
 /datum/bot_scenario/bmhl/walk/stroll/post_spawn()
 	..()
-	var/list/set_to = list("steps_to_pause" = 999, "overshoot_chance" = 0, "arrival_overshoot_chance" = overshoot, "change_of_mind_chance" = change_mind)
+	var/list/set_to = list("steps_to_pause" = 999, "overshoot_chance" = 0, "arrival_overshoot_chance" = overshoot, "change_of_mind_chance" = change_mind, "errand_overshoot_chance" = errand_overshoot)
 	for(var/V in set_to)
 		if(V in brain.vars)
 			brain.vars[V] = set_to[V]
@@ -1236,7 +1239,7 @@
 		set_off = TRUE
 		if(free && ("free_stroll_spot" in brain.vars))
 			brain.vars["free_stroll_spot"] = first_marker("G")
-		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, pursue), first_marker("G"), "wander")
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, pursue), first_marker("G"), walk_kind)
 		return BOT_GYM_PENDING
 	if(brain.pursuing_kind)
 		return BOT_GYM_PENDING
@@ -1260,6 +1263,25 @@
 		"############")
 
 /datum/bot_scenario/bmhl/walk/stroll/past_stop/check_success_conditions()
+	log_line("stood on: [english_list(stood_on)]; ended on [bot_coord(get_turf(bot))]")
+	if(!(first_marker("o") in stood_on))
+		return "stopped on G without running past it"
+	if(get_turf(bot) != first_marker("G"))
+		return "ended on [bot_coord(get_turf(bot))], not back on G"
+	return null
+
+/datum/bot_scenario/bmhl/walk/stroll/errand_stop
+	name = "walking: on an errand it now and then runs a tile past the spot it was making for, and steps back to it"
+	desc = "A walk east to G for a goal, the way you'd walk up to a console or a person, the corridor going on a tile past it (o). With the run-on certain (errand_overshoot_chance 100), it steps on to o and back to G, and the walk ends on G. The user asked for it on real stops as well as strolls (2026-12-10)."
+	free = FALSE
+	errand_overshoot = 100
+	walk_kind = "goal"
+	layout = list(
+		"############",
+		"#B........Go#",
+		"############")
+
+/datum/bot_scenario/bmhl/walk/stroll/errand_stop/check_success_conditions()
 	log_line("stood on: [english_list(stood_on)]; ended on [bot_coord(get_turf(bot))]")
 	if(!(first_marker("o") in stood_on))
 		return "stopped on G without running past it"

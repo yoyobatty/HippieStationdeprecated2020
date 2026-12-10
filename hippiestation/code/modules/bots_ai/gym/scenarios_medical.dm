@@ -20,6 +20,52 @@
 /datum/bot_scenario/patient/proc/patched_up()
 	return patient.getBruteLoss() <= 10 && patient.getFireLoss() <= 10
 
+/// Bot Shift orebox2 run2: a patient was dragged into a sleeper while a doctor was treating them. The doctor went on with the bruise pack
+/// through the sleeper, then let them straight back out as patched up.
+/datum/bot_scenario/patient/into_sleeper
+	name = "doctor treating a patient who's put in a sleeper partway leaves them to it, not a bruise pack through the sleeper"
+	desc = "The patient needs two bruise packs. After the first, somebody puts them in the sleeper beside them. The doctor stops there, since a player has nothing to click but the sleeper."
+	layout = list(
+		"########",
+		"#....Z.#",
+		"#B...C.#",
+		"########")
+	time_limit = 30 SECONDS
+	kit_backpack = list(/obj/item/stack/medical/bruise_pack)
+	var/obj/machinery/sleeper/sleeper
+	var/obj/item/stack/medical/bruise_pack/pack
+	var/packs_in = 0
+	var/in_at = 0
+
+/datum/bot_scenario/patient/into_sleeper/build_tile(turf/T, char)
+	if(char == "Z")
+		sleeper = place(char, new /obj/machinery/sleeper(T))
+		return
+	return ..()
+
+/datum/bot_scenario/patient/into_sleeper/post_spawn()
+	..()
+	patient.apply_damage(40, BRUTE, BODY_ZONE_CHEST) //70 in all, two packs' worth
+
+/datum/bot_scenario/patient/into_sleeper/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!in_at)
+		if(patient.getBruteLoss() < 70)
+			pack = locate() in bot.GetAllContents()
+			packs_in = pack ? pack.amount : 0
+			sleeper.close_machine(patient)
+			in_at = world.time
+			log_line("put [patient] in the sleeper at [patient.getBruteLoss()] brute, [packs_in] bruise packs left")
+		return BOT_GYM_PENDING
+	// The sleeper's own medicine is fine (a doctor at its console). A bruise pack isn't.
+	if(QDELETED(pack) ? packs_in : pack.amount < packs_in)
+		fail_reason = "used a bruise pack on them inside the sleeper"
+		return BOT_GYM_FAIL
+	if(world.time < in_at + 5 SECONDS || istype(brain.current_goal, /datum/bot_goal/treat_patient))
+		return BOT_GYM_PENDING
+	return BOT_GYM_PASS
+
 /datum/bot_scenario/patient/firesuit
 	name = "doctor treats a patient in a firesuit"
 	desc = "The patient is hurt under an emergency firesuit, which no bandage gets through (a real shift's doctor clicked a bruise pack on one 1,410 times). The doctor takes the suit off them the way a player does, then patches them up."

@@ -2947,6 +2947,96 @@
 		qdel(ripley)
 	. = ..()
 
+/// A miner pressed send on the mining shuttle with its tank nearly gone, then went off for a fresh tank at the outpost's rack. The shuttle
+/// went up with its Ripley and without it (Bot Shift orebox3 run11, Val Castillo). The station's own shuttle, so by name, on
+/// bot-map=hippiestation: MAP=hippiestation tools/bot_gym/run_bot_gym.sh "stays aboard the shuttle it sent" 1
+/datum/bot_scenario/miner_on_sent_shuttle
+	name = "mining: a miner whose tank is running out stays aboard the shuttle it sent"
+	desc = "A miner aboard the mining shuttle at the station, its tank down to a fifth, sends it down to Lavaland. Its gauge is looked at every moment of the ride, and it stays aboard till the shuttle's down."
+	job = "Shaft Miner"
+	time_limit = 90 SECONDS
+	station_wide = TRUE
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/not_applicable
+	var/setup_problem
+	var/sent = FALSE
+
+/datum/bot_scenario/miner_on_sent_shuttle/post_spawn()
+	give_job_id(list(ACCESS_MAINT_TUNNELS, ACCESS_MINING, ACCESS_MINING_STATION, ACCESS_CARGO, ACCESS_MAILSORTING))
+	var/obj/docking_port/mobile/M = bot_mining_shuttle()
+	var/obj/machinery/computer/shuttle/mining/C = bot_mining_shuttle_console()
+	if(!M || !C || !SSshuttle.getDock("mining_home") || !SSshuttle.getDock("mining_away"))
+		not_applicable = TRUE
+		return
+	if(!bot_mining_shuttle_at("mining_home"))
+		setup_problem = "setup: the mining shuttle isn't sat idle at the station's dock"
+		return
+	var/turf/open/spot
+	for(var/turf/open/floor/T in orange(1, C))
+		if(M.shuttle_areas[T.loc] && !is_blocked_turf(T, TRUE))
+			spot = T
+			break
+	if(!spot)
+		setup_problem = "setup: no free floor beside the shuttle console"
+		return
+	bot.forceMove(spot)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	var/obj/item/tank/internals/emergency_oxygen/engi/tank = new(bot)
+	bot.equip_to_slot_or_del(tank, ITEM_SLOT_BELT)
+	// the gauge read full when it was handed out (tank_needs_refill()), and it's down to a fifth now
+	brain.last_seen_internals_tank = tank
+	brain.internals_tank_max_pressure_seen = max(tank.air_contents.return_pressure(), 1000)
+	tank.air_contents.parse_gas_string("o2=[round(0.15 * tank.volume / 6, 0.01)];TEMP=293.15")
+	bot.internal = tank
+	if(!brain.tank_running_out())
+		setup_problem = "setup: the tank isn't running out"
+
+/datum/bot_scenario/miner_on_sent_shuttle/make_goal()
+	return not_applicable || setup_problem ? null : new /datum/bot_goal/ride_mining_shuttle("mining_away")
+
+/datum/bot_scenario/miner_on_sent_shuttle/check()
+	if(not_applicable)
+		log_line("not applicable: this map has no mining shuttle")
+		return BOT_GYM_PASS
+	if(setup_problem)
+		fail_reason = setup_problem
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/docking_port/mobile/M = bot_mining_shuttle()
+	if(!sent && M.mode != SHUTTLE_IDLE)
+		sent = TRUE
+		log_line("the shuttle's sent")
+	if(!sent)
+		return BOT_GYM_PENDING
+	if(!bot_aboard_mining_shuttle(bot))
+		fail_reason = "went off the shuttle it had sent, at [bot_coord(bot)]"
+		return BOT_GYM_FAIL
+	if(bot_mining_shuttle_at("mining_away"))
+		return BOT_GYM_PASS
+	if(!istype(brain.current_goal, /datum/bot_goal/ride_mining_shuttle))
+		fail_reason = "put the ride it had sent off for [brain.current_goal ? brain.current_goal.type : "nothing"]"
+		return BOT_GYM_FAIL
+	// The gauge's look, as off the Bot Gym (a gym bot only runs its scenario's errands)
+	brain.gym_scripted = FALSE
+	brain.next_air_trip_time = 0
+	brain.mind_air_supply()
+	brain.gym_scripted = TRUE
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/miner_on_sent_shuttle/on_timeout()
+	fail_reason = sent ? "the shuttle never got down" : "never sent the shuttle"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/miner_on_sent_shuttle/release_run()
+	. = ..()
+	// Back up for the next one that wants it at the station
+	if(sent && bot_mining_shuttle_at("mining_away"))
+		SSshuttle.moveShuttle("mining", "mining_home", FALSE)
+
 /// The filmed mech miner rode the shuttle there and back every nine seconds on a near-empty tank: Lavaland sent it home for the tank, and
 /// the station sent it straight back down without filling it (2026-11-30). The station's mining dock, so by name, on bot-map=hippiestation:
 /// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "isn't sent down on a tank that's running out" 1
