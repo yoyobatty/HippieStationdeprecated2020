@@ -430,8 +430,17 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// face went to two tiles from a goliath it could see, and it was held and beaten to death (fauna_after run8, Lane Sorensen).
 	// Two tiles, not more: a walk that goes round one at three (bot_pathing keeps off them) is the right walk. Not on a tendril or a hunt,
 	// which fight their own fights.
-	if(pursuing_kind && !istype(current_goal, /datum/bot_goal/tendril_raid) && !istype(current_goal, /datum/bot_goal/megafauna_hunt))
+	// Stood about as well, not only walking: a miner that had just taken a tendril's chest stood a tile from its two goliaths, strolled into the
+	// pocket beside them, and they held it and beat it to death (Bot Shift mfboss3 run2, Sam Delacroix, 2026-12-09)
+	// Nor on a getaway (a run, or a tunnel dug away from it): stopped each second to turn on what's at its heels, a miner running from a
+	// legion's skulls never got a step and was bitten to death where it stood (Bot Shift mfdeath1 run6, Alex Reyes). It shoots and swats
+	// in passing (below).
+	var/datum/bot_goal/trek_to/getaway = current_goal
+	var/on_getaway = istype(current_goal, /datum/bot_goal/run_from) || (istype(getaway) && getaway.getaway)
+	if(!on_getaway && !istype(current_goal, /datum/bot_goal/tendril_raid) && !istype(current_goal, /datum/bot_goal/megafauna_hunt))
 		var/mob/living/simple_animal/hostile/asteroid/close = fauna_close(2)
+		if(close && !pursuing_kind && !fauna_can_reach(close))
+			close = null //behind a window from it, stood at its work: a look, not a fight
 		if(close)
 			stop_pursuit()
 			fight_fauna(close)
@@ -441,6 +450,13 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/datum/bot_goal/tendril_raid/raid = current_goal
 	if(istype(raid) && state == BOT_STATE_GOAL && raid.holds_the_fight(src))
 		return
+	// The legion before its skulls (fauna_spawner_for(), bot_fighting.dm), and a skull a step off swatted, not shot
+	if(swat_skull())
+		return
+	// The legion before its skulls (fauna_spawner_for(), bot_fighting.dm)
+	for(var/mob/living/simple_animal/hostile/asteroid/hivelord/spawner in view(BOT_SIGHT_RANGE, owner))
+		if(spawner.stat == CONSCIOUS && !fauna_futile(spawner) && try_shoot_at(spawner))
+			return
 	for(var/mob/living/simple_animal/hostile/asteroid/beast in view(BOT_SIGHT_RANGE, owner))
 		if(beast.stat == CONSCIOUS && !fauna_futile(beast) && try_shoot_at(beast))
 			return
@@ -491,8 +507,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/obj/effect/temp_visual/goliath_tentacle/under = locate() in here
 	if(!under || under.icon_state == "Goliath_tentacle_retract")
 		return FALSE //none, or it's already let go
-	var/turf/best
-	var/best_score
+	var/list/scores = list() //tile -> how good a step off it is
 	for(var/turf/open/T in range(1, here))
 		if(T == here || is_blocked_turf(T, TRUE) || isspaceturf(T) || (locate(/obj/effect/temp_visual/goliath_tentacle) in T))
 			continue
@@ -504,18 +519,31 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		for(var/mob/living/simple_animal/hostile/asteroid/beast in view(BOT_SIGHT_RANGE, owner))
 			if(beast.stat == CONSCIOUS)
 				score += get_dist(T, beast) //away from them, the nearer ones counting as much as the far
+				// Not into the reach of its blows if anywhere else will do: a goliath hits for 25, and a miner stepped off a tentacle on to
+				// the tile beside two of them and was beaten to death in seconds (Bot Shift mfboss3 run2, Sam Delacroix)
+				if(get_dist(T, beast) <= 1)
+					score -= 8
 		score += bot_ways_off(T) //not into a corner, where the next set holds it
 		score -= (get_dist(here, T) > 1 ? 5 : 0)
-		if(isnull(best_score) || score > best_score)
-			best = T
-			best_score = score
-	if(!best)
+		scores[T] = score
+	if(!length(scores))
 		return FALSE
 	stop_pursuit()
-	bot_log(src, "a goliath's tentacle under me at [bot_coord(here)] - off it, to [bot_coord(best)]")
-	bot_tally("stepped off a goliath's tentacle")
-	owner.Move(best, get_dir(here, best))
-	return get_turf(owner) != here
+	// The best first, and the next if that step doesn't take: a hunter tried the same step off three times, it never moved, and the tentacle
+	// held it for the goliath and the hierophant (Bot Shift mfboss3 run9, Rowan Kessler)
+	while(length(scores))
+		var/turf/best
+		for(var/turf/T as anything in scores)
+			if(!best || scores[T] > scores[best])
+				best = T
+		scores -= best
+		bot_log(src, "a goliath's tentacle under me at [bot_coord(here)] - off it, to [bot_coord(best)]")
+		owner.Move(best, get_dir(here, best))
+		if(get_turf(owner) != here)
+			bot_tally("stepped off a goliath's tentacle")
+			return TRUE
+		bot_log(src, "  the step to [bot_coord(best)] didn't take: [best.density ? "dense" : english_list(best.contents, "nothing")] there")
+	return FALSE
 
 /// A goliath's tentacle coming up under a bot: seen as it comes up, as a player sees it, and stepped off after a moment to react
 /// (dodge_tentacles()), and looked at once more a moment later in case it stepped onto another. It grabs a second after it shows,
@@ -550,6 +578,15 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(beast.stat == CONSCIOUS && !fauna_futile(beast) && (!best || get_dist(owner, beast) < get_dist(owner, best)))
 			best = beast
 	return best
+
+/// Whether a beast a tile or two off can come at it: beside it with nothing between, or a step from a tile beside it it could stand on.
+/datum/bot_brain/proc/fauna_can_reach(mob/living/beast)
+	if(owner.Adjacent(beast))
+		return TRUE
+	for(var/turf/open/T in range(1, owner))
+		if(T != get_turf(owner) && get_dist(T, beast) <= 1 && !is_blocked_turf(T, TRUE) && owner.Adjacent(T) && beast.Adjacent(T))
+			return TRUE
+	return FALSE
 
 /// Whether a goliath's tentacle is showing on this tile and hasn't let go: it grabs whoever's on it a second after it shows.
 /proc/bot_tentacle_at(turf/T)
@@ -1234,6 +1271,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// (Bot Shift mfboss1 run1, Jude Marlowe, 2026-12-09)
 	var/datum/bot_goal/megafauna_hunt/hunt = bot.current_goal
 	if(istype(hunt) && !QDELETED(hunt.boss) && hunt.boss.stat != DEAD && get_dist(bot.owner, hunt.boss) <= 12)
+		return FALSE
+	// Nor with the hunt given up and the boss still close: a hunter that ran from a watcher mid-fight dropped the run for the storm, found no
+	// way to a roof, and strolled back for its PDA beside the hierophant (Bot Shift mfboss3 run12, Dana Petrov)
+	if(bot.boss_near(bot.owner, 12))
 		return FALSE
 	// Still running for it when the storm hits: the capsule, if it hasn't been tried.
 	return !istype(bot.current_goal, /datum/bot_goal/shelter_from_storm) || (storm.stage == MAIN_STAGE && storm != bot.capsule_tried_on && bot.find_carried_tool(/obj/item/survivalcapsule))
