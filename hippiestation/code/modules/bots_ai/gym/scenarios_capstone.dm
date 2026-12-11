@@ -108,6 +108,12 @@
 	var/next_note = 0
 	var/retreated_at = 0
 	var/moves = 0
+	/// Steps straight back onto the tile it was on the step before, and the two tiles it was last on
+	var/turnbacks = 0
+	var/turf/step_before
+	var/turf/step_last
+	/// The hierophant's blasts that hit it, already in the log
+	var/list/blasts_logged = list()
 	var/hurt_at_retreat = 0
 
 /datum/bot_scenario/duty/drake_hunt/New()
@@ -165,8 +171,44 @@
 /datum/bot_scenario/duty/drake_hunt/proc/watch_bolts()
 	while(result == BOT_GYM_PENDING && !QDELETED(bot))
 		note_bolts()
+		note_blast_hits()
 		health_at_tick = bot.health
 		sleep(world.tick_lag)
+
+/// A hierophant blast that just went off on the bot: how old it was, what the hunt made of its tile, and how the bot came to be there
+/datum/bot_scenario/duty/drake_hunt/proc/note_blast_hits()
+	var/turf/here = get_turf(bot)
+	if(!here || isnull(health_at_tick) || bot.health >= health_at_tick)
+		return
+	var/datum/bot_goal/megafauna_hunt/G = brain.current_goal
+	for(var/obj/effect/temp_visual/hierophant/blast/B in here)
+		if(!(bot in B.hit_things) || blasts_logged[WEAKREF(B)])
+			continue
+		blasts_logged[WEAKREF(B)] = TRUE
+		var/kind = B.damage >= 30 ? "blink ring" : "cross or burst"
+		for(var/obj/effect/temp_visual/hierophant/chaser/C in range(2, here))
+			kind = "chaser"
+			break
+		var/seen = "no hunt"
+		var/danger_here = "?"
+		if(istype(G))
+			// By weakref where the hunt keeps them: a REF() is handed on to the next blast made, and showed fresh blasts as long seen
+			var/list/by_weakref = ("blast_seen" in G.vars) ? G.vars["blast_seen"] : null
+			var/first = by_weakref ? by_weakref[WEAKREF(B)] : (G.tells ? G.tells[REF(B)] : null)
+			seen = first ? "first seen [world.time - first] ds ago" : "never seen"
+			if(G.last_danger)
+				danger_here = "[G.last_danger[here] || 0]"
+		var/arrived = length(steps_seen) ? steps_seen[length(steps_seen)] : "?"
+		// Whether the tile it last picked has one of the hierophant's walls on it: they let nobody through
+		var/walled = ""
+		if(istype(G) && G.last_pick)
+			var/list/xy = splittext(splittext(G.last_pick, " ")[1], ",")
+			var/turf/picked = locate(text2num(xy[1]), text2num(xy[2]), here.z)
+			if(picked && picked != here && (locate(/obj/effect/temp_visual/hierophant/wall) in picked))
+				walled = " (a vortex wall on it)"
+		log_line("blast hit: [kind] [B.damage], [seen], danger read here [danger_here], bot at [here.x],[here.y] health [bot.health], \
+			boss [QDELETED(drake) ? "-" : "[get_dist(bot, drake)] tiles at [drake.x],[drake.y]"], arrived [arrived]; \
+			last pick [istype(G) ? G.last_pick : "-"][walled]; steps [jointext(steps_seen, " ")]")
 
 /datum/bot_scenario/duty/drake_hunt/proc/note_bolts()
 	for(var/obj/item/projectile/P in range(9, bot))
@@ -235,6 +277,11 @@
 /datum/bot_scenario/duty/drake_hunt/proc/bot_moved()
 	SIGNAL_HANDLER
 	moves++
+	var/turf/now = get_turf(bot)
+	if(now && now == step_before)
+		turnbacks++
+	step_before = step_last
+	step_last = now
 	steps_seen += "[bot.x],[bot.y]@[world.time]"
 	if(length(steps_seen) > 3)
 		steps_seen.Cut(1, 2)
@@ -245,7 +292,7 @@
 		note_bolts()
 	if(world.time > next_note)
 		next_note = world.time + 10 SECONDS
-		log_line("[boss_name] [QDELETED(drake) ? "gone" : "[drake.health]/[drake.maxHealth][drake.stat == DEAD ? " dead" : ""]"] at [QDELETED(drake) ? "-" : get_dist(bot, drake)] tiles, bot [bot.health], [moves] moves[stuck_note()][bolt_flight[2] ? ", bolts fly [round(bolt_flight[2] / max(bolt_flight[1], 0.1), 0.01)] ds a tile ([round(bolt_flight[1])] tiles watched)" : ""]")
+		log_line("[boss_name] [QDELETED(drake) ? "gone" : "[drake.health]/[drake.maxHealth][drake.stat == DEAD ? " dead" : ""]"] at [QDELETED(drake) ? "-" : get_dist(bot, drake)] tiles, bot [bot.health], [moves] moves ([turnbacks] straight back)[stuck_note()][bolt_flight[2] ? ", bolts fly [round(bolt_flight[2] / max(bolt_flight[1], 0.1), 0.01)] ds a tile ([round(bolt_flight[1])] tiles watched)" : ""]")
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	if(leaves_it)

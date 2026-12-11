@@ -304,9 +304,12 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 				break
 		if(next)
 			break
-	// The hierophant's death burst runs before its club drops: what's not down yet is waited for a few seconds
+	// The hierophant's death burst runs before its club drops: what's not down yet is waited for a few seconds, off the blasts of the burst
 	if(!next && !length(loot_got) && world.time < down_at + 4 SECONDS)
-		return step.again(bot, 5)
+		var/list/near = read_danger(bot)
+		if(near[get_turf(H)])
+			walk_one(bot, best_tile(bot, near, 1))
+		return step.again(bot, 1)
 	if(next && length(loot_got) < 4)
 		if(!H.Adjacent(next))
 			if(++step.tries > 40)
@@ -342,13 +345,20 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 /datum/bot_goal/megafauna_hunt/proc/read_hierophant(datum/bot_brain/bot, list/danger, list/still, turf/here)
 	var/mob/living/simple_animal/hostile/megafauna/hierophant/boss_h = boss
 	var/beam = istype(boss_h) ? boss_h.beam_range : 5
+	LAZYINITLIST(blast_seen)
 	for(var/obj/effect/temp_visual/hierophant/V in range(8, here))
-		still[REF(V)] = TRUE
+		var/key = REF(V)
+		var/turf/T = get_turf(V)
+		var/is_blast = istype(V, /obj/effect/temp_visual/hierophant/blast)
+		if(is_blast)
+			var/datum/weakref/W = WEAKREF(V)
+			if(!blast_seen[W])
+				blast_seen[W] = world.time
+		still[key] = TRUE
 		if(!taken_in(bot, V))
 			continue
-		var/turf/T = get_turf(V)
-		if(istype(V, /obj/effect/temp_visual/hierophant/blast))
-			danger[T] = max(danger[T], 45)
+		if(is_blast)
+			danger[T] = max(danger[T], blast_hurt(bot, V, T == here))
 		else if(istype(V, /obj/effect/temp_visual/hierophant/chaser))
 			for(var/turf/N in range(1, T))
 				danger[N] = max(danger[N], 30)
@@ -370,6 +380,39 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 					if(!L)
 						break
 					danger[L] = max(danger[L], 40)
+	for(var/datum/weakref/W as anything in blast_seen.Copy())
+		if(!W.resolve())
+			blast_seen -= W
+
+/datum/bot_goal/megafauna_hunt
+	/// The hierophant's blasts in sight, weakref -> when each showed. Not by REF(): BYOND hands a deleted blast's ref straight on to the next
+	/// one made, and fresh blasts read as long gone off (gym, 2026-12-11).
+	var/list/blast_seen
+
+/// How bad a hierophant blast's tile is, from when the blast showed. It goes off six deciseconds after it shows and burns whoever walks onto
+/// it for a moment after that. Then the tile's safe again. A whole miner steps a tile in about a decisecond, so a blast that's only just
+/// shown can be stepped over, or stood on for a moment and left in time. When every blast read the same, the trails of blasts round a
+/// miner boxed it in and it stood on one till it went off. That was most of the hits in a dozen gym fights (2026-12-11).
+/datum/bot_goal/megafauna_hunt/proc/blast_hurt(datum/bot_brain/bot, obj/effect/temp_visual/hierophant/blast/B, on_it)
+	var/age = world.time - (blast_seen[WEAKREF(B)] || world.time)
+	if(age >= 7.5)
+		return 0
+	var/goes_off = 6 - age
+	if(goes_off <= 0)
+		return 45 //going off now
+	// The soonest it can be off the tile again: its next step, at its next look. A step lands at once, so a tile is stood on from the
+	// moment it's picked.
+	var/off_by = max(bot.owner.movement_delay(), 1) + 1
+	if(on_it)
+		return goes_off > off_by ? 10 : 45
+	return goes_off > off_by + 0.5 ? 10 : 45
+
+/// Whether one of the hierophant's vortex walls stands on it. Out of its own ruin it boxes whoever it's after in a ring of them eleven tiles
+/// round for ten seconds (arena_trap()). They aren't dense, they just let nobody through (their CanPass()), so is_blocked_turf() misses
+/// them, and a miner walked at one for a second and a half, picking the tile behind it every look, while blasts went off under it (gym,
+/// 2026-12-11).
+/proc/bot_vortex_walled(turf/T)
+	return locate(/obj/effect/temp_visual/hierophant/wall) in T
 
 #undef BOT_MEGAFAUNA_PEN_AT
 #undef BOT_MEGAFAUNA_FIGHT_LIMIT
