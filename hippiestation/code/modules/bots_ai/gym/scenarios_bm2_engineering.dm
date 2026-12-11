@@ -855,6 +855,39 @@
 /datum/bot_scenario/duty/floor_wreck/dented/damage(turf/open/floor/T)
 	T.break_tile_to_plating()
 
+/datum/bot_scenario/duty/floor_wreck/behind_window
+	name = "floors: a tile it can only reach past a window is let go, not walked back to"
+	desc = "Bare plating in a nook with a window on the side facing the room, and walls on the rest. The engineer can't reach it, so it drops it off the list instead of coming back every few minutes."
+	time_limit = 60 SECONDS
+	layout = list(
+		"###########",
+		"#B.....y.z#",
+		"###########")
+	var/went = FALSE
+
+/datum/bot_scenario/duty/floor_wreck/behind_window/damage(turf/open/floor/T)
+	new /obj/structure/window/reinforced(T, WEST)
+	T.make_plating()
+
+/datum/bot_scenario/duty/floor_wreck/behind_window/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/F = first_marker("z")
+	if(get_dist(bot, F) <= 1)
+		went = TRUE
+	var/list/bad = GLOB.vars["bot_bad_floors"]
+	if(went && !(F in bad) && !istype(brain.current_goal, text2path("/datum/bot_goal/fix_floor")))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/floor_wreck/behind_window/on_timeout()
+	var/turf/F = first_marker("z")
+	var/list/bad = GLOB.vars["bot_bad_floors"]
+	fail_reason = went ? "still has the floor behind the window down as one to fix" : "never went for the floor"
+	if(!(F in bad))
+		fail_reason += " (it's off the list)"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/duty/floor_wreck/no_tiles
 	name = "floors: with no tiles in the room the engineer makes one from a sheet of metal"
 	desc = "Bare plating where a tile was, and a stack of metal sheets lying about instead of tiles. The engineer makes tiles from the metal in the stack's menu and lays one."

@@ -982,6 +982,48 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// Bot Shift night10b run4, Bailey Rourke: running from an ancient goliath, a miner ran into the Hierophant's arena and the Hierophant killed it.
+/datum/bot_scenario/mining/tentacles/away_from_boss
+	name = "miner: running from a goliath, it doesn't run towards a boss further on"
+	desc = "A goliath three tiles off with its AI off, and a blood-drunk miner with its AI off twenty tiles on, the way away from the goliath. The run ends further from the goliath and more than twelve tiles from the boss."
+	time_limit = 15 SECONDS
+	layout = list(
+		"###################################",
+		"#.................................#",
+		"#.................................#",
+		"#..y..B...................M.......#",
+		"#.................................#",
+		"#.................................#",
+		"###################################")
+	var/mob/living/simple_animal/hostile/megafauna/boss
+
+/datum/bot_scenario/mining/tentacles/away_from_boss/setup()
+	..()
+	boss = new /mob/living/simple_animal/hostile/megafauna/blood_drunk_miner(first_marker("M"))
+	boss.toggle_ai(AI_OFF)
+	boss.status_flags |= GODMODE
+
+/datum/bot_scenario/mining/tentacles/away_from_boss/make_goal()
+	return new /datum/bot_goal/run_from(goliath)
+
+/datum/bot_scenario/mining/tentacles/away_from_boss/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/atom/spot = brain.current_goal?.target
+	if(istype(brain.current_goal, /datum/bot_goal/run_from) && spot && get_dist(spot, boss) <= 12)
+		fail_reason = "ran for [bot_coord(get_turf(spot))], [get_dist(spot, boss)] tiles from the boss"
+		return BOT_GYM_FAIL
+	if(get_dist(bot, boss) <= 12)
+		fail_reason = "came within [get_dist(bot, boss)] tiles of the boss"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("goal /datum/bot_goal/run_from succeeded"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/tentacles/away_from_boss/release_run()
+	QDEL_NULL(boss)
+	return ..()
+
 /// Bot Shift night7 run3, Kai Lindqvist: her step off a goliath's tentacles was a diagonal one, and Move() takes a diagonal by its north or
 /// south tile first. That tile was lava and she burned to death in front of the goliath.
 /datum/bot_scenario/mining/tentacles/lava_corner

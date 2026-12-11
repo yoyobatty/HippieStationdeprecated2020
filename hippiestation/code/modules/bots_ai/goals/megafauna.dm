@@ -333,10 +333,16 @@ GLOBAL_VAR_INIT(bot_colossus_hunts, world.params["bot-colossus"] == "1")
 
 /// A boss on it and no hunt of its own going: nobody stands and trades blows with a drake by accident. Away, the miners' way home.
 /datum/bot_brain/proc/flee_megafauna(mob/living/user)
-	if(!istype(user, /mob/living/simple_animal/hostile/megafauna) || world.time < next_run_for_it)
+	if(!istype(user, /mob/living/simple_animal/hostile/megafauna))
 		return FALSE
-	next_run_for_it = world.time + 20 SECONDS
-	bot_say(owner, pick(";Drake! Drake on me!", "Nope!", ";Megafauna, running!"))
+	var/datum/bot_goal/run_from/running = current_goal
+	if(istype(running) && running.foe_ref?.resolve() == user)
+		return TRUE
+	// Off again every time it lands one, with the shout just the once. The next shot inside twenty seconds used to start a fight, and a
+	// miner a few tiles into its run turned and took its pickaxe to the blood-drunk miner (Bot Shift night9 run1, Kit Brannigan).
+	if(world.time >= next_run_for_it)
+		next_run_for_it = world.time + 20 SECONDS
+		bot_say(owner, pick(";Drake! Drake on me!", "Nope!", ";Megafauna, running!"))
 	return run_from(user, "[user] is on me")
 
 /datum/bot_goal/megafauna_hunt
@@ -369,6 +375,7 @@ GLOBAL_VAR_INIT(bot_colossus_hunts, world.params["bot-colossus"] == "1")
 	var/hits_taken = 0
 	var/dodges = 0
 	var/pens = 0
+	var/next_off_hand_stow = 0
 	var/health_at_start = 0
 	var/last_health = 0
 	var/last_brute = 0
@@ -962,6 +969,21 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 			dodges++
 			bot_tally("megafauna dodges")
 			bot_log_verbose(bot, "MEGAFAUNA: dodged ([was_danger]) to [bot_coord(go)]")
+	// Back in hand when it isn't, charged or not. A medipen out of the bag with a pickaxe in the other hand put the accelerator away, and one
+	// put away empties and only charges in a hand (empty_if_not_held()). The shot below waited on a charge it could never get, and a miner
+	// stood a tile from the blood-drunk miner with nothing in its hand while it was cut down (Bot Shift night9 run6, Jo Sandoval).
+	if(H.get_active_held_item() != KA && world.time >= bot.next_taser_time && !H.incapacitated())
+		if(!bot.ready_in_hand(KA))
+			bot_log_verbose(bot, "MEGAFAUNA: couldn't get [KA] back in hand")
+		return step.again(bot, 2)
+	// The other hand kept free for a pen or a core: a pickaxe in it is what goes back in the bag, not the accelerator
+	var/obj/item/off_hand = H.get_inactive_held_item()
+	if(off_hand && off_hand != H.internal && !istype(off_hand, /obj/item/reagent_containers/hypospray/medipen) && !istype(off_hand, /obj/item/organ) \
+		&& world.time >= next_off_hand_stow && world.time >= bot.next_taser_time)
+		next_off_hand_stow = world.time + 10 SECONDS
+		if(bot.stow_item(off_hand))
+			bot_log_verbose(bot, "MEGAFAUNA: put [off_hand] away for a free hand")
+			return step.again(bot, 2)
 	// The shot: in reach, not while it's up in the air (nothing touches it then), and a clear line
 	var/falls_short = shot_falls_short(H, reach) //every look, so it knows whether it's backing off
 	if(!boss_aloft() && KA.can_shoot() && get_dist(H, boss) <= reach && !falls_short && world.time >= bot.next_taser_time && bot.has_clear_shot(boss))

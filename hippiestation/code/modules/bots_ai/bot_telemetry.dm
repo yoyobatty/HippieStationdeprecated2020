@@ -308,6 +308,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	. = ..()
 	if(.)
 		bot_brain.telemetry_on_pickup(I, from, from_where, dist)
+		bot_brain.note_drawn_at_work(I, from_where) //bot_items.dm
 
 /// Something went into a hand: a pickup or a draw event, flagged if it was taken from further than a step or in the same instant as something let go (a tell).
 /datum/bot_brain/proc/telemetry_on_pickup(obj/item/I, atom/from, from_where, dist)

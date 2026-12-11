@@ -4305,6 +4305,8 @@
 	var/list/gens = list()
 	var/turf/last_spot
 	var/still_for = 0
+	/// When the fields are up and it has to be out of the ring
+	var/fields_at = 20 SECONDS
 
 /datum/bot_scenario/blockers/field_ring_switched_on/make_goal()
 	return null
@@ -4347,12 +4349,38 @@
 		still_for = 0
 	last_spot = here
 	// The fields come up 15 s after the generators are switched on
-	if(world.time - start_time >= 20 SECONDS)
+	if(world.time - start_time >= fields_at)
 		if(in_ring(here))
 			fail_reason = "shut in the ring when the fields came up, at [bot_coord(here)]"
 			return BOT_GYM_FAIL
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// Bot Shift night10b run1, Jude Marlowe: an engineer switched on one side of the singularity's ring and strolled to the line between two
+/// generators on the other side that were still off. Another engineer switched those on and the field came up on it.
+/datum/bot_scenario/blockers/field_ring_switched_on/half_on
+	name = "blockers: inside a ring of field generators with one side on, it gets out before the other side comes on"
+	desc = "The same ring, only the west two generators on. Six seconds in the east two are switched on as well. It never stands still inside the ring or on a line, the off ones' too, and it's out when the fields come up."
+	time_limit = 35 SECONDS
+	fields_at = 26 SECONDS
+	var/switched = FALSE
+
+/datum/bot_scenario/blockers/field_ring_switched_on/half_on/post_spawn()
+	..()
+	var/low_x = INFINITY
+	for(var/obj/machinery/field/generator/G as anything in gens)
+		low_x = min(low_x, G.x)
+	for(var/obj/machinery/field/generator/G as anything in gens)
+		if(G.x != low_x)
+			G.turn_off()
+
+/datum/bot_scenario/blockers/field_ring_switched_on/half_on/check()
+	if(!switched && world.time - start_time >= 6 SECONDS)
+		switched = TRUE
+		for(var/obj/machinery/field/generator/G as anything in gens)
+			if(!G.active)
+				G.turn_on()
+	return ..()
 
 /datum/bot_scenario/blockers/field_ring_switched_on/release_run()
 	for(var/obj/machinery/field/generator/G as anything in gens)

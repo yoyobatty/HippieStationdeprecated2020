@@ -1123,6 +1123,109 @@
 	never_rests = FALSE
 	braves_bad_air = FALSE
 
+/// Walking to a job with the screwdriver in the bag, the kind of job it took the screwdriver out for last time: it has it out a few tiles
+/// before getting there. The tool it learnt is reached by name (tool_for_job, draw_on_the_way(), bot_items.dm).
+/datum/bot_scenario/bmhl/walk/tool_out
+	name = "walking like a person: walking to a job it took a screwdriver out for last time, it has it out a few tiles before getting there"
+	desc = "Turing judge, batch night8: bots took every tool out at the spot, never on the move (item changes a minute in calm stretches, player 2, bots 0)."
+	layout = list(
+		"##############",
+		"#B..........G#",
+		"##############")
+	kit_backpack = list(/obj/item/screwdriver)
+	time_limit = 20 SECONDS
+	/// How far from G it was when the screwdriver came out, or null.
+	var/out_at
+
+/datum/bot_scenario/bmhl/walk/tool_out/post_spawn()
+	..()
+	if("tool_for_job" in brain.vars)
+		brain.vars["tool_for_job"] = list(/datum/bot_goal/gym_reach/everyday = /obj/item/screwdriver)
+
+/datum/bot_scenario/bmhl/walk/tool_out/note_move(datum/source)
+	..()
+	if(isnull(out_at) && (locate(/obj/item/screwdriver) in bot.held_items))
+		out_at = get_dist(bot, first_marker("G"))
+
+/datum/bot_scenario/bmhl/walk/tool_out/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("G")) > 0)
+		return BOT_GYM_PENDING
+	if(isnull(out_at))
+		fail_reason = "got there with the screwdriver still in the bag"
+		return BOT_GYM_FAIL
+	if(out_at < 2)
+		fail_reason = "took the screwdriver out only at the spot ([out_at] tiles off)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bmhl/walk/tool_out/on_timeout()
+	fail_reason = "never got there"
+	return BOT_GYM_FAIL
+
+/// A head with its door remote in the bag walks to a door the remote opens: it clicks it open from a few tiles off.
+/datum/bot_scenario/bmhl/walk/door_remote
+	name = "walking like a person: a Chief Engineer with its door remote clicks the door ahead open from a few tiles off"
+	desc = "The player opens doors with the command door remote as it walks up to them. Heads have one in their office locker."
+	job = "Chief Engineer"
+	layout = list(
+		"###########################",
+		"#B................D......G#",
+		"###########################")
+	kit_backpack = list(/obj/item/door_remote/chief_engineer)
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/bmhl/walk/door_remote/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("G")) > 0)
+		return BOT_GYM_PENDING
+	if(!bot_transcript_said("with the engineering door remote"))
+		fail_reason = "walked through the door without the remote"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/bmhl/walk/door_remote/on_timeout()
+	fail_reason = "never got there"
+	return BOT_GYM_FAIL
+
+/// A head at the start of the shift, its office locker beside it with its door remote in.
+/datum/bot_scenario/bmhl/office_locker
+	name = "start of shift: a Chief Engineer goes through the locker in its office and takes its door remote"
+	desc = "The player's heads go through their office locker first thing: the door remote, gloves, the spare kit."
+	job = "Chief Engineer"
+	layout = list(
+		"#######",
+		"#B...K#",
+		"#######")
+	time_limit = 30 SECONDS
+
+/datum/bot_scenario/bmhl/office_locker/post_spawn()
+	var/obj/structure/closet/C = new /obj/structure/closet/secure_closet/engineering_chief(first_marker("K"))
+	C.locked = FALSE //its card would open it, and a gym bot has none
+	C.update_icon()
+	for(var/obj/item/I in C) //as the map's lockers are: their contents are common knowledge (bot_knowledge.dm)
+		bot_note_mapped(I)
+	var/duty = text2path("/datum/bot_duty/office_locker")
+	brain.gym_duties = duty ? list(duty) : list()
+
+/datum/bot_scenario/bmhl/office_locker/issue_goal()
+	var/datum/bot_duty/D = bot_duty_of(text2path("/datum/bot_duty/office_locker"))
+	if(D && !brain.current_goal)
+		D.try_start(brain)
+
+/datum/bot_scenario/bmhl/office_locker/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/obj/item/door_remote/R in bot.GetAllContents())
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bmhl/office_locker/on_timeout()
+	fail_reason = "never took its door remote out of the locker"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/bmhl/walk/make_goal()
 	var/datum/bot_goal/gym_reach/everyday/G = new
 	G.target = first_marker("G")

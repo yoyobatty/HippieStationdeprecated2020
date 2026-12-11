@@ -1912,6 +1912,8 @@
 		// Lag parameter used to provide, just driven explicitly instead of trusted to
 		// its own internal continuation. Now and then on a walk at its ease, a moment stood still first (walk_pause(), bot_human.dm).
 		schedule_step(delay + beat + walk_pause(length(current_path) >= 2 ? current_path[2] : null)) //[1] is the tile it's just stepped on to
+		draw_on_the_way() //bot_items.dm
+		remote_door_ahead() //bot_departments.dm
 	else if(haul_waiting_since && world.time - haul_waiting_since < HAUL_WAIT)
 		schedule_step(BOT_STEP_WAIT) //somebody in the way of what's in tow: wait on them
 	else if(yields_tile(next_node))

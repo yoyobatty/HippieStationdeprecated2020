@@ -446,6 +446,12 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 		for(var/obj/machinery/hydroponics/H in botany_project.lab_trays)
 			if(!QDELETED(H) && H.myseed && !H.dead && !bot_seed_is_experimental(H.myseed) && isnull(.[H.myseed.type]))
 				.[H.myseed.type] = 1
+	// Produce it's carrying counts too, as its seeds come back out of the extractor. A botanist harvested its last tomatoes for more seed
+	// and then dropped bluespace tomatoes as out of reach with the tomatoes in its bag (gym, 2026-12-11).
+	for(var/obj/item/G as anything in carried_produce())
+		var/obj/item/seeds/from = G.bot_plant_seed()
+		if(from && !bot_seed_is_experimental(from) && isnull(.[from.type]))
+			.[from.type] = 1
 	for(var/obj/item/seeds/S as anything in carried_seeds())
 		if(!bot_seed_is_experimental(S))
 			.[S.type] = 0

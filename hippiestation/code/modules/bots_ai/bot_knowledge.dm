@@ -51,6 +51,9 @@ GLOBAL_VAR_INIT(bot_knowledge_off, world.params["bot-knowledge"] == "off")
 		return FALSE
 	if(I.bot_mapped_turf == T)
 		return TRUE
+	// What it set down itself. A miner looked for an air tank the moment it had set its own down, and didn't count that one (night9 run9).
+	if(LAZYFIND(set_down_items, I))
+		return TRUE
 	var/datum/weakref/W = I.weak_reference
 	return W && LAZYACCESS(seen_items, W) == T
 

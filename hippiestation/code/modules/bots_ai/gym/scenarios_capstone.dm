@@ -1274,6 +1274,140 @@
 	desc = "As the drake fight, with the blood-drunk miner at the far end of the room: 900 health, a cleaving saw that's a flurry up close, a dash to whoever's out past four tiles and an accelerator of its own. The miner circles it at three tiles shooting, uses a medipen when it's hurt, and once it's down picks up its saw and accelerator. Backing off alive is no failure; dying is."
 	boss_path = /mob/living/simple_animal/hostile/megafauna/blood_drunk_miner
 
+/// Jo Sandoval's death (Bot Shift night9 run6): a compact pickaxe in the other hand, the medipen out of the bag put the accelerator away in the
+/// bag, and it never came back out. One put away empties and only charges in a hand, and the shot waited on a charge. It stood a tile from the
+/// boss with nothing in its hand and was cut down. Here the accelerator goes in the bag a few shots in, as the pen put it there.
+/datum/bot_scenario/duty/drake_hunt/blood_drunk/bagged_ka
+	name = "capstone 1, past the drake: the accelerator ends up flat in its bag in the blood-drunk miner fight, and it's back out and shooting"
+	desc = "As the blood-drunk miner fight, with a pickaxe in the miner's other hand. A few shots in, the accelerator goes in its bag, where it empties. It takes it back out, lets it charge in hand and has it on the boss again within eight seconds."
+	var/held_fire = FALSE
+	var/bagged_at = 0
+	var/shots_at_bag = 0
+
+/datum/bot_scenario/duty/drake_hunt/blood_drunk/bagged_ka/post_spawn()
+	..()
+	bot.put_in_hands(new /obj/item/pickaxe/mini(bot))
+
+/datum/bot_scenario/duty/drake_hunt/blood_drunk/bagged_ka/check()
+	var/datum/bot_goal/megafauna_hunt/G = brain.current_goal
+	if(istype(G))
+		var/obj/item/gun/energy/kinetic_accelerator/KA = locate() in bot.held_items
+		// Held fire a moment (the pen's beat), and in the bag once it's charged and done reloading. One put away mid-reload gets its charge back
+		// from the reload anyway, and in the fight it's fired the moment it's charged.
+		if(!held_fire && G.shots >= 2)
+			held_fire = TRUE
+			brain.next_taser_time = world.time + 30
+		if(held_fire && !bagged_at && KA && !KA.overheat && KA.can_shoot() && bot.back)
+			if(bot.temporarilyRemoveItemFromInventory(KA))
+				KA.forceMove(bot.back)
+				brain.next_taser_time = world.time + 4 //the beat after a pen (megafauna.dm)
+				bagged_at = world.time
+				shots_at_bag = G.shots
+				log_line("the accelerator into [bot.back], holding [english_list(bot.held_items, "nothing")]")
+		if(bagged_at && G.shots >= shots_at_bag + 2)
+			return BOT_GYM_PASS
+	if(bagged_at && world.time > bagged_at + 8 SECONDS)
+		fail_reason = "no shot in eight seconds after the accelerator went in the bag, holding [english_list(bot.held_items, "nothing")]"
+		return BOT_GYM_FAIL
+	return ..()
+
+/// Reese Tanaka's death (Bot Shift night9 run9): on Lavaland, breathing from the oxygen tank in its hand and a pickaxe in the other, a miner
+/// set the tank down to pick up a first-aid kit. It didn't count the tank at its feet as one it knew of, never had a free hand to go back for it,
+/// and suffocated.
+/datum/bot_scenario/mining/kit_keeps_tank
+	name = "miner: breathing from the tank in its hand, the other hand full, it picks up a first-aid kit and keeps the tank"
+	desc = "A miner breathing from an oxygen tank in its other hand, a pickaxe in the hand in use, nowhere to put either away. It goes for a first-aid kit on the floor. The pickaxe goes down, not the tank, and it's still breathing from the tank with the kit in hand."
+	time_limit = 15 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"###########",
+		"#B.....K..#",
+		"###########")
+	var/obj/item/tank/internals/oxygen/tank
+
+/datum/bot_scenario/mining/kit_keeps_tank/post_spawn()
+	..()
+	for(var/obj/item/I in list(bot.back, bot.belt, bot.l_store, bot.r_store, bot.s_store))
+		qdel(I)
+	for(var/obj/item/held in bot.held_items)
+		qdel(held)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/storage/belt/utility/full(bot), ITEM_SLOT_BELT) //the belt slot taken, and no pickaxe in a toolbelt
+	bot.equip_to_slot_or_del(new /obj/item/pickaxe(bot), ITEM_SLOT_BACK) //and the back, which the tank would go on (Reese had its bag there)
+	// The pickaxe in the hand in use and the tank in the other, as Reese had them
+	bot.put_in_active_hand(new /obj/item/pickaxe/mini(bot))
+	tank = new(bot)
+	bot.put_in_inactive_hand(tank)
+	bot.internal = tank
+	new /obj/item/storage/firstaid/regular(first_marker("K"))
+
+/datum/bot_scenario/mining/kit_keeps_tank/make_goal()
+	var/datum/bot_goal/acquire_item_type/goal = new()
+	goal.item_type = /obj/item/storage/firstaid/regular
+	return goal
+
+/datum/bot_scenario/mining/kit_keeps_tank/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.internal != tank)
+		fail_reason = "stopped breathing from the tank ([tank.loc == bot ? "still on it" : "now on [tank.loc]"]), holding [english_list(bot.held_items, "nothing")]"
+		return BOT_GYM_FAIL
+	if(locate(/obj/item/storage/firstaid/regular) in bot.held_items)
+		var/obj/item/pickaxe/mini/pick = locate() in bot.GetAllContents()
+		log_line("kit in hand, the tank still breathed from, the pickaxe [pick ? "in [pick.loc]" : "set down"]")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Kit Brannigan's death (Bot Shift night9 run1): the blood-drunk miner shot a miner a tenth of a second into its run from it, the shot
+/// turned it round to fight, and it swung its pickaxe at the boss till it was cut down. Here the boss stands still and its shots go to the
+/// bot's reflex as they would land.
+/datum/bot_scenario/mining/run_from_boss
+	name = "miner: shot by the blood-drunk miner as it runs from it, it keeps running"
+	desc = "A miner with a pickaxe in hand and the blood-drunk miner two tiles off, shooting it. It runs, and the shots that land on the way don't turn it round to take on a 900 health boss with a pickaxe."
+	time_limit = 6 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"#############################################",
+		"#...........................................#",
+		"#....M.B....................................#",
+		"#...........................................#",
+		"#############################################")
+	var/mob/living/simple_animal/hostile/megafauna/boss
+	var/shots = 0
+	var/next_shot = 0
+
+/datum/bot_scenario/mining/run_from_boss/post_spawn()
+	..()
+	boss = new /mob/living/simple_animal/hostile/megafauna/blood_drunk_miner(first_marker("M"))
+	boss.toggle_ai(AI_OFF)
+
+/datum/bot_scenario/mining/run_from_boss/make_goal()
+	return null
+
+/datum/bot_scenario/mining/run_from_boss/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.state == BOT_STATE_COMBAT)
+		fail_reason = "turned to fight [boss] after [shots] shots, [get_dist(bot, boss)] tiles off"
+		return BOT_GYM_FAIL
+	if(shots < 4 && world.time >= next_shot)
+		shots++
+		next_shot = world.time + 3
+		brain.on_attacked(boss, "shot", null)
+		return BOT_GYM_PENDING
+	if(shots >= 4 && get_dist(bot, boss) >= 6)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/run_from_boss/on_timeout()
+	fail_reason = "still [get_dist(bot, boss)] tiles off [boss] after [shots] shots"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/mining/run_from_boss/release_run()
+	if(!QDELETED(boss))
+		qdel(boss)
+	return ..()
+
 /// Past the drake: the hierophant, out of its ruin. Every hurt it does is a vortex blast that glows on its tile before it goes off: crosses
 /// out from the miner's tile, chasers walking at it, a blink in with a ring of blasts. It drops its club loose: that's the loot.
 /datum/bot_scenario/duty/drake_hunt/hierophant
@@ -1490,9 +1624,12 @@
 
 /// And with a legion's skulls on all four sides of it, the tunnel under the one to the north.
 /datum/bot_scenario/mining/goliaths_live/watchers_jaunter/skulls
-	name = "miner: hurt to 35 with legion skulls all round it and a jaunter in its bag, it gets into the wormhole"
-	desc = "As the watchers case, but a legion's skulls on all four sides of it. The wormhole opens under the one to the north: it gets in all the same, and is out by the far end of the room inside ten seconds."
+	name = "miner: hurt to 45 with legion skulls all round it and a jaunter in its bag, it gets into the wormhole"
+	desc = "As the watchers case at 45 health, but a legion's skulls on all four sides of it. The wormhole opens under the one to the north: it gets in all the same, and is out by the far end of the room inside ten seconds."
 	beast_type = /mob/living/simple_animal/hostile/asteroid/hivelordbrood/legion
+	// Each skull bites for 9. At 35 health, whenever all four bit in the first go it was down before it got in, about half the runs on
+	// master too. At 45 it lives through one go of all four, and still has to be in the tunnel before the next.
+	start_health = 45
 	layout = list(
 		"###########################",
 		"#.........................#",

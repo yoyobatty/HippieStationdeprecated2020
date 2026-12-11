@@ -100,6 +100,9 @@
 
 /datum/bot_goal/clean_contamination
 	braves_bad_air = TRUE
+	// Only where its card goes. An engineer hacked its way into the HoP's office for the Vault's alarm in a plasma leak, and its welder set
+	// the room alight (Bot Shift night10b run5, Avery Solano).
+	lawful = TRUE
 
 /datum/bot_goal/seek_air
 	braves_bad_air = TRUE

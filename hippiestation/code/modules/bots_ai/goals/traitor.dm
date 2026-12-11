@@ -484,15 +484,32 @@
 	// magazines and grenades.
 	if(istype(I, /obj/item/gun) || istype(I, /obj/item/ammo_box) || istype(I, /obj/item/grenade))
 		return TRUE
+	// Nor the kit a steal objective came with. A Chief Engineer made room in its bag for an emag with the supermatter kit's box, left it on
+	// the floor, and then set off for the sliver three times with nothing to take it with (Bot Shift night10b run3, Jean Kovac).
+	if(bot_objective_kit(I))
+		return TRUE
 	var/datum/antagonist/traitor/T = owner.mind?.has_antag_datum(/datum/antagonist/traitor) || null //it's 0 for anybody else, and 0?.objectives throws
 	for(var/datum/objective/steal/S in T?.objectives)
 		if(S.steal_target && (istype(I, S.steal_target) || (length(I.contents) && (locate(S.steal_target) in I.GetAllContents())))) //the thing, or the box it's in (the medal's)
 			return TRUE
 	return FALSE
 
+/// What a steal objective's kit holds: the plutonium core's and the supermatter sliver's (code/game/gamemodes/objective_items.dm).
+GLOBAL_LIST_INIT(bot_objective_kit_tools, typecacheof(list(/obj/item/nuke_core_container, /obj/item/screwdriver/nuke, /obj/item/scalpel/supermatter, /obj/item/hemostat/supermatter)))
+
+/// One of the tools out of a steal objective's kit, or the box with them in.
+/proc/bot_objective_kit(obj/item/I)
+	if(is_type_in_typecache(I, GLOB.bot_objective_kit_tools))
+		return TRUE
+	if(istype(I, /obj/item/storage/box/syndie_kit))
+		for(var/obj/item/inside in I)
+			if(is_type_in_typecache(inside, GLOB.bot_objective_kit_tools))
+				return TRUE
+	return FALSE
+
 /// Its card, its sword and what it's stolen (or the box that's in): what a traitor doesn't put on the floor to free a hand.
 /datum/bot_brain/proc/traitor_keeps_hold_of(obj/item/I)
-	if(istype(I, /obj/item/card/emag) || istype(I, /obj/item/melee/transforming/energy/sword))
+	if(istype(I, /obj/item/card/emag) || istype(I, /obj/item/melee/transforming/energy/sword) || bot_objective_kit(I))
 		return TRUE
 	var/datum/antagonist/traitor/T = owner.mind?.has_antag_datum(/datum/antagonist/traitor) || null //it's 0 for anybody else, and 0?.objectives throws
 	for(var/datum/objective/steal/S in T?.objectives)

@@ -585,6 +585,61 @@
 	. = ..()
 	bot_refresh_hazards()
 
+/// Bot Shift night10b run2, Morgan Vance: a scientist shut in Engineering strolled about it, up to four tiles from the crystal at 1500 power,
+/// and died of the dose.
+/datum/bot_scenario/out_through_rads/shut_in_strolls
+	name = "hazards: shut in a room the crystal's radiation reaches into, its strolls keep out of it"
+	desc = "A scientist shut in a room with no way out, a crystal behind the wall at one end. Two strolls with the crystal cold, then it's run up and its radiation covers the last three columns. Ten more strolls, and it never steps into it."
+	job = "Scientist"
+	time_limit = 25 SECONDS
+	layout = list(
+		"###############",
+		"#B..........###",
+		"#...........#Y#",
+		"#...........###",
+		"###############")
+	var/list/been = list()
+	var/strolls = 0
+	var/next_stroll = 0
+
+/datum/bot_scenario/out_through_rads/shut_in_strolls/setup()
+	..()
+	crystal.power = 100 //cold: no radiation yet, and the tiles it can get to are measured without it
+	bot_refresh_hazards()
+
+/datum/bot_scenario/out_through_rads/shut_in_strolls/make_goal()
+	return null
+
+/datum/bot_scenario/out_through_rads/shut_in_strolls/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/here = get_turf(bot)
+	if(bot_in_crystal_rads(here))
+		fail_reason = "strolled into the crystal's radiation at [bot_coord(here)]"
+		return BOT_GYM_FAIL
+	been[here] = TRUE
+	var/idle = !brain.pursue_target
+	if(strolls == 2 && crystal.power < 600 && idle)
+		log_line("the crystal's run up")
+		crystal.power = 600 //four tiles of it
+		bot_refresh_hazards()
+	if(strolls >= 12 && idle)
+		if(length(been) < 4)
+			fail_reason = "hardly moved ([length(been)] tiles)"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	// Gym bots don't stroll on their own (as in the stroll pocket case, scenarios_blockers.dm)
+	if(idle && world.time >= next_stroll)
+		strolls++
+		next_stroll = world.time + 1 SECONDS
+		brain.wander_fail_streak = 0
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, begin_wander_pick))
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/out_through_rads/shut_in_strolls/release_run()
+	been.Cut()
+	return ..()
+
 /datum/bot_scenario/griefed/thrown_forgets
 	name = "items: something thrown forgets who threw it once it's landed"
 	desc = "A toolbox thrown across the room. It kept its thrower for good, which is what held on to a body deleted after: a hard delete for anybody gibbed or cremated who'd thrown something that was still about."

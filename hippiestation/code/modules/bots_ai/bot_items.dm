@@ -276,6 +276,14 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		if(!put_away(inactive, allow_equip = FALSE) && (wanted || !bot_keeps_in_hand(inactive)) && !((is_tool_or_toolbox(inactive) || bot_kept_for_work(inactive)) && !wanted))
 			set_down(inactive)
 		return
+	// The tank it's breathing from stays in hand, and the other hand makes the room. A miner on Lavaland with its pickaxe in one hand set its
+	// oxygen tank down for a first-aid kit, never had a hand free to go back for it and suffocated (Bot Shift night9 run9, Reese Tanaka).
+	var/obj/item/breathing = owner.internal
+	if(breathing == active || breathing == inactive)
+		var/obj/item/other = breathing == active ? inactive : active
+		if(!put_away(other, allow_equip = FALSE) && (wanted || (!bot_keeps_in_hand(other) && !is_tool_or_toolbox(other) && !bot_kept_for_work(other))))
+			set_down(other)
+		return
 	if(bot_stows_by_wearing(inactive) && owner.equip_to_appropriate_slot(inactive))
 		return
 	// A tool already in hand represents real progress toward whatever goal actually
@@ -1863,6 +1871,54 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 // tool and then immediately report them all still missing - it wasn't lying, it just
 // wasn't looking inside its own belt. Checks owner directly first (the common case,
 // no extra cost), then one level into any storage container on the mob.
+/// What each kind of job had it take out at the spot: goal type -> item type (note_drawn_at_work()).
+/datum/bot_brain/var/list/tool_for_job
+/// The goal it last took a tool out on the way for (draw_on_the_way()), once a walk.
+/datum/bot_brain/var/datum/bot_goal/drew_on_the_way_for
+
+/// Something taken out of the bag or off the belt at the job's spot. The next job of the kind, it comes out on the way (draw_on_the_way()).
+/datum/bot_brain/proc/note_drawn_at_work(obj/item/I, from_where)
+	if(!current_goal || pursuing_kind || !(findtext(from_where, "carried:") == 1 || from_where == "worn"))
+		return
+	if(istype(I, /obj/item/clothing) || istype(I, /obj/item/card) || istype(I, /obj/item/reagent_containers/food))
+		return
+	var/turf/there = get_turf(current_goal.target)
+	if(!there || get_dist(owner, there) > 1)
+		return
+	LAZYSET(tool_for_job, current_goal.type, I.type)
+
+/// Walking to a job, a few tiles short of it, the tool that kind of job wanted last time comes out of the bag. A player has the
+/// screwdriver out before reaching the APC. Taken out at the spot, every tool a bot used came out in the same still moment as the work,
+/// and the Turing judge's top tell was hands that never changed on the move (item_changes_per_min, player 2, bots 0; batch night8).
+/datum/bot_brain/proc/draw_on_the_way()
+	if(pursuing_kind != "goal" || !current_goal || drew_on_the_way_for == current_goal || !LAZYLEN(tool_for_job))
+		return
+	var/tool_type = tool_for_job[current_goal.type]
+	var/turf/there = get_turf(current_goal.target)
+	if(!tool_type || !there || there.z != owner.z)
+		return
+	var/dist = get_dist(owner, there)
+	// About a second out. It walks on through the beat the draw takes, and from five tiles the screwdriver came out at the spot (gym).
+	if(dist < 2 || dist > 8)
+		return
+	drew_on_the_way_for = current_goal
+	if(!walking_at_ease() || world.time < mid_click_until || owner.incapacitated() || (owner.get_active_held_item() && owner.get_inactive_held_item()))
+		return
+	var/obj/item/I = find_carried_tool(tool_type)
+	if(I && !(I in owner.held_items))
+		INVOKE_ASYNC(src, PROC_REF(take_out_on_the_way), I, current_goal)
+
+/// The draw itself: a beat, as a click takes, and the walk goes on meanwhile.
+/datum/bot_brain/proc/take_out_on_the_way(obj/item/I, datum/bot_goal/G)
+	hand_beat()
+	if(QDELETED(owner) || QDELETED(I) || current_goal != G || (I in owner.held_items) || owner.incapacitated())
+		return
+	if(owner.get_active_held_item() && owner.get_inactive_held_item())
+		return
+	if(ready_in_hand(I))
+		bot_log(src, "took [I] out on the way")
+		bot_tally("took a tool out on the way")
+
 /// A tool of this type on it, or one layer into a worn bag or belt. Null if none.
 /datum/bot_brain/proc/find_carried_tool(tool_type)
 	var/obj/item/I = locate(tool_type) in owner

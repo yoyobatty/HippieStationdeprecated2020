@@ -1599,6 +1599,10 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	// Or to a spot an emitter's firing across, or a running tesla could zap (bot_hazards.dm)
 	if(bot_turf_in_beam(T) || bot_turf_in_zap(T))
 		return FALSE
+	// Or into the crystal's radiation without a radiation suit on. A scientist shut in Engineering strolled about it, up to four tiles from
+	// the crystal at 1500 power, and died of the dose (Bot Shift night10b run2, Morgan Vance).
+	if(bot_in_crystal_rads(T) && !bot_rad_suited(owner))
+		return FALSE
 	// Nor where a field generator that's on will shut it in. A Chief Engineer strolled to the generator it had just switched on, stopped beside
 	// it on its line, and the field came up round it there (Bot Shift night6 run9, Bailey Rourke).
 	if(bot_turf_in_field_ring(T))

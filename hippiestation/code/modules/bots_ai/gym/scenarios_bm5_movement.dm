@@ -436,6 +436,36 @@
 		return BOT_GYM_FAIL
 	return AA.locked ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Bot Shift night10b run5, Avery Solano: an engineer hacked its way into the HoP's office for the Vault's alarm in a plasma leak.
+/datum/bot_scenario/locked_alarm_right_id/behind_command_door
+	name = "atmos: a severe alarm behind a door its ID doesn't open isn't broken in for"
+	desc = "An Atmospheric Technician with tools, sent to a severe alarm behind the Head of Security's door. It doesn't hack, pry or smash the door, and gives the alarm up."
+	layout = list(
+		"###########",
+		"#B...D..a.#",
+		"###########")
+	kit_hands = list(/obj/item/screwdriver, /obj/item/multitool)
+	time_limit = 20 SECONDS
+	max_goal_attempts = 1
+
+/datum/bot_scenario/locked_alarm_right_id/behind_command_door/setup()
+	..()
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	A.req_access = list(ACCESS_HOS)
+	A.req_one_access = null
+
+/datum/bot_scenario/locked_alarm_right_id/behind_command_door/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("trying to hack it") || bot_transcript_said("pry") || bot_transcript_said("smash"))
+		fail_reason = "broke in for the alarm"
+		return BOT_GYM_FAIL
+	var/obj/machinery/door/airlock/A = first_placed("D")
+	if(A.density == FALSE || A.panel_open)
+		fail_reason = "got the door open"
+		return BOT_GYM_FAIL
+	return bot_transcript_said("giving up on /datum/bot_goal/clean_contamination") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
 // ---------------------------------------------------------------------------------------------
 // Between jobs: what a tider took up for its spree, and what it says about what it's after (social agent's leads, 2026-12-01)
 // ---------------------------------------------------------------------------------------------
@@ -470,6 +500,46 @@
 
 /datum/bot_scenario/tider_keeps_the_toolbox_it_armed_with/on_timeout()
 	return BOT_GYM_PASS
+
+/// A bowl taken up with no room for it went round in a hand for the rest of the shift (Bot Shift night8).
+/datum/bot_scenario/bowl_left_on_the_table
+	name = "hands: a bowl it has no room for goes down on the table beside it, not carried about"
+	desc = "A bot with no bag and a bowl with some soup left in it in hand, between goals with a table beside it. The bowl goes on the table."
+	job = "Assistant"
+	layout = list(
+		"###########",
+		"#Bt.......#",
+		"###########")
+	kit_hands = list(/obj/item/reagent_containers/glass/bowl)
+	time_limit = 15 SECONDS
+	var/obj/item/reagent_containers/glass/bowl/bowl
+
+/datum/bot_scenario/bowl_left_on_the_table/post_spawn()
+	brain.gym_tidies_hands = TRUE
+	qdel(bot.back)
+	for(var/obj/item/I in list(bot.l_store, bot.r_store))
+		qdel(I)
+	bowl = locate() in bot.held_items
+	bowl?.reagents.add_reagent(/datum/reagent/water, 5)
+
+/datum/bot_scenario/bowl_left_on_the_table/make_goal()
+	return null
+
+/datum/bot_scenario/bowl_left_on_the_table/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// Its own bowl. With the whole gym running the first bowl in the world was another arena's (full gym, 2026-12-11).
+	if(!QDELETED(bowl) && isturf(bowl.loc) && (locate(/obj/structure/table) in bowl.loc))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/bowl_left_on_the_table/on_timeout()
+	fail_reason = (bowl in bot.held_items) ? "kept the bowl in hand with nowhere to put it" : "the bowl isn't on the table"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bowl_left_on_the_table/release_run()
+	bowl = null
+	return ..()
 
 /// A change of what it's after cleared the cooldown on speaking about it, so each change had its line: and in a bad shift everybody said the
 /// same careful line over and over. Once for each pursuit, and the cooldown stands.
@@ -1242,7 +1312,9 @@
 	name = "walking: back and forth across an open room, some turns are taken as one step across the corner"
 	desc = "An empty room, the bot sent from one corner to the far one and back. It gets there each time, and steps diagonally at least once on the way."
 	job = "Assistant"
-	time_limit = 25 SECONDS
+	time_limit = 40 SECONDS
+	// Each walk turns once, and a turn's cut three times in five. Three walks went all straight about one run in twelve.
+	max_goal_attempts = 8
 	layout = list(
 		"##########",
 		"#B.......#",
