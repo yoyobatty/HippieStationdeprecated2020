@@ -150,6 +150,14 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 		return !walker || !(walker.in_mech() || walker.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
 	return hazard == BOT_HAZARD_BALL || caller.bot_brain?.pathing_no_tailgating
 
+/// Whether a flame on T sets the air alight: the plasma or tritium and oxygen hotspot_expose() wants (LINDA_fire.dm).
+/proc/bot_flame_would_catch(turf/T)
+	var/datum/gas_mixture/air = T?.return_air()
+	var/list/gases = air?.moles
+	if(!gases || (gases[/datum/gas/oxygen] || 0) < 0.5)
+		return FALSE
+	return (gases[/datum/gas/plasma] || 0) > 0.5 || (gases[/datum/gas/tritium] || 0) > 0.5
+
 /// Flames on the hazard map within `range` of A: a way they shut is open again in seconds where there's nothing to feed them.
 /proc/bot_fire_about(atom/A, range = 4)
 	var/turf/center = get_turf(A)
@@ -529,8 +537,9 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	return null
 
 /// Whether a containment field is up on T, or comes up there once the generators either side of it are both on. That's the line between two of
-/// them no more than eight tiles apart (setup_field() in field_generator.dm) with one of them on.
-/proc/bot_turf_on_field_line(turf/T)
+/// them no more than eight tiles apart (setup_field() in field_generator.dm) with one of them on. With `pending`, two bolted down ones that are
+/// both still off count too, for a ring that's being switched on.
+/proc/bot_turf_on_field_line(turf/T, pending = FALSE)
 	if(GLOB.bot_field_turfs[T])
 		return TRUE
 	for(var/dir in list(NORTH, EAST))
@@ -542,7 +551,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 			continue
 		var/obj/machinery/field/generator/first = one[1]
 		var/obj/machinery/field/generator/second = other[1]
-		if(first.active || second.active)
+		if(first.active || second.active || (pending && first.anchored && second.anchored))
 			return TRUE
 	return FALSE
 
@@ -558,7 +567,10 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 			break
 	if(!near)
 		return FALSE
-	if(GLOB.bot_field_generator_turfs[T] || bot_turf_on_field_line(T))
+	// The whole ring once any of it is on. An engineer switched on one side of the singularity's ring, strolled to the line between two
+	// generators on the other side that were still off, and stopped there. Another engineer switched those on, the field came up on it
+	// and held it there till its tank ran out (Bot Shift night10b run1, Jude Marlowe).
+	if(GLOB.bot_field_generator_turfs[T] || bot_turf_on_field_line(T, TRUE))
 		return TRUE
 	for(var/dir in GLOB.cardinals)
 		var/turf/step = T
@@ -567,7 +579,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 			step = get_step(step, dir)
 			if(!step || step.density)
 				break
-			if(GLOB.bot_field_generator_turfs[step] || bot_turf_on_field_line(step))
+			if(GLOB.bot_field_generator_turfs[step] || bot_turf_on_field_line(step, TRUE))
 				shut = TRUE
 				break
 		if(!shut)

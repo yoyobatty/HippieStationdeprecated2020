@@ -119,6 +119,13 @@
 			continue
 		if(!(C in view(BOT_SIGHT_RANGE, owner)) || !notices_threat())
 			continue
+		// An engineer with a mask and a tank goes and shuts it (goals/atmos_reair.dm). Everybody ran from the night9 saboteur's canister,
+		// engineers too, and it stayed open all shift.
+		if(shuts_canister(C))
+			drop_goals("plasma pouring out of [C]")
+			if(assign_goal(new /datum/bot_goal/shut_canister(C)))
+				bot_log(src, "THREAT: [C] is letting plasma out into the room - mask on and shutting it")
+				return TRUE
 		bot_log(src, "THREAT: [C] is letting plasma out into the room - getting out before the air goes")
 		bot_tally("got out of a plasma leak")
 		state_before_combat = null

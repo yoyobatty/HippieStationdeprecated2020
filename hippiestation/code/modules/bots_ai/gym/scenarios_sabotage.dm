@@ -67,6 +67,58 @@
 		qdel(canister)
 	return ..()
 
+/// The saboteur's plasma canister in Bot Shift night9 run3 was left open the rest of the shift: nobody shut it, and bots turned down work in
+/// its air 295 times. An engineer with a mask and tank in its bag shuts one (goals/atmos_reair.dm).
+/datum/bot_scenario/shut_canister
+	name = "engineering: a plasma canister left open in a room, an engineer puts its mask on and shuts it"
+	desc = "A plasma canister pouring into the room, an engineer with a breath mask and an emergency tank in its bag. Once the plasma's fouled the air it puts the mask on, opens the tank, walks up to the canister and shuts the valve."
+	job = "Station Engineer"
+	time_limit = 40 SECONDS
+	kit_backpack = list(/obj/item/clothing/mask/breath, /obj/item/tank/internals/emergency_oxygen/engi)
+	layout = list(
+		"###########",
+		"#.........#",
+		"#B.....M..#",
+		"#.........#",
+		"###########")
+	var/obj/machinery/portable_atmospherics/canister/toxins/canister
+	var/next_try = 0
+
+/datum/bot_scenario/shut_canister/setup()
+	canister = new(first_marker("M"))
+	canister.valve_open = TRUE
+	canister.update_icon()
+
+/datum/bot_scenario/shut_canister/make_goal()
+	return null
+
+/datum/bot_scenario/shut_canister/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(canister))
+		fail_reason = "the canister's gone"
+		return BOT_GYM_FAIL
+	if(!canister.valve_open)
+		log_line("shut, the bot on [round(bot.health)] health[bot.internal ? ", breathing from [bot.internal]" : ""]")
+		return BOT_GYM_PASS
+	// A scripted gym bot runs no duties of its own: the duty's look, once a second
+	if(!brain.current_goal && world.time >= next_try)
+		next_try = world.time + 1 SECONDS
+		var/datum/bot_duty/D = bot_duty_of(text2path("/datum/bot_duty/shut_canister"))
+		if(D)
+			D.try_start(brain)
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/shut_canister/on_timeout()
+	fail_reason = "the canister still open, the bot [get_dist(bot, canister)] tiles off on [round(bot.health)] health[bot.internal ? "" : ", not on internals"]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/shut_canister/release_run()
+	if(!QDELETED(canister))
+		canister.valve_open = FALSE
+		qdel(canister)
+	return ..()
+
 // The chemist's grenades (goals/sabotage_grenades.dm). A small one for the arena: 30u a side, a 0/1/2 blast.
 
 /obj/item/grenade/chem_grenade/bot_gym_explosive

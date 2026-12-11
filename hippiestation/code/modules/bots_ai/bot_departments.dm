@@ -1085,3 +1085,98 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 #undef BOT_OPEN_DEPT_REFRESH
 #undef BOT_EASYGOING
 #undef BOT_STRICT
+
+// ---------------------------------------------------------------------------------------------
+// The locker in a head's office, and the door remote out of it
+// ---------------------------------------------------------------------------------------------
+
+/// Each head's door remote, kept in the locker in its office (control_wand.dm, closets/secure/)
+GLOBAL_LIST_INIT(bot_head_door_remotes, list(
+	"Captain" = /obj/item/door_remote/captain,
+	"Head of Personnel" = /obj/item/door_remote/civillian,
+	"Head of Security" = /obj/item/door_remote/head_of_security,
+	"Chief Engineer" = /obj/item/door_remote/chief_engineer,
+	"Research Director" = /obj/item/door_remote/research_director,
+	"Chief Medical Officer" = /obj/item/door_remote/chief_medical_officer,
+	"Quartermaster" = /obj/item/door_remote/quartermaster,
+))
+
+/datum/bot_brain
+	/// Been to the locker in its office this shift (the office_locker duty)
+	var/office_locker_done = FALSE
+	/// When it may next click a door open with its remote (remote_door_ahead())
+	var/next_remote_click = 0
+
+/// A head goes through the locker in its office at the start of the shift and takes the door remote, as the player does. Then the remote
+/// opens its department's doors from a few tiles off (remote_door_ahead()). Once a shift.
+/datum/bot_duty/office_locker
+	name = "office locker"
+	priority = 40
+	interval_min = 50
+	interval_max = 150
+
+/datum/bot_duty/office_locker/applies_to(datum/bot_brain/bot)
+	return !bot.office_locker_done && GLOB.bot_head_door_remotes[bot.work_role()]
+
+/datum/bot_duty/office_locker/try_start(datum/bot_brain/bot)
+	if(bot.office_locker_done) //applies_to() is asked once a shift (my_duties())
+		return FALSE
+	var/remote_type = GLOB.bot_head_door_remotes[bot.work_role()]
+	bot.office_locker_done = TRUE
+	if(!remote_type || bot.find_carried_tool(/obj/item/door_remote))
+		return FALSE
+	var/datum/bot_goal/acquire_item_type/goal = new()
+	goal.item_type = remote_type
+	goal.lawful = TRUE
+	if(!bot.assign_goal(goal))
+		return FALSE
+	bot_log(bot, "off to my locker for the door remote")
+	bot_tally("went to the office locker")
+	return TRUE
+
+/// Walking through a door its remote opens, a head clicks it open from a few tiles off. The player took its door remotes out about 70 times
+/// in its rounds as Captain, CE and RD (player logs, 2026-11). From do_step_next_node(), bot_movement.dm.
+/datum/bot_brain/proc/remote_door_ahead()
+	if(world.time < next_remote_click || length(current_path) < 4 || !GLOB.bot_head_door_remotes[work_role()] || !walking_at_ease())
+		return
+	var/obj/item/door_remote/R = find_carried_tool(/obj/item/door_remote)
+	if(!R || R.mode != "Open Door")
+		return
+	var/in_hand = (R in owner.held_items)
+	// Out of the bag for a door a way off, and the click from four to eight tiles. It runs ten tiles a second and a beat is a third to half
+	// of one: from nine tiles off, with the remote to get out first, it was at the door before the click.
+	for(var/i in 4 to min(length(current_path), in_hand ? 9 : 16)) //[1] is the tile it's just stepped on to
+		var/obj/machinery/door/airlock/A = locate() in current_path[i]
+		if(!A)
+			continue
+		if(!A.density || A.operating || A.locked || A.welded || !A.hasPower() || !A.check_access_list(R.access_list))
+			return
+		if(!in_hand)
+			next_remote_click = world.time + 5
+			INVOKE_ASYNC(src, PROC_REF(take_remote_out), R)
+		else if(i >= 5 && (A in view(world.view, owner)))
+			next_remote_click = world.time + 3 SECONDS
+			INVOKE_ASYNC(src, PROC_REF(click_door_remote), R, A)
+		return
+
+/// The remote out of the bag, for the door coming up.
+/datum/bot_brain/proc/take_remote_out(obj/item/door_remote/R)
+	if(owner.get_active_held_item() && owner.get_inactive_held_item())
+		return
+	hand_beat()
+	if(!QDELETED(R) && !owner.incapacitated() && !(R in owner.held_items))
+		ready_in_hand(R)
+
+/// A beat, and the click on the door.
+/datum/bot_brain/proc/click_door_remote(obj/item/door_remote/R, obj/machinery/door/airlock/A)
+	if(owner.get_active_held_item() != R)
+		owner.swap_hand()
+	hand_beat()
+	if(QDELETED(R) || QDELETED(A) || owner.incapacitated() || owner.get_active_held_item() != R)
+		return
+	// Not once it's at the door. It's bumped it open by then, and the remote's signal toggles: it would shut on it.
+	if(!A.density || A.operating || get_dist(owner, A) < 2)
+		return
+	R.afterattack(A, owner, FALSE)
+	bot_log(src, "opened [A] with [R]")
+	bot_tally("opened a door with a remote")

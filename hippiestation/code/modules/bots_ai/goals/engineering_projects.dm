@@ -1468,7 +1468,14 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_step/paced/fix_floor/do_click(datum/bot_brain/bot)
 	var/turf/open/floor/F = bot.current_goal?.target
 	var/mob/living/carbon/human/H = bot.owner
-	if(!istype(F) || H.incapacitated() || !H.Adjacent(F) || ++made > max_clicks)
+	if(!istype(F) || H.incapacitated() || ++made > max_clicks)
+		return FALSE
+	if(!H.Adjacent(F))
+		// A window or railing on the tile's edge blocks it even from next door. Ash Kowalski walked to the MiniSat five times for a tile
+		// like that, under a transit tube behind a window (Bot Shift night9 run2).
+		if(get_dist(H, F) <= 1)
+			bot_log(bot, "can't reach the floor at [bot_coord(F)] past what's on its edge, leaving it")
+			GLOB.bot_bad_floors -= F
 		return FALSE
 	H.face_atom(F)
 	if(F.intact && (F.broken || F.burnt))

@@ -57,6 +57,43 @@
 	fail_reason = (card in bot.held_items) && (sword in bot.held_items) ? "never took the flashlight: both hands still full of kit" : "timed out"
 	return BOT_GYM_FAIL
 
+/// Bot Shift night10b run3, Jean Kovac: a Chief Engineer made room in its bag for an emag with the supermatter kit's box, left the box on the
+/// floor, and set off for the sliver three times with nothing to take it with.
+/datum/bot_scenario/kit_kept/objective_kit
+	name = "traitor kit: an emag into a full bag, the sliver kit's box stays in the bag"
+	desc = "A bag full up with seven boxes, the supermatter sliver kit's the first of them, paper in both pockets, and an emag in its hand to put away. A plain box comes out for it, not the kit."
+	kit_hands = list(/obj/item/card/emag)
+	time_limit = 10 SECONDS
+	var/obj/item/storage/box/syndie_kit/supermatter/kit
+	var/stashed = FALSE
+
+/datum/bot_scenario/kit_kept/objective_kit/post_spawn()
+	var/obj/item/storage/bag = bot.back
+	for(var/obj/item/I in bag)
+		qdel(I)
+	kit = new(bag)
+	for(var/i in 1 to 6)
+		new /obj/item/storage/box(bag)
+	bot.equip_to_slot_or_del(new /obj/item/paper(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/paper(bot), ITEM_SLOT_RPOCKET)
+	card = locate() in bot.held_items
+
+/datum/bot_scenario/kit_kept/objective_kit/make_goal()
+	return null
+
+/datum/bot_scenario/kit_kept/objective_kit/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(kit) || isturf(kit.loc))
+		fail_reason = "took the kit's box out of the bag"
+		return BOT_GYM_FAIL
+	if(!stashed && world.time - start_time >= 1 SECONDS)
+		stashed = TRUE
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, stash_stolen), card)
+	if(!stashed || (card in bot.held_items))
+		return BOT_GYM_PENDING
+	return kit.loc == bot.back ? BOT_GYM_PASS : BOT_GYM_PENDING
+
 // ---------------------------------------------------------------------------------------------
 // A space trip that never left the station (goals/space_ruins.dm fly_to_ruin)
 // ---------------------------------------------------------------------------------------------

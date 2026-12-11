@@ -1000,6 +1000,29 @@
 		qdel(goliath)
 	return ..()
 
+/// Kai Lindqvist's death (Bot Shift night10b run2): running from a goliath as the storm came, it popped the capsule nine tiles ahead of it.
+/// The goliath came in after it before the shelter was down.
+/datum/bot_scenario/storm_capsule_waits/goliath_near/after_it
+	name = "miner: an ash storm and no roof near, it doesn't pop the capsule with a goliath after it nine tiles back"
+	desc = "As the storm with no roof near, a goliath nine tiles off and after it, out of the six it looks round. The capsule stays in its pocket for the first five seconds. Then the goliath's gone, and it pops the capsule."
+	layout = list(
+		"#####################",
+		"#...................#",
+		"#...................#",
+		"#...................#",
+		"#....B..............#",
+		"#...................#",
+		"#...................#",
+		"#...................#",
+		"#...................#",
+		"#####################")
+
+/datum/bot_scenario/storm_capsule_waits/goliath_near/after_it/post_spawn()
+	..()
+	var/turf/start = first_marker("B")
+	goliath.forceMove(locate(start.x + 9, start.y, start.z))
+	goliath.GiveTarget(bot)
+
 /// Below middling skill a bot only pushes things out of its way. Its own ore box in front of a shut door, it pulls that aside too.
 /datum/bot_scenario/ore_box/own_box_pull
 	name = "miner: its own ore box in front of a shut door, a miner of little skill pulls it aside to get out"
@@ -1539,8 +1562,10 @@
 	var/tries = 0
 	var/next_try = 0
 
-/datum/bot_scenario/duty/apc_cells/rped_out_of_reach/setup()
+/datum/bot_scenario/duty/apc_cells/rped_out_of_reach/setup(skip_rped = FALSE)
 	..()
+	if(skip_rped)
+		return
 	var/obj/item/storage/part_replacer/R = new(first_marker("q"))
 	for(var/i in 1 to 3)
 		new /obj/item/stock_parts/cell/high(R)
@@ -1556,7 +1581,7 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	if(give_ups() > 1)
-		fail_reason = "gave up [give_ups()] APCs one after another at the RPED"
+		fail_reason = "gave up [give_ups()] APCs one after another"
 		return BOT_GYM_FAIL
 	// The duty's looks, closer together than its own minutes apart
 	if(!brain.current_goal && !brain.goal_chain_pending && world.time >= next_try && tries < 4)
@@ -1571,6 +1596,24 @@
 			return BOT_GYM_FAIL
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// Micah Pemberton (Bot Shift night9 run3): a round of Research's APCs, and no access to Research. It found no way to the first one, then set
+/// off for the next and the next. Letters: D an airlock its ID doesn't open, the three APCs behind it.
+/datum/bot_scenario/duty/apc_cells/rped_out_of_reach/behind_door
+	name = "upgrades: a round of APCs behind a door its ID doesn't open, the engineer drops the rest after the first, not one APC at a time"
+	desc = "As the APC round, with three APCs in a room behind an airlock that needs Research access. The first APC is given up with no way there. The other two get checked again and dropped, rather than walked to one after another."
+	layout = list(
+		"###########",
+		"#B..y.....#",
+		"#.........#",
+		"######D####",
+		"#a...a...a#",
+		"###########")
+
+/datum/bot_scenario/duty/apc_cells/rped_out_of_reach/behind_door/setup()
+	..(skip_rped = TRUE)
+	for(var/obj/machinery/door/airlock/A in placed["D"])
+		A.req_access = list(ACCESS_RESEARCH)
 
 // The night's full gyms (night 2026-12-06): the techfab malfunctioned as it printed the cell and set the floor round it alight, the engineer
 // gave the APC up getting out of the flames, and five minutes' rest for the APC and ten for the duty ran the clock out.

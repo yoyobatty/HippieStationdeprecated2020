@@ -148,6 +148,118 @@ GLOBAL_LIST_EMPTY(bot_shut_holes)
 			return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
 
+// Shutting a leaking canister. A saboteur opened a plasma canister by Chemistry in Bot Shift night9 run3 and nobody shut it for the rest of the
+// shift. Bots got out of its air (notice_open_canister(), foundation/threat_read.dm) and turned down work in it 295 times. A player on the
+// engineering team sees the room's air alarm go, puts their mask on, walks up and shuts the valve.
+//
+// Entry point: /datum/bot_duty/shut_canister (Engineering, every 10-30 s) takes the nearest open plasma or tritium canister that has fouled the
+// air round it. The goal gets a space suit first if the air wants one (as for a hull breach), puts the mask on and opens the tank, and shuts
+// the valve.
+
+/datum/bot_brain
+	/// No suit to be had for a canister's air when it last tried: leaking canisters are let be till then
+	var/canister_work_blocked_until = 0
+
+/datum/bot_duty/shut_canister
+	name = "shutting a leaking canister"
+	jobs = list("Atmospheric Technician", "Station Engineer", "Chief Engineer")
+	interval_min = 100
+	interval_max = 300
+
+/datum/bot_duty/shut_canister/try_start(datum/bot_brain/bot)
+	if((bot.state == BOT_STATE_GOAL && bot.current_goal) || world.time < bot.canister_work_blocked_until)
+		return FALSE
+	// Not the saboteur who opened it, nor a traitor glad of it
+	if(bot.saboteur || bot.owner.mind?.special_role)
+		return FALSE
+	var/obj/machinery/portable_atmospherics/canister/best
+	for(var/obj/machinery/portable_atmospherics/canister/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister))
+		if(QDELETED(C) || !C.valve_open || C.holding || C.z != bot.my_z() || !bot_movable_volatile(C))
+			continue
+		if(bot.gym_run && get_area(C) != get_area(bot.owner))
+			continue
+		// Only once its gas has fouled the room: that's the air alarm going off. A burning one is the fire's to deal with first.
+		var/turf/open/T = get_turf(C)
+		if(!istype(T) || T.active_hotspot || !bot.in_bad_air(C) || bot.taken_by_another(C))
+			continue
+		if(!best || get_dist(bot.owner, C) < get_dist(bot.owner, best))
+			best = C
+	if(!best || !bot.can_walk_lawfully_to(best))
+		return FALSE
+	if(!bot.assign_goal(new /datum/bot_goal/shut_canister(best)))
+		return FALSE
+	bot_log(bot, "AIR: [best] is leaking into [get_area_name(best, TRUE)] - off to shut it")
+	return TRUE
+
+/// Whether this bot shuts C itself, seen pouring out, rather than get out of its gas (notice_open_canister()): Engineering, not the one who
+/// opened it, with a mask and a tank to put on.
+/datum/bot_brain/proc/shuts_canister(obj/machinery/portable_atmospherics/canister/C)
+	var/datum/bot_duty/D = bot_duty_of(/datum/bot_duty/shut_canister)
+	if(!D || !D.applies_to(src) || saboteur || owner.mind?.special_role || world.time < canister_work_blocked_until)
+		return FALSE
+	var/turf/open/T = get_turf(C)
+	if(!istype(T) || T.active_hotspot || taken_by_another(C))
+		return FALSE
+	if(!is_eva_ready() && !(internals_mask() && internals_tank()))
+		return FALSE
+	return can_walk_lawfully_to(C)
+
+/// The goal: dressed for the air at the canister, then up to it and the valve shut.
+/datum/bot_goal/shut_canister
+	lawful = TRUE
+	exclusive = TRUE
+	braves_bad_air = TRUE //its own steps dress it for the air first (ensure_suit_for_canister, kit_up_for_air)
+	on_internals = TRUE
+	doing = "shutting a leaking canister"
+	var/obj/machinery/portable_atmospherics/canister/canister
+
+/datum/bot_goal/shut_canister/New(obj/machinery/portable_atmospherics/canister/C)
+	. = ..()
+	canister = C
+	target = C
+
+/datum/bot_goal/shut_canister/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(canister) || !canister.valve_open)
+		target = null
+
+/datum/bot_goal/shut_canister/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/ensure_suit_for_canister(), new /datum/bot_step/kit_up_for_air(), new /datum/bot_step/move_to(), new /datum/bot_step/staged())
+	return list(S)
+
+/datum/bot_goal/shut_canister/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
+	var/obj/machinery/portable_atmospherics/canister/C = canister
+	if(QDELETED(C))
+		return GOAL_STEP_FAIL
+	if(!C.valve_open)
+		return GOAL_STEP_SUCCESS //somebody got there first
+	if(!bot.owner.Adjacent(C))
+		return step.go_to(bot, C)
+	bot.human_pause(C)
+	bot.press(C, "valve")
+	if(C.valve_open)
+		return GOAL_STEP_FAIL
+	bot_log(bot, "AIR: shut [C] in [get_area_name(C, TRUE)]")
+	bot.telemetry_event("canister_shut", list("area" = get_area_name(C, TRUE)))
+	bot_tally("leaking canisters shut")
+	return GOAL_STEP_SUCCESS
+
+/// Into a space suit first if the air round the canister wants one: it was let out at ten atmospheres in night9. One try, as for a hull breach.
+/datum/bot_step/ensure_suit_for_canister
+	var/tried = FALSE
+
+/datum/bot_step/ensure_suit_for_canister/execute(datum/bot_brain/bot)
+	var/atom/A = bot.current_goal?.target
+	if(!A || bot.is_eva_ready() || bot.air_kit_for(A) != "suit")
+		return GOAL_STEP_SUCCESS
+	if(!tried)
+		tried = TRUE
+		if(bot.suspend_goal_for(new /datum/bot_goal/gear_up_for_eva()))
+			return GOAL_STEP_PENDING
+	bot_log(bot, "no suit to be had for the air round [A] - leaving it")
+	bot.canister_work_blocked_until = world.time + 5 MINUTES
+	return GOAL_STEP_FAIL
+
 #undef BOT_REAIR_WINDOW
 #undef BOT_REAIR_BELOW
 #undef BOT_REAIR_UP_TO

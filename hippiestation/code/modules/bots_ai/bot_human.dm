@@ -322,6 +322,10 @@
 	// (bot_knowledge.dm), for the next job that wants one.
 	if((istype(I, /obj/item/storage/toolbox) || istype(I, /obj/item/storage/belt/utility)) && !works_out_of_a_toolbox())
 		return TRUE
+	// A bowl goes down on a table, leftovers and all. Picked up off the cafeteria floor with no room in the bag, bowls went round in a hand for
+	// the rest of the shift, a CMO's for a quarter of it (Bot Shift night8).
+	if(istype(I, /obj/item/reagent_containers/glass/bowl))
+		return TRUE
 	if(worth_going_back_for(I) || bot_keeps_in_hand(I) || traitor_keeps_hold_of(I) || istype(I, /obj/item/storage) || I.reagents?.total_volume)
 		return FALSE
 	// Nor what came out of a necropolis chest. A miner set the champion's hardsuit it had just taken out of one down on the floor, the bag being
@@ -385,6 +389,13 @@
 /// Turns an item in hand on or off (welder, baton, extinguisher safety) the way a player does:
 /// in the active hand, then use it in hand.
 /datum/bot_brain/proc/toggle_in_hand(obj/item/I)
+	// No lighting a welder where the air would catch. An engineer stripping a door's shielding in a plasma leak set the room alight and
+	// burned to death in it (Bot Shift night10b run5, Avery Solano).
+	if(istype(I, /obj/item/weldingtool))
+		var/obj/item/weldingtool/W = I
+		if(!W.isOn() && bot_flame_would_catch(get_turf(owner)))
+			bot_log(src, "there's plasma in the air here: not lighting [W]")
+			return FALSE
 	// paced: it sleeps for the click anyway, so a hand emptied for it and the draw are a beat apart (a crowbar put away and the welder
 	// drawn in one instant at a shielded airlock: 16 instant_swaps in a 12-shift batch, bm8a)
 	if(!ready_in_hand(I, TRUE))

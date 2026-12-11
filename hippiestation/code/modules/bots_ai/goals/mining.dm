@@ -1323,6 +1323,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/area/A = T.loc
 	return !A.outdoors
 
+/// Under a roof that isn't the Hierophant's. Its arena has one, and a miner in a storm took shelter there and the Hierophant killed it (Bot
+/// Shift night10b run4, Bailey Rourke).
+/datum/bot_brain/proc/is_shelter(turf/T)
+	return is_under_cover(T) && !istype(T.loc, /area/ruin/unpowered/hierophant)
+
 /// Under a roof with an ash storm coming or blowing over this level, and nothing on it that keeps the ash off. Whatever it's getting away
 /// from, it doesn't go out into that. A miner hurt by a goliath that had got into its capsule shelter ran out of the door into the storm, and
 /// burned to death in a few seconds (Bot Shift night4 run9, Ash Kowalski).
@@ -1411,6 +1416,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// goliath and was shut in it with three of them (Bot Shift night7 run10, Morgan Vance). It tries again once they're gone.
 	for(var/mob/living/simple_animal/hostile/H in view(6, owner))
 		if(H.stat == CONSCIOUS && !H.faction_check_mob(owner))
+			return FALSE
+	// Nor with one still after it from further off. A miner running from a goliath popped it nine tiles ahead of it, the goliath came in
+	// after it before the shelter was down, and beat it to death inside (Bot Shift night10b run2, Kai Lindqvist).
+	for(var/mob/living/simple_animal/hostile/H in range(12, owner))
+		if(H.stat == CONSCIOUS && H.target == owner)
 			return FALSE
 	// The one go a storm: on rough ground it won't open, and a miner who stood there trying it again burned to death in sight of
 	// the base. Nor when the door is a few steps off.
@@ -1584,7 +1594,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 
 /// The nearest roof it can walk to, else a floor of the outpost by the dock.
 /datum/bot_goal/shelter_from_storm/resolve_target(datum/bot_brain/bot)
-	target = bot.nearest_on_foot(TYPE_PROC_REF(/datum/bot_brain, is_under_cover))
+	target = bot.nearest_on_foot(TYPE_PROC_REF(/datum/bot_brain, is_shelter))
 	// The flood looks at 1,500 tiles, and with Lavaland's open caves that's a field's worth around it: a miner forty tiles from the outpost
 	// found "no target" for shelter eleven times in a second and burned to death walking about (storm_after run1, Harper Nwosu). The
 	// outpost, by route, as anybody out there knows where it is.

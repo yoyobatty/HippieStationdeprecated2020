@@ -50,14 +50,19 @@
 /// hurt past use, counts as full: one-handed, it's the one hand that's freed.
 /datum/bot_brain/proc/make_hand_free()
 	use_a_working_hand()
+	// Never the tank it breathes from, in the bag or on the floor: the other hand's load goes. A miner on Lavaland set its oxygen tank down to
+	// take a first-aid kit, never got it back and suffocated (Bot Shift night9 run9, Reese Tanaka).
+	var/obj/item/breathing = owner.internal
+	if(breathing && owner.get_active_held_item() == breathing && owner.get_inactive_held_item() && other_hand_works())
+		owner.swap_hand()
 	var/obj/item/active = owner.get_active_held_item()
 	var/obj/item/inactive = owner.get_inactive_held_item()
-	if(!active || (!inactive && other_hand_works()) || put_away(active, allow_equip = FALSE) || (inactive && put_away(inactive, allow_equip = FALSE)))
+	if(!active || (!inactive && other_hand_works()) || (active != breathing && put_away(active, allow_equip = FALSE)) || (inactive && inactive != breathing && put_away(inactive, allow_equip = FALSE)))
 		return
 	// Not what it's only just picked up, when the other hand's had its load longer: a circuit build that wanted the battery and the
 	// assembly in hand, with a tool in the other, set the battery down to take the assembly and the assembly to take the battery, 12
 	// times in a row (tools/bot_gym/hollow_goals.py, 2026-11-22).
-	if(inactive && other_hand_works() && just_taken?.resolve() == active && world.time < just_taken_at + 10 SECONDS && just_taken?.resolve() != inactive)
+	if(inactive && inactive != breathing && other_hand_works() && just_taken?.resolve() == active && world.time < just_taken_at + 10 SECONDS && just_taken?.resolve() != inactive)
 		owner.swap_hand()
 		active = owner.get_active_held_item()
 	bot_log(src, "setting [active] down for a moment")

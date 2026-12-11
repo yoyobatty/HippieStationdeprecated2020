@@ -800,6 +800,10 @@
 /// over the open ground from two goliaths turned to fight at the first blow, a tile out of its pocket, and they beat it down there (gym)
 /datum/bot_goal/run_from/fights_it_itself(datum/bot_brain/bot, mob/living/user)
 	var/atom/foe = foe_ref?.resolve()
+	// A boss the same. A miner running from the blood-drunk miner turned and swung its pickaxe at it at the first bolt, a tenth of a second
+	// into the run, and was cut down (Bot Shift night9 run1, Kit Brannigan).
+	if(istype(user, /mob/living/simple_animal/hostile/megafauna) && user == foe)
+		return !!target
 	if(!istype(user, /mob/living/simple_animal/hostile/asteroid) || !istype(foe, /mob/living/simple_animal/hostile/asteroid))
 		return FALSE
 	return !!target //a run with somewhere to go: one with none is a fight after all
@@ -855,6 +859,10 @@
 		// Not into air it can't breathe from air it can: assign_goal() refuses that, and a bot that picked a breached room ran nowhere.
 		// Nor on to a shut door or a machine: a spot is somewhere to stand, and the walk there ends on it or not at all.
 		if(!T || is_blocked_turf(T, TRUE) || (!braves_bad_air && bot.in_bad_air(T)) || bot.storm_shuts_out(T, kept_in))
+			continue
+		// Nor to a boss. A miner running from an ancient goliath ran into the Hierophant's arena and the Hierophant killed it (Bot Shift
+		// night10b run4, Bailey Rourke).
+		if(bot.boss_near(T, 12) || istype(T.loc, /area/ruin/unpowered/hierophant))
 			continue
 		var/away = foe_at ? get_dist(T, foe_at) : 0
 		if(foe_at && away <= near_now)
