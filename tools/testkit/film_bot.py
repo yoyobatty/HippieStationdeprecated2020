@@ -2,7 +2,9 @@
 """Films one bot through a live round: a testkit server with a bot crew, a real DreamSeeker whose camera orbits the bot as a ghost follows somebody, a frame every
 few seconds with what the bot is doing written under it, then an mp4 and a contact sheet to look through for anything off.
 
-Written for the user's "film the miner for any issues" (2026-11-30). The client is muted (mute_pid.ps1) and starts minimized without
+Written for the user's "film the miner for any issues" (2026-11-30). --gym films a Bot Gym scenario instead (2026-12-11, the boss
+fights): it runs on a testbench server, the camera on the scenario's bot, a few frames a second by shots.ps1, and the video plays at
+the speed it was filmed. The client is muted (mute_pid.ps1) and starts minimized without
 the keyboard; pictures are taken with PrintWindow, so it never needs to be on top. One DreamSeeker per machine: it refuses while the
 user's game is open (client_lane.py).
 
@@ -11,8 +13,11 @@ Usage:
                                    [--name miner] [--keep]   # --keep leaves the server and client running afterwards
   python tools/testkit/film_bot.py --bot "Jude Marlowe" ...    # a bot by name instead of by job
   python tools/testkit/film_bot.py --frames-only DIR           # just stitch frames already taken
-Output: data/previews/film_<name>/ : frame_NNN.png (captioned), film.mp4 (2 frames a second), sheet.png (a grid of every
---sheet-every frame), log.jsonl (each frame's bot state: goal, step, action, area, position, health, hands).
+  python tools/testkit/film_bot.py --gym "fights the hierophant" [--every 0.25] [--zoom 9] [--name hiero1]
+                                   # one run of the scenario (its name or a part of it), filmed till its verdict
+Output: data/previews/film_<name>/ : frame_NNN.png (captioned), film.mp4 (2 frames a second; with --gym, as filmed), sheet.png (a
+grid of every --sheet-every frame), log.jsonl (each frame's bot state: goal, step, action, area, position, health, hands), and with
+--gym verdict.json (the scenario's result and transcript).
 """
 import argparse
 import json
@@ -64,9 +69,12 @@ def caption(brief, i, t0):
 		brief.get("target") or "-", hands)
 
 
-def stamp(png, text):
+def stamp(png, text, crop=None):
 	from PIL import Image, ImageDraw
 	img = Image.open(png).convert("RGB")
+	if crop:
+		x, y, w, h = crop
+		img = img.crop((x, y, x + w, y + h))
 	lines = text.split("\n")
 	h = 14 * len(lines) + 8
 	out = Image.new("RGB", (img.width, img.height + h), (0, 0, 0))
@@ -77,7 +85,7 @@ def stamp(png, text):
 	out.save(png)
 
 
-def stitch(folder, sheet_every=6):
+def stitch(folder, sheet_every=6, fps=2):
 	frames = sorted(f for f in os.listdir(folder) if f.startswith("frame_") and f.endswith(".png"))
 	if not frames:
 		return None, None
@@ -93,7 +101,8 @@ def stitch(folder, sheet_every=6):
 	ff = ffmpeg()
 	if ff:
 		video = os.path.join(folder, "film.mp4")
-		subprocess.run([ff, "-y", "-loglevel", "error", "-framerate", "2", "-i", os.path.join(folder, "frame_%03d.png"),
+		pattern = "frame_%05d.png" if len(frames[0]) == len("frame_00000.png") else "frame_%03d.png"
+		subprocess.run([ff, "-y", "-loglevel", "error", "-framerate", "%g" % fps, "-i", os.path.join(folder, pattern),
 			"-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", video], check=False)
 	pick = frames[::max(1, sheet_every)][:30]
 	cols = 5
@@ -107,6 +116,135 @@ def stitch(folder, sheet_every=6):
 	sheet_path = os.path.join(folder, "sheet.png")
 	sheet.save(sheet_path)
 	return video, sheet_path
+
+
+def gym_bot(server):
+	for b in server.call("bots") or []:
+		if (b.get("bot") or "").startswith("Gym "):
+			return b
+	return None
+
+
+def boss_brief(server):
+	"""The scenario's megafauna (or whatever beast is about): name and health, for the caption. None if there's none."""
+	for path in ("/mob/living/simple_animal/hostile/megafauna", "/mob/living/simple_animal/hostile/asteroid"):
+		# The arena's cleared once the verdict's in, and a boss found a moment ago can be gone by the "get".
+		try:
+			found = (server.call("find", type=path, limit=1) or {}).get("found") or []
+			if found:
+				got = server.call("get", ref=found[0]["ref"], vars=["health", "maxHealth", "stat"]) or {}
+				v = got.get("vars", got)
+				return {"name": found[0].get("name"), "health": v.get("health"), "max": v.get("maxHealth"), "stat": v.get("stat")}
+		except tk.TestkitError:
+			return None
+	return None
+
+
+def gym_caption(brief, boss, t):
+	if not brief:
+		return "+%.1fs  the bot is gone" % t
+	hands = ", ".join(h for h in brief.get("hands") or [] if h) or "empty hands"
+	foe = "%s %s/%s" % (boss["name"], boss["health"], boss["max"]) if boss else "no boss"
+	return "+%.1fs  miner hp %s   %s\n%s / %s / %s  ->  %s\n%s" % (t, brief.get("health"), foe, brief.get("state"),
+		brief.get("goal") or "-", brief.get("step") or "-", brief.get("target") or "-", hands)
+
+
+def film_gym(args, folder):
+	"""One run of a gym scenario on a testbench server, filmed from start to verdict."""
+	tk.build(quiet=True)
+	server = tk.start(map_name="testbench")
+	print("server on port %d" % server.port, flush=True)
+	shots = None
+	stop_file = os.path.join(folder, "stop")
+	if os.path.exists(stop_file):
+		os.remove(stop_file)
+	verdict = None
+	try:
+		pid = client_lane.connect(server)
+		print(mute(pid), flush=True)
+		job = server.call("gym_run", wait=False, name=args.gym, runs=1)["job"]
+		deadline = time.time() + 120
+		brief = None
+		while time.time() < deadline and not brief:
+			time.sleep(0.5)
+			brief = gym_bot(server)
+		if not brief:
+			print("the scenario's bot never turned up")
+			return 1
+		view = {"follow": brief["ref"]}
+		if args.zoom:
+			view["zoom"] = args.zoom
+		server.call("client_view", **view)
+		time.sleep(1.5)
+		print("filming %s" % brief["bot"], flush=True)
+		shots = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "shots.ps1"),
+			str(pid), folder, str(int(args.every * 1000)), stop_file])
+		t0 = time.time()
+		boss = None
+		last_boss = 0
+		ended_at = None
+		with open(os.path.join(folder, "log.jsonl"), "w") as log:
+			while True:
+				now = time.time()
+				brief = gym_bot(server) or brief
+				if now - last_boss > 1:
+					boss = boss_brief(server)
+					last_boss = now
+				log.write(json.dumps({"t": round(now - t0, 2), "unix_ms": int(now * 1000), "bot": brief, "boss": boss}) + "\n")
+				log.flush()
+				if ended_at is None:
+					answer = server.raw("job", id=job)
+					result = answer.get("result")
+					if not (isinstance(result, dict) and result.get("pending")):
+						verdict = result
+						ended_at = now
+				elif now - ended_at > 3:
+					break  # a few seconds after the verdict, then the arena goes
+				if now - t0 > args.gym_limit:
+					print("still going after %d s, stopping" % args.gym_limit)
+					break
+				time.sleep(0.25)
+	finally:
+		with open(stop_file, "w") as f:
+			f.write("stop")
+		if shots:
+			try:
+				shots.wait(timeout=30)
+			except subprocess.TimeoutExpired:
+				shots.kill()
+		if not args.keep:
+			try:
+				client_lane.close(server)
+			except Exception as e:  # noqa: BLE001
+				print("closing the client: %s" % e)
+			tk.stop(server)
+	with open(os.path.join(folder, "verdict.json"), "w") as f:
+		json.dump(verdict, f, indent=1)
+	print("verdict: %s" % json.dumps(verdict)[:400])
+	return finish_gym_film(folder, args.crop, args.sheet_every)
+
+
+def finish_gym_film(folder, crop=None, sheet_every=6):
+	"""Captions a --gym film's frames from its log.jsonl and makes the video at the rate they were taken. Run again on a folder by
+	--frames-only (a film whose run stopped half way still has its frames, times.txt and log)."""
+	# Each frame gets the caption of the state read nearest its time.
+	entries = [json.loads(line) for line in open(os.path.join(folder, "log.jsonl"))]
+	times = {}
+	for line in open(os.path.join(folder, "times.txt")):
+		bits = line.split()
+		if len(bits) == 2:
+			times[int(bits[0])] = int(bits[1])
+	for n, ms in sorted(times.items()):
+		png = os.path.join(folder, "frame_%05d.png" % n)
+		if not os.path.exists(png) or not entries:
+			continue
+		e = min(entries, key=lambda x: abs(x["unix_ms"] - ms))
+		stamp(png, gym_caption(e["bot"], e["boss"], (ms - entries[0]["unix_ms"]) / 1000.0), crop)
+	elapsed = (max(times.values()) - min(times.values())) / 1000.0 if times else 0
+	fps = len(times) / max(1.0, elapsed)
+	video, sheet = stitch(folder, sheet_every, fps=round(fps, 2))
+	print("%d frames over %d s (%.1f a second)\nvideo %s\nsheet %s" % (len(times), elapsed, fps, video, sheet))
+	return 0
 
 
 def main(argv):
@@ -124,18 +262,27 @@ def main(argv):
 	ap.add_argument("--sheet-every", type=int, default=6)
 	ap.add_argument("--keep", action="store_true")
 	ap.add_argument("--frames-only")
+	ap.add_argument("--gym", help="a Bot Gym scenario's name, or a part of it: one run of it, filmed")
+	ap.add_argument("--gym-limit", type=int, default=600, help="real seconds at most for --gym")
+	ap.add_argument("--crop", default=None, help="x,y,w,h of the window to keep, e.g. the map pane: 10,50,1276,1290")
 	args = ap.parse_args(argv)
+	if args.crop:
+		args.crop = tuple(int(v) for v in args.crop.split(","))
 	if args.frames_only:
+		if os.path.exists(os.path.join(args.frames_only, "times.txt")):
+			return finish_gym_film(args.frames_only, args.crop, args.sheet_every)
 		print(stitch(args.frames_only, args.sheet_every))
 		return 0
-	if not args.job and not args.bot:
-		ap.error("--job or --bot")
-	name = args.name or (args.bot or args.job).lower().replace(" ", "_")
+	if not args.job and not args.bot and not args.gym:
+		ap.error("--job, --bot or --gym")
+	name = args.name or (args.bot or args.job or args.gym).lower().replace(" ", "_")
 	folder = os.path.join(tk.ROOT, "data", "previews", "film_" + name)
 	os.makedirs(folder, exist_ok=True)
 	for f in os.listdir(folder):
-		if f.startswith("frame_") or f in ("log.jsonl", "film.mp4", "sheet.png"):
+		if f.startswith("frame_") or f in ("log.jsonl", "film.mp4", "sheet.png", "times.txt", "verdict.json"):
 			os.remove(os.path.join(folder, f))
+	if args.gym:
+		return film_gym(args, folder)
 
 	tk.build(quiet=True)
 	server = tk.start(map_name=args.map, speed=args.speed, params="testkit-crew=%d&testkit-round-end" % args.crew)
@@ -171,7 +318,7 @@ def main(argv):
 				res = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "shot.ps1"), str(pid), png],
 					capture_output=True, text=True)
 				if "ok" in res.stdout:
-					stamp(png, caption(brief, i, t0))
+					stamp(png, caption(brief, i, t0), args.crop)
 				log.write(json.dumps({"i": i, "t": round(time.time() - t0, 1), "bot": brief}) + "\n")
 				log.flush()
 				if i % 10 == 0:

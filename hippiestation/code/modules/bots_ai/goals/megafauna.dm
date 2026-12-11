@@ -616,6 +616,8 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 /// moving round it rather than straight at or away. `away` for a retreat: as far off as it can get.
 /// The last tile best_tile() picked, its danger and score, for the gym's hit report
 /datum/bot_goal/megafauna_hunt/var/last_pick
+/// The tile it stood on before this one (walk_one())
+/datum/bot_goal/megafauna_hunt/var/turf/came_from
 /// The danger best_tile() last scored by, for walk_one()'s diagonal steps
 /datum/bot_goal/megafauna_hunt/var/list/last_danger
 
@@ -627,8 +629,8 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		return null
 	var/turf/ns = locate(here.x, T.y, here.z)
 	var/turf/ew = locate(T.x, here.y, here.z)
-	var/ns_ok = ns && !ns.density && !is_blocked_turf(ns, TRUE) && !bot_turf_is_deadly(ns)
-	var/ew_ok = ew && !ew.density && !is_blocked_turf(ew, TRUE) && !bot_turf_is_deadly(ew)
+	var/ns_ok = ns && !ns.density && !is_blocked_turf(ns, TRUE) && !bot_turf_is_deadly(ns) && !bot_vortex_walled(ns)
+	var/ew_ok = ew && !ew.density && !is_blocked_turf(ew, TRUE) && !bot_turf_is_deadly(ew) && !bot_vortex_walled(ew)
 	if(ns_ok && (!ew_ok || (danger[ns] || 0) <= (danger[ew] || 0)))
 		return ns
 	return ew_ok ? ew : null
@@ -651,7 +653,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		if(tells[REF(C)] && world.time - tells[REF(C)] >= reaction(bot))
 			circles += get_turf(C)
 	for(var/turf/open/T in range(1, here))
-		if(T != here && (is_blocked_turf(T, TRUE) || bot_turf_is_deadly(T) || isspaceturf(T)))
+		if(T != here && (is_blocked_turf(T, TRUE) || bot_turf_is_deadly(T) || isspaceturf(T) || bot_vortex_walled(T)))
 			continue
 		var/score = -(danger[T] || 0)
 		// A diagonal step goes by one of the tiles beside it, and what's coming there counts too
@@ -679,10 +681,14 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 					score -= (d - reach) * 10
 				if(T != here && d == get_dist(here, boss))
 					score += 2 //round it, not in and out
+				// Not straight back to the tile it just left, with nothing coming there or here. Against the hierophant a miner stepped back
+				// and forth between two tiles ten times a second, half its steps straight back (gym, 2026-12-11).
+				if(T == came_from && boss_kind == "hierophant" && !danger[here])
+					score -= 8
 			// Not into a corner: room to get out of the next swoop or lava, the open tiles round it counted
 			var/room = 0
 			for(var/turf/open/N in range(2, T))
-				if(!bot_turf_is_deadly(N) && !N.density)
+				if(!bot_turf_is_deadly(N) && !N.density && !bot_vortex_walled(N))
 					room++
 			score += room * 2
 		// Never stood still in a fight: its breath goes where the bot was when it breathed, and a bot on the move is a tile off by the
@@ -713,7 +719,10 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	else
 		H.Move(T, get_dir(here, T))
 	next_move = world.time + max(H.movement_delay(), 1)
-	return get_turf(H) != here
+	if(get_turf(H) != here)
+		came_from = here
+		return TRUE
+	return FALSE
 
 /// One look at a stage: start (hood up, note the kit), find (walk to where it was seen, then the GPS), fight, cool off (alight), retreat, jaunt, loot, gather.
 /datum/bot_goal/megafauna_hunt/staged_work(datum/bot_brain/bot, datum/bot_step/staged/step)
@@ -986,7 +995,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 			return step.again(bot, 2)
 	// The shot: in reach, not while it's up in the air (nothing touches it then), and a clear line
 	var/falls_short = shot_falls_short(H, reach) //every look, so it knows whether it's backing off
-	if(!boss_aloft() && KA.can_shoot() && get_dist(H, boss) <= reach && !falls_short && world.time >= bot.next_taser_time && bot.has_clear_shot(boss))
+	if(!boss_aloft() && KA.can_shoot() && bot_bolt_reaches(H, boss, reach) && !falls_short && world.time >= bot.next_taser_time && bot.has_clear_shot(boss))
 		if(H.get_active_held_item() != KA && !bot.ready_in_hand(KA))
 			return step.again(bot, 2)
 		H.a_intent = INTENT_HARM
