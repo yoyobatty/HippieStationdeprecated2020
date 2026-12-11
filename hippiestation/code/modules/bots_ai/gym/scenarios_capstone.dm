@@ -192,9 +192,8 @@
 		var/seen = "no hunt"
 		var/danger_here = "?"
 		if(istype(G))
-			// By weakref where the hunt keeps them: a REF() is handed on to the next blast made, and showed fresh blasts as long seen
-			var/list/by_weakref = ("blast_seen" in G.vars) ? G.vars["blast_seen"] : null
-			var/first = by_weakref ? by_weakref[WEAKREF(B)] : (G.tells ? G.tells[REF(B)] : null)
+			// The hunt keeps them by weakref. A REF() is handed on to the next blast made, and showed fresh blasts as long seen.
+			var/first = G.tells ? (G.tells[WEAKREF(B)] || G.tells[REF(B)]) : null
 			seen = first ? "first seen [world.time - first] ds ago" : "never seen"
 			if(G.last_danger)
 				danger_here = "[G.last_danger[here] || 0]"

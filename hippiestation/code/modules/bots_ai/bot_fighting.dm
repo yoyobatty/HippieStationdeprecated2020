@@ -713,7 +713,7 @@
 				break
 	if(!G)
 		return reload_a_gun()
-	if(!has_clear_shot(target) || !ready_in_hand(G))
+	if(!has_clear_shot(target) || !bot_shot_reaches(G, owner, target) || !ready_in_hand(G))
 		return FALSE
 	owner.a_intent = INTENT_HARM
 	owner.face_atom(target)
@@ -723,6 +723,15 @@
 	INVOKE_ASYNC(G, TYPE_PROC_REF(/obj/item/gun, afterattack), target, owner, FALSE, null)
 	keep_firing_on(target, "combat")
 	return TRUE
+
+/// Whether the round in G gets as far as the target. A taser's bolt stops after seven tiles and a plasma cutter's after four or five,
+/// counted along its line, so six tiles off on the diagonal is out of a taser's reach (bot_bolt_reaches()). The accelerator's range
+/// mods only go on as it fires, and its fights check its reach themselves (bot_ka_range()).
+/proc/bot_shot_reaches(obj/item/gun/G, atom/from, atom/target)
+	var/obj/item/projectile/P = G.chambered?.BB
+	if(!P || istype(G, /obj/item/gun/energy/kinetic_accelerator))
+		return TRUE
+	return bot_bolt_reaches(from, target, P.range)
 
 /// Whether G fires at anybody but whoever holds it. A Russian revolver's mechanism won't let it, and a miner with the cursed one off a
 /// Lavaland ruin pulled the trigger at a watcher a hundred times in nine seconds (Bot Shift night4 run10, Harper Nwosu). The reverse
