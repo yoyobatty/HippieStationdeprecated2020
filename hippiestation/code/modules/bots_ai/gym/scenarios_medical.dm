@@ -726,6 +726,45 @@
 		return BOT_GYM_FAIL
 	return bot_transcript_said("asking to be let in") ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Bot Shift night7 run9, Max Adeyemi: put in the sleeper at -30, too far gone for anything but its epinephrine, and the doctor went off. Nobody
+/// gave the next dose and he died in it.
+/datum/bot_scenario/sleeper_crit_stays
+	name = "doctor: a patient in crit put in the sleeper with nothing to bandage them, it stays at the panel until they're out of crit"
+	desc = "A casualty well into crit and a doctor with nothing on it to patch them up with. It puts them in the sleeper and stays at the panel, giving the next dose as soon as the sleeper will, rather than walking off."
+	job = "Medical Doctor"
+	layout = list(
+		"#########",
+		"#sB..C..#",
+		"#########")
+	time_limit = 60 SECONDS
+	var/mob/living/carbon/human/patient
+
+/datum/bot_scenario/sleeper_crit_stays/setup()
+	place("s", new /obj/machinery/sleeper(first_marker("s")))
+
+/datum/bot_scenario/sleeper_crit_stays/post_spawn()
+	give_job_id(list(ACCESS_MEDICAL))
+	for(var/obj/item/I in bot.GetAllContents())
+		if(istype(I, /obj/item/stack/medical) || istype(I, /obj/item/reagent_containers/hypospray) || istype(I, /obj/item/storage/firstaid))
+			qdel(I)
+	patient = stand_in(first_marker("C"), "Pat Downs")
+	patient.apply_damage(130, BRUTE, BODY_ZONE_CHEST)
+
+/datum/bot_scenario/sleeper_crit_stays/make_goal()
+	return new /datum/bot_goal/escort_to_sleeper()
+
+/datum/bot_scenario/sleeper_crit_stays/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(patient.stat == DEAD)
+		fail_reason = "the patient died"
+		return BOT_GYM_FAIL
+	return (patient.health > 0 && istype(patient.loc, /obj/machinery/sleeper)) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/sleeper_crit_stays/on_timeout()
+	fail_reason = "still in crit: the patient at [patient.health] health with [patient.reagents.get_reagent_amount(/datum/reagent/medicine/epinephrine)]u epinephrine in them, [istype(patient.loc, /obj/machinery/sleeper) ? "in" : "out of"] the sleeper"
+	return BOT_GYM_FAIL
+
 /// A cuffed traitor in crit was kept by the Brig door for Medical. The doctor got there, found "nobody" to treat because an engineer was
 /// holding him and the Head of Security had him, and went; he suffocated a minute later.
 /datum/bot_scenario/patient/held_for_security

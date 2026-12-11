@@ -361,7 +361,7 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 		bot.old_body = null
 		return FALSE
 	// Stripped: somebody's had its things, and it asks who (goals/own_upkeep.dm).
-	if(!length(bot.old_body.get_equipped_items(TRUE)))
+	if(!length(bot.old_body.get_equipped_items(TRUE)) && !length(bot.reclaim_left))
 		bot.ask_after_my_things(bot.old_body)
 		bot.old_body = null
 		return FALSE
@@ -412,17 +412,28 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 	max_clicks = 16
 	/// Item -> the slot it goes back in, taken down before anything comes off.
 	var/list/wanted
+	/// Taken away from the body partway, with things still on it.
+	var/left_off = FALSE
+
+/// What it hadn't got back yet when it was pulled away from its old body (take_things_back), item -> slot. An ID falls on the floor when the
+/// jumpsuit comes off, and the next go only looked at what was still on the body.
+/datum/bot_brain/var/list/reclaim_left
 
 /// What's on the body in the order a clone dresses (GLOB.bot_clone_dress_order), each item and where it goes.
 /datum/bot_step/paced/take_things_back/start(datum/bot_brain/bot)
 	var/mob/living/carbon/human/body = bot.current_goal?.target
 	if(!istype(body) || !bot.owner.Adjacent(body))
 		return FALSE
+	left_off = FALSE
 	wanted = list()
 	for(var/slot in GLOB.bot_clone_dress_order)
 		var/obj/item/I = body.get_item_by_slot(slot)
 		if(I)
 			wanted[I] = slot
+	for(var/obj/item/I as anything in bot.reclaim_left)
+		if(!QDELETED(I) && !wanted[I] && isturf(I.loc) && get_dist(I, body) <= 1)
+			wanted[I] = bot.reclaim_left[I]
+	bot.reclaim_left = null
 	return length(wanted) > 0
 
 /// One thing off the body (or off the floor beside it) and on.
@@ -431,12 +442,23 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 	while(length(wanted))
 		var/obj/item/I = wanted[1]
 		var/slot = wanted[I]
+		// Pulled away from the body partway. The rest stays on it for another go. A fresh clone was dragged out of the cloning lab while it
+		// took its things back and dropped all the rest on the floor there, its PDA and ID too (Bot Shift night7 run8, Wren Gallagher).
+		if(QDELETED(body) || !bot.owner.Adjacent(body))
+			left_off = TRUE
+			bot.reclaim_left = wanted.Copy()
+			return FALSE
 		wanted -= I
 		if(QDELETED(I) || (I.loc != body && !bot.owner.Adjacent(I)))
 			continue
 		bot.human_pause(I)
 		if(QDELETED(I) || QDELETED(body))
 			continue
+		if(!bot.owner.Adjacent(body))
+			left_off = TRUE
+			bot.reclaim_left = wanted.Copy()
+			bot.reclaim_left[I] = slot
+			return FALSE
 		if(I.loc == body)
 			body.dropItemToGround(I, TRUE)
 		// In hand first, then on, the way a player puts a thing back on: it went from the floor straight on to the body, which the shift's
@@ -448,7 +470,7 @@ GLOBAL_LIST_INIT(bot_clone_dress_order, list(ITEM_SLOT_ICLOTHING, ITEM_SLOT_FEET
 
 /datum/bot_step/paced/take_things_back/finish(datum/bot_brain/bot)
 	wanted = null
-	return GOAL_STEP_SUCCESS
+	return left_off ? GOAL_STEP_FAIL : GOAL_STEP_SUCCESS
 
 #undef BOT_CLONE_RETRY
 #undef BOT_RECLAIM_TRIES

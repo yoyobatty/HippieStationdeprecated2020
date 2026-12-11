@@ -38,6 +38,11 @@
 #define BOT_SM_DISPENSER_EXTRA 10
 /// The crystal's power from which it counts as lit, the emitters' work (it sits at 1 to 10 from roundstart).
 #define BOT_SM_LIT_POWER 100
+/// Nitrogen in the gas round a crystal that's been lit, as a share, under which its coolant is going (sm_crystal_in_trouble()). A crystal
+/// that held never read under 70% in 1,666 readings over the night batches. The four that delaminated read 0 to 60%.
+#define BOT_SM_COOLANT_LOW 0.6
+/// Gas round the crystal under which there's too little to read the nitrogen off.
+#define BOT_SM_COOLANT_MIN_MOLES 5
 /// Loop pumps that have to be running for the cooling to count as up.
 #define BOT_SM_LOOP_PUMPS_NEEDED 2
 /// The wait before an engineer tries a part of the crystal's setup it gave up on again, in deciseconds: this much, times the number of
@@ -244,7 +249,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 
 /// The next emitter to fire, if the loop's ready and the crystal's whole and fewer than BOT_SM_EMITTERS_NEEDED are firing.
 /datum/bot_brain/proc/sm_emitter_to_fire(obj/machinery/power/supermatter_crystal/S)
-	if(!engine_room_ready(S) || sm_crystal_failing()) //not into a crystal that's losing integrity: sm_emitter_to_stop()
+	if(!engine_room_ready(S) || sm_crystal_in_trouble(S)) //not into a crystal in trouble: sm_emitter_to_stop()
 		return null
 	var/firing = 0
 	var/obj/machinery/power/emitter/anchored/next
@@ -274,12 +279,23 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 /datum/bot_brain/proc/sm_crystal_in_trouble(obj/machinery/power/supermatter_crystal/S)
 	if(sm_crystal_failing())
 		return TRUE
+	// Its coolant going, as the monitor shows it. Space dust broke MetaStation's loop four times in about a hundred shifts. Nobody saw it
+	// until its pipes burst at 6,000 K a few minutes on, and by then it was losing integrity and went a minute later, every time.
+	if(S?.has_been_powered && sm_coolant_low(S))
+		return TRUE
 	if(!S || S.power < BOT_SM_LIT_POWER)
 		return FALSE
 	for(var/obj/machinery/atmospherics/components/binary/pump/P as anything in bot_instances_of(/obj/machinery/atmospherics/components/binary/pump))
 		if(!P.on && P.z == S.z && get_dist(S, P) <= BOT_SM_REACH && sm_loop_pump(P))
 			return TRUE
 	return FALSE
+
+/// The gas round the crystal with its nitrogen mostly gone.
+/datum/bot_brain/proc/sm_coolant_low(obj/machinery/power/supermatter_crystal/S)
+	var/turf/T = get_turf(S)
+	var/datum/gas_mixture/air = T?.return_air()
+	var/total = air?.total_moles()
+	return total >= BOT_SM_COOLANT_MIN_MOLES && air.moles[/datum/gas/nitrogen] / total < BOT_SM_COOLANT_LOW
 
 /// When somebody last set the chamber's air alarm cycling for a failing crystal.
 GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
@@ -583,7 +599,8 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 		if(E.active) //only ever picked while it's firing to stop it (sm_emitter_to_stop())
 			bot.telemetry_ui_action(E, "switch off")
 			bot.switch_emitter(E, FALSE) //bot_hazards.dm: as a player's click, logged with their name
-			bot_log(bot, "switched off [E]: the crystal's losing integrity")
+			var/obj/machinery/power/supermatter_crystal/crystal = bot.station_crystal()
+			bot_log(bot, "switched off [E]: [bot.sm_crystal_failing() ? "the crystal's losing integrity" : (crystal && bot.sm_coolant_low(crystal) ? "the crystal's coolant is going" : "its loop is down")]")
 			bot_tally("emitters off for the crystal")
 			return GOAL_STEP_SUCCESS
 		var/obj/machinery/power/supermatter_crystal/S = bot.station_crystal()

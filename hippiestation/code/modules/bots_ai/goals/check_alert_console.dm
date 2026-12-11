@@ -99,7 +99,11 @@
 		if(!console_is_alerting(C))
 			continue
 		var/turf/T = get_turf(C)
-		if(!T || T.z != owner.z)
+		if(!T || T.z != owner.z || (gym_run && get_area(C) != get_area(owner)))
+			continue
+		// One it found no way to a moment ago is let be. An engineer set off for the same atmospheric alert console and found no way there
+		// over and over, another console in reach (Bot Shift night7 run10, Charlie Vasquez).
+		if(no_way_in_lately(C))
 			continue
 		var/dist = get_dist(bot_turf, C) + (bot_card_opens_area(card, get_area(C)) ? 0 : 300)
 		if(!best || dist < best_dist)

@@ -915,6 +915,88 @@
 		return BOT_GYM_FAIL
 	return bot_transcript_said("checked the station alert console") ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Charlie Vasquez (Bot Shift night7 run10): an engineer set off for an atmospheric alert console it had no way to, again and again, with
+/// another in reach. Letters: n a station alert console walled in on its own.
+/datum/bot_scenario/cold_room_alarm/console_walled_in
+	name = "fire alarms: an alert console it found no way to is let be, and the engineer reads the other one"
+	desc = "Two consoles show the cold room's fire alarm: one near but walled in, one across the open room. A station engineer may try the near one once; then it reads the one across the room."
+	job = "Station Engineer"
+	max_goal_attempts = 6
+	layout = list(
+		"#############",
+		"#n#.........#",
+		"###.........#",
+		"#B.........A#",
+		"#############",
+		"#qq##########",
+		"#############")
+	var/obj/machinery/computer/station_alert/near
+
+/datum/bot_scenario/cold_room_alarm/console_walled_in/build_tile(turf/T, char)
+	if(char == "n")
+		near = place(char, new /obj/machinery/computer/station_alert(T))
+		return
+	return ..()
+
+/datum/bot_scenario/cold_room_alarm/console_walled_in/post_spawn()
+	..()
+	var/obj/item/card/id/card = bot.wear_id
+	if(istype(card))
+		card.access = list(ACCESS_ENGINE, ACCESS_ENGINE_EQUIP)
+		card.assignment = "Station Engineer"
+
+/datum/bot_scenario/cold_room_alarm/console_walled_in/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/tries = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/check_alert_console"))
+			tries++
+	if(tries > 1)
+		fail_reason = "set off for the walled-in console [tries] times"
+		return BOT_GYM_FAIL
+	return bot_transcript_said("checked the station alert console") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// The fire rule of note_no_way_in() (bot_movement.dm). With flames about, "no way there" rests only twenty seconds. Charlie Vasquez went
+/// for the same console every twenty seconds for five minutes while a fire burned on. A second no-way soon after the first rests longer,
+/// and a third longer again.
+/datum/bot_scenario/cold_room_alarm/console_walled_in/fire
+	name = "fire alarms: with a fire about, each no-way to the same console soon after the last rests longer, not twenty seconds every time"
+	desc = "The walled-in console, a fire marked beside it. Its no-way noted three times running, the last rest run out each time: 20 s, then 40, then 80."
+	time_limit = 5 SECONDS
+	layout = list(
+		"#############",
+		"#n#.........#",
+		"###.........#",
+		"#B..........#",
+		"#############",
+		"#qq##########",
+		"#############")
+
+/datum/bot_scenario/cold_room_alarm/console_walled_in/fire/issue_goal()
+	return
+
+/datum/bot_scenario/cold_room_alarm/console_walled_in/fire/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/fire = get_step(near, EAST)
+	var/key = brain.no_way_key(near)
+	var/list/rests = list()
+	for(var/i in 1 to 3)
+		GLOB.bot_hazard_turfs[fire] = 3 //BOT_HAZARD_FIRE (bot_hazards.dm)
+		brain.note_no_way_in(near)
+		rests += round((LAZYACCESS(brain.no_way_into, key) - world.time) / 10)
+		LAZYSET(brain.no_way_into, key, world.time - 1) //run out a moment ago
+	GLOB.bot_hazard_turfs -= fire
+	log_line("rests after each no-way: [jointext(rests, ", ")] s")
+	if(rests[1] != 20)
+		fail_reason = "SETUP: the first rest was [rests[1]] s, not the fire's 20"
+		return BOT_GYM_FAIL
+	if(rests[2] <= rests[1] || rests[3] <= rests[2])
+		fail_reason = "rests of [jointext(rests, ", ")] s: no longer each time"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // Bot Shift night28 crew 120 (2026-12-05): the Kitchen Cold Room's alarm (kitchen_cold_room: severe above 0 C) read a warm tile at round
 // start, and three engineers broke into the kitchen one after another to set it scrubbing, which does nothing for warm air; two were
 // shut in there (goals/respond_to_contamination.dm bot_alarm_only_temperature()). Letters: a the cold room's air alarm.

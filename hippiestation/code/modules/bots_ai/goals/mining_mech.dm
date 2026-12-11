@@ -634,6 +634,7 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 	var/obj/lifted
 	var/turf/set_down_at
 	var/lift_tries = 0
+	var/park_drives = 0
 
 /datum/bot_goal/mech_unload/resolve_target(datum/bot_brain/bot)
 	..()
@@ -718,6 +719,13 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 				lifted = null
 				return step.again(bot, 1)
 			var/turf/charger = bot_mech_on_charger(mech) ? get_turf(mech) : bot_mech_charger_near(mech, pilot = bot)
+			// With no charger to get to, it drives off the input and the tiles beside it before it gets out. Parked beside it, it shut the
+			// input in (Bot Shift night7 run12, Devon Whitfield).
+			if(!charger && bot_box_beside(get_turf(mech), input) && ++park_drives <= 20)
+				var/turf/aside = bot_ore_box_spot(get_turf(mech), input)
+				if(aside && drive_to(bot, aside))
+					return step.again(bot, 5)
+				no_way = FALSE
 			if(!charger || bot_mech_on_charger(mech))
 				bot.climb_out_of_mech()
 				bot_log(bot, "MECH: [mech] parked[charger ? " on the charger" : " (no charger free that I can get to)"], cell [round(bot_mech_cell_share(mech) * 100)]%")

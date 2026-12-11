@@ -353,7 +353,7 @@ GLOBAL_LIST_INIT(bot_claim_words, list("on it", "i'm on it", "im on it", "i got 
 		return TRUE
 	if(!idle_since)
 		idle_since = world.time
-	if(world.time - idle_since > 10 SECONDS)
+	if(world.time - idle_since > 10 SECONDS && H.health > 0) //in crit the next epinephrine's half a minute off, and it waits for it
 		return FALSE
 	wait_for = 20
 	return TRUE

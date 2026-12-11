@@ -40,6 +40,39 @@
 		return BOT_GYM_PENDING
 	return BOT_GYM_PASS
 
+/// Out on a trip to a ruin, it doesn't put the trip down for a body. Widderwise dropped its flight home from a space ruin to carry a body
+/// there, found no way to, strolled out and drifted in space till its tank ran out (Bot Shift night8 run1).
+/datum/bot_scenario/body_found/officer_busy/ruin_trip
+	name = "bodies: an officer on its way to a ruin comes across a body, it goes on with the trip"
+	desc = "As the officer on an errand who comes across a body, but the errand is a trip out to a ruin. A ruin trip is its way back too, so it doesn't drop it for the body. It goes on till the trip ends by itself."
+	var/obj/effect/landmark/ruin/ruin_mark
+
+/datum/bot_scenario/body_found/officer_busy/ruin_trip/make_goal()
+	ruin_mark = new(first_marker("G"))
+	return new /datum/bot_goal/explore_ruin(ruin_mark)
+
+/datum/bot_scenario/body_found/officer_busy/ruin_trip/post_spawn()
+	..()
+	brain.pursuit = BOT_PURSUIT_EXPLORE //out exploring, as on shift (explore_time_up() ends the trip otherwise)
+
+/datum/bot_scenario/body_found/officer_busy/ruin_trip/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(get_dist(bot, body) <= 4)
+		brain.look_round_the_room()
+	if(bot_transcript_said("dropping /datum/bot_goal/explore_ruin - bringing"))
+		fail_reason = "put the ruin trip down for the body"
+		return BOT_GYM_FAIL
+	// The trip over by itself, the body seen on the way. The walk gives up in an arena now and then, which is fine here.
+	if(get_dist(bot, first_marker("G")) <= 1 || bot_transcript_said("giving up on /datum/bot_goal/explore_ruin"))
+		return bot_transcript_said("dead in") ? BOT_GYM_PASS : BOT_GYM_PENDING
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/body_found/officer_busy/ruin_trip/release_run()
+	if(!QDELETED(ruin_mark))
+		qdel(ruin_mark)
+	return ..()
+
 /// As the officer above, with the path finder as busy as in a full gym: every one of its slots held for five seconds from when the officer
 /// first sees the body. In the night's tenth full gym the way to the body took two and a half seconds to work out, and the officer walked
 /// on to the end of its errand meanwhile (see_to_body()). The slots are the whole server's, so it runs on its own.

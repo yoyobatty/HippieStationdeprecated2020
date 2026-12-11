@@ -683,7 +683,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 
 /datum/bot_goal/print_design/resolve_target(datum/bot_brain/bot)
 	var/obj/machinery/rnd/production/L = target
-	if(QDELETED(L) || L.busy)
+	if(QDELETED(L) || L.busy || (L.stat & (BROKEN|NOPOWER))) //no walk over to one that can't print
 		target = null
 
 /datum/bot_goal/print_design/get_strategies(datum/bot_brain/bot)
@@ -749,7 +749,12 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /datum/bot_step/paced/print_design/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/print_design/G = bot.current_goal
 	var/obj/machinery/rnd/production/L = G?.target
-	if(!istype(G) || !istype(L) || QDELETED(L) || (L.stat & (BROKEN|NOPOWER)))
+	if(!istype(G) || !istype(L) || QDELETED(L))
+		return FALSE
+	// Said, as the lathe that wouldn't print is. A Roboticist walked to Robotics' circuit imprinter and gave the print up on arrival with
+	// nothing in the log, four times running (Bot Shift night7 run4, Sam Delacroix).
+	if(L.stat & (BROKEN|NOPOWER))
+		bot_log(bot, "[L] is [(L.stat & BROKEN) ? "broken" : "out of power"] - can't print [G.design.name]")
 		return FALSE
 	if(started)
 		if(bot_prints_waiting(L, G.design.build_path) >= G.amount)
@@ -758,6 +763,7 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 		wait_for = 10
 		return waited < BOT_RND_PRINT_WAIT //watching it print
 	if(!bot.owner.Adjacent(L))
+		bot_log(bot, "not beside [L] at [bot_coord(get_turf(bot.owner))] - can't print [G.design.name]")
 		return FALSE
 	// Somebody else's print going: its turn after, as anybody waits at a lathe. It gave up at once, and two scientists handing out at
 	// the Science protolathe took it in turns to find it busy and give up, four times each (Bot Shift ev1204 run6, Parker Osei, Morgan Vance).
@@ -1355,12 +1361,16 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 /datum/bot_goal/fit_upgrades
 	var/chain_duty = /datum/bot_duty/rnd_bench
 
-/// Its department's own techfab or lathe, powered and stocked from the silo, if it's got one that works without a console.
+/// Its department's own techfab or lathe, powered and stocked from the silo, if it's got one that works without a console. It has to print
+/// what a protolathe does, like parts, cells and the RPED. A Roboticist sent to Robotics' circuit imprinter for a matter bin was refused
+/// by it four times running (Bot Shift night7 run4, Sam Delacroix).
 /datum/bot_brain/proc/department_fabricator()
 	var/obj/machinery/rnd/production/best
 	var/best_dist
 	for(var/obj/machinery/rnd/production/L as anything in bot_instances_of(/obj/machinery/rnd/production))
 		if(QDELETED(L) || L.z != owner.z || L.requires_console || L.panel_open || (L.stat & (BROKEN|NOPOWER)) || !L.materials?.mat_container || L.materials.on_hold())
+			continue
+		if(!(L.allowed_buildtypes & PROTOLATHE))
 			continue
 		if(gym_run ? (get_area(L) != get_area(owner)) : !is_my_department(get_area(L)))
 			continue

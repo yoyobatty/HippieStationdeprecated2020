@@ -110,6 +110,15 @@ GLOBAL_VAR_INIT(bot_colossus_hunts, world.params["bot-colossus"] == "1")
 			return M
 	return null
 
+/// A beast of Lavaland's on its feet within `range` tiles of A, on Lavaland (or in the gym).
+/datum/bot_brain/proc/beast_near(atom/A, range)
+	if(!on_lavaland() && !gym_run)
+		return null
+	for(var/mob/living/simple_animal/hostile/asteroid/M in range(range, A))
+		if(M.stat == CONSCIOUS)
+			return M
+	return null
+
 /// A look round for a boss, every few seconds on Lavaland (mind_fauna()): where it was seen is kept, and the first to see it says so.
 /// A hunter with a GPS looks at its screen now and then too: the bosses show on it as signals ("Fiery Signal"), with where they are.
 /datum/bot_brain/proc/note_megafauna()
@@ -172,13 +181,13 @@ GLOBAL_VAR_INIT(bot_colossus_hunts, world.params["bot-colossus"] == "1")
 			return pen
 	return null
 
-/// What it's short of for a drake, or null when it has it all: the accelerator with a damage mod (an apex miner goes without), something
-/// to heal with, a suit with some armour.
+/// What it's short of for a drake, or null when it has it all. That's the accelerator with a damage mod or two range mods (an apex miner
+/// goes without), something to heal with, and a suit with some armour.
 /datum/bot_brain/proc/megafauna_kit_short()
 	var/obj/item/gun/energy/kinetic_accelerator/KA = find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
 	if(!KA)
 		return "an accelerator"
-	if(!bot_ka_mods(KA, /obj/item/borg/upgrade/modkit/damage) && !is_apex())
+	if(!bot_ka_mods(KA, /obj/item/borg/upgrade/modkit/damage) && bot_ka_mods(KA, /obj/item/borg/upgrade/modkit/range) < 2 && !is_apex())
 		return "a damage mod"
 	if(!healing_pen() && !length(carried_cores()))
 		return "a medipen"
@@ -598,12 +607,32 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 
 /// Where to stand next, out of the tiles round it: out of what's coming, inside the accelerator's reach but out of the bite, and
 /// moving round it rather than straight at or away. `away` for a retreat: as far off as it can get.
+/// The last tile best_tile() picked, its danger and score, for the gym's hit report
+/datum/bot_goal/megafauna_hunt/var/last_pick
+/// The danger best_tile() last scored by, for walk_one()'s diagonal steps
+/datum/bot_goal/megafauna_hunt/var/list/last_danger
+
+/// The tile a diagonal step from `here` to T goes by, whichever of the two has less coming at it. Null for a straight step, or when it can go
+/// by neither. Move() goes by the north or south one whenever it can, and miners side-stepping a colossus volley were hit on that tile on the
+/// way, with their own tile and the one they picked both clear (all 28 hits in a colossus gym run, 2026-12-11).
+/datum/bot_goal/megafauna_hunt/proc/step_by(turf/here, turf/T, list/danger)
+	if(!here || !T || here.x == T.x || here.y == T.y)
+		return null
+	var/turf/ns = locate(here.x, T.y, here.z)
+	var/turf/ew = locate(T.x, here.y, here.z)
+	var/ns_ok = ns && !ns.density && !is_blocked_turf(ns, TRUE) && !bot_turf_is_deadly(ns)
+	var/ew_ok = ew && !ew.density && !is_blocked_turf(ew, TRUE) && !bot_turf_is_deadly(ew)
+	if(ns_ok && (!ew_ok || (danger[ns] || 0) <= (danger[ew] || 0)))
+		return ns
+	return ew_ok ? ew : null
+
 /datum/bot_goal/megafauna_hunt/proc/best_tile(datum/bot_brain/bot, list/danger, reach, away = FALSE)
 	var/mob/living/carbon/human/H = bot.owner
 	var/turf/here = get_turf(H)
 	var/turf/best
 	var/best_score
 	var/swooping = boss_aloft()
+	last_danger = danger
 	// The swoop's red circle: out of it the shortest way, every tile of it as bad as the next, so by how far from its middle
 	var/list/circles = list()
 	var/list/safes = list()
@@ -618,6 +647,12 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		if(T != here && (is_blocked_turf(T, TRUE) || bot_turf_is_deadly(T) || isspaceturf(T)))
 			continue
 		var/score = -(danger[T] || 0)
+		// A diagonal step goes by one of the tiles beside it, and what's coming there counts too
+		var/turf/by = step_by(here, T, danger)
+		if(by)
+			score -= danger[by] || 0
+		else if(T.x != here.x && T.y != here.y)
+			continue
 		for(var/turf/middle in circles)
 			score += min(get_dist(T, middle), 3) * 60
 		// The fire arena's safe tiles: onto the nearest, the way there scored by how close it gets
@@ -652,6 +687,8 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		if(isnull(best_score) || score > best_score)
 			best = T
 			best_score = score
+	if(best)
+		last_pick = "[best.x],[best.y] danger [danger[best] || 0] here [danger[here] || 0] score [best_score] bolts [bolts_up] at [world.time]"
 	return best
 
 /// One step to `T` at a walk the bot can actually make
@@ -661,7 +698,13 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	if(!T || T == here || world.time < next_move || H.incapacitated())
 		return FALSE
 	bot.stop_pursuit()
-	H.Move(T, get_dir(here, T))
+	var/turf/by = last_danger ? step_by(here, T, last_danger) : null
+	if(by && by.x == T.x)
+		// Move() only goes by the east or west tile when the other one is shut. This one goes a step at a time.
+		if(H.Move(by, get_dir(here, by)) && get_turf(H) == by)
+			H.Move(T, get_dir(by, T))
+	else
+		H.Move(T, get_dir(here, T))
 	next_move = world.time + max(H.movement_delay(), 1)
 	return get_turf(H) != here
 

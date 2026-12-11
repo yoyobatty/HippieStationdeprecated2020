@@ -1014,6 +1014,52 @@
 	log_line("SWEEP breeding a perennial: watermelons scored [start] -> [best] in [gens] generations")
 	return BOT_GYM_PASS
 
+/// Jude Marlowe (Bot Shift night7 run3): a harvest of tower-cap logs stayed on the floor by the trays with no room on the botanist for it, and
+/// the selection left one tray after another out of the line, four give-ups in eight minutes.
+/datum/bot_scenario/botany/bm2/lot_on_the_floor
+	name = "bm2 botany: a line's harvest left on the floor by the trays is picked up and put through the extractor, not left out"
+	desc = "A tower cap line with two trays read and harvested, their logs on the floor beside them and none on the botanist. It picks them up and makes its selection at the seed extractor."
+	layout = list(
+		"###########",
+		"#B........#",
+		"#.H...H...#",
+		"#.........#",
+		"#....Z....#",
+		"###########")
+	time_limit = 60 SECONDS
+	var/datum/botany_line/line
+
+/datum/bot_scenario/botany/bm2/lot_on_the_floor/post_spawn()
+	..()
+	pack(/obj/item/plant_analyzer)
+	begin_line(/obj/item/seeds/tower, "potency", 2, 2)
+	line = brain.botany_line
+	if(!line)
+		return
+	line.trays = tray_list()
+	var/potency = 30
+	for(var/obj/machinery/hydroponics/H in line.trays)
+		H.myseed = null
+		var/list/lot = list()
+		for(var/i in 1 to 4)
+			lot += new /obj/item/grown/log(get_step(H, SOUTH))
+		line.lots[H] = lot
+		line.scans[H] = list("potency" = potency, "yield" = 4, "production" = 1, "endurance" = 50, "lifespan" = 25)
+		potency += 10
+	line.first_lot_at = world.time
+
+/datum/bot_scenario/botany/bm2/lot_on_the_floor/botany_check()
+	if(!line)
+		fail_reason = "SETUP: no line"
+		return BOT_GYM_FAIL
+	for(var/l in transcript)
+		if(findtext(l, "giving up on /datum/bot_goal/botany_project_errand/breed_select") || findtext(l, "leaving that tray out"))
+			fail_reason = "left the harvest on the floor out of the selection"
+			return BOT_GYM_FAIL
+	if(line.generation >= 1)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
 /datum/bot_scenario/botany/bm2/show_off_line
 	name = "bm2 botany: a finished line is put on the counter and announced"
 	desc = "A one-generation line on wheat: the generation is picked from, the last crop goes in on Robust Harvest, is harvested and picked from, and the best of it is left on the Hydroponics counter with the radio told how far it came."

@@ -237,6 +237,13 @@
 		return
 	LAZYSET(bot.upgrade_blocked, target, world.time + BOT_APC_GIVE_UP_REST) // often a lathe fire under it: unreachable ones are left out when the round's planned
 	LAZYREMOVE(bot.apc_round, target) //null outside a planned round: "null -= APC" threw on every give-up, 40 times a shift (Bot Shift mfboss3 run, 2026-12-09)
+	// If it can't get to the RPED, the whole round waits along with this APC. An engineer tried six APCs one after another for twelve
+	// minutes with the RPED out of reach for every one of them (Bot Shift night7 run2, Dana Petrov).
+	var/obj/item/storage/part_replacer/rped = bot.find_rped()
+	if(rped && isturf(rped.loc) && bot.no_way_in_lately(rped))
+		bot_log(bot, "APC cells: no way to [rped] - the round waits")
+		bot.apc_round = null
+		bot.apc_blocked_until = max(bot.apc_blocked_until, world.time + BOT_RPED_UNREACHABLE_REST)
 
 /// A tool of a kind on the bot, fetched if it hasn't one.
 /datum/bot_step/take_tool

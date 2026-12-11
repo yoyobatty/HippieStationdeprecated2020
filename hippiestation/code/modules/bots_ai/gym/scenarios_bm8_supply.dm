@@ -113,6 +113,35 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+/// Corey Ishikawa's death (Bot Shift night7 run3): it drilled away from a tendril's two goliaths and raided the tendril the moment it was through.
+/datum/bot_scenario/miner_tendril_after_first_load/not_after_running
+	name = "supply: a miner that's just run from the fauna doesn't take on a tendril straight after"
+	desc = "As the bold miner by a goliath tendril with a load handed in, but it ran from the fauna a few seconds ago: the tendril duty starts nothing. A couple of minutes on, it goes for the tendril."
+
+/datum/bot_scenario/miner_tendril_after_first_load/not_after_running/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 3 SECONDS || brain.state != BOT_STATE_WANDER || brain.current_goal)
+		return BOT_GYM_PENDING
+	if(phase)
+		return BOT_GYM_PENDING
+	phase = 1
+	var/datum/bot_duty/tendril_raid/duty = bot_duty_of(/datum/bot_duty/tendril_raid)
+	brain.ores_delivered = 50
+	brain.next_run_for_it = world.time + 2 SECONDS //what fight_fauna() sets as it runs
+	var/started = duty.try_start(brain)
+	log_line("the tendril round just after a run: [started ? "started [brain.current_goal?.type]" : "nothing"]")
+	if(started || brain.current_goal)
+		fail_reason = "went for the tendril just after running from the fauna"
+		return BOT_GYM_FAIL
+	brain.next_run_for_it = world.time - 2 MINUTES
+	started = duty.try_start(brain)
+	log_line("the tendril round a couple of minutes on: [started ? "started [brain.current_goal?.type]" : "nothing"]")
+	if(!started || !brain.current_goal)
+		fail_reason = "a couple of minutes on it still didn't go for the tendril"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // A mask taken off to eat goes back on (goals/eat_and_drink.dm cover_mouth_again()) and a miner with none gets one (goals/mining.dm)
 // ---------------------------------------------------------------------------------------------
@@ -326,6 +355,78 @@
 		fail_reason = "the second miss in a row rested no longer than the first ([round(second_rest / 10)] s against [round(first_rest / 10)] s)"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Reese Tanaka (Bot Shift night7 run9): a space trip given up out there, and the next one set off five seconds after it got aboard.
+/datum/bot_scenario/ruin_missed_rests/given_up
+	name = "exploring: a space trip given up puts the next one off, as a missed one does"
+	desc = "A trip that got out and was given up, the bot back aboard: the explore duty is held off for minutes."
+
+/datum/bot_scenario/ruin_missed_rests/given_up/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 3 SECONDS || brain.state == BOT_STATE_GOAL || brain.current_goal)
+		return BOT_GYM_PENDING
+	brain.explore_blocked_until = 0
+	var/datum/bot_goal/explore_ruin/space/trip = new(ruin)
+	trip.home_z = bot.z
+	trip.on_give_up(brain)
+	var/rest = brain.explore_blocked_until - world.time
+	log_line("a trip given up: the explore duty rests [round(rest / 10)] s")
+	if(rest < 2 MINUTES)
+		fail_reason = "a trip given up set the next one off at once (rest [round(rest / 10)] s)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// The same doctor, adrift with no way to EVA, gave the way home up three times in one tick and called for help. Letters: s space along
+/// the wall (crossable without a jetpack), h where it set out from, behind a Captain's door; the floor beyond the space is open to it.
+/datum/bot_scenario/space_home_locked
+	name = "exploring: adrift with no way to where it set out from, it gets aboard on the way first"
+	desc = "Out on space tiles along a wall, the way home through a door it can't open, open floor between. It gets aboard on that floor rather than giving the way back up."
+	job = "Medical Doctor"
+	time_limit = 20 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"############",
+		"#Bss...D..h#",
+		"############")
+	var/datum/bot_goal/space_return/back
+
+/datum/bot_scenario/space_home_locked/setup()
+	for(var/turf/T in markers["s"])
+		T.ChangeTurf(/turf/open/space/basic)
+	for(var/obj/machinery/door/airlock/A in placed["D"])
+		A.req_access = list(ACCESS_CAPTAIN)
+
+/datum/bot_scenario/space_home_locked/post_spawn()
+	..()
+	var/turf/T = get_turf(bot)
+	T.ChangeTurf(/turf/open/space/basic)
+	// Suited, with a jetpack going, as it was out there
+	for(var/obj/item/I in list(bot.wear_suit, bot.head, bot.back, bot.wear_mask))
+		qdel(I)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space/eva(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space/eva(bot), ITEM_SLOT_HEAD)
+	var/obj/item/tank/jetpack/oxygen/J = new(bot)
+	bot.equip_to_slot_or_del(J, ITEM_SLOT_BACK)
+	J.turn_on(bot)
+
+/datum/bot_scenario/space_home_locked/make_goal()
+	back = new
+	back.home_z = bot.z
+	back.set_out_from = first_marker("h")
+	return back
+
+/datum/bot_scenario/space_home_locked/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("stuck out in space"))
+		fail_reason = "called for help, adrift"
+		return BOT_GYM_FAIL
+	var/turf/T = get_turf(bot)
+	if(!isspaceturf(T) && bot_transcript_said("goal /datum/bot_goal/space_return succeeded"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
 
 // ---------------------------------------------------------------------------------------------
 // A miner raids a tendril it has seen, not one it can't know is there (goals/necropolis.dm tendril_to_raid())

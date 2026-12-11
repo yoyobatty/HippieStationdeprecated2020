@@ -579,6 +579,9 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	if(QDELETED(attacker) || attacker.stat == DEAD)
 		disengage_combat("they're down")
 		return
+	// Getting into its jaunt tunnel (step_into_jaunt(), bot_fighting.dm). It got the accelerator back out to shoot a skull instead.
+	if(jaunt_open())
+		return
 	// The death trap set (goals/sabotage_deathtrap.dm): somebody it's put down goes in a bin alive, not finished on the floor
 	if(deathtrap_ready && ishuman(attacker) && try_deathtrap_on(attacker))
 		return
@@ -1364,6 +1367,10 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 			return TRUE
 	return FALSE
 
+/// How far a stroll on Lavaland keeps from a beast on its feet. A miner with no ore in reach strolled to a tile beside a goliath, shot it once,
+/// strolled off and back to two tiles from it, and it beat the miner to death (Bot Shift night8 run6, Riley Osei).
+#define BOT_STROLL_BEAST_CLEAR 5
+
 /// Picks the next stroll destination and sets off, or when the candidates have run out waits a while before the next try, longer the
 /// more times running that has happened (a prisoner in a cell with no way out was 1,073 route searches in one shift).
 /datum/bot_brain/proc/try_next_wander_candidate()
@@ -1394,7 +1401,7 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	// (Bot Shift watch6, twelve shifts).
 	if(is_shut_in() && LAZYACCESS(shut_in_region, get_turf(owner)) && length(shut_in_region) > 1)
 		var/turf/inside = pick(shut_in_region)
-		if(inside == get_turf(owner) || inside == failed_wander_spot || !is_wanderable_turf(inside, TRUE) || kept_out_of(inside) || boss_near(inside, 12))
+		if(inside == get_turf(owner) || inside == failed_wander_spot || !is_wanderable_turf(inside, TRUE) || kept_out_of(inside) || boss_near(inside, 12) || beast_near(inside, BOT_STROLL_BEAST_CLEAR))
 			try_next_wander_candidate()
 			return
 		bot_log(src, "wandering to [inside] @ [bot_coord(inside)] ([get_area_name(inside)]), shut in here")
@@ -1411,7 +1418,7 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 		var/turf/spot
 		for(var/i in 1 to 8) //no route searched for these: a few looks at once, not a pick of the twelve each
 			var/turf/T = pick(pocket)
-			if(T != get_turf(owner) && T != failed_wander_spot && is_wanderable_turf(T, TRUE) && !kept_out_of(T) && wander_area_ok(get_area(T)) && !known_out_of_reach(T) && !boss_near(T, 12))
+			if(T != get_turf(owner) && T != failed_wander_spot && is_wanderable_turf(T, TRUE) && !kept_out_of(T) && wander_area_ok(get_area(T)) && !known_out_of_reach(T) && !boss_near(T, 12) && !beast_near(T, BOT_STROLL_BEAST_CLEAR))
 				spot = T
 				break
 		if(!spot)
@@ -1431,7 +1438,7 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 			T = pick_local_destination()
 		// Nor anywhere near a boss on its feet. A miner idling on Lavaland strolled into the hierophant's arena not long after calling it in
 		// on the radio ("Keep clear."), and the hierophant killed it there (Bot Shift night4 run4, Ray Dubois).
-		if(kept_out_of(T) || (T && (known_out_of_reach(T) || boss_near(T, 12))))
+		if(kept_out_of(T) || (T && (known_out_of_reach(T) || boss_near(T, 12) || beast_near(T, BOT_STROLL_BEAST_CLEAR))))
 			T = null
 		if(T)
 			break

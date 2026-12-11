@@ -1436,3 +1436,72 @@
 		fail_reason = "never went for its old body (nothing tested)"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
+
+/// Wren Gallagher (Bot Shift night7 run8): a medic dragged the fresh clone out of Cloning while it took its things back off its old body, and
+/// it went on taking them off and dropping them on the floor there, PDA and ID too.
+/datum/bot_scenario/duty/reclaim_dragged_off
+	name = "cloned: pulled away from its old body partway through taking its things back, it leaves the rest on the body and comes back for them"
+	desc = "A naked clone beside its old body (jumpsuit, shoes, gloves, backpack, ID). After the first thing is back on, it's moved five tiles off, as a medic dragging it away would. It comes back and takes the rest, the ID that fell when the jumpsuit came off too."
+	duty_type = /datum/bot_duty/reclaim_belongings
+	job = "Assistant"
+	time_limit = 30 SECONDS
+	layout = list(
+		"###########",
+		"#Bk.......#",
+		"###########")
+	var/mob/living/carbon/human/body
+	var/list/things
+	var/dragged = FALSE
+	var/next_rerun = 0
+
+/datum/bot_scenario/duty/reclaim_dragged_off/setup()
+	body = stand_in(first_marker("k"), "Old Body")
+	for(var/obj/item/I in body.get_equipped_items(TRUE)) //the gym outfit off, its own things on
+		qdel(I)
+	things = list(
+		new /obj/item/clothing/under/color/grey(body),
+		new /obj/item/clothing/shoes/sneakers/black(body),
+		new /obj/item/clothing/gloves/color/black(body),
+		new /obj/item/storage/backpack(body),
+		new /obj/item/card/id(body))
+	body.equip_to_slot_or_del(things[1], ITEM_SLOT_ICLOTHING)
+	body.equip_to_slot_or_del(things[2], ITEM_SLOT_FEET)
+	body.equip_to_slot_or_del(things[3], ITEM_SLOT_GLOVES)
+	body.equip_to_slot_or_del(things[4], ITEM_SLOT_BACK)
+	body.equip_to_slot_or_del(things[5], ITEM_SLOT_ID)
+
+/datum/bot_scenario/duty/reclaim_dragged_off/post_spawn()
+	..()
+	for(var/obj/item/I in bot.get_equipped_items(TRUE)) //fresh out of the cloner
+		qdel(I)
+	brain.old_body = body
+	brain.reclaim_tries = 0
+	brain.next_reclaim_time = 0
+
+/datum/bot_scenario/duty/reclaim_dragged_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/back = 0
+	for(var/obj/item/I in things)
+		if(I in bot.GetAllContents())
+			back++
+	if(back && !dragged)
+		dragged = TRUE
+		var/turf/T = locate(bot.x + 5, bot.y, bot.z)
+		bot.forceMove(T)
+		log_line("dragged off to [bot_coord(T)] with [back] thing\s back")
+	if(back == length(things))
+		return BOT_GYM_PASS
+	if(dragged && !brain.current_goal && world.time >= next_rerun) //the 45 s between goes, run out
+		next_rerun = world.time + 3 SECONDS
+		brain.next_reclaim_time = 0
+		brain.give_up_rests = null
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/reclaim_dragged_off/on_timeout()
+	var/list/where = list()
+	for(var/obj/item/I in things)
+		if(!(I in bot.GetAllContents()))
+			where += "[I] [I.loc == body ? "on the body" : (isturf(I.loc) ? "on the floor" : "in [I.loc]")]"
+	fail_reason = "didn't get it all back: [english_list(where)]"
+	return BOT_GYM_FAIL

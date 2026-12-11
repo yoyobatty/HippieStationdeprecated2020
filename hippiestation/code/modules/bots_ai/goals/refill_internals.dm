@@ -28,6 +28,9 @@
 #define BOT_TANK_BREATHABLE_O2 0.15
 /// Oxygen in a canister's gas, as a share, from which it's a canister of oxygen to fill a tank from (canister_holds_oxygen()).
 #define BOT_CANISTER_PURE_O2 0.9
+/// Plasma in a canister's or tank's gas, as a share, past which it isn't fit to breathe (canister_holds_oxygen(), bot_tank_breathable()).
+/// From a tank at its usual 16 kPa, 0.2% is already over the lungs' plasma limit.
+#define BOT_BREATH_PLASMA_TRACE 0.002
 /// A canister that failed it, or a search that found none, is let alone this long (find_oxygen_canister(), try_refill_internals_round()).
 #define BOT_CANISTER_RETRY_MIN (2 MINUTES)
 #define BOT_CANISTER_RETRY_MAX (3 MINUTES)
@@ -60,10 +63,12 @@
 /// on (datum_pipeline.dm), and the oxygen one in the Toxins Mixing Lab had been the scientists' feed for a plasma burn: an Atmospheric Technician
 /// filled his emergency tank from it, put it on, and died eighteen seconds later of toxin and suffocation with the tank at 456 kPa (Bot Shift
 /// fin1205b run10, Kit Brannigan). A player reads the gas off the canister before he fills a tank from one that isn't his own.
+/// It can be 90% oxygen and still kill. That same port was fed plasma and then the oxygen canister went on it, and the tank filled from that
+/// one choked an Atmospheric Technician in a hardsuit with toxin 37 (Bot Shift night8 run6, Pat Holloway).
 /datum/bot_brain/proc/canister_holds_oxygen(obj/machinery/portable_atmospherics/canister/C)
 	var/datum/gas_mixture/air = C.air_contents
 	var/total = air?.total_moles()
-	return total && air.moles[/datum/gas/oxygen] / total >= BOT_CANISTER_PURE_O2
+	return total && air.moles[/datum/gas/oxygen] / total >= BOT_CANISTER_PURE_O2 && air.moles[/datum/gas/plasma] / total <= BOT_BREATH_PLASMA_TRACE
 
 // "if it's a viable thing to do" - a bot has no business pulling its own tank out of
 // commission (and briefly breathing nothing at all - internal gets nulled the instant
@@ -574,7 +579,7 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 /proc/bot_tank_breathable(obj/item/tank/T)
 	var/datum/gas_mixture/A = T?.air_contents
 	var/total = A?.total_moles()
-	return total && A.moles[/datum/gas/oxygen] / total >= BOT_TANK_BREATHABLE_O2
+	return total && A.moles[/datum/gas/oxygen] / total >= BOT_TANK_BREATHABLE_O2 && A.moles[/datum/gas/plasma] / total <= BOT_BREATH_PLASMA_TRACE
 
 /// Anybody at all, where they can't breathe: the mask and the emergency tank out of the survival box, valve open while they get out, and
 /// shut again once they can breathe. Only the jobs that go out into space used to: officers, an assistant and a doctor suffocated in a

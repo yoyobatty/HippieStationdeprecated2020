@@ -100,6 +100,10 @@
 	/// A boss it shouldn't take on as it's kitted: passed when it's left alone (bot_huntable_megafauna())
 	var/leaves_it = FALSE
 	var/list/watched_bolts = list()
+	/// The bot's last three steps, "x,y@time", for the hit report
+	var/list/steps_seen = list()
+	/// The bot's health at the last tick watch_bolts() looked
+	var/health_at_tick
 	var/list/bolt_flight = list(0, 0)
 	var/next_note = 0
 	var/retreated_at = 0
@@ -154,6 +158,23 @@
 	brain.nerve = 0.8
 	brain.skill_override = 0.7
 	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(bot_moved))
+	INVOKE_ASYNC(src, PROC_REF(watch_bolts))
+
+/// Every tick, the bolts near the bot. check() looks once a second, and a bolt from five tiles gets there in under half of one. Most hits
+/// went unnoted.
+/datum/bot_scenario/duty/drake_hunt/proc/watch_bolts()
+	while(result == BOT_GYM_PENDING && !QDELETED(bot))
+		note_bolts()
+		health_at_tick = bot.health
+		sleep(world.tick_lag)
+
+/datum/bot_scenario/duty/drake_hunt/proc/note_bolts()
+	for(var/obj/item/projectile/P in range(9, bot))
+		if(P.firer != bot && P.firer && !watched_bolts[REF(P)])
+			// Where it was at first sight, read as the hunt reads it (tile and pixel offset) and off its own path
+			var/datum/point/vector/path = P.trajectory
+			watched_bolts[REF(P)] = "[world.time] [get_dist(P, P.starting)] [P.x + P.pixel_x / world.icon_size] [P.y + P.pixel_y / world.icon_size] [path ? path.x / world.icon_size + 0.5 : 0] [path ? path.y / world.icon_size + 0.5 : 0]"
+			RegisterSignal(P, COMSIG_PARENT_QDELETING, PROC_REF(bot_shot))
 
 /// When neither has moved or been hurt since the last note: where each of them is, and what the boss is doing (a fight stood still for
 /// eight minutes at three tiles, ab r4)
@@ -178,7 +199,8 @@
 	if(secs >= 3)
 		bolt_flight[1] += sqrt((P.x - P.starting.x) ** 2 + (P.y - P.starting.y) ** 2) - text2num(w0[2])
 		bolt_flight[2] += secs
-	if(QDELETED(bot) || get_dist(P, bot) > 0)
+	// A bolt flying into the bot hits it from the tile before, so one beside it counts when the bot's just been hurt
+	if(QDELETED(bot) || get_dist(P, bot) > 1 || (get_dist(P, bot) == 1 && (isnull(health_at_tick) || bot.health >= health_at_tick)))
 		return //ended somewhere else: a wall, the far side
 	var/datum/bot_goal/megafauna_hunt/G = brain.current_goal
 	var/seen = "no hunt"
@@ -188,19 +210,39 @@
 		seen = first ? "seen [round((world.time - first) / 10, 0.05)] s ago[at_me ? ", at me [round((world.time - at_me) / 10, 0.05)] s ago" : ", never at me"]" : "never seen"
 	var/list/w = splittext(watched_bolts[REF(P)] || "0 0", " ")
 	var/flown = "watched [round((world.time - text2num(w[1])) / 10, 0.05)] s, [get_dist(P, P.starting) - text2num(w[2])] tiles in that"
-	log_line("[flown]; shot by [P] from [P.starting ? "[P.starting.x],[P.starting.y]" : "?"] angle [round(P.Angle)], bot at [bot.x],[bot.y]: [seen]")
+	var/pick = ""
+	if(istype(G) && ("last_pick" in G.vars) && G.vars["last_pick"])
+		var/stage = "?"
+		var/datum/bot_step/step_now = (brain.current_strategy && brain.current_step_index <= length(brain.current_strategy.steps)) ? brain.current_strategy.steps[brain.current_step_index] : null
+		if(step_now && ("stage" in step_now.vars))
+			stage = step_now.vars["stage"]
+		pick = "; last pick [G.vars["last_pick"]] (now [world.time]), stage [stage], walking [brain.pursuing_kind || "no"]"
+	// Whether the line the hunt would draw from where the bolt was first seen runs through the tile it hit the bot on
+	var/on_line = "?"
+	if(length(w) >= 4)
+		on_line = "no"
+		var/sx = text2num(w[3])
+		var/sy = text2num(w[4])
+		for(var/i in 0 to 48)
+			var/f = i * 0.25
+			if(round(sx + sin(P.Angle) * f + 0.5) == bot.x && round(sy + cos(P.Angle) * f + 0.5) == bot.y)
+				on_line = "yes"
+				break
+		pick += "; first seen at [w[3]],[w[4]] (path [w[5]],[w[6]]), line through me [on_line]"
+	pick += "; steps [jointext(steps_seen, " ")]"
+	log_line("[flown]; shot by [P] from [P.starting ? "[P.starting.x],[P.starting.y]" : "?"] angle [round(P.Angle)], bot at [bot.x],[bot.y]: [seen][pick]")
 
 /datum/bot_scenario/duty/drake_hunt/proc/bot_moved()
 	SIGNAL_HANDLER
 	moves++
+	steps_seen += "[bot.x],[bot.y]@[world.time]"
+	if(length(steps_seen) > 3)
+		steps_seen.Cut(1, 2)
 
 /datum/bot_scenario/duty/drake_hunt/check()
 	// Every bolt in the air near it, watched for the one that hits (a human's bullet_act() sends no signal of its own)
 	if(!QDELETED(bot))
-		for(var/obj/item/projectile/P in range(9, bot))
-			if(P.firer != bot && P.firer && !watched_bolts[REF(P)])
-				watched_bolts[REF(P)] = "[world.time] [get_dist(P, P.starting)]"
-				RegisterSignal(P, COMSIG_PARENT_QDELETING, PROC_REF(bot_shot))
+		note_bolts()
 	if(world.time > next_note)
 		next_note = world.time + 10 SECONDS
 		log_line("[boss_name] [QDELETED(drake) ? "gone" : "[drake.health]/[drake.maxHealth][drake.stat == DEAD ? " dead" : ""]"] at [QDELETED(drake) ? "-" : get_dist(bot, drake)] tiles, bot [bot.health], [moves] moves[stuck_note()][bolt_flight[2] ? ", bolts fly [round(bolt_flight[2] / max(bolt_flight[1], 0.1), 0.01)] ds a tile ([round(bolt_flight[1])] tiles watched)" : ""]")
@@ -804,6 +846,32 @@
 		call(brain, "gear_up_from_loot")()
 	return BOT_GYM_PENDING
 
+/// Ray Dubois (Bot Shift night7 run1): the champion's hardsuit out of the chest was in its hand, the bag full, and the look between jobs set it
+/// down on the floor as no room for it, a few seconds before the miner would have put it on.
+/datum/bot_scenario/chest_hardsuit_on/kept_in_hand
+	name = "mining: a berserker hardsuit just out of a necropolis chest in its hand, the bag full, the miner keeps hold of it and puts it on"
+	desc = "As the hardsuit in the bag, but it's in the miner's hand and its bag is full, as it comes out of the chest. It isn't set down on the floor between jobs. A few seconds on, the hardsuit goes on in place of the explorer suit."
+
+/datum/bot_scenario/chest_hardsuit_on/kept_in_hand/post_spawn()
+	..()
+	if(istype(bot.back, /obj/item/storage))
+		for(var/i in 1 to 30)
+			new /obj/item/crowbar(bot.back) //made inside it, past what it holds. Now the bag's full.
+	brain.gym_tidies_hands = TRUE
+
+/datum/bot_scenario/chest_hardsuit_on/kept_in_hand/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.wear_suit == suit)
+		return BOT_GYM_PASS
+	if(isturf(suit.loc))
+		fail_reason = "set the hardsuit down at [bot_coord(suit.loc)]"
+		return BOT_GYM_FAIL
+	// The look at it a few seconds after the chest (necropolis.dm), once
+	if(world.time >= start_time + 6 SECONDS && !asked++)
+		call(brain, "gear_up_from_loot")()
+	return BOT_GYM_PENDING
+
 /// The immortality talisman out of a chest: hurt to a quarter with a goliath at it, the miner uses it and is out of the world for a while.
 /datum/bot_scenario/chest_talisman
 	name = "mining: hurt to a quarter with a goliath on it and an immortality talisman from a chest, the miner uses the talisman"
@@ -1232,6 +1300,16 @@
 	desc = "As the colossus fight with two cores, the accelerator carrying a damage mod and two range mods: it shoots from five tiles."
 	ka_mods = list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range)
 
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range3
+	name = "capstone 1, past the drake: a miner with two cores and three range mods fights a colossus from six tiles"
+	desc = "As the colossus fight with two cores, the accelerator carrying three range mods and no damage mod (a damage mod takes 30 of the 100, a range mod 25): it shoots from six tiles."
+	ka_mods = list(/obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range)
+
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range4
+	name = "capstone 1, past the drake: a miner with two cores and four range mods fights a colossus from seven tiles"
+	desc = "As the colossus fight with two cores, the accelerator carrying four range mods and no damage mod: it shoots from seven tiles."
+	ka_mods = list(/obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range)
+
 /datum/bot_scenario/duty/drake_hunt/bubblegum/cores
 	name = "capstone 1, past the drake: a geared miner with two regenerative cores fights bubblegum, off its charges, and opens its chest"
 	desc = "As the drake fight, with bubblegum at the far end of the room and two stabilized legion cores in the miner's webbing besides the two pens. It winds up and charges two tiles past the miner, sends hallucinations charging in from round it, and reaches up out of the blood under whoever stands in it. The miner keeps off the charge's line from the wind-up on, out of the blood where it can, shoots it from range, uses a core and then a pen when it's hurt, and once it's down opens its chest. Backing off alive is no failure; dying is."
@@ -1347,6 +1425,115 @@
 		"#.......................#",
 		"#.......................#",
 		"#########################")
+
+/// A jaunter that works in a gym arena (the real one won't on a reserved level) and opens on to the arena's "J" tile
+/obj/item/wormhole_jaunter/gym
+	var/turf/lands_on
+
+/obj/item/wormhole_jaunter/gym/turf_check(mob/user)
+	return TRUE
+
+/obj/item/wormhole_jaunter/gym/get_destinations(mob/user)
+	return lands_on ? list(lands_on) : list()
+
+/// Devon Whitfield's death (Bot Shift night7 run7): watchers on a miner hurt to a third, with a wormhole jaunter in its bag.
+/datum/bot_scenario/mining/goliaths_live/watchers_jaunter
+	name = "miner: hurt to 35 with three watchers on it and a jaunter in its bag, it jaunts out"
+	desc = "A miner at 35 health on open ground, three watchers after it a tile off, a wormhole jaunter in its bag. It takes the jaunter out and steps through the wormhole, and is out by the far end of the room inside ten seconds."
+	start_health = 35
+	time_limit = 10 SECONDS
+	beast_type = /mob/living/simple_animal/hostile/asteroid/basilisk/watcher
+	layout = list(
+		"###########################",
+		"#.........................#",
+		"#.........y...............#",
+		"#........By.............J.#",
+		"#.........y...............#",
+		"#.........................#",
+		"###########################")
+	var/obj/item/wormhole_jaunter/gym/jaunter
+
+/datum/bot_scenario/mining/goliaths_live/watchers_jaunter/post_spawn()
+	..()
+	jaunter = new(bot.back || get_turf(bot))
+	jaunter.lands_on = first_marker("J")
+
+/datum/bot_scenario/mining/goliaths_live/watchers_jaunter/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// The tunnel lands near the beacon, a few tiles out either way
+	if(QDELETED(jaunter) && bot.stat == CONSCIOUS && get_dist(bot, first_marker("B")) >= 6)
+		log_line("through the wormhole at [bot.health] health, [get_dist(bot, first_marker("J"))] tiles from the beacon")
+		return BOT_GYM_PASS
+	if(bot.stat != CONSCIOUS)
+		fail_reason = "down at [bot.health] health, the jaunter [QDELETED(jaunter) ? "used" : "in [jaunter.loc]"]"
+		return BOT_GYM_FAIL
+	if(world.time >= start_time + time_limit - 1 SECONDS)
+		fail_reason = "still by the watchers at [bot.health] health, the jaunter [QDELETED(jaunter) ? "used" : "in [jaunter.loc]"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// Sasha Brennan's death (Bot Shift night8 run4): three legions on a miner at 35, and it used its jaunter. The tunnel opens on the first
+/// tile beside it going round from north, whatever's stood there, so here it opens under a legion.
+/datum/bot_scenario/mining/goliaths_live/watchers_jaunter/legions
+	name = "miner: hurt to 35 with legions on three sides and a jaunter in its bag, it gets into the wormhole"
+	desc = "As the watchers case, but legions north, east and south of it. The wormhole opens under the one to the north: it gets in all the same, and is out by the far end of the room inside ten seconds."
+	beast_type = /mob/living/simple_animal/hostile/asteroid/hivelord/legion
+	layout = list(
+		"###########################",
+		"#.........................#",
+		"#.........y...............#",
+		"#.........By............J.#",
+		"#.........y...............#",
+		"#.........................#",
+		"###########################")
+
+/// And with a legion's skulls on all four sides of it, the tunnel under the one to the north.
+/datum/bot_scenario/mining/goliaths_live/watchers_jaunter/skulls
+	name = "miner: hurt to 35 with legion skulls all round it and a jaunter in its bag, it gets into the wormhole"
+	desc = "As the watchers case, but a legion's skulls on all four sides of it. The wormhole opens under the one to the north: it gets in all the same, and is out by the far end of the room inside ten seconds."
+	beast_type = /mob/living/simple_animal/hostile/asteroid/hivelordbrood/legion
+	layout = list(
+		"###########################",
+		"#.........................#",
+		"#.........y...............#",
+		"#........yBy............J.#",
+		"#.........y...............#",
+		"#.........................#",
+		"###########################")
+
+/// Riley Osei's death (Bot Shift night7 run2): hurt, a goliath beside it in the strip it had dug, rock behind it. The way to the end of its
+/// tunnel went round through the open, past the goliath, and it stood bumping into the goliath till it was beaten to death.
+/datum/bot_scenario/mining/goliaths_live/dug_strip
+	name = "miner: hurt to 45 in the strip it's dug, a goliath beside it and the open ground round behind it, it digs straight back"
+	desc = "A miner at 45 health at the end of a dug strip, a goliath after it beside it, rock behind it and the open ground round behind that, reached only past the goliath. It digs straight back through the rock: two tiles back inside five seconds, and never stood bumping into the goliath. (Alive at the end isn't asked: a goliath beside a miner at 45 in a dead end mostly wins.)"
+	start_health = 45
+	time_limit = 8 SECONDS
+	layout = list(
+		"###########",
+		"#RRRRRRRRR#",
+		"#R.......R#",
+		"#R.RRRRR.R#",
+		"#R.RRRRR.R#",
+		"#R..RRBy.R#",
+		"#R.RRRRR.R#",
+		"#R.......R#",
+		"#RRRRRRRRR#",
+		"###########")
+
+/datum/bot_scenario/mining/goliaths_live/dug_strip/check()
+	for(var/line in transcript)
+		if(findtext(line, "can't get past the goliath"))
+			fail_reason = "stood bumping into the goliath at [bot_coord(get_turf(bot))]"
+			return BOT_GYM_FAIL
+	var/turf/start = first_marker("B")
+	if(bot.x <= start.x - 2 && bot.y == start.y)
+		log_line("two tiles back down its tunnel at [bot.health] health")
+		return BOT_GYM_PASS
+	if(world.time >= start_time + 5 SECONDS)
+		fail_reason = "only got to [bot_coord(get_turf(bot))] in five seconds, at [bot.health] health"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
 
 /// Hurt past where it runs, a goliath after it three tiles off that hasn't hit it yet: off, not stood shooting at it (mind_fauna(), goals/mining.dm).
 /// In a full gym the "hurt to 45" miner's first run was cut short by a tentacle, and it then stood shooting the goliath three tiles off till it
@@ -1682,3 +1869,35 @@
 	if(!QDELETED(boss))
 		qdel(boss)
 	return ..()
+
+/// Nor anywhere near a goliath on its feet (BOT_STROLL_BEAST_CLEAR, bot_brain.dm). Bot Shift night8 run6, Riley Osei: a miner with no ore
+/// in reach strolled to a tile beside a goliath and was beaten to death there.
+/datum/bot_scenario/stroll_clear_of_boss/beast
+	name = "lavaland: a stroll keeps clear of a goliath on its feet"
+	desc = "A miner at the end of a long hall, a goliath at the other end that can't be hurt and doesn't move. It picks a few strolls, and none of them is within four tiles of the goliath."
+	var/mob/living/simple_animal/hostile/asteroid/goliath/beast/goliath
+
+/datum/bot_scenario/stroll_clear_of_boss/beast/post_spawn()
+	goliath = new(first_marker("H"))
+	goliath.toggle_ai(AI_OFF)
+	goliath.status_flags |= GODMODE
+	boss = goliath //check() measures from it
+
+/datum/bot_scenario/stroll_clear_of_boss/beast/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// Every pick from the transcript: a stroll here is over in under a second, before the next look
+	var/regex/picked = regex(@"wandering to .* @ \((\d+),(\d+),(\d+)\)")
+	for(var/line in transcript)
+		if(!picked.Find(line))
+			continue
+		var/turf/spot = locate(text2num(picked.group[1]), text2num(picked.group[2]), text2num(picked.group[3]))
+		if(spot && get_dist(spot, goliath) <= 4)
+			fail_reason = "strolled to [bot_coord(spot)], [get_dist(spot, goliath)] tiles from the goliath"
+			return BOT_GYM_FAIL
+	if(!brain.pursuing_kind)
+		if(picks >= 6)
+			return BOT_GYM_PASS
+		picks++
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, begin_wander_pick))
+	return BOT_GYM_PENDING

@@ -225,10 +225,18 @@ GLOBAL_LIST_EMPTY(bot_ore_box_users)
 			queue += next
 	return length(queue) >= 6
 
-/// The nearest place to leave a box by T, up to five steps out over open ground. Never `avoid` itself. Null if there's nowhere.
+/// On T or the next tile over from it, not counting diagonals.
+/proc/bot_box_beside(turf/A, turf/T)
+	return A == T || (get_dist(A, T) == 1 && (get_dir(A, T) in GLOB.cardinals))
+
+/// The nearest place to leave a box by T, up to five steps out over open ground. Never `avoid` itself, and beside it only when there's
+/// nowhere else. Null if there's nowhere.
 /proc/bot_ore_box_spot(turf/T, turf/avoid)
 	if(!T)
 		return null
+	// MetaStation's ore machine has two open sides. A miner pulled its box off onto one, the Ripley parked on the other and the next miner
+	// couldn't get its satchel in (Bot Shift night7 run12, Devon Whitfield).
+	var/turf/beside_avoid
 	var/list/seen = list()
 	seen[T] = TRUE
 	var/list/queue = list(T)
@@ -239,7 +247,9 @@ GLOBAL_LIST_EMPTY(bot_ore_box_users)
 		var/steps = depth[i]
 		i++
 		if(here != avoid && bot_ore_box_spot_ok(here))
-			return here
+			if(!avoid || !bot_box_beside(here, avoid))
+				return here
+			beside_avoid ||= here
 		if(steps >= 5)
 			continue
 		for(var/direction in GLOB.cardinals)
@@ -249,7 +259,7 @@ GLOBAL_LIST_EMPTY(bot_ore_box_users)
 			seen[next] = TRUE
 			queue += next
 			depth += steps + 1
-	return null
+	return beside_avoid
 
 /// Back in a pocket or on the belt after use. It only picks ore up where it's worn.
 /datum/bot_brain/proc/pocket_ore_satchel(obj/item/storage/bag/ore/bag)

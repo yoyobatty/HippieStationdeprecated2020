@@ -635,6 +635,56 @@
 /datum/bot_scenario/ore_box/fill
 	satchel_ore = 44
 
+/// Bot Shift night7 run12, Devon Whitfield: the box pulled off the ore machine's input onto one of its two open sides. P a photocopier, as
+/// beside MetaStation's machine.
+/datum/bot_scenario/ore_box/delivered_aside
+	name = "miner: its ore box emptied at the ore machine, it pulls it off somewhere that isn't beside the input"
+	desc = "The ore machine with a photocopier on one side of its input. The miner takes its box of ore over, waits while it's emptied and pulls it a few tiles off, keeping the input's open sides clear."
+	layout = list(
+		"#########",
+		"#B......#",
+		"#.....o.#",
+		"#.......#",
+		"#.P.....#",
+		"###R#####",
+		"#########")
+
+/// On T or the next tile over, not counting diagonals (as bot_box_beside(), which the before side of an A/B hasn't got).
+/proc/bot_gym_beside(turf/A, turf/T)
+	return A == T || (get_dist(A, T) == 1 && (get_dir(A, T) in GLOB.cardinals))
+
+/datum/bot_scenario/ore_box/delivered_aside/build_tile(turf/T, char)
+	if(char == "P")
+		place(char, new /obj/machinery/photocopier(T))
+		return
+	return ..()
+
+/datum/bot_scenario/ore_box/delivered_aside/post_spawn()
+	..()
+	new /obj/item/stack/ore/iron(box, 40)
+	brain.mining_ore_box = WEAKREF(box)
+	GLOB.bot_ore_box_users[REF(box)] = WEAKREF(brain)
+
+/datum/bot_scenario/ore_box/delivered_aside/issue_goal()
+	goal_attempts++
+	if(!brain.try_deliver_ore_box())
+		log_line("not taking the box over (attempt [goal_attempts]/[max_goal_attempts])")
+
+/datum/bot_scenario/ore_box/delivered_aside/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/input = get_step(machine, machine.input_dir)
+	if(bot_ore_count(box) || box.loc == input || bot.pulling == box || brain.current_goal)
+		return BOT_GYM_PENDING
+	if(bot_gym_beside(get_turf(box), input))
+		fail_reason = "left the box beside the input, at [bot_coord(get_turf(box))]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/ore_box/delivered_aside/on_timeout()
+	fail_reason = "[bot_ore_count(box)] ore in the box, the box at [bot_coord(get_turf(box))], the input at [bot_coord(get_step(machine, machine.input_dir))]"
+	return BOT_GYM_FAIL
+
 /// What the mining duty does on Lavaland with a full satchel (the gym's level isn't Lavaland)
 /datum/bot_scenario/ore_box/fill/issue_goal()
 	goal_attempts++
@@ -907,6 +957,47 @@
 		QDEL_NULL(storm)
 	if(!QDELETED(capsule))
 		qdel(capsule)
+	return ..()
+
+/// Morgan Vance's death (Bot Shift night7 run10): a storm on it in a fight with a goliath, it popped the capsule three tiles from the goliath.
+/// The shelter came down round the goliaths too, and it was shut in with them. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "not with a goliath three tiles off" 1
+/datum/bot_scenario/storm_capsule_waits/goliath_near
+	name = "miner: an ash storm and no roof near, it pops the capsule, but not with a goliath three tiles off"
+	desc = "As the storm with no roof near, a goliath three tiles off that can't be hurt and doesn't move. The capsule stays in its pocket for the first five seconds. Then the goliath's gone, and it pops the capsule."
+	var/mob/living/simple_animal/hostile/asteroid/goliath/goliath
+	var/gone_at = 0
+
+/datum/bot_scenario/storm_capsule_waits/goliath_near/post_spawn()
+	..()
+	var/turf/start = first_marker("B")
+	goliath = new(locate(start.x + 3, start.y, start.z))
+	goliath.toggle_ai(AI_OFF)
+	goliath.status_flags |= GODMODE
+	gone_at = world.time + 5 SECONDS
+
+/datum/bot_scenario/storm_capsule_waits/goliath_near/check()
+	if(!QDELETED(goliath))
+		if(capsule.used || QDELETED(capsule))
+			fail_reason = "popped the capsule with the goliath [get_dist(bot, goliath)] tiles off"
+			return BOT_GYM_FAIL
+		if(world.time >= gone_at)
+			log_line("the goliath's gone")
+			QDEL_NULL(goliath)
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(capsule) && !brain.out_in_the_open())
+		return BOT_GYM_PASS
+	// The storm's duty looks, as in the case above. A walk for a roof is fine here, with the capsule kept back.
+	if(world.time >= next_look)
+		next_look = world.time + 5
+		var/datum/bot_duty/shelter_from_storm/duty = bot_duty_of(/datum/bot_duty/shelter_from_storm)
+		INVOKE_ASYNC(duty, TYPE_PROC_REF(/datum/bot_duty, try_start), brain)
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/storm_capsule_waits/goliath_near/release_run()
+	if(!QDELETED(goliath))
+		qdel(goliath)
 	return ..()
 
 /// Below middling skill a bot only pushes things out of its way. Its own ore box in front of a shut door, it pulls that aside too.
@@ -1269,6 +1360,23 @@
 			return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// Sam Delacroix (Bot Shift night7 run4): the department's nearest fabricator was a circuit imprinter, and a Roboticist went to it for a matter
+/// bin four times running, refused each time. Letters: z a circuit imprinter, nearer than the techfab.
+/datum/bot_scenario/duty/department_upgrades/imprinter_nearer
+	name = "upgrades: a circuit imprinter nearer than the techfab, the engineer prints its parts at the techfab, not the imprinter"
+	desc = "As the engineer fitting the recharger, with a circuit imprinter (which prints no parts or RPED) next to it. The techfab's the one used."
+	layout = list(
+		"#########",
+		"#Bz.y..u#",
+		"#.......#",
+		"#########")
+
+/datum/bot_scenario/duty/department_upgrades/imprinter_nearer/setup()
+	..()
+	for(var/turf/T in markers["z"])
+		var/obj/machinery/rnd/production/circuit_imprinter/department/science/imp = place("z", new /obj/machinery/rnd/production/circuit_imprinter/department/science(T))
+		imp.materials?.mat_container?.insert_amount(20000, MAT_GLASS)
+
 /// The same with super capacitors researched and no gold in the techfab. It couldn't pay for them, printed nothing, and left the bench alone
 /// for five minutes (full gym, 2026-12-10).
 /datum/bot_scenario/duty/department_upgrades/no_gold
@@ -1413,6 +1521,56 @@
 	var/obj/machinery/power/apc/A = first_placed("a")
 	if(. == BOT_GYM_PASS && !istype(A?.cell, /obj/item/stock_parts/cell/super))
 		return BOT_GYM_PENDING
+
+/// Dana Petrov (Bot Shift night7 run2): the RPED was somewhere it couldn't get to, and it set off for each of six APCs in turn, giving each
+/// up at the RPED, for twelve minutes. Letters: q the RPED, full of high-capacity cells, behind windows.
+/datum/bot_scenario/duty/apc_cells/rped_out_of_reach
+	name = "upgrades: the RPED behind windows out of reach, the engineer gives the APC round up after the first APC, not one APC at a time"
+	desc = "As the APC round, with three APCs and the department's RPED (full of high-capacity cells) in sight behind windows where nobody can get at it. The first APC is given up at the RPED; then the round waits, rather than the next APC and the next."
+	time_limit = 40 SECONDS
+	layout = list(
+		"###########",
+		"#B..y...a.#",
+		"#.......a.#",
+		"#....www.a#",
+		"#....wqw..#",
+		"#....www..#",
+		"###########")
+	var/tries = 0
+	var/next_try = 0
+
+/datum/bot_scenario/duty/apc_cells/rped_out_of_reach/setup()
+	..()
+	var/obj/item/storage/part_replacer/R = new(first_marker("q"))
+	for(var/i in 1 to 3)
+		new /obj/item/stock_parts/cell/high(R)
+	place("q", R)
+
+/datum/bot_scenario/duty/apc_cells/rped_out_of_reach/proc/give_ups()
+	. = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/apc_cell"))
+			.++
+
+/datum/bot_scenario/duty/apc_cells/rped_out_of_reach/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(give_ups() > 1)
+		fail_reason = "gave up [give_ups()] APCs one after another at the RPED"
+		return BOT_GYM_FAIL
+	// The duty's looks, closer together than its own minutes apart
+	if(!brain.current_goal && !brain.goal_chain_pending && world.time >= next_try && tries < 4)
+		next_try = world.time + 3 SECONDS
+		tries++
+		brain.apc_blocked_until = give_ups() ? brain.apc_blocked_until : 0
+		var/datum/bot_duty/D = bot_duty_of(duty_type)
+		log_line("the APC round's look [tries]: [D.try_start(brain) ? "started [brain.current_goal?.type]" : "nothing"]")
+	if(tries >= 4 && !brain.current_goal)
+		if(!give_ups())
+			fail_reason = "SETUP: never gave an APC up"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
 
 // The night's full gyms (night 2026-12-06): the techfab malfunctioned as it printed the cell and set the floor round it alight, the engineer
 // gave the APC up getting out of the flames, and five minutes' rest for the APC and ten for the duty ran the clock out.

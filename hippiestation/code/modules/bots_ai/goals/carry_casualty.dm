@@ -179,11 +179,13 @@ GLOBAL_LIST_EMPTY(bot_stranded_asked)
 	return TRUE
 
 /// An errand that can be put down for somebody dying in front of it: a break, or an everyday job. Not its own air or wounds, a run for it,
-/// the shuttle, or somebody else it's seeing to.
+/// the shuttle, or somebody else it's seeing to. Nor a trip out to a ruin, which is its way home too. A clown dropped its flight home from a
+/// space ruin for a body there, found no way to carry it, strolled out and drifted in space till its tank ran out (Bot Shift night8 run1,
+/// Widderwise).
 /proc/bot_goal_can_wait(datum/bot_goal/G)
 	if(!G || G.exclusive)
 		return FALSE
-	var/static/list/never = list(/datum/bot_goal/run_from, /datum/bot_goal/seek_air, /datum/bot_goal/refill_internals, /datum/bot_goal/self_heal, 		/datum/bot_goal/seek_medbay_healing, /datum/bot_goal/evacuate, /datum/bot_goal/carry_casualty)
+	var/static/list/never = list(/datum/bot_goal/run_from, /datum/bot_goal/seek_air, /datum/bot_goal/refill_internals, /datum/bot_goal/self_heal, 		/datum/bot_goal/seek_medbay_healing, /datum/bot_goal/evacuate, /datum/bot_goal/carry_casualty, /datum/bot_goal/explore_ruin)
 	if(is_type_in_list(G, never))
 		return FALSE
 	return G.off_duty || G.lawful

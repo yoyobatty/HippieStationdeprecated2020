@@ -624,10 +624,19 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 	// left unwatched for their first seconds, and ones whose check has to see something happen (a grenade before it
 	// goes, a bomber alive before it goes up) found it already over and failed - three or four of them in most full
 	// runs, all passing alone.
+	// A station-wide run named by a filter along with others ("turrets:") ran at the same time as them. The AI it makes was aboard for the
+	// no-AI turret cases, and they failed on every A/B. Those wait for the rest to finish, and then go one at a time. Each swaps in its own
+	// crystal or AI for the station's, and five crystal cases started together went for each other's pumps.
+	var/list/datum/bot_scenario/later = list()
+	for(var/datum/bot_scenario/S in active)
+		if(S.station_wide)
+			later += S
 	var/started = 0
 	var/dispatch_started = world.time
 	var/next_judge = world.time + 1 SECONDS
 	for(var/datum/bot_scenario/S in active)
+		if(S in later)
+			continue
 		INVOKE_ASYNC(S, TYPE_PROC_REF(/datum/bot_scenario, start))
 		if(!(++started % 4))
 			sleep(world.tick_lag)
@@ -650,6 +659,15 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 		// station somebody's always about to (night 2026-12-06).
 		if(world.time >= GLOB.bot_hazards_refresh_at)
 			bot_refresh_hazards()
+		if(length(later))
+			if(bot_gym_judge(active - later))
+				continue
+			var/datum/bot_scenario/station_run = later[1]
+			later.Cut(1, 2)
+			log_world("BOT GYM: starting a station-wide run, [length(later)] more after it: [station_run.name]")
+			INVOKE_ASYNC(station_run, TYPE_PROC_REF(/datum/bot_scenario, start))
+			deadline = max(deadline, world.time + station_run.time_limit + 30 SECONDS)
+			continue
 		if(!bot_gym_judge(active))
 			break
 	if(profile_scenarios)

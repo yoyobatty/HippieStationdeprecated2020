@@ -948,6 +948,78 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
+/// Bot Shift night7 run9, Ash Kowalski: running from a goliath, a tentacle came up under it, and the step off it stopped the walk. The run
+/// was left with nothing walking it and given up, and the miner stood and drew on the goliath and a watcher till they killed it.
+/datum/bot_scenario/mining/tentacles/mid_run
+	name = "miner: a goliath's tentacles come up under it while it runs from the goliath, and it steps off them and runs on"
+	desc = "A goliath three tiles off with its AI off, and the miner running from it. Two tiles into the run the goliath's tentacles come up under it. It steps off them and goes on with the run to its end, without giving it up."
+	time_limit = 15 SECONDS
+	layout = list(
+		"########################",
+		"#......................#",
+		"#......................#",
+		"#..y..B................#",
+		"#......................#",
+		"#......................#",
+		"########################")
+
+/datum/bot_scenario/mining/tentacles/mid_run/make_goal()
+	return new /datum/bot_goal/run_from(goliath)
+
+/datum/bot_scenario/mining/tentacles/mid_run/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("giving up on /datum/bot_goal/run_from"))
+		fail_reason = "gave the run up at [bot_coord(get_turf(bot))], [get_dist(bot, goliath)] tiles from the goliath"
+		return BOT_GYM_FAIL
+	if(!dug_at)
+		if(brain.pursuing_kind && get_dist(bot, first_marker("B")) >= 2)
+			dug_at = world.time
+			new /obj/effect/temp_visual/goliath_tentacle/original(get_turf(bot), goliath)
+			log_line("the goliath digs its tentacles under the miner, [get_dist(bot, goliath)] tiles from it")
+		return BOT_GYM_PENDING
+	if(bot_transcript_said("goal /datum/bot_goal/run_from succeeded"))
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Bot Shift night7 run3, Kai Lindqvist: her step off a goliath's tentacles was a diagonal one, and Move() takes a diagonal by its north or
+/// south tile first. That tile was lava and she burned to death in front of the goliath.
+/datum/bot_scenario/mining/tentacles/lava_corner
+	name = "miner: stepping diagonally off a goliath's tentacles with lava above and below it, it goes by the side and not through the lava"
+	desc = "Lava on the tiles above and below the miner, and tentacles on its own tile and the two either side, so every step off is a diagonal one. It steps off by the side tile: after four seconds it isn't burnt, stunned or hurt."
+	layout = list(
+		"###############",
+		"#.............#",
+		"#.....l.......#",
+		"#....aBj....y.#",
+		"#.....l.......#",
+		"#.............#",
+		"###############")
+
+/datum/bot_scenario/mining/tentacles/lava_corner/setup()
+	..()
+	for(var/turf/T in markers["l"])
+		T.ChangeTurf(/turf/open/lava/smooth)
+
+/datum/bot_scenario/mining/tentacles/lava_corner/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.on_fire || bot.getFireLoss() > 0)
+		fail_reason = "went through the lava: [bot.on_fire ? "on fire" : "not on fire"], [round(bot.getFireLoss())] burn at [bot_coord(get_turf(bot))]"
+		return BOT_GYM_FAIL
+	if(!dug_at)
+		dug_at = world.time
+		for(var/turf/T in list(get_turf(bot), first_marker("a"), first_marker("j")))
+			new /obj/effect/temp_visual/goliath_tentacle(T, goliath)
+		log_line("the goliath digs its tentacles under the miner and either side")
+		return BOT_GYM_PENDING
+	if(world.time < dug_at + 4 SECONDS)
+		return BOT_GYM_PENDING
+	if(bot.IsStun() || bot.getBruteLoss() > 0)
+		fail_reason = "held by the tentacles: [bot.IsStun() ? "stunned" : "not stunned"], [round(bot.getBruteLoss())] brute"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // Fighting a goliath (bot_fighting.dm fight_fauna())
 // ---------------------------------------------------------------------------------------------

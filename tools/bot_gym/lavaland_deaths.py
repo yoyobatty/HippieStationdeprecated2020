@@ -79,7 +79,10 @@ def read_batch(batch):
 
 def main(argv):
     each = "--each" in argv
-    batches = [read_batch(b) for b in argv if not b.startswith("--")]
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__)
+        return 0
+    batches = [read_batch(b) for b in argv if not b.startswith("-")]
     if not batches:
         print(__doc__)
         return 1

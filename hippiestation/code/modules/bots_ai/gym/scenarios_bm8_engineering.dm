@@ -165,6 +165,65 @@
 	. = ..()
 	bot_refresh_hazards()
 
+/// Bot Shift night8 run8 (and night2 run12, orebox3 run2, mfboss1 run12, all MetaStation): space dust broke the crystal's loop and its
+/// nitrogen ran out. Nobody noticed until its pipes burst at 6,000 K, and it was losing integrity by then. The monitor showed the coolant going
+/// minutes before that. The emitters go off then, and stay off while it's gone.
+/datum/bot_scenario/loop_off_pump_first/coolant_gone
+	name = "supermatter: the gas round a lit crystal has lost its nitrogen, the engineer switches the emitter off and leaves it off"
+	desc = "A lit crystal at full integrity with its loop running, a firing emitter, and the gas round the crystal a quarter nitrogen. The emitters were only switched off once it lost integrity, and by then it was too late."
+	time_limit = 25 SECONDS
+	var/stopped_at = 0
+
+/datum/bot_scenario/loop_off_pump_first/coolant_gone/setup()
+	..()
+	var/obj/machinery/atmospherics/components/binary/pump/pump = locate() in first_marker("p")
+	pump.on = TRUE
+	crystal.has_been_powered = TRUE
+	set_chamber_air()
+
+/// The pocket the crystal stands in, with this much nitrogen in its gas
+/datum/bot_scenario/loop_off_pump_first/coolant_gone/proc/set_chamber_air(nitrogen = 10)
+	for(var/turf/open/T in list(first_marker("Y"), first_marker("n")))
+		T.air.moles[/datum/gas/nitrogen] = nitrogen
+		T.air.moles[/datum/gas/oxygen] = 30
+		T.air.temperature = T20C
+		T.air_update_turf()
+
+/datum/bot_scenario/loop_off_pump_first/coolant_gone/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	var/stopped = line_of("switched off the emitter")
+	if(!stopped)
+		return BOT_GYM_PENDING
+	if(line_of("fired up") > stopped)
+		fail_reason = "fired the emitter back up with the coolant still gone"
+		return BOT_GYM_FAIL
+	stopped_at = stopped_at || world.time
+	return world.time > stopped_at + 8 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// The same with the gas as it should be: the emitter keeps firing.
+/datum/bot_scenario/loop_off_pump_first/coolant_gone/fine
+	name = "supermatter: the gas round a lit crystal is mostly nitrogen, nobody switches its emitter off"
+	desc = "A lit crystal at full integrity with its loop running and a firing emitter, and the gas round it four parts in five nitrogen. Nothing to do."
+	time_limit = 15 SECONDS
+
+/datum/bot_scenario/loop_off_pump_first/coolant_gone/fine/set_chamber_air(nitrogen)
+	..(120)
+
+/datum/bot_scenario/loop_off_pump_first/coolant_gone/fine/start_it()
+	brain.assign_goal(new /datum/bot_goal/setup_supermatter())
+
+/datum/bot_scenario/loop_off_pump_first/coolant_gone/fine/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(line_of("switched off the emitter"))
+		fail_reason = "switched the emitter off with the coolant fine"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/loop_off_pump_first/coolant_gone/fine/on_timeout()
+	return BOT_GYM_PASS
+
 // ---------------------------------------------------------------------------------------------
 // A pipe fitting nobody can get at (goals/engineering_projects.dm fit_pipe, bot_pipe_note_stuck())
 // ---------------------------------------------------------------------------------------------

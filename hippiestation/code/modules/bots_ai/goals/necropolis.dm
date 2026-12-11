@@ -88,6 +88,10 @@
 		return FALSE
 	if(bot.miner_ore_first())
 		return FALSE //its first load comes before a tendril (goals/mining.dm): fin1205c run3 Bailey Rourke raided one in her first minute, 0 ore dug
+	// Not right after running from the beasts. A miner drilled away from a tendril's two goliaths, went straight back to raid the tendril the moment
+	// it was through, ran again a second later and was held and beaten to death (Bot Shift night7 run3, Corey Ishikawa).
+	if(bot.next_run_for_it && world.time < bot.next_run_for_it + 1 MINUTES)
+		return FALSE
 	var/obj/structure/spawner/lavaland/T = bot.tendril_to_raid()
 	if(!T)
 		return FALSE

@@ -324,6 +324,10 @@
 		return TRUE
 	if(worth_going_back_for(I) || bot_keeps_in_hand(I) || traitor_keeps_hold_of(I) || istype(I, /obj/item/storage) || I.reagents?.total_volume)
 		return FALSE
+	// Nor what came out of a necropolis chest. A miner set the champion's hardsuit it had just taken out of one down on the floor, the bag being
+	// full, a few seconds before it would have put it on (Bot Shift night7 run1, Ray Dubois).
+	if(bot_chest_loot(I))
+		return FALSE
 	return istype(I, /obj/item/clothing) || I.w_class >= WEIGHT_CLASS_BULKY
 
 /// Whether its job works out of a toolbox, and keeps one about: Engineering, Robotics.
@@ -538,6 +542,36 @@ GLOBAL_LIST_INIT(bot_hurried_goals, typecacheof(list(
 	bot_tally("stopped a moment on a walk")
 	. = rand(10, 20)
 	bot_log_verbose(src, "stopping a moment on the way ([. / 10] s)")
+
+/// Routes are planned in straight steps, and bots walked every corner square. Over a Bot Shift they took 11 diagonal steps in 131,048
+/// (night7 run9), and the logged player went diagonally on 16% of its steps by holding two keys. Where the route turns on open floor in
+/// the room it's in, now and then it takes the turn as one step across the corner. Returns the tile after next, or null.
+#define BOT_CORNER_CUT_CHANCE 60
+/datum/bot_brain/proc/corner_cut(turf/next_node)
+	if(length(current_path) < 2 || current_path[1] != next_node || owner.pulling || owner.buckled || state == BOT_STATE_ARREST || !owner.has_gravity())
+		return null
+	var/turf/here = get_turf(owner)
+	var/turf/across = current_path[2]
+	if(!here || !istype(across) || across.z != here.z || get_dist(here, across) != 1)
+		return null
+	var/turn_dir = get_dir(here, across)
+	var/straight_dir = get_dir(here, next_node)
+	if(!(turn_dir in GLOB.diagonals) || !(straight_dir in GLOB.cardinals) || !prob(BOT_CORNER_CUT_CHANCE))
+		return null
+	var/area/room = here.loc
+	var/turf/other = get_step(here, turn_dir & ~straight_dir)
+	if(locate(/obj/machinery/door) in here)
+		return null
+	for(var/turf/T in list(next_node, other, across))
+		if(!isopenturf(T) || isspaceturf(T) || T.loc != room || is_blocked_turf(T, TRUE) || bot_turf_is_deadly(T) || GLOB.bot_hazard_turfs[T] || slip_on(T))
+			return null
+		if((locate(/mob/living) in T) || (locate(/obj/machinery/door) in T) || bot_tentacle_at(T))
+			return null
+	// Both tiles round the corner have to be open. Move() may go by either one (atom/movable/Move()).
+	for(var/turf/corner in list(next_node, other))
+		if(here.LinkBlockedWithAccess(corner, owner, null) || corner.LinkBlockedWithAccess(across, owner, null))
+			return null
+	return across
 
 /// Now and then, on a walk at its ease, a turn after four or more steps the same way is taken a step late: on past the corner, then back
 /// to it and round. Routes cut corners (a diagonal step), so there the corner is the tile the route cuts past, and the step past is beyond
