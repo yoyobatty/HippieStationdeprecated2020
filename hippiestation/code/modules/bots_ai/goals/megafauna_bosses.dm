@@ -200,7 +200,7 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 			if(!P.fired || P.paused || P.firer != boss)
 				continue
 			bolts_up++
-			still[REF(P)] = TRUE
+			still[WEAKREF(P)] = TRUE
 			still["seen [REF(P)]"] = TRUE
 			if(!taken_in(bot, P))
 				continue
@@ -264,7 +264,7 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 					danger[N] = max(danger[N], round(hurt / 3))
 		// The hands up out of the blood under someone: off that tile
 		for(var/obj/effect/temp_visual/bubblegum_hands/E in range(4, here))
-			still[REF(E)] = TRUE
+			still[WEAKREF(E)] = TRUE
 			if(taken_in(bot, E))
 				var/turf/T = get_turf(E)
 				danger[T] = max(danger[T], 45)
@@ -345,16 +345,10 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 /datum/bot_goal/megafauna_hunt/proc/read_hierophant(datum/bot_brain/bot, list/danger, list/still, turf/here)
 	var/mob/living/simple_animal/hostile/megafauna/hierophant/boss_h = boss
 	var/beam = istype(boss_h) ? boss_h.beam_range : 5
-	LAZYINITLIST(blast_seen)
 	for(var/obj/effect/temp_visual/hierophant/V in range(8, here))
-		var/key = REF(V)
 		var/turf/T = get_turf(V)
 		var/is_blast = istype(V, /obj/effect/temp_visual/hierophant/blast)
-		if(is_blast)
-			var/datum/weakref/W = WEAKREF(V)
-			if(!blast_seen[W])
-				blast_seen[W] = world.time
-		still[key] = TRUE
+		still[WEAKREF(V)] = TRUE
 		if(!taken_in(bot, V))
 			continue
 		if(is_blast)
@@ -380,21 +374,13 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 					if(!L)
 						break
 					danger[L] = max(danger[L], 40)
-	for(var/datum/weakref/W as anything in blast_seen.Copy())
-		if(!W.resolve())
-			blast_seen -= W
 
-/datum/bot_goal/megafauna_hunt
-	/// The hierophant's blasts in sight, weakref -> when each showed. Not by REF(): BYOND hands a deleted blast's ref straight on to the next
-	/// one made, and fresh blasts read as long gone off (gym, 2026-12-11).
-	var/list/blast_seen
-
-/// How bad a hierophant blast's tile is, from when the blast showed. It goes off six deciseconds after it shows and burns whoever walks onto
+/// How bad a hierophant blast's tile is, from when the blast showed (taken_in()). It goes off six deciseconds after it shows and burns whoever walks onto
 /// it for a moment after that. Then the tile's safe again. A whole miner steps a tile in about a decisecond, so a blast that's only just
 /// shown can be stepped over, or stood on for a moment and left in time. When every blast read the same, the trails of blasts round a
 /// miner boxed it in and it stood on one till it went off. That was most of the hits in a dozen gym fights (2026-12-11).
 /datum/bot_goal/megafauna_hunt/proc/blast_hurt(datum/bot_brain/bot, obj/effect/temp_visual/hierophant/blast/B, on_it)
-	var/age = world.time - (blast_seen[WEAKREF(B)] || world.time)
+	var/age = world.time - (tells[WEAKREF(B)] || world.time)
 	if(age >= 7.5)
 		return 0
 	var/goes_off = 6 - age

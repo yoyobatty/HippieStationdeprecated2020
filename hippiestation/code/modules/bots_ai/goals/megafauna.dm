@@ -365,7 +365,7 @@ GLOBAL_VAR_INIT(bot_colossus_hunts, world.params["bot-colossus"] == "1")
 	var/treks = 0
 	var/next_move = 0
 	var/next_pen = 0
-	/// Danger (REF of the effect) -> when it was first seen: it counts once the reaction time has gone by
+	/// Danger (a weakref to the effect, or a key of taken_in_key()) -> when it was first seen: it counts once the reaction time has gone by
 	var/list/tells
 	/// The three lines of the breath it heard coming, and when it heard it
 	var/list/breath_line
@@ -561,9 +561,10 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 /datum/bot_goal/megafauna_hunt/proc/reaction(datum/bot_brain/bot)
 	return max(1, round(4 - bot.get_skill() * 3))
 
-/// Whether a tell has been in sight long enough to have been taken in
+/// Whether a tell has been in sight long enough to have been taken in. By weakref: BYOND hands a deleted effect's REF() straight on to
+/// the next one made, and a fresh blast or bolt read as long seen (gym, 2026-12-11).
 /datum/bot_goal/megafauna_hunt/proc/taken_in(datum/bot_brain/bot, atom/A)
-	var/key = REF(A)
+	var/key = WEAKREF(A)
 	var/first = tells[key]
 	if(!first)
 		tells[key] = world.time
@@ -594,7 +595,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 			hurt = 90 //it sets whoever stands in it alight, and a miner alight near a drake burns for the rest of the fight
 		else
 			continue
-		still[REF(E)] = TRUE
+		still[WEAKREF(E)] = TRUE
 		if(!taken_in(bot, E))
 			continue
 		for(var/turf/T in range(spread, get_turf(E)))
@@ -650,7 +651,8 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	for(var/obj/effect/temp_visual/dragon_swoop/C in range(3, here))
 		if(istype(C, /obj/effect/temp_visual/dragon_swoop/bubblegum))
 			continue
-		if(tells[REF(C)] && world.time - tells[REF(C)] >= reaction(bot))
+		var/seen_at = tells[WEAKREF(C)]
+		if(seen_at && world.time - seen_at >= reaction(bot))
 			circles += get_turf(C)
 	for(var/turf/open/T in range(1, here))
 		if(T != here && (is_blocked_turf(T, TRUE) || bot_turf_is_deadly(T) || isspaceturf(T) || bot_vortex_walled(T)))
@@ -682,8 +684,9 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 				if(T != here && d == get_dist(here, boss))
 					score += 2 //round it, not in and out
 				// Not straight back to the tile it just left, with nothing coming there or here. Against the hierophant a miner stepped back
-				// and forth between two tiles ten times a second, half its steps straight back (gym, 2026-12-11).
-				if(T == came_from && boss_kind == "hierophant" && !danger[here])
+				// and forth between two tiles ten times a second, half its steps straight back (gym, 2026-12-11). Against the drake, bubblegum
+				// and the colossus it was a third to a half of its steps.
+				if(T == came_from && !danger[here])
 					score -= 8
 			// Not into a corner: room to get out of the next swoop or lava, the open tiles round it counted
 			var/room = 0
