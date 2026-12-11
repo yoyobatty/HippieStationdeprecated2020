@@ -253,6 +253,29 @@
 		fail_reason = "the other box is on the input again"
 		return BOT_GYM_FAIL
 
+/// Bot Shift night7 run12, Devon Whitfield: no charger it could get to, and the Ripley left beside the ore machine's input.
+/datum/bot_scenario/mech_unload/no_charger
+	name = "mech miner: no charger to park on, it leaves the Ripley off the ore machine's input and the tiles beside it"
+	desc = "As the one above with no charger. The box set down, emptied and clamped back, the Ripley's driven a few tiles off before the miner gets out."
+	layout = list(
+		"############",
+		"#B.Y......M#",
+		"#..........#",
+		"#..........#",
+		"############")
+
+/datum/bot_scenario/mech_unload/no_charger/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/structure/ore_box/box = bot_mech_ore_box(R)
+	if(!box || bot_ore_count(box) || brain.in_mech() || brain.current_goal)
+		return BOT_GYM_PENDING
+	var/turf/input = get_step(machine, machine.input_dir)
+	if(bot_gym_beside(get_turf(R), input))
+		fail_reason = "left the Ripley [get_turf(R) == input ? "on" : "beside"] the ore machine's input"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /// Bot Shift night4 run12, Toni Achebe: Lavaland's wrecked Ripley ruin put one 180 tiles out in the wastes, and the pilot at the outpost set
 /// off for a Ripley it had never seen, found no way there, and tried again every couple of minutes. Letters: Y a fitted Ripley, walled off.
 /datum/bot_scenario/mech_unseen_ripley

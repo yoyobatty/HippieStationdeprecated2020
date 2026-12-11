@@ -24,6 +24,7 @@
 GLOBAL_LIST_INIT(bot_miner_shopping, list(
 	/obj/item/t_scanner/adv_mining_scanner,
 	/obj/item/storage/firstaid/brute,
+	/obj/item/wormhole_jaunter, //a way out when the fauna get on top of it (jaunt_out(), bot_fighting.dm)
 ))
 
 /// What a miner who means to take on a boss spends on (goals/megafauna.dm): the accelerator's damage mod before anything, then a medipen

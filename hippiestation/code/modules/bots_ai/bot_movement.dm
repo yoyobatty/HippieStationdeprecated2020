@@ -204,6 +204,8 @@
 /// The same room again soon after its rest ran out: twice as long, to eight minutes. A cook cut off from the kitchen by a breach went back to
 /// cooking as each two minutes ran out, gave up again at once, and again, seven times in 18 minutes (Bot Shift blockers9 run6, Bailey Rourke;
 /// run2, Corey Ishikawa, shut in by a fire).
+/datum/bot_brain/var/list/no_way_fire_rest
+
 /datum/bot_brain/proc/note_no_way_in(atom/destination)
 	note_cardless_no_way()
 	var/key = no_way_key(destination)
@@ -220,7 +222,13 @@
 	// with the place. An engineer whose techfab caught fire by the RPED found no way back to it, and the tile was let be two minutes, the
 	// rest of the gym's run (night 2026-12-06). 20 s, and the next rest there no longer for it.
 	if(bot_fire_about(owner) || bot_fire_about(destination))
-		LAZYSET(no_way_into, key, world.time + 20 SECONDS)
+		// If it happens again soon after with the fire still going, the rest doubles each time, up to two minutes. An engineer found no way
+		// to the same alert console every twenty seconds for five minutes while the fire burned on (Bot Shift night7 run10, Charlie Vasquez).
+		var/fire_rest = 20 SECONDS
+		if(last_until && world.time < last_until + 1 MINUTES)
+			fire_rest = min((LAZYACCESS(no_way_fire_rest, key) || 20 SECONDS) * 2, 2 MINUTES)
+		LAZYSET(no_way_fire_rest, key, fire_rest)
+		LAZYSET(no_way_into, key, world.time + fire_rest)
 		if(!LAZYACCESS(no_way_into_rest, key))
 			LAZYSET(no_way_into_rest, key, 1 MINUTES)
 		return
@@ -1841,12 +1849,28 @@
 				current_path += past_stop
 				overshot_to = past_stop[1]
 				bot_tally(pursuing_kind == "goal" ? "walked a tile past an errand's stop" : "walked a tile past where it meant to stop")
+	// A turn on open floor taken across the corner (corner_cut(), bot_human.dm). It takes as long as a player's diagonal step.
+	var/turf/corner_skipped
+	if(!late_turn)
+		var/turf/across = corner_cut(next_node)
+		if(across)
+			corner_skipped = next_node
+			current_path = current_path.Copy()
+			current_path.Cut(1, 2)
+			next_node = across
+			bot_tally("cut a corner")
 	var/turf/left_turf = get_turf(owner)
 	// The glide covers the tile in the time to the next step, as client/Move() sets it for a player. Left at 8, a bot walking (wet
 	// floor, a careful goal) or slowed (hurt, hauling) darted across each tile in a tenth of a second and stood for the rest.
 	var/delay = max(1, owner.movement_delay())
+	if(corner_skipped)
+		delay *= DIAGONAL_MOVE_COST
 	owner.set_glide_size(DELAY_TO_GLIDE_SIZE(delay))
-	if(bot_step_towards(next_node))
+	var/stepped_on = bot_step_towards(next_node)
+	if(!stepped_on && corner_skipped && !QDELETED(owner) && get_turf(owner) == left_turf)
+		current_path.Insert(1, corner_skipped) //round the corner the way the route went, next time
+		next_node = corner_skipped
+	if(stepped_on)
 		quick_step_retries = 0
 		last_stuck_turf = null
 		stuck_repeat_count = 0

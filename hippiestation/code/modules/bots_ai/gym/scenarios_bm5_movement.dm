@@ -1234,3 +1234,54 @@
 			return BOT_GYM_FAIL
 	var/obj/machinery/airalarm/live = first_placed("a")
 	return live.mode == 8 ? BOT_GYM_PASS : BOT_GYM_PENDING //AALARM_MODE_CONTAMINATED
+
+/// Routes are planned in straight steps, and bots walked every corner square. Over a Bot Shift they took 11 diagonal steps in 131,048
+/// (night7 run9), and the logged player went diagonally on 16% of its steps. Across open floor some turns are now one step over the
+/// corner (corner_cut(), bot_human.dm).
+/datum/bot_scenario/corner_cut
+	name = "walking: back and forth across an open room, some turns are taken as one step across the corner"
+	desc = "An empty room, the bot sent from one corner to the far one and back. It gets there each time, and steps diagonally at least once on the way."
+	job = "Assistant"
+	time_limit = 25 SECONDS
+	layout = list(
+		"##########",
+		"#B.......#",
+		"#........#",
+		"#........#",
+		"#........#",
+		"#........#",
+		"#.......G#",
+		"##########")
+	var/diagonals = 0
+	var/straights = 0
+	var/walks = 0
+	var/arrivals = 0
+
+/datum/bot_scenario/corner_cut/post_spawn()
+	RegisterSignal(bot, COMSIG_MOVABLE_MOVED, PROC_REF(bot_moved))
+
+/datum/bot_scenario/corner_cut/proc/bot_moved(datum/source)
+	SIGNAL_HANDLER
+	if(bot.moving_diagonally == FIRST_DIAG_STEP)
+		diagonals++
+	else if(!bot.moving_diagonally)
+		straights++
+
+/datum/bot_scenario/corner_cut/make_goal()
+	walks++
+	return new /datum/bot_goal/walk_up_to(first_marker(walks % 2 ? "G" : "B"))
+
+/datum/bot_scenario/corner_cut/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/going = first_marker(walks % 2 ? "G" : "B")
+	if(walks && get_dist(bot, going) <= 1 && !brain.current_goal)
+		arrivals = max(arrivals, walks)
+	if(arrivals >= 2 && diagonals)
+		log_line("[diagonals] diagonal step\s, [straights] straight over [arrivals] walks")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/corner_cut/on_timeout()
+	fail_reason = diagonals ? "only got there [arrivals] time\s" : "walked every corner square ([straights] straight steps, [arrivals] walks)"
+	return BOT_GYM_FAIL

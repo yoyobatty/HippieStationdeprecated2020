@@ -2598,9 +2598,27 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	if(from.x == dest.x || from.y == dest.y)
 		return !real_move_blocker(from, dest)
 	for(var/turf/corner in list(locate(dest.x, from.y, from.z), locate(from.x, dest.y, from.z)))
-		if(corner != shut && !corner.density && !real_move_blocker(from, corner) && !real_move_blocker(corner, dest))
+		if(corner != shut && !corner.density && !real_move_blocker(from, corner) && !real_move_blocker(corner, dest) && !bot_turf_is_deadly(corner))
 			return TRUE
 	return FALSE
+
+/// A step on to the tile beside it, straight or diagonal. Move() takes a diagonal by its north or south tile whenever it can step there
+/// (atom/movable/Move()), and lava counts. A miner stepping off a goliath's tentacle went through the lava beside it that way and burned
+/// (Bot Shift night7 run3, Kai Lindqvist). When that tile is deadly it goes by the other one, a step at a time. TRUE if it got there.
+/datum/bot_brain/proc/step_on_to(turf/dest)
+	var/turf/here = get_turf(owner)
+	if(!here || !dest)
+		return FALSE
+	if(here.x != dest.x && here.y != dest.y)
+		var/turf/first = locate(here.x, dest.y, here.z)
+		if(first && bot_turf_is_deadly(first))
+			var/turf/other = locate(dest.x, here.y, here.z)
+			if(!other || bot_turf_is_deadly(other) || !owner.Move(other, get_dir(here, other)) || get_turf(owner) != other)
+				return FALSE
+			owner.Move(dest, get_dir(other, dest))
+			return get_turf(owner) == dest
+	owner.Move(dest, get_dir(here, dest))
+	return get_turf(owner) == dest
 
 /// A step round somebody (or some creature) stood on the next tile of the walk: onto a free tile beside the bot that's next to where the
 /// way goes on after them, and that tile dropped from the route. Routes don't keep off people (the station picture has none in it), so
@@ -2613,8 +2631,7 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	var/turf/best = round_tile(here, T, current_path[2])
 	if(!best)
 		return FALSE
-	owner.Move(best, get_dir(here, best))
-	if(get_turf(owner) != best)
+	if(!step_on_to(best))
 		return FALSE
 	bot_log_verbose(src, "obstruction check: round [blocker] at [bot_coord(T)], by [bot_coord(best)]")
 	current_path.Cut(1, 2) //their tile: the next step is the one after it, beside the bot now (or the tile it's on)

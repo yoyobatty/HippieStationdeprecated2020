@@ -232,8 +232,51 @@
 			return TRUE
 	return FALSE
 
+/// Out by the wormhole jaunter it carries. The wormhole opens beside it and it steps in (step_into_jaunt()). TRUE if the jaunter went off.
+/datum/bot_brain/proc/jaunt_out(why)
+	var/obj/item/wormhole_jaunter/J = find_carried_tool(/obj/item/wormhole_jaunter)
+	if(!J || owner.incapacitated() || !J.turf_check(owner) || !ready_in_hand(J))
+		return FALSE
+	bot_log(src, "jaunting out: [why], at [owner.health] health")
+	stop_pursuit()
+	J.attack_self(owner)
+	jaunt_until = world.time + 3 SECONDS
+	addtimer(CALLBACK(src, PROC_REF(step_into_jaunt)), 2)
+	return TRUE
+
+/datum/bot_brain/var/jaunt_until = 0
+/datum/bot_brain/var/jaunt_clicked_at = 0
+
+/// Its jaunt tunnel, open beside it in the few seconds it has to get in, or null
+/datum/bot_brain/proc/jaunt_open()
+	if(world.time >= jaunt_until)
+		return null
+	return locate(/obj/effect/portal/jaunt_tunnel) in range(2, owner)
+
+/// Into the jaunt tunnel it's just opened, a step at a time till it's through or the tunnel's gone
+/datum/bot_brain/proc/step_into_jaunt()
+	if(QDELETED(owner) || world.time > jaunt_until)
+		return
+	var/obj/effect/portal/jaunt_tunnel/T = locate() in range(2, owner)
+	if(!T)
+		return
+	if(!owner.incapacitated())
+		// It clicks the tunnel when the step won't go, with something stood on its tile or the tunnel under it. A legion's skull on the
+		// tunnel's tile kept a miner out of it, and the legions killed it right there (Bot Shift night8 run4, Sasha Brennan).
+		var/next_to = owner.Adjacent(T)
+		var/stuck = get_turf(T) == get_turf(owner) || (next_to && !owner.Move(get_step_towards(owner, T), get_dir(owner, T)))
+		if(stuck && world.time >= jaunt_clicked_at + 1 SECONDS)
+			jaunt_clicked_at = world.time
+			INVOKE_ASYNC(src, PROC_REF(use_atom), T)
+		else if(!next_to)
+			owner.Move(get_step_towards(owner, T), get_dir(owner, T))
+	addtimer(CALLBACK(src, PROC_REF(step_into_jaunt)), 2)
+
 /datum/bot_brain/proc/fight_fauna(mob/living/simple_animal/hostile/asteroid/beast)
 	beast = fauna_spawner_for(beast)
+	// Its jaunt tunnel is open beside it. It waits for the step in and leaves the fight alone.
+	if(jaunt_open())
+		return TRUE
 	// Already digging its way off from them (drill_away_from()), it keeps at it. Each look tried a run on foot first, which dropped the tunnel
 	// and found no way past them, and a miner by two goliaths started its tunnel over three times (gym, 2026-12-10).
 	var/datum/bot_goal/trek_to/digging = current_goal
@@ -257,6 +300,10 @@
 		// half minute it had to wait for another was the rest of its life (gym, 2026-12-10).
 		next_run_for_it = world.time + 5 SECONDS
 		bot_say(owner, outnumbered ? pick("Two of them, nope.", ";Goliaths, a pair of them, I'm off.", "Not both of you.") : pack ? pick("Too many skulls, I'm out.", ";Bunch of legions out here, heading back.", "Nope, not all of you.") : pick("Nope, nope, nope.", "Too much, I'm out.", "Back to the shuttle!", ";Getting chewed up out here, heading back."))
+		// The jaunter, if it carries one, once it's badly hurt or a pack's on it. A miner at 29 health with four watchers on it dug into the
+		// rock, stopped to put its jaunter in its bag for a tank, and was dead a second later (Bot Shift night7 run7, Devon Whitfield).
+		if((owner.health <= owner.maxHealth * 0.4 || ((outnumbered || pack) && owner.health <= owner.maxHealth * 0.6)) && jaunt_out("hurt, [beast] at me"))
+			return TRUE
 		// Into the rock, a miner's way out: a goliath's tentacles come up wherever it can see, and a tunnel a few tiles in is out of its
 		// sight, where running across the open ground was in it the whole way (the user's ruling, 2026-11-30: miners drill out of a
 		// fight they can't win)
@@ -324,15 +371,7 @@
 	// Not in among a pack of legions for a shot at one (keep_off_legions()). Their skulls come thicker the nearer it is, and a miner at 60 that
 	// stepped in to shoot one of three was bitten down in the swarm (gym, 2026-12-09). From where it is, the skulls swatted as they come.
 	if(KA.can_shoot() && !bot_bolt_reaches(owner, beast, reach) && world.time >= next_fauna_step && !keep_off_legions(beast))
-		next_fauna_step = world.time + 3
-		stop_pursuit()
-		var/turf/closing = get_turf(owner)
-		var/turf/ahead = fauna_shot_tile(beast, reach) || get_step_towards(owner, beast)
-		// Not on to a tentacle that's showing (step_back_from(), goals/security_tactics.dm), out into the storm, or into lava. A miner stepped in
-		// on to lava for its shot at a goliath and burned to death rolling there (Bot Shift night6 run1, Corey Ishikawa).
-		if(ahead && !bot_tentacle_at(ahead) && !storm_shuts_out(ahead) && !bot_turf_is_deadly(ahead) && bot_diagonal_clear(closing, ahead))
-			step_towards(owner, ahead)
-		if(get_turf(owner) != closing)
+		if(fauna_close_step(beast, KA, reach))
 			return TRUE
 	// The legion first when it's in the bolt's reach. Swatting each skull as it came, a miner never got its next shot off at a legion three
 	// tiles off, and the legion lived out the fight on 35 health (gym, 2026-12-10)
@@ -395,7 +434,8 @@
 
 /// Out over open ground from the beast, if there's ground to go over: somewhere four tiles or more from it, without a door. TRUE if it's off.
 /datum/bot_brain/proc/run_on_foot_from(mob/living/beast)
-	var/turf/out = furthest_open_floor_from(beast, 8)
+	// Ground it gets to without passing by the beast. The flood went through the beast's own tile, and its only way off was past it.
+	var/turf/out = furthest_open_floor_from(beast, 8, 2)
 	if(!out || get_dist(out, beast) < 4)
 		return FALSE
 	return run_from(beast, "[beast] a step off: out over the open ground")
@@ -519,6 +559,32 @@
 	if(!chain)
 		chain = ++fauna_kite_chain
 	addtimer(CALLBACK(src, PROC_REF(fauna_kite_step), beast, KA, chain), 3)
+	return TRUE
+
+/// One step in toward the beast for a shot, and the next a few deciseconds on till the bolt reaches it. The brain ticks once a second, and at a
+/// step a second a miner closing on a legion two tiles out of reach was bitten down by its skulls on the way (gym, 2026-12-11).
+/datum/bot_brain/proc/fauna_close_step(mob/living/simple_animal/hostile/asteroid/beast, obj/item/gun/energy/kinetic_accelerator/KA, reach, chain)
+	if(QDELETED(owner) || QDELETED(beast) || QDELETED(KA) || owner.incapacitated() || beast.stat != CONSCIOUS || !KA.can_shoot() || jaunt_open())
+		return FALSE
+	if(chain && (chain != fauna_kite_chain || pursuing_kind))
+		return FALSE //another kite or step in has taken over, or it's walking off somewhere
+	if(bot_bolt_reaches(owner, beast, reach))
+		if(chain)
+			watch_for_shot_at(beast, KA)
+		return FALSE
+	next_fauna_step = world.time + 3
+	stop_pursuit()
+	var/turf/closing = get_turf(owner)
+	var/turf/ahead = fauna_shot_tile(beast, reach) || get_step_towards(owner, beast)
+	// Not on to a tentacle that's showing (step_back_from(), goals/security_tactics.dm), out into the storm, or into lava. A miner stepped in
+	// on to lava for its shot at a goliath and burned to death rolling there (Bot Shift night6 run1, Corey Ishikawa).
+	if(ahead && !bot_tentacle_at(ahead) && !storm_shuts_out(ahead) && !bot_turf_is_deadly(ahead) && bot_diagonal_clear(closing, ahead))
+		step_towards(owner, ahead)
+	if(get_turf(owner) == closing)
+		return FALSE
+	if(!chain)
+		chain = ++fauna_kite_chain
+	addtimer(CALLBACK(src, PROC_REF(fauna_close_step), beast, KA, reach, chain), 3)
 	return TRUE
 
 /// The kite's step away from a beast: of the tiles beside it no nearer the beast and clear (nothing standing there, not deadly, no tentacle

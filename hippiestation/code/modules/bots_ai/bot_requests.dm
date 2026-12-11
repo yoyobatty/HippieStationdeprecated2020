@@ -452,9 +452,10 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 		return FALSE
 	if(R.shouted && !R.kind.urgent && owner.pulling)
 		return FALSE //not with somebody in hand to walk somewhere: that first
-	// Dropped for it: everyday work, a stroll, a drink. Not somebody else's emergency.
+	// Dropped for it: everyday work, a stroll, a drink. Not somebody else's emergency. Nor the sleeper it's running for somebody. A doctor left a
+	// patient in crit in the sleeper for a call from somebody on 87 health, and the patient died in there (Bot Shift night8 run4, Terry Mwangi).
 	var/datum/bot_goal/G = suspended_goal || current_goal
-	if(istype(G, /datum/bot_goal/answer_call) || istype(G, /datum/bot_goal/revive_patient) || istype(G, /datum/bot_goal/escort_to_sleeper) || istype(G, /datum/bot_goal/treat_patient) || istype(G, /datum/bot_goal/evacuate))
+	if(istype(G, /datum/bot_goal/answer_call) || istype(G, /datum/bot_goal/revive_patient) || istype(G, /datum/bot_goal/escort_to_sleeper) || istype(G, /datum/bot_goal/treat_patient) || istype(G, /datum/bot_goal/evacuate) || istype(G, /datum/bot_goal/run_sleeper))
 		return FALSE
 	return G.lawful
 

@@ -100,6 +100,19 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 		var/ly = abs(T.y - C.y)
 		if(!lx || !ly || lx == ly)
 			. -= 20
+	// Not where there's no stepping aside, a one-wide tunnel running at it. A miner kept its distance by backing into the tunnel it came in
+	// by, and every shot down the tunnel hit it (gym, 2026-12-10: three hits in seven seconds on one row).
+	var/toward = get_dir(T, get_turf(boss))
+	if(toward)
+		var/aside = 0
+		for(var/side_dir in list(turn(toward, 90), turn(toward, -90)))
+			var/turf/side = get_step(T, side_dir)
+			if(side && !side.density && !is_blocked_turf(side, TRUE) && !bot_turf_is_deadly(side))
+				aside++
+		if(!aside)
+			. -= 40
+		else if(aside == 1)
+			. -= 10
 	// The air full of its bolts (a spiral, a volley of eight, the random scatter): standing in a gap between the lines beats walking across
 	// them, so no circling now. Not for the shotgun's six: those come at where it stands, and stopping for them is the hit
 	if(bolts_up >= 8)
@@ -196,8 +209,11 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 			var/dx = sin(P.Angle)
 			var/dy = cos(P.Angle)
 			var/tile_time = bolt_tile_time(P, fx, fy)
-			for(var/i in 0 to 20)
-				var/f = i * 0.5
+			// A quarter tile at a time. At a half, a line across a tile's corner went between two looks, and the bolt hit a miner whose tile it
+			// never read as on the line (gym, 2026-12-10: 7 of 18 hits).
+			var/turf/last_T
+			for(var/i in 0 to 40)
+				var/f = i * 0.25
 				if(f * tile_time > 10)
 					break
 				var/turf/T = locate(round(fx + dx * f + 0.5), round(fy + dy * f + 0.5), here.z)
@@ -208,10 +224,25 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 				var/t = f * tile_time
 				// and its line stays a line: the spiral fires the same sixteen from the same spot for eight seconds, the volleys the same
 				// eight, so the far end of a bolt's line is where the next one comes too
-				danger[T] = max(danger[T], t <= 4 ? P.damage + 30 : (t <= 7 ? round((P.damage + 30) / 2) : 20))
-				if(T == here && !tells["seen [REF(P)]"])
-					tells["seen [REF(P)]"] = world.time
-					bot_log_verbose(bot, "MEGAFAUNA: bolt coming at me, [round(f * tile_time, 0.5)] ds off")
+				var/hurt = t <= 7 ? P.damage + 30 : 20
+				var/list/crossed = list(T)
+				// Across a corner the bolt goes by one of the two tiles beside it, the one its line crosses into first. Right at the corner
+				// that's the north or south one, as a diagonal Move() goes. Miners standing just south of a south-west bolt's line, where
+				// they read nothing coming, were hit there (gym, 2026-12-11).
+				if(last_T && last_T.x != T.x && last_T.y != T.y)
+					var/x0 = fx + dx * (f - 0.25)
+					var/y0 = fy + dy * (f - 0.25)
+					var/cross_x = (last_T.x + (T.x > last_T.x ? 0.5 : -0.5) - x0) / (dx * 0.25)
+					var/cross_y = (last_T.y + (T.y > last_T.y ? 0.5 : -0.5) - y0) / (dy * 0.25)
+					var/turf/by = (cross_y <= cross_x || abs(cross_x - cross_y) < 0.25) ? locate(last_T.x, T.y, here.z) : locate(T.x, last_T.y, here.z)
+					if(by && !by.density)
+						crossed += by
+				last_T = T
+				for(var/turf/C as anything in crossed)
+					danger[C] = max(danger[C], hurt)
+					if(C == here && !tells["seen [REF(P)]"])
+						tells["seen [REF(P)]"] = world.time
+						bot_log_verbose(bot, "MEGAFAUNA: bolt coming at me, [round(f * tile_time, 0.5)] ds off")
 		return
 	if(boss_kind == "hierophant")
 		read_hierophant(bot, danger, still, here)

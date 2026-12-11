@@ -548,10 +548,25 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 		return TRUE
 	var/turf/leg = bot.space_leg_toward(home)
 	if(!leg || !bot.pursue(leg, "follow", force = TRUE))
+		// With no way to EVA from out here, it gets aboard on the way first and goes in from there. A doctor adrift off the station's edge
+		// found no way to EVA and gave up on getting back at all, though it got aboard by another way a few seconds later for a first-aid
+		// kit (Bot Shift night7 run9, Reese Tanaka).
+		var/turf/aboard = (here.z == home.z && isspaceturf(here)) ? bot.aboard_floor_toward(home) : null
+		if(aboard && bot.pursue(aboard, "follow", force = TRUE))
+			bot_log(bot, "no way to [bot_coord(home)] from out here - getting aboard at [bot_coord(aboard)] first")
+			wait_for = 10
+			return TRUE
 		bot_log(bot, "no way back across space to [bot_coord(leg || home)]")
 		return FALSE
 	wait_for = 10
 	return TRUE
+
+/// The first floor aboard on the straight line from it to the spot.
+/datum/bot_brain/proc/aboard_floor_toward(turf/spot)
+	for(var/turf/T as anything in getline(get_turf(owner), spot))
+		if(isopenturf(T) && !isspaceturf(T) && !istype(T.loc, /area/space) && !is_blocked_turf(T, TRUE))
+			return T
+	return null
 
 /// The level it set out from, whichever goal's taking it home.
 /datum/bot_brain/proc/space_home_z()
@@ -587,6 +602,9 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 /datum/bot_goal/explore_ruin/space/on_give_up(datum/bot_brain/bot)
 	if(!never_left)
 		..()
+		// Put off as a miss is. The same doctor was out on its next trip five seconds after it got aboard, and adrift again.
+		bot.space_misses++
+		bot.explore_blocked_until = max(bot.explore_blocked_until, world.time + min(BOT_SPACE_MISS_REST << (bot.space_misses - 1), 20 MINUTES))
 	bot.back_from_space = TRUE //whatever came of it, the jetpack comes off once it's back aboard
 	if(bot.owner.z != home_z || isspaceturf(get_turf(bot.owner)))
 		var/datum/bot_goal/space_return/back = new

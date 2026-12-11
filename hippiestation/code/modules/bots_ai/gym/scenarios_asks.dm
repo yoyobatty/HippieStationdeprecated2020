@@ -1091,6 +1091,48 @@
 		return BOT_GYM_FAIL
 	return (sleeper.occupant == patient && patient.reagents.has_reagent(/datum/reagent/medicine/epinephrine)) ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Terry Mwangi's death (Bot Shift night8 run4): put in the sleeper in crit, and the doctor went off to a call from somebody on 87 health in
+/// the Courtroom. Terry died in the sleeper.
+/datum/bot_scenario/sleeper_crit/call_comes
+	name = "medical rounds: running the sleeper for somebody in crit, a call from somebody lightly hurt doesn't take it off it"
+	desc = "As the crit sleeper case, and once the doctor's running the sleeper, somebody on 87 health at the other end calls for a medic. It doesn't drop the sleeper for the call, and the patient's alive ten seconds after it."
+	layout = list(
+		"##############",
+		"#K....B..C..Y#",
+		"##############")
+	time_limit = 60 SECONDS
+	var/mob/living/carbon/human/light_case
+	var/called_at = 0
+
+/datum/bot_scenario/sleeper_crit/call_comes/post_spawn()
+	..()
+	light_case = stand_in(first_marker("K"), "Kim Caller")
+	light_case.apply_damage(13, BRUTE, BODY_ZONE_L_ARM)
+	brain.gym_duties = list(/datum/bot_duty/answer_call) //calls can take it off what it's doing, as they do on shift
+
+/datum/bot_scenario/sleeper_crit/call_comes/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(patient.stat == DEAD)
+		fail_reason = "the patient died"
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("dropping /datum/bot_goal/run_sleeper - "))
+		fail_reason = "dropped the sleeper (for the call?)"
+		return BOT_GYM_FAIL
+	if(!called_at)
+		if(istype(brain.current_goal, /datum/bot_goal/run_sleeper))
+			var/datum/bot_request_kind/medical/kind = locate() in GLOB.bot_request_kinds
+			var/datum/bot_request/R = bot_new_request(kind, light_case, FREQ_MEDICAL, get_turf(light_case))
+			log_line("the one on 87 health calls for a medic")
+			bot_offer_request(R)
+			called_at = world.time
+		return BOT_GYM_PENDING
+	return world.time >= called_at + 10 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/sleeper_crit/call_comes/on_timeout()
+	fail_reason = called_at ? "timed out after the call" : "never ran the sleeper"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/sleeper_crit/unreachable_first
 	name = "medical rounds: one in crit sealed off where it can't get, another it can: it takes the one it can reach"
 	desc = "Two people down in crit: the nearer one sealed in behind walls (Q), the other on the floor by the sleeper. It tries for the nearer one, finds no way, and takes the other to the sleeper. A doctor used to try for the same unreachable patient again and again, 23 times in one shift, and see to nobody else."

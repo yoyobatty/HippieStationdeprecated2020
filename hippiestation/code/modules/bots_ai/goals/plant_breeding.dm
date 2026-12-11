@@ -632,6 +632,29 @@ GLOBAL_LIST_EMPTY(bot_botany_generated)
 			best_s = s
 	return best
 
+/// The nearest piece of a read tray's produce left lying on the floor near the bot, or null.
+/datum/botany_line/proc/loose_lot_piece(datum/bot_brain/bot)
+	var/best_d
+	for(var/obj/machinery/hydroponics/H as anything in lots)
+		if(!scans[H])
+			continue
+		for(var/obj/item/G in lots[H])
+			if(QDELETED(G) || !isturf(G.loc) || G.z != bot.owner.z)
+				continue
+			var/d = get_dist(bot.owner, G)
+			if(d <= 12 && (!. || d < best_d))
+				. = G
+				best_d = d
+
+/// Forgets the lots lying on the floor. The selection goes on with what the bot has on it.
+/datum/botany_line/proc/forget_loose_lots()
+	for(var/obj/machinery/hydroponics/H as anything in lots)
+		for(var/obj/item/G in lots[H])
+			if(QDELETED(G) || isturf(G.loc))
+				lots[H] -= G
+		if(!length(lots[H]))
+			lots -= H
+
 /// Whether G is something the line's keeping back: produce from a tray that's been harvested and not picked from yet.
 /datum/botany_line/proc/holds_produce(obj/item/G)
 	for(var/obj/machinery/hydroponics/H in lots)
@@ -881,6 +904,8 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 	if(for_the_stat)
 		return for_the_stat
 	if(L.ready_to_select())
+		if(L.loose_lot_piece(src))
+			return new /datum/bot_goal/botany_project_errand/gather_lot()
 		return new /datum/bot_goal/botany_project_errand/breed_select()
 	if(length(L.lots))
 		return null //a generation is coming in: nothing's planted again until its best has been picked and the stock is settled
@@ -1065,6 +1090,51 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 		bot.botany_line.failures++
 	return ..()
 
+/// A read tray's produce, left on the floor by the tray when there was no room on the bot for it, picked up before the selection. The
+/// selection only puts what the bot has on it through the extractor. A botanist's harvest of tower-cap logs stayed on the floor, and the
+/// selection left one tray after another out of the line for it, four give-ups in eight minutes (Bot Shift night7 run3, Jude Marlowe).
+/datum/bot_goal/botany_project_errand/gather_lot
+
+/datum/bot_goal/botany_project_errand/gather_lot/resolve_target(datum/bot_brain/bot)
+	target = bot.botany_line?.loose_lot_piece(bot)
+
+/datum/bot_goal/botany_project_errand/gather_lot/get_strategies(datum/bot_brain/bot)
+	return errand(list(new /datum/bot_step/room_for_packets(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/gather_lot()))
+
+/datum/bot_goal/botany_project_errand/gather_lot/on_give_up(datum/bot_brain/bot)
+	bot.botany_line?.forget_loose_lots() //so it doesn't go back for them
+	return ..()
+
+/// A piece at a time off the floor around it.
+/datum/bot_step/paced/gather_lot
+	max_clicks = 20
+	var/took = 0
+
+/datum/bot_step/paced/gather_lot/start(datum/bot_brain/bot)
+	took = 0
+	return !!bot.botany_line
+
+/datum/bot_step/paced/gather_lot/do_click(datum/bot_brain/bot)
+	var/datum/botany_line/L = bot.botany_line
+	if(!L)
+		return FALSE
+	for(var/obj/machinery/hydroponics/H as anything in L.lots)
+		for(var/obj/item/G in L.lots[H])
+			if(QDELETED(G) || !isturf(G.loc) || !bot.owner.Adjacent(G))
+				continue
+			if(!bot.has_room_for(G))
+				bot_log(bot, "no room on me for [G]")
+				return FALSE
+			if(!bot.take_botany_item(G))
+				return FALSE
+			took++
+			wait_for = rand(4, 8)
+			return TRUE
+	return FALSE
+
+/datum/bot_step/paced/gather_lot/finish(datum/bot_brain/bot)
+	return took ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+
 /// Puts pieces of the best lot through the extractor until there are seeds enough for every tray and the spares, and takes them.
 /datum/bot_step/paced/breed_select
 	max_clicks = 30
@@ -1107,6 +1177,7 @@ GLOBAL_LIST_EMPTY(bot_botany_reserved)
 				queue += G
 	need = L.trays_wanted + BOT_LINE_STOCK_SPARE
 	if(!length(queue))
+		bot_log(bot, "none of the [L.plantname] from [winner] on me - leaving that tray out")
 		L.lots -= winner
 		return FALSE
 	var/list/st = L.scans[winner]

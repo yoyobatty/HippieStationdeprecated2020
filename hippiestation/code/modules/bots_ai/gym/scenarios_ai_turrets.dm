@@ -83,6 +83,49 @@
 	if(!QDELETED(turret))
 		qdel(turret)
 
+/// Bot Shift night7 run8, Dana Petrov: a round of stops with one of them past the turrets, and the room with two doors. Each walk was given up
+/// at a door and the next went by the other one. o another stop, outside.
+/datum/bot_scenario/ai_turrets/round_stop
+	name = "turrets: a round of stops with one in a room whose turrets are on and no AI aboard, it gives that stop up after one try"
+	desc = "Two stops, one inside a satellite room with its turret on and two doors into it, no AI aboard. The walk to it is given up at the first door, and the round goes on to the other stop rather than trying the second door."
+	layout = list(
+		"#############",
+		"#B......Dqqu#",
+		"#.......#qpG#",
+		"#o......Dqqq#",
+		"#############")
+	var/obj/machinery/computer/station_alert/inside
+	var/obj/machinery/computer/station_alert/outside
+
+/datum/bot_scenario/ai_turrets/round_stop/setup()
+	..()
+	inside = new(first_marker("G"))
+	outside = new(first_marker("o"))
+
+/datum/bot_scenario/ai_turrets/round_stop/make_goal()
+	return new /datum/bot_goal/job_round(list(inside, outside))
+
+/datum/bot_scenario/ai_turrets/round_stop/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(shot())
+		fail_reason = "the turrets shot it (at [bot_coord(get_turf(bot))])"
+		return BOT_GYM_FAIL
+	var/turned_back = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up - the turrets in"))
+			turned_back++
+	if(turned_back > 1)
+		fail_reason = "set off for the stop past the turrets [turned_back] times"
+		return BOT_GYM_FAIL
+	return bot_transcript_said("goal /datum/bot_goal/job_round succeeded") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/ai_turrets/round_stop/release_run()
+	for(var/obj/machinery/M in list(inside, outside))
+		if(!QDELETED(M))
+			qdel(M)
+	return ..()
+
 /// Choking, no AI aboard: on through the turrets, stunned rather than suffocated. Batch mule1 run12 (2026-12-03): two engineers shut in
 /// MetaStation's telecomms with its air going held at the Antechamber's turrets, their way out, till they suffocated.
 /datum/bot_scenario/ai_turrets/choking

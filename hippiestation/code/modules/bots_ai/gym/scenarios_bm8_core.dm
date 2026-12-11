@@ -493,6 +493,16 @@
 /datum/bot_scenario/refill_internals/bm8_tainted_canister/on_timeout()
 	return BOT_GYM_PASS
 
+/// Bot Shift night8 run6, Pat Holloway: the same port, and this time the canister was mostly oxygen. The scientist ran plasma through it and
+/// then put the oxygen canister on, so a few percent of plasma came along. That passed for oxygen, and Pat died on the tank filled from it.
+/datum/bot_scenario/refill_internals/bm8_tainted_canister/trace
+	name = "core: it doesn't fill its tank from an oxygen canister with a little plasma in it"
+	desc = "An engineer's tank is down to 30% and the only canister near is an oxygen one with 5% plasma in it. The tank stays out of it."
+
+/datum/bot_scenario/refill_internals/bm8_tainted_canister/trace/setup()
+	..()
+	canister.air_contents.moles[/datum/gas/plasma] = canister.air_contents.moles[/datum/gas/oxygen] * 0.05
+
 // ---------------------------------------------------------------------------------------------
 // The valve, opened and shut as the air comes and goes
 // ---------------------------------------------------------------------------------------------

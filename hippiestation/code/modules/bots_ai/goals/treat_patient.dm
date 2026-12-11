@@ -983,6 +983,14 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 
 /datum/bot_goal/escort_to_sleeper/on_success(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
+	// If they're still in crit in the sleeper, it stays at the panel for the next dose. A doctor put somebody in at -30, too far gone for anything
+	// but the sleeper's epinephrine, and went off to rummage in a crate. Nobody gave the next dose and they died in it (Bot Shift night7
+	// run9, Max Adeyemi, in a nanosuit no bandage goes through).
+	var/obj/machinery/sleeper/S = machine_target
+	var/mob/living/carbon/human/H = target
+	if(istype(S) && istype(H) && H.loc == S && H.stat != DEAD && H.health <= 0)
+		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, run_sleeper_for), S, H))
+		return
 	bot.continue_medical_round()
 
 /// The patient let go of; one it never got to is left two minutes and the carrying duty is told (cant_reach_casualty()).

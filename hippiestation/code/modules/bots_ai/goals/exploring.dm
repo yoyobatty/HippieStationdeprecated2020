@@ -485,6 +485,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 /datum/bot_goal/explore_ruin
 	lawful = TRUE
 	braves_bad_air = TRUE //dressed for it before it came down (ready_for_lavaland()), the same as a miner (goals/mining.dm)
+	holds_for_calls = TRUE //the trip out is its way home too (bot_goal_can_wait(), goals/carry_casualty.dm)
 	doing = "exploring a ruin"
 	var/obj/effect/landmark/ruin/ruin
 
@@ -578,7 +579,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	// pushed the miner into a dead end the tentacles had opened (gym, night 2026-12-10).
 	var/datum/bot_goal/trek_to/trek = bot.current_goal
 	if(istype(trek) && trek.getaway && get_dist(here, spot) == 1 && ground_kind_now(spot) == GROUND_OPEN && !bot_tentacle_at(spot) && bot.step_goes(here, spot))
-		H.Move(spot, get_dir(here, spot))
+		bot.step_on_to(spot)
 		if(get_turf(H) == spot)
 			return FALSE
 	// Out of the pocket another way. A step off a tentacle took a miner out on to the open ground, and the plan walked it back in past the
@@ -598,12 +599,14 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	// face until the step ran out, the pick in its bag (the dig_out_for_air gym, 2026-11-29)
 	// Not when it's getting away into the rock. The route's search counts no creatures, and the way to the floor by the rock it was to dig
 	// went past the goliath it was getting away from. It waited for the goliath to move while the pair of them beat it (gym, night 2026-12-10).
-	var/digging_away = istype(trek) && trek.getaway && ismineralturf(spot)
+	// Nor by the level's plan, which counts no creatures either. A miner's plan for its tunnel went round through the open past the goliath
+	// beside it, and it stood bumping into the goliath till it was dead (Bot Shift night7 run2, Riley Osei). Getting away, it digs straight.
+	var/digging_away = istype(trek) && trek.getaway
 	if(!digging_away && get_dist(here, spot) <= 6 && near_tries++ < 2 && bot.pursue(spot, "follow", force = TRUE))
 		wait_for = 10
 		return TRUE
 	// Further off, along the way worked out over the whole level: round the lava and through the rock where that's shorter
-	if(get_dist(here, spot) > arrive_within && !plan_failed && follow_plan(bot, here, spot))
+	if(!digging_away && get_dist(here, spot) > arrive_within && !plan_failed && follow_plan(bot, here, spot))
 		return TRUE
 	// Out of the shuttle and the outpost, round a wall, along a path: as far as the ground goes towards it, before the pick comes out.
 	// Every explorer stood at the shuttle's console with its walls on all sides and called it "no way on".
@@ -611,7 +614,7 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	// miner just off the shuttle searched at each of its first 20 steps: the search remembered from inside the shuttle a moment
 	// before, its door shut then, still said there was no way out (region_floods, bot_pathing_permissive.dm), and the steps went fine
 	// (Bot Shift blockers9 run11, Avery Solano).
-	if(!looked && look_in <= 0)
+	if(!digging_away && !looked && look_in <= 0)
 		looked = TRUE
 		var/turf/nearest = bot.nearest_walkable_toward(spot)
 		if(nearest && get_dist(nearest, spot) < get_dist(here, spot) - 2)

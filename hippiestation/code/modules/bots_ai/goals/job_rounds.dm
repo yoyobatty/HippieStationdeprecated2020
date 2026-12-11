@@ -116,6 +116,15 @@ GLOBAL_LIST_INIT(bot_round_machines, list(
 			at++
 			tries = 0
 			return TRUE
+		// If the last walk to it was given up at AI turrets with nobody to turn them off, it goes on to the next stop. The Chief Engineer went
+		// back for the telecomms servers past the MiniSat's turrets by another door each time, round and round the satellite (Bot Shift
+		// night7 run8, Dana Petrov).
+		if(tries > 1 && findtext(bot.last_path_fail_reason, "the turrets in"))
+			at++
+			tries = 0
+			wait_for = 2
+			return TRUE
+		bot.last_path_fail_reason = null
 		bot.pursue(M, "follow", force = TRUE) //not "goal": that one's arrival ends the step (on_goal_pursuit_finished())
 		// No way to it at all (a Security Post in another department, for a Warden whose card doesn't open it): on to the next straight away.
 		// Four searches a stop, each found nothing, a round after round: 580 of the repeated "no path" searches in 12 Bot Shifts (mule3).

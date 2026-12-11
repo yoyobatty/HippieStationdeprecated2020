@@ -451,6 +451,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// Nor on a getaway (a run, or a tunnel dug away from it): stopped each second to turn on what's at its heels, a miner running from a
 	// legion's skulls never got a step and was bitten to death where it stood (Bot Shift mfdeath1 run6, Alex Reyes). It shoots and swats
 	// in passing (below).
+	if(jaunt_open()) //getting into its jaunt tunnel (step_into_jaunt(), bot_fighting.dm), no shots
+		return
 	var/datum/bot_goal/trek_to/getaway = current_goal
 	var/on_getaway = istype(current_goal, /datum/bot_goal/run_from) || (istype(getaway) && getaway.getaway)
 	if(!on_getaway && !istype(current_goal, /datum/bot_goal/tendril_raid) && !istype(current_goal, /datum/bot_goal/megafauna_hunt))
@@ -565,6 +567,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(!length(scores))
 		bot_log_verbose(src, "a goliath's tentacle under me at [bot_coord(here)] - nowhere to step off it")
 		return FALSE
+	var/atom/walking_to = pursue_target
+	var/walk_kind = pursuing_kind
 	stop_pursuit()
 	// The best first, and the next if that step doesn't take: a hunter tried the same step off three times, it never moved, and the tentacle
 	// held it for the goliath and the hierophant (Bot Shift mfboss3 run9, Rowan Kessler)
@@ -575,12 +579,21 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 				best = T
 		scores -= best
 		bot_log(src, "a goliath's tentacle under me at [bot_coord(here)] - off it, to [bot_coord(best)]")
-		owner.Move(best, get_dir(here, best))
+		step_on_to(best)
 		if(get_turf(owner) != here)
 			bot_tally("stepped off a goliath's tentacle")
+			// Then on with the walk it was on. A miner running from a goliath had its run stopped by the step, and with nothing walking it the
+			// run was given up. It stood and drew on the goliath and a watcher till they killed it (Bot Shift night7 run9, Ash Kowalski).
+			if(walking_to && walk_kind)
+				addtimer(CALLBACK(src, PROC_REF(walk_on_after_dodge), walking_to, walk_kind, current_goal), max(1, owner.movement_delay()))
 			return TRUE
 		bot_log(src, "  the step to [bot_coord(best)] didn't take: [best.density ? "dense" : english_list(best.contents, "nothing")] there")
 	return FALSE
+
+/datum/bot_brain/proc/walk_on_after_dodge(atom/walking_to, walk_kind, datum/bot_goal/goal)
+	if(QDELETED(owner) || QDELETED(walking_to) || pursuing_kind || current_goal != goal || owner.incapacitated())
+		return
+	pursue(walking_to, walk_kind, force = TRUE)
 
 /// A goliath's tentacle coming up under a bot: seen as it comes up, as a player sees it, and stepped off after a moment to react
 /// (dodge_tentacles()), and looked at once more a moment later in case it stepped onto another. It grabs a second after it shows,
@@ -1394,6 +1407,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/obj/docking_port/stationary/dock = bot_mining_dock(owner.z)
 	if(storm == capsule_tried_on || (storm?.stage != MAIN_STAGE && (!dock || get_dist(owner, dock) <= BOT_MINER_RANGE)))
 		return FALSE
+	// Not with a beast close by. The shelter comes down around whatever stands on its ground, and a miner popped one three tiles from a
+	// goliath and was shut in it with three of them (Bot Shift night7 run10, Morgan Vance). It tries again once they're gone.
+	for(var/mob/living/simple_animal/hostile/H in view(6, owner))
+		if(H.stat == CONSCIOUS && !H.faction_check_mob(owner))
+			return FALSE
 	// The one go a storm: on rough ground it won't open, and a miner who stood there trying it again burned to death in sight of
 	// the base. Nor when the door is a few steps off.
 	capsule_tried_on = storm
