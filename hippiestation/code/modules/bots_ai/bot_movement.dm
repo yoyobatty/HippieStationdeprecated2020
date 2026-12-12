@@ -1690,6 +1690,13 @@
 			else
 				repath()
 			return
+	// Not on to the mining shuttle while its engines start. A miner walked aboard the moment another sent it off, was in its doorway as it
+	// left and went out into the transit space (Bot Shift batch hood_sweep5 run3, Quinn Larsen). It waits off it, as somebody who heard
+	// the console say "Shuttle departing" does.
+	if(here && bot_mining_shuttle_leaving() && bot_aboard_mining_shuttle(next_node) && !bot_aboard_mining_shuttle(here))
+		bot_log_verbose(src, "the mining shuttle's leaving - waiting off it")
+		schedule_step(10)
+		return
 	// One step in four, and the last: every step of every walk was two thirds of the trace (96,000 lines, each its text built and written, in a
 	// 25-minute shift of 30 bots: 1.42 trace lines a step, 0.84 now), and logread's readers leave them out as noise. Where the bot was is in the
 	// telemetry samples as well.

@@ -303,6 +303,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/mob/living/simple_animal/hostile/megafauna/drake.dm (crush, fire line and lava fall spread a crowd over ticks; fire and landing hit a mech from their side; the fire arena counts a bot crewman as played, so it gets its safe tiles)
 ## code/modules/mob/living/simple_animal/hostile/wizard.dm (the exile implant goes in a list)
 ## code/modules/mob/living/simple_animal/hostile/retaliate/retaliate.dm (keyed enemies, Retaliate() once a second, allies told only new enemies)
+## code/modules/mob/living/simple_animal/hostile/megafauna/colossus.dm (the spiral's red flash tells the bots hunting it, as it tells a player; the honk crystal equips the station's Clown job)
 ## code/modules/mob/living/simple_animal/slime/life.dm (glide matches the step delay: hippiestation/code/modules/glide/glide_match.dm)
 ## code/modules/mob/living/simple_animal/slime/slime.dm
 ## code/modules/mob/mob.dm (visible_message() and audible_message() skip the search for hearers when no client is in range)

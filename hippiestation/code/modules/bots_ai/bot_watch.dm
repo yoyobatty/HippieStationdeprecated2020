@@ -324,6 +324,54 @@ GLOBAL_DATUM_INIT(bot_watch, /datum/bot_watch, new)
 			able++
 	return ", [able] of them able to"
 
+/// A suit's own hood or helmet down where it's wanted, or a suit worn without the hood or helmet that goes with it. The user saw miners on
+/// Lavaland with the explorer hood down in the filmed hunts (2026-12-12): nothing put it up but the start of a boss hunt.
+/datum/bot_watch_rule/bare_head
+	name = "bare_head"
+	threshold = 30 SECONDS
+
+/datum/bot_watch_rule/bare_head/find(list/found)
+	for(var/datum/bot_brain/B as anything in bot_watch_brains())
+		var/mob/living/carbon/human/H = B.owner
+		if(H.stat != CONSCIOUS || B.in_mech())
+			continue
+		var/why = bot_head_cover_missing(H)
+		if(why)
+			found[REF(B)] = list(H, B, "[why], [B.work_role()], doing [bot_watch_doing(B)]")
+
+/// What's missing from its head for the suit it has on and where it is, or null. Its own hood or helmet down with nothing on its head:
+/// on Lavaland out in the open, in thin air, or in the cold. A suit that comes with a separate hood or helmet worn without one, anywhere.
+/proc/bot_head_cover_missing(mob/living/carbon/human/H)
+	var/obj/item/clothing/suit/S = H.wear_suit
+	if(!S)
+		return null
+	var/turf/T = get_turf(H)
+	if(!T)
+		return null
+	var/datum/gas_mixture/air = T.return_air()
+	var/thin = !air || air.return_pressure() < HAZARD_LOW_PRESSURE
+	var/cold = air && air.return_temperature() < T0C - 10
+	var/area/A = get_area(T)
+	var/lavaland_out = is_mining_level(T.z) && A?.outdoors
+	if(istype(S, /obj/item/clothing/suit/hooded))
+		var/obj/item/clothing/suit/hooded/hooded = S
+		if(!hooded.suittoggled && !H.head && hooded.hoodtype && (lavaland_out || thin || cold))
+			return "[S] on, hood down[lavaland_out ? " on Lavaland" : (thin ? " in thin air" : " in the cold")]"
+		return null
+	if(istype(S, /obj/item/clothing/suit/space/hardsuit))
+		var/obj/item/clothing/suit/space/hardsuit/HS = S
+		if(!HS.suittoggled && !H.head && HS.helmettype && (thin || lavaland_out))
+			return "[S] on, helmet down[thin ? " in thin air" : " on Lavaland"]"
+		return null
+	var/static/list/pairs = list(/obj/item/clothing/suit/bio_suit = /obj/item/clothing/head/bio_hood, /obj/item/clothing/suit/radiation = /obj/item/clothing/head/radiation,
+		/obj/item/clothing/suit/bomb_suit = /obj/item/clothing/head/bomb_hood, /obj/item/clothing/suit/space = /obj/item/clothing/head/helmet/space)
+	for(var/suit_type in pairs)
+		if(istype(S, suit_type))
+			return istype(H.head, pairs[suit_type]) ? null : "[S] on with [H.head || "nothing"] on its head"
+	if(istype(S, /obj/item/clothing/suit/fire) && !H.head)
+		return "[S] on with nothing on its head"
+	return null
+
 // ---------------------------------------------------------------------------------------------
 // What's flagged now, for an admin
 // ---------------------------------------------------------------------------------------------

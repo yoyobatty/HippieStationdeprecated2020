@@ -91,6 +91,8 @@
 
 /// One click at somebody within reach.
 /datum/bot_brain/proc/fight_in_reach(mob/living/target)
+	if(world.time - telemetry_last_pickup_time < 2) //just drawn (reach_for_weapon()): the swing is the next input, a beat later
+		return
 	owner.changeNext_move(CLICK_CD_MELEE)
 	owner.face_atom(target)
 	if(apex_melee(target)) //apex/combat.dm: shove them down, hit them while they're down
@@ -110,7 +112,7 @@
 
 /// Shoves as often as blows, the way a player on this server fights. Anybody on the floor just gets the boot.
 /datum/bot_brain/proc/pick_combat_intent(mob/living/target)
-	if(!(target.mobility_flags & MOBILITY_STAND))
+	if(!(target.mobility_flags & MOBILITY_STAND) || isanimal(target)) //nothing to knock out of a beast's hands
 		return INTENT_HARM
 	if(plays_robust()) //goals/robust.dm: 91% of the clicks of the player it's modelled on were on harm
 		return prob(10) ? INTENT_DISARM : INTENT_HARM
@@ -238,6 +240,11 @@
 	if(!J || owner.incapacitated() || !J.turf_check(owner) || !ready_in_hand(J))
 		return FALSE
 	bot_log(src, "jaunting out: [why], at [owner.health] health")
+	// The valve shut on a tank that's nearly out. The jaunt leaves it stunned for six seconds on the station, where the air's fine. A hunter
+	// that went in on 55 kPa lay there breathing the last of it and choked (Bot Shift, 2026-12-12).
+	var/obj/item/tank/internals/tank = owner.internal
+	if(tank && tank_running_out())
+		tank.toggle_internals(owner)
 	stop_pursuit()
 	J.attack_self(owner)
 	jaunt_until = world.time + 3 SECONDS

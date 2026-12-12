@@ -64,6 +64,8 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	/// Believability counters, summarised by the Bot Gym. Keys: see telemetry_flag().
 	var/list/telemetry_flags
 	var/telemetry_last_pickup_time = -100
+	/// What it took then, and from where, for the log line of a click in the same instant
+	var/telemetry_last_pickup_what
 	/// When it last let go of something it held (put away, set down): the next thing it takes comes a beat later (hand_beat(), bot_human.dm)
 	var/telemetry_last_release_time = -100
 	/// What it let go of then, and the machine it went into if it went into one (telemetry_release_unseen())
@@ -317,6 +319,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	var/drawn = findtext(from_where, "carried:") == 1 || from_where == "worn"
 	var/gap = world.time - telemetry_last_pickup_time
 	telemetry_last_pickup_time = world.time
+	telemetry_last_pickup_what = "[I] from [from_where]"
 	// Something taken in the instant something else was let go of: two inputs in one (a hand put to use takes a moment, hand_beat())
 	if(world.time - telemetry_last_release_time < 2 && !telemetry_release_unseen(I, from))
 		telemetry_flag("instant_swap")
@@ -388,6 +391,7 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	// A click in the instant of the draw or pickup it's for: a draw is an input, and so is the click (hand_beat(), bot_human.dm)
 	if(world.time - telemetry_last_pickup_time < 2)
 		telemetry_flag("instant_click")
+		bot_log_verbose(src, "  clicked [A] in the instant of taking [telemetry_last_pickup_what]")
 	var/turf/me = get_turf(owner)
 	telemetry_click = list("dist" = get_dist(owner, A), "cx" = me?.x, "cy" = me?.y) + telemetry_target_fields(A)
 

@@ -1029,7 +1029,7 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	if(!isspaceturf(here) || owner.has_gravity() || owner.incapacitated() || world.time < next_drift_throw)
 		return FALSE
 	if(owner.Process_Spacemove(0))
-		return FALSE //something to push off, or a jetpack under it
+		return try_out_of_space_pocket() //something to push off, or a jetpack under it
 	// A jetpack with gas in it is the way back: switched on if it's off, never called for. Process_Spacemove(0) above only counts one
 	// with its stabilizers on, so an explorer flying to a ruin on one, between moves at the edge of the level, radioed "Anybody with a
 	// jetpack?" with one on its back, and somebody went out looking for it.
@@ -1062,6 +1062,79 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	owner.face_atom(away)
 	owner.throw_item(away)
 	return TRUE
+
+/datum/bot_brain
+	var/next_pocket_check = 0
+
+/// Out in space shut in by windows and grilles, with no way out that isn't through one: breaks out toward the nearest floor. A jaunter set
+/// a hunter down in a gap between the AI satellite's windows, and it stood there for a minute and died of the cold (Bot Shift, 2026-12-12).
+/// Route searches don't plan through glass on a stroll (bot_movement.dm), and it had nowhere to be but home.
+/datum/bot_brain/proc/try_out_of_space_pocket()
+	if(world.time < next_pocket_check)
+		return FALSE
+	next_pocket_check = world.time + 1 SECONDS
+	var/turf/here = get_turf(owner)
+	var/list/pocket = list()
+	pocket[here] = TRUE
+	var/list/edge = list(here)
+	while(length(edge))
+		var/turf/T = edge[edge.len]
+		edge.len--
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(T, d)
+			if(!next || next.density || pocket[next] || T.LinkBlockedWithAccess(next, owner, null))
+				continue
+			if(!isspaceturf(next) || length(pocket) >= 12)
+				// The floor right beside it, with the vacuum hurting it (not an engineer at work out there suited up): onto it
+				if(T == here && !isspaceturf(next) && get_urgency() >= BOT_URGENCY_PANIC && (!pursuing_kind || pursuing_kind == "wander"))
+					bot_log(src, "out in space with the floor right there: onto it at [bot_coord(next)]")
+					step_towards(owner, next)
+					return TRUE
+				return FALSE //a way out on foot, or room enough to push off and drift
+			pocket[next] = TRUE
+			edge += next
+	var/obj/best
+	var/best_score
+	for(var/turf/T as anything in pocket)
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(T, d)
+			if(!next || next.density || pocket[next])
+				continue
+			var/obj/O = space_pocket_blocker(T, next, d)
+			if(!O || !choose_breach_weapon(O, TRUE))
+				continue
+			var/score = get_dist(here, T) + (isspaceturf(next) ? 10 : 0)
+			if(!best || score < best_score)
+				best = O
+				best_score = score
+	if(!best)
+		if(world.time >= next_drift_call)
+			next_drift_call = world.time + 1 MINUTES
+			drift_called_for_help = world.time
+			bot_log(src, "shut in out in space with nothing to break out with - calling for help")
+			bot_say(owner, ";Help! I'm stuck out in space at [here.x], [here.y], windows all round me. Anybody?")
+		return FALSE
+	if(!owner.Adjacent(best))
+		return FALSE //across the pocket: the walk there is an ordinary step
+	bot_log(src, "shut in out in space at [bot_coord(here)]: breaking out through [best]")
+	bot_tally("broke out of a pocket in space")
+	next_pocket_check = world.time + CLICK_CD_MELEE
+	return try_breach(best)
+
+/// The window, windoor or grille in the way from T to next, the next tile `d` of it. Null if it's something else.
+/datum/bot_brain/proc/space_pocket_blocker(turf/T, turf/next, d)
+	for(var/obj/structure/window/W in T)
+		if(!W.CanAStarPass(null, d))
+			return W
+	for(var/obj/machinery/door/window/W in T)
+		if(!W.CanAStarPass(null, d))
+			return W
+	for(var/obj/O in next)
+		if(O.density && !O.CanAStarPass(null, turn(d, 180), owner))
+			if(istype(O, /obj/structure/window) || istype(O, /obj/structure/grille) || istype(O, /obj/machinery/door/window))
+				return O
+			return null
+	return null
 
 /// The nearest ground in sight to make for: floor, a lattice or a catwalk, somewhere to stand; a wall if that's all there is (it can push
 /// off along one). The middle of the level if there's nothing.

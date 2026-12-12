@@ -2506,6 +2506,57 @@
 	fail_reason = "never treated its burns"
 	return BOT_GYM_FAIL
 
+/// Bot Shift batch hood_sweep2 run1, Skyler Voss: a miner at 23 health went into a ruin on Lavaland for a bruise pack and an undead eskimo
+/// killed her. Letters: k a bruise pack in a ruin's room, j another out in the open.
+/datum/bot_scenario/self_heal_not_in_ruin
+	name = "self-heal: hurt past half on Lavaland, a bruise pack in a ruin nearer and another in the open further off, it takes the one in the open"
+	desc = "A miner at 40 health, a bruise pack two tiles off inside a ruin and another six off out in the open. It leaves the ruin's alone and treats itself with the other."
+	job = "Shaft Miner"
+	time_limit = 40 SECONDS
+	lavaland_stand_in = TRUE
+	layout = list(
+		"##########",
+		"#B.k....j#",
+		"##########")
+	var/obj/item/stack/medical/bruise_pack/in_ruin
+	var/area/ruin/unpowered/ruin
+
+/datum/bot_scenario/self_heal_not_in_ruin/setup()
+	ruin = new
+	for(var/turf/T as anything in markers["k"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		ruin.contents += T
+		T.change_area(old_area, ruin)
+		in_ruin = new(T)
+		place("k", in_ruin)
+	for(var/turf/T as anything in markers["j"])
+		place("j", new /obj/item/stack/medical/bruise_pack(T))
+
+/datum/bot_scenario/self_heal_not_in_ruin/post_spawn()
+	for(var/obj/item/I in bot.GetAllContents())
+		if(istype(I, /obj/item/storage/firstaid) || istype(I, /obj/item/stack/medical) || istype(I, /obj/item/reagent_containers/hypospray/medipen) || istype(I, /obj/item/organ/regenerative_core))
+			qdel(I)
+	bot.adjustBruteLoss(60)
+
+/datum/bot_scenario/self_heal_not_in_ruin/make_goal()
+	return new /datum/bot_goal/self_heal()
+
+/datum/bot_scenario/self_heal_not_in_ruin/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(in_ruin) || !isturf(in_ruin.loc))
+		fail_reason = "took the bruise pack out of the ruin"
+		return BOT_GYM_FAIL
+	if(bot.getBruteLoss() < 55)
+		log_line("brute down to [round(bot.getBruteLoss())], the ruin's bruise pack left where it was")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/self_heal_not_in_ruin/on_timeout()
+	fail_reason = "never treated itself"
+	return BOT_GYM_FAIL
+
 /// Bot Shift night4 run1: two bots went for the one bruise pack in the Pool. The one that didn't get it counted it as picked up, had nothing
 /// to put on and gave itself up for five minutes. Letters: k the bruise pack it goes for, h somebody standing by it, j another bruise pack.
 /datum/bot_scenario/self_heal_taken

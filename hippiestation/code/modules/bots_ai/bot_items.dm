@@ -274,7 +274,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		inactive = owner.get_inactive_held_item()
 	if(traitor_keeps_hold_of(active))
 		if(!put_away(inactive, allow_equip = FALSE) && (wanted || !bot_keeps_in_hand(inactive)) && !((is_tool_or_toolbox(inactive) || bot_kept_for_work(inactive)) && !wanted))
-			set_down(inactive)
+			set_down(inactive, TRUE)
 		return
 	// The tank it's breathing from stays in hand, and the other hand makes the room. A miner on Lavaland with its pickaxe in one hand set its
 	// oxygen tank down for a first-aid kit, never had a hand free to go back for it and suffocated (Bot Shift night9 run9, Reese Tanaka).
@@ -282,7 +282,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(breathing == active || breathing == inactive)
 		var/obj/item/other = breathing == active ? inactive : active
 		if(!put_away(other, allow_equip = FALSE) && (wanted || (!bot_keeps_in_hand(other) && !is_tool_or_toolbox(other) && !bot_kept_for_work(other))))
-			set_down(other)
+			set_down(other, TRUE)
 		return
 	if(bot_stows_by_wearing(inactive) && owner.equip_to_appropriate_slot(inactive))
 		return
@@ -302,19 +302,19 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 				if(bot_kept_for_work(active) && !wanted)
 					put_away(inactive, allow_equip = FALSE) //the tool in the bag, if it'll go, rather than the mop on the floor
 				else if(wanted || !bot_keeps_in_hand(active))
-					set_down(active)
+					set_down(active, TRUE)
 			return
 		// Both hands tools, and what's being picked up is what the errand is for (`wanted`, pickup_item): one tool goes down for it,
 		// and it's back for that after (go_back_for_set_down()). A chemist with a welder and wirecutters in its hands and a full bag
 		// couldn't pick up a beaker, so every brew it started failed: 24 times in one shift.
 		if(wanted && !put_away(inactive, allow_equip = FALSE))
-			set_down(inactive)
+			set_down(inactive, TRUE)
 		return
 	if(!put_away(inactive, allow_equip = FALSE))
 		if(bot_kept_for_work(inactive) && !wanted)
 			put_away(active, allow_equip = FALSE) //the other hand's load in the bag, if it'll go, rather than the mop on the floor
 		else if(wanted || !bot_keeps_in_hand(inactive))
-			set_down(inactive)
+			set_down(inactive, TRUE)
 
 /// A job's own work kit, kept hold of for a pick-up nothing sent it for (make_room_for_item()): a janitor's mop. It won't go in a bag, and a
 /// janitor that set its mop down in Medbay Storage for a burn patch, a crowbar in its other hand, never had a hand free to go back for it:
@@ -334,12 +334,28 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 
 /// Down for a moment, to be picked back up (go_back_for_set_down()): a scientist set the RPED down three times for something else and
 /// walked off from it each time.
-/datum/bot_brain/proc/set_down(obj/item/I)
+/datum/bot_brain
+	/// Weakref -> when it was last set down to free a hand for a pick-up (set_down())
+	var/list/fetch_set_downs
+
+/datum/bot_brain/proc/set_down(obj/item/I, for_fetch = FALSE)
 	// Not with no gravity, where it floats off. A Chief Engineer outside the AI satellite set its RPED down to take out a crowbar for an APC,
 	// and a moment later it was out of reach. The cell swap failed, twice in two trips (Bot Shift night5 run1, Sam Delacroix).
 	if(!owner.has_gravity())
 		bot_log_verbose(src, "not setting [I] down here: there's no gravity to keep it")
 		return FALSE
+	// Once a minute for a pick-up. A miner with a full bag wanted its accelerator and its scanner, and each fetch set the other one down. It
+	// swapped them 45 times and never went back down to Lavaland (Bot Shift, 2026-12-12). Now the second swap's fetch fails.
+	if(for_fetch)
+		var/datum/weakref/ref = WEAKREF(I)
+		if(LAZYACCESS(fetch_set_downs, ref) > world.time - 1 MINUTES)
+			bot_log_verbose(src, "not setting [I] down again: it went down for a pick-up less than a minute ago")
+			return FALSE
+		if(length(fetch_set_downs) > 20)
+			for(var/key in fetch_set_downs.Copy())
+				if(fetch_set_downs[key] < world.time - 1 MINUTES)
+					fetch_set_downs -= key
+		LAZYSET(fetch_set_downs, ref, world.time)
 	bot_log(src, "setting [I] down for a moment")
 	owner.dropItemToGround(I)
 	LAZYADD(set_down_items, I)
@@ -602,7 +618,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		// Engineer who'd lost an arm held a first-aid kit with its bag full, and every crowbar, flash and flashlight it went for after that
 		// failed to pick up, ten minutes of it (Bot Shift night4 run5, Noel Abernathy).
 		if(!freed && wanted && !traitor_keeps_hold_of(held))
-			set_down(held)
+			set_down(held, TRUE)
 			freed = TRUE
 		if(freed)
 			hand_beat()
@@ -1921,6 +1937,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 
 /// A tool of this type on it, or one layer into a worn bag or belt. Null if none.
 /datum/bot_brain/proc/find_carried_tool(tool_type)
+	if(ispath(tool_type, /obj/item/gun/energy/kinetic_accelerator))
+		return best_carried_ka(tool_type)
 	var/obj/item/I = locate(tool_type) in owner
 	if(I)
 		return I
@@ -1929,6 +1947,19 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		if(I)
 			return I
 	return null
+
+/// Of the accelerators it carries, the one with the most mods on. A hunter that took the blood-drunk miner's own accelerator as loot went by
+/// that bare one after, and wouldn't hunt again "without a damage mod" (Bot Shift, 2026-12-12).
+/datum/bot_brain/proc/best_carried_ka(tool_type)
+	var/obj/item/gun/energy/kinetic_accelerator/best
+	var/list/places = list(owner)
+	for(var/obj/item/storage/S in owner)
+		places += S
+	for(var/atom/place as anything in places)
+		for(var/obj/item/gun/energy/kinetic_accelerator/K in place)
+			if(istype(K, tool_type) && (!best || length(K.modkits) > length(best.modkits)))
+				best = K
+	return best
 
 // The CE's default "hand drill"/"jaws of life" tools are TRANSFORMING tools, not
 // separate physical items - attack_self() on any of these four (the same proc a real

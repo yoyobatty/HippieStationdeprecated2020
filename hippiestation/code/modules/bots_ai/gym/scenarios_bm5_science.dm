@@ -622,3 +622,49 @@
 		fail_reason = "gave the print up at the busy lathe"
 		return BOT_GYM_FAIL
 	return bot_transcript_said("printing 1 ") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Taylor Huang's death (Bot Shift batch hood_sweep5 run2): the experimentor drew 50 brute out of her, she ran the next test, it drew 50 more,
+/// and she went down beside it. Hurt by it mid-sitting, a scientist leaves it. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "hurt by the experimentor mid-sitting" 1
+/datum/bot_scenario/duty/experimentor/batch/draws_blood
+	name = "science: hurt by the experimentor mid-sitting, the scientist stops and gets away from it"
+	desc = "Three spare parts by the machine. After the first test the scientist takes 40 brute, as from the machine drawing blood. No test is run after that, and it leaves the machine."
+	time_limit = 60 SECONDS
+	layout = list(
+		"##########",
+		"#B.qlb.MC#",
+		"#........#",
+		"##########")
+	/// Smoke on it after the first test, not a wound (Skyler Voss, run1: acid smoke from a grenade the machine made)
+	var/by_smoke = FALSE
+	var/hurt_at = 0
+	var/tests_when_hurt = 0
+
+/datum/bot_scenario/duty/experimentor/batch/draws_blood/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!hurt_at)
+		if(brain.experiments_run < 1)
+			return BOT_GYM_PENDING
+		hurt_at = world.time
+		tests_when_hurt = brain.experiments_run
+		if(by_smoke)
+			new /obj/effect/particle_effect/smoke(get_turf(bot))
+		else
+			bot.adjustBruteLoss(40)
+		log_line("[by_smoke ? "smoke on it" : "hurt to [bot.health]"] after test [tests_when_hurt]")
+		return BOT_GYM_PENDING
+	if(brain.experiments_run > tests_when_hurt)
+		fail_reason = "ran another test after it went wrong"
+		return BOT_GYM_FAIL
+	if(world.time < hurt_at + 8 SECONDS)
+		return BOT_GYM_PENDING
+	if(istype(brain.current_goal, /datum/bot_goal/run_experiment))
+		fail_reason = "still sat at the machine"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/duty/experimentor/batch/draws_blood/smoke
+	name = "science: smoke from the experimentor mid-sitting, the scientist stops and gets away from it"
+	desc = "As the case before, with smoke on it after the first test instead of a wound."
+	by_smoke = TRUE

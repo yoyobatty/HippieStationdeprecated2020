@@ -15,6 +15,10 @@ Usage:
   python tools/testkit/film_bot.py --frames-only DIR           # just stitch frames already taken
   python tools/testkit/film_bot.py --gym "fights the hierophant" [--every 0.25] [--zoom 9] [--name hiero1]
                                    # one run of the scenario (its name or a part of it), filmed till its verdict
+  python tools/testkit/film_bot.py --hunt colossus [--every 0.5] [--zoom 9] [--hunt-limit 900] [--name colossus1]
+                                   # a real Bot Shift with bot-megafauna=2 (drake, colossus, bubblegum, miner, hierophant, legion).
+                                   # It runs flat out on the station, then drops to real time and films the hunter from when it
+                                   # gets to Lavaland till it dies, gets home, or --hunt-limit real seconds go by (2026-12-12).
 Output: data/previews/film_<name>/ : frame_NNN.png (captioned), film.mp4 (2 frames a second; with --gym, as filmed), sheet.png (a
 grid of every --sheet-every frame), log.jsonl (each frame's bot state: goal, step, action, area, position, health, hands), and with
 --gym verdict.json (the scenario's result and transcript).
@@ -22,6 +26,8 @@ grid of every --sheet-every frame), log.jsonl (each frame's bot state: goal, ste
 import argparse
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -125,16 +131,17 @@ def gym_bot(server):
 	return None
 
 
-def boss_brief(server):
+def boss_brief(server, paths=("/mob/living/simple_animal/hostile/megafauna", "/mob/living/simple_animal/hostile/asteroid")):
 	"""The scenario's megafauna (or whatever beast is about): name and health, for the caption. None if there's none."""
-	for path in ("/mob/living/simple_animal/hostile/megafauna", "/mob/living/simple_animal/hostile/asteroid"):
+	for path in paths:
 		# The arena's cleared once the verdict's in, and a boss found a moment ago can be gone by the "get".
 		try:
 			found = (server.call("find", type=path, limit=1) or {}).get("found") or []
 			if found:
-				got = server.call("get", ref=found[0]["ref"], vars=["health", "maxHealth", "stat"]) or {}
+				got = server.call("get", ref=found[0]["ref"], vars=["health", "maxHealth", "stat", "x", "y", "z"]) or {}
 				v = got.get("vars", got)
-				return {"name": found[0].get("name"), "health": v.get("health"), "max": v.get("maxHealth"), "stat": v.get("stat")}
+				return {"name": found[0].get("name"), "health": v.get("health"), "max": v.get("maxHealth"), "stat": v.get("stat"),
+					"at": [v.get("x"), v.get("y"), v.get("z")] if v.get("x") else None}
 		except tk.TestkitError:
 			return None
 	return None
@@ -145,7 +152,11 @@ def gym_caption(brief, boss, t):
 		return "+%.1fs  the bot is gone" % t
 	hands = ", ".join(h for h in brief.get("hands") or [] if h) or "empty hands"
 	foe = "%s %s/%s" % (boss["name"], boss["health"], boss["max"]) if boss else "no boss"
-	return "+%.1fs  miner hp %s   %s\n%s / %s / %s  ->  %s\n%s" % (t, brief.get("health"), foe, brief.get("state"),
+	me, it = brief.get("at"), (boss or {}).get("at")
+	if me and it and me[2] == it[2]:
+		foe += "  %d tiles" % max(abs(me[0] - it[0]), abs(me[1] - it[1]))
+	where = "  %s %s" % (brief.get("area") or "", ",".join(str(v) for v in me)) if me else ""
+	return "+%.1fs  miner hp %s   %s%s\n%s / %s / %s  ->  %s\n%s" % (t, brief.get("health"), foe, where, brief.get("state"),
 		brief.get("goal") or "-", brief.get("step") or "-", brief.get("target") or "-", hands)
 
 
@@ -224,6 +235,145 @@ def film_gym(args, folder):
 	return finish_gym_film(folder, args.crop, args.sheet_every)
 
 
+HUNT_BOSSES = {"drake": "dragon", "colossus": "colossus", "bubblegum": "bubblegum", "miner": "blood_drunk_miner",
+	"hierophant": "hierophant", "legion": "legion"}
+HUNT_CREW = "Shaft_Miner*2,Quartermaster,Cargo_Technician,Medical_Doctor,Assistant*2"
+
+
+def bot_named(server, name):
+	for b in server.call("bots") or []:
+		if b.get("bot") == name:
+			return b
+	return None
+
+
+def on_lavaland(brief, lava_z):
+	# is_mining_level() is a macro, so it can't be called from here. The boss is on Lavaland, so its z does instead.
+	at = brief and brief.get("at")
+	return bool(at) and at[2] == lava_z
+
+
+def film_hunt(args, folder):
+	"""A real Bot Shift's boss hunt, filmed on Lavaland."""
+	boss_path = "/mob/living/simple_animal/hostile/megafauna/" + HUNT_BOSSES[args.hunt]
+	tk.build(quiet=True)
+	params = "bot-shift=90&bot-crew=%s&bot-megafauna=2&bot-megafauna-boss=%s" % (HUNT_CREW, args.hunt)
+	server = tk.start(map_name=args.map, speed=0, params=params)
+	print("server on port %d" % server.port, flush=True)
+	shots = None
+	stop_file = os.path.join(folder, "stop")
+	if os.path.exists(stop_file):
+		os.remove(stop_file)
+	try:
+		# The hunter is the miner whose goal is the hunt. On the way down it's a trek_to with the hunt put aside, so it's
+		# followed by name after that.
+		# The hunter is named in game.log as the shift kits it out. That log goes on from earlier servers on this port, so only lines
+		# after what's there now count.
+		game_log = os.path.join(tk.ROOT, "data", "logs", "testkit_%d" % server.port, "game.log")
+		seen = os.path.getsize(game_log) if os.path.exists(game_log) else 0
+		deadline = time.time() + args.wait_for
+		who = None
+		slowed = False
+		while time.time() < deadline and not who:
+			time.sleep(0.5)
+			# Flat out only till the crew's in. One whole hunt, out and back by jaunter, went by between two looks.
+			if not slowed and server.call("bots"):
+				server.call("speed", speed=2)
+				slowed = True
+			if os.path.exists(game_log):
+				with open(game_log, "rb") as f:
+					f.seek(seen)
+					for line in f.read().decode("utf-8", "replace").splitlines():
+						m = re.search(r"BOT AI: ([^:]+): MEGAFAUNA: bot-megafauna=2: kitted out", line)
+						if m:
+							who = m.group(1)
+		if not who:
+			print("no hunter turned up in %d s" % args.wait_for)
+			return 1
+		print("hunter: %s" % who, flush=True)
+		boss = boss_brief(server, (boss_path,))
+		if not boss or not boss.get("at"):
+			print("no %s on Lavaland" % args.hunt)
+			return 1
+		lava_z = boss["at"][2]
+		brief = None
+		while time.time() < deadline + 600:
+			brief = bot_named(server, who)
+			if not brief or brief.get("stat") == 2 or on_lavaland(brief, lava_z):
+				break
+			time.sleep(0.5)
+		if not brief or brief.get("stat") == 2:
+			print("the hunter died before Lavaland")
+			return 1
+		server.call("speed", speed=1)
+		pid = client_lane.connect(server)
+		print(mute(pid), flush=True)
+		view = {"follow": "bot:" + who}
+		if args.zoom:
+			view["zoom"] = args.zoom
+		server.call("client_view", **view)
+		time.sleep(1.5)
+		print("filming %s on Lavaland at %s" % (who, brief.get("at")), flush=True)
+		shots = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "shots.ps1"),
+			str(pid), folder, str(int(args.every * 1000)), stop_file])
+		t0 = time.time()
+		boss = None
+		last_boss = 0
+		ended_at = None
+		ending = None
+		home_since = None
+		last_mute = t0
+		with open(os.path.join(folder, "log.jsonl"), "w") as log:
+			while True:
+				now = time.time()
+				brief = bot_named(server, who) or brief
+				if now - last_boss > 1:
+					boss = boss_brief(server, (boss_path,))
+					last_boss = now
+				log.write(json.dumps({"t": round(now - t0, 2), "unix_ms": int(now * 1000), "bot": brief, "boss": boss}) + "\n")
+				log.flush()
+				if now - last_mute > 30:
+					mute(pid)
+					last_mute = now
+				if ended_at is None:
+					if brief.get("stat") == 2:
+						ending, ended_at = "the hunter died", now
+					elif not on_lavaland(brief, lava_z):
+						home_since = home_since or now
+						if now - home_since > 20:
+							ending, ended_at = "the hunter is back off Lavaland", now
+					else:
+						home_since = None
+					if now - t0 > args.hunt_limit:
+						ending, ended_at = "still going after %d s" % args.hunt_limit, now
+				elif now - ended_at > 6:
+					break
+				time.sleep(0.25)
+		print(ending, flush=True)
+		with open(os.path.join(folder, "verdict.json"), "w") as f:
+			json.dump({"hunter": who, "boss": args.hunt, "ending": ending, "seconds": round(time.time() - t0)}, f, indent=1)
+	finally:
+		with open(stop_file, "w") as f:
+			f.write("stop")
+		if shots:
+			try:
+				shots.wait(timeout=30)
+			except subprocess.TimeoutExpired:
+				shots.kill()
+		if not args.keep:
+			try:
+				client_lane.close(server)
+			except Exception as e:  # noqa: BLE001
+				print("closing the client: %s" % e)
+			tk.stop(server)
+			# The next film on this port writes over these.
+			logs = os.path.join(tk.ROOT, "data", "logs", "testkit_%d" % server.port)
+			for f in ("game.log", "attack.log", "bot_trace.log.zst", "bot_telemetry.jsonl.zst"):
+				if os.path.exists(os.path.join(logs, f)):
+					shutil.copy(os.path.join(logs, f), folder)
+	return finish_gym_film(folder, args.crop, args.sheet_every)
+
+
 def finish_gym_film(folder, crop=None, sheet_every=6):
 	"""Captions a --gym film's frames from its log.jsonl and makes the video at the rate they were taken. Run again on a folder by
 	--frames-only (a film whose run stopped half way still has its frames, times.txt and log)."""
@@ -265,17 +415,21 @@ def main(argv):
 	ap.add_argument("--gym", help="a Bot Gym scenario's name, or a part of it: one run of it, filmed")
 	ap.add_argument("--gym-limit", type=int, default=600, help="real seconds at most for --gym")
 	ap.add_argument("--crop", default=None, help="x,y,w,h of the window to keep, e.g. the map pane: 10,50,1276,1290")
+	ap.add_argument("--hunt", choices=sorted(HUNT_BOSSES), help="a real Bot Shift boss hunt (bot-megafauna=2), filmed on Lavaland")
+	ap.add_argument("--hunt-limit", type=int, default=900, help="real seconds at most of filming for --hunt")
 	args = ap.parse_args(argv)
 	if args.crop:
 		args.crop = tuple(int(v) for v in args.crop.split(","))
+	if args.zoom and args.zoom.isdigit():
+		args.zoom = int(args.zoom)  # change_view() takes a number or "WxH", and "9" as text is neither
 	if args.frames_only:
 		if os.path.exists(os.path.join(args.frames_only, "times.txt")):
 			return finish_gym_film(args.frames_only, args.crop, args.sheet_every)
 		print(stitch(args.frames_only, args.sheet_every))
 		return 0
-	if not args.job and not args.bot and not args.gym:
-		ap.error("--job, --bot or --gym")
-	name = args.name or (args.bot or args.job or args.gym).lower().replace(" ", "_")
+	if not args.job and not args.bot and not args.gym and not args.hunt:
+		ap.error("--job, --bot, --gym or --hunt")
+	name = args.name or (args.bot or args.job or args.gym or "hunt_" + (args.hunt or "")).lower().replace(" ", "_")
 	folder = os.path.join(tk.ROOT, "data", "previews", "film_" + name)
 	os.makedirs(folder, exist_ok=True)
 	for f in os.listdir(folder):
@@ -283,6 +437,8 @@ def main(argv):
 			os.remove(os.path.join(folder, f))
 	if args.gym:
 		return film_gym(args, folder)
+	if args.hunt:
+		return film_hunt(args, folder)
 
 	tk.build(quiet=True)
 	server = tk.start(map_name=args.map, speed=args.speed, params="testkit-crew=%d&testkit-round-end" % args.crew)

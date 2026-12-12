@@ -1915,3 +1915,140 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 	if(!QDELETED(beast))
 		qdel(beast)
 	return ..()
+
+/// Harper Nwosu's death (Bot Shift batch hood_sweep3 run1): waiting an ash storm out in the outpost, she strolled out of its dock door, the
+/// shuttle docked behind her and walled her into the rock, and the storm burned her to death. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "its strolls keep under the roof" 1
+/datum/bot_scenario/storm_stroll_stays_in
+	name = "lavaland: idle in the outpost in an ash storm, its strolls keep under the roof"
+	desc = "A miner with nothing to do in a room whose door is open on a wide stretch of ground, an ash storm blowing. Fifteen strolls are picked for it, and every one is in the room, none out under the sky."
+	job = "Shaft Miner"
+	station_wide = TRUE
+	lavaland_stand_in = TRUE
+	time_limit = 30 SECONDS
+	layout = list(
+		"#########################",
+		"#qqqq#..................#",
+		"#qBqq...................#",
+		"#qqqq#..................#",
+		"#########################")
+	var/area/survivalpod/bot_gym_shelter/shelter
+	var/datum/weather/ash_storm/storm
+	var/picks = 0
+	var/next_pick = 0
+
+/datum/bot_scenario/storm_stroll_stays_in/make_goal()
+	return null
+
+/datum/bot_scenario/storm_stroll_stays_in/setup()
+	arena_area.outdoors = TRUE
+	shelter = new
+	for(var/turf/T as anything in markers["q"] + markers["B"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		shelter.contents += T
+		T.change_area(old_area, shelter)
+	var/turf/start = first_marker("B")
+	storm = new(list(start.z))
+	storm.stage = MAIN_STAGE
+	SSweather.processing += storm
+
+/datum/bot_scenario/storm_stroll_stays_in/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/area/A = get_area(bot)
+	if(A?.outdoors)
+		fail_reason = "strolled out into the storm at [bot_coord(get_turf(bot))]"
+		return BOT_GYM_FAIL
+	if(picks >= 15)
+		return BOT_GYM_PASS
+	if(world.time < next_pick)
+		return BOT_GYM_PENDING
+	// A stroll picked every half second, as when it has nothing on: the picks are what's tried, not the walks
+	next_pick = world.time + 5
+	brain.stop_pursuit()
+	brain.wander_retry_count = 12
+	brain.try_next_wander_candidate()
+	var/turf/T = brain.pursue_target
+	if(!isturf(T))
+		return BOT_GYM_PENDING
+	picks++
+	if(get_area(T) != shelter)
+		fail_reason = "picked a stroll out under the sky at [bot_coord(T)] (pick [picks])"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/storm_stroll_stays_in/release_run()
+	if(storm)
+		SSweather.processing -= storm
+		storm.stage = END_STAGE
+		QDEL_NULL(storm)
+	return ..()
+
+/// Harper Nwosu's death again: walled in, the shuttle's hull a step away was the roof near enough not to pop the capsule for, and she never got
+/// under it. Now a walk for a roof that finds no way in lets the capsule out. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "a roof beside it it can't get into" 1
+/datum/bot_scenario/storm_walled_in_capsule
+	name = "lavaland: walled into the rock in an ash storm, a roof beside it it can't get into, it pops its capsule"
+	desc = "A miner in a pocket of open ground in an ash storm, a room on the far side of a wall with no door. It finds no way into the room and pops its capsule."
+	job = "Shaft Miner"
+	station_wide = TRUE
+	lavaland_stand_in = TRUE
+	time_limit = 40 SECONDS
+	blast_margin = 3
+	layout = list(
+		"#################",
+		"#.........#qqqqq#",
+		"#.........#qqqqq#",
+		"#.........#qqqqq#",
+		"#....B....#qqqqq#",
+		"#.........#qqqqq#",
+		"#.........#qqqqq#",
+		"#.........#qqqqq#",
+		"#.........#qqqqq#",
+		"#################")
+	var/area/survivalpod/bot_gym_shelter/shelter
+	var/datum/weather/ash_storm/storm
+	var/obj/item/survivalcapsule/capsule
+
+/datum/bot_scenario/storm_walled_in_capsule/make_goal()
+	return null
+
+/datum/bot_scenario/storm_walled_in_capsule/setup()
+	arena_area.outdoors = TRUE
+	shelter = new
+	for(var/turf/T as anything in markers["q"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		shelter.contents += T
+		T.change_area(old_area, shelter)
+	var/turf/start = first_marker("B")
+	storm = new(list(start.z))
+	storm.stage = MAIN_STAGE
+	SSweather.processing += storm
+
+/datum/bot_scenario/storm_walled_in_capsule/post_spawn()
+	capsule = new(bot)
+	capsule.can_use_on_station = TRUE //the arenas aren't on the mining level, and off it a capsule only opens emagged
+	bot.equip_to_slot_or_del(capsule, ITEM_SLOT_LPOCKET)
+	brain.gym_scripted = FALSE
+
+/datum/bot_scenario/storm_walled_in_capsule/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(capsule) || capsule.used)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/storm_walled_in_capsule/on_timeout()
+	fail_reason = "never popped the capsule"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/storm_walled_in_capsule/release_run()
+	if(storm)
+		SSweather.processing -= storm
+		storm.stage = END_STAGE
+		QDEL_NULL(storm)
+	if(!QDELETED(capsule))
+		qdel(capsule)
+	return ..()

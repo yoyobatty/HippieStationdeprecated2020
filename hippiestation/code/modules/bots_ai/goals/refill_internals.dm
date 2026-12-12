@@ -569,8 +569,9 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	if(istype(owner.internal, /obj/item/tank/internals) && bot_tank_breathable(owner.internal))
 		return owner.internal
 	var/obj/item/tank/internals/best
+	// The most air, not the highest gauge: a full emergency tank reads the same as a full big one and holds a twentieth of it
 	for(var/obj/item/tank/internals/tank in owner)
-		if(bot_tank_breathable(tank) && (!best || tank.air_contents.return_pressure() > best.air_contents.return_pressure()))
+		if(bot_tank_breathable(tank) && (!best || tank.air_contents.total_moles() > best.air_contents.total_moles()))
 			best = tank
 	return best
 
@@ -699,8 +700,8 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 /// mask the same as a player does. A dry tank comes off whatever's going on, if there's air to breathe instead.
 /datum/bot_brain/proc/manage_internals()
 	swap_from_low_tank()
-	if(!is_tank_refill_job())
-		return
+	if(!is_tank_refill_job() || jaunt_open())
+		return //off on a jaunt with the valve shut for the station's air (jaunt_out(), bot_fighting.dm)
 	var/breathable = air_is_breathable()
 	var/need_tank = !breathable || air_under_threat() || (on_lavaland() && out_in_the_open()) //nobody breathes that air on purpose
 	var/obj/item/tank/tank = owner.internal
@@ -759,6 +760,13 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		return FALSE
 	return bot_tank_room_pressure(tank) < internals_tank_max_pressure_seen * BOT_TANK_RUNNING_OUT // how full, not how warm (tank_needs_refill())
 
+/// Under a tenth of what its tank held full
+/datum/bot_brain/proc/tank_nearly_empty()
+	var/obj/item/tank/internals/tank = eva_tank()
+	if(!tank || tank != last_seen_internals_tank || !internals_tank_max_pressure_seen)
+		return FALSE
+	return bot_tank_room_pressure(tank) < internals_tank_max_pressure_seen * 0.1
+
 /// Once a second, whatever else the bot is doing (process(), bot_brain.dm): the valve, and the gauge.
 /// Breathing from a tank that's under half gone, it breaks off for a refill - pausing the goal in hand
 /// the way a fetch for a tool does, to come back to. Under a quarter with nowhere to refill, nothing
@@ -805,8 +813,10 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		return
 	// Nor out of a boss fight with the boss close: a hunter broke off from the hierophant for a canister at 502 kPa, walked through its
 	// blasts, dropped its accelerator screaming and came back to the fight with nothing to shoot (Bot Shift mfboss1 run10, Parker Osei)
+	// Not at a quarter either, only nearly empty: a quarter of a tank is minutes, and a hunter that left the hierophant at 247 kPa to find
+	// air walked into its vortex walls and died there (Bot Shift, 2026-12-12)
 	var/datum/bot_goal/megafauna_hunt/hunt = current_goal
-	if(!tank_running_out() && istype(hunt) && !QDELETED(hunt.boss) && hunt.boss.stat != DEAD && get_dist(owner, hunt.boss) <= 12)
+	if(!tank_nearly_empty() && istype(hunt) && !QDELETED(hunt.boss) && hunt.boss.stat != DEAD && get_dist(owner, hunt.boss) <= 12)
 		return
 	if(telemetry_action || world.time < mid_click_until)
 		return //mid-click on something - a second from now will do
@@ -860,7 +870,7 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		return FALSE //a minute between: it was asked 606 times in 12 shifts, half of them given up at once (storm_after)
 	next_overland_try = world.time + 1 MINUTES
 	var/obj/docking_port/stationary/dock = bot_mining_dock(owner.z)
-	var/turf/to_air = dock ? get_turf(dock) : find_breathable_turf()
+	var/turf/to_air = dock ? bot_outpost_floor(dock) : find_breathable_turf()
 	if(!to_air || get_dist(owner, to_air) <= 1)
 		return FALSE
 	var/datum/bot_goal/trek_to/dig = new(to_air)
@@ -870,6 +880,14 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	bot_log(src, "no way back by any path: over the rock to [dock ? "the outpost" : "air"] at [bot_coord(to_air)]")
 	bot_tally("dug home for air")
 	return TRUE
+
+/// Under the outpost's roof by the dock: the console that calls the shuttle, not the dock itself. The dock's tile is the shuttle's floor while
+/// it's in, and a miner on the long way home walked on to it as it left (Bot Shift batch hood_sweep5 run3, Quinn Larsen).
+/proc/bot_outpost_floor(obj/docking_port/stationary/dock)
+	for(var/obj/machinery/computer/shuttle/mining/C as anything in bot_instances_of(/obj/machinery/computer/shuttle/mining))
+		if(!QDELETED(C) && C.z == dock.z && get_dist(C, dock) <= 15 && !bot_aboard_mining_shuttle(C))
+			return get_turf(C)
+	return get_turf(dock)
 
 /// Air it set off for and found no way to -> until when it looks elsewhere (note_air_unreachable()). Keyed by the room, but the tile in
 /// maintenance, in the room it stands in, and in a Bot Gym arena (one room): a room behind a window or a weld is all out of reach, one

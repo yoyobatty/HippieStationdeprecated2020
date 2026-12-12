@@ -185,7 +185,10 @@ GLOBAL_LIST_EMPTY(bot_stranded_asked)
 /proc/bot_goal_can_wait(datum/bot_goal/G)
 	if(!G || G.exclusive)
 		return FALSE
-	var/static/list/never = list(/datum/bot_goal/run_from, /datum/bot_goal/seek_air, /datum/bot_goal/refill_internals, /datum/bot_goal/self_heal, 		/datum/bot_goal/seek_medbay_healing, /datum/bot_goal/evacuate, /datum/bot_goal/carry_casualty, /datum/bot_goal/explore_ruin)
+	// Not a boss fight or the long walk out to one. A hunter put the colossus fight down to drag a body it found on Lavaland to Medbay,
+	// and the colossus walked up and killed it (filmed hunt, 2026-12-12).
+	var/static/list/never = list(/datum/bot_goal/run_from, /datum/bot_goal/seek_air, /datum/bot_goal/refill_internals, /datum/bot_goal/self_heal, 		/datum/bot_goal/seek_medbay_healing, /datum/bot_goal/evacuate, /datum/bot_goal/carry_casualty, /datum/bot_goal/explore_ruin, \
+		/datum/bot_goal/megafauna_hunt, /datum/bot_goal/trek_to)
 	if(is_type_in_list(G, never))
 		return FALSE
 	return G.off_duty || G.lawful

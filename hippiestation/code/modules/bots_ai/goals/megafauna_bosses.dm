@@ -24,7 +24,39 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 		return "blood-drunk miner"
 	if(istype(M, /mob/living/simple_animal/hostile/megafauna/hierophant))
 		return "hierophant"
+	if(istype(M, /mob/living/simple_animal/hostile/megafauna/legion))
+		return "Legion"
 	return "megafauna"
+
+/// Whether this is part of a Legion fight: any of Legion's bodies (it splits in two each time it dies, five sizes down) or the skulls they send
+/proc/bot_legion_part(mob/living/L)
+	return istype(L, /mob/living/simple_animal/hostile/megafauna/legion) || istype(L, /mob/living/simple_animal/hostile/asteroid/hivelordbrood/legion)
+
+/// The Legion body to fight next: the smallest one in sight, then the nearest. A player kills the little ones off first. Picked the other way
+/// round, every split doubles what's coming at it, and the last level is sixteen of them sending skulls. This way there are never more than
+/// five or so up at once. Null when none is left near.
+/datum/bot_goal/megafauna_hunt/proc/next_legion(datum/bot_brain/bot)
+	var/mob/living/carbon/human/H = bot.owner
+	var/mob/living/simple_animal/hostile/megafauna/legion/best
+	for(var/mob/living/simple_animal/hostile/megafauna/legion/L in view(BOT_SIGHT_RANGE + 4, H))
+		if(L.stat == DEAD || QDELETED(L))
+			continue
+		if(!best || L.maxHealth < best.maxHealth || (L.maxHealth == best.maxHealth && get_dist(H, L) < get_dist(H, best)))
+			best = L
+	return best
+
+/// Each look of a Legion fight: onto the next body when this one's gone or a smaller one's in sight. TRUE if there's one to fight.
+/datum/bot_goal/megafauna_hunt/proc/retarget_legion(datum/bot_brain/bot)
+	var/mob/living/simple_animal/hostile/megafauna/legion/L = next_legion(bot)
+	if(!L)
+		return FALSE
+	if(L != boss)
+		if(QDELETED(boss) || boss.stat == DEAD)
+			bot_log_verbose(bot, "MEGAFAUNA: that one's down, on to the next ([L.maxHealth] health) at [bot_coord(get_turf(L))]")
+		boss = L
+		target = L
+		last_boss_d = null
+	return TRUE
 
 /datum/bot_goal/megafauna_hunt/proc/boss_word()
 	return boss_kind || "megafauna"
@@ -48,9 +80,11 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 /// How long a fight goes before it's given up as going nowhere: bubblegum backs off from whoever it's after, and a won fight ran past six
 /// minutes (gym: 580 of 2500 left at the six minutes, the miner whole)
 /datum/bot_goal/megafauna_hunt/proc/fight_limit()
-	return boss_kind == "bubblegum" ? 10 MINUTES : BOT_MEGAFAUNA_FIGHT_LIMIT
+	return (boss_kind == "bubblegum" || boss_kind == "Legion") ? 10 MINUTES : BOT_MEGAFAUNA_FIGHT_LIMIT
 
-/// How it scores standing `d` tiles off the boss in a fight (best_tile()): never beside it while it can bite, and two off as much as each boss allows
+/// How it scores standing `d` tiles off the boss in a fight (best_tile()): never beside it while it can bite, and two off as much as each boss allows.
+/// A boss that walks in can bite from two off: on its AI tick it takes its step and then bites whoever's beside it, in the one call
+/// (hostile.dm MoveToTarget()), and the miner never gets a look in between. The drake's swings in the gym had that in 6 of 42 (2026-12-12).
 /datum/bot_goal/megafauna_hunt/proc/spacing_score(d, aloft)
 	if(d <= 1)
 		return aloft ? 0 : -80 //up there it bites nothing
@@ -60,9 +94,9 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 		return 0
 	switch(boss_kind)
 		if("drake")
-			return aloft ? -15 : -25 //it walks a tile in half a second, and its breath is on whoever's at two before they can move
+			return aloft ? -15 : -70 //its step and its bite, and its breath is on whoever's at two before they can move
 		if("colossus")
-			return -10 //a tile a second: two off is a step from its blow, and its bolts are no worse there
+			return -60 //its step and its blow
 		if("hierophant")
 			return -25 //at one its 3x3 blast's round whoever's beside it, and at two it blinks in
 		if("blood-drunk miner")
@@ -71,7 +105,42 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 			if(bubblegum_enraged())
 				return -60
 			return 0 //it keeps five tiles off whoever it's after (retreat_distance): the accelerator's three is a push in, and two is where it lands
+		if("Legion")
+			var/mob/living/simple_animal/hostile/megafauna/legion/L = boss
+			return (istype(L) && L.charging) ? -70 : -5 //it keeps five off as bubblegum does, but spinning it comes straight in
 	return -20
+
+/datum/bot_goal/megafauna_hunt
+	/// When the colossus's red flash before a spiral was seen, and when the spiral will be over (bot_colossus_judges())
+	var/spiral_seen_at = 0
+	var/spiral_until = 0
+
+/// The colossus flashes red and says "Judgement." before a spiral (colossus.dm select_spiral_attack()). Every hunt after it within sight
+/// takes that in: eight seconds of bolts, one every decisecond, round its sixteen lines. The double one starts a second later.
+/proc/bot_colossus_judges(mob/living/simple_animal/hostile/megafauna/colossus/C, double)
+	for(var/datum/bot_goal/megafauna_hunt/G as anything in GLOB.bot_megafauna_hunts.Copy())
+		if(QDELETED(G.hunter) || G.hunter.current_goal != G)
+			GLOB.bot_megafauna_hunts -= G
+			continue
+		if(G.boss == C && get_dist(G.hunter.owner, C) <= BOT_SIGHT_RANGE + 2)
+			G.spiral_seen_at = world.time
+			G.spiral_until = world.time + (double ? 9 SECONDS : 8 SECONDS)
+
+/// Whether it's got the spiral in mind now: from a reaction time after the flash till the last bolts are past
+/datum/bot_goal/megafauna_hunt/proc/spiral_on()
+	return GLOB.bot_boss_reads_off ? FALSE : (world.time >= spiral_seen_at + reaction(hunter) && world.time < spiral_until + 5)
+
+/// How far `T` is from the nearest of the colossus's sixteen spiral lines out from `C`, in tiles. At three tiles out the lines are a tile
+/// apart and there's no standing between them. At six it's more than two.
+/proc/bot_spiral_gap(turf/T, turf/C)
+	var/dx = T.x - C.x
+	var/dy = T.y - C.y
+	. = sqrt(dx * dx + dy * dy)
+	for(var/k in 0 to 15)
+		var/a = k * 22.5
+		if(dx * sin(a) + dy * cos(a) <= 0)
+			continue
+		. = min(., abs(dx * cos(a) - dy * sin(a)))
 
 /// Which way round the colossus the hunter circles: 1 one way, -1 the other (boss_move_score()), and how many looks it's found no way on that way
 /datum/bot_goal/megafauna_hunt/var/orbit = 1
@@ -85,10 +154,36 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 	// Bubblegum keeps five tiles off whoever it's after, and the accelerator reaches three: a hunter that waits for it to come stands at five
 	// for minutes, the two of them looking at each other (gym: ten minutes and 41 shots, 1060 of 2500 left). No shot for a few seconds and
 	// nothing coming: in at it.
-	if(boss_kind == "bubblegum")
+	// The drake: out at the accelerator's reach. It walks at whoever it's after, so a miner holding at reach has a step in hand when it
+	// comes on, and its breath takes longer to get there. With two range mods (reach five) the miner still stood at two and three, where 20
+	// of its 26 fire hits were (gym, 2026-12-12).
+	if(boss_kind == "drake")
+		return boss_aloft() ? 0 : min(d, reach) * 5
+	// Legion: away from every body of it that's spinning, as far as the room allows, and not beside any of them
+	if(boss_kind == "Legion")
+		var/spun = FALSE
+		. = 0
+		for(var/mob/living/simple_animal/hostile/megafauna/legion/L in range(7, T))
+			if(L.stat == DEAD)
+				continue
+			var/off = get_dist(T, L)
+			if(L.charging)
+				spun = TRUE
+				. += min(off, 6) * 6
+			if(off <= 1)
+				. -= 60
+		if(spun)
+			return
+	// Not stood still in blood: its hands come up under the tile the miner was on when it reached for them, and rend four deciseconds
+	// later (bubblegum.dm bloodsmack()). A step in that time and they rend nothing. In blood, those smacks were most of what hurt the
+	// hunter (gym, 2026-12-12).
+	. = . || 0
+	if(boss_kind == "bubblegum" && T == here && bot_bloody_turf(here))
+		. -= 15
+	if(boss_kind == "bubblegum" || boss_kind == "Legion")
 		if(world.time > max(last_shot_at, fight_started) + 3 SECONDS && !bubblegum_enraged() && d >= 2)
-			return (get_dist(here, boss) - d) * 15
-		return 0
+			return . + (get_dist(here, boss) - d) * 15
+		return .
 	if(!circles_it())
 		return 0
 	. = 0
@@ -100,6 +195,10 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 		var/ly = abs(T.y - C.y)
 		if(!lx || !ly || lx == ly)
 			. -= 20
+		// Its blast is six bolts aimed at the tile the miner's on as it fires, there in half a second from five tiles. Stood still, the
+		// miner took all of one for 75 (gym, 2026-12-12).
+		if(T == here)
+			. -= 15
 	// Not where there's no stepping aside, a one-wide tunnel running at it. A miner kept its distance by backing into the tunnel it came in
 	// by, and every shot down the tunnel hit it (gym, 2026-12-10: three hits in seven seconds on one row).
 	var/toward = get_dir(T, get_turf(boss))
@@ -113,6 +212,22 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 			. -= 40
 		else if(aside == 1)
 			. -= 10
+	// A spiral coming or going on: out to six or seven tiles and between its lines, as a player backs off when it flashes red. At the
+	// accelerator's three tiles its lines are a tile apart and nowhere is off them.
+	if(boss_kind == "colossus" && spiral_on())
+		var/turf/C = get_turf(boss)
+		var/gap = bot_spiral_gap(T, C)
+		var/far = get_dist(T, C)
+		. += min(far, 7) * 10 - max(far - 7, 0) * 15
+		if(gap < 1)
+			. -= 30
+		else if(gap < 1.5)
+			. -= 10
+		return
+	// Never in closer than its reach, bolts or none. Dodging a full air of them with only the lines counted, miners drifted in to two and three
+	// tiles, where one blast is four bolts at once from too close to see (gym b23: all 4 deaths).
+	if(d < reach)
+		. -= (reach - d) * 15
 	// The air full of its bolts (a spiral, a volley of eight, the random scatter): standing in a gap between the lines beats walking across
 	// them, so no circling now. Not for the shotgun's six: those come at where it stands, and stopping for them is the hit
 	if(bolts_up >= 8)
@@ -121,8 +236,6 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 		return . - 25
 	if(d == reach)
 		. += 6
-	else if(d < reach)
-		. -= (reach - d) * 15
 	// Which way round this step goes: the cross product of here-from-it and the step
 	var/turf/B = get_turf(boss)
 	var/cross = (here.x - B.x) * (T.y - here.y) - (here.y - B.y) * (T.x - here.x)
@@ -180,8 +293,29 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 /// whoever it's after (retreat_distance). Shot at the edge of the reach while it backs off, three in four missed (gym: 54 shots, 14 hits).
 /datum/bot_goal/megafauna_hunt/proc/shot_falls_short(mob/living/H, reach)
 	var/d = get_dist(H, boss)
-	. = boss_kind == "bubblegum" && d >= reach && !isnull(last_boss_d) && d > last_boss_d
+	. = (boss_kind == "bubblegum" || boss_kind == "Legion") && d >= reach && !isnull(last_boss_d) && d > last_boss_d
 	last_boss_d = d
+
+/// Blood bubblegum's hands can come up through (bubblegum.dm get_pools())
+/proc/bot_bloody_turf(turf/T)
+	for(var/obj/effect/decal/cleanable/C in T)
+		if(C.can_bloodcrawl_in())
+			return TRUE
+	return FALSE
+
+/// The tiles a walk_towards() from `start` to `dest` crosses: a diagonal step while it's off both axes, then straight on. That's how bubblegum
+/// and its hallucinations charge, and a straight line drawn from it to where the charge ends missed tiles they went through. A miner
+/// dodged off one line on to another's real path and took the hit (gym b23).
+/proc/bot_walk_path(turf/start, turf/dest)
+	. = list(start)
+	var/turf/T = start
+	for(var/i in 1 to 30)
+		if(T == dest)
+			break
+		T = get_step(T, get_dir(T, dest))
+		if(!T)
+			break
+		. += T
 
 /// The things a boss brings into its fight with it, that a hunter shoots as part of that fight: bubblegum's slaughterlings and hallucinations
 /proc/bot_boss_minion(mob/living/L)
@@ -247,6 +381,9 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 	if(boss_kind == "hierophant")
 		read_hierophant(bot, danger, still, here)
 		return
+	if(boss_kind == "Legion")
+		read_legion(bot, danger, still, here)
+		return
 	if(boss_kind == "bubblegum")
 		// The charge, its own and its hallucinations': the line from it to where it'll stop, from the wind-up on
 		for(var/mob/living/simple_animal/hostile/megafauna/bubblegum/B in range(12, here))
@@ -256,8 +393,10 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 			still[key] = TRUE
 			if(!taken_in_key(bot, key))
 				continue
-			var/hurt = istype(B, /mob/living/simple_animal/hostile/megafauna/bubblegum/hallucination) ? 35 : 70
-			for(var/turf/T in getline(get_turf(B), B.charge_to))
+			// A hallucination tramples for 15 against its 30. At 35 a line of one weighed less than keeping its range did, and they were the most
+			// of what hurt (gym b34: 44 a fight).
+			var/hurt = istype(B, /mob/living/simple_animal/hostile/megafauna/bubblegum/hallucination) ? 60 : 70
+			for(var/turf/T in bot_walk_path(get_turf(B), B.charge_to))
 				danger[T] = max(danger[T], hurt)
 				// It doesn't keep to the line exactly (walk_towards() cuts the corners): the tiles beside it count a bit
 				for(var/turf/N in range(1, T))
@@ -268,7 +407,8 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 			if(taken_in(bot, E))
 				var/turf/T = get_turf(E)
 				danger[T] = max(danger[T], 45)
-		// Standing in blood is asking for the hands: a little worse than dry ground. Only while it's alive: dead, the arena's all blood and
+		// Standing in blood is asking for the hands: a little worse than dry ground. Not more: at 24 the hunter kept off the blood and
+		// into its charges, and won 3 of 16 against 7 of 14 (gym, 2026-12-12). Only while it's alive: dead, the arena's all blood and
 		// nothing reaches up out of it, and the loot step waits off any tile that's a danger (gym r7: stepped about for ever by its chest)
 		if(QDELETED(boss) || boss.stat == DEAD)
 			return
@@ -312,6 +452,12 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 		return step.again(bot, 1)
 	if(next && length(loot_got) < 4)
 		if(!H.Adjacent(next))
+			// Still getting nearer, it keeps at it: a hunter that went off for air after the hierophant came back from sixty tiles off and
+			// gave up on its club after twenty seconds of the walk (Bot Shift, 2026-12-12)
+			var/dist = get_dist(H, next)
+			if(dist < loot_nearest)
+				loot_nearest = dist
+				step.tries = 0
 			if(++step.tries > 40)
 				bot_log(bot, "MEGAFAUNA: can't get to [next]")
 				next = null
@@ -374,6 +520,35 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 					if(!L)
 						break
 					danger[L] = max(danger[L], 40)
+
+/// Legion's tells. Each body bites whoever's beside it, and a quarter of the time it spins and comes straight in for five seconds instead
+/// of keeping five tiles off (charge_target()). It walks a tile in three tenths of a second then, slower than a miner runs, so the miner
+/// keeps away from it in the open (boss_move_score()). Its skulls bite too, but they fly faster than anybody runs, so they're shot.
+/datum/bot_goal/megafauna_hunt/proc/read_legion(datum/bot_brain/bot, list/danger, list/still, turf/here)
+	for(var/mob/living/simple_animal/hostile/megafauna/legion/L in range(8, here))
+		if(L.stat == DEAD)
+			continue
+		var/turf/at = get_turf(L)
+		if(!L.charging)
+			for(var/turf/N in range(1, at))
+				danger[N] = max(danger[N], 40)
+			continue
+		var/key = "[REF(L)] spin"
+		still[key] = TRUE
+		if(!taken_in_key(bot, key))
+			for(var/turf/N in range(1, at))
+				danger[N] = max(danger[N], 40)
+			continue
+		// Spinning, it takes its step and bites in the one go (spacing_score()): two off is as bad as beside it
+		for(var/turf/N in range(3, at))
+			var/off = get_dist(N, at)
+			danger[N] = max(danger[N], off <= 1 ? 80 : (off == 2 ? 60 : 15))
+	// Its skulls bite whoever's beside them, and they fly a tile a decisecond: a tile beside one is a bite
+	for(var/mob/living/simple_animal/hostile/asteroid/hivelordbrood/legion/skull in range(6, here))
+		if(skull.stat == DEAD)
+			continue
+		for(var/turf/N in range(1, get_turf(skull)))
+			danger[N] = max(danger[N], 15)
 
 /// How bad a hierophant blast's tile is, from when the blast showed (taken_in()). It goes off six deciseconds after it shows and burns whoever walks onto
 /// it for a moment after that. Then the tile's safe again. A whole miner steps a tile in about a decisecond, so a blast that's only just
