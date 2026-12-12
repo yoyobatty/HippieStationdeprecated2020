@@ -581,6 +581,10 @@
 	var/datum/bot_goal/G = current_goal
 	if(bot_watch_heals_self(G) || bot_watch_treats(G) || istype(G, /datum/bot_goal/run_from) || istype(G, /datum/bot_goal/shelter_from_storm) || istype(G, /datum/bot_goal/seek_air) || istype(G, /datum/bot_goal/refill_internals) || istype(G, /datum/bot_goal/trek_to) || istype(G, /datum/bot_goal/ride_mining_shuttle) || istype(G, /datum/bot_goal/mech_errand))
 		return FALSE
+	// Nor a boss fight: the hunt sees to its own hurts (cores, pens, the jaunter, backing off). Two hunters hurt beside the colossus dropped
+	// the fight to put a patch on, and it shot them as they turned away (Bot Shift, 2026-12-12).
+	if(istype(G, /datum/bot_goal/megafauna_hunt))
+		return FALSE
 	var/was = replacetext("[G.type]", "/datum/bot_goal/", "")
 	drop_goals("hurt - seeing to it first")
 	if(try_self_heal_round())

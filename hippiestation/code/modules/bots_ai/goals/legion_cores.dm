@@ -54,15 +54,20 @@ GLOBAL_VAR_INIT(bot_cores_off, world.params["bot-cores"] == "off")
 	var/seen = LAZYACCESS(cores_seen_at, REF(C)) || world.time
 	return seen + BOT_CORE_LIFE - world.time
 
-/// Smears a core on itself. TRUE if it healed.
+/// Smears a core on itself. TRUE if it healed, "drawn" if it took the core out for the next look.
 /datum/bot_brain/proc/use_core(obj/item/organ/regenerative_core/C, why)
 	var/mob/living/carbon/human/H = owner
 	if(!C || C.inert || world.time < next_core_use || H.incapacitated() || GLOB.bot_cores_off)
 		return FALSE
-	if(!ready_in_hand(C))
-		bot_log(src, "CORES: couldn't get [C] out of [C.loc]")
-		next_core_use = world.time + 2 SECONDS
-		return FALSE
+	if(!(C in H.held_items))
+		if(!ready_in_hand(C))
+			bot_log(src, "CORES: couldn't get [C] out of [C.loc]")
+			next_core_use = world.time + 2 SECONDS
+			return FALSE
+		// Out of the belt now, on to itself the next look. Taken out and smeared in the same instant, it was an instant_click tell 11 times
+		// in one run of the capstone cases (gym, 2026-12-12).
+		next_core_use = world.time + 2
+		return "drawn"
 	var/before = H.health
 	next_core_use = world.time + 3 SECONDS
 	H.face_atom(H)

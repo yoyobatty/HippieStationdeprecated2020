@@ -192,12 +192,26 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 			return assign_goal(new /datum/bot_goal/walk_up_to(R))
 		if(!climb_into_mech(R))
 			return FALSE
-		var/turf/near = nearest_walkable_toward(get_turf(dock))
+		var/turf/near = bot_roomy_spot_near(nearest_walkable_toward(get_turf(dock)), dock)
 		return near ? assign_goal(new /datum/bot_goal/walk_up_to(near)) : FALSE
 	if(in_mech())
 		climb_out_of_mech()
 	mining_home_reason = "the Ripley's trip is over"
 	return assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
+
+/// Somewhere near T with room round it to leave the Ripley, still within 8 of the dock: not in a hall a tile wide. Parked in the outpost's
+/// dock hall, it shut a miner off the shuttle in between it and the shuttle's door for eight minutes (Bot Shift batch hood_sweep6 run1,
+/// Elliot Mbeki). T itself if nowhere nearby is better.
+/proc/bot_roomy_spot_near(turf/T, obj/docking_port/stationary/dock)
+	if(!T || bot_ways_off(T) >= 6)
+		return T
+	var/turf/best
+	for(var/turf/open/floor/F in range(6, T))
+		if(F.loc != T.loc || get_dist(F, dock) > 8 || bot_aboard_mining_shuttle(F) || is_blocked_turf(F, TRUE) || bot_ways_off(F) < 6)
+			continue
+		if(!best || get_dist(F, T) < get_dist(best, T))
+			best = F
+	return best || T
 
 /// At the station, before anything else on the mining round: the box unloaded, a box found, the cell charged. TRUE if it's started on one.
 /datum/bot_brain/proc/mech_station_chores()

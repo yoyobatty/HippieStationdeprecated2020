@@ -29,12 +29,15 @@ GLOBAL_LIST_INIT(bot_miner_shopping, list(
 
 /// What a miner who means to take on a boss spends on (goals/megafauna.dm): the accelerator's damage mod before anything, then a medipen
 /// (the one it starts with gets used), a jaunter (the only way out of a drake fight going badly: it swoops on whoever runs), the cooldown mod, the scanner and the first-aid kit. It's what a player saves for.
+// Two range mods, not the cooldown: from five tiles off the drake the gym's hunter took a third of the hurt and won 13 of 16, against 10 with
+// two damage mods and the cooldown (2026-12-12). A path down twice is bought twice.
 GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 	/obj/item/borg/upgrade/modkit/damage,
 	/obj/item/reagent_containers/hypospray/medipen/survival,
 	/obj/item/wormhole_jaunter,
-	/obj/item/borg/upgrade/modkit/cooldown,
+	/obj/item/borg/upgrade/modkit/range,
 	/obj/item/hivelordstabilizer, //a core it takes off a legion keeps for the boss, not four minutes (goals/legion_cores.dm)
+	/obj/item/borg/upgrade/modkit/range,
 	/obj/item/t_scanner/adv_mining_scanner,
 	/obj/item/storage/firstaid/brute,
 ))
@@ -71,8 +74,10 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 
 /// What this miner would buy next with the points on its card, as the vendor's own entry for it, or null.
 /datum/bot_brain/proc/next_mining_purchase(obj/machinery/mineral/equipment_vendor/V, obj/item/card/id/card)
+	var/list/wanted = list()
 	for(var/path in (megafauna_hunter() ? GLOB.bot_hunter_shopping : GLOB.bot_miner_shopping))
-		if(has_mining_gear(path))
+		wanted[path]++
+		if(wanted[path] == 1 ? has_mining_gear(path) : length(owner.GetAllContents(path)) >= wanted[path])
 			continue
 		for(var/datum/data/mining_equipment/prize as anything in V.prize_list)
 			if(prize.equipment_path == path)

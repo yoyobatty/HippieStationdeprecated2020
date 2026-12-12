@@ -199,17 +199,27 @@ GLOBAL_LIST_EMPTY(bot_experiment_findings)
 	var/sat = 0
 	/// What's in the machine has said what it's for, or has had every test it's getting: the next click takes it out.
 	var/done_with_item = FALSE
+	/// Its health when it sat down
+	var/health_at_start = 0
 
 /datum/bot_step/paced/run_experiment/start(datum/bot_brain/bot)
 	tests = 0
 	sat = 0
 	done_with_item = FALSE
+	health_at_start = bot.owner.health
 	return TRUE
 
 /datum/bot_step/paced/run_experiment/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/run_experiment/G = bot.current_goal
 	var/obj/machinery/rnd/experimentor/E = G?.target
 	if(!istype(G) || !istype(E) || QDELETED(E) || !bot.owner.Adjacent(E) || (E.stat & (BROKEN|NOPOWER)))
+		return FALSE
+	// Hurt by it, or smoke from it about: away from it, not on to the next test. A scientist had 50 brute drawn out of her twice running
+	// and went down beside it (Bot Shift batch hood_sweep5 run2, Taylor Huang). Another ran two more tests in the acid smoke of a grenade it
+	// had turned a capacitor into (run1, Skyler Voss).
+	if(bot.owner.health < health_at_start - 10 || (locate(/obj/effect/particle_effect/smoke) in range(1, bot.owner)))
+		bot_log(bot, "[E] went wrong on me - getting away from it")
+		G.queue.Cut()
 		return FALSE
 	if(!E.loaded_item)
 		// Empty: the next thing goes in, or it's over. A test can destroy what it was run on, so this is also where that's noticed.

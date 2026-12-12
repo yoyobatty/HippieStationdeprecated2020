@@ -244,6 +244,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 				bot.mining_home_said = "no mask or tank"
 			bot.mining_home_reason = "no mask or tank"
 			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
+		// The explorer suit out of the outpost's suit storage, as the exploring trip does it. Only that trip went for it, and two miners of
+		// three dug in their jumpsuits all shift (Bot Shift batch hood_sweep2, 2026-12-12).
+		if(bot.explorer_suit_on(storm)) //goals/exploring.dm
+			return TRUE
 		// The pilot landed in a storm with the Ripley aboard: Charlie Vasquez stood on the shuttle beside it for the whole storm, held by the
 		// shelter duty (the user's round, 2026-12-02). In it, the ash is nothing (ash_storm/is_ash_immune()), and out it goes.
 		if(storm)
@@ -264,6 +268,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			if(bot.mining_home_said != why_home)
 				bot_log(bot, "heading back up: [why_home] ([bot.mining_state_line()])")
 				bot.mining_home_said = why_home
+			// Far out and hurt, or nearly out of air, with a jaunter: through it, not the long walk. A hunter broke off a drake fight at 44 health
+			// and set off on foot for a shuttle a hundred tiles off. Its emergency tank ran dry on the way and it choked (Bot Shift, 2026-12-12).
+			var/obj/docking_port/stationary/dock = bot_mining_dock(bot.my_z())
+			if(dock && get_dist(bot.owner, dock) > 50 && (bot.owner.health < bot.owner.maxHealth * BOT_MINER_HURT || bot.tank_running_out()) && bot.jaunt_out("heading back up far from the shuttle: [why_home]"))
+				return TRUE
 			bot.mining_home_reason = why_home
 			if(bot.try_bring_ore_box_home(why_home)) //the box it's been filling goes aboard first
 				return TRUE
@@ -426,8 +435,56 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// The wildlife: a miner shoots what it can see with the accelerator it carries for that, whatever else it's doing. It doesn't wait
 /// to be bitten. A goliath stood in a tunnel doesn't attack anything it isn't bored of, and three miners waited behind one for it to
 /// move until their tanks ran out.
+/// Out on Lavaland in the open, the head covered the way the suit it has on does it: the hood up, a hardsuit's helmet up, or the H.E.C.K.
+/// suit's helmet out of the bag and on. Only the start of a boss hunt put the hood up before, and the user saw miners out there with it down
+/// (filmed hunts, 2026-12-12). The H.E.C.K. helmet comes out of the chest with the suit and stayed in the bag.
+/datum/bot_brain/proc/hood_up_outside()
+	var/obj/item/clothing/suit/S = owner.wear_suit
+	if(!S || owner.head || owner.incapacitated() || world.time < next_hood_look)
+		return FALSE
+	next_hood_look = world.time + 5 SECONDS
+	var/area/A = get_area(owner)
+	if(!A?.outdoors && !gym_run)
+		return FALSE
+	if(istype(S, /obj/item/clothing/suit/hooded))
+		var/obj/item/clothing/suit/hooded/hooded = S
+		if(hooded.suittoggled || !hooded.hoodtype)
+			return FALSE
+		telemetry_shortcut("toggle hood", hooded, null)
+		hooded.ToggleHood()
+		if(!hooded.suittoggled)
+			return FALSE
+		bot_log(src, "put the hood of [S] up")
+		bot_tally("hoods put up")
+		return TRUE
+	if(istype(S, /obj/item/clothing/suit/space/hardsuit))
+		var/obj/item/clothing/suit/space/hardsuit/HS = S
+		if(HS.suittoggled || !HS.helmettype)
+			return FALSE
+		telemetry_shortcut("toggle helmet", HS, null)
+		HS.ToggleHelmet()
+		if(!HS.suittoggled)
+			return FALSE
+		bot_log(src, "put the helmet of [S] up")
+		bot_tally("hoods put up")
+		return TRUE
+	if(istype(S, /obj/item/clothing/suit/space/hostile_environment))
+		var/obj/item/clothing/head/helmet/space/hostile_environment/helmet = locate() in owner.GetAllContents()
+		if(helmet && wear(helmet, ITEM_SLOT_HEAD))
+			bot_log(src, "put on [helmet] to go with [S]")
+			bot_tally("hoods put up")
+			return TRUE
+	return FALSE
+
+/datum/bot_brain
+	/// When it next looks at whether its head's covered (hood_up_outside())
+	var/next_hood_look = 0
+
 /datum/bot_brain/proc/mind_fauna()
 	if((on_lavaland() || gym_run) && !in_mech())
+		// Before the rest, which can take the look: a walk out to a colossus went on to two tiles off it while the hunter put serum into a core
+		if(end_hunt_trek()) //goals/megafauna.dm
+			return
 		if(dying_escape()) //goals/lavaland_gear.dm: the immortality talisman, when it's going badly
 			return
 		if(warm_up_from_frost()) //goals/lavaland_gear.dm: a watcher's freezing blast, the survival pen's leporazine
@@ -436,6 +493,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return
 		if(mind_cores()) //goals/legion_cores.dm: a core when it's hurt, serum into one, a fresh one picked up
 			return
+		hood_up_outside()
 		note_megafauna() //goals/megafauna.dm: where a boss was seen
 		note_tendrils() //goals/necropolis.dm: and which tendrils it has seen
 		// A tentacle coming up under it is seen as it comes up (goliath_tentacle/Initialize() below), not left to this look
@@ -475,6 +533,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// accelerator came ready, the tendril took three shots in thirty seconds, and the next goliath came out to the first (gym, night 2026-12-05)
 	var/datum/bot_goal/tendril_raid/raid = current_goal
 	if(istype(raid) && state == BOT_STATE_GOAL && raid.holds_the_fight(src))
+		return
+	// A boss fight the same, the beasts that join in with their turn in it (megafauna_hunt/side_target())
+	var/datum/bot_goal/megafauna_hunt/hunt = current_goal
+	if(istype(hunt) && state == BOT_STATE_GOAL && hunt.holds_the_fight(src))
 		return
 	// Digging its way off from a beast (drill_away_from()), the accelerator's charge is for the rock. Shots at the goliaths in passing took it,
 	// out came the pick, each shot stopped the pick, and the goliaths it was getting away from quietly came at it (gym, 2026-12-10).
@@ -881,7 +943,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// not a wander. Miners far out exploring got "no path" home, wandered there with nothing to do, and the next ash storm or the end of the
 /// tank killed them (Skyler Voss, mf2 run4: sheltered from one storm, out exploring after it, no way back, burned and suffocated in the next).
 /datum/bot_goal/ride_mining_shuttle/on_give_up(datum/bot_brain/bot)
-	if(destination == "mining_home" && bot.on_lavaland() && target && get_dist(bot.owner, target) > 6)
+	if(destination == "mining_home" && bot.on_lavaland() && bot.out_in_the_open() && target && get_dist(bot.owner, target) > 6)
 		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, dig_out_for_air)), 1)
 
 /// Stood at a console: sends the shuttle where it's needed, and waits for it. Aboard, that's the ride. At the dock, it's
@@ -914,7 +976,21 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		for(var/obj/mecha/M in orange(5, A)) //a Ripley is slower in the doorway: more room
 			if(M.occupant && !bot_aboard_mining_shuttle(M))
 				return M.occupant
+	// A bot a few steps off on its way aboard. A miner sent the shuttle off as another walked up to its door from five tiles out, and that one
+	// went with it in the doorway (Bot Shift batch hood_sweep5 run3, Quinn Larsen).
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		var/mob/living/carbon/human/H = B.owner
+		if(QDELETED(H) || H.stat != CONSCIOUS || H.z != C.z || get_dist(H, C) > 9 || bot_aboard_mining_shuttle(H))
+			continue
+		var/atom/heading = B.current_goal?.target
+		if((isatom(heading) && bot_aboard_mining_shuttle(heading)) || (B.pursue_target && bot_aboard_mining_shuttle(B.pursue_target)))
+			return H
 	return null
+
+/// Whether the mining shuttle's engines are starting, the doors still open
+/proc/bot_mining_shuttle_leaving()
+	var/obj/docking_port/mobile/M = bot_mining_shuttle()
+	return M?.mode == SHUTTLE_IGNITING
 
 /// Somebody at the shuttle's end who's using it: aboard, at its doors, or a bot on its way to ride it. Nobody calls it away from under
 /// them. Two miners, one at each end, called it back and forth 45 times between them, each pressing the moment it docked for the other
@@ -931,7 +1007,18 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(C && bot_somebody_boarding(C))
 		return TRUE
 	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
-		if(B != me && !QDELETED(B.owner) && B.owner.stat == CONSCIOUS && B.owner.z == M.z && istype(B.current_goal, /datum/bot_goal/ride_mining_shuttle))
+		if(B == me || QDELETED(B.owner) || B.owner.stat != CONSCIOUS || B.owner.z != M.z)
+			continue
+		if(istype(B.current_goal, /datum/bot_goal/ride_mining_shuttle))
+			return TRUE
+		// Driving the Ripley aboard (goals/mining_mech.dm). A miner at the station called the shuttle away as the pilot got into the Ripley to
+		// drive it on, and the pilot gave up and left it in the outpost's dock hall (Bot Shift batch hood_sweep6 run1, Casey Nakamura).
+		if(istype(B.current_goal, /datum/bot_goal/mech_aboard))
+			return TRUE
+		// On its way aboard for something, like the ore box it brought up. A miner walked back for the box as the shuttle was called away from
+		// under it, opened the dock's door as it left and was blown out into space (Bot Shift batch hood_sweep3 run4, Pat Holloway).
+		var/atom/goal_target = B.current_goal?.target
+		if(isatom(goal_target) && bot_aboard_mining_shuttle(goal_target))
 			return TRUE
 	return FALSE
 
@@ -1319,6 +1406,15 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/area/A = get_area(owner)
 	return A?.outdoors
 
+/// A stroll on Lavaland out on the open ground that takes it further from the outpost than it is, once past 15 tiles: there's nothing out
+/// there but the wildlife. A miner with nothing on strolled 40 tiles out after a storm, and three legions killed it (Bot Shift batch
+/// hood_sweep6 run3, Sasha Brennan).
+/datum/bot_brain/proc/stroll_further_out(turf/T)
+	if(!T || !on_lavaland() || is_under_cover(T))
+		return FALSE
+	var/obj/docking_port/stationary/dock = bot_mining_dock(T.z)
+	return dock && get_dist(T, dock) > max(15, get_dist(owner, dock))
+
 /datum/bot_brain/proc/is_under_cover(turf/T)
 	var/area/A = T.loc
 	return !A.outdoors
@@ -1364,7 +1460,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// for the storm five times, while the tank ran down to 55 (Bot Shift night4 run12, Toni Achebe).
 	if(istype(bot.current_goal, /datum/bot_goal/refill_internals) || istype(bot.current_goal, /datum/bot_goal/seek_air) || istype(bot.current_goal, /datum/bot_goal/tank_from_dispenser))
 		return FALSE
-	if(istype(bot.current_goal, /datum/bot_goal/trek_to))
+	// The walk out to a boss isn't one. A hunter kept on out for the drake through the storm and burned to death (Bot Shift, 2026-12-12).
+	if(istype(bot.current_goal, /datum/bot_goal/trek_to) && !istype(bot.suspended_goal, /datum/bot_goal/megafauna_hunt))
 		return FALSE //already on the long way back to the outpost, under whose roof the storm's kept off
 	// In a boss fight with the boss close: its blasts and bites kill in seconds, the ash in minutes. The hunt's own retreat takes it out;
 	// dropped for the storm, a hunter popped its capsule six tiles from the hierophant and burnt to death inside, not dodging a thing
@@ -1382,7 +1479,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(beast.stat == CONSCIOUS && !istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelordbrood))
 			return FALSE
 	// Still running for it when the storm hits: the capsule, if it hasn't been tried.
-	return !istype(bot.current_goal, /datum/bot_goal/shelter_from_storm) || (storm.stage == MAIN_STAGE && storm != bot.capsule_tried_on && bot.find_carried_tool(/obj/item/survivalcapsule))
+	// Or the jaunter, the ash falling with the roof still a long way off
+	return !istype(bot.current_goal, /datum/bot_goal/shelter_from_storm) || (storm.stage == MAIN_STAGE && ((storm != bot.capsule_tried_on && bot.find_carried_tool(/obj/item/survivalcapsule)) || bot.storm_jaunt_wanted()))
 
 /// The capsule if there's no roof near, else a walk to the nearest roof (shelter_from_storm).
 /datum/bot_duty/shelter_from_storm/try_start(datum/bot_brain/bot)
@@ -1397,13 +1495,31 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	if(bot.out_in_the_open())
 		if(bot.pop_shelter())
 			return TRUE
+		if(bot.storm_jaunt_wanted() && bot.jaunt_out("the storm on me and no roof near"))
+			return TRUE
 		return bot.assign_goal(new /datum/bot_goal/shelter_from_storm())
 	bot.holding_duty = src
 	return FALSE
 
+/// The ash falling on it, the outpost a long walk off, no roof near and a jaunter in its bag: home by that. A miner with one walked for the
+/// outpost sixty tiles off through the ash and burned to death on the way (Bot Shift, 2026-12-12).
+/datum/bot_brain/proc/storm_jaunt_wanted()
+	var/datum/weather/ash_storm/storm = bot_storm_over(owner.z)
+	if(!storm || storm.stage != MAIN_STAGE || storm.is_ash_immune(owner) || !find_carried_tool(/obj/item/wormhole_jaunter))
+		return FALSE
+	var/obj/docking_port/stationary/dock = bot_mining_dock(owner.z)
+	if(dock && get_dist(owner, dock) <= 25)
+		return FALSE
+	for(var/turf/T in range(8, owner))
+		if(!T.density && is_shelter(T))
+			return FALSE
+	return TRUE
+
 /datum/bot_brain
 	/// Until when the capsule it popped is still coming down around it (pop_shelter())
 	var/capsule_popping_until = 0
+	/// When it last found no way under the roof it was walking for (shelter_from_storm)
+	var/shelter_walk_failed_at = -1 MINUTES
 
 /// The survival capsule from the locker, when the storm is on it and a roof is further off than it can run. It takes five seconds
 /// and comes down around the bot, so it needs a clear patch of ground.
@@ -1414,7 +1530,9 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		return FALSE
 	// Not with a beast close by. The shelter comes down around whatever stands on its ground, and a miner popped one three tiles from a
 	// goliath and was shut in it with three of them (Bot Shift night7 run10, Morgan Vance). It tries again once they're gone.
-	for(var/mob/living/simple_animal/hostile/H in view(6, owner))
+	// As far as a beast of Lavaland sees to pick its target (aggro_vision_range, 9). Looked for six tiles out, a goliath came on after the
+	// capsule was down, in at the door after the miner, and beat it to death inside (Bot Shift batch hood_sweep7 run1, Quinn Larsen).
+	for(var/mob/living/simple_animal/hostile/H in view(9, owner))
 		if(H.stat == CONSCIOUS && !H.faction_check_mob(owner))
 			return FALSE
 	// Nor with one still after it from further off. A miner running from a goliath popped it nine tiles ahead of it, the goliath came in
@@ -1422,13 +1540,18 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	for(var/mob/living/simple_animal/hostile/H in range(12, owner))
 		if(H.stat == CONSCIOUS && H.target == owner)
 			return FALSE
+	// Not when the door is a few steps off, unless there's no way to it: the walk there just found none, or it's past where the bot knows it
+	// can walk. A miner walled into a pocket of rock by the shuttle coming in to dock beside her had its hull a step away, never popped her
+	// capsule, and the storm burned her to death (Bot Shift batch hood_sweep3 run1, Harper Nwosu).
+	if(world.time > shelter_walk_failed_at + 30 SECONDS)
+		var/list/pocket = stroll_pocket_here() //bot_brain.dm
+		for(var/turf/T in range(BOT_MINER_NEAR_COVER, owner))
+			var/area/A = T.loc
+			if(!T.density && !A.outdoors && !(pocket && !pocket[T]) && !known_out_of_reach(T))
+				return FALSE
 	// The one go a storm: on rough ground it won't open, and a miner who stood there trying it again burned to death in sight of
-	// the base. Nor when the door is a few steps off.
+	// the base.
 	capsule_tried_on = storm
-	for(var/turf/T in range(BOT_MINER_NEAR_COVER, owner))
-		var/area/A = T.loc
-		if(!T.density && !A.outdoors)
-			return FALSE
 	var/obj/item/survivalcapsule/capsule = find_carried_tool(/obj/item/survivalcapsule)
 	if(!capsule || capsule.used)
 		return FALSE
@@ -1447,7 +1570,14 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// Faulkner). It looks before taking it out, as somebody does.
 	var/turf/way_out = capsule_way_out(capsule, get_turf(owner))
 	if(way_out && !capsule_exit_clear(way_out))
-		bot_log(src, "the capsule's door would open on [way_out] here: not popping it")
+		// Not popped, so not its one go: a step back from what's in front of the door and it looks again. Marked as tried here, a miner in a
+		// pocket of rock had the door on the wall once and never took the capsule out again that storm (gym, 2026-12-12).
+		capsule_tried_on = null
+		var/turf/back = get_step(here, get_dir(way_out, here))
+		if(back && !is_blocked_turf(back, TRUE) && !bot_turf_is_deadly(back) && owner.Move(back, get_dir(here, back)))
+			bot_log(src, "the capsule's door would open on [way_out] here: a step back to pop it")
+			return TRUE
+		bot_log_verbose(src, "the capsule's door would open on [way_out] here: not popping it")
 		return FALSE
 	if(!ready_in_hand(capsule))
 		return FALSE
@@ -1622,6 +1752,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// cut off from the outpost wandered "no way into where the mining shuttle console is" through the whole storm and burned (storm_after3
 /// run10, Avery Solano).
 /datum/bot_goal/shelter_from_storm/on_give_up(datum/bot_brain/bot)
+	bot.shelter_walk_failed_at = world.time
 	if(bot.on_lavaland() && bot.out_in_the_open())
 		addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, dig_out_for_air)), 1)
 

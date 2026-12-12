@@ -225,6 +225,10 @@
 /// From handle_combat() (bot_brain.dm) and Security's dangerous-suspect branch (handle_arrest()): off into the dark to shoot from, or holding
 /// it. TRUE while it's there or on its way.
 /datum/bot_brain/proc/fight_from_the_dark(mob/living/foe)
+	// People only. Beasts see in the dark. A hunter at 40 health went for a dark tile behind a watcher, bumped into it for four seconds
+	// without a shot, and the watcher beat it to death (Bot Shift mfreal_colossus6 run6, 2026-12-12).
+	if(isanimal(foe))
+		return FALSE
 	if(dark_from_ref?.resolve() == foe && world.time < dark_until && dark_spot)
 		if(!find_usable_gun() || owner.incapacitated() || get_dist(dark_spot, foe) < 3 || !bot_clear_line(dark_spot, foe, owner))
 			dark_until = 0 //out of shots, or they've come to it or moved off its line: the fight's back to the usual

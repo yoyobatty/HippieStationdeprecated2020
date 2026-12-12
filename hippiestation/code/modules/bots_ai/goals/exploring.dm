@@ -76,16 +76,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			return FALSE
 		// The explorer suit out of the outpost's suit storage before going out, as a miner goes: armour against what's out there.
 		// Explorers walked out in their jumpsuits, and a watcher or a goliath had one in about the time it takes to read this.
-		if(!bot.explore_time_up() && !istype(bot.owner.wear_suit, /obj/item/clothing/suit/hooded/explorer))
-			var/obj/item/clothing/suit/hooded/explorer/carried = bot.find_carried_tool(/obj/item/clothing/suit/hooded/explorer)
-			if(carried)
-				return bot.assign_goal(new /datum/bot_goal/dress_for_lavaland())
-			if(world.time >= bot.explorer_suit_tried_until)
-				var/obj/machinery/suit_storage_unit/unit = bot.explorer_suit_storage()
-				if(!storm || (unit && bot.under_the_same_roof(unit))) //in a capsule out on the rock it waits for the storm to pass
-					bot.explorer_suit_tried_until = world.time + 10 MINUTES
-					if(unit && bot.assign_goal(new /datum/bot_goal/explorer_suit_up(unit)))
-						return TRUE
+		if(!bot.explore_time_up() && bot.explorer_suit_on(storm))
+			return TRUE
 		if(storm)
 			return FALSE //suited, it waits for the storm to pass
 		if(bot.miner_ore_first())
@@ -176,6 +168,23 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			nearest = U
 	return nearest
 
+/// The explorer suit on before it goes out on the rock: out of its bag, or out of the outpost's suit storage (a try every ten minutes). Not
+/// over a suit as good or better, like a hardsuit out of a chest. TRUE if a goal for it was given.
+/datum/bot_brain/proc/explorer_suit_on(storm)
+	if(in_mech() || istype(owner.wear_suit, /obj/item/clothing/suit/hooded/explorer))
+		return FALSE
+	if(bot_suit_armour(owner.wear_suit) >= 30) //the explorer suit's melee armour
+		return FALSE
+	if(find_carried_tool(/obj/item/clothing/suit/hooded/explorer))
+		return assign_goal(new /datum/bot_goal/dress_for_lavaland())
+	if(world.time < explorer_suit_tried_until)
+		return FALSE
+	var/obj/machinery/suit_storage_unit/unit = explorer_suit_storage()
+	if(storm && !(unit && under_the_same_roof(unit))) //in a capsule out on the rock it waits for the storm to pass
+		return FALSE
+	explorer_suit_tried_until = world.time + 10 MINUTES
+	return unit && assign_goal(new /datum/bot_goal/explorer_suit_up(unit))
+
 /// The nearest suit storage unit down here with an explorer suit still in it, that it can walk to.
 /datum/bot_brain/proc/explorer_suit_storage()
 	var/obj/machinery/suit_storage_unit/best
@@ -183,6 +192,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 		if(QDELETED(U) || U.z != owner.z || !istype(U.suit, /obj/item/clothing/suit/hooded/explorer) || U.locked || (U.stat & (BROKEN|NOPOWER)))
 			continue
 		if(best && get_dist(owner, U) >= get_dist(owner, best))
+			continue
+		if(bot_suit_unit_claimed(U, src))
 			continue
 		if(can_walk_lawfully_to(U))
 			best = U
@@ -209,6 +220,21 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/datum/bot_strategy/robotics/S = new
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/explorer_suit_up())
 	return list(S)
+
+/// The suit was gone when it got there, taken by somebody quicker: another unit straight away, not in ten minutes. Two miners off the shuttle
+/// went for the same unit, one got the suit and the other went out on the rock without one and was killed by a goliath, with a suit still in
+/// the next unit (Bot Shift batch hood_sweep4 run1, Elliot Mbeki).
+/datum/bot_goal/explorer_suit_up/on_give_up(datum/bot_brain/bot)
+	var/obj/machinery/suit_storage_unit/U = target
+	if(!istype(U) || !istype(U.suit, /obj/item/clothing/suit/hooded/explorer))
+		bot.explorer_suit_tried_until = 0
+
+/// Whether another bot is on its way to this unit for its suit
+/proc/bot_suit_unit_claimed(obj/machinery/suit_storage_unit/U, datum/bot_brain/me)
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(B != me && istype(B.current_goal, /datum/bot_goal/explorer_suit_up) && B.current_goal.target == U)
+			return TRUE
+	return FALSE
 
 /datum/bot_goal/explorer_suit_up/on_success(datum/bot_brain/bot)
 	var/datum/bot_duty/explore/duty = bot_duty_of(/datum/bot_duty/explore)

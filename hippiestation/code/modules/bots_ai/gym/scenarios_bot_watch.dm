@@ -1170,3 +1170,18 @@ GLOBAL_VAR_INIT(bot_gym_watch_scale_was, 1)
 /datum/bot_scenario/bot_watch/found/walk_set_off_mid_click/on_timeout()
 	fail_reason = "stood at the locker: the stroll set off mid-click had no route and nothing walking it"
 	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bot_watch/rad_suit_no_hood
+	name = "watch: a bot in a radiation suit with its hood off is flagged bare_head"
+	desc = "A scientist in the radiation suit, the hood in its bag. Flagged."
+	job = "Scientist"
+	rule = "bare_head"
+
+/datum/bot_scenario/bot_watch/rad_suit_no_hood/post_spawn()
+	..()
+	if(bot.head)
+		qdel(bot.head)
+	if(bot.wear_suit)
+		qdel(bot.wear_suit)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/radiation(bot), ITEM_SLOT_OCLOTHING)
+	new /obj/item/clothing/head/radiation(bot.back || get_turf(bot))

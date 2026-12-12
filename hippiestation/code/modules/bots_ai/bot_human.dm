@@ -124,7 +124,7 @@
 	// Nowhere to put the other hand's load: that goes down for a moment, not the belt the thing's coming out of (free_hand_for() would
 	// pick the belt, the other hand's)
 	if(held_holder && owner.get_active_held_item() && owner.get_active_held_item() != held_holder && (held_holder in owner.held_items))
-		set_down(owner.get_active_held_item())
+		set_down(owner.get_active_held_item(), TRUE)
 	if(owner.get_active_held_item())
 		free_hand_for(I) //last resort: the verified stow-or-set-down path
 	// Something let go of this instant, here or by the caller (botany_ready() puts the other tools away first, which this didn't count: 57 of 140

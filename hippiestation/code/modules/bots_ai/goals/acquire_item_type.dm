@@ -25,6 +25,13 @@
 		return FALSE
 	if(bot.cut_off_from(get_turf(source), TRUE))
 		return FALSE
+	// Hurt past half on Lavaland, nothing out of a ruin or out on the open ground: what lives there finishes off whoever comes in for it. A
+	// miner at 23 health went into the winter biodome for a bruise pack it had seen there, and an undead eskimo killed her in two seconds (Bot
+	// Shift batch hood_sweep2 run1, Skyler Voss). Another set off 80 tiles across the wastes for a trauma kit and the legions had her on the
+	// way (hood_sweep6 run1, Jo Sandoval).
+	var/area/source_area = get_area(source)
+	if(bot.owner.health < bot.owner.maxHealth / 2 && bot.on_lavaland() && (istype(source_area, /area/ruin) || source_area?.outdoors))
+		return FALSE
 	return braves_bad_air || !bot.in_bad_air(source) || bot.is_eva_ready()
 
 /// No way to the one it went for (do_repath() found none, in a maintenance room its card doesn't open, which the room's "no way in" memory

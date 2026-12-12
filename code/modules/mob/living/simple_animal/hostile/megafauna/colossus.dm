@@ -140,8 +140,10 @@ Difficulty: Very Hard
 /mob/living/simple_animal/hostile/megafauna/colossus/proc/select_spiral_attack()
 	telegraph()
 	if(health < maxHealth/3)
+		bot_colossus_judges(src, TRUE) // hippie -- bots hunting it see the red flash too (bots_ai/goals/megafauna_bosses.dm)
 		return double_spiral()
 	visible_message("<span class='colossus'>\"<b>Judgement.</b>\"</span>")
+	bot_colossus_judges(src, FALSE) // hippie -- bots hunting it see the red flash too (bots_ai/goals/megafauna_bosses.dm)
 	return spiral_shoot()
 
 /mob/living/simple_animal/hostile/megafauna/colossus/proc/double_spiral()
@@ -465,9 +467,8 @@ Difficulty: Very Hard
 		var/mob/living/carbon/human/H = user
 		for(var/obj/item/W in H)
 			H.dropItemToGround(W)
-		var/datum/job/clown/C = new /datum/job/clown()
+		var/datum/job/clown/C = SSjob.GetJob("Clown") // hippie -- the station's Clown job. equip() makes a bank account on the job, and deleting a temp one broke that account's payday
 		C.equip(H)
-		qdel(C)
 		affected_targets.Add(H)
 
 /obj/machinery/anomalous_crystal/theme_warp //Warps the area you're in to look like a new one

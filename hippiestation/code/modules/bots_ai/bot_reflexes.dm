@@ -531,6 +531,10 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 		// Off the list if it's left there, or the next thing knocked away never gets looked at. A traitor pushed off the kit its nanosuit
 		// had it drop never went back for its ID. Its backpack was ahead of the ID on the list, and a bag wasn't worth the walk (gym "pushed
 		// off its kit").
+		// Not past something that's after it: the fight or the run first. A miner slipped on the biodome's ice, the tank slid past an undead
+		// eskimo, and it tried to step through the eskimo for it every tick until it was beaten to death (Bot Shift batch hood_sweep3 run2, Jean Kovac).
+		if(foe_by_dropped(I))
+			return FALSE
 		var/reach = lifeline ? 6 : 3 //a slip on the ice slides it a way off
 		if(get_dist(owner, I) > reach || !worth_going_back_for(I))
 			LAZYREMOVE(knocked_away, ref)
@@ -563,6 +567,15 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 		return TRUE
 	INVOKE_ASYNC(src, PROC_REF(take_back), I)
 	return TRUE
+
+/// Whether something that's after it stands beside it, or by what it dropped
+/datum/bot_brain/proc/foe_by_dropped(obj/item/I)
+	if(isliving(attacker) && attacker.stat != DEAD && world.time < last_hit_by_attacker + 10 SECONDS && (owner.Adjacent(attacker) || get_dist(attacker, I) <= 2))
+		return TRUE
+	for(var/mob/living/simple_animal/hostile/H in range(2, I))
+		if(H.stat == CONSCIOUS && H.target == owner)
+			return TRUE
+	return FALSE
 
 /// take_back() for the tank it breathes from, and the walk it was on goes on once it has it
 /datum/bot_brain/proc/take_back_air(obj/item/I)

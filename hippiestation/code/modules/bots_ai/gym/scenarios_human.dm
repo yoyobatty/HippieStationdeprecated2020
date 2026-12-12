@@ -856,6 +856,28 @@
 		return BOT_GYM_PENDING
 	return bot_transcript_said("made it back in") ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Set down in space in a gap between windows, with nowhere to push off to: it breaks out toward the floor and gets onto it.
+/datum/bot_scenario/adrift/pocket
+	name = "space: shut in between windows out in space, it breaks the one to the floor and gets onto it"
+	desc = "No suit, a compact pickaxe in the bag, on a space tile with reinforced windows on every side and the floor past one of them. A jaunter set a hunter down in a gap like that at the AI satellite, and it stood there a minute and died of the cold."
+	time_limit = 40 SECONDS
+
+/datum/bot_scenario/adrift/pocket/post_spawn()
+	new /obj/item/pickaxe/mini(bot.back)
+	var/turf/floor = get_turf(bot)
+	var/turf/gap = locate(floor.x + 2, floor.y, floor.z) //the first space tile past the floor
+	var/obj/structure/window/reinforced/W = new(gap)
+	W.setDir(WEST)
+	new /obj/structure/window/reinforced/fulltile(locate(gap.x, gap.y + 1, gap.z))
+	new /obj/structure/window/reinforced/fulltile(locate(gap.x, gap.y - 1, gap.z))
+	new /obj/structure/window/reinforced/fulltile(locate(gap.x + 1, gap.y, gap.z))
+	bot.forceMove(gap)
+
+/datum/bot_scenario/adrift/pocket/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return isspaceturf(get_turf(bot)) ? BOT_GYM_PENDING : BOT_GYM_PASS
+
 // Accidents (bot_witness.dm). The visitor throws a toolbox at a table (t) with the bot, or a bystander (Y), in the way.
 
 /datum/bot_scenario/chat/accident_sorry

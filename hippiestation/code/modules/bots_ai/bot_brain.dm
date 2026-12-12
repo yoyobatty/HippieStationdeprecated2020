@@ -1401,7 +1401,7 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	// (Bot Shift watch6, twelve shifts).
 	if(is_shut_in() && LAZYACCESS(shut_in_region, get_turf(owner)) && length(shut_in_region) > 1)
 		var/turf/inside = pick(shut_in_region)
-		if(inside == get_turf(owner) || inside == failed_wander_spot || !is_wanderable_turf(inside, TRUE) || kept_out_of(inside) || boss_near(inside, 12) || beast_near(inside, BOT_STROLL_BEAST_CLEAR))
+		if(inside == get_turf(owner) || inside == failed_wander_spot || !is_wanderable_turf(inside, TRUE) || kept_out_of(inside) || boss_near(inside, 12) || beast_near(inside, BOT_STROLL_BEAST_CLEAR) || storm_shuts_out(inside))
 			try_next_wander_candidate()
 			return
 		bot_log(src, "wandering to [inside] @ [bot_coord(inside)] ([get_area_name(inside)]), shut in here")
@@ -1414,11 +1414,12 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	// minutes of the log's clock, every pick a route search for "no path", and paced the three tiles its nearby picks reached (Bot Shift
 	// blockers9 run2, Jamie Novak).
 	var/list/pocket = stroll_pocket_here()
+	var/kept_in = storm_keeps_me_in() //goals/mining.dm
 	if(pocket)
 		var/turf/spot
 		for(var/i in 1 to 8) //no route searched for these: a few looks at once, not a pick of the twelve each
 			var/turf/T = pick(pocket)
-			if(T != get_turf(owner) && T != failed_wander_spot && is_wanderable_turf(T, TRUE) && !kept_out_of(T) && wander_area_ok(get_area(T)) && !known_out_of_reach(T) && !boss_near(T, 12) && !beast_near(T, BOT_STROLL_BEAST_CLEAR))
+			if(T != get_turf(owner) && T != failed_wander_spot && is_wanderable_turf(T, TRUE) && !kept_out_of(T) && wander_area_ok(get_area(T)) && !known_out_of_reach(T) && !boss_near(T, 12) && !beast_near(T, BOT_STROLL_BEAST_CLEAR) && !storm_shuts_out(T, kept_in))
 				spot = T
 				break
 		if(!spot)
@@ -1438,7 +1439,10 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 			T = pick_local_destination()
 		// Nor anywhere near a boss on its feet. A miner idling on Lavaland strolled into the hierophant's arena not long after calling it in
 		// on the radio ("Keep clear."), and the hierophant killed it there (Bot Shift night4 run4, Ray Dubois).
-		if(kept_out_of(T) || (T && (known_out_of_reach(T) || boss_near(T, 12) || beast_near(T, BOT_STROLL_BEAST_CLEAR))))
+		// Nor out under the sky in an ash storm from under a roof. A miner waiting one out in the outpost strolled out of the dock door and
+		// was walled into the rock by the shuttle docking behind her, and the storm burned her to death (Bot Shift batch hood_sweep3 run1,
+		// Harper Nwosu).
+		if(kept_out_of(T) || (T && (known_out_of_reach(T) || boss_near(T, 12) || beast_near(T, BOT_STROLL_BEAST_CLEAR) || storm_shuts_out(T, kept_in) || stroll_further_out(T))))
 			T = null
 		if(T)
 			break
@@ -1987,6 +1991,9 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 			return
 	// A fight the goal is fighting itself, reading the thing's moves (goals/megafauna.dm): the blow is part of it, not a new fight
 	if(state == BOT_STATE_GOAL && current_goal?.fights_it_itself(src, user))
+		return
+	// Turned on a beast mid-hunt: the boss's blows are still the hunt's, back to it once the beast's dealt with, not a run that drops the hunt
+	if(state == BOT_STATE_COMBAT && istype(current_goal, /datum/bot_goal/megafauna_hunt) && current_goal.fights_it_itself(src, user))
 		return
 	if(flee_megafauna(user))
 		return

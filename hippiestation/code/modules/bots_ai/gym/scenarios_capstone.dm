@@ -92,16 +92,21 @@
 	var/mob/living/simple_animal/hostile/megafauna/drake
 	var/boss_path = /mob/living/simple_animal/hostile/megafauna/dragon
 	var/boss_name
-	/// Stabilized regenerative cores in the webbing besides the pens (goals/legion_cores.dm)
-	var/cores = 0
-	/// The accelerator's mods, if not the hunter's usual two damage and a cooldown
+	/// Stabilized regenerative cores in the webbing besides the pens (goals/legion_cores.dm). Left null, what a hunter takes for this boss
+	/// (bot_megafauna_cores_wanted())
+	var/cores
+	/// The accelerator's mods, if not what a hunter buys (a damage mod and two range mods, GLOB.bot_hunter_shopping)
 	var/list/ka_mods
+	/// Lavaland's wildlife put a few tiles round the boss, as it is out there
+	var/list/fauna
 	var/last_note_state
 	/// A boss it shouldn't take on as it's kitted: passed when it's left alone (bot_huntable_megafauna())
 	var/leaves_it = FALSE
 	var/list/watched_bolts = list()
 	/// The bot's last three steps, "x,y@time", for the hit report
 	var/list/steps_seen = list()
+	/// The boss's last few steps, "x,y@time", for its bites (boss_bit())
+	var/list/boss_steps = list()
 	/// The bot's health at the last tick watch_bolts() looked
 	var/health_at_tick
 	var/list/bolt_flight = list(0, 0)
@@ -131,8 +136,21 @@
 	drake = new boss_path(first_marker("z"))
 	boss_name = drake.name
 	place("z", drake)
+	RegisterSignal(drake, COMSIG_HOSTILE_ATTACKINGTARGET, PROC_REF(boss_bit))
+	RegisterSignal(drake, COMSIG_MOVABLE_MOVED, PROC_REF(boss_moved))
+	for(var/path in fauna)
+		var/list/spots = list()
+		for(var/turf/open/T in range(6, drake))
+			if(get_dist(T, drake) >= 3 && get_area(T) == arena_area && !is_blocked_turf(T))
+				spots += T
+		if(length(spots))
+			new path(pick(spots))
 	if(istype(drake, /mob/living/simple_animal/hostile/megafauna/colossus) && !leaves_it)
 		GLOB.bot_colossus_hunts = TRUE //the measure: hunters leave it be in a round till they can beat it (bot_huntable_megafauna())
+	if(istype(drake, /mob/living/simple_animal/hostile/megafauna/legion))
+		GLOB.bot_legion_hunts = TRUE
+	if(isnull(cores))
+		cores = leaves_it ? 0 : (bot_megafauna_cores_wanted(drake) || 0)
 	if(leaves_it)
 		drake.toggle_ai(AI_OFF) //the choice alone: it standing there, not coming for the miner (bubblegum charges whoever it sees, and the room's shut)
 
@@ -157,7 +175,7 @@
 		core.preserved()
 	bot.equip_to_slot_or_del(webbing, ITEM_SLOT_BELT)
 	var/obj/item/gun/energy/kinetic_accelerator/KA = new(bot)
-	for(var/path in (ka_mods || list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/cooldown)))
+	for(var/path in (ka_mods || list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range)))
 		var/obj/item/borg/upgrade/modkit/M = new path(bot)
 		M.install(KA, bot)
 	bot.put_in_hands(KA)
@@ -272,6 +290,25 @@
 		pick += "; first seen at [w[3]],[w[4]] (path [w[5]],[w[6]]), line through me [on_line]"
 	pick += "; steps [jointext(steps_seen, " ")]"
 	log_line("[flown]; shot by [P] from [P.starting ? "[P.starting.x],[P.starting.y]" : "?"] angle [round(P.Angle)], bot at [bot.x],[bot.y]: [seen][pick]")
+
+/datum/bot_scenario/duty/drake_hunt/proc/boss_moved()
+	SIGNAL_HANDLER
+	boss_steps += "[drake.x],[drake.y]@[world.time]"
+	if(length(boss_steps) > 3)
+		boss_steps.Cut(1, 2)
+
+/// A bite or blow at the miner: when the boss last stepped and when the miner last weighed its step, to tell a bite it walked into from
+/// one that came with the boss's own step
+/datum/bot_scenario/duty/drake_hunt/proc/boss_bit(mob/living/simple_animal/hostile/source, atom/target)
+	SIGNAL_HANDLER
+	if(target != bot)
+		return
+	var/datum/bot_goal/megafauna_hunt/G = brain.current_goal
+	var/stage = "-"
+	var/datum/bot_step/step_now = (brain.current_strategy && brain.current_step_index <= length(brain.current_strategy.steps)) ? brain.current_strategy.steps[brain.current_step_index] : null
+	if(istype(G) && step_now && ("stage" in step_now.vars))
+		stage = step_now.vars["stage"]
+	log_line("boss swings[source == drake ? "" : " ([source.name] [source.maxHealth])"]: at [world.time], boss at [source.x],[source.y] steps [jointext(boss_steps, " ")]; bot at [bot.x],[bot.y] steps [jointext(steps_seen, " ")]; last pick [istype(G) ? G.last_pick : "-"]; stage [stage]")
 
 /datum/bot_scenario/duty/drake_hunt/proc/bot_moved()
 	SIGNAL_HANDLER
@@ -1041,6 +1078,36 @@
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
 
+/// The same with the jumpsuit gone as well, as the fire really does it: the belt can't go back on. Held, it was set down again for the first
+/// core, the jaunter and pens in it, and a hunter at 50 health fought on without them until the drake killed it (filmed hunt, 2026-12-12).
+/datum/bot_scenario/duty/drake_hunt/belt_burnt/no_jumpsuit
+	name = "capstone 1, the jaunter: the jumpsuit burns off mid-fight, the belt falls, the miner puts the jaunter in its bag"
+	desc = "As the belt case, but the jumpsuit goes with the belt, so there's nothing to hang the belt from. The miner picks the belt up and has the jaunter out of it and in its bag within eight seconds."
+
+/datum/bot_scenario/duty/drake_hunt/belt_burnt/no_jumpsuit/check()
+	if(bot.stat == DEAD)
+		fail_reason = "died"
+		return BOT_GYM_FAIL
+	if(!dropped_at)
+		for(var/line in transcript)
+			if(findtext(line, "fighting it"))
+				dropped_at = world.time
+				belt = bot.belt
+				qdel(bot.w_uniform)
+				if(belt?.loc == bot)
+					bot.dropItemToGround(belt)
+				log_line("the jumpsuit burns off and the belt falls: [belt] at [bot_coord(get_turf(belt))]")
+				break
+		return BOT_GYM_PENDING
+	var/obj/item/wormhole_jaunter/J = locate() in bot.GetAllContents()
+	if(J && bot.back && (J in bot.back.GetAllContents()))
+		log_line("the jaunter's in [bot.back] after [(world.time - dropped_at) / 10] s")
+		return BOT_GYM_PASS
+	if(world.time > dropped_at + 8 SECONDS)
+		fail_reason = "the jaunter's in [J ? J.loc : "nothing it has"] after eight seconds"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
 /// ready_in_hand() (bot_human.dm) for something inside what the other hand holds: that hand keeps hold of it. A drake hunter with its
 /// accelerator in one hand and its belt (picked up off the floor) in the other set the belt down to free a hand for the jaunter in it, and
 /// died by the drake (Bot Shift route4, Pat Holloway).
@@ -1226,6 +1293,124 @@
 		fail_reason = "died"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+/// The user saw miners out on Lavaland with the explorer hood down (filmed hunts, 2026-12-12). Only a boss hunt put it up.
+/datum/bot_scenario/explorer_hood_down
+	name = "mining: out on Lavaland in the explorer suit with the hood down, the miner puts the hood up"
+	desc = "A miner in the explorer suit, hood down and nothing on its head. It puts the hood up, and up again when it's pulled down three seconds later."
+	job = "Shaft Miner"
+	time_limit = 15 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/suit_type = /obj/item/clothing/suit/hooded/explorer
+	/// What it should have on its head by the end
+	var/head_type = /obj/item/clothing/head/hooded/explorer
+	var/obj/item/clothing/suit/suit
+	/// When it first had it on, and when the case pulled it down again
+	var/up_at
+	var/pulled_down
+
+/datum/bot_scenario/explorer_hood_down/post_spawn()
+	if(bot.head)
+		qdel(bot.head)
+	if(bot.wear_suit)
+		qdel(bot.wear_suit)
+	suit = new suit_type(bot)
+	bot.equip_to_slot_or_del(suit, ITEM_SLOT_OCLOTHING)
+
+/datum/bot_scenario/explorer_hood_down/make_goal()
+	return null
+
+/datum/bot_scenario/explorer_hood_down/check()
+	if(QDELETED(suit) || bot.wear_suit != suit)
+		fail_reason = "took the suit off"
+		return BOT_GYM_FAIL
+	if(!istype(bot.head, head_type))
+		return BOT_GYM_PENDING
+	if(!up_at)
+		up_at = world.time
+		log_line("[bot.head] on")
+	if(pulled_down)
+		log_line("[bot.head] back on after [(world.time - pulled_down) / 10] s")
+		return BOT_GYM_PASS
+	// Down again three seconds later, as a hood comes down when a suit's taken off and put back on: it goes back up
+	if(world.time >= up_at + 3 SECONDS)
+		var/obj/item/clothing/suit/hooded/hooded = suit
+		var/obj/item/clothing/suit/space/hardsuit/hardsuit = suit
+		if(istype(hooded))
+			hooded.RemoveHood()
+		else if(istype(hardsuit))
+			hardsuit.RemoveHelmet()
+		else if(bot.back)
+			bot.transferItemToLoc(bot.head, bot.back) //taken off and put away, as swap_out_worn() does it
+		pulled_down = world.time
+		log_line("pulled it down")
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/explorer_hood_down/berserker
+	name = "mining: out on Lavaland in the berserker hardsuit with the helmet down, the miner puts the helmet up"
+	desc = "As the explorer case, in the berserker hardsuit out of a necropolis chest."
+	suit_type = /obj/item/clothing/suit/space/hardsuit/ert/paranormal/beserker
+	head_type = /obj/item/clothing/head/helmet/space/hardsuit/ert/paranormal/beserker
+
+/datum/bot_scenario/explorer_hood_down/heck_suit
+	name = "mining: out on Lavaland in the H.E.C.K. suit, its helmet in the bag, the miner puts the helmet on"
+	desc = "As the explorer case, in the H.E.C.K. suit out of bubblegum's chest, which comes with a helmet of its own. It takes the helmet out of its bag and puts it on."
+	time_limit = 20 SECONDS
+	suit_type = /obj/item/clothing/suit/space/hostile_environment
+	head_type = /obj/item/clothing/head/helmet/space/hostile_environment
+
+/datum/bot_scenario/explorer_hood_down/heck_suit/post_spawn()
+	..()
+	new /obj/item/clothing/head/helmet/space/hostile_environment(bot.back || get_turf(bot))
+
+/// Bot Shift batch hood_sweep3 run2, Jean Kovac: slipped on a ruin's ice, the oxygen tank slid past an undead eskimo, and the miner tried to
+/// step through the eskimo for it every tick until it was beaten to death. Letters: e the eskimo, t the tank.
+/datum/bot_scenario/tank_past_a_beast
+	name = "mining: its oxygen tank slid past an undead eskimo that's on it, the miner deals with the eskimo before the tank"
+	desc = "A miner on Lavaland, its tank knocked out of its hand and lying past an undead eskimo beside it in a corridor. It fights the eskimo or gets away from it, and doesn't die walking into it for the tank."
+	job = "Shaft Miner"
+	time_limit = 30 SECONDS
+	lavaland_stand_in = TRUE
+	layout = list(
+		"###############",
+		"#........Be.t.#",
+		"###############")
+	var/mob/living/simple_animal/hostile/skeleton/eskimo/eskimo
+	var/obj/item/tank/internals/oxygen/tank
+
+/datum/bot_scenario/tank_past_a_beast/setup()
+	eskimo = new(first_marker("e"))
+	place("e", eskimo)
+	tank = new(first_marker("t"))
+	place("t", tank)
+
+/datum/bot_scenario/tank_past_a_beast/post_spawn()
+	if(!(locate(/obj/item/kitchen/knife/combat/survival) in bot.GetAllContents())) //the miner's own, out of its locker
+		new /obj/item/kitchen/knife/combat/survival(bot.back || get_turf(bot))
+	brain.knocked_away = list(WEAKREF(tank))
+	brain.knocked_away_at = world.time
+
+/datum/bot_scenario/tank_past_a_beast/make_goal()
+	return null
+
+/datum/bot_scenario/tank_past_a_beast/check()
+	if(bot.stat == DEAD)
+		fail_reason = "died, [bot_lost() ? "" : "the tank [tank.loc == get_turf(tank) ? "still on the floor" : "picked up"]"]"
+		return BOT_GYM_FAIL
+	if(QDELETED(eskimo) || eskimo.stat == DEAD)
+		log_line("the eskimo's dead, the miner at [bot.health]")
+		return BOT_GYM_PASS
+	if(get_dist(bot, eskimo) > 4 && bot.health > 0)
+		log_line("got away from the eskimo at [bot.health]")
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/tank_past_a_beast/on_timeout()
+	fail_reason = "still at it with the eskimo at [bot.health] health"
+	return BOT_GYM_FAIL
 
 /// Regenerative cores (goals/legion_cores.dm): a fresh one on the floor a few tiles off, as a legion leaves when it's shot. The miner goes and
 /// picks it up. Before this no bot ever took one.
@@ -1468,17 +1653,22 @@
 	cores = 2
 	time_limit = 480 SECONDS
 	leaves_it = FALSE
+	ka_mods = list(/obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range)
 
 /// The colossus with a range mod on the accelerator: four tiles off instead of three, a bolt's three and a half deciseconds coming
 /datum/bot_scenario/duty/drake_hunt/colossus/cores/range
-	name = "capstone 1, past the drake: a miner with two cores and a range mod fights a colossus from four tiles"
-	desc = "As the colossus fight with two cores, the accelerator carrying a damage, a range and a cooldown mod: it shoots from four tiles."
+	name = "capstone 1, past the drake: a miner with two cores and a range mod leaves a colossus be"
+	desc = "As the colossus fight with two cores, the accelerator carrying a damage, a range and a cooldown mod. A hunter takes the colossus on with three range mods (megafauna_kit_short()), so it leaves this one be."
 	ka_mods = list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/cooldown)
+	time_limit = 60 SECONDS
+	leaves_it = TRUE
 
 /datum/bot_scenario/duty/drake_hunt/colossus/cores/range2
-	name = "capstone 1, past the drake: a miner with two cores and two range mods fights a colossus from five tiles"
-	desc = "As the colossus fight with two cores, the accelerator carrying a damage mod and two range mods: it shoots from five tiles."
+	name = "capstone 1, past the drake: a miner with two cores and two range mods leaves a colossus be"
+	desc = "As the colossus fight with two cores, the accelerator carrying a damage mod and two range mods. From five tiles its blasts came too fast to step out of (8 to 12 won of 16, gym b23 to b31), so a hunter without three range mods leaves it be."
 	ka_mods = list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range)
+	time_limit = 60 SECONDS
+	leaves_it = TRUE
 
 /datum/bot_scenario/duty/drake_hunt/colossus/cores/range3
 	name = "capstone 1, past the drake: a miner with two cores and three range mods fights a colossus from six tiles"
@@ -1490,12 +1680,101 @@
 	desc = "As the colossus fight with two cores, the accelerator carrying four range mods and no damage mod: it shoots from seven tiles."
 	ka_mods = list(/obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range)
 
+/// The drake with a range mod in place of the second damage mod: four tiles off, where its breath takes six deciseconds to get to the miner
+/// instead of four and a half
+/datum/bot_scenario/duty/drake_hunt/range
+	name = "capstone 1: a miner with a range mod on its accelerator fights an ash drake from four tiles"
+	desc = "As the drake fight, the accelerator carrying a damage, a range and a cooldown mod: it shoots from four tiles."
+	ka_mods = list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/cooldown)
+
+/datum/bot_scenario/duty/drake_hunt/fauna
+	name = "capstone 1: a miner fights an ash drake with legions and a watcher about"
+	desc = "As the drake fight, with two legions and a watcher a few tiles from the drake, as one is out on Lavaland."
+	fauna = list(/mob/living/simple_animal/hostile/asteroid/hivelord/legion, /mob/living/simple_animal/hostile/asteroid/hivelord/legion, /mob/living/simple_animal/hostile/asteroid/basilisk/watcher)
+
+/datum/bot_scenario/duty/drake_hunt/goliaths
+	name = "capstone 1: a miner fights an ash drake with goliaths about"
+	desc = "As the drake fight, with two goliaths a few tiles from the drake. In Bot Shift drake hunts a goliath joined in more often than not."
+	fauna = list(/mob/living/simple_animal/hostile/asteroid/goliath/beast, /mob/living/simple_animal/hostile/asteroid/goliath/beast)
+
+/datum/bot_scenario/duty/drake_hunt/core1
+	name = "capstone 1: a miner with a regenerative core fights an ash drake"
+	desc = "As the drake fight, with a stabilized legion core in the webbing besides the two pens."
+	cores = 1
+
+/datum/bot_scenario/duty/drake_hunt/core2
+	name = "capstone 1: a miner with two regenerative cores fights an ash drake"
+	desc = "As the drake fight, with two stabilized legion cores in the webbing besides the two pens."
+	cores = 2
+
+/datum/bot_scenario/duty/drake_hunt/range2
+	name = "capstone 1: a miner with two range mods on its accelerator fights an ash drake from five tiles"
+	desc = "As the drake fight, the accelerator carrying a damage mod and two range mods: it shoots from five tiles."
+	ka_mods = list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range)
+
 /datum/bot_scenario/duty/drake_hunt/bubblegum/cores
-	name = "capstone 1, past the drake: a geared miner with two regenerative cores fights bubblegum, off its charges, and opens its chest"
+	name ="capstone 1, past the drake: a geared miner with two regenerative cores fights bubblegum, off its charges, and opens its chest"
 	desc = "As the drake fight, with bubblegum at the far end of the room and two stabilized legion cores in the miner's webbing besides the two pens. It winds up and charges two tiles past the miner, sends hallucinations charging in from round it, and reaches up out of the blood under whoever stands in it. The miner keeps off the charge's line from the wind-up on, out of the blood where it can, shoots it from range, uses a core and then a pen when it's hurt, and once it's down opens its chest. Backing off alive is no failure; dying is."
 	cores = 2
 	time_limit = 720 SECONDS //it backs off from whoever it's after, and a fight it loses runs long
 	leaves_it = FALSE
+
+/// With three cores. Of the two-core fights lost in gym b34, five of eight died with bubblegum under a third of its health.
+/datum/bot_scenario/duty/drake_hunt/bubblegum/cores/three
+	name ="capstone 1, past the drake: a geared miner with three regenerative cores fights bubblegum, off its charges, and opens its chest"
+	desc = "As the bubblegum fight with two cores, with a third core in the webbing."
+	cores = 3
+
+/// Legion, out of its gate: 800 health, and each time a body of it dies it heals and splits in two, five sizes down. Sixteen little ones at
+/// the end if they're left to pile up.
+/datum/bot_scenario/duty/drake_hunt/legion
+	name = "capstone 1, past the drake: a geared miner fights Legion and every body it splits into"
+	desc = "As the drake fight, with Legion at the far end of the room. It keeps five tiles off and sends skulls, and now and then spins and comes straight in. Each time a body of it dies it heals and splits in two, five sizes down. The miner kills the smallest body in sight first, shoots the skulls that get to it, keeps out of a spinning one's way, and is still standing when the last body's down. The staff of storms only drops when the last Legion anywhere dies, and the other arenas have theirs, so the last body down is the win here."
+	boss_path = /mob/living/simple_animal/hostile/megafauna/legion
+	time_limit = 720 SECONDS
+
+/datum/bot_scenario/duty/drake_hunt/legion/range2
+	name = "capstone 1, past the drake: a miner with two range mods fights Legion from five tiles"
+	desc = "As the Legion fight, the accelerator carrying a damage mod and two range mods: it reaches the five tiles Legion keeps off."
+	ka_mods = list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range)
+
+/datum/bot_scenario/duty/drake_hunt/legion/aoe
+	name = "capstone 1, past the drake: a miner with the AoE mod fights Legion, its skulls going with each shot"
+	desc = "As the Legion fight, the accelerator carrying two damage mods and the AoE mod (the mining vendor's, 2000 points): a fifth of each shot to everything beside what it hits. Legion's skulls come out on its own tile, so each shot at a body clears them."
+	ka_mods = list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/aoe/mobs)
+
+/datum/bot_scenario/duty/drake_hunt/legion/cores2
+	name = "capstone 1, past the drake: a miner with two regenerative cores fights Legion and every body it splits into"
+	desc = "As the Legion fight, with two stabilized legion cores in the webbing besides the pens."
+	cores = 2
+
+/datum/bot_scenario/duty/drake_hunt/legion/cores3
+	name = "capstone 1, past the drake: a miner with three regenerative cores fights Legion and every body it splits into"
+	desc = "As the Legion fight, with three stabilized legion cores in the webbing besides the pens."
+	cores = 3
+
+/datum/bot_scenario/duty/drake_hunt/legion/aoe_range
+	name = "capstone 1, past the drake: a miner with the AoE mod and a range mod fights Legion from four tiles"
+	desc = "As the Legion fight with the AoE mod, the second damage mod swapped for a range mod."
+	ka_mods = list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/aoe/mobs, /obj/item/borg/upgrade/modkit/range)
+
+/datum/bot_scenario/duty/drake_hunt/legion
+	/// Legion's bodies and skulls whose swings are logged (boss_bit())
+	var/list/swing_watched = list()
+
+/datum/bot_scenario/duty/drake_hunt/legion/check()
+	for(var/mob/living/simple_animal/hostile/L in range(12, bot))
+		if(bot_legion_part(L) && !swing_watched[REF(L)])
+			swing_watched[REF(L)] = TRUE
+			RegisterSignal(L, COMSIG_HOSTILE_ATTACKINGTARGET, PROC_REF(boss_bit), TRUE)
+	if(!bot_lost() && moves >= 40)
+		for(var/line in transcript)
+			if(findtext(line, "MEGAFAUNA: Legion down after"))
+				for(var/mob/living/simple_animal/hostile/megafauna/legion/L in arena_area)
+					if(L.stat != DEAD)
+						return ..()
+				return BOT_GYM_PASS
+	return ..()
 
 /// Goliaths that are after the miner, the way they come at it on Lavaland: their own minds on, not held off. The miners lost in the boss
 /// batches (mfboss1-3, 2026-12-09) died mostly on the walk, not to the bosses, and goliaths were in eight of eighteen deaths: held and beaten
