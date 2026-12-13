@@ -11,6 +11,8 @@
 	/// A stack: only one with at least this many in it. A Chief Engineer after glass for a window (two sheets) picked up the nearest, a
 	/// single sheet, and gave the repair up on getting back with it, four windows running (Bot Shift ev1204 run2, Perry Nakata).
 	var/min_amount = 0
+	/// Only one under a roof that isn't a ruin's: on Lavaland, one in the outpost and not out over the wastes for it.
+	var/under_a_roof = FALSE
 
 /// Whether a place to get one is somewhere this bot can stand: assign_goal() (bot_goals.dm) turns down anything in air it can't
 /// breathe, and it turned down the whole fetch for the nearest one. A doctor after a scalpel for somebody on the floor was told the
@@ -29,8 +31,10 @@
 	// miner at 23 health went into the winter biodome for a bruise pack it had seen there, and an undead eskimo killed her in two seconds (Bot
 	// Shift batch hood_sweep2 run1, Skyler Voss). Another set off 80 tiles across the wastes for a trauma kit and the legions had her on the
 	// way (hood_sweep6 run1, Jo Sandoval).
+	// One a few steps off is fine. A goliath knocked a miner's pick out of its hand, and it walked off to the outpost for another with its
+	// own at its feet (Bot Shift batch real_b106_miner run4, Ollie Strand).
 	var/area/source_area = get_area(source)
-	if(bot.owner.health < bot.owner.maxHealth / 2 && bot.on_lavaland() && (istype(source_area, /area/ruin) || source_area?.outdoors))
+	if((under_a_roof || bot.owner.health < bot.owner.maxHealth / 2 && bot.on_lavaland()) && (istype(source_area, /area/ruin) || source_area?.outdoors) && get_dist(bot.owner, source) > 3)
 		return FALSE
 	return braves_bad_air || !bot.in_bad_air(source) || bot.is_eva_ready()
 

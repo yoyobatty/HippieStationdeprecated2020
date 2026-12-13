@@ -256,6 +256,23 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return TRUE
 		if(bot.mech_mining_on_lavaland()) //goals/mining_mech.dm: the mech miner, in the Ripley
 			return TRUE
+		// Nothing to dig or shoot with: a pick lying about the outpost, or back up to the lockers for one. A miner tagged along with a friend
+		// straight off the arrivals shuttle, went out to the rock with a flashlight, and a watcher killed it (Bot Shift batch real_b79_drake
+		// run2, Micah Pemberton).
+		if(!bot.in_mech() && !bot.find_carried_tool(/obj/item/pickaxe) && !bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator))
+			if(world.time >= bot.mining_gear_blocked_until)
+				var/datum/bot_goal/acquire_item_type/fetch = new()
+				fetch.item_type = /obj/item/pickaxe
+				fetch.lawful = TRUE
+				fetch.under_a_roof = TRUE
+				if(bot.assign_goal(fetch))
+					return TRUE
+				bot.mining_gear_blocked_until = world.time + BOT_MINER_GEAR_REST
+			if(bot.mining_home_said != "no pick or gun")
+				bot_log(bot, "heading back up: no pick or gun on me")
+				bot.mining_home_said = "no pick or gun"
+			bot.mining_home_reason = "no pick or gun"
+			return bot.assign_goal(new /datum/bot_goal/ride_mining_shuttle("mining_home"))
 		var/why_home = bot.head_back_reason()
 		if(!why_home && bot.satchel_full())
 			if(bot.try_fill_ore_box()) //goals/mining_ore_box.dm
@@ -480,6 +497,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	/// When it next looks at whether its head's covered (hood_up_outside())
 	var/next_hood_look = 0
 
+/datum/bot_brain
+	/// When a beast close by last stopped the walk it was on (mind_fauna()), to go on with it after (the stall check in bot_goals.dm)
+	var/fauna_stopped_walk_at = -1 MINUTES
+
 /datum/bot_brain/proc/mind_fauna()
 	if((on_lavaland() || gym_run) && !in_mech())
 		// Before the rest, which can take the look: a walk out to a colossus went on to two tiles off it while the hunter put serum into a core
@@ -495,6 +516,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return
 		hood_up_outside()
 		note_megafauna() //goals/megafauna.dm: where a boss was seen
+		if(keep_clear_of_boss()) //goals/megafauna.dm
+			return
 		note_tendrils() //goals/necropolis.dm: and which tendrils it has seen
 		// A tentacle coming up under it is seen as it comes up (goliath_tentacle/Initialize() below), not left to this look
 		watch_fauna_fight()
@@ -518,6 +541,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		if(close && !pursuing_kind && !fauna_can_reach(close))
 			close = null //behind a window from it, stood at its work: a look, not a fight
 		if(close)
+			if(state == BOT_STATE_GOAL && pursuing_kind == "goal")
+				fauna_stopped_walk_at = world.time
 			stop_pursuit()
 			fight_fauna(close)
 			return
@@ -528,6 +553,13 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			if(after_me)
 				stop_pursuit()
 				fight_fauna(after_me)
+				return
+		// Stood about with nothing to do and a beast after it out of the accelerator's reach: it steps in to shoot, or gets away from two
+		// (fight_fauna()). Stepped off a tentacle to four tiles from the goliath, a miner stood there for up to fifteen seconds while the
+		// tentacles kept coming (gym "a second goliath the way it would run", 2026-12-12).
+		if(!current_goal)
+			var/mob/living/simple_animal/hostile/asteroid/after_me = beast_hunting_me(7)
+			if(after_me && fight_fauna(after_me))
 				return
 	// A tendril raid picks its own shots, the tendril first (goals/necropolis.dm staged_work()): this shot the goliath by it each time the
 	// accelerator came ready, the tendril took three shots in thirty seconds, and the next goliath came out to the first (gym, night 2026-12-05)
@@ -846,7 +878,7 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 				continue
 			for(var/obj/item/storage/stowage in stowages)
 				if(SEND_SIGNAL(stowage, COMSIG_TRY_STORAGE_INSERT, in_pocket, H, TRUE) && H.equip_to_slot_if_possible(tank, slot, FALSE, TRUE, TRUE))
-					bot_log(bot, "put [in_pocket] in my [stowage] and got [tank] where I can reach the valve")
+					bot_log(bot, "put [in_pocket] in my [stowage.name] and got [tank] where I can reach the valve")
 					return GOAL_STEP_SUCCESS
 			if(!to_leave && !bot.traitor_keeps_hold_of(in_pocket) && !bot_keeps_in_hand(in_pocket))
 				to_leave = in_pocket
@@ -878,6 +910,15 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /proc/bot_aboard_mining_shuttle(atom/A)
 	var/obj/docking_port/mobile/M = bot_mining_shuttle()
 	return M?.shuttle_areas && M.shuttle_areas[get_area(A)]
+
+/// Within two tiles of the mining shuttle and not aboard: what's by its door is open to space once it goes.
+/proc/bot_near_mining_shuttle(turf/T)
+	if(!T || bot_aboard_mining_shuttle(T))
+		return FALSE
+	for(var/turf/U in range(2, T))
+		if(bot_aboard_mining_shuttle(U))
+			return TRUE
+	return FALSE
 
 /// The console aboard the shuttle.
 /proc/bot_mining_shuttle_console()
@@ -1189,13 +1230,29 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	var/obj/docking_port/stationary/dock = bot_mining_dock(T.z)
 	if(dock && get_dist(T, dock) > BOT_MINER_RANGE)
 		return FALSE
+	for(var/mob/living/boss as anything in rock_face_bosses)
+		if(get_dist(T, boss) <= 12)
+			return FALSE
 	for(var/direction in GLOB.cardinals)
 		if(ismineralturf(get_step(T, direction)))
 			return !bot_beside_lava(T)
 	return FALSE
 
+/datum/bot_brain
+	/// The live bosses it knows of on its level, for the one look find_rock_face() takes
+	var/list/rock_face_bosses
+
+/// The nearest rock it hasn't tried, none within 12 tiles of a boss it knows of. A miner that had seen the hierophant three tiles off went
+/// back to digging five from it, and the hierophant's walls shut it in and burnt it to death (Bot Shift batch real_b97_drake run1, Emery
+/// Haldane).
 /datum/bot_brain/proc/find_rock_face()
-	return nearest_on_foot(PROC_REF(is_untried_rock_face))
+	rock_face_bosses = list()
+	for(var/key in megafauna_seen)
+		var/mob/living/M = locate(key)
+		if(istype(M) && M.stat != DEAD && M.z == owner.z)
+			rock_face_bosses += M
+	. = nearest_on_foot(PROC_REF(is_untried_rock_face))
+	rock_face_bosses = null
 
 /// Crosses this spot and everything the scanner read from it off the list of places worth trying.
 /datum/bot_brain/proc/note_scanned_from(turf/T)
@@ -1216,6 +1273,11 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 	// Not off to the next rock face with a beast after it. A miner with a goliath at its heels set off for rock ten tiles away twice in a few
 	// seconds, and gave each walk up as the goliath caught it (Bot Shift night4 run12, Toni Achebe).
 	if(bot.beast_hunting_me())
+		target = null
+		return
+	// Nor with a boss after it. A miner ran from the colossus, went back to digging twenty tiles from it, and the colossus walked over and
+	// shot it dead (Bot Shift batch real_b97_hierophant run3, Ash Kowalski).
+	if(bot.boss_after_me())
 		target = null
 		return
 	target = bot.find_rock_face()
@@ -1475,8 +1537,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 		return FALSE
 	// Nor with a beast of Lavaland close by. A miner running from a goliath that had it at 40 health dropped the run for the storm and was
 	// grabbed by its tentacles where it stood (Bot Shift night2 run4, Ollie Strand).
-	for(var/mob/living/simple_animal/hostile/asteroid/beast in range(5, bot.owner))
-		if(beast.stat == CONSCIOUS && !istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelordbrood))
+	// One after it from further off too: a goliath's tentacles reach seven tiles. Past five, the storm took a miner off its run from one
+	// every time it was hit, and the run took it back, every 0.4 s, till it died (Bot Shift batch real_b79_miner run4, Kit Brannigan).
+	for(var/mob/living/simple_animal/hostile/asteroid/beast in range(9, bot.owner))
+		if(beast.stat == CONSCIOUS && !istype(beast, /mob/living/simple_animal/hostile/asteroid/hivelordbrood) && (get_dist(beast, bot.owner) <= 5 || beast.target == bot.owner))
 			return FALSE
 	// Still running for it when the storm hits: the capsule, if it hasn't been tried.
 	// Or the jaunter, the ash falling with the roof still a long way off
@@ -1497,7 +1561,10 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 			return TRUE
 		if(bot.storm_jaunt_wanted() && bot.jaunt_out("the storm on me and no roof near"))
 			return TRUE
-		return bot.assign_goal(new /datum/bot_goal/shelter_from_storm())
+		if(bot.assign_goal(new /datum/bot_goal/shelter_from_storm()))
+			return TRUE
+		bot.shelter_walk_failed_at = world.time //no roof it can get to, the same as a walk for one that found no way
+		return FALSE
 	bot.holding_duty = src
 	return FALSE
 
@@ -1505,7 +1572,14 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /// outpost sixty tiles off through the ash and burned to death on the way (Bot Shift, 2026-12-12).
 /datum/bot_brain/proc/storm_jaunt_wanted()
 	var/datum/weather/ash_storm/storm = bot_storm_over(owner.z)
-	if(!storm || storm.stage != MAIN_STAGE || storm.is_ash_immune(owner) || !find_carried_tool(/obj/item/wormhole_jaunter))
+	if(!storm || storm.is_ash_immune(owner) || !find_carried_tool(/obj/item/wormhole_jaunter))
+		return FALSE
+	// The outpost close by is no good with no way to it. Walled into a pocket by lava and the docking shuttle's hull, a miner gave the walk
+	// up thirty times in sight of the outpost with a jaunter in its bag, and the ash burned it to death (Bot Shift batch real_b89_drake
+	// run3, Charlie Vasquez). Before the ash starts falling too.
+	if(world.time <= shelter_walk_failed_at + 30 SECONDS)
+		return TRUE
+	if(storm.stage != MAIN_STAGE)
 		return FALSE
 	var/obj/docking_port/stationary/dock = bot_mining_dock(owner.z)
 	if(dock && get_dist(owner, dock) <= 25)
@@ -1526,7 +1600,8 @@ GLOBAL_LIST_INIT(bot_seam_materials, list(
 /datum/bot_brain/proc/pop_shelter()
 	var/datum/weather/ash_storm/storm = bot_storm_over(owner.z)
 	var/obj/docking_port/stationary/dock = bot_mining_dock(owner.z)
-	if(storm == capsule_tried_on || (storm?.stage != MAIN_STAGE && (!dock || get_dist(owner, dock) <= BOT_MINER_RANGE)))
+	// Near the dock it waits for the ash, unless it's just found no way in from there (Bot Shift batch real_b89_miner run2, Jesse Okafor)
+	if(storm == capsule_tried_on || (storm?.stage != MAIN_STAGE && world.time > shelter_walk_failed_at + 30 SECONDS && (!dock || get_dist(owner, dock) <= BOT_MINER_RANGE)))
 		return FALSE
 	// Not with a beast close by. The shelter comes down around whatever stands on its ground, and a miner popped one three tiles from a
 	// goliath and was shut in it with three of them (Bot Shift night7 run10, Morgan Vance). It tries again once they're gone.

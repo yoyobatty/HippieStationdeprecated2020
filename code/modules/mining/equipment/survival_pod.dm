@@ -50,6 +50,8 @@
 		loc.visible_message("<span class='warning'>\The [src] begins to shake. Stand back!</span>")
 		used = TRUE
 		sleep(50)
+		if(QDELETED(src)) //hippie -- gone during the countdown (Destroy() clears the template)
+			return
 		var/turf/deploy_location = get_turf(src)
 		var/status = template.check_deploy(deploy_location)
 		switch(status)

@@ -1693,7 +1693,14 @@
 	// Not on to the mining shuttle while its engines start. A miner walked aboard the moment another sent it off, was in its doorway as it
 	// left and went out into the transit space (Bot Shift batch hood_sweep5 run3, Quinn Larsen). It waits off it, as somebody who heard
 	// the console say "Shuttle departing" does.
-	if(here && bot_mining_shuttle_leaving() && bot_aboard_mining_shuttle(next_node) && !bot_aboard_mining_shuttle(here))
+	// Back from its door too. Waiting on the tile beside it, two miners were blown out into space when it went and left the dock open (Bot
+	// Shift batches real_b79_bubblegum run2 and real_b79_colossus run4, Corey Ishikawa and Marlow Singh).
+	if(here && bot_mining_shuttle_leaving() && !bot_aboard_mining_shuttle(here) && (bot_aboard_mining_shuttle(next_node) || bot_near_mining_shuttle(next_node)))
+		if(bot_near_mining_shuttle(here) || (locate(/obj/machinery/door) in here))
+			for(var/turf/back in list(get_step(here, get_dir(next_node, here))) + get_adjacent_open_turfs(here))
+				if(!bot_near_mining_shuttle(back) && !bot_aboard_mining_shuttle(back) && !(locate(/obj/machinery/door) in back) && !is_blocked_turf(back, TRUE) && !bot_turf_is_deadly(back))
+					owner.Move(back, get_dir(here, back))
+					break
 		bot_log_verbose(src, "the mining shuttle's leaving - waiting off it")
 		schedule_step(10)
 		return

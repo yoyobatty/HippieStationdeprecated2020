@@ -259,11 +259,22 @@ GLOBAL_DATUM(bot_mech_miner, /datum/weakref)
 		return FALSE //no canister to top it up from just now: not down on what's left, where the trip would turn straight back for it
 	return assign_goal(new /datum/bot_goal/take_mech_down(R))
 
+/datum/bot_brain
+	var/mech_big_tank_tried_until = 0
+
 /// The cockpit's open, so a trip lasts as long as the pilot's tank: topped up before one, from an oxygen canister it can get to by its own
 /// doors (the outpost's down there; up here, wherever its ID lets it). A pilot that went down on a part-used tank ran it dry on the way
 /// back, and the next went hacking into Engineering's maintenance for a canister (Bot Shift, 2026-11-12). TRUE if it's gone to.
 /datum/bot_brain/proc/mech_top_up_tank()
 	var/obj/item/tank/internals/tank = eva_tank()
+	// A big tank for the trip, if there's a dispenser it can get to. An emergency tank holds a litre, four minutes or so with the valve open the
+	// whole way. A pilot held up by a goliath on its way back to the shuttle ran one dry in the cockpit and choked there (Bot Shift batch
+	// real_b97_drake run3, Kit Brannigan).
+	if(istype(tank) && tank.volume < 10 && world.time >= mech_big_tank_tried_until && can_wear_big_tank())
+		mech_big_tank_tried_until = world.time + 3 MINUTES
+		if(try_tank_dispenser())
+			bot_log(src, "MECH: a big tank for the trip, not [tank]")
+			return TRUE
 	if(!istype(tank) || tank.air_contents.return_pressure() >= BOT_MECH_TANK_FULL || world.time < mech_refill_tried_until)
 		return FALSE
 	mech_refill_tried_until = world.time + 3 MINUTES

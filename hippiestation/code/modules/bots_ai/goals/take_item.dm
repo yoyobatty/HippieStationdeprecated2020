@@ -55,6 +55,9 @@
 	var/obj/item/breathing = owner.internal
 	if(breathing && owner.get_active_held_item() == breathing && owner.get_inactive_held_item() && other_hand_works())
 		owner.swap_hand()
+	// Nor the jaunter (set_down(), bot_items.dm)
+	else if(istype(owner.get_active_held_item(), /obj/item/wormhole_jaunter) && owner.get_inactive_held_item() && owner.get_inactive_held_item() != breathing && !istype(owner.get_inactive_held_item(), /obj/item/wormhole_jaunter) && other_hand_works())
+		owner.swap_hand()
 	var/obj/item/active = owner.get_active_held_item()
 	var/obj/item/inactive = owner.get_inactive_held_item()
 	if(!active || (!inactive && other_hand_works()) || (active != breathing && put_away(active, allow_equip = FALSE)) || (inactive && inactive != breathing && put_away(inactive, allow_equip = FALSE)))
@@ -62,9 +65,12 @@
 	// Not what it's only just picked up, when the other hand's had its load longer: a circuit build that wanted the battery and the
 	// assembly in hand, with a tool in the other, set the battery down to take the assembly and the assembly to take the battery, 12
 	// times in a row (tools/bot_gym/hollow_goals.py, 2026-11-22).
-	if(inactive && inactive != breathing && other_hand_works() && just_taken?.resolve() == active && world.time < just_taken_at + 10 SECONDS && just_taken?.resolve() != inactive)
+	if(inactive && inactive != breathing && !istype(inactive, /obj/item/wormhole_jaunter) && other_hand_works() && just_taken?.resolve() == active && world.time < just_taken_at + 10 SECONDS && just_taken?.resolve() != inactive)
 		owner.swap_hand()
 		active = owner.get_active_held_item()
+	if(istype(active, /obj/item/wormhole_jaunter))
+		bot_log_verbose(src, "not setting [active] down: it's my way out")
+		return
 	bot_log(src, "setting [active] down for a moment")
 	owner.dropItemToGround(active)
 	LAZYADD(set_down_items, active)

@@ -444,12 +444,17 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 				break
 		if(next)
 			break
-	// The hierophant's death burst runs before its club drops: what's not down yet is waited for a few seconds, off the blasts of the burst
-	if(!next && !length(loot_got) && world.time < down_at + 4 SECONDS)
+	// The hierophant's death burst runs before its club drops: what's not down yet is waited for a few seconds, off the blasts of the burst.
+	// With the club down already, it waits while the blasts are still going off near it. A hunter walked to the club through them and went
+	// from 74 health to crit in a second (Bot Shift batch real_b113_hierophant run4, Rowan Kessler).
+	if(!length(loot_got) && world.time < down_at + 15 SECONDS)
 		var/list/near = read_danger(bot)
-		if(near[get_turf(H)])
-			walk_one(bot, best_tile(bot, near, 1))
-		return step.again(bot, 1)
+		if(next ? length(near) : world.time < down_at + 4 SECONDS)
+			if(near[get_turf(H)])
+				walk_one(bot, best_tile(bot, near, 1))
+			else if(next && bot.pursue_target == next)
+				bot.stop_pursuit()
+			return step.again(bot, 1)
 	if(next && length(loot_got) < 4)
 		if(!H.Adjacent(next))
 			// Still getting nearer, it keeps at it: a hunter that went off for air after the hierophant came back from sixty tiles off and

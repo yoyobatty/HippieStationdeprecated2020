@@ -746,6 +746,14 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	// Six seconds on the floor, the gun dropped, with a drake about, is how a hunt ends: not while one is (goals/megafauna.dm holds_off_rolling())
 	if(current_goal?.holds_off_rolling(src) || bot_hunted_by_megafauna(owner))
 		return FALSE
+	// Nor with a beast after it, or one of Lavaland's close by. A miner set alight by a watcher rolled two tiles from a goliath, and the
+	// goliath held it down with its tentacles and beat it to death on the floor (Bot Shift batch real_b89_drake run1, Jude Marlowe). Two more
+	// the same way in that rerun (real_b89_colossus run2, real_b89_bubblegum run2).
+	for(var/mob/living/simple_animal/hostile/H in view(7, owner))
+		if(H.stat != CONSCIOUS || H.faction_check_mob(owner) || istype(H, /mob/living/simple_animal/hostile/asteroid/hivelordbrood))
+			continue
+		if(H.target == owner || istype(H, /mob/living/simple_animal/hostile/asteroid))
+			return FALSE
 	bot_log(src, "on fire - stop, drop and roll")
 	rolled_at = world.time
 	INVOKE_ASYNC(owner, TYPE_VERB_REF(/mob/living, resist))
@@ -1994,6 +2002,12 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 		return
 	// Turned on a beast mid-hunt: the boss's blows are still the hunt's, back to it once the beast's dealt with, not a run that drops the hunt
 	if(state == BOT_STATE_COMBAT && istype(current_goal, /datum/bot_goal/megafauna_hunt) && current_goal.fights_it_itself(src, user))
+		return
+	// The hunt waiting on a walk of its own, out to where the boss was last seen: the fight's come to it, back to the hunt. A hunter on such a
+	// walk mid-fight was frozen by a watcher and shot by the colossus, dropped the hunt to run, and was shot down running (Bot Shift batch
+	// real_b97_colossus run2, Terry Mwangi).
+	if(istype(suspended_goal, /datum/bot_goal/megafauna_hunt) && suspended_goal.fights_it_itself(src, user))
+		end_goal()
 		return
 	if(flee_megafauna(user))
 		return

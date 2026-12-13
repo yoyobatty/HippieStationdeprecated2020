@@ -96,14 +96,30 @@ GLOBAL_LIST_INIT(bot_hunter_shopping, list(
 		return FALSE
 	var/obj/item/mining_voucher/voucher = find_carried_tool(/obj/item/mining_voucher)
 	var/obj/machinery/mineral/equipment_vendor/V = (voucher || card.mining_points) ? find_mining_vendor() : null
-	if(voucher && V && assign_goal(new /datum/bot_goal/redeem_mining_voucher(V)))
+	if(voucher && V && vendor_hand_to_spare() && assign_goal(new /datum/bot_goal/redeem_mining_voucher(V)))
 		return TRUE
 	var/obj/machinery/mineral/ore_redemption/O = find_orm()
 	if(O && O.points >= BOT_MINER_CLAIM_AT && !O.inserted_id && assign_goal(new /datum/bot_goal/claim_mining_points(O)))
 		return TRUE
-	if(V && next_mining_purchase(V, card) && assign_goal(new /datum/bot_goal/buy_mining_gear(V)))
+	if(V && next_mining_purchase(V, card) && vendor_hand_to_spare() && assign_goal(new /datum/bot_goal/buy_mining_gear(V)))
 		return TRUE
 	return FALSE
+
+/// Whether the card or the voucher can come out at the vendor without a weapon going on the floor: a hand free, a hand's load that goes in
+/// the belt or the bag (make_hand_free(), goals/take_item.dm), or nothing in its hands worth keeping. What it buys takes the freed hand, so
+/// whatever went down stays down. A miner with its jaunter in one hand, its accelerator in the other and a full bag set the accelerator
+/// down for the card, went out to dig without it and was beaten to death by a goliath (Bot Shift batch real_b120_colossus run2, Skyler Voss).
+/datum/bot_brain/proc/vendor_hand_to_spare()
+	if(hand_free_for_pickup())
+		return TRUE
+	var/keeps_one = FALSE
+	for(var/obj/item/held in owner.held_items)
+		if(bot_keeps_in_hand(held))
+			keeps_one = TRUE
+		for(var/obj/item/storage/S in list(owner.get_item_by_slot(ITEM_SLOT_BELT), owner.get_item_by_slot(ITEM_SLOT_BACK), owner.get_item_by_slot(ITEM_SLOT_DEX_STORAGE)))
+			if(SEND_SIGNAL(S, COMSIG_TRY_STORAGE_CAN_INSERT, held, owner, TRUE))
+				return TRUE
+	return !keeps_one
 
 // ---------------------------------------------------------------------------------------------
 // The voucher

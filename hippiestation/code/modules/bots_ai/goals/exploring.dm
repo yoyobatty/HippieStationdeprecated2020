@@ -697,6 +697,15 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	// in a second and a half, and the pick takes four seconds a tile. A miner by two goliaths took twelve seconds over one tile with the pick.
 	var/datum/bot_goal/trek_to/trek = bot.current_goal
 	var/running = istype(trek) && trek.getaway
+	// A beast after it within reach of its tentacles gets dealt with first, the accelerator still in hand. A miner on its way to a ruin
+	// swapped the accelerator for the pick with a goliath three tiles off, and got held and beaten to death from full health (Bot Shift
+	// batch real_b117_miner run4, Bailey Rourke). Looking only four tiles out, it started digging with the goliath at five and the goliath
+	// walked in while the pick was out (gym "deals with the goliath before the pick comes out", 3 runs in 6).
+	if(!running)
+		var/mob/living/after_me = bot.beast_hunting_me(7) //goals/mining.dm
+		if(after_me && bot.fight_fauna(after_me))
+			wait_for = 5
+			return TRUE
 	if(!pick || (running && bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)))
 		var/obj/item/gun/energy/kinetic_accelerator/KA = bot.find_carried_tool(/obj/item/gun/energy/kinetic_accelerator)
 		// Paced. Putting the pick away is one input and the draw is the next. In one instant it was 12 instant_swaps in a 12-shift batch
@@ -709,6 +718,8 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 			H.changeNext_move(CLICK_CD_RANGE)
 			bot.telemetry_clicked(next)
 			INVOKE_ASYNC(KA, TYPE_PROC_REF(/obj/item/gun, afterattack), next, H, FALSE, null)
+		else
+			bot_log_verbose(bot, "head_for_ruin: no shot at [bot_coord(next)] yet (charged [KA.can_shoot()], held [H.is_holding(KA)], in active hand [H.get_active_held_item() == KA], rock [ismineralturf(next)])")
 		wait_for = running ? 2 : 5
 		stuck = 0
 		looked = FALSE

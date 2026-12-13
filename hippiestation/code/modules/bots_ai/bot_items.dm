@@ -266,6 +266,13 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	inactive = owner.get_inactive_held_item()
 	if(!active || !inactive)
 		return
+	// The jaunter stays in hand too, and the other hand makes the room (set_down() never puts one down)
+	if(istype(inactive, /obj/item/wormhole_jaunter))
+		if(istype(active, /obj/item/wormhole_jaunter))
+			return
+		owner.swap_hand()
+		active = owner.get_active_held_item()
+		inactive = owner.get_inactive_held_item()
 	if(traitor_keeps_hold_of(inactive))
 		if(traitor_keeps_hold_of(active))
 			return
@@ -344,11 +351,19 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	if(!owner.has_gravity())
 		bot_log_verbose(src, "not setting [I] down here: there's no gravity to keep it")
 		return FALSE
+	// Never the jaunter. A miner set one down at the station for a hot coco, never had a hand free to go back for it, and went down to
+	// Lavaland without it. An ash storm and a goliath killed it there with no way out (Bot Shift batch real_b79_miner run4, Kit Brannigan).
+	if(istype(I, /obj/item/wormhole_jaunter))
+		bot_log_verbose(src, "not setting [I] down: it's my way out")
+		return FALSE
 	// Once a minute for a pick-up. A miner with a full bag wanted its accelerator and its scanner, and each fetch set the other one down. It
 	// swapped them 45 times and never went back down to Lavaland (Bot Shift, 2026-12-12). Now the second swap's fetch fails.
 	if(for_fetch)
 		var/datum/weakref/ref = WEAKREF(I)
-		if(LAZYACCESS(fetch_set_downs, ref) > world.time - 1 MINUTES)
+		var/set_down_at = LAZYACCESS(fetch_set_downs, ref)
+		// Never set down counts as never. In a server's first minute world.time - 1 MINUTES is below 0, null passed for it, and nothing could be
+		// set down for a pick-up (gym, the miner keeping its tank).
+		if(!isnull(set_down_at) && set_down_at > world.time - 1 MINUTES)
 			bot_log_verbose(src, "not setting [I] down again: it went down for a pick-up less than a minute ago")
 			return FALSE
 		if(length(fetch_set_downs) > 20)
@@ -750,12 +765,17 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		// the other set the tank down for a moment to draw its accelerator at a watcher, never went back for it, and was stuck on Lavaland
 		// with no air for thirty minutes (Bot Shift night3 run9, Wren Gallagher)
 		var/breathing = owner.internal
-		if(first && second && first != needed && second != needed && (first == breathing ? second != breathing : (second != breathing && bot_keeps_in_hand(first) && !bot_keeps_in_hand(second))))
+		// And the jaunter (set_down())
+		if(first && second && first != needed && second != needed && istype(first, /obj/item/wormhole_jaunter) && !istype(second, /obj/item/wormhole_jaunter) && second != breathing)
+			owner.swap_hand()
+		else if(first && second && first != needed && second != needed && (first == breathing ? second != breathing : (second != breathing && bot_keeps_in_hand(first) && !bot_keeps_in_hand(second))))
 			owner.swap_hand()
 	var/obj/item/active = owner.get_active_held_item()
 	if(active && active != needed && active != keep_axe)
 		stow_item(active)
-		if(owner.get_active_held_item() == active)
+		if(owner.get_active_held_item() == active && istype(active, /obj/item/wormhole_jaunter))
+			bot_log_verbose(src, "not setting [active] down: it's my way out")
+		else if(owner.get_active_held_item() == active)
 			bot_log(src, "setting [active] down for a moment")
 			owner.dropItemToGround(active)
 			LAZYADD(set_down_items, active)
@@ -764,7 +784,9 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		return //the hand it needs is free: the other keeps what it has
 	if(inactive && inactive != needed && inactive != keep_axe)
 		stow_item(inactive)
-		if(owner.get_inactive_held_item() == inactive)
+		if(owner.get_inactive_held_item() == inactive && istype(inactive, /obj/item/wormhole_jaunter))
+			bot_log_verbose(src, "not setting [inactive] down: it's my way out")
+		else if(owner.get_inactive_held_item() == inactive)
 			bot_log(src, "setting [inactive] down for a moment")
 			owner.dropItemToGround(inactive)
 			LAZYADD(set_down_items, inactive)
@@ -1786,6 +1808,10 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	var/obj/item/card/id/id_card = owner.get_idcard(TRUE)
 	if(!id_card || istype(id_card.loc, /obj/item/pda))
 		return FALSE //no card carried, or already done
+	// Not the card it's just got out for a machine. A miner's went into its PDA between the clicks at the mining vendor, the buy failed,
+	// and it went down to Lavaland with no jaunter (Bot Shift batch real_b89_hierophant run2, Alex Reyes).
+	if(world.time < card_out_at + 10 SECONDS && (id_card in owner.held_items))
+		return FALSE
 	if(id_card.registered_name != owner.real_name)
 		return FALSE //somebody else's in its hand: the HoP's PDA swallowed a cargo technician's card left for an access change (bm3_setK run2),
 		//the console then never found it, and the technician went the rest of the shift locked out of the cargo bay

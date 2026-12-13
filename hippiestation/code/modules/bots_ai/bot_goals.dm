@@ -1009,6 +1009,12 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		bot_log(src, "still set on a goal that's gone - back to my rounds")
 		state = BOT_STATE_WANDER
 		return
+	// Stopped by a beast it fought on the way (mind_fauna()): on with the walk. A miner kiting a goliath on its way in from the ash had the
+	// walk given up, went the long way round and burned (Bot Shift batch real_b106_miner run4, Drew Halvorsen).
+	if(step?.waits_on_walk && world.time < fauna_stopped_walk_at + 10 SECONDS && current_goal.target && pursue(current_goal.target, "goal", force = TRUE))
+		fauna_stopped_walk_at = -1 MINUTES
+		bot_log(src, "on with the walk to [current_goal.target] after the beast")
+		return
 	bot_log(src, "[current_goal.type] has stalled with nothing walking it - counting that step as failed")
 	stop_pursuit()
 	advance_goal_step(FALSE)

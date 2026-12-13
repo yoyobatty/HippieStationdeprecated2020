@@ -320,7 +320,13 @@ GLOBAL_VAR_INIT(bot_gym_running, FALSE)
 	if(job)
 		bot.mind.assigned_role = job
 	for(var/path in kit_hands)
-		bot.put_in_hands(new path(bot))
+		var/obj/item/held = new path(bot)
+		bot.put_in_hands(held)
+		// A new accelerator starts empty and takes a second and a half to charge in the hand. One a miner's been carrying in its hand is
+		// charged. Empty, the miner dug out from beside a goliath a second and a half late and the tentacles had it (gym dug_strip, 2026-12-12).
+		if(istype(held, /obj/item/gun/energy/kinetic_accelerator))
+			var/obj/item/gun/energy/kinetic_accelerator/KA = held
+			KA.reload()
 	// Into the bag, or what won't fit in one (a pickaxe is bulky) on the belt or the back, or in a hand, as a miner wears its pick. The
 	// bag alone deleted a pick, and every scenario that handed one out ran without it (the shelter dig-out, 2026-12-02).
 	for(var/path in kit_backpack)

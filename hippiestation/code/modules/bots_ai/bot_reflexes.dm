@@ -406,6 +406,29 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 		return
 	LAZYADD(knocked_away, WEAKREF(I))
 	knocked_away_at = world.time
+	// Its own card stops the walk it's on, and the walk waits till it has the card back (taking_back_air()). A miner's jumpsuit burnt off on
+	// the way to a ruin and it walked on from its PDA. Shut out of the outpost, it burnt to death in the next ash storm (Bot Shift batch
+	// real_b113_drake run1, Sam Delacroix).
+	if(own_card_in(I))
+		stop_pursuit()
+
+/// Its own ID in I: the card, or the PDA or wallet it's in
+/datum/bot_brain/proc/own_card_in(obj/item/I)
+	var/obj/item/card/id/C = I?.GetID()
+	return C && C.registered_name == owner.real_name
+
+/// Which of what was knocked away to see to next: its own card first, then whatever's nearest. The list's order had it go through what
+/// fell one a second, and by the time it got to the PDA the walk it was on had taken it out of reach (Sam Delacroix, above).
+/datum/bot_brain/proc/first_to_take_back()
+	var/best_score
+	for(var/datum/weakref/ref in knocked_away)
+		var/obj/item/I = ref.resolve()
+		if(!I || !isturf(I.loc))
+			return ref //gone, or taken by somebody: seen to straight away
+		var/score = get_dist(owner, I) - (own_card_in(I) ? 10 : 0)
+		if(!. || score < best_score)
+			. = ref
+			best_score = score
 
 /// Knocked flat, stunned or out cold drops everything in its hands (living/update_mobility(), fall()). The brain only saw that if one of
 /// its once-a-second looks fell inside the stun (process(): incapacitated() -> floored), so a stun between looks, which a busy server
@@ -494,7 +517,10 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	if(!length(knocked_away) || world.time > knocked_away_at + BOT_KNOCKED_ITEM_MEMORY)
 		knocked_away = null
 		return FALSE
-	var/datum/weakref/ref = knocked_away[1]
+	var/datum/weakref/ref = first_to_take_back()
+	if(!ref)
+		knocked_away = null
+		return FALSE
 	var/obj/item/I = ref.resolve()
 	if(!I)
 		LAZYREMOVE(knocked_away, ref)
@@ -514,8 +540,11 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	var/datum/bot_step/step_now = (current_strategy && current_step_index <= length(current_strategy.steps)) ? current_strategy.steps[current_step_index] : null
 	if(step_now?.own_item() == I)
 		return FALSE
+	// While the click wears off it waits by what's still at its feet, and nothing else starts. A miner whose jumpsuit burnt off put
+	// ointment on, and a wander was picked before the click wore off. She walked out of reach of her pick, webbing and PDA, and the
+	// outpost's doors stayed shut to her in the storm (Bot Shift batch real_b109_drake run4, Avery Solano).
 	if(owner.next_move > world.time)
-		return FALSE
+		return isturf(I.loc) && get_dist(owner, I) <= 1 && worth_going_back_for(I) && world.time >= last_disarmed_at + 5 SECONDS && !foe_by_dropped(I)
 	// The tank it breathes from, out where there's nothing else to breathe, is gone back for whatever it's doing. A miner slipped on the ice in
 	// a ruin and its oxygen tank went sliding off. It walked on, and suffocated on the empty one on its belt (Bot Shift night1 run11, Rowan Kessler).
 	var/lifeline = istype(I, /obj/item/tank/internals) && bot_tank_breathable(I) && (on_lavaland() || !air_is_breathable())
@@ -559,9 +588,9 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 	LAZYREMOVE(knocked_away, ref)
 	bot_log(src, "picking [I] back up")
 	bot_tally("picked back up")
-	if(lifeline)
-		// The walk it was on waits till it has the tank. It was walked off again as it bent for it, and left it (gym "the tank it breathes
-		// from slides off").
+	// The walk it was on waits till it has the tank, or its own card. It was walked off again as it bent for it, and left it (gym "the tank
+	// it breathes from slides off", "jumpsuit burns off on its way somewhere").
+	if(lifeline || own_card_in(I))
 		taking_back_until = world.time + 3 SECONDS
 		INVOKE_ASYNC(src, PROC_REF(take_back_air), I)
 		return TRUE
@@ -577,21 +606,26 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 			return TRUE
 	return FALSE
 
-/// take_back() for the tank it breathes from, and the walk it was on goes on once it has it
+/// take_back() for the tank it breathes from or its own card, and the walk it was on goes on once it has it
 /datum/bot_brain/proc/take_back_air(obj/item/I)
 	take_back(I)
 	taking_back_until = 0
 
 /// Whether the tank it breathes from is on the floor close by, out where there's nothing else to breathe, and the reflex is going back for it
-/// (try_recover_knocked_item()): its goal's clicks wait till it has it (paced next_click(), goals/tend_hydroponics.dm).
+/// (try_recover_knocked_item()): its goal's clicks wait till it has it (paced next_click(), goals/tend_hydroponics.dm). Its own card at its
+/// feet too, for a few seconds (on_knocked_from_hand()).
 /datum/bot_brain/proc/taking_back_air()
 	if(world.time < taking_back_until)
 		return TRUE
 	if(!length(knocked_away) || world.time > knocked_away_at + BOT_KNOCKED_ITEM_MEMORY)
 		return FALSE
 	for(var/datum/weakref/ref in knocked_away)
-		var/obj/item/tank/internals/T = ref.resolve()
-		if(istype(T) && isturf(T.loc) && get_dist(owner, T) <= 6 && bot_tank_breathable(T) && (on_lavaland() || !air_is_breathable()))
+		var/obj/item/I = ref.resolve()
+		if(!I || !isturf(I.loc))
+			continue
+		if(istype(I, /obj/item/tank/internals) && get_dist(owner, I) <= 6 && bot_tank_breathable(I) && (on_lavaland() || !air_is_breathable()))
+			return TRUE
+		if(world.time < knocked_away_at + 10 SECONDS && get_dist(owner, I) <= 1 && own_card_in(I))
 			return TRUE
 	return FALSE
 
@@ -599,11 +633,12 @@ GLOBAL_LIST_INIT(bot_overpoked_lines, list(
 /datum/bot_step/proc/own_item()
 	return null
 
-/// Worth a step or three back for, with somebody at it: a weapon, cuffs, a tool, an ID, the RPED, its bag or belt, what the job's about.
+/// Worth a step or three back for, with somebody at it: a weapon, cuffs, a tool, an ID (or a PDA or wallet with one in), the RPED, its bag or
+/// belt, what the job's about.
 /datum/bot_brain/proc/worth_going_back_for(obj/item/I)
 	if(bot_armed_bomb(I)) //bot_items.dm: a tank bomb set going is run from, not picked back up
 		return FALSE
-	return istype(I, /obj/item/gun) || istype(I, /obj/item/melee) || I.force >= 10 || istype(I, /obj/item/restraints) || istype(I, /obj/item/card/id) || istype(I, /obj/item/storage/part_replacer) || istype(I, /obj/item/storage/backpack) || istype(I, /obj/item/storage/belt) || is_tool_or_toolbox(I) || I == current_goal?.target || (istype(I, /obj/item/tank/internals) && bot_tank_breathable(I))
+	return istype(I, /obj/item/gun) || istype(I, /obj/item/melee) || I.force >= 10 || istype(I, /obj/item/restraints) || I.GetID() || istype(I, /obj/item/storage/part_replacer) || istype(I, /obj/item/storage/backpack) || istype(I, /obj/item/storage/belt) || is_tool_or_toolbox(I) || I == current_goal?.target || (istype(I, /obj/item/tank/internals) && bot_tank_breathable(I))
 
 /// A gun, a club, cuffs, a tool or anything that hits hard.
 /datum/bot_brain/proc/could_hit_back_with(obj/item/I)

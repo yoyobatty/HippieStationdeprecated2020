@@ -585,6 +585,11 @@
 	// the fight to put a patch on, and it shot them as they turned away (Bot Shift, 2026-12-12).
 	if(istype(G, /datum/bot_goal/megafauna_hunt))
 		return FALSE
+	// On Lavaland with nothing on it to treat with, Medbay is the trip up, and the mining duty sends a hurt miner on it (head_back_reason(),
+	// goals/mining.dm). A miner sick with a flesh-eating virus dropped the ore box it was taking up to the shuttle to see to itself, found
+	// nothing to use, and died in the outpost (Bot Shift batch real_b109_colossus run1, Reese Tanaka).
+	if(istype(G, /datum/bot_goal/haul_ore_box) || (on_lavaland() && !pick_treatment_item(owner)))
+		return FALSE
 	var/was = replacetext("[G.type]", "/datum/bot_goal/", "")
 	drop_goals("hurt - seeing to it first")
 	if(try_self_heal_round())

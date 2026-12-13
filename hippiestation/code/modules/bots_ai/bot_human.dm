@@ -145,7 +145,7 @@
 			free_hand = TRUE
 			break
 	if(!free_hand)
-		bot_log_verbose(src, "ready_in_hand: no hand free to take [I] (holding [english_list(owner.held_items, "nothing")])")
+		bot_log_verbose(src, "ready_in_hand: no hand free to take [I] ([length(owner.get_empty_held_indexes()) ? "hands can't hold anything now (mobility [owner.mobility_flags])" : "holding [english_list(owner.held_items)]"])")
 		return FALSE
 	if(!owner.put_in_active_hand(I))
 		if(!owner.put_in_hands(I))
@@ -453,6 +453,10 @@
 			// doorway, and they step off it next. Put on a maintenance door's tile by the next one in, an officer stepped off it on the
 			// hallway side and ran back in for shelter, twenty times in one storm (bugs1112base run1). The doorway itself is mostly cover.
 			if(storm && (!is_type_in_list(T.loc, storm.protected_areas) || (locate(/mob/living/carbon/human) in T)))
+				continue
+			// Not off the edge of the golem ship's airlock into the lava. A miner wandering through it stepped out on to the lava and burnt to
+			// death (Bot Shift batch real_b110_colossus run3, Jean Kovac).
+			if(bot_turf_is_deadly(T) || bot_steps_into_hazard(here, T, owner))
 				continue
 			if(!T.density && !(locate(/obj/machinery/door) in T) && !is_blocked_turf(T, TRUE))
 				step_to(owner, T)

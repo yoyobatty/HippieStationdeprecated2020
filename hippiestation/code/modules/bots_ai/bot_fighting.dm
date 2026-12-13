@@ -883,6 +883,10 @@
 		var/away = foe_at ? get_dist(T, foe_at) : 0
 		if(foe_at && away <= near_now)
 			continue //no further from it than where it stands is no getting away
+		// Away from the other beasts about as well. A miner ran from one goliath to the spot furthest from it, a tile from the other one,
+		// and was held and beaten to death by the pair (Bot Shift batch real_b110_hierophant run4, Marlow Singh).
+		if(beasts)
+			away = min(away, bot_dist_to_nearest(T, beasts))
 		spots[T] = (radius ? min(away, radius * 1.5) * 2 : away) - get_dist(T, bot.owner) / 2
 	// The best of them it has a way to by its own doors, and not by way of what it's getting away from. The places it thinks of are anywhere
 	// on the station, and the one furthest from whoever it is was as often as not somewhere its ID doesn't open (the Armory, Xenobiology,
@@ -942,6 +946,13 @@
 			bot_log_verbose(bot, "run_from: none of the spots, so the furthest floor it can walk to, [far] @ [bot_coord(far)]")
 			target = far
 
+/// Away from a boss that's still after it, it keeps going: the first run's only out of its reach (Ash Kowalski, mine_ore/resolve_target(),
+/// goals/mining.dm). Run from again, the next one's for the outpost.
+/datum/bot_goal/run_from/on_success(datum/bot_brain/bot)
+	var/mob/living/simple_animal/hostile/megafauna/boss = foe_ref?.resolve()
+	if(istype(boss) && bot.boss_after_me() == boss && !istype(bot.suspended_goal, /datum/bot_goal/megafauna_hunt))
+		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, run_from), boss, "the [boss.name]'s still after me"), TRUE)
+
 /datum/bot_goal/run_from/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/run_from/S = new
 	S.steps = list(new /datum/bot_step/move_to())
@@ -959,6 +970,12 @@
 	for(var/mob/living/simple_animal/hostile/asteroid/other in view(8, owner))
 		if(other != foe && other.stat == CONSCIOUS && !istype(other, /mob/living/simple_animal/hostile/asteroid/hivelordbrood))
 			LAZYSET(., other, min(2, get_dist(owner, other)))
+
+/// How far T is from the nearest of `things`
+/proc/bot_dist_to_nearest(turf/T, list/things)
+	. = INFINITY
+	for(var/atom/A as anything in things)
+		. = min(., get_dist(T, A))
 
 /// Whether T is nearer any of `keep` (a thing to how near is allowed, other_fauna_about()) than it may go.
 /proc/bot_too_near_any(turf/T, list/keep)
@@ -979,7 +996,8 @@
 	var/list/queue = list(start)
 	var/at = 1
 	var/turf/best
-	var/best_dist = get_dist(start, from)
+	// With others to avoid, it's the floor furthest from all of them (run_from's resolve_target())
+	var/best_dist = avoid ? min(get_dist(start, from), bot_dist_to_nearest(start, avoid)) : get_dist(start, from)
 	while(at <= length(queue) && length(queue) < 400)
 		var/turf/T = queue[at++]
 		for(var/d in GLOB.cardinals)
@@ -993,6 +1011,8 @@
 			if(dist < keep_off || (avoid && bot_too_near_any(next, avoid)))
 				continue //that way's by it, or by another
 			queue += next
+			if(avoid)
+				dist = min(dist, bot_dist_to_nearest(next, avoid))
 			if(dist > best_dist)
 				best = next
 				best_dist = dist
