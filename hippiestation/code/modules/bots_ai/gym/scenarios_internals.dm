@@ -75,6 +75,240 @@
 	canister_pressure = 900
 	fill_target = 700
 
+/// Bot Shift n1213a run4, Max Adeyemi: the oxygen canister in the Toxins Mixing Lab was on the scientists' freezer loop at 75 K. An engineer
+/// filled his tank from it, and the frozen breath burnt his lungs till he suffocated with 600 kPa left in the tank.
+/datum/bot_scenario/refill_internals/frozen_canister
+	name = "survival: it doesn't fill its tank from an oxygen canister frozen to 75 K"
+	desc = "The only oxygen canister is full but its gas is at 75 K, off a freezer loop. The engineer's tank is at 30%. It leaves the canister alone: its tank never goes in, and never holds gas colder than the lungs take."
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/refill_internals/frozen_canister/setup()
+	. = ..()
+	canister.air_contents.temperature = 75
+	canister.air_contents.moles[/datum/gas/oxygen] = canister_pressure * canister.air_contents.volume / (R_IDEAL_GAS_EQUATION * 75)
+
+/datum/bot_scenario/refill_internals/frozen_canister/check()
+	if(!bot || QDELETED(bot) || bot.stat == DEAD)
+		fail_reason = "bot died"
+		return BOT_GYM_FAIL
+	if(tank.loc == canister || tank.air_contents.return_temperature() < 260)
+		fail_reason = "filled its tank from the frozen canister ([round(tank.air_contents.return_temperature())] K in the tank)"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/refill_internals/frozen_canister/on_timeout()
+	return BOT_GYM_PASS
+
+/area/bot_gym/airless_pad
+	name = "Bot Gym Airless Pad"
+
+/// Bot Shift n1213a run4, Max Adeyemi: an engineer in a hardsuit strolled out on to a solar array, drifted off into space and died out there.
+/// Letters: v the airless pad, a room of its own.
+/datum/bot_scenario/no_stroll_on_airless_floor
+	name = "stroll: a suited engineer doesn't pick an airless floor to stroll to"
+	desc = "An engineer in a full hardsuit with its tank on stands beside a pad of airless floor, a room of its own. None of the pad is somewhere it would stroll to; the room it's in still is."
+	job = "Station Engineer"
+	layout = list(
+		"########",
+		"#B..#vv#",
+		"########")
+	time_limit = 5 SECONDS
+	var/area/bot_gym/airless_pad/pad
+
+/datum/bot_scenario/no_stroll_on_airless_floor/setup()
+	pad = new
+	for(var/turf/T as anything in markers["v"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		pad.contents += T
+		T.change_area(old_area, pad)
+		var/turf/open/F = T
+		if(istype(F))
+			F.air.parse_gas_string("TEMP=2.7")
+			F.update_visuals()
+
+/datum/bot_scenario/no_stroll_on_airless_floor/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space/hardsuit/engine(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	var/obj/item/tank/internals/oxygen/O = new(bot)
+	bot.equip_to_slot_or_del(O, ITEM_SLOT_SUITSTORE)
+	bot.internal = O
+
+/datum/bot_scenario/no_stroll_on_airless_floor/make_goal()
+	return null
+
+/datum/bot_scenario/no_stroll_on_airless_floor/check()
+	for(var/turf/T as anything in markers["v"])
+		if(brain.is_wanderable_turf(T))
+			fail_reason = "the airless floor at [bot_coord(T)] is somewhere it would stroll to"
+			return BOT_GYM_FAIL
+	var/turf/near = locate(bot.x + 1, bot.y, bot.z)
+	if(!brain.is_wanderable_turf(near))
+		fail_reason = "its own room's floor isn't somewhere it would stroll to either"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// Bot Shift n1213a run6, Noel Abernathy: a botanist in a plasma haze had its tank in hand and the valve shut in a clean patch, set the tank
+/// down to free a hand for a plant bag, and was out of air in the next room. The hand is freed the way a wanted pick-up does it.
+/datum/bot_scenario/held_tank_stays
+	name = "survival: freeing a hand, a bot in a mask keeps the tank it holds even with the valve shut"
+	desc = "A botanist with a breath mask on holds its emergency tank, valve shut, and a bucket, its bag and pockets full. Its belt's taken too. It frees a hand for a pick-up. The tank stays in hand."
+	job = "Botanist"
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	kit_hands = list(/obj/item/tank/internals/emergency_oxygen, /obj/item/reagent_containers/glass/bucket)
+	time_limit = 5 SECONDS
+	var/obj/item/tank/internals/emergency_oxygen/tank
+	var/freed = FALSE
+
+/datum/bot_scenario/held_tank_stays/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/storage/belt/utility/full(bot), ITEM_SLOT_BELT)
+	tank = locate() in bot.held_items
+	bot.internal = null
+	if(bot.get_active_held_item() == tank)
+		bot.swap_hand() //the bucket in the active hand
+	var/obj/item/storage/backpack/pack = bot.back
+	if(istype(pack))
+		for(var/i in 1 to 30)
+			var/obj/item/stack/cable_coil/filler = new(bot)
+			if(!SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, filler, bot, TRUE))
+				qdel(filler)
+				break
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+
+/datum/bot_scenario/held_tank_stays/make_goal()
+	return null
+
+/datum/bot_scenario/held_tank_stays/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!tank)
+		fail_reason = "no tank in hand to start with"
+		return BOT_GYM_FAIL
+	if(!freed)
+		freed = TRUE
+		brain.make_room_for_item(TRUE)
+	if(isturf(tank.loc))
+		fail_reason = "set its tank down on the floor"
+		return BOT_GYM_FAIL
+	return length(bot.get_empty_held_indexes()) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/held_tank_stays/on_timeout()
+	fail_reason = "no hand freed, holding [english_list(bot.held_items)]"
+	return BOT_GYM_FAIL
+
+/// Bot Shift n1213b run7, Robin Castellanos: an engineer's trip to a space ruin was dropped for a fight, and it waited out there with no goal,
+/// a jetpack on its back, until its tank was empty. Off the station's level with nowhere to get air, it flies home.
+/datum/bot_scenario/fly_home_for_air
+	name = "survival: suited with a jetpack, off the station's level and no air to be had, it sets off home across space"
+	desc = "Suited, a jetpack running, in a sealed room that isn't on the station's level. Asked what it does with the air running out and none here, it starts a trip back to the station."
+	job = "Station Engineer"
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	time_limit = 8 SECONDS
+	var/asked = FALSE
+
+/datum/bot_scenario/fly_home_for_air/post_spawn()
+	qdel(bot.back)
+	qdel(bot.head)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space(bot), ITEM_SLOT_HEAD)
+	qdel(bot.wear_mask)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/oxygen(bot), ITEM_SLOT_SUITSTORE)
+	var/obj/item/tank/jetpack/J = new /obj/item/tank/jetpack/carbondioxide(bot)
+	bot.equip_to_slot_or_del(J, ITEM_SLOT_BACK)
+	J.turn_on(bot)
+	if(!brain.can_path_through_space())
+		fail_reason = "the test isn't testing: not fit to cross space as dressed"
+
+/datum/bot_scenario/fly_home_for_air/make_goal()
+	return null
+
+/datum/bot_scenario/fly_home_for_air/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(!asked)
+		asked = TRUE
+		if(!hascall(brain, "fly_home_for_air"))
+			fail_reason = "no way home for air on this build"
+			return BOT_GYM_FAIL
+		// The arena's level has no way across space to the station's, so the trip itself ends at once ("no way from level"). What's
+		// tested is that it sets off.
+		if(call(brain, "fly_home_for_air")())
+			return BOT_GYM_PASS
+		fail_reason = "never set off home"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/fly_home_for_air/on_timeout()
+	fail_reason = "never set off home, on [brain.current_goal || "nothing"]"
+	return BOT_GYM_FAIL
+
+/// Bot Shift n1213b run3, Lee Montague: a miner on Lavaland held its webbing in one hand and the oxygen tank it breathed from in the other,
+/// set the tank down to draw the pickaxe out of the webbing, and ran out of air on its emergency tank.
+/datum/bot_scenario/tank_kept_drawing_from_webbing
+	name = "survival: drawing a pickaxe out of the webbing it holds, a miner keeps the tank it's breathing from"
+	desc = "A miner holds its webbing, a pickaxe inside, and the oxygen tank it's breathing from, its bag, pockets and belt full. It takes the pickaxe out. The tank stays in hand and on."
+	job = "Shaft Miner"
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	kit_hands = list(/obj/item/tank/internals/oxygen, /obj/item/storage/belt/mining)
+	time_limit = 5 SECONDS
+	var/obj/item/tank/internals/oxygen/tank
+	var/obj/item/pickaxe/pick
+	var/drew = FALSE
+
+/datum/bot_scenario/tank_kept_drawing_from_webbing/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/storage/belt/utility/full(bot), ITEM_SLOT_BELT)
+	tank = locate() in bot.held_items
+	bot.internal = tank
+	var/obj/item/storage/belt/mining/webbing = locate() in bot.held_items
+	pick = new /obj/item/pickaxe/mini(bot)
+	SEND_SIGNAL(webbing, COMSIG_TRY_STORAGE_INSERT, pick, bot, TRUE)
+	if(bot.get_active_held_item() == webbing)
+		bot.swap_hand() //the tank in the active hand, as Lee had it
+	var/obj/item/storage/backpack/pack = bot.back
+	if(istype(pack))
+		for(var/i in 1 to 30)
+			var/obj/item/stack/cable_coil/filler = new(bot)
+			if(!SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, filler, bot, TRUE))
+				qdel(filler)
+				break
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+
+/datum/bot_scenario/tank_kept_drawing_from_webbing/make_goal()
+	return null
+
+/datum/bot_scenario/tank_kept_drawing_from_webbing/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!tank || !pick)
+		fail_reason = "no tank or pickaxe to start with"
+		return BOT_GYM_FAIL
+	if(!drew)
+		drew = TRUE
+		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, ready_in_hand), pick)
+		return BOT_GYM_PENDING
+	if(isturf(tank.loc) || bot.internal != tank)
+		fail_reason = "the tank went to [bot_item_where(bot, tank)], breathing from [bot.internal || "nothing"]"
+		return BOT_GYM_FAIL
+	return (pick in bot.held_items) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/tank_kept_drawing_from_webbing/on_timeout()
+	fail_reason = "never drew the pickaxe, holding [english_list(bot.held_items)]"
+	return BOT_GYM_FAIL
+
 // A refill that got cut short left the tank in the canister: go back for it
 /datum/bot_scenario/refill_internals/stranded
 	name = "retrieve_stranded_tank"

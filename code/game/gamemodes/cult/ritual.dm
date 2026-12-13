@@ -38,7 +38,7 @@ This file contains the arcane tome files.
 	if(iscultist(M))
 		if(M.reagents && M.reagents.has_reagent(/datum/reagent/water/holywater)) //allows cultists to be rescued from the clutches of ordained religion
 			to_chat(user, "<span class='cult'>You remove the taint from [M].</span>" )
-			var/holy2unholy = M.reagents.get_reagent_amount("holywater")
+			var/holy2unholy = M.reagents.get_reagent_amount(/datum/reagent/water/holywater) // hippie -- was the old string id, always 0
 			M.reagents.del_reagent(/datum/reagent/water/holywater)
 			M.reagents.add_reagent(/datum/reagent/fuel/unholywater,holy2unholy)
 			log_combat(user, M, "smacked", src, " removing the holy water from them")

@@ -2407,6 +2407,18 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	if(F.buildstage <= 1 || broken)
 		.[/obj/item/stack/cable_coil] = 5
 
+/datum/bot_brain
+	/// Part type -> until when it's not gone looking for again for a fire alarm: it couldn't get one for the last
+	var/list/firealarm_parts_short
+
+/// Wants a part for F it couldn't get hold of a little while ago, and still hasn't got
+/datum/bot_brain/proc/firealarm_short_of(obj/machinery/firealarm/F)
+	var/list/needs = firealarm_needs(F)
+	for(var/path in needs)
+		if(LAZYACCESS(firealarm_parts_short, path) > world.time && !apc_has(path, needs[path]))
+			return TRUE
+	return FALSE
+
 /// The nearest fire alarm this engineer has heard of or can see wrong, that it can get to.
 /datum/bot_brain/proc/find_firealarm_to_fix()
 	repair_door_plan = null
@@ -2417,6 +2429,8 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			continue
 		var/key = REF(F)
 		if(LAZYACCESS(machine_blocked, key) > world.time || taken_by_another(F) || !bot_rebuild_place_ok(F))
+			continue
+		if(firealarm_parts_short && firealarm_short_of(F))
 			continue
 		var/list/info = GLOB.bot_wreck_alarms[key]
 		if(!info)
@@ -2457,6 +2471,8 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	lawful = TRUE
 	exclusive = TRUE
 	doing = "mending a fire alarm"
+	/// The parts it went to fetch (get_firealarm_parts)
+	var/list/parts_sought
 
 /datum/bot_goal/fix_firealarm/New(obj/machinery/firealarm/F, list/door_plan)
 	. = ..()
@@ -2491,6 +2507,11 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 /datum/bot_goal/fix_firealarm/on_give_up(datum/bot_brain/bot)
 	if(target)
 		LAZYSET(bot.machine_blocked, REF(target), world.time + BOT_UPKEEP_REST)
+	// A part it went for and came back without isn't gone for again at the next alarm a minute on. An engineer with no fire alarm circuit
+	// anywhere it knew of set off for four alarms in a row and gave each up the same way (Bot Shift n1213a run8, Kit Brannigan).
+	for(var/path in parts_sought)
+		if(!bot.apc_has(path, parts_sought[path]))
+			LAZYSET(bot.firealarm_parts_short, path, world.time + BOT_UPKEEP_REST)
 
 /datum/bot_strategy/fix_firealarm/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
@@ -2513,6 +2534,9 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			bot_log(bot, "none to be had of [initial(wanted.name)] for the fire alarm at [bot_coord(get_turf(F))]")
 			return GOAL_STEP_FAIL
 		LAZYSET(tried, path, LAZYACCESS(tried, path) + 1)
+		var/datum/bot_goal/fix_firealarm/G = bot.current_goal
+		if(istype(G))
+			LAZYSET(G.parts_sought, path, needs[path])
 		var/datum/bot_goal/acquire_item_type/get = new
 		get.item_type = path
 		get.lawful = TRUE

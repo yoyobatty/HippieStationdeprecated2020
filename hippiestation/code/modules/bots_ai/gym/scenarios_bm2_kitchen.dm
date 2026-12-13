@@ -1368,3 +1368,57 @@ GLOBAL_LIST_INIT(bot_kitchen_produce, list(
 			fail_reason = "the ask to bring the crate up went on Cargo's list to order another"
 			return BOT_GYM_FAIL
 	return bot_transcript_said("asked Cargo for the food crate") ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/// Bot Shift n1213a run6, Remy Thackeray: the cook laid out what was left at the prep table after making borsch. It took a thing out of its bag
+/// with both hands full, set the borsch down by the table to free a hand, and got to the counter with nothing to serve. Six give-ups in 12 minutes.
+/datum/bot_scenario/kitchen/leftovers_keep_the_dish
+	name = "kitchen engine: laying out leftovers at the prep table doesn't set the dish down for a hand"
+	desc = "The cook's made a fried egg and stands at the prep table with the egg in one hand and a toolbox in the other, its bag and pockets full and a knife in the bag. Laying out what's left, it keeps the egg in hand."
+	time_limit = 15 SECONDS
+	kit_hands = list(/obj/item/reagent_containers/food/snacks/friedegg, /obj/item/storage/toolbox/mechanical)
+	var/obj/item/dish
+	var/obj/item/kitchen/knife/knife
+	var/datum/bot_goal/cook_dish/cook_recipe/goal
+	var/datum/bot_step/paced/lay_leftovers_down/laying
+	var/clicks = 0
+
+/datum/bot_scenario/kitchen/leftovers_keep_the_dish/post_spawn()
+	..()
+	var/obj/structure/table/prep = first_placed("b")
+	bot.forceMove(get_step(prep, SOUTH))
+	dish = locate(/obj/item/reagent_containers/food/snacks/friedegg) in bot.held_items
+	var/obj/item/storage/backpack/pack = bot.back
+	knife = new(bot)
+	if(!istype(pack) || !SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, knife, bot, TRUE))
+		log_line("the knife wouldn't go in the bag")
+	for(var/i in 1 to 30)
+		var/obj/item/stack/cable_coil/filler = new(bot)
+		if(!SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, filler, bot, TRUE))
+			qdel(filler)
+			break
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+	goal = new(the_dish("Fried egg"))
+	goal.prep = prep
+	goal.dishes = list(dish)
+	laying = new
+
+/datum/bot_scenario/kitchen/leftovers_keep_the_dish/make_goal()
+	return null
+
+/datum/bot_scenario/kitchen/leftovers_keep_the_dish/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!dish || !goal)
+		fail_reason = "no fried egg or no dish goal"
+		return BOT_GYM_FAIL
+	if(clicks < 4)
+		clicks++
+		brain.current_goal = goal
+		if(laying.start(brain))
+			laying.do_click(brain)
+		brain.current_goal = null
+	if(!(dish in bot.held_items))
+		fail_reason = "set the fried egg down ([bot_item_where(bot, dish)]) laying out [knife ? bot_item_where(bot, knife) : "the knife"]"
+		return BOT_GYM_FAIL
+	return clicks >= 4 ? BOT_GYM_PASS : BOT_GYM_PENDING

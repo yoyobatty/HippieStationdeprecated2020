@@ -285,12 +285,19 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		return
 	// The tank it's breathing from stays in hand, and the other hand makes the room. A miner on Lavaland with its pickaxe in one hand set its
 	// oxygen tank down for a first-aid kit, never had a hand free to go back for it and suffocated (Bot Shift night9 run9, Reese Tanaka).
-	var/obj/item/breathing = owner.internal
-	if(breathing == active || breathing == inactive)
+	var/obj/item/breathing = breathing_from(active) ? active : (breathing_from(inactive) ? inactive : null)
+	if(breathing)
 		var/obj/item/other = breathing == active ? inactive : active
 		if(!put_away(other, allow_equip = FALSE) && (wanted || (!bot_keeps_in_hand(other) && !is_tool_or_toolbox(other) && !bot_kept_for_work(other))))
 			set_down(other, TRUE)
 		return
+	// A weapon stays in hand when the other hand holds something that isn't one. A miner with a bruise pack in its other hand set its kinetic
+	// accelerator down for a regenerative core, went straight back to its trek without it, and a goliath killed it (Bot Shift n1213a run4,
+	// Bailey Rourke).
+	if(bot_keeps_in_hand(inactive) && !bot_keeps_in_hand(active))
+		owner.swap_hand()
+		active = owner.get_active_held_item()
+		inactive = owner.get_inactive_held_item()
 	if(bot_stows_by_wearing(inactive) && owner.equip_to_appropriate_slot(inactive))
 		return
 	// A tool already in hand represents real progress toward whatever goal actually
@@ -322,6 +329,15 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 			put_away(active, allow_equip = FALSE) //the other hand's load in the bag, if it'll go, rather than the mop on the floor
 		else if(wanted || !bot_keeps_in_hand(inactive))
 			set_down(inactive, TRUE)
+
+/// The tank it breathes from, or one it holds with the valve shut while its mask is on. A botanist in a plasma haze shut the valve in a
+/// clean patch, set the tank down for a plant bag, and was out of air in the next room (Bot Shift n1213a run6, Noel Abernathy).
+/datum/bot_brain/proc/breathing_from(obj/item/I)
+	if(!I)
+		return FALSE
+	if(I == owner.internal)
+		return TRUE
+	return istype(I, /obj/item/tank/internals) && owner.wear_mask && (owner.wear_mask.clothing_flags & MASKINTERNALS) && bot_tank_breathable(I)
 
 /// A job's own work kit, kept hold of for a pick-up nothing sent it for (make_room_for_item()): a janitor's mop. It won't go in a bag, and a
 /// janitor that set its mop down in Medbay Storage for a burn patch, a crowbar in its other hand, never had a hand free to go back for it:

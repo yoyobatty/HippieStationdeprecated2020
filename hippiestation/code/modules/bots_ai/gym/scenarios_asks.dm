@@ -1596,6 +1596,60 @@
 	fail_reason = "breathing from [bot.internal || "nothing"], [round(old_tank.air_contents.return_pressure())] kPa left in its own tank, [brain.current_goal ? brain.current_goal.type : "no goal"]"
 	return BOT_GYM_FAIL
 
+/// Bot Shift n1213a run2, Drew Halvorsen: in a plasma haze a bartender with its belt and pockets full fetched an air tank, carried it, and
+/// went on breathing from the emergency tank in its other hand at 247 kPa. The new tank went in the bag and came out again every second or two.
+/datum/bot_scenario/fresh_tank_when_cut_off/carried
+	name = "survival: a fresh tank it has nowhere to wear, it breathes from that one and keeps it out of the bag"
+	desc = "Same room, but its belt and pockets are full and the emergency tank's in its hand. The closet has an air tank. It breathes from the air tank within 6 seconds of taking it, and goes on for 8 seconds running."
+	var/on_spare_since = 0
+	var/taken_at = 0
+
+/datum/bot_scenario/fresh_tank_when_cut_off/carried/build_tile(turf/T, char)
+	if(char == "C")
+		var/obj/structure/closet/C = place(char, new /obj/structure/closet(T))
+		spare = new /obj/item/tank/internals/air(C)
+		return
+	return ..()
+
+/datum/bot_scenario/fresh_tank_when_cut_off/carried/post_spawn()
+	for(var/obj/item/tank/internals/other in bot.GetAllContents())
+		qdel(other)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/storage/belt/utility(bot), ITEM_SLOT_BELT)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+	old_tank = new(bot)
+	bot.put_in_hands(old_tank)
+	old_tank.air_contents.parse_gas_string("o2=[round(0.2 * old_tank.air_contents.total_moles(), 0.001)];TEMP=293.15")
+	bot.internal = old_tank
+	brain.note_seen(spare, get_turf(first_placed("C")))
+
+/datum/bot_scenario/fresh_tank_when_cut_off/carried/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.internal == spare)
+		if(!on_spare_since)
+			on_spare_since = world.time
+		else if(world.time > on_spare_since + 8 SECONDS)
+			return BOT_GYM_PASS
+	else if(on_spare_since)
+		fail_reason = "stopped breathing from the air tank (now [bot.internal || "nothing"], the air tank [bot_item_where(bot, spare)])"
+		return BOT_GYM_FAIL
+	else if(spare in bot.GetAllContents())
+		if(!taken_at)
+			taken_at = world.time
+		else if(world.time > taken_at + 6 SECONDS)
+			fail_reason = "took the air tank and went on breathing from [bot.internal || "nothing"] (the air tank [bot_item_where(bot, spare)])"
+			return BOT_GYM_FAIL
+	brain.gym_scripted = FALSE
+	brain.mind_air_supply()
+	brain.gym_scripted = TRUE
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/fresh_tank_when_cut_off/carried/on_timeout()
+	fail_reason = "breathing from [bot.internal || "nothing"], the air tank [spare ? bot_item_where(bot, spare) : "gone"]"
+	return BOT_GYM_FAIL
+
 /datum/bot_scenario/space_suit_up
 	name = "pursuits: suiting up for a space ruin, it takes the suit, helmet and mask from the unit and puts the jetpack on"
 	desc = "Off to a space ruin: the suit, the helmet and the mask out of EVA's suit storage and on, the tank where it can reach it, the backpack down by the unit, and a jetpack on the back, switched on."
@@ -2071,3 +2125,53 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	return (!istype(bot.wear_suit, /obj/item/clothing/suit/space) && !istype(bot.head, /obj/item/clothing/head/helmet/space)) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/area/bot_gym/haze_room
+	name = "Bot Gym Plasma Haze"
+
+/// Bot Shift n1213a run6, Emery Haldane: a plasma fire left a thin haze round the bar, and the rooms the bot had got out of were barred to it.
+/// With a mask and a full emergency tank in its bag, every vending machine on the station was "through somewhere it couldn't breathe": lunch
+/// given up six times running. Letters: k the hazy room, G the meat.
+/datum/bot_scenario/through_the_haze
+	name = "survival: with a mask and a full tank, it walks through a thin plasma haze it got out of before"
+	desc = "Between the bot and a slab of meat is a room with a trace of plasma in its air (0.1 kPa), barred to it as getting out of it leaves it. It has a breath mask and a full emergency tank in its bag. It's sent for the meat and goes through the room for it."
+	job = "Assistant"
+	layout = list(
+		"##############",
+		"#B....kkkk...G#",
+		"##############")
+	kit_backpack = list(/obj/item/clothing/mask/breath, /obj/item/tank/internals/emergency_oxygen)
+	time_limit = 30 SECONDS
+	var/area/bot_gym/haze_room/room
+
+/datum/bot_scenario/through_the_haze/setup()
+	room = new
+	for(var/turf/T as anything in markers["k"])
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		room.contents += T
+		T.change_area(old_area, room)
+		var/turf/open/F = T
+		if(istype(F))
+			F.air.parse_gas_string("o2=22;n2=82;plasma=0.1;TEMP=293.15")
+			F.update_visuals()
+			SSair.add_to_active(F)
+	place("m", new /obj/item/reagent_containers/food/snacks/meat/slab(first_marker("G")))
+
+/datum/bot_scenario/through_the_haze/post_spawn()
+	brain.bad_air_area = room
+	LAZYSET(brain.bad_air_areas, room, world.time + 3 MINUTES)
+
+/datum/bot_scenario/through_the_haze/make_goal()
+	var/obj/item/meat = first_placed("m")
+	return (QDELETED(meat) || !isturf(meat.loc)) ? null : new /datum/bot_goal/take_item/exact(meat)
+
+/datum/bot_scenario/through_the_haze/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/meat = first_placed("m")
+	return (!QDELETED(meat) && (meat in bot.GetAllContents())) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/through_the_haze/on_timeout()
+	fail_reason = "never got the meat (at [bot_coord(get_turf(bot))])"
+	return BOT_GYM_FAIL

@@ -1229,6 +1229,10 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			continue
 		if(istype(I.loc, /obj/item/storage/fancy))
 			continue
+		// Out of the bag only with a hand free. With both full, taking one out set the borsch down by the prep table, and the cook got to
+		// the counter with nothing to serve (Bot Shift n1213a run6, Remy Thackeray).
+		if(!(I in bot.owner.held_items) && !length(bot.owner.get_empty_held_indexes()))
+			continue
 		return bot.use_tool_on(I, G.prep) && I.loc == G.prep.loc
 	return FALSE
 

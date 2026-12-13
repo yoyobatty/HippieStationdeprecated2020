@@ -1924,6 +1924,37 @@
 	F.panel_open = TRUE
 	F.update_icon()
 
+/// Bot Shift n1213a run8, Kit Brannigan: no fire alarm circuit anywhere it knew of. It set off for four gutted alarms in a row, came back
+/// without a circuit for each and gave it up, one after the other.
+/datum/bot_scenario/duty/firealarm_down/gutted/no_circuit
+	name = "fire alarms: with no circuit to be had for one gutted alarm, it doesn't set off for the next one"
+	desc = "Two alarms with their circuits gone, and no circuit anywhere. The engineer tries the first, can't get a circuit and gives it up. It leaves the second alone for now."
+	time_limit = 40 SECONDS
+	layout = list(
+		"############",
+		"#B.........#",
+		"#..o....o..#",
+		"############")
+	var/list/tried_alarms = list()
+
+/datum/bot_scenario/duty/firealarm_down/gutted/no_circuit/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	// Each alarm given up is let be a while (machine_blocked)
+	for(var/obj/machinery/firealarm/F in placed["o"])
+		if(LAZYACCESS(brain.machine_blocked, REF(F)) > world.time)
+			tried_alarms |= F
+	if(length(tried_alarms) > 1)
+		fail_reason = "set off for the second alarm with no circuit to be had"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/firealarm_down/gutted/no_circuit/on_timeout()
+	if(!length(tried_alarms))
+		fail_reason = "never tried either alarm"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
 /// What the maps start with wrong that these duties would take on in the first minute: a fire alarm cracked, unfinished or with its detector
 /// off, a machine left cracked, a frame or a fitting that'd fit a gap. Should be nothing: anything here is a job every shift starts with.
 /// Run on the real maps: MAP=hippiestation, MAP=metastation, MAP=boxstation.

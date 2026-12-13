@@ -743,6 +743,10 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	var/turf/open/T = owner.loc
 	if(istype(T) && T.active_hotspot)
 		return FALSE
+	// Nor in plasma or near the flames. The roll's six seconds on the floor and the fire spreads to it meanwhile (Bot Shift n1213a run5,
+	// Jordan Blake rolled at the edge of a plasma fire and died there).
+	if(istype(T) && bot_too_near_fire(T))
+		return FALSE
 	// Six seconds on the floor, the gun dropped, with a drake about, is how a hunt ends: not while one is (goals/megafauna.dm holds_off_rolling())
 	if(current_goal?.holds_off_rolling(src) || bot_hunted_by_megafauna(owner))
 		return FALSE
@@ -1604,6 +1608,12 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	// Bare plating out in the open, like the floor round the tesla: nobody takes a stroll in a vacuum.
 	if(istype(A, /area/space))
 		return FALSE
+	// Nor out on to a solar array or any other airless floor, suit or no suit. An engineer in a hardsuit strolled out through the solar
+	// airlock, drifted off into space and died out there (Bot Shift n1213a run4, Max Adeyemi). The room it's already in is where it is anyway.
+	if(A != get_area(owner))
+		var/datum/gas_mixture/stroll_air = T.return_air()
+		if(!stroll_air || stroll_air.return_pressure() < HAZARD_LOW_PRESSURE)
+			return FALSE
 	// Nor on to air it can't breathe, without its own on. Cut off in a hallway with a trace of plasma in it, a bot strolled on to the plasma
 	// and went off for air again, 127 times in two minutes (Bot Shift gait1209 run1, Corey Ishikawa).
 	if(!owner.internal && !is_mining_level(T.z) && !turf_air_is_breathable(T) && !is_space_protected_without_boots())

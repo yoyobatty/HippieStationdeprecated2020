@@ -1,3 +1,7 @@
+/mob/living/carbon/monkey
+	// The body's drawn limb by limb. Left on monkey1, the whole monkey showed under the limbs, so a monkey kept its head after losing it (issue 12483).
+	icon_state = ""
+
 /mob/living/carbon/monkey/hippie_equip_mob_with_items(rand_int)
 	switch(rand_int)
 		if(2)

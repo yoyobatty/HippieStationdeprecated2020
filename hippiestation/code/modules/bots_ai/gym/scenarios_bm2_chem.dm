@@ -1314,6 +1314,40 @@
 /datum/bot_scenario/patient/fridge/reads/brain/condition()
 	patient.adjustBrainLoss(40)
 
+/// Bot Shift n1213a run8: Jordan Blake came out of the cloning pod with a bad head and cellular damage and no cuts or burns. Blake Ferreira
+/// stuck two brute patches and a burn patch on them, said nothing was helping, and went after them round the station three more times.
+/datum/bot_scenario/patient/fridge/reads/brain/fresh_clone
+	name = "doctor reads: a fresh clone's bad head gets mannitol, not the brute patch in the doctor's bag"
+	desc = "Sixty brain damage and sixty cellular, nothing a bandage fixes. The doctor has a brute patch in its bag and mannitol's in Medbay's fridge. It fetches the mannitol and never puts the patch on."
+
+/datum/bot_scenario/patient/fridge/reads/brain/fresh_clone/condition()
+	patient.adjustBrainLoss(60)
+	patient.adjustCloneLoss(60)
+	new /obj/item/reagent_containers/pill/patch/styptic(bot.back)
+
+/datum/bot_scenario/patient/fridge/reads/brain/fresh_clone/check()
+	if(patient.reagents?.has_reagent(/datum/reagent/medicine/styptic_powder))
+		fail_reason = "put the brute patch on them"
+		return BOT_GYM_FAIL
+	return ..()
+
+/// Bot Shift n1213a run4: the Head of Security was dying of toxin with no burns at all, and Sam Delacroix stuck three burn patches on him.
+/datum/bot_scenario/patient/fridge/reads/poisoned_burn_patch
+	name = "doctor reads: a poisoned patient with no burns gets charcoal, not the burn patch in the doctor's bag"
+	desc = "Forty toxin damage and nothing else. The doctor has a burn patch in its bag and charcoal pills are in Medbay's fridge. It fetches the charcoal and never puts the patch on."
+	stocked = list(list(/datum/reagent/medicine/charcoal, "pill"))
+	wanted_reagent = /datum/reagent/medicine/charcoal
+
+/datum/bot_scenario/patient/fridge/reads/poisoned_burn_patch/condition()
+	patient.adjustToxLoss(40)
+	new /obj/item/reagent_containers/pill/patch/silver_sulf(bot.back)
+
+/datum/bot_scenario/patient/fridge/reads/poisoned_burn_patch/check()
+	if(patient.reagents?.has_reagent(/datum/reagent/medicine/silver_sulfadiazine))
+		fail_reason = "put the burn patch on them"
+		return BOT_GYM_FAIL
+	return ..()
+
 /datum/bot_scenario/patient/fridge/reads/eyes
 	name = "doctor reads: a patient with damaged eyes is given the oculine the doctor carries"
 	desc = "Eye damage and nothing else wrong; an oculine pill in the doctor's bag."

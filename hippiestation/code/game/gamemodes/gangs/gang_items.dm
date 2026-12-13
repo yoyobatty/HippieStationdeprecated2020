@@ -305,7 +305,7 @@
 /obj/item/reagent_containers/pill/patch/gang
 	name = "unlabeled medical patch"
 	desc = "Very popular among the type of people who can't go to a real hospital."
-	list_reagents = list("styptic_powder" = 20, "silver_sulfadiazine" = 10, "crank" = 5)
+	list_reagents = list(/datum/reagent/medicine/styptic_powder = 20, /datum/reagent/medicine/silver_sulfadiazine = 10, /datum/reagent/drug/crank = 5)
 	icon_state = "bandaid_brute"
 
 /datum/gang_item/equipment/spraycan

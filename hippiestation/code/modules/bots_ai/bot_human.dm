@@ -124,6 +124,14 @@
 	// Nowhere to put the other hand's load: that goes down for a moment, not the belt the thing's coming out of (free_hand_for() would
 	// pick the belt, the other hand's)
 	if(held_holder && owner.get_active_held_item() && owner.get_active_held_item() != held_holder && (held_holder in owner.held_items))
+		// Not the tank it breathes from. A miner on Lavaland with its webbing in one hand set its oxygen tank down to draw the pickaxe out
+		// of the webbing, and ran out of air on the emergency tank (Bot Shift n1213b run3, Lee Montague). The webbing goes down instead,
+		// unless the jaunter's in it.
+		if(breathing_from(owner.get_active_held_item()))
+			var/obj/item/wormhole_jaunter/jaunter = locate() in held_holder.GetAllContents()
+			if(jaunter && jaunter != I)
+				return FALSE
+			owner.swap_hand()
 		set_down(owner.get_active_held_item(), TRUE)
 	if(owner.get_active_held_item())
 		free_hand_for(I) //last resort: the verified stow-or-set-down path

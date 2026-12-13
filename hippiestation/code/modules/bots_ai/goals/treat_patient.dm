@@ -96,15 +96,17 @@
 	if(dose)
 		return dose
 	// Nothing wrong that a bandage or a heal pill is for: the brain and the eyes are what's left
-	if(patient.getBruteLoss() <= 10 && patient.getFireLoss() <= 10 && !bot_needs_antitox(patient))
-		dose = condition_dose(patient, TRUE)
-		if(dose)
-			return dose
+	// And nothing else for them. A brute patch does nothing for a fresh clone's bad head, and a doctor stuck four on one and chased them
+	// round the station after (Bot Shift n1213a run8, Blake Ferreira and Jordan Blake).
 	// Poison or radiation the worst of it: a pill, swallowed, whatever they've got on.
 	if(bot_needs_antitox(patient) && patient.getToxLoss() >= max(patient.getBruteLoss(), patient.getFireLoss()))
 		var/obj/item/reagent_containers/pill/antitox = find_antitox_pill()
 		if(antitox)
 			return antitox
+	// No cuts or burns to speak of and no antitox pill: a burn patch does nothing for poison either. A doctor stuck three on the Head of
+	// Security dying of toxin with no burns at all (Bot Shift n1213a run4, Sam Delacroix and Skyler Voss).
+	if(patient.getBruteLoss() <= 10 && patient.getFireLoss() <= 10)
+		return condition_dose(patient, TRUE)
 	var/burn_first = patient.getFireLoss() > patient.getBruteLoss()
 	if(through_suit)
 		var/obj/item/reagent_containers/pill/patch/brute_patch

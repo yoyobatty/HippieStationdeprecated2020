@@ -31,6 +31,9 @@
 /// Plasma in a canister's or tank's gas, as a share, past which it isn't fit to breathe (canister_holds_oxygen(), bot_tank_breathable()).
 /// From a tank at its usual 16 kPa, 0.2% is already over the lungs' plasma limit.
 #define BOT_BREATH_PLASMA_TRACE 0.002
+/// Gas colder or hotter than this hurts the lungs (lungs.dm, cold_level_1_threshold and heat_level_1_threshold).
+#define BOT_BREATH_TEMP_MIN 260
+#define BOT_BREATH_TEMP_MAX 360
 /// A canister that failed it, or a search that found none, is let alone this long (find_oxygen_canister(), try_refill_internals_round()).
 #define BOT_CANISTER_RETRY_MIN (2 MINUTES)
 #define BOT_CANISTER_RETRY_MAX (3 MINUTES)
@@ -68,7 +71,14 @@
 /datum/bot_brain/proc/canister_holds_oxygen(obj/machinery/portable_atmospherics/canister/C)
 	var/datum/gas_mixture/air = C.air_contents
 	var/total = air?.total_moles()
-	return total && air.moles[/datum/gas/oxygen] / total >= BOT_CANISTER_PURE_O2 && air.moles[/datum/gas/plasma] / total <= BOT_BREATH_PLASMA_TRACE
+	return total && air.moles[/datum/gas/oxygen] / total >= BOT_CANISTER_PURE_O2 && air.moles[/datum/gas/plasma] / total <= BOT_BREATH_PLASMA_TRACE && bot_breath_temp_ok(air)
+
+/// Gas at a temperature the lungs take. The oxygen canister in the Toxins Mixing Lab sits on the scientists' freezer loop at 75 K. An engineer
+/// filled his tank from it, and the frozen breath burnt his lungs till he suffocated in his hardsuit with 600 kPa left (Bot Shift n1213a
+/// run4, Max Adeyemi).
+/proc/bot_breath_temp_ok(datum/gas_mixture/air)
+	var/temp = air?.return_temperature()
+	return temp >= BOT_BREATH_TEMP_MIN && temp <= BOT_BREATH_TEMP_MAX
 
 // "if it's a viable thing to do" - a bot has no business pulling its own tank out of
 // commission (and briefly breathing nothing at all - internal gets nulled the instant
@@ -328,6 +338,13 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		bot_log(src, "nowhere to put [best] on - carrying it in place of [low || "nothing"]")
 	else
 		bot_log(src, "put [best] on in place of [low || "nothing"]")
+	// Breathing from the old tank, the valve goes over to the new one. A bartender in a plasma haze fetched an air tank and kept on the
+	// emergency tank at 247 kPa, putting the new one in its bag and taking it out again every second or two (Bot Shift n1213a run2, Drew Halvorsen).
+	if(owner.internal && owner.internal != best)
+		best.toggle_internals(owner)
+		if(owner.internal == best)
+			internals_opened_at = world.time
+			bot_log(src, "switched the valve over to [best] ([round(best.air_contents.return_pressure())] kPa)")
 	manage_internals()
 	return TRUE
 
@@ -405,8 +422,8 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	bot_log(src, "no canister to be had and the air here's no good: off to air")
 	if(state == BOT_STATE_GOAL)
 		drop_goals("getting to air")
-	if(!try_tank_dispenser() && !assign_goal(new /datum/bot_goal/seek_air()))
-		dig_out_for_air()
+	if(!try_tank_dispenser() && !assign_goal(new /datum/bot_goal/seek_air()) && !dig_out_for_air())
+		fly_home_for_air()
 
 /datum/bot_strategy/refill_internals/New()
 	. = ..()
@@ -848,6 +865,10 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 			return
 	if(!tank_running_out())
 		return
+	// Already on its way to air. A janitor flying home from a ruin had the trip dropped and started again every second until the tank
+	// was empty (Bot Shift n1213c run9, Ray Dubois).
+	if(istype(current_goal, /datum/bot_goal/seek_air) || istype(current_goal, /datum/bot_goal/trek_to) || (istype(current_goal, /datum/bot_goal/travel_to) && current_goal.never_rests))
+		return
 	bot_log(src, "[tank] is down to [left] kPa and there's nowhere to refill it - dropping everything to get to air")
 	stop_pursuit()
 	state_before_combat = null
@@ -858,8 +879,8 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	suspended_strategy = null
 	suspended_step_index = 0
 	state = BOT_STATE_WANDER
-	if(!assign_goal(new /datum/bot_goal/refill_internals()) && !assign_goal(new /datum/bot_goal/seek_air()))
-		dig_out_for_air()
+	if(!assign_goal(new /datum/bot_goal/refill_internals()) && !assign_goal(new /datum/bot_goal/seek_air()) && !dig_out_for_air())
+		fly_home_for_air()
 
 /// No way to air by any path it knows, and the tank nearly gone: on Lavaland, dug back to the outpost through the rock, or to the nearest
 /// air there is (goals/megafauna.dm trek_to), the way a miner tunnels home. A miner out of its Ripley six tiles from the base had "no path"
@@ -885,6 +906,29 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		return FALSE
 	bot_log(src, "no way back by any path: over the rock to [dock ? "the outpost" : "air"] at [bot_coord(to_air)]")
 	bot_tally("dug home for air")
+	return TRUE
+
+/// Out on a level of space ruins with the air running out and none there: back across space to the station. An engineer's trip to a
+/// ruin was dropped for a fight with a pirate, and it waited there with no goal, a jetpack on its back, until its tank was empty (Bot Shift
+/// n1213b run7, Robin Castellanos). At most once a minute, like dig_out_for_air().
+/datum/bot_brain/proc/fly_home_for_air()
+	var/turf/here = get_turf(owner)
+	if(!here || is_station_level(here.z) || on_lavaland() || istype(current_goal, /datum/bot_goal/travel_to) || state == BOT_STATE_COMBAT || state == BOT_STATE_ARREST)
+		return FALSE
+	if(world.time < next_overland_try || !can_path_through_space())
+		return FALSE
+	next_overland_try = world.time + 1 MINUTES
+	var/list/station_levels = SSmapping.levels_by_trait(ZTRAIT_STATION)
+	if(!length(station_levels))
+		return FALSE
+	var/turf/home = locate(world.maxx / 2, world.maxy / 2, station_levels[1])
+	var/datum/bot_goal/travel_to/trip = new(home, "flying home for air")
+	trip.level_only = TRUE
+	trip.never_rests = TRUE
+	if(!assign_goal(trip))
+		return FALSE
+	bot_log(src, "no air out here: flying home to the station")
+	bot_tally("flew home for air")
 	return TRUE
 
 /// Under the outpost's roof by the dock: the console that calls the shuttle, not the dock itself. The dock's tile is the shuttle's floor while
@@ -1028,8 +1072,23 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	// a recipe got cold through and got out, and for three minutes after every way into the kitchen went through it. Four dishes in a row
 	// were given up (Bot Shift night4 run2, Drew Halvorsen).
 	var/warm = owner.bodytemperature >= BODYTEMP_COLD_DAMAGE_LIMIT + 10
+	// With a mask and a good tank on it, air that only wants the mask is fine to walk through. After a plasma fire left a thin haze round
+	// the bar, an assistant with a full emergency tank found every vending machine on the station "through somewhere it couldn't breathe"
+	// and gave up on lunch six times running (Bot Shift n1213a run6, Emery Haldane).
+	var/own_air = has_own_air()
 	for(var/turf/T as anything in path)
 		if(T.loc != here && LAZYACCESS(bad_air_areas, T.loc) > world.time && !(warm && turf_air_just_cold(T)))
+			if(own_air && air_kit_for(T) != "suit" && air_kit_for(T) != "fire")
+				continue
+			return TRUE
+	return FALSE
+
+/// A mask and a breathable tank about it with plenty left in (BOT_OWN_AIR_KPA), valve open or not
+/datum/bot_brain/proc/has_own_air()
+	if(!internals_mask())
+		return FALSE
+	for(var/obj/item/tank/internals/T in owner.GetAllContents())
+		if(bot_tank_breathable(T) && bot_tank_room_pressure(T) > BOT_OWN_AIR_KPA)
 			return TRUE
 	return FALSE
 
@@ -1370,6 +1429,8 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 #undef BOT_CANISTER_SPARE_KPA
 #undef BOT_TANK_BREATHABLE_O2
 #undef BOT_CANISTER_PURE_O2
+#undef BOT_BREATH_TEMP_MIN
+#undef BOT_BREATH_TEMP_MAX
 #undef BOT_CANISTER_RETRY_MIN
 #undef BOT_CANISTER_RETRY_MAX
 #undef BOT_CANISTER_RETRY_CAP

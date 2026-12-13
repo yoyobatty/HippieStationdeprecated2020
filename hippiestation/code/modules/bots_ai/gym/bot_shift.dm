@@ -1491,18 +1491,22 @@ GLOBAL_DATUM(bot_shift, /datum/bot_shift)
 			asked = TRUE
 			// Somebody out in the hallway with a headset on: not in the Quartermaster's office or the Cargo Office, where a stand-in that can't
 			// answer was warned, and sentenced for trespass 13 times in gen1116e, gen1116f and play1114b.
+			// Not in a corridor one tile wide either. It never moves, and in run1 of n1213a it stood in a maintenance tunnel for the rest of
+			// the shift, with an officer stuck behind it towing a prisoner.
 			var/turf/spot = get_turf(clerk.owner)
-			var/found = FALSE
+			var/best = -1
 			for(var/turf/open/T in orange(3, clerk.owner))
-				if(!T.density && !is_blocked_turf(T, TRUE) && !bot_department_of(get_area(T)))
+				if(T.density || is_blocked_turf(T, TRUE))
+					continue
+				var/open_sides = 0
+				for(var/d in GLOB.cardinals)
+					var/turf/N = get_step(T, d)
+					if(isopenturf(N) && !is_blocked_turf(N, TRUE))
+						open_sides++
+				var/score = (open_sides >= 3 ? 2 : 0) + (bot_department_of(get_area(T)) ? 0 : 1)
+				if(score > best)
+					best = score
 					spot = T
-					found = TRUE
-					break
-			if(!found)
-				for(var/turf/open/T in orange(3, clerk.owner))
-					if(!T.density && !is_blocked_turf(T, TRUE))
-						spot = T
-						break
 			var/mob/living/carbon/human/asker = new(spot) // not kept: one blown up was a hard delete
 			asker.real_name = "Glenn Asker"
 			asker.name = asker.real_name
