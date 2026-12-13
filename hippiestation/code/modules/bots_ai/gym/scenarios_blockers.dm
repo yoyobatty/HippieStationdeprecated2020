@@ -4439,3 +4439,43 @@
 			qdel(G)
 	gens.Cut()
 	return ..()
+
+/// Bot Shift n1213e run6, Vic Sorrento: shut in Art Supply Storage by an easel with something behind it, it shoved the easel 30 times in
+/// 3 minutes and it never moved.
+/datum/bot_scenario/blockers/easel_wont_budge
+	name = "blockers: an easel that won't move with a closet behind it isn't shoved at over and over"
+	desc = "Shut in a two-tile pocket by an easel, a closet right behind it. It may try a shove, sees it won't go, and leaves it for a while: no more than two shoves in 20 seconds."
+	job = "Assistant"
+	time_limit = 20 SECONDS
+	layout = list(
+		"#######",
+		"#B.EC.#",
+		"#######")
+
+/datum/bot_scenario/blockers/easel_wont_budge/setup()
+	new /obj/structure/easel(first_marker("E"))
+	new /obj/structure/closet(first_marker("C"))
+
+/datum/bot_scenario/blockers/easel_wont_budge/post_spawn()
+	brain.gym_scripted = FALSE
+	brain.gym_asks_out = TRUE
+
+/datum/bot_scenario/blockers/easel_wont_budge/make_goal()
+	return null
+
+/datum/bot_scenario/blockers/easel_wont_budge/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	brain.next_shut_in_look = 0 //Vic looked every few seconds, not once a minute
+	brain.next_let_out_call = 0
+	var/shoves = 0
+	for(var/line in transcript)
+		if(findtext("[line]", "shoving the easel"))
+			shoves++
+	if(shoves > 2)
+		fail_reason = "shoved the easel [shoves] times"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/easel_wont_budge/on_timeout()
+	return BOT_GYM_PASS

@@ -155,6 +155,7 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	// A canister only fills a tank up to about its own pressure (release_gas_to() needs a 10 kPa gradient), so one below
 	// the target could never finish the job - the bot used to stand at it forever with its tank inside
 	var/min_pressure = max(ONE_ATMOSPHERE * 2, tank_refill_target() + BOT_CANISTER_SPARE_KPA)
+	var/spare_air = !!other_tank_to_breathe(eva_tank())
 	var/obj/machinery/portable_atmospherics/canister/best
 	var/best_dist
 	for(var/obj/machinery/portable_atmospherics/canister/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister))
@@ -169,13 +170,17 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 			continue //a Bot Gym bot only uses its own arena's things
 		if(C.air_contents.return_pressure() < min_pressure)
 			continue //not worth the trip - it couldn't fill the tank to the target
+		// Out on a level of ruins, only the ones it's seen. Nobody knows what's in a ruin they haven't been to.
+		if(!gym_run && !is_station_level(T.z) && !is_mining_level(T.z) && (!C.weak_reference || LAZYACCESS(ruin_air_seen, C.weak_reference) != T))
+			continue
 		// The nearest canister used to be picked every time, reachable or not: one bot gave up on the same one 22 times
 		// running. One that just didn't work out is left alone for a while, and one standing somewhere the tank can't
 		// come off (fill_tank_from_canister checks safe_to_refill_tank() on arrival) isn't worth the walk at all.
 		var/retry_at = LAZYACCESS(failed_refill_canisters, C)
 		if(retry_at && world.time < retry_at)
 			continue
-		if(!turf_air_is_breathable(T))
+		// One in a room with no air is fine with another tank on it to breathe from while this one fills (fill_tank_from_canister).
+		if(!turf_air_is_breathable(T) && !spare_air)
 			continue
 		// Nor one it already knows it's cut off from. Shut in by the tesla's field, a Chief Engineer went for every oxygen canister on the
 		// station in turn, 23 give-ups in four minutes (Bot Shift night6 run9, Bailey Rourke).
@@ -240,6 +245,9 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		for(var/slot in list(ITEM_SLOT_BELT, ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET, ITEM_SLOT_SUITSTORE, ITEM_SLOT_DEX_STORAGE))
 			if(owner.equip_to_slot_if_possible(tank, slot, FALSE, TRUE, TRUE))
 				break
+	// A spare it isn't breathing from, with nowhere on it to go: into the bag, not left in a hand to be set down.
+	if(owner.is_holding(tank) && owner.internal != tank && tank.w_class <= WEIGHT_CLASS_SMALL)
+		stow_item(tank)
 	manage_internals()
 	return TRUE
 
@@ -248,6 +256,10 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	item_type = /obj/item/tank/internals
 	/// Whether a big tank will do: only with a suit whose storage takes one (can_wear_big_tank(), goals/tank_dispenser.dm), or it's carried
 	var/big_ok = FALSE
+	/// Only a full one: a spare for a trip out (air_for_the_trip(), goals/space_ruins.dm)
+	var/full_only = FALSE
+	/// Put on in place of the worn one once it has it. Not a spare.
+	var/swap_on = TRUE
 
 /datum/bot_goal/acquire_item_type/breathing_tank/will_do(obj/item/I)
 	if(!..())
@@ -255,11 +267,14 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	var/obj/item/tank/T = I
 	if(T.w_class > WEIGHT_CLASS_SMALL && !big_ok)
 		return FALSE //nowhere on it for that one but a hand
+	if(full_only && bot_tank_room_pressure(T) < bot_tank_full_kpa(T.type) * 0.9)
+		return FALSE
 	return bot_tank_breathable(T) && T.air_contents.return_pressure() > 3 * ONE_ATMOSPHERE //not one that has little left in it
 
 /datum/bot_goal/acquire_item_type/breathing_tank/on_success(datum/bot_brain/bot)
 	. = ..()
-	bot.swap_to_fresh_tank()
+	if(swap_on)
+		bot.swap_to_fresh_tank()
 
 /datum/bot_brain
 	/// When it may next go for a fresh tank because there's no canister to refill at
@@ -363,6 +378,8 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	/// The tank's pressure when it last rose, and when - a transfer that's stopped rising has gone as far as it will
 	var/last_pressure = 0
 	var/last_progress_time = 0
+	/// The kPa it fills to, when that isn't what its worn tank's been seen at (another tank, or a top-up before a trip)
+	var/fill_to = 0
 
 /datum/bot_goal/refill_internals/resolve_target(datum/bot_brain/bot)
 	if(retrieve_only)
@@ -372,6 +389,10 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	// top-up. A Shaft Miner did, twice in one shift, hacking its way to their canister (Bot Shift, 2026-11-12). Short of air, it's anything.
 	if(bot.air_is_breathable())
 		lawful = TRUE
+	// The low tank it set off to fill. Out of air on the walk over, it put its spare on, and the fill went for the spare in its place (gym
+	// "breathes from its spare while its tank fills").
+	if(!tank)
+		tank = bot.eva_tank()
 	target = bot.find_oxygen_canister()
 	if(lawful && target && !bot.can_walk_lawfully_to(target))
 		target = null
@@ -451,13 +472,26 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	if(!bot.owner.Adjacent(C))
 		return GOAL_STEP_FAIL // on_give_up() remembers the tank if it's still inside
 
-	if(goal.retrieve_only || (C.holding == tank && !bot.safe_to_refill_tank()))
+	var/safe = bot.safe_to_refill_tank()
+	// Out where the tank can't come off, it breathes from another tank on it while this one fills, as a player does on a ruin with no air.
+	if(!safe && !goal.retrieve_only && C.holding != tank && bot.owner.internal == tank)
+		var/obj/item/tank/internals/other = bot.other_tank_to_breathe(tank)
+		if(other)
+			bot.human_pause(other)
+			other.toggle_internals(bot.owner)
+			if(bot.owner.internal == other)
+				bot.internals_opened_at = world.time
+				goal.fill_to = goal.fill_to || bot_tank_full_kpa(tank.type)
+				bot_log(bot, "switched the valve over to [other] to fill [tank]")
+	if(!safe && bot.owner.internal && bot.owner.internal != tank && bot_tank_breathable(bot.owner.internal))
+		safe = TRUE
+	if(goal.retrieve_only || (C.holding == tank && !safe))
 		if(!bot.take_back_refill_tank(C, tank))
 			bot_log(bot, "[C] wouldn't give [tank] back")
 			return GOAL_STEP_FAIL
 		bot_log(bot, goal.retrieve_only ? "came back for [tank] and put it back on" : "took [tank] back out of [C] - somewhere unsafe to be without it")
 		return goal.retrieve_only ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
-	if(!bot.safe_to_refill_tank())
+	if(!safe)
 		bot_log(bot, "somewhere unsafe to swap my tank now - abandoning the refill")
 		return GOAL_STEP_FAIL
 
@@ -469,10 +503,14 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		if(!bot.canister_holds_oxygen(C)) //what it held when the walk set off isn't all it holds now: a loop's gas comes and goes
 			bot_log(bot, "[C] isn't oxygen in there - not filling my tank from it")
 			return GOAL_STEP_FAIL
-		bot.owner.internal = null //about to leave the mob's inventory anyway (life.dm nulls this the instant it does) - clear it up front rather than let a stray life tick do it
-		bot.owner.update_internals_hud_icon(0)
+		if(bot.owner.internal == tank)
+			bot.owner.internal = null //about to leave the mob's inventory anyway (life.dm nulls this the instant it does) - clear it up front rather than let a stray life tick do it
+			bot.owner.update_internals_hud_icon(0)
 		if(tank.loc != bot.owner)
-			bot.try_pickup_target(tank)
+			if(tank in bot.owner.GetAllContents())
+				bot.ready_in_hand(tank) //its spare, out of the bag
+			else
+				bot.try_pickup_target(tank)
 		if(tank.loc != bot.owner)
 			bot_log(bot, "couldn't get [tank] into my hands to refill it")
 			return GOAL_STEP_FAIL
@@ -509,7 +547,7 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	// Fill it up, as a player does: until it's back to full, or the canister stops pushing any more in (it only fills to
 	// about its own pressure). Waiting for a fixed target the canister couldn't reach kept the bot there forever.
 	var/pressure = tank.air_contents.return_pressure()
-	if(pressure < bot.internals_tank_max_pressure_seen)
+	if(pressure < (goal.fill_to || bot.internals_tank_max_pressure_seen))
 		if(pressure > goal.last_pressure + 1)
 			goal.last_pressure = pressure
 			goal.last_progress_time = world.time
@@ -669,6 +707,32 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	// air only this cold. In Bot Shift night5 run9 the station's air went to 258 K, two under the lungs' first cold level, and bots with
 	// their valves open gave up 118 trips for air in one shift.
 	return kit == "mask" || (!kit && turf_air_just_cold(get_turf(A)))
+
+/// Another tank on it (worn or held, where the valve's in reach) with air enough to breathe from while `tank` fills: the fullest. Null if none.
+/datum/bot_brain/proc/other_tank_to_breathe(obj/item/tank/internals/tank)
+	var/obj/item/tank/internals/best
+	for(var/obj/item/tank/internals/T in owner)
+		if(T != tank && bot_tank_breathable(T) && bot_tank_room_pressure(T) > BOT_OWN_AIR_KPA && (!best || bot_tank_air(T) > bot_tank_air(best)))
+			best = T
+	return best
+
+/datum/bot_brain
+	/// Oxygen canisters it has seen off the station's level, on the ruins (weakref -> the tile it saw it on). find_oxygen_canister() only
+	/// counts the ones out there it knows of.
+	var/list/ruin_air_seen
+
+/// Off the station's level, the oxygen canisters in sight are noted. Called with each glance round (glance_at_items(), bot_knowledge.dm).
+/datum/bot_brain/proc/note_ruin_air(range)
+	var/turf/here = get_turf(owner)
+	if(!here || gym_run || is_station_level(here.z) || is_mining_level(here.z))
+		return
+	for(var/obj/machinery/portable_atmospherics/canister/oxygen/C in view(range, owner))
+		var/datum/weakref/W = WEAKREF(C)
+		var/turf/T = get_turf(C)
+		if(LAZYACCESS(ruin_air_seen, W) == T)
+			continue
+		LAZYSET(ruin_air_seen, W, T)
+		bot_log(src, "noted [C] at [bot_coord(T)] ([get_area_name(T, TRUE)]) - air out here")
 
 /// Could this bot breathe the air on T without coming to harm? Oxygen, plasma, CO2 and temperature against
 /// its own lungs' limits, the ones check_breath() (lungs.dm) goes by. `margin`: well inside them (air_trouble()).

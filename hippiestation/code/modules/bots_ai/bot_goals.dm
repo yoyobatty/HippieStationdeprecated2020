@@ -1015,6 +1015,10 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 		fauna_stopped_walk_at = -1 MINUTES
 		bot_log(src, "on with the walk to [current_goal.target] after the beast")
 		return
+	// The walk it tried can drop the goal. A miner fighting a legion on its way to the shuttle had it go, and this read a goal that was gone
+	// (Bot Shift n1213d run4, Blake Ferreira).
+	if(!current_goal)
+		return
 	bot_log(src, "[current_goal.type] has stalled with nothing walking it - counting that step as failed")
 	stop_pursuit()
 	advance_goal_step(FALSE)

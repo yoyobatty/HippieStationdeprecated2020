@@ -104,6 +104,7 @@ GLOBAL_VAR_INIT(bot_glance_most, 0)
 			loose_contraband = WEAKREF(I) //a traitor's kit lying about: kept by the kinds that would (pocket_loose_contraband(), bot_playstyles.dm)
 	if(looked > GLOB.bot_glance_most)
 		GLOB.bot_glance_most = looked
+	note_ruin_air(BOT_SIGHT_RANGE)
 
 /// What's inside something it has opened or is going through
 /datum/bot_brain/proc/look_inside(atom/container)

@@ -1152,3 +1152,46 @@
 		fail_reason = "the call never got out over the radio (its headset's channels: [istype(R) ? english_list(R.channels) : "no headset"])"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+/// Bot Shift n1213d run12: Perry Nakata, wanted for murder, on 5 health with nothing in his hands, was shut in the execution room behind
+/// glass. Two officers held their distance from him for 3 minutes, waiting for a shot through the glass, till the arrest ran out.
+/datum/bot_scenario/bm5sec_murderer_nearly_dead
+	name = "security: a murder suspect who's empty-handed and nearly dead gets walked up to and cuffed"
+	desc = "An officer with cuffs and no gun, and somebody wanted for murder five tiles off, on 10 health with nothing in their hands. It goes up to them and cuffs them, without waiting at a distance for the others."
+	job = "Security Officer"
+	kit_backpack = list(/obj/item/restraints/handcuffs)
+	time_limit = 30 SECONDS
+	layout = list(
+		"#########",
+		"#B.....C#",
+		"#########")
+	var/mob/living/carbon/human/suspect
+
+/datum/bot_scenario/bm5sec_murderer_nearly_dead/post_spawn()
+	for(var/obj/item/gun/G in bot.GetAllContents())
+		qdel(G)
+	suspect = stand_in(first_marker("C"), "Wes Walledin")
+	suspect.adjustToxLoss(90) //no limb holds more than its share of brute or burn
+	log_line("suspect on [suspect.health] health")
+	brain.file_crime(suspect, "Murder", "Killed somebody in the bar.", BOT_CRIME_MURDER)
+
+/datum/bot_scenario/bm5sec_murderer_nearly_dead/make_goal()
+	brain.begin_arrest(suspect)
+	return null
+
+/datum/bot_scenario/bm5sec_murderer_nearly_dead/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(QDELETED(suspect) || suspect.stat == DEAD)
+		fail_reason = "the suspect died"
+		return BOT_GYM_FAIL
+	return suspect.handcuffed ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/bm5sec_murderer_nearly_dead/on_timeout()
+	fail_reason = "never cuffed them: [get_dist(bot, suspect)] tiles off, [brain.state == BOT_STATE_ARREST ? "still on the arrest" : "off the arrest"]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/bm5sec_murderer_nearly_dead/release_run()
+	qdel(suspect)
+	suspect = null
+	. = ..()

@@ -57,6 +57,11 @@
 		return TRUE
 	if(bot_armed_and_dangerous(S))
 		return TRUE
+	// Wanted for murder but empty-handed and nearly dead, they get walked up to and cuffed. Two officers held their distance from a traitor
+	// on 5 health with nothing in his hands, shut in the execution room behind glass they couldn't shoot through, for 3 minutes (Bot Shift
+	// n1213d run12, Perry Nakata).
+	if(!S.get_active_held_item() && !S.get_inactive_held_item() && S.health < S.maxHealth * 0.25)
+		return FALSE
 	var/datum/bot_wanted/W = bot_get_wanted_entry(S)
 	return W?.severity >= BOT_CRIME_MURDER
 

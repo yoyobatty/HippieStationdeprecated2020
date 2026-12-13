@@ -452,3 +452,161 @@
 		fail_reason = "opened [low] at [round(low.air_contents.return_pressure())] kPa with [full] in the bag"
 		return BOT_GYM_FAIL
 	return ..()
+
+/// Bot Shift n1213b run7, Robin Castellanos: an engineer went out to a ruin on one emergency tank and ran it dry out there.
+/datum/bot_scenario/trip_air
+	name = "space trip: before going out it tops up its tank and gets a full spare"
+	desc = "An engineer with one emergency tank at 40% and no other. An oxygen canister and a full emergency tank on the floor. Before a trip out it fills its tank back up and takes the spare: two full tanks on it."
+	job = "Station Engineer"
+	layout = list(
+		"########",
+		"#B..Q.O#",
+		"########")
+	time_limit = 60 SECONDS
+	var/obj/machinery/portable_atmospherics/canister/oxygen/canister
+
+/datum/bot_scenario/trip_air/setup()
+	canister = new(first_marker("O"))
+	canister.air_contents.moles[/datum/gas/oxygen] = 4000 * canister.air_contents.volume / (R_IDEAL_GAS_EQUATION * canister.air_contents.temperature)
+	placed["O"] = list(canister)
+	place("Q", new /obj/item/tank/internals/emergency_oxygen(first_marker("Q")))
+
+/datum/bot_scenario/trip_air/post_spawn()
+	for(var/obj/item/tank/internals/T in bot.GetAllContents())
+		qdel(T)
+	qdel(bot.l_store)
+	var/obj/item/tank/internals/emergency_oxygen/tank = new(bot)
+	tank.air_contents.moles[/datum/gas/oxygen] *= 0.4
+	if(!bot.equip_to_slot_if_possible(tank, ITEM_SLOT_LPOCKET, FALSE, TRUE, TRUE))
+		fail_reason = "the test isn't testing: the tank wouldn't go in a pocket"
+
+/datum/bot_scenario/trip_air/make_goal()
+	return null
+
+/datum/bot_scenario/trip_air/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(!hascall(brain, "air_for_the_trip"))
+		fail_reason = "nothing sees to the air before a trip on this build"
+		return BOT_GYM_FAIL
+	var/full = 0
+	for(var/obj/item/tank/internals/T in bot.GetAllContents())
+		if(bot_tank_breathable(T) && bot_tank_room_pressure(T) >= bot_tank_full_kpa(T.type) * 0.9)
+			full++
+	if(full >= 2)
+		return BOT_GYM_PASS
+	if(!brain.current_goal)
+		call(brain, "air_for_the_trip")()
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/trip_air/on_timeout()
+	var/list/tanks = list()
+	for(var/obj/item/tank/internals/T in bot.GetAllContents())
+		tanks += "[T] [round(bot_tank_room_pressure(T))] kPa in [T.loc]"
+	fail_reason = "timed out with [english_list(tanks, "no tanks")]"
+	return BOT_GYM_FAIL
+
+/// The backpack's left in EVA for the jetpack (jetpack_on, goals/space_ruins.dm), and a spare in it went with it.
+/datum/bot_scenario/trip_spare_out_of_bag
+	name = "space trip: taking the jetpack, the spare tank comes out of the bag onto it"
+	desc = "Suited, a tank in the suit's storage, a full emergency tank in its backpack and its belt and pockets empty. Before the bag comes off, the spare goes on its belt or in a pocket."
+	job = "Station Engineer"
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	time_limit = 5 SECONDS
+	var/obj/item/tank/internals/emergency_oxygen/spare
+	var/asked = FALSE
+
+/datum/bot_scenario/trip_spare_out_of_bag/post_spawn()
+	for(var/obj/item/tank/internals/T in bot.GetAllContents())
+		qdel(T)
+	qdel(bot.belt)
+	qdel(bot.l_store)
+	qdel(bot.r_store)
+	qdel(bot.head)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space(bot), ITEM_SLOT_HEAD)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/emergency_oxygen(bot), ITEM_SLOT_SUITSTORE)
+	spare = new(bot)
+	if(!bot.back || !SEND_SIGNAL(bot.back, COMSIG_TRY_STORAGE_INSERT, spare, bot, TRUE))
+		fail_reason = "the test isn't testing: no spare in the bag"
+
+/datum/bot_scenario/trip_spare_out_of_bag/make_goal()
+	return null
+
+/datum/bot_scenario/trip_spare_out_of_bag/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(asked)
+		return BOT_GYM_PENDING
+	asked = TRUE
+	if(!hascall(brain, "spare_out_of_bag"))
+		fail_reason = "the spare stays in the bag on this build"
+		return BOT_GYM_FAIL
+	call(brain, "spare_out_of_bag")()
+	if(spare.loc == bot && !bot.is_holding(spare))
+		return BOT_GYM_PASS
+	fail_reason = "the spare's in [spare.loc]"
+	return BOT_GYM_FAIL
+
+/// Out on a ruin with no air, a player fills one tank at the canister while breathing from the other.
+/datum/bot_scenario/refill_internals/airless_spare
+	name = "survival: at a canister in a room with no air, it breathes from its spare while its tank fills"
+	desc = "Suited in a room with no air. Its tank's at 30% and a spare at 60% is in its pocket, and there's an oxygen canister. It switches over to the spare, fills the first tank at the canister and keeps it, never a breath short."
+	layout = list(
+		"#######",
+		"#vBvvO#",
+		"#######")
+	var/obj/item/tank/internals/emergency_oxygen/spare
+
+/datum/bot_scenario/refill_internals/airless_spare/setup()
+	. = ..()
+	for(var/turf/open/F in arena_area)
+		F.air.parse_gas_string("TEMP=2.7")
+		F.update_visuals()
+
+/datum/bot_scenario/refill_internals/airless_spare/post_spawn()
+	. = ..()
+	qdel(bot.head)
+	qdel(bot.l_store)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space(bot), ITEM_SLOT_HEAD)
+	spare = new(bot)
+	spare.air_contents.moles[/datum/gas/oxygen] *= 0.6
+	if(!bot.equip_to_slot_if_possible(spare, ITEM_SLOT_LPOCKET, FALSE, TRUE, TRUE))
+		fail_reason = "the test isn't testing: the spare wouldn't go in a pocket"
+	if(tank.loc != bot)
+		fail_reason = "the test isn't testing: no tank on its belt"
+
+/datum/bot_scenario/refill_internals/airless_spare/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(bot.getOxyLoss() > 20)
+		fail_reason = "went short of breath (oxy [round(bot.getOxyLoss())]), breathing from [bot.internal || "nothing"]"
+		return BOT_GYM_FAIL
+	if(tank.loc == bot && !canister.holding && tank.air_contents.return_pressure() >= fill_target)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Bot Shift n1213e: every bot that got a spare for its trip had its pockets full and left the spare in the bag in EVA (Terry Mwangi run1,
+/// Ray Dubois and Nico Faulkner run5).
+/datum/bot_scenario/trip_spare_out_of_bag/full_pockets
+	name = "space trip: with its pockets full, something from a pocket goes in the bag to make room for the spare"
+	desc = "As before, but a flashlight and a pen fill its pockets and a toolbelt is on its belt. A pocket's emptied into the bag and the spare goes in it."
+	var/obj/item/flashlight/light
+
+/datum/bot_scenario/trip_spare_out_of_bag/full_pockets/post_spawn()
+	. = ..()
+	bot.equip_to_slot_or_del(new /obj/item/storage/belt/utility/full(bot), ITEM_SLOT_BELT)
+	light = new(bot)
+	bot.equip_to_slot_or_del(light, ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+	if(!bot.l_store || !bot.r_store || !bot.belt)
+		fail_reason = "the test isn't testing: pockets and belt not full"
+
+/datum/bot_scenario/trip_spare_out_of_bag/full_pockets/check()
+	. = ..()
+	if(. == BOT_GYM_PASS && !(light in bot.back?.GetAllContents()) && !(bot.r_store != spare && bot.l_store != spare))
+		log_line("the flashlight's in [light.loc]")
