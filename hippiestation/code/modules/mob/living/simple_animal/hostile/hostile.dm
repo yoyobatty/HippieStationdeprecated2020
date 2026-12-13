@@ -7,3 +7,7 @@
 			if(O.combat_circuits)
 				return TRUE
 	return ..()
+
+// Bubblegum's hallucinations have a null loot list. Six of them died in the hierophant's arena in one Bot Shift, a drop_loot() runtime each.
+/mob/living/simple_animal/hostile/megafauna/bubblegum/hallucination/drop_loot()
+	return

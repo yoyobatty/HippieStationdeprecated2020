@@ -522,6 +522,437 @@
 		qdel(goliath)
 	return ..()
 
+/// Ash Kowalski's death (Bot Shift batch real_b97_hierophant run3): she ran ten tiles from the colossus, went back to digging twenty tiles
+/// from it, and it walked over and shot her dead. Run by name: tools/bot_gym/run_bot_gym.sh "a colossus after it" 1
+/datum/bot_scenario/mining/boss_at_heels
+	name = "miner: a colossus after it fourteen tiles off, it doesn't walk off to the rock face"
+	desc = "A miner with its accelerator, a seam behind rock, and a colossus fourteen tiles off that's after it. For six seconds it doesn't set off for the rock. With the colossus gone it digs out the ore."
+	kit_backpack = list(/obj/item/t_scanner/adv_mining_scanner/lesser, /obj/item/gun/energy/kinetic_accelerator)
+	layout = list(
+		"#########################",
+		"#C.............B.....RRR#",
+		"#....................ROR#",
+		"#....................RRR#",
+		"#########################")
+	var/mob/living/simple_animal/hostile/megafauna/colossus/boss
+	var/gone_at = 0
+
+/datum/bot_scenario/mining/boss_at_heels/post_spawn()
+	..()
+	boss = new(first_marker("C"))
+	boss.toggle_ai(AI_OFF)
+	boss.target = bot
+	gone_at = world.time + 6 SECONDS
+
+/datum/bot_scenario/mining/boss_at_heels/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!QDELETED(boss))
+		if(istype(brain.current_goal, /datum/bot_goal/mine_ore) && brain.current_goal.target)
+			fail_reason = "set off for the rock at [bot_coord(get_turf(brain.current_goal.target))] with the colossus after it, [get_dist(bot, boss)] tiles off"
+			return BOT_GYM_FAIL
+		if(world.time < gone_at)
+			return BOT_GYM_PENDING
+		log_line("didn't go for the rock with the colossus after it; the colossus goes")
+		QDEL_NULL(boss)
+		return BOT_GYM_PENDING
+	if(!brain.current_goal)
+		brain.assign_goal(new /datum/bot_goal/mine_ore())
+	return brain.ore_in_satchel() ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/boss_at_heels/release_run()
+	if(!QDELETED(boss))
+		qdel(boss)
+	return ..()
+
+/// The same death: run from the colossus, the run ended out of its reach and that was it. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "keeps running from a colossus" 1
+/datum/bot_scenario/mining/boss_run_on
+	name = "miner: keeps running from a colossus that's still after it once the first run's done"
+	desc = "A colossus five tiles off is after the miner, which runs from it. With the run over and the colossus still after it, it runs again."
+	time_limit = 30 SECONDS
+	layout = list(
+		"#########################################",
+		"#.......................................#",
+		"#...C....B..............................#",
+		"#.......................................#",
+		"#########################################")
+	var/mob/living/simple_animal/hostile/megafauna/colossus/boss
+	var/datum/bot_goal/run_from/first_run
+	var/started = FALSE
+
+/datum/bot_scenario/mining/boss_run_on/make_goal()
+	return null
+
+/datum/bot_scenario/mining/boss_run_on/post_spawn()
+	..()
+	boss = new(first_marker("C"))
+	boss.toggle_ai(AI_OFF)
+	boss.target = bot
+
+/datum/bot_scenario/mining/boss_run_on/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!started)
+		started = TRUE
+		brain.run_from(boss, "the colossus is on me")
+		first_run = brain.current_goal
+		if(!istype(first_run))
+			fail_reason = "didn't run from the colossus at all"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PENDING
+	var/datum/bot_goal/run_from/now = brain.current_goal
+	if(istype(now) && now != first_run)
+		log_line("ran again, [get_dist(bot, boss)] tiles from the colossus")
+		return BOT_GYM_PASS
+	if(brain.current_goal != first_run && !brain.goal_chain_pending && world.time > start_time + 3 SECONDS)
+		fail_reason = "the run over [get_dist(bot, boss)] tiles from the colossus, still after it, and it stopped there"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// Max Adeyemi's and Kit Brannigan's deaths (Bot Shift batch real_b106_hierophant run3): each had a jaunter in the bag, ran from the colossus
+/// on foot and was shot down. Run by name: tools/bot_gym/run_bot_gym.sh "jaunter in its bag, it jaunts" 1
+/datum/bot_scenario/mining/boss_run_on/jaunter
+	name = "miner: shot by a colossus with a jaunter in its bag, it jaunts away from it"
+	desc = "As the run case, a wormhole jaunter in the miner's bag. Shot by the colossus, it uses the jaunter and doesn't run."
+	kit_backpack = list(/obj/item/t_scanner/adv_mining_scanner/lesser, /obj/item/wormhole_jaunter/bot_gym)
+
+/datum/bot_scenario/mining/boss_run_on/jaunter/post_spawn()
+	..()
+	// The wormhole opens on the arena's far end, not nowhere
+	for(var/obj/item/wormhole_jaunter/bot_gym/J in bot.GetAllContents())
+		J.gym_far = locate(boss.x + 30, boss.y, boss.z)
+
+/datum/bot_scenario/mining/boss_run_on/jaunter/release_run()
+	for(var/obj/effect/portal/jaunt_tunnel/T in range(3, bot))
+		qdel(T)
+	return ..()
+
+/datum/bot_scenario/mining/boss_run_on/jaunter/check()
+	if(bot_transcript_said("jaunting out:"))
+		return BOT_GYM_PASS
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!started)
+		started = TRUE
+		brain.on_attacked(boss, "shot", null)
+		return BOT_GYM_PENDING
+	if(istype(brain.current_goal, /datum/bot_goal/run_from))
+		fail_reason = "ran from the colossus on foot with a jaunter in its bag"
+		return BOT_GYM_FAIL
+	if(world.time > start_time + 5 SECONDS)
+		fail_reason = "never used the jaunter"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// Ollie Strand's death (Bot Shift batch real_b106_miner run4): a goliath knocked his pick and accelerator out of his hands, and he walked off
+/// to the outpost for another pick with his own at his feet. Run by name: tools/bot_gym/run_bot_gym.sh "its own pick at its feet" 1
+/datum/bot_scenario/mining/pick_at_feet
+	name = "miner: after a pick out on the rock with its own pick at its feet, it takes that one"
+	desc = "A miner with no pick out in the open, a compact pickaxe on its tile, sent for a pick the way a miner on Lavaland is (one under a roof). It picks up the one at its feet."
+	kit_hands = list()
+	time_limit = 10 SECONDS
+	layout = list(
+		"###########",
+		"#....B....#",
+		"###########")
+
+/datum/bot_scenario/mining/pick_at_feet/setup()
+	..()
+	new /obj/item/pickaxe/mini(first_marker("B"))
+
+/datum/bot_scenario/mining/pick_at_feet/make_goal()
+	var/datum/bot_goal/acquire_item_type/fetch = new()
+	fetch.item_type = /obj/item/pickaxe
+	fetch.lawful = TRUE
+	fetch.under_a_roof = TRUE
+	return fetch
+
+/datum/bot_scenario/mining/pick_at_feet/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(brain.find_carried_tool(/obj/item/pickaxe))
+		return BOT_GYM_PASS
+	if(world.time > start_time + 2 SECONDS && !istype(brain.current_goal, /datum/bot_goal/acquire_item_type))
+		fail_reason = "didn't take the pick at its feet"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// Avery Solano's death (Bot Shift batch real_b109_drake run4): she caught fire digging, and the roll and the burnt jumpsuit left her pick, her
+/// tank, her webbing and her PDA with her ID in it on the floor. She took the tank back and walked off, and with no ID the outpost's doors
+/// wouldn't open to her in the ash storm. Run by name: tools/bot_gym/run_bot_gym.sh "jumpsuit burns off as it digs" 3
+/datum/bot_scenario/mining/burnt_off
+	name = "miner: its jumpsuit burns off as it digs, it picks its PDA back up before it goes on"
+	desc = "A miner digging at a seam, pick in one hand and its tank in the other, its PDA with its ID in it and a webbing on. It catches fire, rolls, and the jumpsuit burns away: everything falls. It picks up the PDA before it leaves the spot."
+	kit_hands = list(/obj/item/pickaxe, /obj/item/tank/internals/oxygen)
+	time_limit = 30 SECONDS
+	layout = list(
+		"###############",
+		"#.B.RRR.......#",
+		"#...ROR.......#",
+		"#...RRR.......#",
+		"###############")
+	var/obj/item/pda/pda
+	var/obj/item/storage/belt/webbing
+	var/obj/item/pickaxe/pick
+	var/turf/fell_at
+	var/lit = FALSE
+	/// Once it has the PDA, a few seconds more for the rest before it's judged
+	var/pda_at = 0
+
+/datum/bot_scenario/mining/burnt_off/post_spawn()
+	..()
+	var/obj/item/card/id/C = new(bot)
+	C.registered_name = bot.real_name
+	C.access = list(ACCESS_MINING)
+	pda = new /obj/item/pda/shaftminer(bot)
+	C.forceMove(pda)
+	pda.id = C
+	qdel(bot.wear_id)
+	bot.equip_to_slot_or_del(pda, ITEM_SLOT_ID)
+	qdel(bot.belt)
+	webbing = new /obj/item/storage/belt/mining(bot)
+	bot.equip_to_slot_or_del(webbing, ITEM_SLOT_BELT)
+	pick = locate() in bot.held_items
+
+/datum/bot_scenario/mining/burnt_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!fell_at)
+		if(world.time < start_time + 3 SECONDS)
+			return BOT_GYM_PENDING
+		if(!bot.on_fire && !lit)
+			lit = TRUE
+			bot.adjust_fire_stacks(2)
+			bot.IgniteMob()
+			log_line("on fire at [bot_coord(get_turf(bot))]")
+		// The roll drops what's in its hands, and then the jumpsuit burns away (in that order in Avery's log)
+		if(length(bot.get_empty_held_indexes()) < 2)
+			if(world.time > start_time + 15 SECONDS)
+				fail_reason = "SETUP: its hands never emptied in the roll"
+				return BOT_GYM_FAIL
+			return BOT_GYM_PENDING
+		fell_at = get_turf(bot)
+		qdel(bot.w_uniform)
+		log_line("rolled and the jumpsuit burnt away at [bot_coord(fell_at)]: PDA [bot_coord(get_turf(pda))], webbing [bot_coord(get_turf(webbing))], pick [bot_coord(get_turf(pick))]")
+		return BOT_GYM_PENDING
+	// The PDA, with the ID the outpost's doors read. With no jumpsuit the card's kept in hand (keeps_card_in_hand()), and the tank it
+	// breathes from takes the other: the pick and the webbing don't always fit. A miner with no pick heads back up for one.
+	var/list/contents = bot.GetAllContents()
+	if(pda in contents)
+		if(!pda_at)
+			pda_at = world.time + 5 SECONDS
+		if(world.time < pda_at)
+			return BOT_GYM_PENDING
+		log_line("has its PDA again, [get_dist(bot, fell_at)] tiles from where it fell; pick [(pick in contents) ? "too" : "left"], webbing [(webbing in contents) ? "too" : "left"]")
+		return BOT_GYM_PASS
+	if(get_dist(bot, fell_at) > 4 || world.time > start_time + 25 SECONDS)
+		fail_reason = "left its PDA at [bot_coord(fell_at)], now at [bot_coord(get_turf(bot))]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// Sam Delacroix's death (Bot Shift batch real_b113_drake run1): his jumpsuit burnt off on the way to a ruin and his PDA, webbing and GPS
+/// fell where he rolled. The walk went on, and the PDA's turn on the pick-up list came after he was out of reach of it. With no ID the
+/// outpost stayed shut to him and the next ash storm killed him. Run by name: tools/bot_gym/run_bot_gym.sh "burns off on its way" 3
+/datum/bot_scenario/mining/burnt_off/on_the_way
+	name = "miner: its jumpsuit burns off on its way somewhere, it picks its PDA back up before it walks on"
+	desc = "As the digging case, with the miner walking across the open ground to a spot forty tiles off. It catches fire on the way, rolls, and the jumpsuit burns away. It takes the PDA back before it walks on."
+	layout = list(
+		"############################################",
+		"#..........................................#",
+		"#B........................................T#",
+		"#..........................................#",
+		"############################################")
+
+/datum/bot_scenario/mining/burnt_off/on_the_way/make_goal()
+	return new /datum/bot_goal/trek_to(first_marker("T"))
+
+/// Reese Tanaka's death (Bot Shift batch real_b109_colossus run1): sick with a flesh-eating virus, he was taking his ore box up to the
+/// shuttle when mind_injuries() (goals/self_heal.dm) dropped it for him to see to himself. He had nothing to use, and died in the outpost.
+/// Run by name: tools/bot_gym/run_bot_gym.sh "nothing to treat with, it keeps on taking" 3
+/datum/bot_scenario/mining/hurt_trip_up
+	name = "miner: badly hurt on Lavaland with nothing to treat with, it keeps on taking its ore box up"
+	desc = "A miner at 40 health on Lavaland with nothing on it to treat itself with, partway through hauling its ore box up to the shuttle. The trip up is how it gets to Medbay, and it keeps on with it."
+	lavaland_stand_in = TRUE
+	time_limit = 10 SECONDS
+	layout = list(
+		"#########",
+		"#B.o...z#",
+		"#########")
+	var/datum/bot_goal/haul_ore_box/haul
+
+/datum/bot_scenario/mining/hurt_trip_up/make_goal()
+	return null
+
+/datum/bot_scenario/mining/hurt_trip_up/post_spawn()
+	..()
+	brain.gym_scripted = FALSE
+	bot.adjustBruteLoss(60)
+
+/datum/bot_scenario/mining/hurt_trip_up/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!haul)
+		haul = new(new /obj/structure/ore_box(first_marker("o")), first_marker("z"))
+		brain.current_goal = haul
+		brain.state = BOT_STATE_GOAL
+		log_line("hauling its ore box up at [round(bot.health)] health")
+	if(brain.current_goal != haul)
+		fail_reason = "dropped the trip up for [brain.current_goal ? brain.current_goal.type : "nothing"] at [round(bot.health)] health"
+		return BOT_GYM_FAIL
+	if(world.time > start_time + 3 SECONDS)
+		return BOT_GYM_PASS
+	brain.next_injury_look = 0
+	brain.mind_injuries()
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/hurt_trip_up/release_run()
+	if(brain?.current_goal == haul)
+		brain.current_goal = null
+		brain.state = BOT_STATE_WANDER
+	..()
+
+/// Jo Sandoval's and Corey Ishikawa's deaths (Bot Shift batch real_b110_bubblegum run3): bubblegum went after a hunter a few tiles from
+/// where they were digging, and its charges went through them. Each died in one hit, Corey with a jaunter in his bag. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "a boss fighting somebody else close by" 3
+/datum/bot_scenario/mining/boss_fighting_by
+	name = "miner: a boss fighting somebody else close by, it jaunts out of its way"
+	desc = "A miner digging, a jaunter in its bag, and bubblegum six tiles off after a hunter on its far side (its AI off, so the fight stays put). It isn't after the miner, but its charges go through whoever's in the way. The miner jaunts out."
+	kit_backpack = list(/obj/item/t_scanner/adv_mining_scanner/lesser, /obj/item/wormhole_jaunter/bot_gym)
+	time_limit = 15 SECONDS
+	layout = list(
+		"########################################",
+		"#.....................RRR.B.....b...H..#",
+		"#.....................ROR..............#",
+		"#.....................RRR..............#",
+		"#......................................#",
+		"########################################")
+	var/mob/living/simple_animal/hostile/megafauna/boss
+
+/datum/bot_scenario/mining/boss_fighting_by/post_spawn()
+	..()
+	boss = new /mob/living/simple_animal/hostile/megafauna/bubblegum/gym(first_marker("b"))
+	boss.toggle_ai(AI_OFF)
+	boss.target = stand_in(first_marker("H"), "Hunter Stand-in")
+	var/obj/item/wormhole_jaunter/bot_gym/J = locate() in bot.GetAllContents()
+	if(J)
+		J.gym_far = locate(bot.x - 30, bot.y, bot.z)
+
+/datum/bot_scenario/mining/boss_fighting_by/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "jaunting out:"))
+			return BOT_GYM_PASS
+	if(world.time > start_time + 8 SECONDS)
+		fail_reason = "still [get_dist(bot, boss)] tiles from the fight at [bot_coord(get_turf(bot))], doing [brain.current_goal ? brain.current_goal.type : "nothing"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/boss_fighting_by/release_run()
+	if(!QDELETED(boss))
+		qdel(boss)
+	for(var/obj/effect/portal/jaunt_tunnel/T in range(3, first_marker("B")))
+		qdel(T)
+	..()
+
+/// With no jaunter: it runs.
+/datum/bot_scenario/mining/boss_fighting_by/on_foot
+	name = "miner: a boss fighting somebody else close by, no jaunter, it runs out of its way"
+	desc = "As the jaunter case, with no jaunter. It runs."
+	kit_backpack = list(/obj/item/t_scanner/adv_mining_scanner/lesser)
+
+/datum/bot_scenario/mining/boss_fighting_by/on_foot/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(istype(brain.current_goal, /datum/bot_goal/run_from))
+		log_line("running from [boss] at [get_dist(bot, boss)] tiles")
+		return BOT_GYM_PASS
+	if(world.time > start_time + 8 SECONDS)
+		fail_reason = "still [get_dist(bot, boss)] tiles from the fight at [bot_coord(get_turf(bot))], doing [brain.current_goal ? brain.current_goal.type : "nothing"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// Jean Kovac's death (Bot Shift batch real_b110_colossus run3): wandering through the golem ship, she stood in its airlock, stepped out of
+/// the doorway the way a bot does when it's stood still (idle_fidget(), bot_human.dm), and the step was on to the lava. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "stood in a doorway with lava on one side" 3
+/datum/bot_scenario/mining/doorway_lava
+	name = "miner: stood in a doorway with lava on one side, it steps out on the floor side"
+	desc = "A miner stood still in an open airlock, lava on one side of it and floor on the other. Getting out of the doorway, it steps on to the floor."
+	time_limit = 10 SECONDS
+	layout = list(
+		"#####",
+		"#.Bl#",
+		"#####")
+
+/datum/bot_scenario/mining/doorway_lava/make_goal()
+	return null
+
+/datum/bot_scenario/mining/doorway_lava/setup()
+	..()
+	var/obj/machinery/door/airlock/external/A = new(first_marker("B"))
+	A.open()
+
+/datum/bot_scenario/mining/doorway_lava/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/here = get_turf(bot)
+	if(istype(here, /turf/open/lava))
+		fail_reason = "stepped out of the doorway on to the lava"
+		return BOT_GYM_FAIL
+	if(here != first_marker("B"))
+		log_line("stepped out of the doorway to [bot_coord(here)]")
+		return BOT_GYM_PASS
+	if(world.time > start_time + 1 SECONDS)
+		brain.idle_fidget()
+	return BOT_GYM_PENDING
+
+/// Emery Haldane's death (Bot Shift batch real_b97_drake run1): she'd seen the hierophant three tiles off, went back to digging five tiles
+/// from it, and its walls shut her in and burnt her to death. Run by name: tools/bot_gym/run_bot_gym.sh "rock near a boss" 1
+/datum/bot_scenario/mining/rock_near_boss
+	name = "miner: rock near a boss it knows of isn't where it goes digging, it goes to the rock further off"
+	desc = "Rock either side of the miner: the nearer lot seven tiles from a colossus it has seen (its AI off), the other well clear of it. It sets off for the far rock."
+	kit_backpack = list(/obj/item/t_scanner/adv_mining_scanner/lesser, /obj/item/gun/energy/kinetic_accelerator)
+	time_limit = 20 SECONDS
+	layout = list(
+		"#####################################",
+		"#RRR....C.......B...............RRR#",
+		"#ROR............................ROR#",
+		"#RRR............................RRR#",
+		"#####################################")
+	var/mob/living/simple_animal/hostile/megafauna/colossus/boss
+
+/datum/bot_scenario/mining/rock_near_boss/post_spawn()
+	..()
+	boss = new(first_marker("C"))
+	boss.toggle_ai(AI_OFF)
+	LAZYSET(brain.megafauna_seen, REF(boss), list(get_turf(boss), world.time))
+
+/datum/bot_scenario/mining/rock_near_boss/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_goal/mine_ore/dig = brain.current_goal
+	if(!istype(dig) || !dig.target)
+		if(!brain.current_goal)
+			brain.assign_goal(new /datum/bot_goal/mine_ore())
+		return BOT_GYM_PENDING
+	var/turf/face = get_turf(dig.target)
+	if(get_dist(face, boss) <= 12)
+		fail_reason = "set off for the rock at [bot_coord(face)], [get_dist(face, boss)] tiles from the colossus"
+		return BOT_GYM_FAIL
+	log_line("set off for the rock at [bot_coord(face)], [get_dist(face, boss)] tiles from the colossus")
+	return BOT_GYM_PASS
+
+/datum/bot_scenario/mining/rock_near_boss/release_run()
+	if(!QDELETED(boss))
+		qdel(boss)
+	return ..()
+
+/datum/bot_scenario/mining/boss_run_on/release_run()
+	if(!QDELETED(boss))
+		qdel(boss)
+	return ..()
+
 /datum/bot_scenario/mining/corner
 	name = "miner's tunnel to a seam off to one side can be walked back out of"
 	time_limit = 90 SECONDS
@@ -2056,6 +2487,114 @@
 	if(bot.Adjacent(vendor) && istype(brain.current_goal, /datum/bot_goal/buy_mining_gear))
 		brain.next_shut_in_look = 0
 	return BOT_GYM_PENDING
+
+/// Alex Reyes's death (Bot Shift batch real_b89_hierophant run2): its card came out of the PDA it wore for the vendor, the PDA took it straight
+/// back between the clicks, the buy failed and it went down to Lavaland with no jaunter. Run by name: tools/bot_gym/run_bot_gym.sh "card stays out" 1
+/datum/bot_scenario/vendor_shut_in/pda
+	name = "miner: buying at the vendor with its card in the PDA it wears, the card stays out till it's bought"
+	desc = "A miner at the equipment vendor with 3,000 points, its card in the PDA on its ID slot, and the look that tucks a card into a PDA due every moment. It takes the card out, buys the scanner and the first-aid kit, and its card goes back after."
+	layout = list(
+		"#######",
+		"#MB...#",
+		"#.....#",
+		"#######")
+	var/bought_scanner = FALSE
+
+/datum/bot_scenario/vendor_shut_in/pda/post_spawn()
+	. = ..()
+	card.mining_points = 3000
+	bot.temporarilyRemoveItemFromInventory(card)
+	var/obj/item/pda/P = new(bot)
+	card.forceMove(P)
+	P.id = card
+	bot.equip_to_slot_or_del(P, ITEM_SLOT_ID)
+
+/datum/bot_scenario/vendor_shut_in/pda/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	brain.next_id_consolidation_check_time = 0
+	for(var/line in transcript)
+		if(findtext(line, "giving up on /datum/bot_goal/buy_mining_gear"))
+			fail_reason = "the buy failed: [card.loc == bot ? "card on it" : "card in [card.loc]"]"
+			return BOT_GYM_FAIL
+	if(!bought_scanner && brain.mining_scan_range() >= 7)
+		bought_scanner = TRUE
+		brain.assign_goal(new /datum/bot_goal/buy_mining_gear(vendor))
+	if(bought_scanner && locate(/obj/item/storage/firstaid/brute) in bot.GetAllContents())
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Skyler Voss's death (Bot Shift batch real_b120_colossus run2): at the vendor with the jaunter it had just bought in one hand and its
+/// accelerator in the other, it set the accelerator down to get its card out, went out to dig without it and was beaten to death by a goliath.
+/datum/bot_scenario/vendor_shut_in/jaunter
+	name = "miner: buying at the vendor with its jaunter and its accelerator in its hands, it keeps hold of the accelerator"
+	desc = "A miner at the equipment vendor with 1,000 points, a jaunter in the hand it's using and its accelerator in the other. The jaunter goes in the bag to free a hand for the card. The accelerator never goes on the floor."
+	layout = list(
+		"#######",
+		"#MB...#",
+		"#.....#",
+		"#######")
+	var/obj/item/gun/energy/kinetic_accelerator/gun
+
+/datum/bot_scenario/vendor_shut_in/jaunter/post_spawn()
+	. = ..()
+	gun = new(get_turf(bot))
+	bot.put_in_hands(gun)
+	var/obj/item/wormhole_jaunter/J = new(get_turf(bot))
+	bot.put_in_hands(J)
+	if(bot.get_active_held_item() != J)
+		bot.swap_hand()
+
+/datum/bot_scenario/vendor_shut_in/jaunter/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("setting the proto-kinetic accelerator down"))
+		fail_reason = "set its accelerator down at the vendor"
+		return BOT_GYM_FAIL
+	if(brain.mining_scan_range() < 7)
+		return BOT_GYM_PENDING
+	if(!(gun in bot.GetAllContents()) || !(locate(/obj/item/wormhole_jaunter) in bot.GetAllContents()))
+		fail_reason = "bought the scanner, but the [(gun in bot.GetAllContents()) ? "jaunter" : "accelerator"]'s not on it"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS
+
+/// The same with its bag full, as Skyler's was: nowhere for either hand's load, so the card would cost the accelerator. It leaves the vendor
+/// be. Run by name: tools/bot_gym/run_bot_gym.sh "its bag full and its jaunter" 3
+/datum/bot_scenario/vendor_shut_in/jaunter/full_bag
+	name = "miner: its bag full and its jaunter and accelerator in its hands, it doesn't set the accelerator down to buy at the vendor"
+	desc = "As the jaunter case with its bag stuffed with fire extinguishers. Getting the card out would put the accelerator on the floor, and what it bought would take that hand. It keeps both and buys nothing."
+	time_limit = 15 SECONDS
+
+/datum/bot_scenario/vendor_shut_in/jaunter/full_bag/post_spawn()
+	. = ..()
+	var/obj/item/storage/pack = bot.back
+	for(var/i in 1 to 40)
+		var/obj/item/I = i <= 20 ? new /obj/item/extinguisher(get_turf(bot)) : new /obj/item/coin/iron(get_turf(bot))
+		if(!pack || !SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, I, null, TRUE, TRUE))
+			qdel(I)
+	if(istype(bot.belt, /obj/item/storage))
+		qdel(bot.belt)
+
+/// Asked the way the mining duty asks it between trips (try_mining_points())
+/datum/bot_scenario/vendor_shut_in/jaunter/full_bag/issue_goal()
+	goal_attempts++
+	if(!brain.try_mining_points())
+		log_line("nothing to do about points (attempt [goal_attempts]/[max_goal_attempts])")
+
+/datum/bot_scenario/vendor_shut_in/jaunter/full_bag/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("setting the proto-kinetic accelerator down"))
+		fail_reason = "set its accelerator down at the vendor"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/vendor_shut_in/jaunter/full_bag/on_timeout()
+	if(!(gun in bot.held_items))
+		fail_reason = "its accelerator's [gun.loc == bot ? "on it" : "at [bot_coord(get_turf(gun))]"], not in its hand"
+		return BOT_GYM_FAIL
+	log_line("kept its accelerator in hand, [card.mining_points] points unspent")
+	return BOT_GYM_PASS
 
 // The first nanites (goals/nanites.dm /datum/bot_duty/nanites/first). Letters: N a nanite chamber, K its console, C a Research Director.
 // The duty is named by text: the build before it has no such type. Run these by name: whether anybody has nanites is station-wide.

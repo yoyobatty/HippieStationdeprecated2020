@@ -352,7 +352,10 @@ GLOBAL_VAR_INIT(bot_telemetry_samples, !(BOT_GYM_PARAMETER in world.params) || (
 	// What hangs off the jumpsuit falls with it (human/inventory.dm), and is gone back for as a thing knocked out of its hand is
 	// (bot_reflexes.dm): a jumpsuit burnt away in a lathe fire took a gym engineer's ID to the floor, and it went on without, no APC and no
 	// door opening to it (night 2026-12-06).
-	var/list/hung = (I == w_uniform && invdrop) ? list(wear_id, belt, r_store, l_store) : null
+	// The suit's storage falls the same way when the suit comes off. A miner swapped its explorer suit for a hardsuit out of a necropolis
+	// chest, the tank it breathed from fell out, and it walked off without it and died in the ash (Bot Shift batch real_b117_bubblegum
+	// run1, Robin Castellanos).
+	var/list/hung = (I == w_uniform && invdrop) ? list(wear_id, belt, r_store, l_store) : (I == wear_suit && invdrop) ? list(s_store) : null
 	. = ..()
 	for(var/obj/item/fell in hung)
 		if(!QDELETED(fell) && isturf(fell.loc) && bot_brain && bot_brain.worth_going_back_for(fell))

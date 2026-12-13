@@ -128,7 +128,12 @@ GLOBAL_VAR(bot_power_out_drill)
 	if(!owner.put_in_hands(card))
 		card.forceMove(owner.drop_location())
 		return null
+	card_out_at = world.time
 	return card
+
+/datum/bot_brain
+	/// When it last took its card out for a machine (card_in_hand())
+	var/card_out_at = -1 MINUTES
 
 /// Back in the PDA it came out of, or on its chest.
 /datum/bot_brain/proc/wear_card(obj/item/card/id/card)

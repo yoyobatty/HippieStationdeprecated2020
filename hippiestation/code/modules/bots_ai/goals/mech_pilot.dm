@@ -363,9 +363,23 @@
 	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/drive_mech_aboard())
 	return list(S)
 
-/// Out of the Ripley wherever it stopped: not left sitting in it.
+/// Out of the Ripley: not left sitting in it, nor the Ripley left in a doorway or a hall a tile wide. The shuttle left as one was driven
+/// into the dock's airlock, its pilot climbed out there, and nobody got past it to the shuttle for the rest of the round (Bot Shift batch
+/// real_b97_drake run1, Jesse Okafor).
 /datum/bot_goal/take_mech_down/on_give_up(datum/bot_brain/bot)
+	var/obj/mecha/working/ripley/M = bot.in_mech()
+	var/turf/T = get_turf(M)
+	if(istype(M) && !bot_aboard_mining_shuttle(M) && ((locate(/obj/machinery/door) in T) || bot_ways_off(T) < 6) && bot_mech_charger_near(M, pilot = bot))
+		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, park_mech_on_charger), M), TRUE)
+		return
 	bot.climb_out_of_mech()
+
+/// The Ripley onto a charger and out of it, after a trip down that didn't happen
+/datum/bot_brain/proc/park_mech_on_charger(obj/mecha/working/ripley/M)
+	if(in_mech() != M)
+		return
+	if(!assign_goal(new /datum/bot_goal/mech_to_charger(M)))
+		climb_out_of_mech()
 
 /datum/bot_goal/take_mech_down/on_success(datum/bot_brain/bot)
 	bot_tally("ripleys taken down to Lavaland")
@@ -396,11 +410,9 @@
 		parking = better
 		return bot.suspend_goal_for(new /datum/bot_goal/walk_up_to(parking)) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 	if(!bot_mining_shuttle_at("mining_home") || ++tries > 3)
-		bot.climb_out_of_mech()
-		return GOAL_STEP_FAIL
+		return GOAL_STEP_FAIL //out of it, or off to a charger in it (on_give_up())
 	parking = bot_shuttle_parking(M)
 	if(!parking)
-		bot.climb_out_of_mech()
 		return GOAL_STEP_FAIL
 	// It's just come in: what was found before it docked (no way aboard, region_floods) is out of date. The mech miner drove for it 46 ms
 	// after it docked, was told there was no way, and gave the trip up (Bot Shift, 2026-11-12).

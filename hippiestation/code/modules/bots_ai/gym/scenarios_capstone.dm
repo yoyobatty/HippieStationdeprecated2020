@@ -120,6 +120,8 @@
 	/// The hierophant's blasts that hit it, already in the log
 	var/list/blasts_logged = list()
 	var/hurt_at_retreat = 0
+	/// The two pens in its webbing
+	var/pen_path = /obj/item/reagent_containers/hypospray/medipen/survival
 
 /datum/bot_scenario/duty/drake_hunt/New()
 	. = ..()
@@ -169,7 +171,7 @@
 		qdel(belt)
 	var/obj/item/storage/belt/mining/webbing = new(bot)
 	for(var/i in 1 to 2)
-		new /obj/item/reagent_containers/hypospray/medipen/survival(webbing)
+		new pen_path(webbing)
 	for(var/i in 1 to cores)
 		var/obj/item/organ/regenerative_core/legion/core = new(webbing)
 		core.preserved()
@@ -334,7 +336,7 @@
 	if(leaves_it)
 		for(var/line in transcript)
 			if(findtext(line, "started on /datum/bot_goal/megafauna_hunt"))
-				fail_reason = "went for the [boss_name] with no cores to come back on"
+				fail_reason = "went for the [boss_name] when it should have left it be"
 				return BOT_GYM_FAIL
 		return world.time > start_time + 40 SECONDS ? BOT_GYM_PASS : BOT_GYM_PENDING
 	for(var/line in transcript)
@@ -525,6 +527,43 @@
 		"#########")
 	var/obj/structure/tank_dispenser/dispenser
 	var/asked = FALSE
+
+/// Kit Brannigan's death (Bot Shift batch real_b97_drake run3): down in the Ripley on an emergency tank, held up by a goliath on the way back
+/// to the shuttle, and choked in the cockpit. Run by name: tools/bot_gym/run_bot_gym.sh "before a trip in the Ripley" 1
+/datum/bot_scenario/tank_from_dispenser/mech_trip
+	name = "miner: before a trip in the Ripley on a full emergency tank, it takes a big oxygen tank from the dispenser"
+	desc = "As the dispenser case, the miner's emergency tank full and the air breathable: getting ready for a trip in the Ripley's open cockpit, it fetches a big tank first."
+	layout = list(
+		"#########",
+		"#B.....q#",
+		"#.......#",
+		"#########")
+
+/datum/bot_scenario/tank_from_dispenser/mech_trip/post_spawn()
+	..()
+	var/obj/item/tank/internals/emergency_oxygen/tank = bot.belt
+	if(istype(tank))
+		tank.air_contents.moles[/datum/gas/oxygen] *= 20 //full again
+
+/datum/bot_scenario/tank_from_dispenser/mech_trip/issue_goal()
+	if(asked || brain.current_goal)
+		return
+	asked = TRUE
+	if(!hascall(brain, "mech_top_up_tank"))
+		log_line("no mech_top_up_tank in this build")
+		return
+	call(brain, "mech_top_up_tank")()
+
+/datum/bot_scenario/tank_from_dispenser/mech_trip/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/item/tank/internals/oxygen/big = brain.eva_tank() //the tank the trip's breathed from
+	if(istype(big) && big.air_contents.return_pressure() > 500)
+		return BOT_GYM_PASS
+	if(asked && !brain.current_goal && world.time > start_time + 5 SECONDS)
+		fail_reason = "set for the trip with no big tank"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
 
 /datum/bot_scenario/tank_from_dispenser/setup()
 	dispenser = place("q", new /obj/structure/tank_dispenser/oxygen(first_marker("q")))
@@ -954,6 +993,38 @@
 	if(world.time >= start_time + 6 SECONDS && !asked++)
 		call(brain, "gear_up_from_loot")()
 	return BOT_GYM_PENDING
+
+/// Robin Castellanos's death (Bot Shift batch real_b117_bubblegum run1): the tank in the explorer suit's storage fell out when the
+/// hardsuit went on, and he walked off without it. Run by name: tools/bot_gym/run_bot_gym.sh "keeps the tank it breathes from" 3
+/datum/bot_scenario/chest_hardsuit_on/tank
+	name = "mining: a hardsuit out of a necropolis chest goes on in place of the explorer suit, the miner keeps the tank it breathes from"
+	desc = "As the hardsuit in the bag, with the miner breathing from an oxygen tank in the explorer suit's storage. The tank falls out as the explorer suit comes off. Ten seconds after the hardsuit's on, the tank's on the miner again and not on the floor."
+	var/obj/item/tank/internals/oxygen/tank
+	var/on_at = 0
+
+/datum/bot_scenario/chest_hardsuit_on/tank/post_spawn()
+	..()
+	tank = new(bot)
+	if(!bot.equip_to_slot_if_possible(tank, ITEM_SLOT_SUITSTORE, disable_warning = TRUE))
+		log_line("the tank didn't go in the suit's storage")
+
+/datum/bot_scenario/chest_hardsuit_on/tank/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!on_at)
+		if(bot.wear_suit == suit)
+			on_at = world.time
+			log_line("the hardsuit's on, the tank [isturf(tank.loc) ? "on the floor at [bot_coord(tank.loc)]" : "on the miner"]")
+		else if(!brain.current_goal && asked++ % 3 == 0)
+			call(brain, "gear_up_from_loot")()
+		return BOT_GYM_PENDING
+	if(world.time < on_at + 10 SECONDS)
+		return BOT_GYM_PENDING
+	if(QDELETED(tank) || !(tank in bot.GetAllContents()))
+		fail_reason = "the tank's [QDELETED(tank) ? "gone" : "at [bot_coord(get_turf(tank))]"], the miner at [bot_coord(get_turf(bot))]"
+		return BOT_GYM_FAIL
+	log_line("the tank's back on the miner ([tank.loc == bot ? (bot.s_store == tank ? "suit storage" : "in hand") : "in [tank.loc]"])")
+	return BOT_GYM_PASS
 
 /// The immortality talisman out of a chest: hurt to a quarter with a goliath at it, the miner uses it and is out of the world for a while.
 /datum/bot_scenario/chest_talisman
@@ -1646,6 +1717,63 @@
 	desc = "As the drake fight, with the hierophant at the far end of the room: 2500 health, and every hurt it does is a vortex blast that glows on its tile for a moment before it goes off: crosses out from the miner's tile, chasers walking at it, a blink in with a ring of blasts. The miner keeps off the glowing tiles, shoots it from range, uses a medipen when it's hurt, and once it's down takes its club. Backing off alive is no failure; dying is."
 	boss_path = /mob/living/simple_animal/hostile/megafauna/hierophant
 
+/// Rowan Kessler's death (Bot Shift batch real_b113_hierophant run4): the hierophant went down with its chasers still out after the miner.
+/// It walked straight for the club, off nothing, and their blasts took it from 74 health to crit in a second. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "chasers still out as it dies" 3
+/datum/bot_scenario/duty/drake_hunt/hierophant/last_blasts
+	name = "capstone 1, past the drake: the hierophant dies with two chasers still out, the miner keeps off their blasts and takes its club"
+	desc = "As the hierophant fight, with the boss down to its last 400 health. As it dies two of its chasers set off after the miner. It keeps off their blasts on its way to the club: under 20 hurt from the moment the boss is down."
+	time_limit = 150 SECONDS
+	var/down_at = 0
+	var/down_hp = 0
+
+/datum/bot_scenario/duty/drake_hunt/hierophant/last_blasts/setup()
+	..()
+	drake.adjustBruteLoss(drake.maxHealth - 400)
+
+/datum/bot_scenario/duty/drake_hunt/hierophant/last_blasts/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!down_at)
+		if(!QDELETED(drake) && drake.stat != DEAD)
+			return BOT_GYM_PENDING
+		down_at = world.time
+		down_hp = bot.health
+		var/turf/from = QDELETED(drake) ? null : get_turf(drake)
+		if(from)
+			for(var/i in 1 to 2)
+				new /obj/effect/temp_visual/hierophant/chaser(from, drake, bot, 3, FALSE)
+		log_line("the hierophant down [from ? get_dist(bot, from) : "?"] tiles off, the miner at [bot.health] health, two chasers sent after it")
+		return BOT_GYM_PENDING
+	if(down_hp - bot.health >= 20)
+		fail_reason = "hurt from [down_hp] to [bot.health] after the hierophant went down"
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "CAPSTONE: hierophant's loot taken"))
+			log_line("took the club at [bot.health] health, [down_hp - bot.health] lost since the boss went down")
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/drake_hunt/hierophant/drake_by
+	name = "capstone 1, past the drake: a miner leaves the hierophant be with an ash drake beside it"
+	desc = "As the hierophant fight, with an ash drake a few tiles from it. A miner went for the hierophant in its arena with the drake swooping about, and the two of them killed it (Bot Shift batch real_b79_drake run4). It leaves them both be."
+	fauna = list(/mob/living/simple_animal/hostile/megafauna/dragon)
+	time_limit = 60 SECONDS
+	leaves_it = TRUE
+
+/datum/bot_scenario/duty/drake_hunt/hierophant/epinephrine
+	name = "capstone 1, past the drake: a miner with only epinephrine pens leaves the hierophant be"
+	desc = "As the hierophant fight, with two epinephrine medipens in the webbing in place of the survival ones. They barely heal, and a hunter that went in with one was at 8 health when the boss died (Bot Shift batch real_b79_miner run1). It leaves the boss be."
+	pen_path = /obj/item/reagent_containers/hypospray/medipen
+	time_limit = 60 SECONDS
+	leaves_it = TRUE
+
+/datum/bot_scenario/duty/drake_hunt/hierophant/drake_by/setup()
+	. = ..()
+	// Both stand there. What's tried is the choice, as with the boss alone.
+	for(var/mob/living/simple_animal/hostile/megafauna/M in range(6, drake))
+		M.toggle_ai(AI_OFF)
+
 /// The boss fights with two stabilized cores in the webbing, as a hunter that's been taking them off legions has: the core first when it goes badly.
 /datum/bot_scenario/duty/drake_hunt/colossus/cores
 	name = "capstone 1, past the drake: a geared miner with two regenerative cores fights a colossus, sidestepping its bolts, and opens its chest"
@@ -1713,17 +1841,19 @@
 	ka_mods = list(/obj/item/borg/upgrade/modkit/damage, /obj/item/borg/upgrade/modkit/range, /obj/item/borg/upgrade/modkit/range)
 
 /datum/bot_scenario/duty/drake_hunt/bubblegum/cores
-	name ="capstone 1, past the drake: a geared miner with two regenerative cores fights bubblegum, off its charges, and opens its chest"
-	desc = "As the drake fight, with bubblegum at the far end of the room and two stabilized legion cores in the miner's webbing besides the two pens. It winds up and charges two tiles past the miner, sends hallucinations charging in from round it, and reaches up out of the blood under whoever stands in it. The miner keeps off the charge's line from the wind-up on, out of the blood where it can, shoots it from range, uses a core and then a pen when it's hurt, and once it's down opens its chest. Backing off alive is no failure; dying is."
+	name ="capstone 1, past the drake: a geared miner with two regenerative cores leaves bubblegum be"
+	desc = "As the bubblegum fight, with two stabilized legion cores in the webbing besides the two pens. Hunters take three down for bubblegum (bot_megafauna_cores_wanted()), and with two it leaves it be."
 	cores = 2
-	time_limit = 720 SECONDS //it backs off from whoever it's after, and a fight it loses runs long
-	leaves_it = FALSE
+	time_limit = 60 SECONDS
+	leaves_it = TRUE
 
 /// With three cores. Of the two-core fights lost in gym b34, five of eight died with bubblegum under a third of its health.
 /datum/bot_scenario/duty/drake_hunt/bubblegum/cores/three
 	name ="capstone 1, past the drake: a geared miner with three regenerative cores fights bubblegum, off its charges, and opens its chest"
-	desc = "As the bubblegum fight with two cores, with a third core in the webbing."
+	desc = "As the drake fight, with bubblegum at the far end of the room and three stabilized legion cores in the miner's webbing besides the two pens. It winds up and charges two tiles past the miner, sends hallucinations charging in from round it, and reaches up out of the blood under whoever stands in it. The miner keeps off the charge's line from the wind-up on, out of the blood where it can, shoots it from range, uses a core and then a pen when it's hurt, and once it's down opens its chest. Backing off alive is no failure; dying is."
 	cores = 3
+	time_limit = 720 SECONDS //it backs off from whoever it's after, and a fight it loses runs long
+	leaves_it = FALSE
 
 /// Legion, out of its gate: 800 health, and each time a body of it dies it heals and splits in two, five sizes down. Sixteen little ones at
 /// the end if they're left to pile up.
@@ -1868,6 +1998,58 @@
 		"#RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#",
 		"#################################")
 
+/// Marlow Singh's death (Bot Shift batch real_b110_hierophant run4): a second goliath in sight, so it ran from the one at it. The spot
+/// it ran to was the furthest from that one, and a tile from the other, which held it while both beat it to death. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "a second goliath the way it would run" 3
+/datum/bot_scenario/mining/goliaths_live/second_one
+	name = "miner: a goliath at it and a second goliath the way it would run, it runs somewhere clear of both"
+	desc = "A miner at full health on open ground, a goliath coming at it from three tiles east and another five tiles west (that one stood still). Two of them is a fight it doesn't take. The far end of the ground goes past the second one: it runs up the side way, out of reach of both (seven tiles, a goliath's tentacles)."
+	time_limit = 30 SECONDS
+	layout = list(
+		"#####################",
+		"#########...#########",
+		"#########...#########",
+		"#########...#########",
+		"#########...#########",
+		"#########...#########",
+		"#########...#########",
+		"#...................#",
+		"#...................#",
+		"#....x....B..y......#",
+		"#...................#",
+		"#...................#",
+		"#####################")
+	var/mob/living/simple_animal/hostile/asteroid/goliath/other
+
+/datum/bot_scenario/mining/goliaths_live/second_one/post_spawn()
+	..()
+	other = new(first_marker("x"))
+	other.toggle_ai(AI_OFF)
+
+/datum/bot_scenario/mining/goliaths_live/second_one/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/datum/bot_goal/run_from/run = brain.current_goal
+	if(istype(run) && run.target)
+		var/turf/spot = get_turf(run.target)
+		if(get_dist(spot, other) < 7) //a goliath's tentacles reach seven
+			fail_reason = "ran to [bot_coord(spot)], [get_dist(spot, other)] tiles from the other goliath"
+			return BOT_GYM_FAIL
+		log_line("ran to [bot_coord(spot)], [get_dist(spot, other)] tiles from the other goliath")
+		return BOT_GYM_PASS
+	if(get_dist(bot, other) < 3)
+		fail_reason = "went to [get_dist(bot, other)] tiles from the other goliath, doing [brain.current_goal ? brain.current_goal.type : "nothing"]"
+		return BOT_GYM_FAIL
+	if(world.time > start_time + 25 SECONDS)
+		fail_reason = "never ran, at [bot.health] health, doing [brain.current_goal ? brain.current_goal.type : "nothing"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/goliaths_live/second_one/release_run()
+	if(!QDELETED(other))
+		qdel(other)
+	..()
+
 /// Toni Achebe's and Jo Sandoval's deaths (mfboss3 run7, mfboss2 run3): hurt to half and less, a goliath a tile or two off, and it stood
 /// there shooting it.
 /datum/bot_scenario/mining/goliaths_live/hurt_open
@@ -1968,7 +2150,7 @@
 /// tunnel went round through the open, past the goliath, and it stood bumping into the goliath till it was beaten to death.
 /datum/bot_scenario/mining/goliaths_live/dug_strip
 	name = "miner: hurt to 45 in the strip it's dug, a goliath beside it and the open ground round behind it, it digs straight back"
-	desc = "A miner at 45 health at the end of a dug strip, a goliath after it beside it, rock behind it and the open ground round behind that, reached only past the goliath. It digs straight back through the rock: two tiles back inside five seconds, and never stood bumping into the goliath. (Alive at the end isn't asked: a goliath beside a miner at 45 in a dead end mostly wins.)"
+	desc = "A miner at 45 health at the end of a dug strip, a goliath after it beside it, rock behind it and the open ground round behind that, reached only past the goliath. It digs straight back through the rock: two tiles back inside five seconds, or one tile back when a tentacle grabs it, and never stood bumping into the goliath. (Alive at the end isn't asked: a goliath beside a miner at 45 in a dead end mostly wins.)"
 	start_health = 45
 	time_limit = 8 SECONDS
 	layout = list(
@@ -1983,19 +2165,64 @@
 		"#RRRRRRRRR#",
 		"###########")
 
+/datum/bot_scenario/mining/goliaths_live/dug_strip/post_spawn()
+	..()
+	// Its first tentacle two seconds in, as in most runs. Now and then the goliath threw one the tick it spawned, before the miner's first look,
+	// and the case failed on that (2 of 6 on b108, gym 2026-12-12).
+	for(var/mob/living/simple_animal/hostile/asteroid/goliath/G as anything in goliaths)
+		G.ranged_cooldown = world.time + 2 SECONDS
+
 /datum/bot_scenario/mining/goliaths_live/dug_strip/check()
+	var/turf/start = first_marker("B")
 	for(var/line in transcript)
 		if(findtext(line, "can't get past the goliath"))
 			fail_reason = "stood bumping into the goliath at [bot_coord(get_turf(bot))]"
 			return BOT_GYM_FAIL
-	var/turf/start = first_marker("B")
-	if(bot.x <= start.x - 2 && bot.y == start.y)
+		// The accelerator's ready again a second and a half after each tile, and a tentacle that shows up meanwhile drills the rock round it.
+		// Every tile next to the miner has one then, and it's grabbed wherever it steps. Past the first tile, that's the goliath's luck.
+		if(findtext(line, "a goliath's tentacle grabs me") && bot.x <= start.x - 1 && abs(bot.y - start.y) <= 1)
+			log_line("a tile back down its tunnel when a tentacle grabbed it, at [bot.health] health")
+			return BOT_GYM_PASS
+	// A row off counts. A tentacle drills the rock round it, and a miner that steps off one on to the dug tile beside its tunnel goes on
+	// digging back from there.
+	if(bot.x <= start.x - 2 && abs(bot.y - start.y) <= 1)
 		log_line("two tiles back down its tunnel at [bot.health] health")
 		return BOT_GYM_PASS
 	if(world.time >= start_time + 5 SECONDS)
 		fail_reason = "only got to [bot_coord(get_turf(bot))] in five seconds, at [bot.health] health"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+/// Bailey Rourke's death (Bot Shift batch real_b117_miner run4): on her way to a ruin, with rock to dig through, a goliath after her three
+/// tiles off. She put the accelerator away for the pick, and the goliath held her and beat her to death from full health.
+/// Run by name: tools/bot_gym/run_bot_gym.sh "rock to dig on its way" 3
+/datum/bot_scenario/mining/goliaths_live/dig_on_the_way
+	name = "miner: rock to dig on its way somewhere and a goliath after it, it deals with the goliath before the pick comes out"
+	desc = "A miner at full health walking to a spot past a band of rock, a goliath after it three tiles off. It keeps the accelerator out while the goliath's within four tiles and alive, and is on its feet at the end."
+	time_limit = 45 SECONDS
+	layout = list(
+		"#################",
+		"#.......RRR.....#",
+		"#.......RRR.....#",
+		"#..y..B.RRR...T.#",
+		"#.......RRR.....#",
+		"#.......RRR.....#",
+		"#################")
+
+/datum/bot_scenario/mining/goliaths_live/dig_on_the_way/make_goal()
+	return new /datum/bot_goal/trek_to(first_marker("T"))
+
+/datum/bot_scenario/mining/goliaths_live/dig_on_the_way/check()
+	var/obj/item/pickaxe/pick = brain.find_carried_tool(/obj/item/pickaxe)
+	for(var/mob/living/G in goliaths)
+		if(G.stat == DEAD)
+			continue
+		if(pick && bot.is_holding(pick) && get_dist(bot, G) <= 4)
+			fail_reason = "had the pick out with the goliath [get_dist(bot, G)] tiles off at [G.health] health"
+			return BOT_GYM_FAIL
+		return ..()
+	log_line("the goliath dead, the miner at [bot.health] health")
+	return bot.stat == CONSCIOUS ? BOT_GYM_PASS : BOT_GYM_FAIL
 
 /// Hurt past where it runs, a goliath after it three tiles off that hasn't hit it yet: off, not stood shooting at it (mind_fauna(), goals/mining.dm).
 /// In a full gym the "hurt to 45" miner's first run was cut short by a tentacle, and it then stood shooting the goliath three tiles off till it
@@ -2362,4 +2589,281 @@
 			return BOT_GYM_PASS
 		picks++
 		INVOKE_ASYNC(brain, TYPE_PROC_REF(/datum/bot_brain, begin_wander_pick))
+	return BOT_GYM_PENDING
+
+/// Ray Dubois's death (Bot Shift batch real_b89_drake run1): at 34 health in the drake's flames it set its jaunter off, then stepped out of
+/// the fire away from the wormhole, and the drake bit it where it stood. Run by name: tools/bot_gym/run_bot_gym.sh "not out of the fire" 1
+/datum/bot_scenario/duty/drake_hunt/jaunt_in_flames
+	name = "capstone 1, the jaunter: hurt in the drake's flames, the miner goes into its wormhole, not out of the fire"
+	desc = "The geared miner with a jaunter, fighting the ash drake, has its cores taken and is dropped to about 28 health with flames all round it and the drake held still. It sets the jaunter off and goes into the wormhole beside it."
+	time_limit = 60 SECONDS
+	ladder_only = FALSE
+	var/obj/item/wormhole_jaunter/bot_gym/jaunter
+	var/turf/far
+	var/hurt_at = 0
+	var/turf/burning_at
+	var/turf/last_seen_at
+	/// It's just taken a step when it's hurt: its next one is a second off
+	var/just_stepped = FALSE
+
+/// Ash Kowalski's death (Bot Shift batch real_b97_drake run3): it set its jaunter off in the drake's flames having just stepped, dropped the
+/// hunt for the air before its next step, and the drake killed it beside the wormhole. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "having just stepped" 1
+/datum/bot_scenario/duty/drake_hunt/jaunt_in_flames/just_stepped
+	name = "capstone 1, the jaunter: hurt in the drake's flames having just stepped, the miner still goes into its wormhole"
+	desc = "As the jaunter in the flames case, with the miner's next step a second off when it's hurt. It still goes into the wormhole."
+	just_stepped = TRUE
+
+/// Taylor Huang's death (Bot Shift batch real_b97_miner run3): the drake's fire took the jumpsuit, and the jaunter in its pocket fell with the
+/// belt and the PDA. The hunter picked those up, not the jaunter. Run by name: tools/bot_gym/run_bot_gym.sh "jumpsuit burnt off" 1
+/datum/bot_scenario/duty/drake_hunt/jaunter_dropped
+	name = "capstone 1, the jaunter: its jumpsuit burnt off in the drake fight, the miner picks the jaunter in its pocket back up first"
+	desc = "The geared miner fighting the ash drake, a jaunter in its pocket. Once the fight's on its jumpsuit burns away, and the pockets, the belt and the ID fall. It has the jaunter back within five seconds."
+	time_limit = 60 SECONDS
+	ladder_only = FALSE
+	var/obj/item/wormhole_jaunter/jaunter
+	var/burnt_at = 0
+
+/datum/bot_scenario/duty/drake_hunt/jaunter_dropped/post_spawn()
+	. = ..()
+	for(var/obj/item/wormhole_jaunter/J in bot.GetAllContents())
+		qdel(J)
+	jaunter = new(bot)
+	if(!bot.equip_to_slot_if_possible(jaunter, ITEM_SLOT_RPOCKET, disable_warning = TRUE) && !bot.equip_to_slot_if_possible(jaunter, ITEM_SLOT_LPOCKET, disable_warning = TRUE))
+		jaunter.forceMove(bot.drop_location())
+	drake.toggle_ai(AI_OFF)
+
+/datum/bot_scenario/duty/drake_hunt/jaunter_dropped/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!burnt_at)
+		var/datum/bot_goal/megafauna_hunt/hunt = brain.current_goal
+		if(!istype(hunt) || !hunt.fight_started || world.time < hunt.fight_started + 2 SECONDS)
+			return BOT_GYM_PENDING
+		if(bot.l_store != jaunter && bot.r_store != jaunter)
+			fail_reason = "the jaunter wasn't in a pocket when the fight started ([jaunter?.loc]): the case proves nothing"
+			return BOT_GYM_FAIL
+		burnt_at = world.time
+		qdel(bot.w_uniform)
+		log_line("jumpsuit burnt away, the jaunter at [bot_coord(jaunter)]")
+		return BOT_GYM_PENDING
+	if(jaunter in bot.GetAllContents())
+		log_line("the jaunter back after [(world.time - burnt_at) / 10] s")
+		return BOT_GYM_PASS
+	if(world.time > burnt_at + 5 SECONDS)
+		fail_reason = "no jaunter 5 s after the jumpsuit went, it [isturf(jaunter?.loc) ? "[get_dist(bot, jaunter)] tiles off on the floor" : "gone"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/drake_hunt/jaunter_dropped/release_run()
+	if(!QDELETED(jaunter))
+		qdel(jaunter)
+	return ..()
+
+/datum/bot_scenario/duty/drake_hunt/jaunt_in_flames/post_spawn()
+	. = ..()
+	for(var/obj/item/wormhole_jaunter/J in bot.GetAllContents())
+		qdel(J)
+	var/turf/start = first_marker("B")
+	far = locate(start.x - 30, start.y, start.z)
+	jaunter = new(bot.back || bot.drop_location())
+	jaunter.gym_far = far
+	drake.toggle_ai(AI_OFF)
+
+/datum/bot_scenario/duty/drake_hunt/jaunt_in_flames/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!hurt_at)
+		var/datum/bot_goal/megafauna_hunt/hunt = brain.current_goal
+		if(istype(hunt) && hunt.fight_started && get_dist(bot, drake) <= 6)
+			hurt_at = world.time
+			for(var/obj/item/organ/regenerative_core/core in bot.GetAllContents())
+				qdel(core) //used up earlier in the fight, with the pens
+			for(var/obj/item/reagent_containers/hypospray/medipen/pen in bot.GetAllContents())
+				qdel(pen)
+			bot.adjustBruteLoss(bot.health - 15) //ends up about 28 under the suit
+			burning_at = get_turf(bot)
+			last_seen_at = burning_at
+			for(var/turf/open/T in range(1, burning_at))
+				T.air.assert_gas(/datum/gas/plasma)
+				T.air.assert_gas(/datum/gas/oxygen)
+				T.air.moles[/datum/gas/plasma] += 10
+				T.air.moles[/datum/gas/oxygen] += 10
+				T.air.temperature = 1000
+				T.air_update_turf()
+				T.hotspot_expose(1000, 500)
+			bot.adjust_fire_stacks(20)
+			bot.IgniteMob()
+			if(just_stepped)
+				hunt.next_move = world.time + 1 SECONDS
+			log_line("down to [bot.health] in flames at [bot_coord(burning_at)], the drake [get_dist(bot, drake)] off")
+		return BOT_GYM_PENDING
+	// Through the wormhole: five tiles or more in one tick (it lands a few tiles off where it's aimed)
+	var/turf/now_at = get_turf(bot)
+	if(last_seen_at && get_dist(now_at, last_seen_at) >= 5)
+		log_line("through the wormhole to [bot_coord(now_at)]")
+		return BOT_GYM_PASS
+	last_seen_at = now_at
+	if(world.time > hurt_at + 8 SECONDS)
+		fail_reason = bot_transcript_said("in the flames at") ? "stepped out of the fire, not into the wormhole" : "never went into the wormhole"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// Val Castillo's two deaths (Bot Shift batch real_b89_colossus runs 3 and 4): the colossus's bolts set off gibtonite near the miner, it
+/// dropped the fight to run for the outpost, and the colossus shot it in the back. Run by name: tools/bot_gym/run_bot_gym.sh "gibtonite" 1
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range4/gibtonite
+	name = "capstone 1, past the drake: gibtonite goes off four tiles from a miner fighting the colossus, it keeps the fight and stays out of the blast"
+	desc = "The colossus fight with four range mods. Once it's fighting, a gibtonite deposit four tiles from the miner goes live. The miner doesn't drop the fight for it, is more than five tiles from it when it blows (the light blast knocks you down), and is still fighting after."
+	time_limit = 90 SECONDS
+	var/turf/closed/mineral/gibtonite/bomb
+	var/lit_at = 0
+	var/blew = FALSE
+	/// On the far side of the miner from the colossus, where it backs off to
+	var/behind = FALSE
+
+/// Quinn Larsen's death (Bot Shift batch real_b117_colossus run3): the gibtonite went off four tiles from him on the side he was backing
+/// off to. Run by name: tools/bot_gym/run_bot_gym.sh "gibtonite goes off behind" 3
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range4/gibtonite/behind
+	name = "capstone 1, past the drake: gibtonite goes off behind a miner fighting the colossus, on the side it backs off to, it stays out of the blast"
+	desc = "As the gibtonite case, with the deposit four tiles behind the miner, on the far side from the colossus."
+	behind = TRUE
+
+/// Terry Mwangi's death (Bot Shift batch real_b97_colossus run2): mid-fight the hunt set off on a walk of its own, the colossus shot the hunter
+/// on it, and it dropped the hunt to run and was shot down. Run by name: tools/bot_gym/run_bot_gym.sh "on a walk of the hunt's own" 1
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range4/walk_shot
+	name = "capstone 1, past the drake: shot by the colossus on a walk of the hunt's own, the miner goes back to the fight, not off on a run"
+	desc = "The colossus fight with four range mods. Once it's fighting, the hunt sets off on a walk across the arena, a watcher shoots the miner and then the colossus does. It's back on the hunt, not running from the colossus."
+	time_limit = 60 SECONDS
+	var/shot_at = 0
+	var/mob/living/simple_animal/hostile/asteroid/basilisk/watcher/watcher
+
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range4/walk_shot/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!shot_at)
+		var/datum/bot_goal/megafauna_hunt/hunt = brain.current_goal
+		if(!istype(hunt) || !hunt.fight_started || world.time < hunt.fight_started + 3 SECONDS)
+			return BOT_GYM_PENDING
+		var/turf/far
+		for(var/turf/open/T in range(6, bot))
+			if(get_dist(T, bot) == 6 && get_area(T) == arena_area && !is_blocked_turf(T, TRUE))
+				far = T
+				break
+		if(!far || !brain.suspend_goal_for(new /datum/bot_goal/trek_to(far)))
+			fail_reason = "couldn't start the walk"
+			return BOT_GYM_FAIL
+		if(!istype(brain.current_goal, /datum/bot_goal/trek_to))
+			fail_reason = "the walk's over before the shot ([brain.current_goal?.type || "no goal"]): the case proves nothing"
+			return BOT_GYM_FAIL
+		for(var/turf/open/T in range(4, bot))
+			if(get_dist(T, bot) == 4 && get_area(T) == arena_area && !is_blocked_turf(T, TRUE))
+				watcher = new(T)
+				watcher.toggle_ai(AI_OFF)
+				break
+		shot_at = world.time
+		log_line("on a walk to [bot_coord(far)] for the hunt, shot by a watcher and then the colossus [get_dist(bot, drake)] tiles off")
+		if(watcher)
+			brain.on_attacked(watcher, "shot", null)
+		brain.on_attacked(drake, "shot", null)
+		return BOT_GYM_PENDING
+	if(istype(brain.current_goal, /datum/bot_goal/run_from))
+		fail_reason = "dropped the hunt to run from the colossus, [get_dist(bot, drake)] tiles off"
+		return BOT_GYM_FAIL
+	if(world.time < shot_at + 3 SECONDS)
+		return BOT_GYM_PENDING
+	if(istype(brain.current_goal, /datum/bot_goal/megafauna_hunt) || drake.stat == DEAD)
+		return BOT_GYM_PASS
+	fail_reason = "not on the hunt 3 s after the shot ([brain.current_goal?.type || "no goal"])"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range4/walk_shot/release_run()
+	if(!QDELETED(watcher))
+		qdel(watcher)
+	return ..()
+
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range4/gibtonite/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("there's a bomb"))
+		fail_reason = "dropped the fight for the bomb, [get_dist(bot, drake)] tiles from the colossus"
+		return BOT_GYM_FAIL
+	if(!lit_at)
+		var/datum/bot_goal/megafauna_hunt/hunt = brain.current_goal
+		if(!istype(hunt) || !hunt.fight_started || world.time < hunt.fight_started + 3 SECONDS)
+			return BOT_GYM_PENDING
+		var/turf/here = get_turf(bot)
+		var/turf/spot
+		for(var/turf/open/T in range(4, here))
+			if(get_dist(T, here) == 4 && !(locate(/mob/living) in T))
+				if(!spot || (behind && get_dist(T, drake) > get_dist(spot, drake)))
+					spot = T
+				if(!behind)
+					break
+		if(spot)
+			bomb = spot.ChangeTurf(/turf/closed/mineral/gibtonite)
+		if(!bomb)
+			fail_reason = "no room for the gibtonite"
+			return BOT_GYM_FAIL
+		lit_at = world.time
+		log_line("gibtonite live at [bot_coord(bomb)], [get_dist(bot, bomb)] tiles off")
+		bomb.explosive_reaction(null, TRUE)
+		return BOT_GYM_PENDING
+	if(!blew && !istype(bomb, /turf/closed/mineral/gibtonite))
+		blew = TRUE
+		log_line("it blew, the miner [get_dist(bot, bomb)] tiles off at [round(bot.health)] health")
+		if(get_dist(bot, bomb) <= 5)
+			fail_reason = "[get_dist(bot, bomb)] tiles from the gibtonite when it blew"
+			return BOT_GYM_FAIL
+	if(blew && world.time > lit_at + 15 SECONDS)
+		return istype(brain.current_goal, /datum/bot_goal/megafauna_hunt) || drake.stat == DEAD ? BOT_GYM_PASS : BOT_GYM_PENDING
+	if(world.time > lit_at + 40 SECONDS)
+		fail_reason = blew ? "not fighting the colossus after" : "the gibtonite never blew"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// Jamie Novak's death (Bot Shift batch real_b106_colossus run3): at 43 with a jaunter in the colossus fight, it put a pen in and stayed, and the
+/// next volley had it down. Run by name: tools/bot_gym/run_bot_gym.sh "jaunts out at half health" 1
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range4/jaunt_at_half
+	name = "capstone 1, the jaunter: hurt to 45 in a colossus fight with a jaunter, no core and no pen left, the miner jaunts out at half health"
+	desc = "The colossus fight, the miner with a jaunter. Once the fight's on its cores and pens are gone and it's down to 45, the colossus held still. It jaunts out."
+	time_limit = 60 SECONDS
+	ladder_only = FALSE
+	var/obj/item/wormhole_jaunter/bot_gym/jaunter
+	var/hurt_at = 0
+	var/turf/last_seen_at
+
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range4/jaunt_at_half/post_spawn()
+	. = ..()
+	for(var/obj/item/wormhole_jaunter/J in bot.GetAllContents())
+		qdel(J)
+	var/turf/start = first_marker("B")
+	jaunter = new(bot.back || bot.drop_location())
+	jaunter.gym_far = locate(start.x - 30, start.y, start.z)
+	drake.toggle_ai(AI_OFF)
+
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range4/jaunt_at_half/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!hurt_at)
+		var/datum/bot_goal/megafauna_hunt/hunt = brain.current_goal
+		if(istype(hunt) && hunt.fight_started && get_dist(bot, drake) <= 9)
+			hurt_at = world.time
+			for(var/obj/item/organ/regenerative_core/core in bot.GetAllContents())
+				qdel(core)
+			for(var/obj/item/reagent_containers/hypospray/medipen/pen in bot.GetAllContents())
+				qdel(pen)
+			for(var/i in 1 to 5) //it doesn't all land on the first go
+				if(bot.health > 46)
+					bot.adjustBruteLoss(bot.health - 45)
+			last_seen_at = get_turf(bot)
+			log_line("down to [bot.health] in the colossus fight, it [get_dist(bot, drake)] off")
+		return BOT_GYM_PENDING
+	var/turf/now_at = get_turf(bot)
+	if(last_seen_at && get_dist(now_at, last_seen_at) >= 5)
+		log_line("through the wormhole to [bot_coord(now_at)]")
+		return BOT_GYM_PASS
+	last_seen_at = now_at
+	if(world.time > hurt_at + 6 SECONDS)
+		fail_reason = "at [bot.health] health it never jaunted out"
+		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING

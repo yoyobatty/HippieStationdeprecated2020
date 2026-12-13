@@ -990,8 +990,9 @@
 		fail_reason = "the picks average [round(mean, 0.1)] tiles from the bot against [round(uniform, 0.1)] for rooms picked at random: no lean to the nearer ones"
 		return BOT_GYM_FAIL
 	var/far = picked[rooms[length(rooms)]] || 0
-	if(far < picks * 0.04)
-		fail_reason = "the farthest room was picked [far] times in [picks]: never going there"
+	// It comes up about 42 times in 600 (150 runs, 22 to 57). At 4% it failed about one run in 75 on luck alone.
+	if(far < picks * 0.02)
+		fail_reason = "the farthest room was picked only [far] times in [picks]"
 		return BOT_GYM_FAIL
 	var/own = picked[arena_area] || 0
 	if(own > picks * 0.5)

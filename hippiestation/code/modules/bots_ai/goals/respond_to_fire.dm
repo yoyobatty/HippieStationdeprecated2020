@@ -324,6 +324,11 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 		return FALSE
 	if(pursuing_kind == "flames" && pursue_target && !bot_tile_burns(get_turf(pursue_target)))
 		return TRUE //on its way out
+	// Its wormhole open beside it is the way out. A hunter at 34 health that had just set its jaunter off stepped out of the drake's flames
+	// instead, and the drake bit it where it stood (Bot Shift batch real_b89_drake run1, Ray Dubois).
+	var/datum/bot_goal/megafauna_hunt/hunt = current_goal
+	if(istype(hunt) && world.time < hunt.jaunt_until && (locate(/obj/effect/portal/jaunt_tunnel) in range(1, owner)))
+		return FALSE
 	var/turf/open/out = bot_way_out_of_fire(here)
 	if(!out)
 		return FALSE

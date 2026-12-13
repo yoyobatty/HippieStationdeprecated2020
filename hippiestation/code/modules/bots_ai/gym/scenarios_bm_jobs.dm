@@ -1161,6 +1161,66 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 			return start_time + text2num(copytext(line, 1, at)) * 10
 	return 0
 
+/// Drew Halvorsen's death (Bot Shift batch real_b106_miner run4): on his way in from an ash storm he kited a goliath, the walk was given up,
+/// he went the long way round and the ash burned him. Run by name: tools/bot_gym/run_bot_gym.sh "goes on with its walk" 1
+/datum/bot_scenario/mining/goliath_fighting/kiting/walk_on
+	name = "miner: a goliath at it on a walk, its accelerator recharging, it kites and then goes on with its walk"
+	desc = "A miner walking to the far end, a goliath two tiles behind it and its accelerator recharging. It steps back from the goliath, which then goes, and it walks on to the end."
+	time_limit = 15 SECONDS
+	layout = list(
+		"#####################",
+		"#...................#",
+		"#...................#",
+		"#z.............B.y..#",
+		"#...................#",
+		"#...................#",
+		"#####################")
+
+/datum/bot_scenario/mining/goliath_fighting/kiting/walk_on
+	var/kited = 0
+
+/datum/bot_scenario/mining/goliath_fighting/kiting/walk_on/make_goal()
+	return new /datum/bot_goal/walk_up_to(first_marker("z"))
+
+/datum/bot_scenario/mining/goliath_fighting/kiting/walk_on/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot_transcript_said("has stalled with nothing walking it"))
+		fail_reason = "the walk was given up after the goliath"
+		return BOT_GYM_FAIL
+	if(!QDELETED(goliath))
+		// Once it's on its way, the goliath two tiles to its side and its look at it (mind_fauna()), which on its own comes once a second
+		// and found the walk over first
+		if(!kited)
+			if(brain.pursuing_kind != "goal")
+				if(world.time > start_time + 5 SECONDS)
+					fail_reason = "never set off (setup)"
+					return BOT_GYM_FAIL
+				return BOT_GYM_PENDING
+			var/turf/side = locate(bot.x, bot.y + 2, bot.z)
+			if(!side || side.density)
+				side = locate(bot.x, bot.y - 2, bot.z)
+			goliath.forceMove(side)
+			kited = world.time
+			brain.mind_fauna()
+			return BOT_GYM_PENDING
+		if(!bot_transcript_said("kiting: a step back") && world.time < kited + 3 SECONDS)
+			return BOT_GYM_PENDING
+		log_line("kited at [get_dist(bot, goliath)] tiles; the goliath goes")
+		QDEL_NULL(goliath)
+		return BOT_GYM_PENDING
+	if(get_dist(bot, first_marker("z")) <= 1)
+		return BOT_GYM_PASS
+	if(!brain.current_goal && !brain.goal_chain_pending)
+		fail_reason = "stopped [get_dist(bot, first_marker("z"))] tiles short of the end"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mining/goliath_fighting/kiting/walk_on/release_run()
+	if(!QDELETED(goliath))
+		qdel(goliath)
+	return ..()
+
 /// Kiting into a corner a tentacle could hold it in: straight back took a miner into the corner of the tendril's room beside the tendril, two
 /// ways off it, and the goliath's tentacles came up on both (gym, night 2026-12-05).
 /datum/bot_scenario/mining/goliath_fighting/kiting/corner
@@ -1539,6 +1599,18 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 	var/datum/weather/ash_storm/storm
 	var/mob/living/simple_animal/hostile/asteroid/goliath/beast
 	var/beast_killed = FALSE
+	var/beast_dist = 3
+	/// The goliath's after the miner
+	var/after_it = FALSE
+
+/// Kit Brannigan's death (Bot Shift batch real_b79_miner run4): a goliath seven tiles off and after it, the storm pulled the miner off its run
+/// every time the goliath was past five tiles, and the run took it back every time the goliath hit it, every 0.4 s. Run by name:
+/// MAP=hippiestation tools/bot_gym/run_bot_gym.sh "seven tiles off and after it" 1
+/datum/bot_scenario/storm_beast_close/far
+	name = "lavaland: an ash storm doesn't pull a miner off what it's at with a goliath seven tiles off and after it"
+	desc = "As the goliath case, the goliath seven tiles off and after the miner: a goliath's tentacles reach that far."
+	beast_dist = 7
+	after_it = TRUE
 
 /datum/bot_scenario/storm_beast_close/setup()
 	for(var/obj/machinery/portable_atmospherics/canister/oxygen/C as anything in bot_instances_of(/obj/machinery/portable_atmospherics/canister/oxygen))
@@ -1548,8 +1620,8 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 		for(var/turf/open/T in range(12, C))
 			if(get_dist(T, C) < 6 || !open_ground(T))
 				continue
-			for(var/turf/open/B in range(3, T))
-				if(get_dist(B, T) == 3 && open_ground(B))
+			for(var/turf/open/B in range(beast_dist, T))
+				if(get_dist(B, T) == beast_dist && open_ground(B))
 					beast_at = B
 					break
 			if(beast_at)
@@ -1573,6 +1645,8 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 	bot.forceMove(outside)
 	beast = new(beast_at)
 	beast.toggle_ai(AI_OFF)
+	if(after_it)
+		beast.target = bot
 	storm = new(list(outside.z))
 	storm.telegraph() //thirty seconds before the ash, and it counts as the storm coming (bot_storm_over())
 	log_line("out at [bot_coord(outside)], a goliath at [bot_coord(beast_at)], the storm coming")
@@ -2052,3 +2126,268 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 	if(!QDELETED(capsule))
 		qdel(capsule)
 	return ..()
+
+/// Walled in by lava in an ash storm with a jaunter and no capsule. The outpost a few tiles off meant no jaunt, and the miner gave the walk
+/// up thirty times till the ash burned it to death (Bot Shift batch real_b89_drake run3, Charlie Vasquez). Run by name:
+/// tools/bot_gym/run_bot_gym.sh "it jaunts home" 1
+/datum/bot_scenario/storm_walled_in_capsule/jaunter
+	name = "lavaland: walled in by lava in an ash storm, a roof beside it it can't get into and a jaunter in its bag, it jaunts home"
+	desc = "As the capsule case, with lava all round it where the walls were and a jaunter in place of the capsule. It finds no way into the room and jaunts out."
+	layout = list(
+		"#################",
+		"#llllllllll#qqqqq#",
+		"#l........l#qqqqq#",
+		"#l........l#qqqqq#",
+		"#l...B....l#qqqqq#",
+		"#l........l#qqqqq#",
+		"#l........l#qqqqq#",
+		"#l........l#qqqqq#",
+		"#llllllllll#qqqqq#",
+		"#################")
+	var/obj/item/wormhole_jaunter/jaunter
+
+/// A jaunter that goes off in the gym. The arenas are on a reserved level, where a real one won't work. Its wormhole goes to gym_far, or
+/// nowhere if that's not set.
+/obj/item/wormhole_jaunter/bot_gym
+	var/turf/gym_far
+
+/obj/item/wormhole_jaunter/bot_gym/turf_check(mob/user)
+	return TRUE
+
+/obj/item/wormhole_jaunter/bot_gym/get_destinations(mob/user)
+	return gym_far ? list(gym_far) : list()
+
+/datum/bot_scenario/storm_walled_in_capsule/jaunter/setup()
+	. = ..()
+	for(var/turf/T as anything in markers["l"])
+		T.ChangeTurf(/turf/open/lava/smooth/lava_land_surface)
+
+/datum/bot_scenario/storm_walled_in_capsule/jaunter/post_spawn()
+	jaunter = new /obj/item/wormhole_jaunter/bot_gym(bot)
+	bot.equip_to_slot_or_del(jaunter, ITEM_SLOT_LPOCKET)
+	brain.gym_scripted = FALSE
+
+/datum/bot_scenario/storm_walled_in_capsule/jaunter/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "jaunting out: the storm on me"))
+			return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/storm_walled_in_capsule/jaunter/on_timeout()
+	fail_reason = "never jaunted out"
+	return BOT_GYM_FAIL
+
+/// Micah Pemberton's death (Bot Shift batch real_b79_drake run2): she tagged along with a friend straight off the arrivals shuttle to
+/// Lavaland, never went by the lockers, and the mining duty sent her out to the rock with a flashlight. A watcher killed her. Run by name:
+/// tools/bot_gym/run_bot_gym.sh "no pick and no accelerator" 1
+/datum/bot_scenario/lavaland_no_pick
+	name = "lavaland: a miner in the outpost with no pick and no accelerator takes the pick lying in the room, not the rock"
+	desc = "A miner dressed for Lavaland in a room of the outpost, with no pick and no accelerator, a pick on a table in the room and open ground outside. The mining duty's next look has it fetch the pick, and it never sets off to dig without one."
+	job = "Shaft Miner"
+	station_wide = TRUE
+	lavaland_stand_in = TRUE
+	time_limit = 30 SECONDS
+	layout = list(
+		"#########################",
+		"#qqqqq#.................#",
+		"#qBqkq..................#",
+		"#qqqqq#.................#",
+		"#########################")
+	var/area/survivalpod/bot_gym_shelter/shelter
+	var/obj/item/pickaxe/pick
+	var/next_look = 0
+	/// No pick in the room: it heads back up for one
+	var/with_pick = TRUE
+
+/datum/bot_scenario/lavaland_no_pick/make_goal()
+	return null
+
+/datum/bot_scenario/lavaland_no_pick/setup()
+	arena_area.outdoors = TRUE
+	shelter = new
+	for(var/turf/T in markers["q"] + markers["B"] + markers["k"]) //typed loop skips the null from a layout with no "k"
+		var/area/old_area = T.loc
+		old_area.contents -= T
+		shelter.contents += T
+		T.change_area(old_area, shelter)
+	if(with_pick)
+		pick = new(first_marker("k"))
+		bot_note_mapped(pick)
+
+/datum/bot_scenario/lavaland_no_pick/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
+	var/obj/item/tank/internals/emergency_oxygen/tank = new(bot)
+	bot.equip_to_slot_or_del(tank, ITEM_SLOT_BELT)
+
+/datum/bot_scenario/lavaland_no_pick/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/area/A = get_area(bot)
+	if(A?.outdoors)
+		fail_reason = "went out on to the open ground at [bot_coord(get_turf(bot))] with nothing to dig with"
+		return BOT_GYM_FAIL
+	if(istype(brain.current_goal, /datum/bot_goal/mine_ore))
+		fail_reason = "set off to dig with no pick and no accelerator"
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "for /datum/bot_goal/mine_ore"))
+			fail_reason = "went looking for a rock face to dig with no pick and no accelerator"
+			return BOT_GYM_FAIL
+	if(with_pick && pick && pick.loc == bot)
+		return BOT_GYM_PASS
+	if(!with_pick)
+		for(var/line in transcript)
+			if(findtext(line, "heading back up: no pick or gun on me"))
+				return BOT_GYM_PASS
+	// The mining duty's look, as its round makes it whenever the miner has nothing on
+	if(!brain.current_goal && world.time >= next_look)
+		next_look = world.time + 1 SECONDS
+		var/datum/bot_duty/mining/duty = bot_duty_of(/datum/bot_duty/mining)
+		if(!duty)
+			fail_reason = "no mining duty"
+			return BOT_GYM_FAIL
+		duty.try_start(brain)
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/lavaland_no_pick/none_about
+	name = "lavaland: a miner in the outpost with no pick and no accelerator, and none about, heads back up for one"
+	desc = "As the pick in the room, but there's no pick anywhere. It heads back up to the lockers, and never sets off to dig without one."
+	with_pick = FALSE
+
+/datum/bot_scenario/jaunter_kept
+	name = "miner: hands full and the jaunter in one, it takes the can it's sent for and keeps the jaunter"
+	desc = "A miner set its wormhole jaunter down at the station for a hot coco, never had a hand free to go back for it, and went down to Lavaland without it. An ash storm and a goliath had it there with no way out (Bot Shift batch real_b79_miner run4, Kit Brannigan). A miner with the jaunter in one hand, a satchel in the other and its bag and pockets full is sent for a can. The jaunter's still on it at the end."
+	job = "Shaft Miner"
+	time_limit = 20 SECONDS
+	layout = list(
+		"#######",
+		"#B..k.#",
+		"#######")
+	var/obj/item/wormhole_jaunter/jaunter
+	var/obj/item/can
+	var/sent_at = 0
+
+/datum/bot_scenario/jaunter_kept/make_goal()
+	return null
+
+/datum/bot_scenario/jaunter_kept/setup()
+	can = new /obj/item/reagent_containers/food/drinks/soda_cans/cola(first_marker("k"))
+
+/datum/bot_scenario/jaunter_kept/post_spawn()
+	var/obj/item/storage/backpack = bot.get_item_by_slot(ITEM_SLOT_BACK)
+	for(var/n in 1 to 40)
+		var/obj/item/salt = new /obj/item/reagent_containers/food/condiment/saltshaker(bot)
+		if(!backpack || !SEND_SIGNAL(backpack, COMSIG_TRY_STORAGE_INSERT, salt, null, TRUE))
+			qdel(salt)
+			break
+	for(var/slot in list(ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET, ITEM_SLOT_BELT))
+		if(!bot.get_item_by_slot(slot))
+			bot.equip_to_slot_or_del(new /obj/item/reagent_containers/food/condiment/saltshaker(bot), slot)
+	for(var/obj/item/held in bot.held_items)
+		qdel(held)
+	// The jaunter in the hand in use, the one that's emptied for a pick-up
+	jaunter = new(bot)
+	bot.put_in_hands(jaunter)
+	bot.put_in_hands(new /obj/item/storage/bag/ore(bot))
+	if(bot.get_active_held_item() != jaunter)
+		bot.swap_hand()
+
+/datum/bot_scenario/jaunter_kept/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!sent_at)
+		sent_at = world.time
+		brain.assign_goal(new /datum/bot_goal/take_item/exact(can))
+		return BOT_GYM_PENDING
+	for(var/line in transcript)
+		if(findtext(line, "setting [jaunter] down"))
+			fail_reason = "set the jaunter down for the can"
+			return BOT_GYM_FAIL
+	if(QDELETED(jaunter) || !(jaunter in bot.GetAllContents()))
+		fail_reason = "the jaunter's not on it"
+		return BOT_GYM_FAIL
+	if(can.loc == bot || world.time > sent_at + 10 SECONDS)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Vic Sorrento's death (Bot Shift batch real_b89_miner run2): three minutes off the shuttle it went stocking up for a crowbar eighty tiles
+/// out on the wastes, past a legion tendril, and the legions killed it. Run by name: tools/bot_gym/run_bot_gym.sh "lying out on the wastes" 1
+/datum/bot_scenario/lavaland_no_pick/stock_up
+	name = "lavaland: a miner in the outpost doesn't go stocking up for a crowbar lying out on the wastes"
+	desc = "A miner whose kit wants a crowbar, in a room of the outpost with a pick on it, and a crowbar out on the open ground. Its stocking up leaves that one be."
+	layout = list(
+		"#########################",
+		"#qqqqq#.................#",
+		"#qBqqq...............j..#",
+		"#qqqqq#.................#",
+		"#########################")
+	var/obj/item/crowbar/crowbar
+	var/asked_at = 0
+
+/datum/bot_scenario/lavaland_no_pick/stock_up/setup()
+	with_pick = FALSE
+	. = ..()
+	crowbar = new(first_marker("j")) //not "k": the room's own markers go under its roof
+	bot_note_mapped(crowbar)
+
+/datum/bot_scenario/lavaland_no_pick/stock_up/post_spawn()
+	. = ..()
+	bot.put_in_hands(new /obj/item/pickaxe(bot))
+	brain.playstyle = BOT_STYLE_ROBUST
+
+/datum/bot_scenario/lavaland_no_pick/stock_up/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	for(var/line in transcript)
+		if(findtext(line, "stocking up: after /obj/item/crowbar"))
+			fail_reason = "set off for the crowbar out on the wastes"
+			return BOT_GYM_FAIL
+	if(!asked_at && world.time > start_time + 1 SECONDS)
+		asked_at = world.time
+		var/datum/bot_duty/stock_up/duty = bot_duty_of(/datum/bot_duty/stock_up)
+		if(!duty)
+			fail_reason = "no stocking up duty"
+			return BOT_GYM_FAIL
+		duty.try_start(brain)
+	if(asked_at && world.time > asked_at + 5 SECONDS)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/// Jude Marlowe's death (Bot Shift batch real_b89_drake run1): set alight by a watcher with a goliath on it, it rolled, and the goliath held
+/// it down and beat it to death on the floor. Run by name: tools/bot_gym/run_bot_gym.sh "doesn't roll on the floor" 1
+/datum/bot_scenario/mining/goliath_fighting/alight
+	name = "miner: alight with a goliath after it, it doesn't roll on the floor beside it"
+	desc = "A miner with its accelerator, alight, and a goliath three tiles off coming for it. It fights or gets away; it doesn't stop, drop and roll while the goliath's after it."
+	kit_hands = list(/obj/item/gun/energy/kinetic_accelerator)
+	kit_backpack = list(/obj/item/pickaxe)
+	time_limit = 10 SECONDS
+	var/goliath_after_it = TRUE
+
+/// Remy Thackeray's and Reese Tanaka's deaths the same way (Bot Shift batches real_b89_colossus run2, real_b89_bubblegum run1)
+/datum/bot_scenario/mining/goliath_fighting/alight/not_yet
+	name = "miner: alight with a goliath three tiles off that isn't after it yet, it doesn't roll on the floor beside it"
+	desc = "As the goliath case, the goliath standing still and not after the miner yet. It doesn't stop, drop and roll with the goliath that close."
+	goliath_after_it = FALSE
+
+/datum/bot_scenario/mining/goliath_fighting/alight/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!started_at)
+		if(goliath_after_it)
+			goliath.toggle_ai(AI_ON)
+			goliath.GiveTarget(bot)
+		bot.adjust_fire_stacks(5)
+		bot.IgniteMob()
+		start_fight()
+		return BOT_GYM_PENDING
+	if(goliath.stat == DEAD)
+		return BOT_GYM_PASS
+	for(var/line in transcript)
+		if(findtext(line, "stop, drop and roll"))
+			fail_reason = "rolled with the goliath [get_dist(bot, goliath)] tiles off"
+			return BOT_GYM_FAIL
+	if(world.time > started_at + 8 SECONDS)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING

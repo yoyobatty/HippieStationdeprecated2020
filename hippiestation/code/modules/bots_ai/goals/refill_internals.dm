@@ -278,12 +278,18 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	bot_log(src, istype(tank) ? "no air I can get to and [tank] down to [round(tank.air_contents.return_pressure())] kPa - going for a fresh tank" : "no air I can get to and no tank - going for one")
 	return TRUE
 
+/// How much air's in a tank: the gauge times its size
+/proc/bot_tank_air(obj/item/tank/T)
+	return T.air_contents.return_pressure() * T.volume
+
 /// The fullest tank it has about it (on the body, in a hand or in its bag) on the body, and a worse one it was wearing in its bag instead: what's
 /// fetched from a rack when there's no canister to refill at. The valve as the air wants it after. TRUE if it changed anything.
 /datum/bot_brain/proc/swap_to_fresh_tank()
+	// The most air, not the highest gauge (eva_tank()). A full emergency tank reads 1013 kPa, a full big one from the dispenser 607 and holds
+	// twenty times as much: a pilot fetched one for a trip in the Ripley and kept the litre on (Kit Brannigan, mech_top_up_tank()).
 	var/obj/item/tank/internals/best
 	for(var/obj/item/tank/internals/T in owner.GetAllContents())
-		if(bot_tank_breathable(T) && (!best || T.air_contents.return_pressure() > best.air_contents.return_pressure()))
+		if(bot_tank_breathable(T) && (!best || bot_tank_air(T) > bot_tank_air(best)))
 			best = T
 	if(!best)
 		return FALSE
@@ -291,9 +297,9 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	var/obj/item/tank/internals/low
 	for(var/slot in list(ITEM_SLOT_BELT, ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET, ITEM_SLOT_SUITSTORE, ITEM_SLOT_DEX_STORAGE))
 		var/obj/item/tank/internals/worn = owner.get_item_by_slot(slot)
-		if(istype(worn) && worn != best && (!low || worn.air_contents.return_pressure() < low.air_contents.return_pressure()))
+		if(istype(worn) && worn != best && (!low || bot_tank_air(worn) < bot_tank_air(low)))
 			low = worn
-	if(low && low.air_contents.return_pressure() + BOT_TANK_SWAP_GAIN > best.air_contents.return_pressure())
+	if(low && bot_tank_air(low) + BOT_TANK_SWAP_GAIN * best.volume > bot_tank_air(best))
 		return FALSE //not worth it: two tanks running down side by side were swapped for each other every few seconds (fin1205c run4, Wren Gallagher)
 	if(!low && best.loc == owner && !owner.is_holding(best))
 		return FALSE //nothing to swap for: it's wearing the fullest already
@@ -980,6 +986,10 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 			internals_on_for_work() //its tank open again: the reflex above shut it while the cabin's air was still good (batch hj6)
 		return
 	if(!in_the_flames() && (turf_air_is_breathable(get_turf(owner)) || is_space_protected_without_boots() || working_on_internals_at(get_turf(owner)) || on_own_air_in(get_turf(owner))))
+		return
+	// Its wormhole's open beside it: that's the way out. A hunter in the drake's flames set its jaunter off, dropped the hunt for the air
+	// a moment later, and the drake killed it beside the wormhole (Bot Shift batch real_b97_drake run3, Ash Kowalski).
+	if(jaunt_open())
 		return
 	// The mask's just gone on, and the valve's next: not off at a run in between, in air that wants no more than the mask or is only cold.
 	// In cold air the bot put its mask on and left in the same tick (full gym, night 2026-12-10).

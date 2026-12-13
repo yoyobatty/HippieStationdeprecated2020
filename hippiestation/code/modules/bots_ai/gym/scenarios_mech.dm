@@ -406,6 +406,63 @@
 		qdel(R)
 	. = ..()
 
+// Jesse Okafor's Ripley (Bot Shift batch real_b97_drake run1): the shuttle left as it was driven into the dock's airlock, the pilot climbed
+// out there, and nobody got past it to the shuttle for the rest of the round. No mining shuttle in the gym, so the trip's off as soon as
+// the miner's in.
+/datum/bot_scenario/mech_trip_off
+	name = "mech: a trip down with the Ripley that's off once it's in, in a hall a tile wide, it parks the Ripley on the charger"
+	desc = "The Ripley stands in a hall a tile wide. The miner climbs in to take it down to Lavaland, and there's no shuttle. It drives it on to the charger before it climbs out, not out of it where it stands."
+	job = "Shaft Miner"
+	time_limit = 40 SECONDS
+	layout = list(
+		"#########",
+		"#B......#",
+		"####Y####",
+		"####.####",
+		"#Z......#",
+		"#########")
+	var/obj/mecha/working/ripley/R
+	var/turf/left_at
+	var/been_in = FALSE
+
+/datum/bot_scenario/mech_trip_off/setup()
+	for(var/turf/T in markers["Y"])
+		R = new /obj/mecha/working/ripley/mining_roundstart(T)
+		place("Y", R)
+		left_at = T
+	for(var/turf/T in markers["Z"])
+		var/turf/floor = get_step(T, EAST)
+		floor.ChangeTurf(/turf/open/floor/mech_bay_recharge_floor)
+		var/obj/machinery/mech_bay_recharge_port/P = new(T)
+		P.setDir(EAST)
+		place("Z", P)
+
+/datum/bot_scenario/mech_trip_off/make_goal()
+	return new /datum/bot_goal/take_mech_down(R)
+
+/datum/bot_scenario/mech_trip_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(R.bot_crew_rode)
+		been_in = TRUE //in and out in the one tick, before
+	if(brain.in_mech() == R || !been_in)
+		return BOT_GYM_PENDING
+	if(bot_mech_on_charger(R))
+		return BOT_GYM_PASS
+	if(get_turf(R) == left_at && !brain.goal_chain_pending)
+		fail_reason = "out of the Ripley with it still in the hall a tile wide"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/mech_trip_off/on_timeout()
+	fail_reason = "the Ripley at [bot_coord(R)], [brain.in_mech() ? "the miner in it" : "the miner out"][been_in ? "" : ", never got in"]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/mech_trip_off/release_run()
+	if(R)
+		qdel(R)
+	. = ..()
+
 // Robotics repairs (goals/robot_repairs.dm). Letters: o a dented cyborg, Y a damaged Ripley.
 /datum/bot_scenario/duty/robot_repair
 	duty_type = /datum/bot_duty/repair_robots

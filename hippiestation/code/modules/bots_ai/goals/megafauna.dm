@@ -124,6 +124,16 @@ GLOBAL_VAR_INIT(bot_legion_hunts, world.params["bot-legion"] == "1")
 			return M
 	return null
 
+/// A boss on its feet within `range` tiles that's after this bot, on Lavaland (or in the gym). The colossus shoots from right across the
+/// screen and walks after whoever it's after.
+/datum/bot_brain/proc/boss_after_me(range = 20)
+	if(!on_lavaland() && !gym_run)
+		return null
+	for(var/mob/living/simple_animal/hostile/megafauna/M in range(range, owner))
+		if(M.stat != DEAD && M.target == owner)
+			return M
+	return null
+
 /// A beast of Lavaland's on its feet within `range` tiles of A, on Lavaland (or in the gym).
 /datum/bot_brain/proc/beast_near(atom/A, range)
 	if(!on_lavaland() && !gym_run)
@@ -193,11 +203,18 @@ GLOBAL_VAR_INIT(bot_legion_hunts, world.params["bot-legion"] == "1")
 	return english_list(out, "none")
 
 /// A medipen with something in it that heals
-/datum/bot_brain/proc/healing_pen()
+/datum/bot_brain/proc/healing_pen(epinephrine_too = FALSE)
+	// An epinephrine pen alone doesn't count. It barely heals. A hunter whose survival pen went on the cold went after the hierophant
+	// with just that one, was at 8 health when the boss died and the ash storm finished it (Bot Shift batch real_b79_miner run1, Val Castillo).
+	var/obj/item/reagent_containers/hypospray/medipen/epi
 	for(var/obj/item/reagent_containers/hypospray/medipen/pen in owner.GetAllContents())
-		if(pen.reagents?.total_volume && (pen.reagents.has_reagent(/datum/reagent/medicine/tricordrazine) || pen.reagents.has_reagent(/datum/reagent/medicine/epinephrine)))
+		if(!pen.reagents?.total_volume)
+			continue
+		if(pen.reagents.has_reagent(/datum/reagent/medicine/tricordrazine) || pen.reagents.has_reagent(/datum/reagent/medicine/omnizine))
 			return pen
-	return null
+		if(epinephrine_too && !epi && pen.reagents.has_reagent(/datum/reagent/medicine/epinephrine))
+			epi = pen
+	return epi
 
 /// What it's short of for a drake, or null when it has it all. That's the accelerator with a damage mod or two range mods (an apex miner
 /// goes without), something to heal with, and a suit with some armour.
@@ -248,10 +265,24 @@ GLOBAL_VAR_INIT(bot_legion_hunts, world.params["bot-legion"] == "1")
 			continue
 		if(megafauna_only && !istype(M, megafauna_only))
 			continue
+		if(bot_other_megafauna_near(M, gym_run))
+			continue
 		. = M
 		break
 	if(stale)
 		megafauna_seen -= stale
+
+/// Another boss alive within 15 tiles of this one. A miner went after the hierophant in its arena with the ash drake swooping about it, and
+/// the two of them killed it (Bot Shift batch real_b79_drake run4, Kit Brannigan). Nobody takes on two at once.
+/proc/bot_other_megafauna_near(mob/living/M, same_area_only = FALSE, dist = 15)
+	for(var/mob/living/simple_animal/hostile/megafauna/other in range(dist, M))
+		if(same_area_only && get_area(other) != get_area(M))
+			continue //the gym's other arenas
+		if(istype(other, /mob/living/simple_animal/hostile/megafauna/legion) && istype(M, /mob/living/simple_animal/hostile/megafauna/legion))
+			continue //what Legion splits into is the same fight
+		if(other != M && other.stat != DEAD && !istype(other, /mob/living/simple_animal/hostile/megafauna/bubblegum/hallucination))
+			return other
+	return null
 
 /datum/bot_duty/megafauna_hunt
 	name = "hunting a megafauna"
@@ -359,7 +390,6 @@ GLOBAL_VAR_INIT(bot_legion_hunts, world.params["bot-legion"] == "1")
 	return FALSE
 
 /datum/bot_goal/megafauna_hunt/holds_off_rolling(datum/bot_brain/bot)
-	// In the suit with the hood up the flames don't get through (it doesn't heat): no roll at all while it's on
 	// Six seconds on the floor with the accelerator dropped, and a drake walks twelve tiles in that: never while it's about. In the suit with
 	// the hood up the flames burn out by themselves in a few seconds (the stacks go down) and the heat barely gets through.
 	return boss && !boss.stat && get_dist(bot.owner, boss) < 15
@@ -374,21 +404,45 @@ GLOBAL_VAR_INIT(bot_legion_hunts, world.params["bot-legion"] == "1")
 			return TRUE
 	return FALSE
 
+/// A boss fighting close by, and no hunt of its own: out of its way before it comes through. Bubblegum went after a hunter, and its charges
+/// went through two miners digging a few tiles off. Each died in one hit (Bot Shift batch real_b110_bubblegum run3, Jo Sandoval and Corey
+/// Ishikawa). Only bosses it has seen (note_megafauna()), where they are now.
+/datum/bot_brain/proc/keep_clear_of_boss()
+	if(!length(megafauna_seen) || !is_miner() || istype(current_goal, /datum/bot_goal/megafauna_hunt) || istype(suspended_goal, /datum/bot_goal/megafauna_hunt) || istype(current_goal, /datum/bot_goal/run_from))
+		return FALSE
+	for(var/key in megafauna_seen)
+		var/mob/living/simple_animal/hostile/megafauna/M = locate(key)
+		if(!istype(M) || M.stat == DEAD || !M.target || M.z != owner.z || get_dist(owner, M) > BOT_SIGHT_RANGE + 2)
+			continue
+		if(!bot_boss_in_sight(owner, M, BOT_SIGHT_RANGE + 2))
+			continue
+		return flee_megafauna(M, "[M] fighting [get_dist(owner, M)] tiles off")
+	return FALSE
+
 /// A boss on it and no hunt of its own going: nobody stands and trades blows with a drake by accident. Away, the miners' way home.
-/datum/bot_brain/proc/flee_megafauna(mob/living/user)
+/datum/bot_brain/proc/flee_megafauna(mob/living/user, why)
 	if(!istype(user, /mob/living/simple_animal/hostile/megafauna))
 		return FALSE
+	if(!why)
+		why = "[user] is on me"
+	// Out by the jaunter if it has one. Nobody outruns the colossus's bolts on foot, and two miners with jaunters in their bags ran from it
+	// over the open ground and were shot down (Bot Shift batch real_b106_hierophant run3, Max Adeyemi and Kit Brannigan).
+	if(jaunt_open())
+		return TRUE
+	if((on_lavaland() || gym_run) && !istype(current_goal, /datum/bot_goal/megafauna_hunt) && !istype(suspended_goal, /datum/bot_goal/megafauna_hunt) && jaunt_out(why))
+		return TRUE
 	var/datum/bot_goal/run_from/running = current_goal
 	if(istype(running) && running.foe_ref?.resolve() == user)
 		return TRUE
 	// Off again every time it lands one, with the shout just the once. The next shot inside twenty seconds used to start a fight, and a
 	// miner a few tiles into its run turned and took its pickaxe to the blood-drunk miner (Bot Shift night9 run1, Kit Brannigan).
-	if(world.time >= next_run_for_it)
+	var/mob/living/simple_animal/hostile/megafauna/M = user
+	if(world.time >= next_run_for_it && M.target == owner)
 		next_run_for_it = world.time + 20 SECONDS
 		// Its own name: a miner shot by the colossus called "Drake! Drake on me!" (Bot Shift, 2026-12-12)
 		var/shout = istype(user, /mob/living/simple_animal/hostile/megafauna/dragon) ? ";Drake! Drake on me!" : ";[capitalize(user.name)] on me!"
 		bot_say(owner, pick(shout, "Nope!", ";Megafauna, running!"))
-	return run_from(user, "[user] is on me")
+	return run_from(user, why)
 
 /datum/bot_goal/megafauna_hunt
 	lawful = TRUE
@@ -412,6 +466,8 @@ GLOBAL_VAR_INIT(bot_legion_hunts, world.params["bot-legion"] == "1")
 	var/next_pen = 0
 	/// Danger (a weakref to the effect, or a key of taken_in_key()) -> when it was first seen: it counts once the reaction time has gone by
 	var/list/tells
+	/// Bombs gone live near the fight, turf to when to stop minding it (bot_note_bomb(), bot_witness.dm)
+	var/list/bombs
 	/// Anything else that went for the hunter mid-fight (an alien out of a hive ruin by the colossus): shot in the fight, as the wildlife is
 	var/list/pests
 	/// When the boss went out of sight while the fight was on (fight()); 0 while it's in view
@@ -747,6 +803,17 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	if(breath_heard_at && world.time >= breath_heard_at + reaction(bot) && world.time <= breath_heard_at + 25)
 		for(var/turf/T in breath_line)
 			.[T] = max(.[T], 50)
+	// A bomb gone live: gibtonite blows three tiles out hard and five out light. The light blast knocks you flat for seconds and you drop
+	// what you're holding. A hunter four tiles off was knocked down by the colossus and shot dead lying there (Bot Shift batch
+	// real_b117_colossus run3, Quinn Larsen). A tile more for the deposits next to it, which go off with it.
+	for(var/turf/bomb_turf as anything in bombs)
+		var/turf/closed/mineral/gibtonite/G = bomb_turf
+		if(world.time > bombs[bomb_turf] || (istype(G) && G.stage != GIBTONITE_ACTIVE))
+			bombs -= bomb_turf
+			continue
+		for(var/turf/T in range(6, bomb_turf))
+			var/dist = get_dist(T, bomb_turf)
+			.[T] = max(.[T], dist <= 3 ? 70 : dist <= 5 ? 60 : 25)
 	// The other bosses' tells: bolts in the air, a charge's line, the hands coming up out of the blood
 	read_boss_tells(bot, ., still)
 	// Forget what's gone
@@ -925,7 +992,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		if("start")
 			health_at_start = H.health
 			kit_worn = list()
-			for(var/slot in list(ITEM_SLOT_BELT, ITEM_SLOT_ID))
+			for(var/slot in list(ITEM_SLOT_BELT, ITEM_SLOT_ID, ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET))
 				var/obj/item/worn = H.get_item_by_slot(slot)
 				if(worn)
 					kit_worn[WEAKREF(worn)] = slot
@@ -1053,10 +1120,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	// Left there until it wanted a pen, a hunter that had bought a jaunter backed off on foot at 20 health without it, and the drake caught
 	// it (Bot Shift route1 run1, Charlie Vasquez, 2026-12-09).
 	if(world.time >= next_regrab && !H.incapacitated())
-		for(var/datum/weakref/ref as anything in kit_worn)
-			var/obj/item/fallen = ref.resolve()
-			if(!fallen || !isturf(fallen.loc) || get_dist(H, fallen) > 1)
-				continue
+		for(var/obj/item/fallen as anything in fallen_kit(H))
 			next_regrab = world.time + 2 SECONDS
 			if(!safe_to_stoop(bot, fallen))
 				next_regrab = world.time + 5
@@ -1086,15 +1150,12 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 			return step.again(bot, 4)
 	// The survival pen is for both: its leporazine brings the heat down (the suit keeps the flames off, not all the heat)
 	if((H.health < H.maxHealth * heal_at() || (H.on_fire && H.bodytemperature > BODYTEMP_HEAT_DAMAGE_LIMIT + 40)) && world.time >= next_pen)
-		var/obj/item/reagent_containers/hypospray/medipen/pen = bot.healing_pen()
+		var/obj/item/reagent_containers/hypospray/medipen/pen = bot.healing_pen(TRUE)
 		if(!pen)
 			// Its belt on the floor beside it (the fire took the jumpsuit it hung from): picked up, and the pen out of it next look. With
 			// something coming down there, a moment later.
 			var/stoop_later = FALSE
-			for(var/datum/weakref/ref as anything in kit_worn)
-				var/obj/item/fallen = ref.resolve()
-				if(!fallen || !isturf(fallen.loc) || get_dist(H, fallen) > 1)
-					continue
+			for(var/obj/item/fallen as anything in fallen_kit(H))
 				if(!safe_to_stoop(bot, fallen))
 					stoop_later = TRUE
 					continue
@@ -1140,6 +1201,10 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	// forty a hunter put a pen in, and the drake's next two bites killed it before the pen did anything (Bot Shift, 2026-12-12).
 	if(jaunter && !length(bot.carried_cores()) && get_dist(H, boss) <= 2)
 		retreat_at = max(retreat_at, 0.5)
+	// The colossus at half too: a volley lands forty or more at once. A hunter put a pen in at 43, and the next volley had it down before the
+	// pen did anything (Bot Shift batch real_b106_colossus run3, Jamie Novak).
+	if(jaunter && !length(bot.carried_cores()) && boss_kind == "colossus")
+		retreat_at = max(retreat_at, 0.5)
 	// Alight and the heat through the suit, nothing to bring it down, and a roll is six seconds on the floor: out now, and the roll once clear
 	// Not with a core on it (it heals burns as well), nor with the boss nearly down: 9 of 12 drake fights given up in the gym were given up
 	// on this at over seventy health, one with the drake at 280 of 2500 (2026-12-12).
@@ -1160,7 +1225,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 		// The jaunter out, if it has one. With none, out on foot: a drake walks a tile in half a second, a miner several, and it gives up on
 		// whoever gets eighteen tiles off (aggro_vision_range). Fighting on was the user's call once (2026-11-29) and lost about two fights in
 		// three; breaking off was ruled in on 2026-12-07.
-		if(jaunter && !is_reserved_level(H.z) && world.time <= fight_started + fight_limit())
+		if(jaunter && jaunter.turf_check(H) && world.time <= fight_started + fight_limit())
 			if(jaunt_now(bot, step, jaunter))
 				return step.again(bot, 2)
 			// It didn't come to hand. It used to wait five seconds for a wormhole that never opened, stood beside the boss.
@@ -1324,7 +1389,7 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	// The drake on its heels at half health, as in the fight. A hunter off to put itself out at 62 had the drake a tile behind it the whole
 	// way, and one bite at 36 was the end (Bot Shift, 2026-12-12).
 	var/obj/item/wormhole_jaunter/jaunter = bot.find_carried_tool(/obj/item/wormhole_jaunter)
-	if(jaunter && !length(bot.carried_cores()) && get_dist(H, boss) <= 2 && H.health < H.maxHealth * 0.5 && !H.incapacitated() && !is_reserved_level(H.z))
+	if(jaunter && !length(bot.carried_cores()) && get_dist(H, boss) <= 2 && H.health < H.maxHealth * 0.5 && !H.incapacitated() && jaunter.turf_check(H))
 		if(jaunt_now(bot, step, jaunter))
 			return step.again(bot, 2)
 	if(!H.on_fire && !H.incapacitated())
@@ -1362,6 +1427,12 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	jaunter.attack_self(H) //the wormhole opens beside it, and it walks in (try_move_adjacent())
 	step.stage = "jaunt"
 	jaunt_until = world.time + 5 SECONDS
+	var/obj/effect/portal/jaunt_tunnel/J = locate() in range(1, H)
+	if(J)
+		walk_one(bot, get_turf(J))
+	// The brain's own steps into it as well (step_into_jaunt(), bot_fighting.dm), whatever else drops the hunt meanwhile
+	bot.jaunt_until = world.time + 3 SECONDS
+	addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, step_into_jaunt)), 2)
 	return TRUE
 
 /// One look of the retreat: away a tile at a time while something's coming down or it's near, the long way off by route otherwise; ends the hunt when it's out of sight or the time is up.
@@ -1535,6 +1606,20 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	H.dropItemToGround(belt)
 	bot_log(bot, "MEGAFAUNA: left [belt], nothing in it I need")
 	return TRUE
+
+/// What it had on that's on the floor within a tile, the jaunter first. The drake's fire took a hunter's jumpsuit, and its belt, PDA, satchel
+/// and jaunter fell from it. It picked up the belt and the PDA, never the jaunter in its pocket, and backed off at 20 health with nothing to
+/// jaunt with (Bot Shift batch real_b97_miner run3, Taylor Huang).
+/datum/bot_goal/megafauna_hunt/proc/fallen_kit(mob/living/carbon/human/H)
+	. = list()
+	for(var/datum/weakref/ref as anything in kit_worn)
+		var/obj/item/fallen = ref.resolve()
+		if(!fallen || !isturf(fallen.loc) || get_dist(H, fallen) > 1)
+			continue
+		if(istype(fallen, /obj/item/wormhole_jaunter))
+			. = list(fallen) + .
+		else
+			. += fallen
 
 /// What fell off it in the fight, picked up before it goes: a jumpsuit burnt away takes the belt, the ID and the pockets with it
 /datum/bot_goal/megafauna_hunt/proc/gather(datum/bot_brain/bot, datum/bot_step/staged/step)

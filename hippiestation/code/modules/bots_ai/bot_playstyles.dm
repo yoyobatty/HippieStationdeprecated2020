@@ -512,6 +512,9 @@ GLOBAL_LIST_EMPTY(bot_bodies_reported)
 		var/datum/bot_goal/acquire_item_type/goal = new()
 		goal.item_type = item_type
 		goal.lawful = TRUE
+		// On Lavaland, nothing lying out on the wastes. A miner three minutes off the shuttle walked off for a crowbar eighty tiles away,
+		// past a legion tendril, and the legions killed it (Bot Shift batch real_b89_miner run2, Vic Sorrento).
+		goal.under_a_roof = bot.on_lavaland()
 		if(bot.assign_goal(goal))
 			bot_log(bot, "stocking up: after [item_type]")
 			bot_tally("stocking up")

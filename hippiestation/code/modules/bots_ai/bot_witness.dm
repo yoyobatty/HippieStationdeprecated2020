@@ -423,6 +423,13 @@ GLOBAL_LIST_INIT(bot_trespass_lines, list(
 		if(!called_out)
 			called_out = TRUE
 			bot_say(B.owner, ";[pick("BOMB!", "Bomb! Get out!", "Everybody out, bomb!")] [get_area_name(bomb, TRUE)]!")
+		// Not out of a boss fight. The colossus's bolts set off gibtonite in the rock round a miner fighting it, it dropped the fight to run
+		// for the outpost, and the colossus shot it in the back, twice in one batch (Bot Shift batch real_b89_colossus runs 3 and 4, Val
+		// Castillo). The hunt keeps it off the bomb instead (read_danger(), goals/megafauna.dm).
+		var/datum/bot_goal/megafauna_hunt/hunt = B.current_goal
+		if(istype(hunt) && B.boss_near(B.owner, 12))
+			LAZYSET(hunt.bombs, get_turf(bomb), world.time + 10 SECONDS)
+			continue
 		B.run_from(bomb, "there's a bomb")
 
 // ---------------------------------------------------------------------------------------------
