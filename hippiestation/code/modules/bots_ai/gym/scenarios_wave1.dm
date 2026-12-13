@@ -2462,6 +2462,45 @@
 		if(istype(T, /turf/open/chasm))
 			T.ChangeTurf(/turf/open/floor/plating)
 
+/// Lane Sorensen's death (Bot Shift batch real_b124_bubblegum run3): the last shot went into the tendril with two watchers on the miner, and in
+/// the five seconds to the collapse they knocked it down at the edge and it went in with the chest.
+/datum/bot_scenario/duty/tendril_raid/watchers
+	name = "capstone 1: a tendril one shot from down with a watcher by it, the miner deals with it before the last shot"
+	desc = "As the tendril raid, the tendril down to 60 and a watcher beside it, the accelerator with two damage mods on as a miner out this far has. It doesn't put the last shot in with the watcher up, and the collapse doesn't get it."
+	time_limit = 120 SECONDS
+	var/watchers_checked = FALSE
+
+/datum/bot_scenario/duty/tendril_raid/watchers/setup()
+	..()
+	tendril.obj_integrity = 60
+	new /mob/living/simple_animal/hostile/asteroid/basilisk/watcher(locate(tendril.x - 2, tendril.y + 1, tendril.z))
+
+/datum/bot_scenario/duty/tendril_raid/watchers/post_spawn()
+	..()
+	var/obj/item/gun/energy/kinetic_accelerator/KA = locate() in bot.held_items
+	if(KA)
+		for(var/i in 1 to 2)
+			var/obj/item/borg/upgrade/modkit/damage/M = new(bot)
+			M.install(KA, bot)
+
+/datum/bot_scenario/duty/tendril_raid/watchers/check()
+	// Its own last shot only: shots at the watcher and the goliath brought it down too ("down after 0 shots")
+	var/own_shot = FALSE
+	for(var/line in transcript)
+		if(findtext(line, "TENDRIL: down after") && !findtext(line, "after 0 shots"))
+			own_shot = TRUE
+	if(!watchers_checked && own_shot)
+		watchers_checked = TRUE
+		var/up = 0
+		for(var/mob/living/simple_animal/hostile/asteroid/basilisk/watcher/W in arena_area)
+			if(W.stat == CONSCIOUS)
+				up++
+		log_line("it shot the tendril down with [up] watcher\s up, at [bot.health] health")
+		if(up)
+			fail_reason = "the last shot went in with [up] watcher\s up"
+			return BOT_GYM_FAIL
+	return ..()
+
 // ---------------------------------------------------------------------------------------------
 // Capstone 10: the hijacker's kit (goals/hijack_plasma.dm)
 // ---------------------------------------------------------------------------------------------

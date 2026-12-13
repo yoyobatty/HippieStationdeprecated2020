@@ -68,7 +68,11 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 
 /// The health share it heals at in this fight (a core, then a pen): past 40 hurt a body slows, and against the colossus a miner that can't
 /// keep circling eats the next spread (gym: whole, it circled eight seconds without a hit; slowed at 56 health, three hits in two seconds)
+/// The colossus heals sooner. Three of a volley's bolts are 75, and Max Adeyemi walked into the fight at 74 with a core in hand and went down
+/// to the first volley (Bot Shift batch real_b124_colossus run1).
 /datum/bot_goal/megafauna_hunt/proc/heal_at()
+	if(boss_kind == "colossus")
+		return 0.8
 	return circles_it() ? 0.65 : BOT_MEGAFAUNA_PEN_AT
 
 /// Bubblegum red and fast (blood_enrage(), after it comes up out of the blood): seven seconds of it coming straight in for the melee,
@@ -141,6 +145,11 @@ GLOBAL_VAR_INIT(bot_boss_reads_off, world.params["bot-boss-reads"] == "off")
 		if(dx * sin(a) + dy * cos(a) <= 0)
 			continue
 		. = min(., abs(dx * cos(a) - dy * sin(a)))
+
+/// How close the colossus gets before the hunter backs off from it ahead of everything but its bolts. With range mods it shoots from five
+/// tiles or more and has no need to be in at three.
+/datum/bot_goal/megafauna_hunt/proc/colossus_too_close(reach)
+	return reach >= 5 ? 3 : 2
 
 /// Which way round the colossus the hunter circles: 1 one way, -1 the other (boss_move_score()), and how many looks it's found no way on that way
 /datum/bot_goal/megafauna_hunt/var/orbit = 1

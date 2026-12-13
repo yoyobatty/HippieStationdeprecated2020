@@ -158,6 +158,10 @@
 
 /datum/bot_scenario/duty/drake_hunt/post_spawn()
 	ADD_TRAIT(bot, TRAIT_NOBREATH, "bot gym") //the thin air isn't what's tried here
+	// Lavaland's basalt goes to lava under a blast (asteroid.dm). The arena's plasteel went to space, and the gibtonite case had a breach
+	// pulling the air out by the colossus.
+	for(var/turf/open/floor/F in arena_area)
+		F.baseturfs = /turf/open/lava/smooth/lava_land_surface
 	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/gas/explorer(bot), ITEM_SLOT_MASK)
 	var/obj/item/old = bot.wear_suit
 	if(old)
@@ -2083,6 +2087,8 @@
 	desc = "A miner at 35 health on open ground, three watchers after it a tile off, a wormhole jaunter in its bag. It takes the jaunter out and steps through the wormhole, and is out by the far end of the room inside ten seconds."
 	start_health = 35
 	time_limit = 10 SECONDS
+	/// How long the beasts are held still at the start, in deciseconds
+	var/hold_beasts = 5
 	beast_type = /mob/living/simple_animal/hostile/asteroid/basilisk/watcher
 	layout = list(
 		"###########################",
@@ -2098,6 +2104,13 @@
 	..()
 	jaunter = new(bot.back || get_turf(bot))
 	jaunter.lands_on = first_marker("J")
+	// Their first swings wait half a second, about what a person takes to react. Free from the start, whether they or the bot went first was
+	// down to the server tick, and three swings at once took it from 35 to below zero (gym b128: 0 of 4, b127: 4 of 4).
+	if(!hold_beasts)
+		return
+	for(var/mob/living/simple_animal/hostile/asteroid/G as anything in goliaths)
+		G.toggle_ai(AI_OFF)
+		addtimer(CALLBACK(G, TYPE_PROC_REF(/mob/living/simple_animal, toggle_ai), AI_ON), hold_beasts)
 
 /datum/bot_scenario/mining/goliaths_live/watchers_jaunter/check()
 	if(bot_lost())
@@ -2134,6 +2147,8 @@
 	name = "miner: hurt to 45 with legion skulls all round it and a jaunter in its bag, it gets into the wormhole"
 	desc = "As the watchers case at 45 health, but a legion's skulls on all four sides of it. The wormhole opens under the one to the north: it gets in all the same, and is out by the far end of the room inside ten seconds."
 	beast_type = /mob/living/simple_animal/hostile/asteroid/hivelordbrood/legion
+	// Held, the skulls all bit at once as they came free, and it never got into the tunnel (2 of 6, gym b130)
+	hold_beasts = 0
 	// Each skull bites for 9. At 35 health, whenever all four bit in the first go it was down before it got in, about half the runs on
 	// master too. At 45 it lives through one go of all four, and still has to be in the tunnel before the next.
 	start_health = 45
@@ -2867,3 +2882,79 @@
 		fail_reason = "at [bot.health] health it never jaunted out"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/drake_hunt
+	/// When boxed_in_check() put the miner in the corner by the boss, and the jaunter it has for it
+	var/boxed_at = 0
+	var/obj/item/wormhole_jaunter/bot_gym/boxed_jaunter
+
+/// The boxed-in cases: a jaunter in the bag in place of whatever it had (the gym's own, which opens to the far cave)
+/datum/bot_scenario/duty/drake_hunt/proc/boxed_in_kit()
+	for(var/obj/item/wormhole_jaunter/J in bot.GetAllContents())
+		qdel(J)
+	var/turf/start = first_marker("B")
+	boxed_jaunter = new(bot.back || bot.drop_location())
+	boxed_jaunter.gym_far = locate(start.x - 30, start.y, start.z)
+
+/// Once the fight's on, the miner goes in the corner of the room it's fighting in and the boss `off` tiles out from it on the diagonal, held
+/// still. No step from there gets it further off. It passes once the jaunter's been set off (it's used up as the wormhole opens).
+/datum/bot_scenario/duty/drake_hunt/proc/boxed_in_check(off)
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!boxed_at)
+		var/datum/bot_goal/megafauna_hunt/hunt = brain.current_goal
+		if(!istype(hunt) || !hunt.fight_started)
+			return BOT_GYM_PENDING
+		// Not with the drake up in a swoop: it flies on after the miner wherever it's put, and lands where the miner is (drake.dm swoop_attack())
+		var/mob/living/simple_animal/hostile/megafauna/dragon/D = drake
+		if(istype(D) && D.swooping)
+			return BOT_GYM_PENDING
+		var/turf/corner = get_turf(bot)
+		for(var/turf/S = get_step(corner, SOUTH); S && !S.density; S = get_step(corner, SOUTH))
+			corner = S
+		for(var/turf/W = get_step(corner, WEST); W && !W.density; W = get_step(corner, WEST))
+			corner = W
+		drake.toggle_ai(AI_OFF)
+		walk(drake, 0) //its walk_to() from before goes on without the AI, and it stepped back out of the corner
+		drake.forceMove(locate(corner.x + off, corner.y + off, corner.z))
+		bot.forceMove(corner)
+		if(!istype(drake, /mob/living/simple_animal/hostile/megafauna/colossus) && bot.health > 60)
+			bot.adjustBruteLoss(bot.health - 60) //beside the drake at full health it fights on
+		boxed_at = world.time
+		log_line("in the corner at [bot_coord(corner)] at [bot.health] health, the [hunt.boss_word()] [get_dist(bot, drake)] off")
+		return BOT_GYM_PENDING
+	if(QDELETED(boxed_jaunter))
+		log_line("set its jaunter off [round((world.time - boxed_at) / 10, 0.1)] s after it was boxed in, at [bot.health] health")
+		return BOT_GYM_PASS
+	if(world.time > boxed_at + 5 SECONDS)
+		fail_reason = "boxed in [get_dist(bot, drake)] off the boss, it never jaunted out"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/// Frankie Dunmore went from full health to dead in one volley two tiles from the colossus (Bot Shift batch real_b120_colossus run1)
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range3/boxed_in
+	name = "capstone 1, the jaunter: boxed in a corner two tiles from the colossus, the miner jaunts out"
+	desc = "The colossus fight with three range mods and a jaunter in the bag. Once the fight's on, the miner's put in the room's corner with the colossus held two tiles off on the diagonal, where one volley is four bolts at once and no step gets it further off. It jaunts out."
+	time_limit = 60 SECONDS
+	ladder_only = FALSE
+
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range3/boxed_in/post_spawn()
+	. = ..()
+	boxed_in_kit()
+
+/datum/bot_scenario/duty/drake_hunt/colossus/cores/range3/boxed_in/check()
+	return boxed_in_check(2)
+
+/// A gym miner stood boxed in by lava at the room's wall with the drake beside it until it was clawed down (b123 drake gym, run2)
+/datum/bot_scenario/duty/drake_hunt/boxed_in
+	name = "capstone 1, the jaunter: boxed in a corner with the ash drake beside it, the miner jaunts out"
+	desc = "The drake fight with a jaunter in the bag. Once the fight's on, the miner's put in the room's corner with the drake held beside it on the diagonal, nowhere to step that's further from its claws. It jaunts out."
+	time_limit = 60 SECONDS
+	ladder_only = FALSE
+
+/datum/bot_scenario/duty/drake_hunt/boxed_in/post_spawn()
+	. = ..()
+	boxed_in_kit()
+
+/datum/bot_scenario/duty/drake_hunt/boxed_in/check()
+	return boxed_in_check(1)

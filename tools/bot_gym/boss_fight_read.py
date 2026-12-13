@@ -10,8 +10,13 @@ within 0.6 s, hits taken and their damage, and the boss's attack names from the 
 
    or: python tools/bot_gym/boss_fight_read.py --gym <gym results folder> [--match hierophant]
 For the boss gym cases (scenarios_capstone.dm drake_hunt and its subtypes), one line per run from the transcripts: won or not, steps and
-how many went straight back, the blast hits it took before it went down and what made them, and whether it backed off. A folder is
+how many went straight back, the health it lost at each distance from the boss, the blast hits it took before it went down and what made
+them, and whether it backed off. A folder is
 data/bot_gym, data/bot_gym_before or a saved data/bot_gym_ab_TAG.
+
+   or: python tools/bot_gym/boss_fight_read.py --trace <run folder> [<run folder> ...] [--match colossus]
+For real rounds (Bot Shift run folders with a bot_trace.log.zst): per hunter fight, the health it lost at each distance from the boss,
+from the hunt's status lines, and the totals for hunters that went down and those that lived.
 """
 import argparse
 import collections
@@ -71,6 +76,23 @@ def gym_runs(folder, match):
 			hits[m.group(2)] += 1
 			if float(m.group(3)) <= 0:
 				down_at = float(m.group(1))
+		# Health lost and how far off the boss was, from the status lines the fight logs every fifth of a second ("status at (x,y,z) 75 (brute
+		# 25, ...), colossus 3 off"). The "MEGAFAUNA: hurt" lines come at most once a second and miss most of a volley.
+		near = collections.Counter()
+		prev = None
+		for line in lines:
+			m = re.search(r"status at \(.*?\) (-?[\d.]+) \(.*?\), [a-z -]+? (\d+) off", line)
+			down = re.search(r"MEGAFAUNA: down myself \(stat \d+, (-?[\d.]+) health\)", line)
+			if down and prev:
+				# The volley that put it down came between two status lines
+				near[min(prev[1], 9)] += max(0.0, prev[0] - float(down.group(1)))
+				prev = None
+			if not m:
+				continue
+			hp, dist = float(m.group(1)), int(m.group(2))
+			if prev and hp < prev[0]:
+				near[min(prev[1], 9)] += prev[0] - hp
+			prev = (hp, dist)
 		won = "MEGAFAUNA: " in text and " down after " in text
 		looted = "loot taken" in text
 		backed = "MEGAFAUNA: backing off" in text or "MEGAFAUNA: jaunting out" in text
@@ -90,16 +112,25 @@ def gym_runs(folder, match):
 		fight = None
 		if start is not None and last and last[0] > start:
 			fight = (last[0] - start, 2500 - last[1], last[2])
-		rows.append((int(run.group(1)) if run else 0, won, looted, backed, down_at, moves, back, hits, fight))
-	print("%4s %4s %6s %6s %8s %6s %10s  %s" % ("run", "won", "looted", "backed", "down at", "steps", "back", "hits before down"))
-	for run, won, looted, backed, down_at, moves, back, hits, fight in sorted(rows):
-		print("%4d %4s %6s %6s %8s %6d %4d (%2.0f%%)  %s" % (run, "yes" if won else "-", "yes" if looted else "-", "yes" if backed else "-",
-			"%.0fs" % down_at if down_at is not None else "-", moves, back, 100.0 * back / max(1, moves), dict(hits)))
+		rows.append((int(run.group(1)) if run else 0, won, looted, backed, down_at, moves, back, hits, fight, near))
+	print("%4s %4s %6s %6s %8s %6s %10s  %s" % ("run", "won", "looted", "backed", "down at", "steps", "back", "hurt by tiles off (9 = 9+), blast hits"))
+	for run, won, looted, backed, down_at, moves, back, hits, fight, near in sorted(rows, key=lambda r: r[:2]):
+		print("%4d %4s %6s %6s %8s %6d %4d (%2.0f%%)  %s %s" % (run, "yes" if won else "-", "yes" if looted else "-", "yes" if backed else "-",
+			"%.0fs" % down_at if down_at is not None else "-", moves, back, 100.0 * back / max(1, moves),
+			" ".join("%d:%.0f" % (d, near[d]) for d in sorted(near)) or "-", dict(hits) if hits else ""))
 	n = len(rows)
 	if n:
 		print("%d runs: won %d, loot home %d, backed off %d, went down %d; straight back %.0f%% of steps; %.1f hits a run before going down" % (
 			n, sum(r[1] for r in rows), sum(r[2] for r in rows), sum(r[3] for r in rows), sum(r[4] is not None for r in rows),
 			100.0 * sum(r[6] for r in rows) / max(1, sum(r[5] for r in rows)), sum(sum(r[7].values()) for r in rows) / n))
+		# Where the hurt came from: health lost at each distance from the boss, winners and losers apart
+		for label, pick in (("won", True), ("lost", False)):
+			total = collections.Counter()
+			for r in rows:
+				if r[1] == pick:
+					total.update(r[9])
+			if total:
+				print("hurt taken in fights %s, by tiles from the boss: %s" % (label, " ".join("%d:%.0f" % (d, total[d]) for d in sorted(total))))
 		# Rates over the fights (the boss's max health taken as 2500, the hierophant's), each run weighted the same
 		f = [(r[8], sum(r[7].values())) for r in rows if r[8]]
 		if f:
@@ -111,6 +142,61 @@ def gym_runs(folder, match):
 	return 0
 
 
+def trace_runs(folders, match):
+	"""Health lost by distance from the boss in real rounds, from each run's bot_trace.log.zst: one line per hunter fight, then the totals."""
+	rows = []
+	for folder in folders:
+		path = os.path.join(folder, "bot_trace.log.zst")
+		if not os.path.exists(path):
+			continue
+		near = collections.defaultdict(collections.Counter)
+		prev = {}
+		down = set()
+		boss_of = {}
+		last_seen = {}
+		for line in read_zst(path):
+			m = re.match(r"\[[^\]]* ([\d:.]+)\] ([^:]+): MEGAFAUNA: status at \(.*?\) (-?[\d.]+) \(.*?\), ([a-z -]+?) (\d+) off", line)
+			if m:
+				last_seen[m.group(2)] = secs(m.group(1))
+				who, hp, boss, dist = m.group(2), float(m.group(3)), m.group(4), int(m.group(5))
+				if match and match not in boss:
+					continue
+				boss_of[who] = boss
+				p = prev.get(who)
+				if p and hp < p[0]:
+					near[who][min(p[1], 9)] += p[0] - hp
+				prev[who] = (hp, dist)
+				continue
+			m = re.match(r"\[[^\]]*\] ([^:]+): MEGAFAUNA: down myself \(stat \d+, (-?[\d.]+) health\)", line)
+			if m and m.group(1) in prev:
+				p = prev.pop(m.group(1))
+				near[m.group(1)][min(p[1], 9)] += max(0.0, p[0] - float(m.group(2)))
+				down.add(m.group(1))
+		# The trace has no line for the death itself. One in attack.log within a wall-clock second of its last status line (Bot Shift runs
+		# time-warped, so that's a few game seconds) was the fight: the last volley, from its last health to nothing, at its last distance.
+		attack = os.path.join(folder, "attack.log")
+		if os.path.exists(attack):
+			for line in open(attack, encoding="utf-8", errors="replace"):
+				m = re.match(r"\[[^\]]* ([\d:.]+)\] .*?/\(([^)]+)\) has died", line)
+				if m and m.group(2) in prev and m.group(2) in last_seen and 0 <= secs(m.group(1)) - last_seen[m.group(2)] <= 1.0:
+					p = prev.pop(m.group(2))
+					near[m.group(2)][min(p[1], 9)] += max(0.0, p[0])
+					down.add(m.group(2))
+		for who in near:
+			rows.append((folder, who, boss_of.get(who, "?"), who in down, near[who]))
+	for folder, who, boss, went_down, n in rows:
+		print("%-44s %-18s %-10s %-5s %s" % (folder[-44:], who[:18], boss[:10], "DOWN" if went_down else "-",
+			" ".join("%d:%.0f" % (d, n[d]) for d in sorted(n))))
+	for label, pick in (("went down", True), ("lived", False)):
+		total = collections.Counter()
+		for r in rows:
+			if r[3] == pick:
+				total.update(r[4])
+		if total:
+			print("hurt taken by hunters that %s (%d), by tiles from the boss: %s" % (label, sum(1 for r in rows if r[3] == pick),
+				" ".join("%d:%.0f" % (d, total[d]) for d in sorted(total))))
+
+
 def main(argv):
 	if argv and argv[0] == "--gym":
 		gp = argparse.ArgumentParser()
@@ -118,6 +204,12 @@ def main(argv):
 		gp.add_argument("--match", default="hierophant")
 		g = gp.parse_args(argv)
 		return gym_runs(g.gym, g.match)
+	if argv and argv[0] == "--trace":
+		tp = argparse.ArgumentParser()
+		tp.add_argument("--trace", nargs="+", required=True)
+		tp.add_argument("--match", default="")
+		t = tp.parse_args(argv)
+		return trace_runs(t.trace, t.match)
 	ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 	ap.add_argument("folder")
 	ap.add_argument("--bot", default="")
