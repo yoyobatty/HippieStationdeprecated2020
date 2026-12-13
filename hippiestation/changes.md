@@ -368,3 +368,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/datums/components/_component.dm (AddComponent() on a deleted datum adds nothing)
 ## code/modules/detectivework/detective_work.dm (prints, fibers and hidden prints on a deleted atom do nothing)
 ## code/modules/events/spacevine.dm (a vine is deleted by heat only: it died at any temperature the first time its tile's air was processed)
+## code/game/gamemodes/cult/ritual.dm (holy water amount read by its typepath, the old string id always gave 0)
+## code/game/objects/items/stacks/sheets/sheet_types.dm (bamboo grinds to carbon by typepath)
+## code/modules/power/pipecleaners.dm (pipe cleaners grind to copper by typepath)
+## code/datums/helper_datums/teleport.dm (a teleport with some spread, like the jaunter's wormhole, doesn't drop you inside a wall)

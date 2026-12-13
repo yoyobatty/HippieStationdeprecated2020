@@ -136,3 +136,11 @@
 #define GROUND_OPEN 1
 #define GROUND_ROCK 2
 #define GROUND_BLOCKED 3
+
+/// How far from the flames it gets before it stops, drops and rolls. The roll takes six or seven seconds, and a plasma fire spreads a tile
+/// a second or so: two tiles off, the fire caught it up on the floor every time (gym, plasma fire).
+#define BOT_ROLL_CLEAR_OF_FLAMES 4
+/// And from air that would burn: a plasma cloud that catches goes up all at once, eight tiles in a second (gym, plasma fire).
+#define BOT_ROLL_CLEAR_OF_FUEL 2
+/// How near the flames have to be for that air to count (bot_too_near_fire()).
+#define BOT_FUEL_NEAR_FLAMES 10

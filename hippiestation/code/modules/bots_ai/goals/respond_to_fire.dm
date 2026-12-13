@@ -315,7 +315,10 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 /// the fire for an extinguisher, and died there.
 /datum/bot_brain/proc/try_escape_flames()
 	var/turf/open/here = owner.loc
-	if(!istype(here) || owner.buckled || !bot_tile_burns(here) || heat_proof())
+	if(!istype(here) || owner.buckled || heat_proof())
+		return FALSE
+	// Alight in plasma that isn't burning yet, or a tile from the flames, it's in them a moment later: it gets clear of those too.
+	if(!bot_tile_burns(here) && !(owner.on_fire && bot_too_near_fire(here)))
 		return FALSE
 	// Air that's hot with no flames in it, on its tank and dressed for that heat (a fire suit and helmet, goals/refill_internals.dm
 	// kit_up_for_air()): nothing burns. bot_tile_burns() counts hot air as well as flames, and heat_proof() asks for the immunity to
@@ -341,12 +344,45 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 		pursue(out, "flames", force = TRUE)
 	return TRUE
 
-/// The nearest floor that doesn't burn, the way the air goes: a fire's air reaches wherever a person can walk, near enough.
+/// Too near a fire to stop, drop and roll: flames close by, or air that would burn round it with flames not far off. Plasma that's spread
+/// through a room with no flame anywhere near isn't a danger yet: a bot that ran the length of a room from a plasma fire found the gas
+/// there before it and walked back (gym, plasma fire).
+/proc/bot_too_near_fire(turf/T)
+	if(bot_flames_within(T, BOT_ROLL_CLEAR_OF_FLAMES))
+		return TRUE
+	return bot_fuel_within(T, BOT_ROLL_CLEAR_OF_FUEL) && bot_flames_within(T, BOT_FUEL_NEAR_FLAMES)
+
+/// Air that a flame would set alight within `range` of T (bot_flame_would_catch()). A plasma cloud goes up all at once when it catches.
+/proc/bot_fuel_within(turf/T, range)
+	for(var/turf/open/N in RANGE_TURFS(range, T))
+		if(bot_flame_would_catch(N))
+			return TRUE
+	return FALSE
+
+/// A burning tile within `range` of T.
+/proc/bot_flames_within(turf/T, range)
+	for(var/turf/open/N in RANGE_TURFS(range, T))
+		if(N.active_hotspot)
+			return TRUE
+	return FALSE
+
+/// The nearest floor that doesn't burn, the way the air goes: a fire's air reaches wherever a person can walk, near enough. Past the plasma
+/// where it can: the first unburnt tile of a plasma fire is the next one it takes. A traitor lit the Combo Cafe's plasma and four of the crew
+/// stepped from one edge tile to the next till the fire caught them up (Bot Shift n1213a run5).
 /proc/bot_way_out_of_fire(turf/open/from)
 	var/list/seen = list()
 	seen[from] = TRUE
 	var/list/frontier = list(from)
-	for(var/depth in 1 to 8)
+	var/turf/open/unburnt
+	// With nowhere clear of the plasma, the floor with none on it furthest from the flames: the nearest such had it stepping back and
+	// forth between two tiles at the cloud's edge while it burnt (gym, plasma fire).
+	var/turf/open/no_fuel
+	var/no_fuel_gap = -1
+	var/list/flames = list()
+	for(var/turf/open/F in RANGE_TURFS(BOT_FUEL_NEAR_FLAMES, from))
+		if(F.active_hotspot)
+			flames += F
+	for(var/depth in 1 to 20)
 		var/list/next = list()
 		for(var/turf/open/T as anything in frontier)
 			for(var/turf/open/N as anything in T.atmos_adjacent_turfs)
@@ -356,10 +392,20 @@ GLOBAL_LIST_INIT(bot_fire_words, list("fire", "fires", "burning", "ablaze", "fla
 				if(isspaceturf(N) || is_blocked_turf(N, TRUE))
 					continue
 				if(!bot_tile_burns(N))
-					return N
+					if(!bot_too_near_fire(N))
+						return N
+					if(!bot_flame_would_catch(N))
+						var/gap = 99
+						for(var/turf/F as anything in flames)
+							gap = min(gap, get_dist(N, F))
+						if(gap > no_fuel_gap)
+							no_fuel = N
+							no_fuel_gap = gap
+					if(!unburnt && depth <= 8)
+						unburnt = N
 				next += N
 		frontier = next
-	return null
+	return no_fuel || unburnt
 
 // True the instant a fire is actually in front of the bot, not just "on the station
 // somewhere" - view() is BYOND's line-of-sight-aware range check (unlike range()/

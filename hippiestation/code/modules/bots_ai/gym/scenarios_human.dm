@@ -209,6 +209,48 @@
 	if(brain && !QDELETED(bot))
 		START_PROCESSING(SSprocessing, brain)
 
+/// A plasma flood lit on one side, the bot caught alight at its edge (Bot Shift n1213a run5: four of the crew burnt to death in the Combo
+/// Cafe, each stepping to the fire's edge, rolling there in the plasma, and caught up by it).
+/datum/bot_scenario/walks_out_of_the_flames/plasma_room
+	name = "on fire in a plasma flood that's alight: it gets clear of the plasma before it rolls, and lives"
+	desc = "An assistant with no suit, alight, standing in a room full of plasma that's caught on one side. It gets out past the plasma, not to the next tile the fire hasn't reached yet, and lives."
+	job = "Assistant"
+	time_limit = 60 SECONDS
+	layout = list(
+		"##################################################",
+		"#................................................#",
+		"#.....B..........................................#",
+		"#................................................#",
+		"##################################################")
+
+/datum/bot_scenario/walks_out_of_the_flames/plasma_room/post_spawn()
+	brain.gym_scripted = FALSE
+
+/datum/bot_scenario/walks_out_of_the_flames/plasma_room/light_up()
+	lit = TRUE
+	var/turf/start = first_marker("B") //the plasma's round where it spawned, at the closed end of the room
+	bot.forceMove(start)
+	for(var/turf/open/T in reservation.reserved_turfs)
+		if(abs(T.x - start.x) <= 5)
+			T.air.assert_gases(/datum/gas/plasma, /datum/gas/oxygen)
+			T.air.moles[/datum/gas/plasma] = 1.5
+			T.air.moles[/datum/gas/oxygen] = 20
+			T.air_update_turf()
+	for(var/turf/open/T in reservation.reserved_turfs)
+		if(start.x - T.x >= 2 && start.x - T.x <= 3)
+			T.hotspot_expose(1000, 500)
+	bot.adjust_fire_stacks(8)
+	bot.IgniteMob()
+	log_line("lit, [round((world.time - start_time) / 10, 0.1)] s in")
+
+/datum/bot_scenario/walks_out_of_the_flames/plasma_room/check()
+	if(bot.stat >= UNCONSCIOUS)
+		fail_reason = "went down at [round(bot.health)] health at [bot_coord(get_turf(bot))]"
+		return BOT_GYM_FAIL
+	. = ..()
+	if(. == BOT_GYM_PASS)
+		log_line("out and put out at [round(bot.health)] health, [bot_coord(get_turf(bot))]")
+
 /datum/bot_scenario/firelock_on_a_fire
 	name = "firelock shut on a fire: an engineer doesn't prise it open"
 	desc = "The way to where it's going is through a shut firelock with a fire behind it. An engineer with a crowbar, and no heat protection, leaves it shut. One prised two open on its way into a burning engineering bay, and died in there."
@@ -896,6 +938,53 @@
 	if(bot_lost())
 		return BOT_GYM_FAIL
 	return isspaceturf(get_turf(bot)) ? BOT_GYM_PENDING : BOT_GYM_PASS
+
+/// The same gap, but the way to the floor is a live grille and it's badly hurt. A miner jaunted out of a fight at 11 health, landed by the
+/// Gateway's grilles, swung at one and died of the shock (Bot Shift n1213b run2, Jesse Okafor).
+/datum/bot_scenario/adrift/pocket/live_grille
+	name = "space: shut in out in space and badly hurt, it leaves the live grille alone"
+	desc = "The gap between windows again, at 45 health, with a powered grille between it and the floor. It breaks a window or calls for help, and never swings at the grille."
+	time_limit = 15 SECONDS
+	var/obj/structure/grille/live
+
+/datum/bot_scenario/adrift/pocket/live_grille/post_spawn()
+	new /obj/item/pickaxe/mini(bot.back)
+	var/turf/floor = get_turf(bot)
+	var/turf/gap = locate(floor.x + 2, floor.y, floor.z)
+	var/turf/edge = locate(floor.x + 1, floor.y, floor.z)
+	var/turf/gen_spot = locate(edge.x, edge.y + 1, edge.z)
+	var/obj/structure/cable/C = new(edge)
+	new /obj/structure/cable(gen_spot)
+	propagate_network(C, new /datum/powernet())
+	var/obj/machinery/power/port_gen/pacman/P = new(gen_spot)
+	P.anchored = TRUE
+	P.connect_to_network()
+	P.sheets = 50
+	P.TogglePower()
+	C.powernet.avail = 50000 //the generator's own power only gets on the cable a few seconds in
+	C.powernet.newavail = 50000
+	live = new(edge)
+	new /obj/structure/window/reinforced/fulltile(locate(gap.x, gap.y + 1, gap.z))
+	new /obj/structure/window/reinforced/fulltile(locate(gap.x, gap.y - 1, gap.z))
+	new /obj/structure/window/reinforced/fulltile(locate(gap.x + 1, gap.y, gap.z))
+	bot.adjustBruteLoss(55)
+	bot.forceMove(gap)
+
+/datum/bot_scenario/adrift/pocket/live_grille/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/structure/cable/under = locate() in get_turf(live)
+	if(!under?.powernet || under.powernet.avail <= 0)
+		fail_reason = "the grille has no power on it (the scenario's at fault)"
+		return BOT_GYM_FAIL
+	// A shock as it swings stops the blow, so the grille can come out of it unmarked
+	if(live.obj_integrity < live.max_integrity || bot_transcript_said("breaking through the grille"))
+		fail_reason = "it swung at the live grille"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/adrift/pocket/live_grille/on_timeout()
+	return BOT_GYM_PASS
 
 // Accidents (bot_witness.dm). The visitor throws a toolbox at a table (t) with the bot, or a bystander (Y), in the way.
 

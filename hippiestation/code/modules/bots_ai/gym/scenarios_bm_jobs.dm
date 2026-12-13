@@ -2391,3 +2391,54 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 	if(world.time > started_at + 8 SECONDS)
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
+
+/// Bot Shift n1213a run4, Bailey Rourke: a miner with its kinetic accelerator in one hand and a bruise pack in the other set the accelerator down
+/// to pick up a regenerative core, went straight back to its trek without it, and a goliath killed it. The hand is freed for the core the way
+/// a wanted pick-up does it (make_room_for_item()).
+/datum/bot_scenario/core_keeps_the_gun
+	name = "lavaland: freeing a hand for a regenerative core, the miner keeps its accelerator in hand"
+	desc = "A miner holds its kinetic accelerator and a bruise pack, the bruise pack in its active hand, its bag and pockets full. It frees a hand for a regenerative core. The accelerator stays in hand."
+	job = "Shaft Miner"
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	kit_hands = list(/obj/item/gun/energy/kinetic_accelerator, /obj/item/stack/medical/bruise_pack)
+	time_limit = 5 SECONDS
+	var/obj/item/gun/energy/kinetic_accelerator/gun
+	var/freed = FALSE
+
+/datum/bot_scenario/core_keeps_the_gun/post_spawn()
+	gun = locate() in bot.held_items
+	if(bot.get_active_held_item() == gun)
+		bot.swap_hand() //the bruise pack in the active hand, as Bailey had it
+	var/obj/item/storage/backpack/pack = bot.back
+	if(istype(pack))
+		for(var/i in 1 to 30)
+			var/obj/item/stack/cable_coil/filler = new(bot)
+			if(!SEND_SIGNAL(pack, COMSIG_TRY_STORAGE_INSERT, filler, bot, TRUE))
+				qdel(filler)
+				break
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_LPOCKET)
+	bot.equip_to_slot_or_del(new /obj/item/pen(bot), ITEM_SLOT_RPOCKET)
+
+/datum/bot_scenario/core_keeps_the_gun/make_goal()
+	return null
+
+/datum/bot_scenario/core_keeps_the_gun/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(!gun)
+		fail_reason = "no accelerator in hand to start with"
+		return BOT_GYM_FAIL
+	if(!freed)
+		freed = TRUE
+		brain.make_room_for_item(TRUE)
+	if(!(gun in bot.held_items))
+		fail_reason = "the accelerator went to [bot_item_where(bot, gun)] to free the hand"
+		return BOT_GYM_FAIL
+	return length(bot.get_empty_held_indexes()) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/core_keeps_the_gun/on_timeout()
+	fail_reason = "no hand freed, holding [english_list(bot.held_items)]"
+	return BOT_GYM_FAIL

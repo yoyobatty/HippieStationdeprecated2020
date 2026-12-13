@@ -416,3 +416,74 @@
 /datum/bot_scenario/pocket_from_two_off/on_timeout()
 	brain.current_goal = null
 	return BOT_GYM_PASS
+
+/// Old string reagent ids left over from before reagents went to typepaths: they look the id up, find nothing and add nothing.
+/// Unstable mutation toxin never turned anyone into anything, biogenerator chems came out empty, the gang patch was blank.
+/datum/bot_scenario/griefed/bug/string_reagent_ids
+	griefer_job = "Assistant"
+	name = "bug: no reagent is still looked up by its old string id"
+
+/datum/bot_scenario/griefed/bug/string_reagent_ids/grief()
+	var/list/bad = list()
+	for(var/id in SSresearch.techweb_designs)
+		var/datum/design/D = SSresearch.techweb_designs[id]
+		for(var/R in D.make_reagents)
+			if(!GLOB.chemical_reagents_list[R])
+				bad += "design [D.type] makes [R]"
+	var/list/ground = list(new /obj/item/stack/sheet/mineral/bamboo(griefer.loc), new /obj/item/stack/pipe_cleaner_coil(griefer.loc))
+	for(var/obj/item/I in ground)
+		for(var/R in I.grind_results)
+			if(!GLOB.chemical_reagents_list[R])
+				bad += "[I.type] grinds to [R]"
+		qdel(I)
+	var/obj/item/reagent_containers/pill/patch/gang/patch = new(griefer.loc)
+	if(patch.reagents.total_volume < 35)
+		bad += "gang patch holds [patch.reagents.total_volume]u"
+	qdel(patch)
+	var/datum/reagent/unstablemutationtoxin/U = new
+	U.on_mob_metabolize(griefer)
+	if(!(locate(/datum/reagent/mutationtoxin) in griefer.reagents.reagent_list))
+		bad += "unstable mutation toxin added nothing"
+	qdel(U)
+	for(var/line in bad)
+		log_line(line)
+	expect(!length(bad), "every one of them is a real reagent")
+
+/// The monkey's own sprite is a whole monkey, drawn under its limbs. Its head came off and the head stayed on the picture.
+/datum/bot_scenario/griefed/bug/monkey_head
+	griefer_job = "Assistant"
+	name = "bug 12483: a monkey loses its head off the picture too"
+
+/datum/bot_scenario/griefed/bug/monkey_head/grief()
+	var/mob/living/carbon/monkey/M = new(get_step(griefer, EAST))
+	var/obj/item/bodypart/head/H = M.get_bodypart(BODY_ZONE_HEAD)
+	H.dismember()
+	var/whole = M.icon_state && (M.icon_state in icon_states(M.icon))
+	log_line("head on: [!!M.get_bodypart(BODY_ZONE_HEAD)], base sprite: [M.icon_state || "none"]")
+	expect(!M.get_bodypart(BODY_ZONE_HEAD) && !whole, "no head, and no whole monkey drawn under the limbs")
+
+/// Bot Shift n1213a run7, Jordan Blake: a miner jaunted out of a goliath fight, the wormhole put it down inside the Vault's wall, and it stood
+/// there boxed in for three minutes. A teleport with some spread could pick any tile in range, walls too. Letter k is where it's aimed.
+/datum/bot_scenario/teleport_not_into_walls
+	name = "bug: a teleport with some spread never puts you inside a wall"
+	desc = "A teleport aimed at a floor tile between walls, with a spread of one tile. None of the tiles it can land on is a wall."
+	layout = list(
+		"#####",
+		"#Bk.#",
+		"#####")
+	time_limit = 5 SECONDS
+
+/datum/bot_scenario/teleport_not_into_walls/make_goal()
+	return null
+
+/datum/bot_scenario/teleport_not_into_walls/check()
+	var/turf/center = first_marker("k")
+	var/list/spots = get_teleport_turfs(center, 1)
+	if(!length(spots))
+		fail_reason = "nowhere to land at all"
+		return BOT_GYM_FAIL
+	for(var/turf/T in spots)
+		if(isclosedturf(T))
+			fail_reason = "[T] at [bot_coord(T)] is a place to land"
+			return BOT_GYM_FAIL
+	return BOT_GYM_PASS

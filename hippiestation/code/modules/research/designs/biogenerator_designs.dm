@@ -12,7 +12,7 @@
 	id = "ash"
 	build_type = BIOGENERATOR
 	materials = list(MAT_BIOMASS = 3)
-	make_reagents = list("ash" = 10)
+	make_reagents = list(/datum/reagent/ash = 10)
 	category = list("initial","Botany Chemicals")
 
 /datum/design/ammonia
@@ -20,7 +20,7 @@
 	id = "ammonia"
 	build_type = BIOGENERATOR
 	materials = list(MAT_BIOMASS = 5)
-	make_reagents = list("ammonia" = 10)
+	make_reagents = list(/datum/reagent/ammonia = 10)
 	category = list("initial","Botany Chemicals")
 
 /datum/design/saltpetre
@@ -28,7 +28,7 @@
 	id = "saltpetre"
 	build_type = BIOGENERATOR
 	materials = list(MAT_BIOMASS = 10)
-	make_reagents = list("saltpetre" = 10)
+	make_reagents = list(/datum/reagent/saltpetre = 10)
 	category = list("initial","Botany Chemicals")
 
 /datum/design/diethylamine
@@ -36,7 +36,7 @@
 	id = "diethylamine"
 	build_type = BIOGENERATOR
 	materials = list(MAT_BIOMASS = 20)
-	make_reagents = list("diethylamine" = 10)
+	make_reagents = list(/datum/reagent/diethylamine = 10)
 	category = list("initial","Botany Chemicals")
 
 /datum/design/mutagen
@@ -44,7 +44,7 @@
 	id = "mutagen"
 	build_type = BIOGENERATOR
 	materials = list(MAT_BIOMASS = 80)
-	make_reagents = list("mutagen" = 10)
+	make_reagents = list(/datum/reagent/toxin/mutagen = 10)
 	category = list("initial","Botany Chemicals")
 
 

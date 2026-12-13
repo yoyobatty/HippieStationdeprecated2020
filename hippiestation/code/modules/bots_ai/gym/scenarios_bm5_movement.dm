@@ -1357,3 +1357,80 @@
 /datum/bot_scenario/corner_cut/on_timeout()
 	fail_reason = diagonals ? "only got there [arrivals] time\s" : "walked every corner square ([straights] straight steps, [arrivals] walks)"
 	return BOT_GYM_FAIL
+
+// ---------------------------------------------------------------------------------------------
+// Rooms with more than one air alarm (Bot Shift n1213a run2: Research's three alarms set five times and put back four)
+// ---------------------------------------------------------------------------------------------
+
+/// Two alarms in one room, both reading severe. Either one sets every scrubber in the room, so one switch does it.
+/datum/bot_scenario/two_alarms_one_room
+	name = "atmos: a room with two alarms reading severe is switched over once, not at both alarms"
+	desc = "An Atmospheric Technician and two unlocked air alarms in the same room, both stuck on severe. It sets one to contaminant filtering and leaves the other: the room's scrubbers are already on it."
+	job = "Atmospheric Technician"
+	layout = list(
+		"###########",
+		"#B..a...b.#",
+		"###########")
+	time_limit = 15 SECONDS
+
+/datum/bot_scenario/two_alarms_one_room/setup()
+	for(var/c in list("a", "b"))
+		for(var/turf/T in markers[c])
+			var/obj/machinery/airalarm/gym_severe/AA = new(T)
+			AA.locked = FALSE
+			place(c, AA)
+
+/datum/bot_scenario/two_alarms_one_room/make_goal()
+	return new /datum/bot_goal/clean_contamination()
+
+/datum/bot_scenario/two_alarms_one_room/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/airalarm/A = first_placed("a")
+	var/obj/machinery/airalarm/B = first_placed("b")
+	if(A.mode == 8 && B.mode == 8) //AALARM_MODE_CONTAMINATED
+		fail_reason = "switched both alarms in the one room"
+		return BOT_GYM_FAIL
+	if(world.time < start_time + 12 SECONDS)
+		return BOT_GYM_PENDING
+	return (A.mode == 8 || B.mode == 8) ? BOT_GYM_PASS : BOT_GYM_FAIL
+
+/// One alarm reads clear again, still on contaminant filtering, and the other in the same room still reads severe. Putting the room back
+/// to normal now only has it switched over again straight after.
+/datum/bot_scenario/two_alarms_one_room/half_clear
+	name = "atmos: a room isn't put back to normal scrubbing while another of its alarms still reads severe"
+	desc = "Two alarms in one room: one on contaminant filtering reading clear, the other on normal reading severe. The room's scrubbers are already on contaminant filtering, so the Atmos Tech leaves both alone."
+	layout = list(
+		"###########",
+		"#B..k...b.#",
+		"###########")
+
+/datum/bot_scenario/two_alarms_one_room/half_clear/setup()
+	for(var/turf/T in markers["k"])
+		var/obj/machinery/airalarm/AA = new(T)
+		AA.locked = FALSE
+		AA.mode = 8
+		place("k", AA)
+	for(var/turf/T in markers["b"])
+		var/obj/machinery/airalarm/gym_severe/AA = new(T)
+		AA.locked = FALSE
+		place("b", AA)
+
+/datum/bot_scenario/two_alarms_one_room/half_clear/post_spawn()
+	brain.gym_scripted = FALSE //its own looks for alarms to answer, for twelve seconds
+
+/datum/bot_scenario/two_alarms_one_room/half_clear/make_goal()
+	return null
+
+/datum/bot_scenario/two_alarms_one_room/half_clear/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/obj/machinery/airalarm/C = first_placed("k")
+	var/obj/machinery/airalarm/B = first_placed("b")
+	if(C.mode != 8)
+		fail_reason = "put the room back to normal with its other alarm still severe"
+		return BOT_GYM_FAIL
+	if(B.mode == 8)
+		fail_reason = "switched the second alarm over with the room already on it"
+		return BOT_GYM_FAIL
+	return world.time < start_time + 12 SECONDS ? BOT_GYM_PENDING : BOT_GYM_PASS

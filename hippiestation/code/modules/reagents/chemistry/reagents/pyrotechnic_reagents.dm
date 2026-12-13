@@ -252,7 +252,7 @@
 		for(var/turf/F in range(1,T))
 			new /obj/effect/hotspot(F)
 	else
-		M.reagents.add_reagent(pick("clf3", "dizinc", "oxyplas", "plasma"), 2)//ouch
+		M.reagents.add_reagent(pick(/datum/reagent/clf3, /datum/reagent/dizinc, /datum/reagent/oxyplas, /datum/reagent/toxin/plasma), 2)//ouch
 	..()
 
 /datum/reagent/arclumin//memechem made in honour of the late arclumin

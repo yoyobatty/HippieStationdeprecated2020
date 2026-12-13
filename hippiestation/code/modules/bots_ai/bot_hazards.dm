@@ -117,6 +117,10 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	// On to a shuttle's landing only from on it, on the way off: not from broken glass or a beam's line
 	if(hazard == BOT_HAZARD_LANDING)
 		return GLOB.bot_hazard_turfs[from] != BOT_HAZARD_LANDING
+	// Getting out of a fire it's alight in, through the flames is the way out. Stood on hot floor with flames all round it, it found no
+	// route at all and stood there burning (gym, plasma fire).
+	if(hazard == BOT_HAZARD_FIRE && caller.bot_brain?.pursuing_kind == "flames")
+		return FALSE
 	// Out of any of them anywhere, but not from the floor round a fire into the flames themselves
 	var/from_hazard = GLOB.bot_hazard_turfs[from]
 	if(from_hazard && !(hazard == BOT_HAZARD_FIRE && from_hazard == BOT_HAZARD_FIRE_ROOM))
@@ -1113,7 +1117,12 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 			var/obj/O = space_pocket_blocker(T, next, d)
 			if(!O || !choose_breach_weapon(O, TRUE))
 				continue
-			var/score = get_dist(here, T) + (isspaceturf(next) ? 10 : 0)
+			// A live grille shocks whoever hits it. A miner jaunted out of a fight at 11 health, landed by the Gateway's grilles and died on
+			// the first swing (Bot Shift n1213b run2, Jesse Okafor). Glass first, and badly hurt it calls for help instead.
+			var/live = bot_grille_live(O) && !owner_insulated()
+			if(live && owner.health < 60)
+				continue
+			var/score = get_dist(here, T) + (isspaceturf(next) ? 10 : 0) + (live ? 20 : 0)
 			if(!best || score < best_score)
 				best = O
 				best_score = score
@@ -1130,6 +1139,20 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 	bot_tally("broke out of a pocket in space")
 	next_pocket_check = world.time + CLICK_CD_MELEE
 	return try_breach(best)
+
+/// A grille with power under it: hitting it can shock (grille.dm shock()).
+/proc/bot_grille_live(obj/structure/grille/G)
+	if(!istype(G) || !G.anchored || G.broken)
+		return FALSE
+	for(var/obj/structure/cable/C in get_turf(G))
+		if(C.powernet?.avail > 0)
+			return TRUE
+	return FALSE
+
+/// Wearing gloves a shock doesn't get through.
+/datum/bot_brain/proc/owner_insulated()
+	var/obj/item/clothing/gloves/G = owner.gloves
+	return istype(G) && G.siemens_coefficient <= 0
 
 /// The window, windoor or grille in the way from T to next, the next tile `d` of it. Null if it's something else.
 /datum/bot_brain/proc/space_pocket_blocker(turf/T, turf/next, d)

@@ -154,13 +154,17 @@
 	if(!precision)
 		return list(center)
 	var/list/posturfs = list()
+	var/list/walls = list() // hippie -- not into a wall unless there's nowhere else
 	for(var/turf/T in range(precision,center))
 		if(T.is_transition_turf())
 			continue // Avoid picking these.
 		var/area/A = T.loc
 		if(!A.noteleport)
+			if(isclosedturf(T)) // hippie
+				walls += T // hippie
+				continue // hippie
 			posturfs.Add(T)
-	return posturfs
+	return length(posturfs) ? posturfs : walls // hippie -- was return posturfs
 
 /proc/get_teleport_turf(turf/center, precision = 0)
 	return safepick(get_teleport_turfs(center, precision))

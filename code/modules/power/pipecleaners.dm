@@ -200,7 +200,7 @@ By design, d1 is the smallest direction and d2 is the highest
 	attack_verb = list("whipped", "lashed", "disciplined", "flogged")
 	singular_name = "pipe cleaner piece"
 	full_w_class = WEIGHT_CLASS_SMALL
-	grind_results = list("copper" = 2) //2 copper per pipe_cleaner in the coil
+	grind_results = list(/datum/reagent/copper = 2) //2 copper per pipe_cleaner in the coil // hippie -- was the old string id
 	usesound = 'sound/items/deconstruct.ogg'
 
 /obj/item/stack/pipe_cleaner_coil/cyborg

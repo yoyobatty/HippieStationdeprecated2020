@@ -117,24 +117,27 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 	var/area/where = get_area(A)
 	return istype(where, /area/engine/supermatter) || istype(where, /area/science/mixing/chamber) || istype(where, /area/maintenance/disposal/incinerator) || (GLOB.main_supermatter_engine && where == get_area(GLOB.main_supermatter_engine))
 
-/// An air alarm reading severe on its temperature alone, its gas and pressure fine: scrubbing does nothing for warm or cold air. The
-/// Kitchen Cold Room's alarm (kitchen_cold_room: severe above 0 C) read a warm tile of a generated cold room at round start, and three
-/// engineers broke into the kitchen one after another to set it scrubbing; two were shut in there (Bot Shift night28 crew 120).
-/proc/bot_alarm_only_temperature(obj/machinery/airalarm/AA)
+/// An air alarm reading severe on its temperature or pressure alone, no gas in it severe: scrubbing does nothing for warm or cold air, or
+/// for air that's gone. The Kitchen Cold Room's alarm (kitchen_cold_room: severe above 0 C) read a warm tile of a generated cold room at
+/// round start, and three engineers broke into the kitchen one after another to set it scrubbing; two were shut in there (Bot Shift
+/// night28 crew 120). A hull breach had an atmos tech going round every room it had let the air out of, setting each one scrubbing and
+/// giving up on the ones past the wreckage, eight times in six minutes (Bot Shift n1213a run8, Kit Brannigan).
+/proc/bot_alarm_scrubbing_wont_help(obj/machinery/airalarm/AA)
 	var/turf/T = get_turf(AA)
 	var/datum/gas_mixture/env = T?.return_air()
 	if(!env)
 		return FALSE
 	var/datum/tlv/tlv = AA.TLV["temperature"]
-	if(!tlv || tlv.get_danger_level(env.temperature) < 2)
-		return FALSE
+	var/bad_temperature = tlv && tlv.get_danger_level(env.temperature) >= 2
 	tlv = AA.TLV["pressure"]
-	if(tlv && tlv.get_danger_level(env.return_pressure()) >= 2)
+	var/bad_pressure = tlv && tlv.get_danger_level(env.return_pressure()) >= 2
+	if(!bad_temperature && !bad_pressure)
 		return FALSE
+	// Too much of a gas is what scrubbing takes out. Too little oxygen is the breach again.
 	var/partial_pressure = R_IDEAL_GAS_EQUATION * env.temperature / env.volume
 	for(var/gas_id in env.moles)
 		tlv = AA.TLV[gas_id]
-		if(tlv && tlv.get_danger_level(env.moles[gas_id] * partial_pressure) >= 2)
+		if(tlv && tlv.max2 != -1 && env.moles[gas_id] * partial_pressure >= tlv.max2)
 			return FALSE
 	return TRUE
 
@@ -156,7 +159,9 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 		// its way into the Captain's Office for one, twice, and couldn't so much as unlock it (fin1205b run5, Jean Kovac).
 		if(AA.stat & (NOPOWER|BROKEN))
 			continue
-		if(bot_alarm_only_temperature(AA))
+		if(bot_alarm_scrubbing_wont_help(AA))
+			continue
+		if(!bot_room_needs_scrubbing(AA, src))
 			continue
 		var/dist = get_dist(bot_turf, AA)
 		if(!best || dist < best_dist)
@@ -177,8 +182,40 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 			continue
 		if(AA.danger_level > 0 || is_failed_atmos_part(AA) || (AA.stat & (NOPOWER|BROKEN)))
 			continue
+		if(!bot_room_reads_clear(AA, src))
+			continue
 		return AA
 	return null
+
+/// The air alarms in the same room as AA. Any one of them sets every scrubber in the room (apply_mode(), airalarm.dm).
+/proc/bot_alarms_in_room(obj/machinery/airalarm/AA)
+	. = list()
+	var/area/room = get_area(AA)
+	for(var/obj/machinery/airalarm/other as anything in bot_instances_of(/obj/machinery/airalarm))
+		if(other.z == AA.z && get_area(other) == room)
+			. += other
+
+/// The room's scrubbers aren't on contaminant filtering yet and nobody's on the way to one of its alarms. Research has three alarms: two
+/// engineers went to the same one together, then each did the other two as well, five switches for one room (Bot Shift n1213a run2).
+/proc/bot_room_needs_scrubbing(obj/machinery/airalarm/AA, datum/bot_brain/asking)
+	for(var/obj/machinery/airalarm/other as anything in bot_alarms_in_room(AA))
+		if(other.mode == 8 && !(other.stat & (NOPOWER|BROKEN))) //AALARM_MODE_CONTAMINATED
+			return FALSE
+		if(asking.taken_by_another(other))
+			return FALSE
+	return TRUE
+
+/// Every working alarm in the room reads clear, and nobody's already on the way to switch it back. One alarm clear with another still
+/// severe put the room's scrubbers back to normal, and the severe one was set again straight after: Research went on and off four times.
+/proc/bot_room_reads_clear(obj/machinery/airalarm/AA, datum/bot_brain/asking)
+	for(var/obj/machinery/airalarm/other as anything in bot_alarms_in_room(AA))
+		if(asking.taken_by_another(other))
+			return FALSE
+		if(other.stat & (NOPOWER|BROKEN))
+			continue
+		if(other.danger_level > 0)
+			return FALSE
+	return TRUE
 
 /// Starts clean_contamination: the nearest alarm reading severe, or one of its own that's read clear since.
 /datum/bot_brain/proc/try_contamination_round()
@@ -193,6 +230,7 @@ GLOBAL_LIST_EMPTY(atmos_alert_bots)
 	continue_goal_chain(CALLBACK(src, PROC_REF(try_contamination_round)))
 
 /datum/bot_goal/clean_contamination
+	exclusive = TRUE
 	// TRUE = switching this alarm INTO contaminated mode, FALSE = reverting it back to
 	// normal scrubbing - decided once in resolve_target() and carried through to the step
 	// that actually applies it, so the step doesn't have to re-derive which direction

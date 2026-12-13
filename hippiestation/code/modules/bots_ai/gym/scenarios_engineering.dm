@@ -1054,7 +1054,7 @@
 
 // Bot Shift night28 crew 120 (2026-12-05): the Kitchen Cold Room's alarm (kitchen_cold_room: severe above 0 C) read a warm tile at round
 // start, and three engineers broke into the kitchen one after another to set it scrubbing, which does nothing for warm air; two were
-// shut in there (goals/respond_to_contamination.dm bot_alarm_only_temperature()). Letters: a the cold room's air alarm.
+// shut in there (goals/respond_to_contamination.dm bot_alarm_scrubbing_wont_help()). Letters: a the cold room's air alarm.
 /datum/bot_scenario/alarm_only_temperature
 	name = "atmos: a cold room's air alarm severe on the warmth alone isn't offered for scrubbing"
 	desc = "A Kitchen Cold Room air alarm in a room of ordinary air: severe on its temperature (it wants -60 C), the gas and pressure fine. Scrubbing can't cool a room, and the engineer's look for an alarm to answer passes it by."
@@ -1093,15 +1093,14 @@
 			fail_reason = "the alarm never read severe: nothing tried"
 			return BOT_GYM_FAIL
 		return BOT_GYM_PENDING
-	var/offered = brain.find_contaminated_air_alarm() == AA
-	if(offered != thin)
-		fail_reason = thin ? "a cold room alarm on thin air isn't offered" : "offers a cold room alarm severe on the warmth alone, for scrubbing"
+	if(brain.find_contaminated_air_alarm() == AA)
+		fail_reason = thin ? "offers a room that's lost its air, for scrubbing" : "offers a cold room alarm severe on the warmth alone, for scrubbing"
 		return BOT_GYM_FAIL
 	return BOT_GYM_PASS
 
 /datum/bot_scenario/alarm_only_temperature/thin
-	name = "atmos: the same cold room alarm with the room's air thin as well is offered"
-	desc = "As the one before, with the room's air at a tenth: that's more than the warmth, and the engineer's look for an alarm to answer offers it."
+	name = "atmos: the same cold room alarm with the room's air thin as well isn't offered for scrubbing either"
+	desc = "As the one before, with the room's air at a tenth, as after a breach. Scrubbing can't put the air back, and the engineer's look for an alarm to answer passes it by."
 	thin = TRUE
 
 // Lighting breakers (goals/light_breakers.dm). Letters: a an APC on the grid, its lighting switched off.
