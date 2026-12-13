@@ -1090,6 +1090,16 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 					bot_log(src, "out in space with the floor right there: onto it at [bot_coord(next)]")
 					step_towards(owner, next)
 					return TRUE
+				// Not shut in, but the floor's more than a step off and routes don't go through space. It pushes off what it's beside and drifts
+				// there. A jaunter set a hunter down two tiles off the hull with a wall at its corner, and it stood there until the cold killed it
+				// (Remy Thackeray, Bot Shift batch real_b124_drake run3).
+				if(!is_space_protected_without_boots() && (!pursuing_kind || pursuing_kind == "wander" || get_urgency() >= BOT_URGENCY_PANIC))
+					var/turf/ground = nearest_solid_ground()
+					if(ground && ground != here && !(owner.inertia_dir && (owner.inertia_dir & get_dir(here, ground))))
+						bot_log(src, "out in space with something to push off: pushing off towards [bot_coord(ground)]")
+						bot_tally("pushed off to drift back")
+						step_towards(owner, ground)
+						return TRUE
 				return FALSE //a way out on foot, or room enough to push off and drift
 			pocket[next] = TRUE
 			edge += next

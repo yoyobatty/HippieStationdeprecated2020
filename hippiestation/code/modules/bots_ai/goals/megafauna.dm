@@ -908,6 +908,13 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 					score -= 80
 			else
 				score += spacing_score(d, swooping) + boss_move_score(T, here, d, reach)
+				// Any step that opens the gap counts for a lot when the colossus is this close. Seven hunters went down to it in the real
+				// rounds, and nearly half of what they lost came one to three tiles off, where a volley is four bolts at once. The 22 that
+				// lived took none at one or two tiles (boss_fight_read.py --trace over the real_b89 to real_b120 batches). Not a step into worse than
+				// where it stands, though. With live gibtonite behind it, backing off the colossus walked it into the blast (gym b124).
+				var/now_d = get_dist(here, boss)
+				if(boss_kind == "colossus" && !spiral_on() && now_d <= colossus_too_close(reach) && (danger[T] || 0) <= (danger[here] || 0))
+					score += (d - now_d) * 30
 				if(d > reach && !(boss_kind == "colossus" && spiral_on()))
 					score -= (d - reach) * 10
 				// Six tiles off on a slant is further than the bolt flies (bot_bolt_reaches()). A hunter circled a colossus that stood still,
@@ -955,6 +962,17 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	if(best)
 		last_pick = "[best.x],[best.y] danger [danger[best] || 0] here [danger[here] || 0] score [best_score] bolts [bolts_up] at [world.time]"
 	return best
+
+/// Whether any tile it can step to from `here` is further from the boss, fire or no fire. Lava, chasms and walls don't count.
+/datum/bot_goal/megafauna_hunt/proc/way_further_off(turf/here, list/danger)
+	var/d = get_dist(here, boss)
+	for(var/turf/open/T in range(1, here))
+		if(T == here || get_dist(T, boss) <= d || is_blocked_turf(T, FALSE) || bot_turf_is_deadly(T) || bot_vortex_walled(T))
+			continue
+		if(T.x != here.x && T.y != here.y && !step_by(here, T, danger))
+			continue
+		return TRUE
+	return FALSE
 
 /// One step to `T` at a walk the bot can actually make
 /datum/bot_goal/megafauna_hunt/proc/walk_one(datum/bot_brain/bot, turf/T)
@@ -1298,6 +1316,17 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	// The blood-drunk miner dashes in on whoever's past four and shoots its own accelerator from there. At three it lost no health in eight
 	// fights; stood at the five two range mods reach, it was shot and cut down in ten of sixteen (gym, 2026-12-12).
 	var/turf/go = best_tile(bot, danger, boss_kind == "blood-drunk miner" ? min(reach, 3) : reach)
+	// Right up against the colossus or the drake with no step that gets it further off, it jaunts out while it still can. Frankie Dunmore
+	// went from full health to dead in one volley two tiles from the colossus (Bot Shift batch real_b120_colossus run1), and a gym miner
+	// stood boxed in by lava with the drake beside it until it was clawed down. Next to the drake it has a claw or two to spare at full health:
+	// Ray Dubois jaunted out at 100 with the drake at 2050 and threw the fight away (real_b124_drake run1).
+	var/boss_d = get_dist(here, boss)
+	if(boss_d <= (boss_kind == "colossus" ? 2 : (boss_kind == "drake" && !boss_aloft()) ? 1 : 0) && (boss_kind == "colossus" || H.health < 85) && (!go || get_dist(go, boss) <= boss_d) && !H.incapacitated() && !way_further_off(here, danger))
+		var/obj/item/wormhole_jaunter/way_out = bot.find_carried_tool(/obj/item/wormhole_jaunter)
+		if(way_out && way_out.turf_check(H) && boss.health > 150) //three shots from dead it's finished off instead (nearly_down above)
+			bot_log(bot, "MEGAFAUNA: boxed in [boss_d] off [boss_name] with nowhere further to go")
+			if(jaunt_now(bot, step, way_out))
+				return step.again(bot, 2)
 	if(world.time >= next_move)
 		note_orbit(here, go || here)
 	if(go && go != here)
@@ -1603,7 +1632,9 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	if(wanted)
 		return FALSE //the bag's full: the belt's kept in hand
 	kit_worn -= WEAKREF(belt)
-	H.dropItemToGround(belt)
+	// Not just dropped. Off the knocked-away list too, or it's picked straight back up, and a hunter went from belt to floor and back
+	// three times in a second beside the drake (gym b132).
+	bot.set_down_for_good(belt)
 	bot_log(bot, "MEGAFAUNA: left [belt], nothing in it I need")
 	return TRUE
 
@@ -1614,12 +1645,27 @@ GLOBAL_LIST_EMPTY(bot_megafauna_hunts)
 	. = list()
 	for(var/datum/weakref/ref as anything in kit_worn)
 		var/obj/item/fallen = ref.resolve()
-		if(!fallen || !isturf(fallen.loc) || get_dist(H, fallen) > 1)
+		if(!fallen || !isturf(fallen.loc) || get_dist(H, fallen) > 1 || !worth_a_stoop(fallen))
 			continue
 		if(istype(fallen, /obj/item/wormhole_jaunter))
 			. = list(fallen) + .
 		else
 			. += fallen
+
+/// Whether something that fell off it is worth stooping for in the fight: the jaunter, or something with the jaunter, a pen or a core in it.
+/// The rest waits for after (gather()). Taylor Huang stooped for a belt with none of them in it at 46 health beside the drake, and the drake
+/// landed on it the next moment (Bot Shift batch real_b129_drake run2).
+/datum/bot_goal/megafauna_hunt/proc/worth_a_stoop(obj/item/fallen)
+	var/list/inside = fallen.GetAllContents()
+	if(locate(/obj/item/wormhole_jaunter) in inside)
+		return TRUE
+	for(var/obj/item/reagent_containers/hypospray/medipen/pen in inside)
+		if(pen.reagents?.total_volume)
+			return TRUE
+	for(var/obj/item/organ/regenerative_core/core in inside)
+		if(!core.inert)
+			return TRUE
+	return FALSE
 
 /// What fell off it in the fight, picked up before it goes: a jumpsuit burnt away takes the belt, the ID and the pockets with it
 /datum/bot_goal/megafauna_hunt/proc/gather(datum/bot_brain/bot, datum/bot_step/staged/step)

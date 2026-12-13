@@ -102,6 +102,8 @@
 	lawful = TRUE
 	doing = "going after a tendril"
 	var/obj/structure/spawner/lavaland/tendril
+	/// Whether it's said it's saving the last shot for after the beast on it
+	var/saved_last_shot = FALSE
 	var/turf/tendril_turf
 	var/obj/structure/closet/crate/necropolis/chest
 	var/shots = 0
@@ -235,9 +237,11 @@
 			// In the bolt's range of the tendril (holds_the_fight()), a beast within two tiles: a step out of its reach first, still in range (keep_off()). A goliath walks a
 			// tile in four seconds and hits only what's next to it, so the shots still go to the tendril; the beast is fought (fight_fauna(), bot_fighting.dm)
 			// only when there's nowhere to step to, in the way of the tendril or in a corner.
+			// A watcher shoots from wherever it is, so stepping off one does nothing. A miner stepped between two tiles beside one for fifteen
+			// seconds and never got a shot off while it froze it (gym, 2026-12-12).
 			var/mob/living/simple_animal/hostile/asteroid/beast = holds_the_fight(bot) && bot.fauna_close(2)
 			if(beast)
-				if(!keep_off(bot, beast))
+				if(istype(beast, /mob/living/simple_animal/hostile/asteroid/basilisk) || !keep_off(bot, beast))
 					bot.fight_fauna(beast)
 				return step.again(bot, 3)
 			var/dist = get_dist(H, tendril)
@@ -248,6 +252,17 @@
 				bot.pursue(tendril, "follow", force = TRUE)
 				return step.again(bot, 1 SECONDS)
 			bot.stop_pursuit()
+			// The last shot waits while a beast is close. Down, the tendril takes the ground two tiles round it five seconds on, and Lane
+			// Sorensen had two watchers on it in those five seconds, was knocked down at the edge and went in with the chest (Bot Shift batch
+			// real_b124_bubblegum run3).
+			if(tendril.obj_integrity <= 60)
+				var/mob/living/simple_animal/hostile/asteroid/after_me = bot.fauna_close(5)
+				if(after_me)
+					if(!saved_last_shot)
+						saved_last_shot = TRUE
+						bot_log(bot, "TENDRIL: one shot from down, [after_me] on me first")
+					bot.fight_fauna(after_me)
+					return step.again(bot, 3)
 			// The tendril first, as fast as the accelerator recharges: every half minute it lets out another, and a miner who turned on the
 			// goliath first had the next one on it too, held by both sets of tentacles (gym, 2026-11-29: 0 of 4). Down, it lets out no more.
 			if(!bot.ready_in_hand(KA))

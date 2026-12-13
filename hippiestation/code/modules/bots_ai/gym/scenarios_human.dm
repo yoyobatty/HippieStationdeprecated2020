@@ -856,6 +856,25 @@
 		return BOT_GYM_PENDING
 	return bot_transcript_said("made it back in") ? BOT_GYM_PASS : BOT_GYM_PENDING
 
+/// Set down in space two tiles off the floor with a girder at its corner, no suit: it pushes off the girder and drifts onto the floor.
+/datum/bot_scenario/adrift/push_off
+	name = "space: two tiles out from the floor with a girder at its corner, no suit, it pushes off and drifts onto the floor"
+	desc = "No suit, on a space tile two tiles out from the floor with a girder diagonally beside it. A jaunter set a hunter down like that off the station's hull, and it stood there until the cold killed it."
+	time_limit = 20 SECONDS
+
+/datum/bot_scenario/adrift/push_off/post_spawn()
+	new /obj/item/stack/medical/ointment(bot.back)
+	var/turf/floor = get_turf(bot)
+	var/turf/out = locate(floor.x + 3, floor.y, floor.z) //two space tiles past the last floor
+	new /obj/structure/girder(locate(out.x + 1, out.y + 1, out.z))
+	bot.forceMove(out)
+	log_line("out at [bot_coord(out)], [get_dist(out, floor)] tiles from where it started")
+
+/datum/bot_scenario/adrift/push_off/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return isspaceturf(get_turf(bot)) ? BOT_GYM_PENDING : BOT_GYM_PASS
+
 /// Set down in space in a gap between windows, with nowhere to push off to: it breaks out toward the floor and gets onto it.
 /datum/bot_scenario/adrift/pocket
 	name = "space: shut in between windows out in space, it breaks the one to the floor and gets onto it"
