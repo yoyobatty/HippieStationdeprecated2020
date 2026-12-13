@@ -195,6 +195,9 @@
 		explore_blocked_until = world.time + 10 MINUTES
 		pick_pursuit("no jetpack to be had")
 		return FALSE
+	// Its tank topped up and a full spare, while the backpack's still on and the canisters are close.
+	if(!pack && air_for_the_trip())
+		return TRUE
 	// With the jetpack on its back but not switched on it is not out of the door yet: the suit-up goal's last step does that (it was dropped for
 	// an alarm after "put on the jetpack", and the explorer set out across space "not fit to go out" nine times in a row, a ruin burnt each
 	// time: Bot Shift batch bm5_before_1 run5, Morgan Vance)
@@ -274,10 +277,82 @@
 /datum/bot_brain/proc/tank_out_of_bag()
 	if(eva_tank() || owner.s_store)
 		return
-	for(var/obj/item/tank/internals/T in owner.GetAllContents()) //the survival box's, in the bag
-		if(bot_tank_breathable(T) && ready_in_hand(T))
-			equip_displacing(T, ITEM_SLOT_SUITSTORE)
+	// The one with the most air (the survival box's, or a big one fetched for the trip): the small one left over is the spare.
+	var/obj/item/tank/internals/best
+	for(var/obj/item/tank/internals/T in owner.GetAllContents())
+		if(bot_tank_breathable(T) && (!best || bot_tank_air(T) > bot_tank_air(best)))
+			best = T
+	if(best && ready_in_hand(best))
+		equip_displacing(best, ITEM_SLOT_SUITSTORE)
+
+/// A tank counts as full for a trip out at this share of what a new one holds.
+#define BOT_TRIP_TANK_FULL 0.9
+
+/datum/bot_brain
+	/// When it may next top up a tank, or go for a spare, before a trip out (air_for_the_trip())
+	var/next_trip_topup = 0
+	var/next_trip_spare = 0
+
+/// Before a trip out to the ruins: its tank topped up and a second full one on it. Robin Castellanos went out to a ruin on one emergency tank
+/// and ran it dry there (Bot Shift n1213b run7). TRUE while it's gone to see to it; each part is tried once in five minutes, and without it
+/// the trip goes ahead as it is.
+/datum/bot_brain/proc/air_for_the_trip()
+	var/full = 0
+	var/obj/item/tank/internals/low
+	for(var/obj/item/tank/internals/T in owner.GetAllContents())
+		if(!bot_tank_breathable(T))
+			continue
+		if(bot_tank_room_pressure(T) >= bot_tank_full_kpa(T.type) * BOT_TRIP_TANK_FULL)
+			full++
+		else if(!low || bot_tank_air(T) > bot_tank_air(low))
+			low = T
+	if(full >= 2)
+		return FALSE
+	if(low && world.time >= next_trip_topup)
+		next_trip_topup = world.time + 5 MINUTES
+		var/datum/bot_goal/refill_internals/top_up = new
+		top_up.tank = low
+		top_up.fill_to = bot_tank_full_kpa(low.type) * 0.95
+		top_up.lawful = TRUE
+		if(assign_goal(top_up))
+			bot_log(src, "topping up [low] before going out")
+			return TRUE
+	if(world.time >= next_trip_spare)
+		next_trip_spare = world.time + 5 MINUTES
+		var/datum/bot_goal/acquire_item_type/breathing_tank/spare = new
+		spare.lawful = TRUE
+		spare.full_only = TRUE
+		spare.swap_on = FALSE
+		if(assign_goal(spare))
+			bot_log(src, "getting a spare tank before going out")
+			return TRUE
+	return FALSE
+
+/// The fullest spare tank in the bag onto the belt or into a pocket: the bag stays in EVA while the jetpack's on.
+/datum/bot_brain/proc/spare_out_of_bag()
+	var/obj/item/bag = owner.back
+	if(!bag || bag == worn_jetpack())
+		return
+	var/obj/item/tank/internals/best
+	for(var/obj/item/tank/internals/T in bag.GetAllContents())
+		if(bot_tank_breathable(T) && T.w_class <= WEIGHT_CLASS_SMALL && (!best || bot_tank_air(T) > bot_tank_air(best)))
+			best = T
+	if(!best || !ready_in_hand(best))
+		return
+	for(var/slot in list(ITEM_SLOT_BELT, ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET))
+		if(owner.equip_to_slot_if_possible(best, slot, FALSE, TRUE, TRUE))
+			bot_log(src, "took [best] out of [bag] to have a spare on me out there")
 			return
+	// Pockets full: whatever's in one goes in the bag for the trip. All three that got a spare in Bot Shift n1213e left it in the bag this way.
+	for(var/slot in list(ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET))
+		var/obj/item/in_pocket = owner.get_item_by_slot(slot)
+		if(!in_pocket || istype(in_pocket, /obj/item/tank) || istype(in_pocket, /obj/item/wormhole_jaunter) || in_pocket.GetID() || istype(in_pocket, /obj/item/gun) || in_pocket.force >= 10)
+			continue
+		if(equip_displacing(best, slot))
+			bot_log(src, "put [in_pocket] in [bag] to have [best] on me out there")
+			return
+	bot_log(src, "nowhere on me for [best] - it stays in [bag]")
+	stow_item(best)
 
 /// A jetpack lying about EVA, walked over to, the backpack off and left beside it, the jetpack on the back and switched on.
 /datum/bot_step/paced/jetpack_on
@@ -337,12 +412,16 @@
 		return TRUE
 	// Into the hand and no further: picking it up the usual way (stow_item(), bot_items.dm) has the game find it a slot of its own,
 	// and that took the space suit off.
+	// The tanks out of the bag with its hands still free: a pocket's emptied into the bag for the spare.
+	bot.tank_out_of_bag()
+	bot.spare_out_of_bag()
 	bot.human_pause(J)
 	if(!bot.ready_in_hand(J))
 		bot_log(bot, "couldn't get [J] into a hand: holding [english_list(H.held_items)]")
 		return FALSE
 	bot_log(bot, "picked up [J]")
 	bot.tank_out_of_bag()
+	bot.spare_out_of_bag()
 	var/obj/item/bag = H.back
 	if(bag)
 		bot.human_pause(bag)
@@ -681,3 +760,4 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 #undef BOT_SPACE_LEVEL_REST
 #undef BOT_JETPACK_SET_OUT
 #undef BOT_JETPACK_TURN_BACK
+#undef BOT_TRIP_TANK_FULL

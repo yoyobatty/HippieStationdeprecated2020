@@ -148,11 +148,14 @@ GLOBAL_LIST_INIT(bot_shuttle_ops_reasons, list(
 	if(bot.gym_run && get_area(keeper) != get_area(bot.owner))
 		return FALSE
 	if(get_dist(bot.owner, keeper) <= BOT_DISK_GUARD_RANGE)
-		bot.next_wander_time = world.time + 3 SECONDS //it stays where it is: near enough
+		// It stays where it is till the next look. Three seconds had it wander off between looks, which come every 30 to 60 s.
+		bot.next_wander_time = world.time + 30 SECONDS
 		return FALSE
 	if(bot.pursuing_kind == "follow")
 		return TRUE
 	bot.pursue(keeper, "follow", force = TRUE)
+	// No wander walk in its place. The next one came two seconds later and the officer never got to the Captain (gym, nukies guard).
+	bot.next_wander_time = world.time + 15 SECONDS
 	bot_tally("guarding the disk")
 	if(prob(30))
 		bot.say_after_typing(":s [pick("Coming to you, [keeper.first_name()].", "On the disk.", "Moving to cover the disk.")]")

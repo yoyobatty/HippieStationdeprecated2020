@@ -1456,15 +1456,24 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 	for(var/dir in GLOB.cardinals)
 		var/turf/next = get_step(here, dir)
 		var/turf/beyond = next && get_step(next, dir)
-		if(!beyond || next.density || beyond.density)
+		// Nothing in the way of it on the far side either. An easel with something behind it was shoved 30 times in 3 minutes and never
+		// moved (Bot Shift n1213e run6, Vic Sorrento in Art Supply Storage).
+		if(!beyond || next.density || beyond.density || is_blocked_turf(beyond, TRUE))
 			continue
 		for(var/atom/movable/A in next)
-			if(!A.density || A.anchored || ismob(A))
+			if(!A.density || A.anchored || ismob(A) || LAZYACCESS(shoved_no_good, A) > world.time)
 				continue
 			bot_log(src, "shoving [A] out of the way")
 			step(owner, dir)
+			if(A.loc == next)
+				LAZYSET(shoved_no_good, A, world.time + 1 MINUTES)
+				bot_log(src, "[A] won't budge")
 			return TRUE
 	return FALSE
+
+/datum/bot_brain
+	/// Things it shoved that didn't move -> until when it leaves them be (shove_aside_what_shuts_me_in())
+	var/list/shoved_no_good
 
 /datum/bot_brain
 	/// A Bot Gym bot keeps quiet about being shut in unless its scenario is about that.
