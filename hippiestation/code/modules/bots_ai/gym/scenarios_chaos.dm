@@ -830,7 +830,7 @@
 	duty_type = /datum/bot_duty/repair_windows
 	job = "Station Engineer"
 	time_limit = 60 SECONDS
-	kit_backpack = list(/obj/item/stack/sheet/glass/fifty, /obj/item/stack/rods/fifty)
+	kit_backpack = list(/obj/item/stack/sheet/glass/fifty, /obj/item/stack/rods/fifty, /obj/item/screwdriver)
 	var/turf/window_spot
 
 /datum/bot_scenario/duty/repair/post_spawn()
@@ -840,7 +840,8 @@
 /datum/bot_scenario/duty/repair/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
-	return (locate(/obj/structure/window/fulltile) in window_spot) ? BOT_GYM_PASS : BOT_GYM_PENDING
+	var/obj/structure/window/fulltile/W = locate() in window_spot
+	return W?.anchored ? BOT_GYM_PASS : BOT_GYM_PENDING
 
 /datum/bot_scenario/duty/repair/grille_left
 	name = "repairs: glass on the grille that's left"
@@ -877,7 +878,7 @@
 /datum/bot_scenario/duty/repair/single_sheet_nearby
 	name = "repairs: a window takes two sheets of glass, so not the single one lying nearest"
 	desc = "No glass on it. One sheet of glass on the floor beside it, a stack of five at the far end, the grille left where the window was. It fetches enough for the window and puts it in."
-	kit_backpack = list(/obj/item/stack/rods/fifty)
+	kit_backpack = list(/obj/item/stack/rods/fifty, /obj/item/screwdriver)
 	layout = list(
 		"##############",
 		"#a.B.....g..b#",
@@ -931,6 +932,36 @@
 	if(. == BOT_GYM_PASS && isspaceturf(get_turf(bot)))
 		fail_reason = "glazed it from out in space"
 		return BOT_GYM_FAIL
+
+/datum/bot_scenario/duty/repair/from_outside/on_timeout()
+	fail_reason = "timed out: on the window's tile [english_list(window_spot.contents, "nothing")], the bot at [bot_coord(bot)]"
+	return BOT_GYM_FAIL
+
+/// Bot Shift n1214d run12, Skyler Voss: out in space by the gap, the step on to it didn't go and he tried it every half second for three
+/// minutes. A locked closet stands in the gap here.
+/datum/bot_scenario/duty/repair/from_outside/blocked
+	name = "repairs: out in space by the gap, something in the way, it gives the window up"
+	desc = "As above, with a locked closet stood in the gap. It can't get in, and leaves the window instead of trying the step for minutes."
+	time_limit = 20 SECONDS
+	var/seen_on_it = FALSE
+
+/datum/bot_scenario/duty/repair/from_outside/blocked/post_spawn()
+	..()
+	var/obj/structure/closet/secure_closet/C = new(window_spot)
+	C.locked = TRUE
+
+/datum/bot_scenario/duty/repair/from_outside/blocked/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(istype(brain.current_goal, /datum/bot_goal/repair_window))
+		seen_on_it = TRUE
+		return BOT_GYM_PENDING
+	// Given up on: the wreck's put to rest (repair_window/on_give_up())
+	return LAZYLEN(brain.wrecks_blocked) ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/duty/repair/from_outside/blocked/on_timeout()
+	fail_reason = seen_on_it ? "still on the window at [bot_coord(bot)]" : "never took the window on, or never gave it up"
+	return BOT_GYM_FAIL
 
 /// A wall across the corridor, then gone: the bot puts it back as it was (goals/repair_damage.dm). The duty is named by text so the
 /// run without it still builds.
