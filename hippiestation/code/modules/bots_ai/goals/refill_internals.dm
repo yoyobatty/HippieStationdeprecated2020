@@ -333,6 +333,10 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		return FALSE //not worth it: two tanks running down side by side were swapped for each other every few seconds (fin1205c run4, Wren Gallagher)
 	if(!low && best.loc == owner && !owner.is_holding(best))
 		return FALSE //nothing to swap for: it's wearing the fullest already
+	// A big tank it's breathing from in a hand, and no suit storage that takes it: nothing to do. This said it had changed something, and a
+	// roboticist shut in a hallway carried it "in place of nothing" every second for minutes (Bot Shift n1214d run6, Parker Osei).
+	if(!low && owner.internal == best && owner.is_holding(best) && best.w_class > WEIGHT_CLASS_SMALL && !(owner.wear_suit && !istype(owner.s_store, /obj/item/tank) && is_type_in_list(best, owner.wear_suit.allowed)))
+		return FALSE
 	if(low)
 		if(owner.internal == low)
 			low.toggle_internals(owner)

@@ -68,7 +68,8 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	var/list/wrecks = list() //wreck -> how far off
 	for(var/datum/bot_wreck/wreck as anything in GLOB.bot_wrecks.Copy())
 		var/turf/T = wreck.where
-		if(locate(/obj/structure/window) in T)
+		var/obj/structure/window/W = locate() in T
+		if(W?.anchored)
 			GLOB.bot_wrecks -= wreck //somebody got to it
 			continue
 		if(T.z != owner.z || LAZYACCESS(wrecks_blocked, wreck) > world.time || (gym_run && get_area(T) != get_area(owner)))
@@ -150,6 +151,8 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	var/tried_rods = FALSE
 	/// Whether glass has been fetched: one trip.
 	var/tried_glass = FALSE
+	/// Whether a screwdriver has been fetched: one trip.
+	var/tried_screwdriver = FALSE
 
 /datum/bot_step/get_window_materials/execute(datum/bot_brain/bot)
 	var/datum/bot_goal/repair_window/G = bot.current_goal
@@ -164,13 +167,18 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 			return GOAL_STEP_FAIL
 		tried_glass = TRUE
 		return fetch(bot, /obj/item/stack/sheet/glass)
+	if(!bot.find_carried_tool(/obj/item/screwdriver))
+		if(tried_screwdriver)
+			return GOAL_STEP_FAIL
+		tried_screwdriver = TRUE
+		return fetch(bot, /obj/item/screwdriver)
 	return GOAL_STEP_SUCCESS
 
 /// One fetch for the stack: TRUE if the goal waits for it.
 /datum/bot_step/get_window_materials/proc/fetch(datum/bot_brain/bot, stack_type)
 	var/datum/bot_goal/acquire_item_type/get = new
 	get.item_type = stack_type
-	get.min_amount = 2 //what a window takes of either
+	get.min_amount = 2 //what a window takes of either (only counted for a stack)
 	get.lawful = TRUE
 	get.doing = "getting supplies for a repair"
 	return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
@@ -183,8 +191,18 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	var/datum/bot_goal/repair_window/G = bot.current_goal
 	var/turf/T = G?.wreck?.where
 	var/mob/living/carbon/human/H = bot.owner
-	if(!T || (locate(/obj/structure/window) in T) || H.incapacitated())
+	if(!T || H.incapacitated())
 		return FALSE
+	// Glass on a grille goes in loose. Loose, it lets the air through and the draught blew it off out to space (gym, duty/repair/from_outside).
+	var/obj/structure/window/put_in = locate() in T
+	if(put_in)
+		if(put_in.anchored)
+			return FALSE
+		var/obj/item/screwdriver/driver = bot.find_carried_tool(/obj/item/screwdriver)
+		if(!driver || get_dist(H, T) > 1)
+			return FALSE
+		bot.use_tool_on(driver, put_in)
+		return TRUE
 	var/obj/structure/grille/grille = locate() in T
 	// Glazed from the space side, the window shuts it out there. An engineer went out through the gap for a rod lying in space, put the
 	// window back from outside and ran his tank dry against it (Bot Shift n1214b run4, Sam Delacroix).
@@ -194,7 +212,11 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 		if(grille && !grille.broken)
 			bot_log(bot, "I'd shut myself out on this side of [T] - leaving it")
 			return FALSE
-		step_to(H, T)
+		// A click that only waits isn't counted against max_clicks. A step that didn't go was tried every half second for three minutes
+		// (Bot Shift n1214d run12, Skyler Voss).
+		if(!step_to(H, T))
+			bot_log(bot, "can't get onto [T] from out here - leaving it")
+			return FALSE
 		wait_for = 5
 		return TRUE
 	if(!grille)
@@ -215,13 +237,17 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 		return TRUE
 	// The window comes down on the tile: not with the bot stood on it. Off it to the station side.
 	if(get_turf(H) == T)
+		var/stepped = FALSE
 		if(inside && !is_blocked_turf(inside, TRUE))
-			step_to(H, inside)
-		else
+			stepped = step_to(H, inside)
+		if(!stepped)
 			for(var/turf/open/next_to in get_adjacent_open_turfs(T))
-				if(!is_blocked_turf(next_to, TRUE))
-					step_to(H, next_to)
+				if(!is_blocked_turf(next_to, TRUE) && step_to(H, next_to))
+					stepped = TRUE
 					break
+		if(!stepped)
+			bot_log(bot, "nowhere to step off [T] to put the glass in - leaving it")
+			return FALSE
 		wait_for = 5
 		return TRUE
 	var/obj/item/stack/sheet/glass/glass = bot.carried_stack(/obj/item/stack/sheet/glass, 2)
@@ -242,7 +268,8 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 
 /datum/bot_step/paced/rebuild_window/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/repair_window/G = bot.current_goal
-	return (locate(/obj/structure/window) in G?.wreck?.where) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
+	var/obj/structure/window/W = locate() in G?.wreck?.where
+	return W?.anchored ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 // ---------------------------------------------------------------------------------------------
 // Walls

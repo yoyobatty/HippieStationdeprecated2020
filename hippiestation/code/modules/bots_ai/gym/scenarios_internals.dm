@@ -815,3 +815,41 @@
 /datum/bot_scenario/tank_into_suit/on_timeout()
 	fail_reason = "tank [bot.is_holding(tank) ? "still in a hand" : "in [tank.loc]"], suit storage [bot.s_store || "empty"], breathing from [bot.internal || "nothing"]"
 	return BOT_GYM_FAIL
+
+/// Bot Shift n1214d run6, Parker Osei: shut in a hallway, breathing from a big tank in a hand with no suit to put it in, the swap said it had
+/// done something every second and the explore check took that as handled, for minutes.
+/datum/bot_scenario/tank_in_hand_no_swap
+	name = "internals: breathing from a big tank in a hand, no suit storage, the swap has nothing to do"
+	desc = "A roboticist in a labcoat breathing from an air tank held in a hand, nothing else on it. swap_to_fresh_tank() says it changed nothing."
+	job = "Roboticist"
+	time_limit = 5 SECONDS
+	layout = list(
+		"#####",
+		"#B..#",
+		"#####")
+	var/obj/item/tank/internals/air/tank
+
+/datum/bot_scenario/tank_in_hand_no_swap/post_spawn()
+	for(var/slot in list(ITEM_SLOT_BELT, ITEM_SLOT_LPOCKET, ITEM_SLOT_RPOCKET, ITEM_SLOT_SUITSTORE, ITEM_SLOT_BACK))
+		var/obj/item/worn = bot.get_item_by_slot(slot)
+		if(worn)
+			qdel(worn)
+	if(!bot.wear_mask)
+		bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	tank = new(bot.loc)
+	bot.put_in_hands(tank)
+	tank.toggle_internals(bot)
+
+/datum/bot_scenario/tank_in_hand_no_swap/make_goal()
+	return null
+
+/datum/bot_scenario/tank_in_hand_no_swap/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.internal != tank)
+		fail_reason = "not breathing from the tank in its hand to begin with"
+		return BOT_GYM_FAIL
+	if(brain.swap_to_fresh_tank())
+		fail_reason = "the swap said it changed something, the tank [bot.is_holding(tank) ? "still in a hand" : "in [tank.loc]"]"
+		return BOT_GYM_FAIL
+	return BOT_GYM_PASS

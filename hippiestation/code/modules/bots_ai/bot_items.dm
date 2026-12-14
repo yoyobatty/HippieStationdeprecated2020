@@ -2796,6 +2796,9 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	if(!step_on_to(best))
 		return FALSE
 	bot_log_verbose(src, "obstruction check: round [blocker] at [bot_coord(T)], by [bot_coord(best)]")
+	// The step can end the walk (a goal finishing on the move), and current_path is gone by then (Bot Shift n1214d run6, Reese Tanaka)
+	if(!current_path)
+		return TRUE
 	current_path.Cut(1, 2) //their tile: the next step is the one after it, beside the bot now (or the tile it's on)
 	if(length(current_path) && current_path[1] == best)
 		current_path.Cut(1, 2)
