@@ -336,6 +336,10 @@ GLOBAL_LIST_EMPTY(bot_door_buttons_out_of_reach)
 	// up, failed, and went on to the next, eight goals a second (bm5_ev1 run9, Wren Gallagher, Head of Security's Office, 912 s on one tile).
 	if(density && LAZYACCESS(H.bot_brain.failed_blockers, src) > world.time)
 		return FALSE
+	// A dead airlock out on a ruin isn't anybody's to keep shut. Anybody with a crowbar pries it, the way a player goes through one. Only the
+	// break-in route search allowed it, so a walk through a ruin stopped at its first dead airlock.
+	if(!. && density && !locked && !welded && !hasPower() && !is_station_level(z) && !H.bot_brain.measuring_shut_in && H.bot_brain.can_eventually_provide_tool(/obj/item/crowbar))
+		return TRUE
 	// Welded shut, and nothing on the bot to unweld it with: no way through, whoever's ID opens it. tg's CanAStarPass() above goes by
 	// access, bolts and power and never asks about welding, so routes were planned through welded doors, the bot walked up to one and
 	// gave the errand up there ("welded shut - not mine to force"), and the next errand's route went through it again: a janitor's mop

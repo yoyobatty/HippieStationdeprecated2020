@@ -610,3 +610,167 @@
 	. = ..()
 	if(. == BOT_GYM_PASS && !(light in bot.back?.GetAllContents()) && !(bot.r_store != spare && bot.l_store != spare))
 		log_line("the flashlight's in [light.loc]")
+
+/// 2026-12-14 ruling: low on air out on a ruin, a bot goes over to its spare, and with none it heads home. It doesn't go deeper into the ruin
+/// for air, only to a canister it knows of close by.
+/datum/bot_scenario/trip_low_air
+	name = "space trip: tank low out on a ruin with a spare in its pocket, it switches over to the spare and heads home on it"
+	desc = "Suited, breathing from a tank at 20%, a full emergency tank in its pocket, out on a space trip. The big tank is nearly dry: it switches the valve over to the full one, and on its last tank it turns for home."
+	job = "Station Engineer"
+	layout = list(
+		"##########",
+		"#B.......#",
+		"##########")
+	time_limit = 5 SECONDS
+	var/obj/item/tank/internals/oxygen/low
+	var/obj/item/tank/internals/emergency_oxygen/spare
+	var/with_spare = TRUE
+	var/datum/bot_goal/explore_ruin/space/trip
+	var/answer
+
+/datum/bot_scenario/trip_low_air/post_spawn()
+	for(var/obj/item/tank/internals/T in bot.GetAllContents())
+		qdel(T)
+	qdel(bot.l_store)
+	qdel(bot.head)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space(bot), ITEM_SLOT_HEAD)
+	if(!bot.wear_mask)
+		bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	low = new(bot)
+	low.air_contents.moles[/datum/gas/oxygen] *= 0.2
+	bot.equip_to_slot_or_del(low, ITEM_SLOT_SUITSTORE)
+	bot.internal = low
+	if(with_spare)
+		spare = new(bot)
+		bot.equip_to_slot_or_del(spare, ITEM_SLOT_LPOCKET)
+	if(bot.s_store != low || (with_spare && bot.l_store != spare))
+		fail_reason = "the test isn't testing: tanks not on it"
+
+/datum/bot_scenario/trip_low_air/make_goal()
+	return null
+
+/// The trip set as its goal for the one call, as it is out there.
+/datum/bot_scenario/trip_low_air/proc/ask()
+	if(!hascall(brain, "air_on_a_trip"))
+		return null
+	trip = new
+	var/datum/bot_goal/was = brain.current_goal
+	brain.current_goal = trip
+	. = call(brain, "air_on_a_trip")()
+	brain.current_goal = was
+	log_line("air_on_a_trip gave [.], valve on [bot.internal], turned back [trip.turned_back]")
+
+/datum/bot_scenario/trip_low_air/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(isnull(answer))
+		answer = ask()
+	if(isnull(answer))
+		fail_reason = "nothing minds the air on a trip on this build"
+		return BOT_GYM_FAIL
+	if(bot.internal == spare && answer && trip.turned_back)
+		return BOT_GYM_PASS
+	fail_reason = "valve on [bot.internal], turned back [trip.turned_back]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/trip_low_air/no_spare
+	name = "space trip: tank low out on a ruin and no spare, it turns for home"
+	desc = "As before with no spare and no canister it knows of. It turns the trip round for home and doesn't set off for air."
+	with_spare = FALSE
+
+/// With two spares it has one left after the switch, and the trip goes on.
+/datum/bot_scenario/trip_low_air/two_spares
+	name = "space trip: tank low out on a ruin with two spares, it switches to one and keeps going"
+	desc = "As the first, with a second full emergency tank on its belt. After the switch it still has a spare, so the trip isn't turned round."
+
+/datum/bot_scenario/trip_low_air/two_spares/post_spawn()
+	. = ..()
+	qdel(bot.belt)
+	var/obj/item/tank/internals/emergency_oxygen/second = new(bot)
+	if(!bot.equip_to_slot_if_possible(second, ITEM_SLOT_BELT, FALSE, TRUE, TRUE))
+		fail_reason = "the test isn't testing: no second spare on the belt"
+
+/datum/bot_scenario/trip_low_air/two_spares/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(isnull(answer))
+		answer = ask()
+	if(isnull(answer))
+		fail_reason = "nothing minds the air on a trip on this build"
+		return BOT_GYM_FAIL
+	if(bot.internal != low && answer && !trip.turned_back)
+		return BOT_GYM_PASS
+	fail_reason = "valve on [bot.internal], turned back [trip.turned_back]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/trip_low_air/no_spare/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(isnull(answer))
+		answer = ask()
+	if(isnull(answer))
+		fail_reason = "nothing minds the air on a trip on this build"
+		return BOT_GYM_FAIL
+	if(answer && trip.turned_back)
+		return BOT_GYM_PASS
+	fail_reason = "turned back [trip.turned_back], gave [answer]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/trip_low_air/known_canister
+	name = "space trip: tank low out on a ruin and no spare, a canister it knows of close by is where it refills"
+	desc = "As before with an oxygen canister a few tiles off. It's close enough to refill at, so the trip isn't turned round for it."
+	with_spare = FALSE
+	layout = list(
+		"##########",
+		"#B.....O.#",
+		"##########")
+
+/datum/bot_scenario/trip_low_air/known_canister/setup()
+	var/obj/machinery/portable_atmospherics/canister/oxygen/C = new(first_marker("O"))
+	placed["O"] = list(C)
+
+/datum/bot_scenario/trip_low_air/known_canister/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(isnull(answer))
+		answer = ask()
+	if(isnull(answer))
+		fail_reason = "nothing minds the air on a trip on this build"
+		return BOT_GYM_FAIL
+	if(!answer && !trip.turned_back)
+		return BOT_GYM_PASS
+	fail_reason = "turned back [trip.turned_back], gave [answer]"
+	return BOT_GYM_FAIL
+
+/// 2026-12-14 ruling: any tank will do for the spare, but it always tries for a small one too, so a knock-down out there that loses the big
+/// one isn't the end of it.
+/datum/bot_scenario/trip_air/small_spare
+	name = "space trip: with two big tanks and no small one, it gets a small spare for its pocket before going out"
+	desc = "Suited, a full oxygen tank in the suit's storage and another in its bag, no small tank on it. A full emergency tank on the floor: it takes that before the trip."
+
+/datum/bot_scenario/trip_air/small_spare/setup()
+	place("Q", new /obj/item/tank/internals/emergency_oxygen(first_marker("Q")))
+
+/datum/bot_scenario/trip_air/small_spare/post_spawn()
+	for(var/obj/item/tank/internals/T in bot.GetAllContents())
+		qdel(T)
+	qdel(bot.head)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space(bot), ITEM_SLOT_HEAD)
+	bot.equip_to_slot_or_del(new /obj/item/tank/internals/oxygen(bot), ITEM_SLOT_SUITSTORE)
+	var/obj/item/tank/internals/oxygen/second = new(bot)
+	if(!bot.back || !SEND_SIGNAL(bot.back, COMSIG_TRY_STORAGE_INSERT, second, bot, TRUE) || !istype(bot.s_store, /obj/item/tank/internals/oxygen))
+		fail_reason = "the test isn't testing: two big tanks not on it"
+
+/datum/bot_scenario/trip_air/small_spare/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(!hascall(brain, "air_for_the_trip"))
+		fail_reason = "nothing sees to the air before a trip on this build"
+		return BOT_GYM_FAIL
+	for(var/obj/item/tank/internals/emergency_oxygen/T in bot.GetAllContents())
+		return BOT_GYM_PASS
+	if(!brain.current_goal)
+		call(brain, "air_for_the_trip")()
+	return BOT_GYM_PENDING

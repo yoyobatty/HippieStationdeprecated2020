@@ -18,6 +18,8 @@
 #define BOT_SPACE_TRIP (15 MINUTES)
 /// A route won't go this far: past it, the flight's done in legs.
 #define BOT_SPACE_LEG 150
+/// Further than this from home out in space on the station's level, it gets aboard on the way first (fly_home).
+#define BOT_SPACE_ABOARD_FIRST 20
 /// How long an explorer that found itself not fit to cross space (no suit, no jetpack running) waits before it tries for a ruin again.
 #define BOT_SPACE_NOT_FIT_REST (2 MINUTES)
 /// How long an explorer whose trip never got to its ruin waits before the next, and doubled for each miss in a row, to at most twenty
@@ -292,21 +294,26 @@
 	/// When it may next top up a tank, or go for a spare, before a trip out (air_for_the_trip())
 	var/next_trip_topup = 0
 	var/next_trip_spare = 0
+	var/next_trip_small = 0
 
-/// Before a trip out to the ruins: its tank topped up and a second full one on it. Robin Castellanos went out to a ruin on one emergency tank
-/// and ran it dry there (Bot Shift n1213b run7). TRUE while it's gone to see to it; each part is tried once in five minutes, and without it
-/// the trip goes ahead as it is.
+/// Before a trip out to the ruins: its tank topped up and a second full one on it, one of them small enough for a pocket. Robin Castellanos
+/// went out to a ruin on one emergency tank and ran it dry there (Bot Shift n1213b run7). A big tank holds more, but knocked down out there
+/// the one in its hand or on its back can go, and the small one in a pocket is what keeps it breathing. TRUE while it's gone to see to it;
+/// each part is tried once in five minutes, and without it the trip goes ahead as it is.
 /datum/bot_brain/proc/air_for_the_trip()
 	var/full = 0
+	var/small_full = FALSE
 	var/obj/item/tank/internals/low
 	for(var/obj/item/tank/internals/T in owner.GetAllContents())
 		if(!bot_tank_breathable(T))
 			continue
 		if(bot_tank_room_pressure(T) >= bot_tank_full_kpa(T.type) * BOT_TRIP_TANK_FULL)
 			full++
+			if(T.w_class <= WEIGHT_CLASS_SMALL)
+				small_full = TRUE
 		else if(!low || bot_tank_air(T) > bot_tank_air(low))
 			low = T
-	if(full >= 2)
+	if(full >= 2 && small_full)
 		return FALSE
 	if(low && world.time >= next_trip_topup)
 		next_trip_topup = world.time + 5 MINUTES
@@ -317,12 +324,22 @@
 		if(assign_goal(top_up))
 			bot_log(src, "topping up [low] before going out")
 			return TRUE
-	if(world.time >= next_trip_spare)
+	if(!small_full && world.time >= next_trip_small)
+		next_trip_small = world.time + 5 MINUTES
+		var/datum/bot_goal/acquire_item_type/breathing_tank/pocket = new
+		pocket.lawful = TRUE
+		pocket.full_only = TRUE
+		pocket.swap_on = FALSE
+		if(assign_goal(pocket))
+			bot_log(src, "getting a small spare tank for my pocket before going out")
+			return TRUE
+	if(full < 2 && world.time >= next_trip_spare)
 		next_trip_spare = world.time + 5 MINUTES
 		var/datum/bot_goal/acquire_item_type/breathing_tank/spare = new
 		spare.lawful = TRUE
 		spare.full_only = TRUE
 		spare.swap_on = FALSE
+		spare.big_ok = can_wear_big_tank()
 		if(assign_goal(spare))
 			bot_log(src, "getting a spare tank before going out")
 			return TRUE
@@ -609,6 +626,8 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 /// Back across to the level it came from and in to EVA, where the backpack is.
 /datum/bot_step/paced/fly_home
 	max_clicks = 300
+	/// Aboard with the jetpack off, there was no way home on foot: it stays on for the rest of the flight.
+	var/needs_jetpack = FALSE
 
 /// One look at the flight home: a leg at a time back to the backpack it left in EVA, or the middle of the level it came from.
 /datum/bot_step/paced/fly_home/do_click(datum/bot_brain/bot)
@@ -625,8 +644,28 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 	if(bot.pursuing_kind)
 		wait_for = 10
 		return TRUE
+	// Aboard on the station's level: the jetpack off and the rest on foot, or the way in goes straight back out into space.
+	var/obj/item/tank/jetpack/J = bot.worn_jetpack()
+	if(here.z == home.z && !isspaceturf(here) && J?.on && !bot.op_team && !needs_jetpack)
+		J.turn_off(bot.owner)
+		bot_log(bot, "aboard - [J] off, walking the rest")
+	// Back on the station's level out in space, it gets aboard on the way and walks the rest. The jetpack's gas is for space. A botanist
+	// flew the 288 tiles from the station's far corner to EVA in a straight line, ran the jetpack dry a hundred tiles short and was left
+	// adrift (Bot Shift n1213e run3, Ash Kowalski).
+	if(here.z == home.z && isspaceturf(here) && get_dist(here, home) > BOT_SPACE_ABOARD_FIRST)
+		var/turf/aboard = bot.aboard_floor_toward(home)
+		if(aboard && get_dist(here, aboard) < get_dist(here, home) && bot.pursue(aboard, "follow", force = TRUE))
+			bot_log(bot, "getting aboard at [bot_coord(aboard)] on the way to [bot_coord(home)]")
+			wait_for = 10
+			return TRUE
 	var/turf/leg = bot.space_leg_toward(home)
 	if(!leg || !bot.pursue(leg, "follow", force = TRUE))
+		if(J && !J.on && !isspaceturf(here) && !needs_jetpack && bot_jetpack_fuel(J) > 0)
+			needs_jetpack = TRUE
+			J.turn_on(bot.owner)
+			bot_log(bot, "no way to [bot_coord(home)] on foot from here - [J] back on")
+			wait_for = 10
+			return TRUE
 		// With no way to EVA from out here, it gets aboard on the way first and goes in from there. A doctor adrift off the station's edge
 		// found no way to EVA and gave up on getting back at all, though it got aboard by another way a few seconds later for a first-aid
 		// kit (Bot Shift night7 run9, Reese Tanaka).
@@ -755,6 +794,7 @@ GLOBAL_LIST_EMPTY(bot_jetpack_cases_refused)
 #undef BOT_SPACE_TRIP
 #undef BOT_SPACE_SETTLE_IN
 #undef BOT_SPACE_LEG
+#undef BOT_SPACE_ABOARD_FIRST
 #undef BOT_SPACE_NOT_FIT_REST
 #undef BOT_SPACE_MISS_REST
 #undef BOT_SPACE_LEVEL_REST

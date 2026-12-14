@@ -428,6 +428,64 @@
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
 
+/// Bot Shift n1213e run3, Ash Kowalski: back on the station's level, it flew the 288 tiles to EVA through space in a straight line and ran the
+/// jetpack dry short of it. Letters: s space, h where it set out from, at the far end of the floor.
+/datum/bot_scenario/space_home_aboard_first
+	name = "exploring: back on the station's level far from EVA, it gets aboard on the way and walks the rest"
+	desc = "Out in space, where it set out from 24 tiles off along a lane of space with the station's floor beside it. It gets aboard a few tiles in and walks, not flying the whole lane on the jetpack."
+	job = "Botanist"
+	time_limit = 40 SECONDS
+	max_goal_attempts = 1
+	layout = list(
+		"##########################",
+		"#Bssssssssssssssssssssssss#",
+		"#sss...#...#...#...#......#",
+		"#sss.#...#...#...#...#....#",
+		"#sss.#...#...#...#...#...h#",
+		"##########################")
+	var/list/space_flown = list()
+	var/obj/item/tank/jetpack/oxygen/pack
+	var/fuel_at_start
+
+/datum/bot_scenario/space_home_aboard_first/setup()
+	for(var/turf/T in markers["s"])
+		T.ChangeTurf(/turf/open/space/basic)
+
+/datum/bot_scenario/space_home_aboard_first/post_spawn()
+	..()
+	var/turf/T = get_turf(bot)
+	T.ChangeTurf(/turf/open/space/basic)
+	for(var/obj/item/I in list(bot.wear_suit, bot.head, bot.back, bot.wear_mask))
+		qdel(I)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space/eva(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/head/helmet/space/eva(bot), ITEM_SLOT_HEAD)
+	pack = new(bot)
+	bot.equip_to_slot_or_del(pack, ITEM_SLOT_BACK)
+	pack.turn_on(bot)
+	fuel_at_start = pack.air_contents.total_moles()
+
+/datum/bot_scenario/space_home_aboard_first/make_goal()
+	var/datum/bot_goal/space_return/back = new
+	back.home_z = bot.z
+	back.set_out_from = first_marker("h")
+	return back
+
+/datum/bot_scenario/space_home_aboard_first/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	var/turf/T = get_turf(bot)
+	if(isspaceturf(T))
+		space_flown[T] = TRUE
+	if(!isspaceturf(T) && bot_transcript_said("goal /datum/bot_goal/space_return succeeded"))
+		var/used = round(fuel_at_start - pack.air_contents.total_moles(), 0.01)
+		log_line("used [used] mol of the jetpack's gas, over [length(space_flown)] tiles of space")
+		if(used > 0.15) //the lane all the way on the jetpack is 0.3, a few tiles out to the floor 0.1
+			fail_reason = "used [used] mol of the jetpack's gas with floor beside it"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
 // ---------------------------------------------------------------------------------------------
 // A miner raids a tendril it has seen, not one it can't know is there (goals/necropolis.dm tendril_to_raid())
 // ---------------------------------------------------------------------------------------------

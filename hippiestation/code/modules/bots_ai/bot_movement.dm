@@ -1566,6 +1566,10 @@
 		cancel_step()
 		schedule_step(BOT_STEP_WAIT)
 		return
+	// Through a ruin's dead airlock it pried open: pulled shut before the next step takes it out of reach (shut_door_behind(), bot_items.dm).
+	if(door_to_shut && shut_door_behind())
+		schedule_step(BOT_STEP_WAIT)
+		return
 	// Held by somebody: what client/Process_Grab() does to a player's key press. Cuffed and led, a step goes nowhere; held harder than a
 	// tug on the arm, a step is a go at pulling free. A cuffed bartender an officer was leading to the Brig walked off on the stroll it had
 	// been on when the cuffs went on (process() stops for the cuffs, this timer didn't), shook off six officers in turn and sat down on
