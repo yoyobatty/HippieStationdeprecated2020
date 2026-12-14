@@ -186,6 +186,17 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	if(!T || (locate(/obj/structure/window) in T) || H.incapacitated())
 		return FALSE
 	var/obj/structure/grille/grille = locate() in T
+	// Glazed from the space side, the window shuts it out there. An engineer went out through the gap for a rod lying in space, put the
+	// window back from outside and ran his tank dry against it (Bot Shift n1214b run4, Sam Delacroix).
+	var/turf/here = get_turf(H)
+	var/turf/inside = window_inside(T)
+	if(here != T && isspaceturf(here) && inside)
+		if(grille && !grille.broken)
+			bot_log(bot, "I'd shut myself out on this side of [T] - leaving it")
+			return FALSE
+		step_to(H, T)
+		wait_for = 5
+		return TRUE
 	if(!grille)
 		var/obj/item/stack/rods/rods = bot.carried_stack(/obj/item/stack/rods, 2)
 		if(get_turf(H) != T || !rods || !bot.ready_in_hand(rods))
@@ -202,12 +213,15 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 		bot.use_tool_on(rods, grille)
 		wait_for = 5
 		return TRUE
-	// The window comes down on the tile: not with the bot stood on it.
+	// The window comes down on the tile: not with the bot stood on it. Off it to the station side.
 	if(get_turf(H) == T)
-		for(var/turf/open/next_to in get_adjacent_open_turfs(T))
-			if(!is_blocked_turf(next_to, TRUE))
-				step_to(H, next_to)
-				break
+		if(inside && !is_blocked_turf(inside, TRUE))
+			step_to(H, inside)
+		else
+			for(var/turf/open/next_to in get_adjacent_open_turfs(T))
+				if(!is_blocked_turf(next_to, TRUE))
+					step_to(H, next_to)
+					break
 		wait_for = 5
 		return TRUE
 	var/obj/item/stack/sheet/glass/glass = bot.carried_stack(/obj/item/stack/sheet/glass, 2)
@@ -215,6 +229,16 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 		return FALSE
 	bot.use_tool_on(glass, grille) //grille/attackby(): a 2 second do_after
 	return TRUE
+
+/// The station side of a window's tile: a floor beside it that isn't space, the one with the most air.
+/datum/bot_step/paced/rebuild_window/proc/window_inside(turf/T)
+	var/turf/open/best
+	for(var/turf/open/next_to in get_adjacent_open_turfs(T))
+		if(isspaceturf(next_to))
+			continue
+		if(!best || next_to.air?.return_pressure() > best.air?.return_pressure())
+			best = next_to
+	return best
 
 /datum/bot_step/paced/rebuild_window/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/repair_window/G = bot.current_goal

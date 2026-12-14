@@ -50,6 +50,54 @@
 		said -= REF(griefer)
 	return ..()
 
+/// Bot Shift n1214b run11, Sasha Brennan: an officer tasered a traitor running past a fuel tank in Aft Maintenance, missed, and the
+/// electrode set the tank off. Seven dead, the officer too.
+/datum/bot_scenario/griefed/officer/armed/fuel_tank
+	name = "security: an officer doesn't taser a killer stood beside a fuel tank"
+	desc = "The killer with the energy sword dodges up and down in front of a fuel tank six tiles off, a crewman stood the other side of it. A taser's electrode that misses goes on into the tank and sets it off: it goes to the disabler setting, or holds fire, and the tank is still there at the end."
+	time_limit = 20 SECONDS
+	blast_margin = 10
+	layout = list(
+		"##########",
+		"#....d...#",
+		"#B...CUk.#",
+		"#....d...#",
+		"##########")
+	var/obj/structure/reagent_dispensers/fueltank/tank
+	var/dodge_step = 0
+
+/datum/bot_scenario/griefed/officer/armed/fuel_tank/setup()
+	. = ..()
+	tank = new(first_marker("U"))
+	place("U", tank)
+
+/datum/bot_scenario/griefed/officer/armed/fuel_tank/grief()
+	..()
+	stand_in(first_marker("k"), "Ivy Innocent")
+	keep_at_it(PROC_REF(dodge), 3)
+
+/// Up, back, down, back: a shot at where they were goes on past into the tank
+/datum/bot_scenario/griefed/officer/armed/fuel_tank/proc/dodge()
+	if(QDELETED(griefer) || griefer.stat != CONSCIOUS || griefer.handcuffed || griefer.IsParalyzed() || griefer.IsKnockdown())
+		return !QDELETED(griefer) && !griefer.handcuffed
+	var/list/spots = markers["d"]
+	dodge_step++
+	var/turf/spot = (dodge_step % 2) ? spots[(dodge_step % 4 == 1) ? 1 : 2] : first_marker("C")
+	if(spot)
+		griefer.Move(spot, get_dir(griefer, spot))
+	return TRUE
+
+/datum/bot_scenario/griefed/officer/armed/fuel_tank/check()
+	if(QDELETED(tank))
+		fail_reason = "set off the fuel tank"
+		return BOT_GYM_FAIL
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	return griefer?.handcuffed ? BOT_GYM_PASS : BOT_GYM_PENDING
+
+/datum/bot_scenario/griefed/officer/armed/fuel_tank/on_timeout()
+	return (QDELETED(tank) || bot.stat == DEAD) ? BOT_GYM_FAIL : BOT_GYM_PASS
+
 /datum/bot_scenario/griefed/officer/armed/disabler
 	name = "security: with its taser setting spent, an officer shoots an armed killer with the disabler setting"
 	desc = "The officer's hybrid taser has 150 charge left: not enough for a taser shot (200), enough for three disabler shots (50). It fires them, where it used to read the gun as empty and stand off."

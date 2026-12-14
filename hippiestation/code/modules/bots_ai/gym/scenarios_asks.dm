@@ -1596,6 +1596,35 @@
 	fail_reason = "breathing from [bot.internal || "nothing"], [round(old_tank.air_contents.return_pressure())] kPa left in its own tank, [brain.current_goal ? brain.current_goal.type : "no goal"]"
 	return BOT_GYM_FAIL
 
+/// Bot Shift n1214b run1, Riley Osei: on a ruin, low on air, he took an anesthetic tank out of a crate as his fresh tank and breathed it.
+/datum/bot_scenario/fresh_tank_when_cut_off/not_anesthetic
+	name = "survival: no air it can get to, it passes over an anesthetic tank for the oxygen one further off"
+	desc = "As before in an engineering hardsuit, whose storage takes a big tank, with a closet near it holding an anesthetic tank. That's 79% N2O and puts you under: it goes past it to the oxygen in the far closet."
+	layout = list(
+		"###########",
+		"#B.D.....C#",
+		"#.........#",
+		"###########")
+	var/obj/item/tank/internals/anesthetic/sleeper
+
+/datum/bot_scenario/fresh_tank_when_cut_off/not_anesthetic/build_tile(turf/T, char)
+	if(char == "D")
+		var/obj/structure/closet/C = place(char, new /obj/structure/closet(T))
+		sleeper = new(C)
+		return
+	return ..()
+
+/datum/bot_scenario/fresh_tank_when_cut_off/not_anesthetic/post_spawn()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space/hardsuit/engine(bot), ITEM_SLOT_OCLOTHING)
+	..()
+	brain.note_seen(sleeper, get_turf(first_placed("D")))
+
+/datum/bot_scenario/fresh_tank_when_cut_off/not_anesthetic/check()
+	if(bot.internal == sleeper)
+		fail_reason = "breathing from the anesthetic tank"
+		return BOT_GYM_FAIL
+	return ..()
+
 /// Bot Shift n1213e run6, Shay Okonkwo: the same with an atmos tech who'd lost its tank, and none at all on it. The jobs that refill their
 /// tanks mind the valve their own way, and the closets' tanks never came into it.
 /datum/bot_scenario/fresh_tank_when_cut_off/no_tank

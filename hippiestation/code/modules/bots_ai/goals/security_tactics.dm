@@ -266,7 +266,7 @@ GLOBAL_VAR_INIT(bot_next_keep_clear, 0)
 		return FALSE
 	// Into a free hand if there is one (ready_in_hand(), bot_human.dm): emptying both hands for it put a confiscated energy sword in the
 	// other hand on the floor, 25 to 49 times a batch, for anybody to pick up
-	if(!ready_in_hand(G))
+	if(!ready_in_hand(G) || tank_in_the_line(G, S))
 		return FALSE
 	var/nonlethal = FALSE
 	var/obj/item/gun/energy/E = G

@@ -301,15 +301,18 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	// the time this step runs (right after interact opened it), the item is no longer
 	// "in" T at all. Search both: T itself, for anything that DOESN'T dump on open
 	// (most non-closet targets), and T's turf, for the closet case.
+	var/datum/bot_goal/acquire_item_type/fetch = bot.current_goal
+	if(!istype(fetch))
+		fetch = null
 	for(var/obj/item/I in T)
-		if(item_type && !istype(I, item_type))
+		if(item_type && !istype(I, item_type) || fetch && !fetch.will_do(I))
 			continue
 		if(bot.try_pickup_target(I))
 			return GOAL_STEP_SUCCESS
 	var/turf/drop_turf = get_turf(T)
 	if(drop_turf && drop_turf != T)
 		for(var/obj/item/I in drop_turf)
-			if(item_type && !istype(I, item_type))
+			if(item_type && !istype(I, item_type) || fetch && !fetch.will_do(I))
 				continue
 			if(bot.try_pickup_target(I))
 				return GOAL_STEP_SUCCESS

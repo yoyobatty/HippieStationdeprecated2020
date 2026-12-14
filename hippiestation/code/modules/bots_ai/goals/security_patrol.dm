@@ -1038,7 +1038,8 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 		var/list/order = list()
 		for(var/i in 1 to G.ammo_type.len)
 			if(istype(G.ammo_type[i], /obj/item/ammo_casing/energy/electrode))
-				order.Insert(1, i)
+				if(world.time >= tank_shy_until) //a fuel tank by whoever it's shooting at (tank_in_the_line(), tactics.dm)
+					order.Insert(1, i)
 			else if(is_nonlethal_shot(G.ammo_type[i]))
 				order += i
 		for(var/idx in order)
@@ -1107,7 +1108,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 		return FALSE
 	// Into a free hand if there is one (ready_in_hand(), bot_human.dm): emptying both hands for it put a confiscated energy sword in the
 	// other hand on the floor, 25 to 49 times a batch, for anybody to pick up
-	if(!ready_in_hand(G))
+	if(!ready_in_hand(G) || tank_in_the_line(G, S))
 		return FALSE
 	owner.a_intent = INTENT_HELP
 	owner.face_atom(S)
