@@ -774,3 +774,44 @@
 	if(!brain.current_goal)
 		call(brain, "air_for_the_trip")()
 	return BOT_GYM_PENDING
+
+/// Bot Shift n1214c run5, Terry Mwangi: he fetched a big tank before suiting up, carried it down to Lavaland in a hand and lost it in a
+/// fight with a goliath. The explorer suit takes a tank.
+/datum/bot_scenario/tank_into_suit
+	name = "internals: breathing from a big tank in a hand, in a suit that takes one, it goes in the suit's storage"
+	desc = "A shaft miner in an explorer suit with the accelerator in its storage, breathing from an oxygen tank held in a hand. The accelerator goes in the bag and the tank in the suit, valve still open."
+	job = "Shaft Miner"
+	time_limit = 10 SECONDS
+	layout = list(
+		"#######",
+		"#B....#",
+		"#######")
+	var/obj/item/tank/internals/oxygen/tank
+
+/datum/bot_scenario/tank_into_suit/post_spawn()
+	if(bot.wear_suit)
+		qdel(bot.wear_suit)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/hooded/explorer(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/gun/energy/kinetic_accelerator(bot), ITEM_SLOT_SUITSTORE)
+	if(!bot.wear_mask)
+		bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	tank = new(bot.loc)
+	bot.put_in_hands(tank)
+	tank.toggle_internals(bot)
+
+/datum/bot_scenario/tank_into_suit/make_goal()
+	return null
+
+/datum/bot_scenario/tank_into_suit/check()
+	if(bot_lost())
+		return BOT_GYM_FAIL
+	if(bot.s_store == tank && bot.internal == tank)
+		return BOT_GYM_PASS
+	brain.gym_scripted = FALSE
+	brain.mind_air_supply()
+	brain.gym_scripted = TRUE
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/tank_into_suit/on_timeout()
+	fail_reason = "tank [bot.is_holding(tank) ? "still in a hand" : "in [tank.loc]"], suit storage [bot.s_store || "empty"], breathing from [bot.internal || "nothing"]"
+	return BOT_GYM_FAIL

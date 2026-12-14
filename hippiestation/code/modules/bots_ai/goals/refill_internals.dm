@@ -898,8 +898,32 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 /// Breathing from a tank that's under half gone, it breaks off for a refill - pausing the goal in hand
 /// the way a fetch for a tool does, to come back to. Under a quarter with nowhere to refill, nothing
 /// else matters: it drops everything and makes for the nearest air.
+/// The tank it's breathing from in a hand, and a suit on now whose storage takes it: in there. A miner fetched a big tank before suiting up,
+/// carried it down to Lavaland in a hand, and lost it in a fight with a goliath (Bot Shift n1214c run5, Terry Mwangi).
+/datum/bot_brain/proc/tank_into_suit()
+	var/obj/item/tank/internals/T = owner.internal
+	if(!istype(T) || !owner.is_holding(T) || !owner.wear_suit || !is_type_in_list(T, owner.wear_suit.allowed) || owner.incapacitated())
+		return FALSE
+	var/obj/item/stored = owner.s_store
+	if(istype(stored, /obj/item/tank))
+		return FALSE
+	if(stored)
+		if(!owner.temporarilyRemoveItemFromInventory(stored))
+			return FALSE
+		owner.put_in_hands(stored)
+		stow_item(stored)
+		if(owner.s_store)
+			return FALSE
+	if(!owner.equip_to_slot_if_possible(T, ITEM_SLOT_SUITSTORE, FALSE, TRUE, TRUE))
+		return FALSE
+	if(owner.internal != T)
+		T.toggle_internals(owner)
+	bot_log(src, "put [T] in my [owner.wear_suit.name]'s storage")
+	return TRUE
+
 /datum/bot_brain/proc/mind_air_supply()
 	mind_air_kit()
+	tank_into_suit()
 	if(!is_tank_refill_job())
 		emergency_internals()
 		get_out_of_bad_air()

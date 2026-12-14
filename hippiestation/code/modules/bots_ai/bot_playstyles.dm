@@ -235,6 +235,10 @@ GLOBAL_LIST_INIT(bot_style_kits, list(
 	if(QDELETED(I) || !isturf(I.loc))
 		bot_log(bot, "[I] went before it got it")
 		return GOAL_STEP_FAIL
+	// Pushed off its tile in the pause, it took the sword from two tiles off anyway (Bot Shift n1214c run6, Ash Kowalski)
+	if(!bot.owner.Adjacent(I))
+		bot_log(bot, "can't reach [I] from here")
+		return GOAL_STEP_FAIL
 	if(!bot.stow_item(I))
 		bot_log(bot, "couldn't take [I]: [bot.owner.handcuffed ? "cuffed" : (bot.hand_free_for_pickup() ? "it wouldn't come" : "hands full")]")
 		return GOAL_STEP_FAIL
