@@ -694,8 +694,9 @@
 		fail_reason = "set the tank it breathes from down on the floor"
 		return BOT_GYM_FAIL
 	if(beast.health < beast.maxHealth)
-		if(!(tank in bot.held_items) || bot.internal != tank)
-			fail_reason = "shot the goliath, but the tank's [tank.loc == bot ? "not in a hand" : "in [tank.loc]"][bot.internal == tank ? "" : " and it's not breathing from it"]"
+		// In a hand, or in the suit's storage once the accelerator's out of it (tank_into_suit(), refill_internals.dm)
+		if(!((tank in bot.held_items) || bot.s_store == tank) || bot.internal != tank)
+			fail_reason = "shot the goliath, but the tank's [tank.loc == bot ? "not in a hand or the suit" : "in [tank.loc]"][bot.internal == tank ? "" : " and it's not breathing from it"]"
 			return BOT_GYM_FAIL
 		return BOT_GYM_PASS
 	return BOT_GYM_PENDING
