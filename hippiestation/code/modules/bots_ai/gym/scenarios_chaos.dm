@@ -893,6 +893,45 @@
 	var/obj/structure/window/W = locate() in window_spot
 	qdel(W)
 
+/// Bot Shift n1214b run4, Sam Delacroix: out through a smashed window for a rod lying in space, he put the window back from outside and ran
+/// his tank dry against it.
+/datum/bot_scenario/duty/repair/from_outside
+	name = "repairs: a window put back from out in space, it ends up on the station side of it"
+	desc = "Suited up and out in space by a gap in the hull where a window was, its grille broken. It goes in through the gap, mends the grille, and glazes it from the room, not from out in space."
+	layout = list(
+		"#######",
+		"##sBs##",
+		"###g###",
+		"#.....#",
+		"#######")
+
+/datum/bot_scenario/duty/repair/from_outside/setup()
+	for(var/char in list("s", "B"))
+		for(var/turf/T as anything in markers[char])
+			T.ChangeTurf(/turf/open/space/basic)
+
+/datum/bot_scenario/duty/repair/from_outside/post_spawn()
+	..()
+	bot.equip_to_slot_or_del(new /obj/item/clothing/suit/space/hardsuit/engine(bot), ITEM_SLOT_OCLOTHING)
+	bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	var/obj/item/tank/internals/oxygen/O = new(bot)
+	bot.equip_to_slot_or_del(O, ITEM_SLOT_SUITSTORE)
+	bot.internal = O
+	window_spot = first_marker("g")
+	bot_note_wreckage(new /obj/structure/window/fulltile(window_spot))
+	var/obj/structure/window/W = locate() in window_spot
+	qdel(W)
+	var/obj/structure/grille/G = locate() in window_spot
+	if(G)
+		qdel(G)
+	new /obj/structure/grille/broken(window_spot)
+
+/datum/bot_scenario/duty/repair/from_outside/check()
+	. = ..()
+	if(. == BOT_GYM_PASS && isspaceturf(get_turf(bot)))
+		fail_reason = "glazed it from out in space"
+		return BOT_GYM_FAIL
+
 /// A wall across the corridor, then gone: the bot puts it back as it was (goals/repair_damage.dm). The duty is named by text so the
 /// run without it still builds.
 /datum/bot_scenario/duty/wall

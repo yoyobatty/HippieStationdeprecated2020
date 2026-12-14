@@ -72,6 +72,14 @@
 // a cheap proxy, not a real reachability check (that's what the actual pathfind in
 // do_repath() is for) - but same-z + nearest first means a genuinely reachable local
 // item is tried before a farther/off-map one of the same type.
+/// One it knows is in C that will do (will_do()). An anesthetic tank counted as a tank to breathe from, and a bot on a ruin took one out
+/// of a crate as its fresh tank (Bot Shift n1214b run1, Riley Osei).
+/datum/bot_goal/acquire_item_type/proc/known_inside(datum/bot_brain/bot, atom/C)
+	for(var/obj/item/I in C)
+		if(istype(I, item_type) && bot.knows_of(I) && will_do(I))
+			return I
+	return null
+
 /datum/bot_goal/acquire_item_type/resolve_target(datum/bot_brain/bot)
 	// only what it knows of: where things are kept, or where it saw them (bot_knowledge.dm). A look round first, as anybody does.
 	bot.glance_at_items()
@@ -106,7 +114,7 @@
 			continue
 		if(C.secure && C.locked && !C.allowed(bot.owner))
 			continue //can't open it anyway - not a real candidate
-		if(!bot.knows_of_inside(C, item_type) || !can_stand_at(bot, C))
+		if(!known_inside(bot, C) || !can_stand_at(bot, C))
 			continue
 		var/dist = get_dist(bot.owner, C)
 		if(!best_closet || dist < best_closet_dist)
@@ -140,7 +148,7 @@
 			continue
 		if(C.secure && C.locked && !C.allowed(bot.owner))
 			continue
-		if(!bot.knows_of_inside(C, item_type) || !can_stand_at(bot, C))
+		if(!known_inside(bot, C) || !can_stand_at(bot, C))
 			continue
 		found[C] = get_dist(bot.owner, C) + 3 + foreign_room_penalty(card, C) //a loose one is less bother than rummaging
 	var/list/vendors = bot.vendors_selling(item_type) //or buy one (bot_knowledge.dm)

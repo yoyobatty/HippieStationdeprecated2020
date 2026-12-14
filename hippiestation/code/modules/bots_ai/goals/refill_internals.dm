@@ -33,6 +33,9 @@
 /// Plasma in a canister's or tank's gas, as a share, past which it isn't fit to breathe (canister_holds_oxygen(), bot_tank_breathable()).
 /// From a tank at its usual 16 kPa, 0.2% is already over the lungs' plasma limit.
 #define BOT_BREATH_PLASMA_TRACE 0.002
+/// The same for N2O: at 16 kPa, 5% is past the 1 kPa that puts you under (lungs.dm, SA_para_min). An anesthetic tank is 79% (Bot Shift n1214b
+/// run1, Riley Osei breathed one he'd found in a crate on a ruin and never woke up).
+#define BOT_BREATH_N2O_TRACE 0.05
 /// Gas colder or hotter than this hurts the lungs (lungs.dm, cold_level_1_threshold and heat_level_1_threshold).
 #define BOT_BREATH_TEMP_MIN 260
 #define BOT_BREATH_TEMP_MAX 360
@@ -643,7 +646,7 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 /proc/bot_tank_breathable(obj/item/tank/T)
 	var/datum/gas_mixture/A = T?.air_contents
 	var/total = A?.total_moles()
-	return total && A.moles[/datum/gas/oxygen] / total >= BOT_TANK_BREATHABLE_O2 && A.moles[/datum/gas/plasma] / total <= BOT_BREATH_PLASMA_TRACE
+	return total && A.moles[/datum/gas/oxygen] / total >= BOT_TANK_BREATHABLE_O2 && A.moles[/datum/gas/plasma] / total <= BOT_BREATH_PLASMA_TRACE && A.moles[/datum/gas/nitrous_oxide] / total <= BOT_BREATH_N2O_TRACE
 
 /// Anybody at all, where they can't breathe: the mask and the emergency tank out of the survival box, valve open while they get out, and
 /// shut again once they can breathe. Only the jobs that go out into space used to: officers, an assistant and a doctor suffocated in a

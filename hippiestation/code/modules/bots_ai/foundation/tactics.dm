@@ -3,8 +3,8 @@
 //
 // The fuel tank (the user's case, 2026-11-13: "a fuel tank, dragging it, pushing it into a player, backing off and shooting it, dealing an
 // easy stunning blow"). A shot that does brute or burn sets one off (fueltank/bullet_act(), reagent_dispenser.dm): explosion(0, 1, 5,
-// flame_range = 5), a heavy blast on the tiles beside it and a light one and flames five out. A laser or a bullet does; a disabler or a
-// taser doesn't.
+// flame_range = 5), a heavy blast on the tiles beside it and a light one and flames five out. A laser, a bullet or a taser's electrode does
+// (the electrode does no damage, but it's brute and not nodamage); a disabler doesn't.
 //  - Tier 2, in a fight (try_tank_shot()): the one it's fighting is stood beside a tank, it's out of the blast itself with a clear line to
 //    the tank: it shoots the tank, not them.
 //  - Tier 3, a killing (tank_opener): an apex traitor with the gun for it, a tank near its mark: it fetches the tank, drags it up to them,
@@ -46,7 +46,62 @@
 	if(!ispath(projectile_type, /obj/item/projectile))
 		return FALSE
 	var/obj/item/projectile/P = projectile_type
-	return !initial(P.nodamage) && initial(P.damage) > 0 && (initial(P.damage_type) == BRUTE || initial(P.damage_type) == BURN)
+	return !initial(P.nodamage) && (initial(P.damage_type) == BRUTE || initial(P.damage_type) == BURN)
+
+/// What G fires next, or null
+/proc/bot_next_projectile(obj/item/gun/G)
+	var/obj/item/gun/energy/E = G
+	if(istype(E))
+		var/obj/item/ammo_casing/energy/shot = length(E.ammo_type) ? E.ammo_type[E.select] : null
+		return istype(shot) ? shot.projectile_type : null
+	var/obj/item/gun/ballistic/B = G
+	if(istype(B))
+		var/obj/item/ammo_casing/C = B.chambered
+		if(!C?.BB && B.magazine && length(B.magazine.stored_ammo))
+			C = B.magazine.stored_ammo[1]
+		return C?.projectile_type
+	return null
+
+/// A fuel tank a shot at target with G could set off: one beside them or beside the line to them, since a shot that misses goes on past.
+/// Switches an energy gun to a setting that won't if it has the charge for one. Null if there's nothing to worry about, or it may mean to
+/// set it off (tank_play_allowed() and it's clear of the blast). An officer tasered a traitor running past a tank in Aft Maintenance,
+/// missed, and the electrode set it off: seven dead (Bot Shift n1214b run11, Sasha Brennan).
+/datum/bot_brain/var/tank_shy_until = 0
+
+/datum/bot_brain/proc/tank_in_the_line(obj/item/gun/G, mob/living/target)
+	if(!G || !target || !bot_projectile_pops_tanks(bot_next_projectile(G)))
+		return null
+	var/list/line = getline(owner, target)
+	var/obj/structure/reagent_dispensers/fueltank/near
+	for(var/obj/structure/reagent_dispensers/fueltank/tank in range(get_dist(owner, target) + 2, owner))
+		if(QDELETED(tank) || !tank.reagents?.has_reagent(/datum/reagent/fuel, 10))
+			continue
+		if(get_dist(tank, target) <= 2)
+			near = tank
+		else
+			for(var/turf/T in line)
+				if(get_dist(tank, T) <= 1)
+					near = tank
+					break
+		if(near)
+			break
+	if(!near)
+		return null
+	if(get_dist(owner, near) >= bot_tank_clear(near) && tank_play_allowed(target, near))
+		return null
+	var/obj/item/gun/energy/E = G
+	if(istype(E) && E.cell)
+		for(var/i in 1 to length(E.ammo_type))
+			var/obj/item/ammo_casing/energy/shot = E.ammo_type[i]
+			if(istype(shot) && E.cell.charge >= shot.e_cost && !bot_projectile_pops_tanks(shot.projectile_type))
+				while(E.select != i)
+					E.select_fire(owner)
+				// ready_nonlethal_gun() goes back to the electrode otherwise, and it'd flick the setting back and forth every shot
+				tank_shy_until = world.time + 5 SECONDS
+				bot_log(src, "fuel tank right by [target] - switched [E] to [shot.select_name]")
+				return null
+	bot_log(src, "holding fire on [target] - [near] right by them")
+	return near
 
 /// The setting of G that sets off a tank, with the charge for it: an energy gun's index into ammo_type, 0 for a loaded ballistic gun whose
 /// round will; null for none.

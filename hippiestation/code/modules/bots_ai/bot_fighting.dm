@@ -720,7 +720,7 @@
 				break
 	if(!G)
 		return reload_a_gun()
-	if(!has_clear_shot(target) || !bot_shot_reaches(G, owner, target) || !ready_in_hand(G))
+	if(!has_clear_shot(target) || !bot_shot_reaches(G, owner, target) || !ready_in_hand(G) || tank_in_the_line(G, target))
 		return FALSE
 	owner.a_intent = INTENT_HARM
 	owner.face_atom(target)

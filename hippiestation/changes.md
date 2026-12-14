@@ -191,6 +191,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/antagonists/abductor/equipment/abduction_gear.dm
 ## code/modules/antagonists/changeling/powers/mutations.dm
 ## code/modules/antagonists/clockcult/clock_items/clockwork_armor.dm
+## code/modules/antagonists/clockcult/clock_items/clock_weapons/ratvarian_spear.dm (a spear that wasn't summoned has no action to reset)
 ## code/modules/antagonists/clockcult/clock_structures/clockwork_obelisk.dm (user, not usr: null when a bot does it)
 ## code/modules/antagonists/cult/blood_magic.dm
 ## code/modules/antagonists/fugitive/fugitive_outfits.dm (the synthetic's eyes go in the synthetic, not the outfit)
