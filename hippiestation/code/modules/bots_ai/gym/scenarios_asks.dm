@@ -1596,6 +1596,24 @@
 	fail_reason = "breathing from [bot.internal || "nothing"], [round(old_tank.air_contents.return_pressure())] kPa left in its own tank, [brain.current_goal ? brain.current_goal.type : "no goal"]"
 	return BOT_GYM_FAIL
 
+/// Bot Shift n1213e run6, Shay Okonkwo: the same with an atmos tech who'd lost its tank, and none at all on it. The jobs that refill their
+/// tanks mind the valve their own way, and the closets' tanks never came into it.
+/datum/bot_scenario/fresh_tank_when_cut_off/no_tank
+	name = "survival: no air it can get to and no tank at all, an atmos tech gets one out of a closet"
+	desc = "As before with an Atmospheric Technician, a breath mask on and no tank on it or in its bag. It goes to the closet for the full one and breathes from it."
+	job = "Atmospheric Technician"
+
+/datum/bot_scenario/fresh_tank_when_cut_off/no_tank/post_spawn()
+	for(var/obj/item/tank/internals/T in bot.GetAllContents())
+		qdel(T)
+	if(!bot.wear_mask)
+		bot.equip_to_slot_or_del(new /obj/item/clothing/mask/breath(bot), ITEM_SLOT_MASK)
+	brain.note_seen(spare, get_turf(first_placed("C")))
+
+/datum/bot_scenario/fresh_tank_when_cut_off/no_tank/on_timeout()
+	fail_reason = "breathing from [bot.internal || "nothing"], [brain.current_goal ? brain.current_goal.type : "no goal"]"
+	return BOT_GYM_FAIL
+
 /// Bot Shift n1213a run2, Drew Halvorsen: in a plasma haze a bartender with its belt and pockets full fetched an air tank, carried it, and
 /// went on breathing from the emergency tank in its other hand at 247 kPa. The new tank went in the bag and came out again every second or two.
 /datum/bot_scenario/fresh_tank_when_cut_off/carried

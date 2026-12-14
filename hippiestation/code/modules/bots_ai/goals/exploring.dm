@@ -958,6 +958,9 @@ GLOBAL_VAR_INIT(bot_lavaland_done_until, 0)
 	var/datum/bot_goal/explore_ruin/space/trip = bot.current_goal
 	if(istype(trip) && trip.missed) //nowhere near it: nothing round here is from a ruin (goals/space_ruins.dm)
 		return FALSE
+	// Turned for home in the middle of it, low on air with no spare (air_on_a_trip(), goals/refill_internals.dm).
+	if(istype(trip) && trip.turned_back)
+		return FALSE
 	if(bot.pursuing_kind)
 		wait_for = 10
 		return TRUE

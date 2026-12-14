@@ -456,6 +456,13 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 		next_security_check_time = world.time + rand(10, 20)
 		try_spot_wanted()
 
+	// A ruin's dead airlock it pried open, pulled shut behind it (shut_door_behind(), bot_items.dm).
+	if(door_to_shut && !owner.incapacitated())
+		try
+			shut_door_behind()
+		catch(var/exception/door_error)
+			bot_log_exception(src, "shut_door_behind", door_error)
+
 	// Shut in somewhere its ID doesn't open (bot_requests.dm): a look every minute or so, and a call for somebody
 	// to come and get the door.
 	// Not while its last tick is still asleep in a step. A miner buying a scanner at the vendor was shoved a tile off by this look between

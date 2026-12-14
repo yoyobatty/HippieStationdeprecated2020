@@ -23,6 +23,8 @@
 /// a canister must be able to give it, with this much to spare in kPa: find_oxygen_canister()).
 #define BOT_TANK_LOW 0.5
 #define BOT_TANK_REFILL_TO 0.6
+/// How far off a canister it knows of on a space trip can be for it to stop and refill there, not turn for home (air_on_a_trip()).
+#define BOT_TRIP_CANISTER_DETOUR 25
 #define BOT_CANISTER_SPARE_KPA 20
 /// Oxygen in a tank's gas, as a share, from which it can be breathed (bot_tank_breathable()).
 #define BOT_TANK_BREATHABLE_O2 0.15
@@ -171,7 +173,7 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		if(C.air_contents.return_pressure() < min_pressure)
 			continue //not worth the trip - it couldn't fill the tank to the target
 		// Out on a level of ruins, only the ones it's seen. Nobody knows what's in a ruin they haven't been to.
-		if(!gym_run && !is_station_level(T.z) && !is_mining_level(T.z) && (!C.weak_reference || LAZYACCESS(ruin_air_seen, C.weak_reference) != T))
+		if(!gym_run && !is_station_level(T.z) && !is_mining_level(T.z) && !knows_ruin_air() && (!C.weak_reference || LAZYACCESS(ruin_air_seen, C.weak_reference) != T))
 			continue
 		// The nearest canister used to be picked every time, reachable or not: one bot gave up on the same one 22 times
 		// running. One that just didn't work out is left alone for a while, and one standing somewhere the tank can't
@@ -716,10 +718,45 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 			best = T
 	return best
 
+/// Out on a space trip with its tank getting low. It goes over to a spare once the spare holds more or the tank's nearly dry, and it keeps
+/// going only while it still has another tank on it. Down to its last tank it turns for home, stopping only at a canister it knows of close
+/// by. A player doesn't go deeper into a ruin looking for air. TRUE if that's seen to it and the refill isn't needed.
+/datum/bot_brain/proc/air_on_a_trip()
+	var/datum/bot_goal/explore_ruin/space/trip = current_goal
+	if(!istype(trip) && !istype(current_goal, /datum/bot_goal/space_return))
+		return FALSE
+	var/obj/item/tank/internals/breathing = owner.internal
+	var/obj/item/tank/internals/other = other_tank_to_breathe(breathing)
+	var/low = !istype(breathing) || bot_tank_room_pressure(breathing) < bot_tank_full_kpa(breathing.type) * BOT_TANK_LOW
+	var/dry = !istype(breathing) || bot_tank_room_pressure(breathing) < bot_tank_full_kpa(breathing.type) * BOT_TANK_RUNNING_OUT
+	if(low && other && (dry || bot_tank_air(other) > bot_tank_air(breathing)))
+		human_pause(other)
+		other.toggle_internals(owner)
+		if(owner.internal == other)
+			internals_opened_at = world.time
+			bot_log(src, "[breathing || "no tank"] is getting low out here - switched over to [other]")
+			breathing = other
+			other = other_tank_to_breathe(breathing)
+			low = bot_tank_room_pressure(breathing) < bot_tank_full_kpa(breathing.type) * BOT_TANK_LOW
+	if(!low && other)
+		return TRUE //plenty, and a spare still on it
+	var/obj/machinery/portable_atmospherics/canister/C = find_oxygen_canister()
+	if(C && C.z == owner.z && get_dist(owner, C) <= BOT_TRIP_CANISTER_DETOUR)
+		return FALSE //one it knows of on the way
+	if(istype(trip) && !trip.turned_back)
+		trip.turned_back = TRUE
+		bot_log(src, "down to my last tank out here - heading home")
+	return TRUE
+
 /datum/bot_brain
 	/// Oxygen canisters it has seen off the station's level, on the ruins (weakref -> the tile it saw it on). find_oxygen_canister() only
 	/// counts the ones out there it knows of.
 	var/list/ruin_air_seen
+
+/// An old hand (a robust player's skill and up) knows which ruins have air in them without having to look, and keeps their airlocks shut
+/// behind it (shut_door_behind(), bot_items.dm).
+/datum/bot_brain/proc/knows_ruin_air()
+	return skill_at_least(BOT_SKILL_MID)
 
 /// Off the station's level, the oxygen canisters in sight are noted. Called with each glance round (glance_at_items(), bot_knowledge.dm).
 /datum/bot_brain/proc/note_ruin_air(range)
@@ -866,6 +903,12 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 		fresh_tank_when_cut_off()
 		return
 	manage_internals()
+	// No valve open and nothing it can breathe: out to air, and with none to get to a fresh tank, as anybody else does. With the station's
+	// air gone an atmos tech who'd lost its tank in a fight walked on through Atmospherics gasping, and the closets' tanks never came into it
+	// (Bot Shift n1213e run6, Shay Okonkwo).
+	if(!owner.internal && !op_team && !air_is_breathable())
+		get_out_of_bad_air()
+		fresh_tank_when_cut_off()
 	if(op_team)
 		return //goals/nuke_ops.dm: the valve, and that's all. There's nowhere for an operative to refill, and taking the tank out of the suit's storage to try turns off the suit's jetpack
 	if(gym_scripted)
@@ -908,6 +951,8 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 	if(telemetry_action || world.time < mid_click_until)
 		return //mid-click on something - a second from now will do
 	next_air_trip_time = world.time + 10 SECONDS
+	if(air_on_a_trip())
+		return
 	var/obj/item/tank/tank = owner.internal
 	var/left = round(tank.air_contents.return_pressure())
 	// A dispenser's full tank, a few rooms off at most, before a canister (goals/tank_dispenser.dm): a swap at the rack, not a wait at the valve
@@ -1490,6 +1535,7 @@ GLOBAL_LIST_EMPTY(bot_tank_full_kpa)
 #undef BOT_AIR_KIT_LINGER
 #undef BOT_TANK_LOW
 #undef BOT_TANK_REFILL_TO
+#undef BOT_TRIP_CANISTER_DETOUR
 #undef BOT_CANISTER_SPARE_KPA
 #undef BOT_TANK_BREATHABLE_O2
 #undef BOT_CANISTER_PURE_O2

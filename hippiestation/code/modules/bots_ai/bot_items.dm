@@ -1273,7 +1273,40 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		return FALSE
 	bot_log(src, "prying [D] open with [CB] ([describe_pursuit_purpose()])")
 	use_tool_on(CB, D) //a help-intent click: door/attackby() routes it to try_to_crowbar()
-	return !D.density || D.operating //operating = the pry worked and it's mid-animation; reading density alone reported that as a failure
+	. = !D.density || D.operating //operating = the pry worked and it's mid-animation; reading density alone reported that as a failure
+	// Out on a ruin an old hand pulls a dead airlock shut again behind it, so the air in there stays in.
+	if(. && istype(D, /obj/machinery/door/airlock) && !D.hasPower() && !is_station_level(D.z) && knows_ruin_air())
+		door_to_shut = WEAKREF(D)
+		door_to_shut_from = get_turf(owner)
+		door_to_shut_until = world.time + 15 SECONDS
+
+/datum/bot_brain
+	/// A dead airlock on a ruin it pried open, to pull shut once it's through (shut_door_behind()), the side it came from, and how long it'll wait to be through.
+	var/datum/weakref/door_to_shut
+	var/turf/door_to_shut_from
+	var/door_to_shut_until = 0
+
+/// Through the dead airlock it pried open on a ruin: shut it again with the crowbar, from the far side. TRUE if it did.
+/datum/bot_brain/proc/shut_door_behind()
+	var/obj/machinery/door/airlock/D = door_to_shut?.resolve()
+	if(!D || D.locked || D.welded || D.hasPower() || world.time > door_to_shut_until)
+		door_to_shut = null
+		return FALSE
+	if(D.density)
+		return FALSE //still swinging open, or somebody shut it already
+	var/turf/here = get_turf(owner)
+	if(here == get_turf(D) || here == door_to_shut_from || get_dist(here, door_to_shut_from) < 2)
+		return FALSE //not through yet
+	if(!owner.Adjacent(D))
+		door_to_shut = null //went on past it
+		return FALSE
+	var/obj/item/crowbar/CB = find_or_transform_tool(/obj/item/crowbar)
+	door_to_shut = null
+	if(!CB)
+		return FALSE
+	bot_log(src, "pulling [D] shut behind me with [CB] to keep the air in")
+	use_tool_on(CB, D)
+	return TRUE
 
 // An unpowered door with safety_mode (the arrivals dock airlocks; its examine text advertises "an
 // emergency mechanism to open it with just your hands") opens from a plain bare-handed click:

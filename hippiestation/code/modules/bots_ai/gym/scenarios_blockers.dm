@@ -4479,3 +4479,62 @@
 
 /datum/bot_scenario/blockers/easel_wont_budge/on_timeout()
 	return BOT_GYM_PASS
+
+/// 2026-12-14 ruling: an old hand keeps a ruin's airlocks shut so the air in there doesn't get out, prying a dead one open and pulling it
+/// shut again behind it with the crowbar.
+/datum/bot_scenario/blockers/ruin_airlock_shut_behind
+	name = "ruins: an old hand pries a dead airlock open and pulls it shut again behind it"
+	desc = "A robust-skill bot with a crowbar in its pocket, off the station, a dead airlock between it and where it's going. It pries the airlock, goes through, and shuts it again behind it."
+	job = "Station Engineer"
+	time_limit = 30 SECONDS
+	layout = list(
+		"#########",
+		"#B..D..T#",
+		"#########")
+	var/skill = 0.7
+	var/obj/machinery/door/airlock/door
+	var/through = FALSE
+
+/datum/bot_scenario/blockers/ruin_airlock_shut_behind/setup()
+	door = first_placed("D")
+	door.secondsMainPowerLost = 9999
+	door.secondsBackupPowerLost = 9999
+	door.safety_mode = FALSE
+
+/datum/bot_scenario/blockers/ruin_airlock_shut_behind/post_spawn()
+	brain.skill = skill
+	qdel(bot.r_store)
+	bot.equip_to_slot_or_del(new /obj/item/crowbar(bot), ITEM_SLOT_RPOCKET)
+	if(door.hasPower() || !istype(bot.r_store, /obj/item/crowbar))
+		fail_reason = "the test isn't testing: the door has power or no crowbar"
+
+/datum/bot_scenario/blockers/ruin_airlock_shut_behind/make_goal()
+	return new /datum/bot_goal/travel_to(first_marker("T"), "going over there")
+
+/datum/bot_scenario/blockers/ruin_airlock_shut_behind/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(bot.x > door.x)
+		through = TRUE
+	if(through && door.density && bot.x > door.x + 1)
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
+
+/datum/bot_scenario/blockers/ruin_airlock_shut_behind/on_timeout()
+	fail_reason = through ? "got through and left [door] [door.density ? "shut" : "open"]" : "never got through [door]"
+	return BOT_GYM_FAIL
+
+/datum/bot_scenario/blockers/ruin_airlock_shut_behind/novice
+	name = "ruins: a new hand pries a dead airlock open and goes through, and doesn't think to shut it"
+	desc = "As before with an ordinary player's skill. It gets through the same way, and leaves the airlock open behind it."
+	skill = 0.3
+
+/datum/bot_scenario/blockers/ruin_airlock_shut_behind/novice/check()
+	if(bot_lost() || fail_reason)
+		return BOT_GYM_FAIL
+	if(get_dist(bot, first_marker("T")) <= 1)
+		if(door.density)
+			fail_reason = "shut [door] behind it"
+			return BOT_GYM_FAIL
+		return BOT_GYM_PASS
+	return BOT_GYM_PENDING
