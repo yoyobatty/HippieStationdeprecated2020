@@ -14,13 +14,14 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/__DEFINES/role_preferences.dm
 ## code/__DEFINES/rust_g.dm (rust-g 7.0.0's file as released; was a cut-down copy. The SQL defines moved out of ~hippie_defines/sql.dm into it)
 ## code/__DEFINES/tgs.dm (TGS DMAPI 7.4.0, the upstream file as released; was 5.2.7)
-## code/__HELPERS/\_logging.dm
+## code/__HELPERS/\_logging.dm (shutdown_logging() closes hippie_log and quickwrite too, the modular copy never ran)
 ## code/__HELPERS/AStar.dm (astar_tally; get_path_to() takes a search slot in turn, astar_take_slot(), and lets it go only while it still has it, astar_let_go())
 ## code/__HELPERS/game.dm (get_hearers_in_view(): radios found once, a hearer added once, each tile and range remembered for the tick; get_mobs_in_radio_ranges() doesn't ask a radio with nobody but radios in reach; a remembered list skips mobs deleted since; the memo is a global let go of by a timer once its tick is over, clear_hearers_memo())
 ## code/__HELPERS/icon_smoothing.dm (SMOOTH_GROUP_POOL_WATER, MAX_S_TURF 41: pool water edges, pool_water_look.dm)
 ## code/__HELPERS/icons.dm
 ## code/__HELPERS/mobs.dm (do_after(), do_mob(), do_after_mob() refuse a deleted mob)
 ## code/__HELPERS/time.dm (update_midnight_rollover(): only a jump back of half a day counts as midnight, not a clock set back a second)
+## code/__HELPERS/priority_announce.dm (minor_announce(): the bot crew hears it, oldbase sounds)
 ## code/__HELPERS/radiation.dm
 ## code/__HELPERS/roundend.dm
 ## code/__HELPERS/text.dm
@@ -365,6 +366,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/power/cell.dm (a cell joins SSobj only if it charges itself)
 ## code/modules/antagonists/blob/structures/core.dm (a core leaves its overmind's blobs_legit before it forgets the overmind)
 ## code/modules/antagonists/blob/overmind.dm (an overmind lets go of its strain, which points back at it)
+## code/modules/antagonists/blob/powers.dm (the expand verb's name and desc have their numbers typed in, BYOND ignores [] there)
 ## code/modules/cargo/order.dm (a manifest losing an item from its crate never picks itself)
 ## code/datums/components/_component.dm (AddComponent() on a deleted datum adds nothing)
 ## code/modules/detectivework/detective_work.dm (prints, fibers and hidden prints on a deleted atom do nothing)

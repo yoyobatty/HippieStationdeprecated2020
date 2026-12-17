@@ -341,7 +341,7 @@
 		if (SSstickyban.dbcacheexpire)
 			return SSstickyban.dbcache.Copy()
 
-	return sortList(world.GetConfig("ban"))
+	return sortList(world.GetConfig("ban") || list()) // hippie -- null until somebody is banned
 
 
 /proc/get_stickyban_from_ckey(var/ckey)
