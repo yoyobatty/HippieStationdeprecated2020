@@ -2942,7 +2942,6 @@
 #include "hippiestation\code\__HELPERS\markov.dm"
 #include "hippiestation\code\__HELPERS\mobs.dm"
 #include "hippiestation\code\__HELPERS\names.dm"
-#include "hippiestation\code\__HELPERS\priority_announce.dm"
 #include "hippiestation\code\__HELPERS\unsorted.dm"
 #include "hippiestation\code\_globalvars\clockcult.dm"
 #include "hippiestation\code\_globalvars\game_modes.dm"

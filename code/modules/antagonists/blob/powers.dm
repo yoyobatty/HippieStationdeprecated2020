@@ -248,8 +248,10 @@
 
 /mob/camera/blob/verb/expand_blob_power()
 	set category = "Blob"
-	set name = "Expand/Attack Blob ([BLOB_SPREAD_COST])"
-	set desc = "Attempts to create a new blob in this tile. If the tile isn't clear, instead attacks it, damaging mobs and objects and refunding [BLOB_ATTACK_REFUND] points."
+	// hippie start -- BYOND ignores a name or desc with [] in it, the verb was just called "Blob". Keep the numbers the same as BLOB_SPREAD_COST and BLOB_ATTACK_REFUND.
+	set name = "Expand/Attack Blob (4)"
+	set desc = "Attempts to create a new blob in this tile. If the tile isn't clear, instead attacks it, damaging mobs and objects and refunding 2 points."
+	// hippie end
 	var/turf/T = get_turf(src)
 	expand_blob(T)
 

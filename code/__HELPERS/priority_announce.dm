@@ -60,6 +60,6 @@
 			to_chat(M, "<span class='big bold'><font color = red>[html_encode(title)]</font color><BR>[html_encode(message)]</span><BR>")
 			if(M.client.prefs.toggles & SOUND_ANNOUNCEMENTS)
 				if(alert)
-					SEND_SOUND(M, sound('sound/misc/notice1.ogg'))
+					SEND_SOUND(M, sound('hippiestation/sound/misc/notice1.ogg')) // hippie -- oldbase sound
 				else
 					SEND_SOUND(M, sound('hippiestation/sound/misc/notice2.ogg')) // hippie -- oldbase sound

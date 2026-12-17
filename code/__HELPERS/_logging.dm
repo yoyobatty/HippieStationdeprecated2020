@@ -226,7 +226,9 @@
 
 /* Close open log handles. This should be called as late as possible, and no logging should hapen after. */
 /proc/shutdown_logging()
+	hippie_log_close_all() // hippie -- writes out the lines still queued (log_writer.dm)
 	rustg_log_close_all()
+	quickwrite_close_all() // hippie
 
 
 /* Helper procs for building detailed log lines */
