@@ -15,12 +15,13 @@
 #   JOBS=N          servers at a time (default 8 for the whole gym, 1 for a filter, 6 for shifts)
 #   OUT=dir         where the results go (default data/bot_gym_ss13app, data/logs/shift_ss13app)
 #   DME=file        another .dme
-#   EXTRA_PARAMS="a=1&b=2"   BASE_PORT=46800
+#   EXTRA_PARAMS="a=1&b=2"
+#   BASE_PORT=48300  keep it on ports BYOND never ran on here. The game opens tmp/iconCache<port>.sav, and our engine can't read one BYOND made.
 set -u
 cd "$(dirname "$0")/../.."
 MODE="${1:-gym}"
 DME="${DME:-hippiestation.dme}"
-BASE_PORT="${BASE_PORT:-46800}"
+BASE_PORT="${BASE_PORT:-48300}"
 EXTRA="${EXTRA_PARAMS:+&$EXTRA_PARAMS}"
 if [ -z "${SS13APP:-}" ]; then
 	SS13APP=data/ss13app/ss13_server.exe
