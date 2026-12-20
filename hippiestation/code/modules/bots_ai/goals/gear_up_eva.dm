@@ -745,6 +745,8 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 	// hole in the hull" failed 6 runs in 10 on that race)
 	if(length(GLOB.bot_hull_breaches) && world.time >= bot.hull_work_blocked_until && bot_duty_of(/datum/bot_duty/patch_hull)?.applies_to(bot))
 		return FALSE
+	if(bot.needs_suit_for_unfinished()) //foundation/another_way.dm
+		return FALSE
 	var/obj/item/clothing/shoes/magboots/boots = H.shoes
 	var/pulse_to_switch_off = istype(boots) && boots.magpulse && H.has_gravity()
 	if(!pulse_to_switch_off && !bot.slow_gear_suit())

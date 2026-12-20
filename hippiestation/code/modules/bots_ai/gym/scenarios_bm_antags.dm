@@ -590,10 +590,10 @@
 	var/mob/camera/blob/overmind = new(core_at, 0)
 	overmind.hud_used = new overmind.hud_type(overmind)
 	var/obj/structure/blob/core/core = new(core_at, overmind, 1)
+	overmind.blob_core = core //it can pulse before the rest of this is done
 	qdel(core.GetComponent(/datum/component/stationloving)) //back to the station the moment it's off it, otherwise
 	core.forceMove(core_at)
 	core.overmind = overmind
-	overmind.blob_core = core
 	overmind.placed = TRUE
 	overmind.blobs_legit |= core
 	core.update_icon()

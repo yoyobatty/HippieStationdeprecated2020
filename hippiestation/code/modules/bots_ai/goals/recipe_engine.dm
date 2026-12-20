@@ -1079,7 +1079,7 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		var/mob/living/who = order.caller_ref?.resolve()
 		// Asked for from somewhere else: taken over to them (goals/assistant_lathe.dm deliver_item), as the bar does drinks
 		var/obj/item/made_dish
-		for(var/obj/item/D in dishes)
+		for(var/obj/item/D in (dishes || list()) + (served_out || list())) //on the counter by now, and off the first list
 			if(!QDELETED(D))
 				made_dish = D
 				break
@@ -1087,8 +1087,12 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 			var/line = "[capitalize(lowertext(dish.name))] for [who.first_name()] - I'll bring it over."
 			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
 			bot_log(bot, "said \"[line]\"")
+			bot_set_aside(made_dish, who) //bot_loans.dm: nobody else's meal on the way
 			bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, start_deliver_item), made_dish, who))
 			return ..()
+		if(ishuman(who))
+			var/mob/living/carbon/human/customer = who
+			customer.bot_brain?.order_ready(bot.owner, made_dish) //bot_loans.dm
 		if(who)
 			var/line = "[capitalize(lowertext(dish.name))] for [who.first_name()], on the counter."
 			bot_say(bot.owner, bot_radio_prefix(order.radio_freq) + line)
@@ -1102,7 +1106,9 @@ GLOBAL_LIST_INIT(bot_engine_kinds, list(BOT_WAY_CRAFT, BOT_WAY_MICROWAVE, BOT_WA
 		bot.engine_order_retry_at = world.time + BOT_ENGINE_ORDER_RETRY
 	if(order && ++order.failures >= 3)
 		LAZYREMOVE(bot.food_orders, order)
-		var/mob/living/who = order.caller_ref?.resolve()
+		var/mob/living/carbon/human/who = order.caller_ref?.resolve()
+		if(istype(who) && who.bot_brain)
+			who.bot_brain.order_off(bot.owner, "the cook couldn't make it") //bot_loans.dm: it finds something else
 		if(who && who.stat == CONSCIOUS)
 			bot.say_after_typing(bot_radio_prefix(order.radio_freq) + pick("Sorry, [who.first_name()] - couldn't get that made just now.", "No luck with that order, sorry."))
 
@@ -2020,6 +2026,9 @@ GLOBAL_LIST_INIT(bot_food_words, list(
 
 /datum/bot_request_kind/food_order/attend(datum/bot_brain/bot, datum/bot_request/R)
 	LAZYADD(bot.food_orders, R)
+	var/mob/living/carbon/human/who = R.caller_ref?.resolve()
+	if(istype(who) && get_dist(who, bot.owner) > 12)
+		who.bot_brain?.expect_order(bot.owner) //bot_loans.dm
 	if(bot.state == BOT_STATE_WANDER)
 		bot.continue_cook_round()
 

@@ -750,6 +750,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 /datum/bot_brain/proc/end_arrest(reason)
 	bot_log(src, "ending arrest of [arrest_suspect]: [reason]")
 	stop_pursuit()
+	stop_covering() //foundation/lanes.dm
 	holster_weapons()
 	owner.a_intent = INTENT_HELP
 	arrest_suspect = null
@@ -872,9 +873,13 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 		stop_pursuit()
 		if(istype(chase, /obj/structure/closet))
 			var/obj/structure/closet/C = chase
-			if(!C.opened)
+			// The baton out first, and on them as the door opens (foundation/makeshift_cell.dm). A second later, at its next look, they were
+			// out of the room.
+			if(!C.opened && baton_ready() && world.time >= waiting_on_locker)
 				bot_log(src, "opening [C] to get at [S]")
 				use_atom(C)
+				if(C.opened)
+					locker_opened_on(S)
 		return
 
 	if(owner.Adjacent(S) && isturf(S.loc))
@@ -886,6 +891,8 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 			if(!arrest_hailed && arrest_severity < BOT_CRIME_MAJOR)
 				hail_suspect(S)
 			melee_subdue(S)
+		else if(colleague_cuffing(S)) //foundation/lanes.dm
+			cover_colleague_on(S)
 		else
 			if(!arrest_hailed)
 				hail_suspect(S)
@@ -900,7 +907,8 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	// stunned on the floor he isn't fighting, whatever his intent: two officers swapped places over a swordsman the flash had put
 	// down, and the cuffs never got on.
 	if(visible && dist <= 3 && (S.a_intent != INTENT_HARM || S.incapacitated()) && bot_colleague_arresting(S))
-		stop_pursuit()
+		if(!cover_colleague_on(S)) //foundation/lanes.dm
+			stop_pursuit()
 		arrest_last_dist = dist
 		return
 
@@ -1056,33 +1064,45 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 // Nothing but walls, windows and bystanders are checked - the projectile itself handles
 // everything else. Bystanders matter most: an officer tasering into a crowd hits
 // whoever's in front, and the guide is emphatic about friendly fire.
-/datum/bot_brain/proc/has_clear_shot(mob/living/target)
-	var/list/line = getline(owner, target)
-	for(var/turf/T in line)
-		if(T == get_turf(owner) || T == get_turf(target))
+/// Whether a shot at target from where it stands (or from `from`) gets there and hits nobody else. `thrown` for something thrown: that goes
+/// tile by tile along getline(), a bolt goes straight through the corners (bot_bolt_tiles(), foundation/lanes.dm).
+/datum/bot_brain/proc/has_clear_shot(mob/living/target, turf/from, thrown = FALSE)
+	if(!from)
+		from = get_turf(owner)
+	var/turf/them = get_turf(target)
+	if(!from || !them)
+		return FALSE
+	for(var/turf/T as anything in (thrown ? getline(from, them) : bot_bolt_tiles(from, them)))
+		if(T == from || T == them)
 			continue
 		if(T.density)
 			return FALSE
 		for(var/atom/movable/AM in T)
+			if(AM == owner)
+				continue
 			if(isliving(AM))
-				return FALSE
+				if(thrown || bot_bolt_hits(AM))
+					return FALSE
+				continue
 			// Tables let shots over them (PASSTABLE); anything else dense - windows,
 			// machines, closed doors - is treated as blocking.
 			if(AM.density && !istype(AM, /obj/structure/table))
 				return FALSE
-	return !crew_in_the_way(target, line)
+	return !crew_in_the_way(target, getline(from, them), from, thrown)
 
 /// Somebody innocent right beside the line of fire, or next to the target: a shot that goes a little wide, or a target that steps
 /// aside, hits them instead. Officers shot a cargo tech beating on a nanosuit, twice with a disabler and twice with a laser, from
-/// across the room: the line itself was clear. Not somebody wanted or fighting this bot, and not somebody beside the shooter itself
-/// (a shot goes away from there).
-/datum/bot_brain/proc/crew_in_the_way(mob/living/target, list/line)
-	var/turf/mine = get_turf(owner)
+/// across the room: the line itself was clear. Not somebody wanted or fighting this bot, not somebody flat out on the floor (a bolt goes
+/// over them), and not somebody stood still beside the shooter itself (a shot goes away from there, unless it clips their
+/// tile, which has_clear_shot() has looked at).
+/datum/bot_brain/proc/crew_in_the_way(mob/living/target, list/line, turf/mine, thrown = FALSE)
+	if(!mine)
+		mine = get_turf(owner)
 	for(var/turf/T in line)
 		if(T == mine)
 			continue
 		for(var/mob/living/carbon/human/H in range(1, T))
-			if(H == owner || H == target || H == attacker || H.stat == DEAD || get_dist(H, mine) <= 1)
+			if(H == owner || H == target || H == attacker || H.stat == DEAD || (get_dist(H, mine) <= 1 && !bot_on_the_move(H) && !bot_scuffling_with(H, target)) || (!thrown && !bot_bolt_hits(H)) || behind_who_i_cover(H, target, mine))
 				continue
 			var/datum/bot_wanted/W = bot_get_wanted_entry(H)
 			if(W && W.severity >= BOT_CRIME_MAJOR)
@@ -1094,7 +1114,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	// operative, a gun), who is shot at with the whole team round them.
 	if(!bot_too_dangerous(target))
 		for(var/mob/living/carbon/human/H in range(2, target))
-			if(H != owner && H != target && H.stat != DEAD && get_dist(H, mine) > 1 && bot_is_officer(H))
+			if(H != owner && H != target && H.stat != DEAD && get_dist(H, mine) > 1 && bot_is_officer(H) && !behind_who_i_cover(H, target, mine))
 				return TRUE
 	return FALSE
 
@@ -1424,7 +1444,8 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	var/mob/living/L = real_speaker
 	if(!ishuman(L) && !issilicon(L) && !L.client)
 		return //a parrot that's picked up "security!" (Poly) isn't calling anyone
-	if(L.mind?.assigned_role in GLOB.security_positions)
+	var/officer_calling = (L.mind?.assigned_role in GLOB.security_positions)
+	if(officer_calling && !bot_officer_wants_help(lowertext(raw_message), L)) //foundation/officer_down.dm
 		return //another officer's radio chatter isn't a call for help
 	// Nor the AI's: it's in its core, and its "Security has been informed" sent the officers there (round-01.12.53). What it reports
 	// it sends them to itself (bot_dispatch_security()).
@@ -1434,8 +1455,16 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	if(!T || T.z != owner.z)
 		return
 	var/lower_line = lowertext(raw_message)
-	if(!bot_line_calls_security(lower_line, T))
+	if(!officer_calling && !bot_line_calls_security(lower_line, T))
 		return
+	if(bot_is_tip_off(lower_line)) //"Max, Security's coming for you" (bot_accusations.dm)
+		return
+	// "Security to Medbay!": there, not to whoever said it (foundation/false_lead.dm)
+	var/turf/pointed_at = bot_call_points_to(lower_line, T, gym_run)
+	if(pointed_at)
+		if(wont_fall_for(L.GetVoice(), radio_freq))
+			return
+		T = pointed_at
 	// Not a call it already knows it has no way to. An officer let into Engineering with no way back out took four calls in a row from in
 	// there, gave each up on "no path" and radioed "Responding to a call" after every give-up (Bot Shift night1 run7, Dana Petrov).
 	if(cut_off_from(T))
@@ -1443,7 +1472,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	// Somebody's already going: a couple of officers answer a cry for help, three one that says there's trouble, and the rest carry on with
 	// what they're at. In the shift batches play1114b and gen1116f two calls in three took four or more officers off their posts at once,
 	// all five or six of them on a third of them.
-	if(bot_responders_to(L, src, !!radio_freq) >= (bot_text_has_any(lower_line, GLOB.bot_danger_words) ? BOT_CALL_RESPONDERS_DANGER : BOT_CALL_RESPONDERS))
+	if(bot_responders_to(L, src, !!radio_freq, T) >= ((officer_calling || bot_text_has_any(lower_line, GLOB.bot_danger_words)) ? BOT_CALL_RESPONDERS_DANGER : BOT_CALL_RESPONDERS))
 		return
 	next_security_call_time = world.time + 1 MINUTES
 	if(state == BOT_STATE_GOAL)
@@ -1451,16 +1480,20 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 	var/datum/bot_goal/respond_to_call/G = new()
 	G.caller_turf = T
 	G.caller_name = L.name
+	G.named_place = !!pointed_at
+	G.caller_voice = L.GetVoice()
 	if(assign_goal(G) && current_goal == G)
 		// On the channel it came over, a beat after hearing it, and said once by whoever's first (worth_saying()). It was always ":s", Security's own channel,
 		// which the caller couldn't hear unless they were an officer: "security help" on Common got four identical answers nobody but Security could read.
-		say_after_typing(radio_freq ? "[bot_radio_prefix(radio_freq)]Responding to a call from [L.name] in [get_area_name(T, TRUE)]." : "On my way.")
+		say_after_typing(radio_freq ? "[bot_radio_prefix(radio_freq)][pointed_at ? "On my way to [get_area_name(T, TRUE)], [L.name]." : "Responding to a call from [L.name] in [get_area_name(T, TRUE)]."]" : "On my way.")
 
 /// Officers other than `me` who are on their way to this person's call just now. With nearer_too (a call on the radio, which every officer
 /// hears at once), those nearer to them who are free and would go as well: the nearest couple answer, not whoever's first on the list.
-/proc/bot_responders_to(mob/living/caller_mob, datum/bot_brain/me, nearer_too = FALSE)
+/proc/bot_responders_to(mob/living/caller_mob, datum/bot_brain/me, nearer_too = FALSE, atom/trouble_at)
 	. = 0
-	var/my_dist = get_dist(me.owner, caller_mob)
+	if(!trouble_at)
+		trouble_at = caller_mob
+	var/my_dist = get_dist(me.owner, trouble_at)
 	for(var/datum/bot_brain/B as anything in GLOB.bot_security_brains)
 		if(B == me || QDELETED(B.owner) || B.owner.stat != CONSCIOUS || B.owner.z != caller_mob.z)
 			continue
@@ -1469,7 +1502,7 @@ GLOBAL_DATUM(bot_death_listener, /datum/bot_death_listener)
 		var/datum/bot_goal/respond_to_call/G = B.current_goal
 		if(istype(G) && G.caller_name == caller_mob.name)
 			.++
-		else if(nearer_too && !B.goal_chain_pending && world.time >= B.next_security_call_time && get_dist(B.owner, caller_mob) < my_dist && B.can_drop_for_call())
+		else if(nearer_too && !B.goal_chain_pending && world.time >= B.next_security_call_time && get_dist(B.owner, trouble_at) < my_dist && B.can_drop_for_call())
 			.++
 
 /// "help" as a cry, wherever it is in the line (a line opening with "help" is one too: "Help! Security!", "help maint").
@@ -1610,11 +1643,14 @@ GLOBAL_LIST_INIT(bot_danger_words, list("attack", "attacked", "attacking", "kill
 /datum/bot_goal/respond_to_call/on_success(datum/bot_brain/bot)
 	bot_log(bot, "arrived at [caller_name]'s call - looking around")
 	bot.next_wander_time = world.time + 100 //linger a bit instead of immediately wandering off
-	addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, report_on_call)), 8 SECONDS)
+	addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, report_on_call), named_place && caller_voice), 8 SECONDS)
 
 /// A look round, and word to whoever called: they'd want to know.
-/datum/bot_brain/proc/report_on_call()
+/datum/bot_brain/proc/report_on_call(named_by)
 	if(QDELETED(owner) || owner.stat != CONSCIOUS || state != BOT_STATE_WANDER)
+		return
+	if(named_by && !something_wrong_here()) //foundation/false_lead.dm
+		false_alarm(named_by)
 		return
 	bot_tally("checked in on a department")
 	bot_say(owner, pick(":s Nothing here now, [get_area_name(owner, TRUE)]'s clear.", ";[get_area_name(owner, TRUE)] looks clear from here. Call again if they come back."))
@@ -2074,7 +2110,10 @@ GLOBAL_LIST_EMPTY(bot_holding_cell_interiors)
 /datum/bot_goal/brig_prisoner/get_strategies(datum/bot_brain/bot)
 	if(let_off_for)
 		return list(new /datum/bot_strategy/let_off(src))
-	return list(for_life ? new /datum/bot_strategy/take_to_prison(src) : new /datum/bot_strategy/brig_prisoner(src))
+	var/datum/bot_strategy/S = for_life ? new /datum/bot_strategy/take_to_prison(src) : new /datum/bot_strategy/brig_prisoner(src)
+	if(bot.skill_at_least(0.35) && get_dist(bot.owner, prisoner) <= 2 && bot.weapon_left_by(prisoner)) //foundation/loose_weapons.dm
+		S.steps.Insert(1, new /datum/bot_step/paced/clear_the_scene())
+	return list(S)
 
 /// Lets go of the prisoner and writes the failure down: the next try is put off longer each time (note_escort_failed()), and a fourth
 /// failure asks another officer to take them in.

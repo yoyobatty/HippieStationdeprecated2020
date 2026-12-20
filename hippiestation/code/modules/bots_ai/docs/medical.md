@@ -27,6 +27,8 @@ Reviewed 2026-12-01 (bm5, branch `bm5/medical`). Plain English first, the code n
 | File | What is in it |
 |---|---|
 | `treat_patient.dm` | The medical round (`try_medical_round()`), treating patients, defibrillator, escort to a sleeper or cryo cell, cryo setup, first aid in crit |
+| `carry_casualty.dm` | Anybody bringing a casualty in: straight into a free sleeper if they can walk to one, otherwise through Medbay's door, with a call to the doctors. Somebody who's up again when help gets there is left be |
+| `walk_in_clinic.dm` | A doctor who keeps hearing of people hurt far from any bed builds a sleeper in the hallway near them, looks in on it every few minutes, and says so on the radio if it's stolen |
 | `medical_rounds.dm` | Letting out of sleepers and cryo cells whoever is dead or patched up; what the sleeper doses |
 | `surgery.dm` | Tending wounds on an operating table; the tools and putting them back |
 | `cloning.dm` | The scanner, console and pod; the clone's recovery in cryo and going back for its things |

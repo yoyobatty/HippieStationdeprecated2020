@@ -5,17 +5,16 @@
 //
 // Whether it does it (will_do_for()): a friend gets a yes, somebody it can't stand or doesn't trust a no, its boss an order. Everyone
 // else: how sociable it is, how much bother it is, and what it's in the middle of. Busy with work, it says "after this" and comes
-// when it's done, within a few minutes. The bigger the favour, the more it takes.
+// when it's done. The bigger the favour, the more it takes. Yes is a promise (bot_promises.dm): put off or interrupted it's gone back to,
+// and if it can't be done it's passed to somebody who can, or the asker's told.
 //
-// Entry points: answer_for() (bot_chatter.dm) calls favour_asked() for what's said to the bot face to face or by name; handle_wander()
-// (bot_brain.dm) calls do_favour_later() once it's free for one it put off. Each favour is a goal of its own (guide, stay, deliver, fetch).
+// Entry points: answer_for() (bot_chatter.dm) calls favour_asked() for what's said to the bot face to face or by name; mind_promises()
+// (bot_promises.dm) calls start_favour() once it's free for one it put off. Each favour is a goal of its own (guide, stay, deliver, fetch).
 
 /// How much bother a favour is (will_do_for())
 #define BOT_FAVOUR_SMALL 1
 #define BOT_FAVOUR_WALK 2
 #define BOT_FAVOUR_ERRAND 3
-/// How long "after this" holds
-#define BOT_FAVOUR_LATER (3 MINUTES)
 /// How long it waits where it was put
 #define BOT_FAVOUR_STAY (2 MINUTES)
 /// How far behind somebody being shown the way can fall before it stops for them
@@ -33,12 +32,7 @@
 	/// What it's to fetch (fetch).
 	var/item_type
 	var/item_name
-	/// When they asked: a favour put off is only done within BOT_FAVOUR_LATER of this.
 	var/asked_at
-
-/datum/bot_brain
-	/// A favour it said it'd do once it's finished what it's doing
-	var/datum/bot_favour/favour_later
 
 /// The gym's stand-in for a named place: a scenario points a word at one of its markers.
 /datum/bot_scenario/proc/named_spot(lower_msg)
@@ -62,8 +56,8 @@
 	if(trusts_not(talker))
 		return FALSE
 	var/r = regard_of(talker)
-	if(r >= 4)
-		return TRUE //a friend asked
+	if(r >= 4 || owes_them(talker))
+		return TRUE //a friend asked, or somebody it owes one (bot_promises.dm)
 	var/odds = 50 + 40 * sociability + 6 * r - 10 * effort
 	if(bot_is_boss_of(talker, src))
 		odds += 45
@@ -85,7 +79,7 @@
 		return FALSE //nothing it minds dropping
 	if(!current_goal.lawful)
 		return TRUE //up to something of its own: it isn't stopping
-	return !(is_friend(talker) || bot_is_boss_of(talker, src))
+	return !(is_friend(talker) || owes_them(talker) || bot_is_boss_of(talker, src))
 
 /// Drops whatever it was doing, for a favour it's said yes to.
 /datum/bot_brain/proc/drop_for_favour()
@@ -155,6 +149,8 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	if(!will_do_for(talker, effort))
 		bot_tally("favour refused")
 		bot_log(src, "won't [kind] for [talker] ([regard_of(talker)] regard)")
+		if(dislikes(talker) && LAZYACCESS(regard_why, talker.real_name) && sociability >= 0.4)
+			return "No. You [bot_why_to_them(regard_why[talker.real_name])]."
 		return no_line()
 	var/datum/bot_favour/F = new
 	F.kind = kind
@@ -168,12 +164,15 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	if(item_type)
 		var/obj/item/sample = item_type
 		F.item_name = initial(sample.name)
+	var/owed = owes_them(talker)
 	if(busy_for_favour(talker))
-		favour_later = F
+		if(!promise_favour(F)) //bot_promises.dm
+			return no_line()
 		bot_tally("favour put off")
 		var/doing = describe_activity()
 		return doing ? pick("After this, I'm [doing].", "Give me a minute, I'm [doing].", "Sure, once I'm done [doing].") : pick("In a minute.", "Sure, after this.")
-	return start_favour(F, TRUE)
+	var/line = start_favour(F, TRUE)
+	return (line && owed) ? pick("I owe you one. [line]", "For you? [line]") : line
 
 /// Starts on a favour. The line it says, or null if it couldn't.
 /datum/bot_brain/proc/start_favour(datum/bot_favour/F, now = FALSE)
@@ -197,12 +196,12 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 				fetch.favour = F
 				fetch.doing = "getting [F.asker_name] \a [F.item_name]"
 				if(!assign_goal(fetch))
-					return now ? pick("Don't know where there's one, sorry.", "No idea where to get one.") : null
-				bot_tally("favour done")
+					return now ? (ask_somebody_for_them(F) || pick("Don't know where there's one, sorry.", "No idea where to get one.")) : null
+				favour_started(F)
 				return now ? pick("Sure, I'll get you one.", "On it.", "I'll go find one.") : "Right, getting that [F.item_name] for [F.asker_name]."
 	if(!G || !assign_goal(G))
 		return now ? pick("Can't, sorry.", "Can't get there, sorry.") : null
-	bot_tally("favour done")
+	favour_started(F)
 	bot_log(src, "doing [F.asker_name] a favour: [F.kind][F.place_name ? " to [F.place_name]" : ""][F.item_name ? ", \a [F.item_name]" : ""]")
 	if(!now)
 		return pick("Right, [F.asker_name], coming.", "Done. On my way, [F.asker_name].")
@@ -215,23 +214,33 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 			return pick("Here, hang on.", "Sure, one sec.", "Yeah, got one.")
 	return "Sure."
 
-/// Once a wander: the favour it put off, if it's free now and it's still worth doing.
-/datum/bot_brain/proc/do_favour_later()
-	if(!favour_later)
-		return FALSE
-	var/datum/bot_favour/F = favour_later
-	if(world.time > F.asked_at + BOT_FAVOUR_LATER)
-		favour_later = null
-		return FALSE
-	if(state != BOT_STATE_WANDER || current_goal)
-		return FALSE
-	favour_later = null
-	var/line = start_favour(F)
-	if(line)
-		var/mob/living/asker = F.asker?.resolve()
-		say_after_typing((asker && get_dist(owner, asker) > 5 ? ";" : "") + line)
-		return TRUE
-	return FALSE
+/// Set off on it: held to until it's done (bot_promises.dm)
+/datum/bot_brain/proc/favour_started(datum/bot_favour/F)
+	var/datum/bot_promise/P = promise_favour(F)
+	if(P)
+		P.started = TRUE
+
+/// It doesn't know where to get one, but somebody's carrying one: asked to bring it. The line it says, or null.
+/datum/bot_brain/proc/ask_somebody_for_them(datum/bot_favour/F)
+	var/mob/living/asker = F.asker?.resolve()
+	var/datum/bot_brain/other = asker && somebody_with(F.item_type, asker)
+	if(!other)
+		return null
+	bot_tally("favours passed on")
+	// It's just asked the radio where there is one, for itself as far as anybody could tell
+	var/already_asked = (F.item_type in loan_wanted)
+	LAZYREMOVE(loan_wanted, F.item_type)
+	addtimer(CALLBACK(src, PROC_REF(say_after_typing), ";[already_asked ? "The [F.item_name]'s for [F.asker_name], in [get_area_name(asker, TRUE)]." : "Anybody got \a [F.item_name]? [F.asker_name] needs one in [get_area_name(asker, TRUE)]."]"), 3 SECONDS)
+	addtimer(CALLBACK(other, PROC_REF(take_over_favour), F, WEAKREF(owner)), 10 SECONDS)
+	return pick("Haven't got one. I'll ask around.", "Don't know where there is one. Hang on, I'll ask.")
+
+/// Why it feels that way about them, said to them: "stood me up" -> "stood me up", "Security's after them" -> "'re wanted"
+/proc/bot_why_to_them(why)
+	if(findtext(why, "Security's after"))
+		return "know what you did"
+	if(findtext(why, "never got on") || findtext(why, "reckons"))
+		return "know why"
+	return why
 
 /// "Call Security": on the radio for them, which Security answers like any call (on_heard_security_call(), goals/security_patrol.dm).
 /datum/bot_brain/proc/call_for_them(mob/living/talker, lower_msg, over_radio)
@@ -356,6 +365,9 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	var/datum/bot_goal/favour/G = bot.current_goal
 	if(arrived)
 		bot.say_after_typing(pick("Here we are.", "This is it, [G?.favour?.place_name].", "Here you go."))
+		bot.favour_done(G?.favour)
+	else
+		G?.favour?.promise?.fell_through("lost you on the way")
 	return GOAL_STEP_SUCCESS
 
 /// "Wait here": it stays put a couple of minutes, or until it's told it can go.
@@ -387,6 +399,12 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 		return FALSE
 	wait_for = 20
 	return TRUE
+
+/datum/bot_step/paced/stay_put/finish(datum/bot_brain/bot)
+	. = ..()
+	var/datum/bot_goal/favour/stay/G = bot.current_goal
+	if(istype(G))
+		bot.favour_done(G.favour)
 
 /// "Bring me a wrench": one it has, or one it's gone and got, set down at their feet.
 /datum/bot_goal/favour/deliver/New(datum/bot_favour/F)
@@ -424,6 +442,7 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	if(!bot.ready_in_hand(I))
 		return FALSE
 	bot.owner.dropItemToGround(I)
+	bot.not_mine_now(I) //bot_loans.dm
 	given = TRUE
 	return FALSE
 
@@ -431,14 +450,26 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 	bot.stop_pursuit()
 	var/datum/bot_goal/favour/deliver/G = bot.current_goal
 	if(given)
-		bot.say_after_typing(pick("Here you go.", "There, [G?.favour?.item_name].", "All yours."))
+		bot.say_after_typing(pick("Here you go.", "One [G?.favour?.item_name].", "All yours."))
 		bot_log(bot, "gave [G?.favour?.asker_name] \a [G?.favour?.item_name]")
+		bot.favour_done(G?.favour)
+	else
+		G?.favour?.promise?.fell_through("couldn't get it to you")
 	return GOAL_STEP_SUCCESS
 
 /// Fetching something for somebody: once it's got it, it takes it to them.
 /datum/bot_goal/acquire_item_type/for_someone
 	/// The favour it's fetching for.
 	var/datum/bot_favour/favour
+
+/// Can't get one after all: somebody else is asked, or they're told (bot_promises.dm).
+/datum/bot_goal/acquire_item_type/for_someone/on_give_up(datum/bot_brain/bot)
+	. = ..()
+	favour?.promise?.fell_through("can't find \a [favour.item_name]")
+
+/datum/bot_goal/favour/on_give_up(datum/bot_brain/bot)
+	. = ..()
+	favour?.promise?.fell_through("can't get there")
 
 /// Got it: takes it to them (deliver_favour()).
 /datum/bot_goal/acquire_item_type/for_someone/on_success(datum/bot_brain/bot)
@@ -455,6 +486,5 @@ GLOBAL_LIST_INIT(bot_favour_call_words, list("call security", "get security", "c
 #undef BOT_FAVOUR_SMALL
 #undef BOT_FAVOUR_WALK
 #undef BOT_FAVOUR_ERRAND
-#undef BOT_FAVOUR_LATER
 #undef BOT_FAVOUR_STAY
 #undef BOT_GUIDE_SLACK

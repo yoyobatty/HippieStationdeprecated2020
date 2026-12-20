@@ -37,6 +37,7 @@ doctors between patients, the Clown and the Mime). Written for the bot review of
 | `goals/cook.dm` | The kitchen's furniture and stock, the old one-ingredient batches, the machines (microwave, processor, fryer) |
 | `goals/recipe_engine.dm` | The cookbook, planning a dish from the pantry, the errands, food orders, asking Botany and Cargo |
 | `goals/janitor.dm` | Mess, mop, bucket, galoshes, dead lights, the round of the halls |
+| `goals/hallway_stall.dm` | An Assistant who hears people ask the radio for things finds some, puts a rack up in the main hallway and sells them. Bots pay with a holochip off their card; a player can drop the money on the rack, or just take the thing and get shouted at |
 | `goals/crafting.dm` | The crafting menu's Make from the bag, parts from stacks, breaking a barricade |
 | `goals/job_extras.dm` | Cargo's bounties, ward rounds, the Detective's questions and report, the Lawyer, Clown and Mime, patrols |
 

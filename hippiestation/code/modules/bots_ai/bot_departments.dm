@@ -738,7 +738,7 @@ GLOBAL_LIST_INIT(bot_raid_wishlist, list(
 	must_have = needs_both
 
 /datum/bot_step/ensure_raid_tools/execute(datum/bot_brain/bot)
-	for(var/needed in list(/obj/item/screwdriver, /obj/item/multitool))
+	for(var/needed in list(/obj/item/multitool, /obj/item/screwdriver)) //the harder one to come by first (worth_another_way(), foundation/another_way.dm)
 		if(bot.find_carried_tool(needed) || (needed in tried))
 			continue
 		tried += needed

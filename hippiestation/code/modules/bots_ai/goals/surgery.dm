@@ -134,6 +134,7 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 		var/obj/item/I = find_carried_tool(tool_type)
 		if(I)
 			tools += I
+	tools += stand_ins_to_put_back() //foundation/another_way.dm
 	var/obj/structure/table/tray = (length(tools) && !QDELETED(near)) ? surgery_tray(near) : null
 	if(tray && assign_goal(new /datum/bot_goal/return_surgery_tools(tray, tools)))
 		return
@@ -221,7 +222,7 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 /// A tool of each kind in the bag (scalpel, retractor, hemostat, cautery), each fetched at most BOT_SURGERY_FETCHES times; one that's not to be had fails the operation before it starts.
 /datum/bot_step/surgery_tools/execute(datum/bot_brain/bot)
 	for(var/tool_type in GLOB.bot_surgery_tools)
-		var/obj/item/I = bot.find_carried_tool(tool_type)
+		var/obj/item/I = bot.find_carried_tool(tool_type) || bot.carried_stand_in(tool_type) //foundation/another_way.dm
 		if(I)
 			if(I in bot.owner.held_items)
 				bot.bag_surgery_tool(I)
@@ -233,6 +234,7 @@ GLOBAL_LIST_INIT(bot_surgery_tools, list(/obj/item/scalpel, /obj/item/retractor,
 		var/datum/bot_goal/acquire_item_type/G = new()
 		G.item_type = tool_type
 		G.lawful = TRUE
+		G.takes_stand_in = TRUE
 		if(bot.suspend_goal_for(G))
 			return GOAL_STEP_PENDING
 		return GOAL_STEP_FAIL

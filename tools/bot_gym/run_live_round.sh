@@ -23,6 +23,7 @@ MINUTES="${2:-60}"
 CREW="${3:-20}"
 RUNS="${RUNS:-1}"
 SPEED="${SPEED:-0}"
+EXTRA_PARAMS="${EXTRA_PARAMS:-}"
 PORT="${PORT:-45300}"
 STAMP="$(date +%m%d-%H%M%S)-$$" # the pid too: several started in the same second clashed over their copies of the build
 NAME="${NAME:-$MODE-$STAMP}"

@@ -757,11 +757,11 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 
 /// What it tells the AI the door's for: "I need to [this] in [the room]".
 /datum/bot_goal/proc/door_reason()
-	return "fix something"
+	return let_in_for ? let_in_reason() : "fix something" //foundation/another_way.dm
 
 /// Who it says is at the door: "[this] here, at the door to [the room]".
 /datum/bot_goal/proc/door_asker()
-	return "Engineering"
+	return let_in_as || "Engineering"
 
 /// An AI up and able to work the doors.
 /proc/bot_ai_can_open_doors()
@@ -831,7 +831,9 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	var/obj/machinery/door/airlock/D = bot.current_goal?.ask_door_ref?.resolve()
 	if(world.time > until || !D || QDELETED(D) || !D.density)
 		return FALSE
-	var/area/room = get_area(bot.current_goal.target)
+	if(bot.current_goal.let_in_for && !bot.current_goal.still_wanted(bot)) //somebody's seen to it meanwhile
+		return FALSE
+	var/area/room = bot.current_goal.ask_door_room || get_area(bot.current_goal.target)
 	var/what = bot.current_goal.door_reason()
 	var/ai_will = bot_ai_can_open_doors() && (!bot_ai_restricted_area(room) || (bot.owner.mind?.assigned_role in GLOB.command_positions))
 	if(!called && (!ai_will || world.time > started + BOT_DOOR_AI_WAIT))
@@ -873,6 +875,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 		bot.let_in_door = REF(D)
 		bot.let_in_until = world.time + BOT_DOOR_LET_IN_TIME
 		bot_log(bot, "[D] opened for it: in to [bot.current_goal?.target]")
+		bot.can_call_again() //there may be another door past this one (foundation/another_way.dm)
 		return GOAL_STEP_SUCCESS
 	bot_log(bot, "asked to be let in at [D || "the door"] for [bot.current_goal?.target] and nobody did")
 	return GOAL_STEP_FAIL

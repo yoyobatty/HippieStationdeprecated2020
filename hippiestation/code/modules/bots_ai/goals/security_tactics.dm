@@ -338,6 +338,16 @@ GLOBAL_VAR_INIT(bot_next_keep_clear, 0)
 		return FALSE
 	if(!try_suit_grenade(S, dist))
 		shoot_at_range(S)
+	// Somebody or something in the way of the shot: round to where there isn't (foundation/lanes.dm), or in on them if a colleague has them covered
+	if(dist <= hold && !bomb && dist >= keep_away)
+		if(find_a_lane(S, "arrest"))
+			return TRUE
+		if(lane_hopeless(S) && should_go_in_unarmed(S))
+			if(went_in_on?.resolve() != S)
+				went_in_on = WEAKREF(S)
+				bot_log(src, "no way to a clear shot - going in on [S] while they're covered")
+				bot_tally("went in under cover")
+			return FALSE
 	if(dist <= hold)
 		stop_pursuit()
 		if(dist < keep_away)
@@ -425,7 +435,7 @@ GLOBAL_VAR_INIT(bot_next_keep_clear, 0)
 
 /// An EMP grenade at somebody in a nanosuit, with the others here and none of them next to it: it drains the suit.
 /datum/bot_brain/proc/try_suit_grenade(mob/living/carbon/human/S, dist)
-	if(world.time < next_needle_time || dist < BOT_SUIT_GRENADE_MIN || dist > BOT_SUIT_GRENADE_MAX || !bot_in_nanosuit(S) || short_of_the_others(S) || !has_clear_shot(S))
+	if(world.time < next_needle_time || dist < BOT_SUIT_GRENADE_MIN || dist > BOT_SUIT_GRENADE_MAX || !bot_in_nanosuit(S) || short_of_the_others(S) || !has_clear_shot(S, null, TRUE))
 		return FALSE
 	var/obj/item/grenade/G = carried_grenade(/obj/item/grenade/empgrenade)
 	if(!G)

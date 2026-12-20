@@ -124,13 +124,18 @@
 		if(BOT_FACT_WANTED)
 			feel(actor, -1 * weight, "Security's after them")
 		if(BOT_FACT_CLAIM)
-			feel(actor, -0.5 * weight, "[F.source] reckons they [F.detail]")
+			var/who_said = length(F.origins) ? F.origins[1] : F.source
+			if(LAZYACCESS(cried_wolf, who_said)) //bot_accusations.dm: they've been wrong before
+				return
+			feel(actor, -0.5 * weight, "[who_said] reckons they [F.detail]")
 
 /// Somebody did something kind to it: patched it up, brought it round, took its side.
 /datum/bot_brain/proc/helped_by(mob/living/M, amount, why)
 	if(!M || M == owner || QDELETED(owner))
 		return
 	feel(M, amount, why)
+	if(amount >= 1.5)
+		owe(M, why) //bot_promises.dm: the next thing they ask, it does
 	bot_tally("helped by somebody")
 	var/mob/living/carbon/human/H = M
 	if(owner.stat == CONSCIOUS && !(istype(H) && H.bot_brain) && world.time >= next_reaction_time && prob(60))

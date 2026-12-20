@@ -47,6 +47,8 @@
 	var/hops = 0
 	/// Who told it, by name; "the radio"; or null if it saw for itself.
 	var/source
+	/// Names of whoever it comes from in the end: each one who saw it, or first said it. However many pass it on, it's still from them.
+	var/list/origins
 	/// Whoever it's told about this already (bot brains and players, weakrefs).
 	var/list/told
 
@@ -67,6 +69,9 @@
 	F.when = when
 	F.hops = hops + 1
 	F.source = teller?.owner?.real_name
+	F.origins = origins?.Copy()
+	if(!hops && F.source) //it saw this itself
+		LAZYOR(F.origins, F.source)
 	return F
 
 /datum/bot_brain
@@ -94,6 +99,8 @@
 	F.when = world.time
 	F.hops = hops
 	F.source = source
+	if(hops && source)
+		F.origins = list(source)
 	return take_fact(F)
 
 /// Keeps a fact (new or passed on); returns it, or null if it knew it as well or better already.
@@ -101,9 +108,13 @@
 	LAZYINITLIST(facts)
 	var/key = F.fact_key()
 	var/datum/bot_fact/had = facts[key]
-	if(had && had.hops <= F.hops)
-		return null
 	if(had)
+		// The same thing from somebody else who'd know makes two of them. The same story going round again doesn't.
+		var/list/both = (had.origins || list()) | (F.origins || list())
+		had.origins = both
+		F.origins = both
+		if(had.hops <= F.hops)
+			return null
 		facts -= key
 	facts[key] = F
 	if(length(facts) > BOT_FACTS_KEPT)
@@ -159,6 +170,8 @@
 	if(!length(GLOB.bot_brains) || QDELETED(cuffed))
 		return
 	var/datum/bot_wanted/W = bot_is_wanted(cuffed) ? GLOB.bot_security_wanted[WEAKREF(cuffed)] : null
+	if(ishuman(cuffer) && bot_is_officer(cuffer))
+		GLOB.bot_last_arrested[cuffed.real_name] = world.time //bot_accusations.dm
 	bot_crew_saw(BOT_FACT_ARRESTED, cuffer, cuffed, cuffed, W?.crime)
 
 // ---------------------------------------------------------------------------------------------
@@ -182,7 +195,7 @@
 		if(BOT_FACT_CONTRABAND)
 			return "[actor_name]'s walking about with \a [detail][where]"
 		if(BOT_FACT_CLAIM)
-			return "[source || "somebody"] reckons [actor_name] [detail]"
+			return "[length(origins) ? origins[1] : (source || "somebody")] reckons [actor_name] [detail]"
 	return null
 
 /// "I saw it" / "Jamie told me" / "word is": how it says where it got this from.
@@ -247,6 +260,7 @@
 		if(theirs)
 			LAZYOR(theirs.told, WEAKREF(owner)) //and they won't tell it back
 			bot_log(company.bot_brain, "heard from [owner] that [F.as_said()]")
+			company.bot_brain.tipped_off(F, src) //bot_accusations.dm: an officer goes and looks into it
 
 /// What it says back to gossip it's just been told.
 /datum/bot_brain/proc/gossip_reply(datum/bot_fact/F)
@@ -401,7 +415,7 @@
 /datum/bot_brain/proc/heard_claim_about(mob/living/talker, lower_msg)
 	if(!bot_text_has_any(lower_msg, GLOB.bot_accusation_words))
 		return
-	var/mob/living/carbon/human/accused = bot_person_named(lower_msg, talker, list(talker, owner))
+	var/mob/living/carbon/human/accused = bot_accused_named(lower_msg, talker, list(talker, owner))
 	if(!accused)
 		return
 	var/what = "is up to something"

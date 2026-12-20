@@ -206,8 +206,12 @@ GLOBAL_LIST_INIT(bot_job_short, list("Captain" = "captain", "Head of Personnel" 
 /proc/bot_person_named(lower_msg, mob/living/near, list/not_these)
 	var/mob/living/carbon/human/best
 	var/best_score
+	var/datum/bot_scenario/run
+	if(GLOB.bot_gym_running) //a name in this arena, not the same one in the next
+		for(var/mob/living/carbon/human/H in not_these)
+			run = H.bot_brain?.gym_run || run
 	for(var/mob/living/carbon/human/H in GLOB.carbon_list)
-		if(H.stat == DEAD || (H in not_these) || (near && H.z != near.z))
+		if(H.stat == DEAD || (H in not_these) || (near && H.z != near.z) || (run && !run.in_arena(get_turf(H))))
 			continue
 		var/score
 		if(H.real_name && bot_text_has_any(lower_msg, list(lowertext(H.real_name))))
@@ -222,6 +226,19 @@ GLOBAL_LIST_INIT(bot_job_short, list("Captain" = "captain", "Head of Personnel" 
 			best = H
 			best_score = score
 	return best
+
+/// Who's being accused in "Max killed Robin" or "Robin was killed by Max": the one doing it, not whichever of the two is nearer.
+/proc/bot_accused_named(lower_msg, mob/living/near, list/not_these)
+	for(var/word in list("killed by", "murdered by", "attacked by"))
+		var/at = findtext(lower_msg, word)
+		if(at)
+			return bot_person_named(copytext(lower_msg, at + length(word)), near, not_these)
+	for(var/word in list("killed", "murdered", "attacked"))
+		var/at = findtext(lower_msg, word)
+		var/mob/living/carbon/human/doer = at > 1 ? bot_person_named(copytext(lower_msg, 1, at), near, not_these) : null
+		if(doer)
+			return doer
+	return bot_person_named(lower_msg, near, not_these)
 
 /// "Where's Max?" to everybody: one person who can see them says where. Over the radio nobody answers what they don't know.
 /datum/bot_brain/proc/answer_whereabouts(mob/living/talker, lower_msg, radio_freq)
@@ -449,23 +466,30 @@ GLOBAL_LIST_INIT(bot_access_refused, list("armory", "armoury", "captain", "capta
 /// Words that make a line about somebody an accusation.
 GLOBAL_LIST_INIT(bot_accusation_words, list("is a traitor", "is traitor", "traitor", "is valid", "valid", "is syndie", "syndie", "syndicate", "is an antag", "antag", "attacked me", "attacking me", "killed", "murdered", "is a changeling", "changeling", "cultist", "arrest"))
 
-/// An officer hearing one: a paranoid one or a hunter believes it and goes for them; the rest go and look.
+/// An officer hearing one: a paranoid one or a hunter believes it and goes for them; the rest go and ask them about it (bot_accusations.dm).
 /datum/bot_brain/proc/bot_heard_accusation(mob/living/talker, lower_msg, radio_freq)
 	if(!is_security_job() || !bot_text_has_any(lower_msg, GLOB.bot_accusation_words) || state == BOT_STATE_ARREST || state == BOT_STATE_COMBAT)
 		return FALSE
 	if(bot_is_wanted(talker) && !in_conversation_with(talker))
 		return FALSE //somebody Security's after pointing at somebody else
-	var/mob/living/carbon/human/accused = bot_person_named(lower_msg, talker, list(talker, owner))
+	var/mob/living/carbon/human/accused = bot_accused_named(lower_msg, talker, list(talker, owner))
 	if(!accused || bot_is_wanted(accused))
 		bot_log(src, "heard an accusation from [talker], but [accused ? "[accused]'s wanted already" : "not of anybody it knows"]")
 		return FALSE
 	var/believes = is_paranoid() || playstyle == BOT_STYLE_HUNTER || bot_too_dangerous(accused)
-	if(believes)
+	if(believes && !LAZYACCESS(cried_wolf, talker.real_name))
 		file_crime(accused, "Suspected Syndicate Activity", "Reported by [talker.name].", BOT_CRIME_MINOR)
 		say_after_typing(bot_radio_prefix(radio_freq) + pick("Copy, going for [accused.first_name()].", "On it. [accused.first_name()]'s getting searched.", "Heard. [accused.name], you're coming with me."))
 		bot_log(src, "believes [talker] about [accused]")
 		begin_arrest(accused)
 		return TRUE
+	var/datum/bot_inquiry/under_way = bot_inquiry_about(accused, gym_run) //bot_accusations.dm: asks them, and whoever saw
+	var/said = look_into(accused, talker, lower_msg)
+	if(said)
+		say_after_typing(bot_radio_prefix(radio_freq) + said)
+		return TRUE
+	if(under_way)
+		return TRUE //another officer's on it
 	say_after_typing(bot_radio_prefix(radio_freq) + pick("I'll have a look at [accused.first_name()].", "Noted. I'll check on [accused.first_name()].", "Got it, I'll keep an eye on them."))
 	bot_log(src, "going to look at [accused] for [talker]")
 	if((state == BOT_STATE_WANDER || (state == BOT_STATE_GOAL && current_goal?.lawful)) && !cut_off_from(get_turf(accused)))

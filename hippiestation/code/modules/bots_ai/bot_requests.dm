@@ -487,6 +487,7 @@ GLOBAL_DATUM(bot_globals_forgetter, /datum/bot_globals_forgetter)
 /proc/bot_offer_request(datum/bot_request/R)
 	if(!R.still_open() || !R.place || R.unheard)
 		return
+	bot_doctors_note_call(R) //goals/walk_in_clinic.dm
 	if(bot_ai_take_request(R)) //the AI first, when it can do it from the core (bot_claims.dm)
 		return
 	if(R.kind.team_call && ishuman(R.caller_ref?.resolve())) //every free engineer and a couple of helpers (goals/team_repairs.dm). Not for Poly's "breach!"

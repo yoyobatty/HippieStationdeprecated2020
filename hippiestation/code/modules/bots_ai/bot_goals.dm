@@ -723,6 +723,8 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 
 /datum/bot_brain/proc/try_next_strategy()
 	if(!current_goal || !current_goal.strategies || !current_goal.strategies.len)
+		if(find_another_way()) //foundation/another_way.dm
+			return
 		give_up_goal()
 		return
 	var/datum/bot_strategy/S = current_goal.strategies[1]
@@ -804,9 +806,11 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	bot_log(src, "giving up on [current_goal?.type] (target: [current_goal?.target] @ [bot_coord(get_turf(current_goal?.target))])")
 	note_give_up(current_goal)
 	var/wander_before = next_wander_time
+	current_goal?.still_no_way_in(src) //foundation/another_way.dm
 	current_goal?.on_give_up(src)
 	var/wait_asked = next_wander_time != wander_before ? next_wander_time : 0 //see end_goal()
 	let_go_of_given_up(current_goal)
+	put_aside(current_goal) //foundation/another_way.dm
 	// Only the captain's-ID goal gets auto-retried (handle_wander(), bot_brain.dm) - this
 	// used to be set on EVERY give-up, so a doctor losing track of a patient or a
 	// security officer's suspect breaking free would, a minute or two later, send that
@@ -909,6 +913,7 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	// (advance_goal_step() checks current_strategy first), but still wrong behavior.
 	stop_pursuit()
 	release_claim(current_goal)
+	current_goal?.setback?.goal = null //the two hold each other, and neither would be collected (foundation/another_way.dm)
 	current_goal = null
 	current_strategy = null
 	current_step_index = 0

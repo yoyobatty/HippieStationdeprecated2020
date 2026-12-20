@@ -44,6 +44,8 @@ GLOBAL_VAR_INIT(bot_knowledge_off, world.params["bot-knowledge"] == "off")
 
 /// Whether this bot knows where I is: where the map left it, or where it saw it, and still there
 /datum/bot_brain/proc/knows_of(obj/item/I)
+	if(given_away && given_away[WEAKREF(I)] > world.time) //bot_loans.dm: somebody else has it now
+		return FALSE
 	if(GLOB.bot_knowledge_off)
 		return TRUE
 	var/turf/T = get_turf(I)
@@ -324,6 +326,8 @@ GLOBAL_LIST_EMPTY(bot_where_answered)
 	say_after_typing(question)
 	bot_log(src, "asked on the radio after [item_type] (bot_knowledge.dm)")
 	bot_tally("asked where something is")
+	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_radio_then), owner, world.time, CALLBACK(src, PROC_REF(tell_sellers_i_want), item_type)), bot_typing_time(question) + 1) //goals/hallway_stall.dm, if it gets out
+	loan_sought(item_type) //bot_loans.dm: somebody with one on them may lend it
 	for(var/datum/bot_brain/B as anything in shuffle(GLOB.bot_brains.Copy()))
 		if(B == src || QDELETED(B.owner) || B.owner.stat != CONSCIOUS || B.owner.z != owner.z || !B.has_headset() || B.gym_run != gym_run || B.gone_loud())
 			continue
@@ -400,6 +404,7 @@ GLOBAL_LIST_INIT(bot_where_to_get_words, list("anyone seen", "anybody seen", "ha
 	var/item_type = bot_item_asked_after(lower_msg)
 	if(!item_type)
 		return FALSE
+	bot_heard_asked_for(talker, item_type) //goals/hallway_stall.dm
 	var/key = "[REF(talker)] [item_type]"
 	if(GLOB.bot_where_answered[key] > world.time)
 		return TRUE //somebody's told them

@@ -884,6 +884,10 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 	if(bot.owner.Adjacent(V) && bot.good_moment_with(V))
 		moment_found = TRUE
 		return FALSE
+	if(bot.send_security_away(V)) //foundation/false_lead.dm
+		give_up_at = max(give_up_at, world.time + 1 MINUTES)
+		wait_for = 5
+		return TRUE
 	if(get_dist(bot.owner, V) > 1)
 		// Only by what it's seen (foundation/hunt.dm): them, where they just were, or a search for them
 		var/atom/go = bot.mark_whereabouts(G, V)

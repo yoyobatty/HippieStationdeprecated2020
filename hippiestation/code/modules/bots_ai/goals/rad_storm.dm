@@ -25,6 +25,8 @@
 			continue
 		for(var/d in GLOB.cardinals)
 			var/turf/T = get_step(A, d)
+			if(istype(T?.loc, /area/shuttle/labor))
+				continue //an Assistant who ducked in there got shut in, and only Security's cards open it (crew_m6 run10)
 			if(isopenturf(T) && is_type_in_list(T.loc, W.protected_areas) && !is_blocked_turf(T, TRUE))
 				found[T] = get_dist(owner, T)
 	var/tries = 0

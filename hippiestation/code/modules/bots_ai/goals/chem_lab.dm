@@ -886,7 +886,7 @@ GLOBAL_LIST_EMPTY(bot_chem_machine_claims)
 /// The pin out and over they go, from where it won't reach this bot, with nobody on its own side near them.
 /datum/bot_brain/proc/try_smoke_grenade(mob/living/foe)
 	var/dist = get_dist(owner, foe)
-	if(world.time < next_needle_time || dist < 3 || dist > 6 || !fight_is_serious(foe) || !has_clear_shot(foe))
+	if(world.time < next_needle_time || dist < 3 || dist > 6 || !fight_is_serious(foe) || !has_clear_shot(foe, null, TRUE))
 		return FALSE
 	var/obj/item/grenade/chem_grenade/G = bot_ready_grenade()
 	if(!G)

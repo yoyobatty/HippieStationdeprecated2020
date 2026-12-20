@@ -317,7 +317,7 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 		return FALSE
 	var/dx = target.x - owner.x
 	var/dy = target.y - owner.y
-	if(min(abs(dx), abs(dy)) > 1 || !has_clear_shot(target))
+	if(min(abs(dx), abs(dy)) > 1 || !has_clear_shot(target, null, TRUE))
 		return FALSE
 	var/mob/living/carbon/human/H = owner
 	var/obj/item/clothing/shoes/combat/coldres/nanojump/boots = H.shoes
@@ -599,9 +599,13 @@ GLOBAL_LIST_INIT(bot_duties_when_loud, typecacheof(list(/datum/bot_duty/traitor,
 	var/turf/there = get_turf(V)
 	if(!there || V.stat == DEAD || there.z != bot.owner.z || !isturf(V.loc) || world.time > give_up_at)
 		return FALSE
-	if(bot.owner.Adjacent(V))
+	if(bot.owner.Adjacent(V) && !bot.lead_stage)
 		got_there = TRUE
 		return FALSE
+	if(bot.send_security_away(V)) //foundation/false_lead.dm
+		give_up_at = max(give_up_at, world.time + 1 MINUTES)
+		wait_for = 5
+		return TRUE
 	bot.mind_nanosuit()
 	if(bot.try_suit_jump(V) || bot.try_attack_from_range(V))
 		wait_for = CLICK_CD_RANGE

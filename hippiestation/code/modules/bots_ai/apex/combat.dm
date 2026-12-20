@@ -92,7 +92,10 @@
 	if(!is_apex() || !ishuman(target) || fights_barehanded())
 		return FALSE
 	var/obj/item/weapon = weapon_to_hand()
-	if(target.mobility_flags & MOBILITY_STAND)
+	// A blow or two off the floor already: that's quicker than waiting for a shove to come off. A traitor with an energy sword shoved a
+	// captain on 23 health seventeen times, until Security came in.
+	var/nearly_done = weapon && weapon.force >= BOT_COMBAT_WEAPON_FORCE && target.health <= weapon.force * 1.5
+	if((target.mobility_flags & MOBILITY_STAND) && !nearly_done)
 		// A shove, with the empty hand
 		if(owner.get_active_held_item())
 			if(owner.get_inactive_held_item())
@@ -103,12 +106,12 @@
 		owner.UnarmedAttack(target, TRUE)
 		bot_log(src, "COMBAT: shoving [target] to put them down")
 		return TRUE
-	// Down: the weapon, while they're down
+	// Down, or near enough: the weapon
 	if(weapon)
 		owner.a_intent = INTENT_HARM
 		telemetry_clicked(target)
 		weapon.melee_attack_chain(owner, target)
-		bot_log(src, "hitting [target] with [weapon] while they're down")
+		bot_log(src, "hitting [target] with [weapon] [nearly_done ? "to finish it" : "while they're down"]")
 		return TRUE
 	return FALSE
 

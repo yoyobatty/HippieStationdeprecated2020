@@ -61,6 +61,13 @@
 	if(H.stat != CONSCIOUS)
 		. += 30
 
+/// Fresh out of the cloner with nothing else wrong. Only cryoxadone fixes that, and three doctors put the same clone in sleepers seven times in
+/// one go (Bot Shift cp8 run8, Sasha Brennan).
+/proc/bot_only_clone_damage(mob/living/carbon/human/H)
+	if(!istype(H) || H.getCloneLoss() < 10)
+		return FALSE
+	return H.getBruteLoss() + H.getFireLoss() + H.getToxLoss() + H.getOxyLoss() < 10
+
 /// Poisoned, or sick from radiation, which is the same thing to a body (life.dm: past 500 rads it's toxin damage every few seconds, and
 /// it takes hours to wear off by itself), with nothing in them for it yet. Charcoal from the toxin kit keeps them ahead of it. Nobody
 /// treated it: on MetaStation with the supermatter running 21 of the crew died of it in one shift, the doctors bandaging scratches.
@@ -421,6 +428,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		hurt -= worst
 		if(bot.can_walk_lawfully_to(worst))
 			target = worst
+			bot.note_trouble(worst) //goals/walk_in_clinic.dm
 			worst.bot_brain?.wait_for_doctor(bot)
 			return
 		LAZYSET(bot.untreatable_patients, WEAKREF(worst), world.time + 2 MINUTES)
@@ -873,7 +881,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	var/area/where = get_area(machine)
 	if(gym_run)
 		return where == get_area(owner)
-	if(istype(where, /area/medical))
+	if(istype(where, /area/medical) || istype(where, /area/hallway)) //out in a hallway it's anybody's: Arrivals has one on HippieStation
 		return TRUE
 	return is_security_job() && istype(where, /area/security)
 
@@ -900,6 +908,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	var/obj/machinery/sleeper/proto = /obj/machinery/sleeper
 	if(patient && patient.health < initial(proto.min_health))
 		kinds.Insert(1, "cold cryo")
+	if(!walking_in && bot_only_clone_damage(patient))
+		kinds = list("cold cryo")
 	for(var/kind in kinds)
 		var/path = kind == "cold cryo" ? /obj/machinery/atmospherics/components/unary/cryo_cell : kind
 		var/list/by_dist = list()
@@ -907,6 +917,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			if(M.z != owner.z || !healing_machine_is_ours(M))
 				continue
 			if(kind == "cold cryo" && !bot_cryo_cell_ready(M))
+				continue
+			if(M.stat & (BROKEN|NOPOWER)) //its buttons do nothing in the dark
 				continue
 			var/obj/machinery/sleeper/S = M
 			var/obj/machinery/atmospherics/components/unary/cryo_cell/C = M
@@ -949,6 +961,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			continue
 		if(get_dist(bot.owner, H) > BOT_DOWNED_RANGE)
 			continue
+		if(bot.gym_run && get_area(H) != get_area(bot.owner))
+			continue
 		if(!isturf(H.loc) || (H.pulledby && H.pulledby != bot.owner) || bot.taken_by_another(H))
 			continue //in a machine already, being dragged in by somebody, or somebody's on their way
 		if(LAZYACCESS(bot.unreachable_patients, H) > world.time)
@@ -959,6 +973,8 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 		// out (find_machine_to_empty(), medical_rounds.dm). Somebody asleep on morphine went in and out of one 94 times in four minutes.
 		if(bot_sleeper_done_with(H) && !(bot_needs_blood(H) && bot.blood_pack_for(H)))
 			continue
+		if(bot_only_clone_damage(H) && !bot.find_reachable_healing_machine(H))
+			continue //no cold cryo cell for them, and a sleeper can't help
 		var/score = bot.patient_injury_score(H) - get_dist(bot.owner, H)
 		if(!best || score > best_score)
 			best = H
@@ -974,6 +990,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 	if(!M && bot_sleeper_done_with(best))
 		return //only short of blood, and no drip for it: not into a sleeper, which would let them out at once
 	M = M || bot.find_reachable_healing_machine(best)
+	bot.note_trouble(best, !M) //goals/walk_in_clinic.dm
 	if(!M)
 		return
 	target = best
@@ -1154,6 +1171,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			bot_log_verbose(bot, "load_patient: MouseDrop_T into [S] didn't take - state_open=[S.state_open], occupant=[S.occupant]")
 			return GOAL_STEP_FAIL
 		bot_log(bot, "loaded [patient] into [S]")
+		bot_clinic_used(S, patient, bot) //goals/walk_in_clinic.dm
 		var/chem = bot_sleeper_dose(S, patient) //goals/medical_rounds.dm
 		if(chem)
 			bot_sleeper_inject(S, chem, bot.owner, bot)
@@ -1604,6 +1622,7 @@ GLOBAL_LIST_EMPTY(bot_patient_summons)
 			best_score = score
 	if(!best)
 		return
+	bot.note_trouble(best) //goals/walk_in_clinic.dm
 	if(!bot.can_walk_lawfully_to(best))
 		LAZYSET(bot.unreachable_patients, best, world.time + 2 MINUTES)
 		bot.cant_reach_casualty(best) //goals/carry_casualty.dm

@@ -50,6 +50,8 @@
 	// Nothing on it to use, and it looked for some only a few minutes ago: straight to Medbay, not another look.
 	if(world.time < no_medical_supplies_until && !pick_treatment_item(owner))
 		return try_seek_medbay_healing()
+	if(!pick_treatment_item(owner) && try_walk_in_sleeper()) //goals/walk_in_clinic.dm
+		return TRUE
 	return assign_goal(new /datum/bot_goal/self_heal())
 
 // Same immediate-rechain idea as continue_medical_round() - finish treating one wound,
@@ -172,6 +174,10 @@
 	maybe_call_medic() //bot_requests.dm - and sets off for Medbay regardless: whichever of them gets there first
 	return assign_goal(new /datum/bot_goal/seek_medbay_healing())
 
+/datum/bot_brain
+	/// When it got out of a sleeper that had nothing more for it, and a minute. It climbed straight back in otherwise.
+	var/sleeper_no_use_until = 0
+
 /datum/bot_goal/seek_medbay_healing
 	var/atom/machine_target
 
@@ -190,7 +196,7 @@
 		return
 	// Not a sleeper with nothing in it for what's wrong. A Head of Personnel poisoned to 15 health climbed in, got nothing (no antitoxin in a
 	// stock sleeper) and lay there three minutes (Bot Shift night3 run3, Shay Okonkwo).
-	if(istype(M, /obj/machinery/sleeper) && !bot_sleeper_dose_for(M, bot.owner, outside = TRUE) && !bot_has_medicine_in(bot.owner))
+	if(istype(M, /obj/machinery/sleeper) && !bot_sleeper_dose_for(M, bot.owner, outside = TRUE) && (world.time < bot.sleeper_no_use_until || !bot_has_medicine_in(bot.owner)))
 		return
 	target = bot.owner
 	machine_target = M
@@ -255,6 +261,11 @@
 	else if(burn > 10)
 		wants += list(/datum/reagent/medicine/kelotane, /datum/reagent/medicine/bicaridine)
 	for(var/chem in wants)
+		// An upgraded sleeper gives up to 40u and most of these poison you at 30. Kit Brannigan pressed for Anti-Toxin six times and went from 67
+		// health to crit in it (Bot Shift cp10 run2).
+		var/datum/reagent/R = chem
+		if(initial(R.overdose_threshold) && H.reagents?.get_reagent_amount(chem) + 10 >= initial(R.overdose_threshold))
+			continue
 		if((chem in S.available_chems) && (outside || S.chem_allowed(chem)) && !(burn <= 10 && chem == /datum/reagent/medicine/kelotane) && !(brute <= 10 && chem == /datum/reagent/medicine/bicaridine))
 			return chem
 	return null
@@ -290,6 +301,7 @@
 	if(idle_looks >= 2 && bot.owner.health > 0 && !bot.owner.incapacitated()) //in crit it's the best place for it
 		bot_log(bot, "[S] has nothing for what's wrong with me - getting out")
 		S.relaymove(bot.owner)
+		bot.sleeper_no_use_until = world.time + 1 MINUTES
 		bot.advance_goal_step(S.occupant != bot.owner)
 		return
 	treat_tick(bot, S)
@@ -316,6 +328,7 @@
 		if(S.occupant != bot.owner)
 			return GOAL_STEP_FAIL
 		bot_log(bot, "climbed into [S] to treat myself")
+		bot_clinic_used(S, bot.owner, bot) //goals/walk_in_clinic.dm
 		// Dosed for what's wrong, and again while it's still hurt, as a player works the sleeper's buttons from inside. It used to be one
 		// 10u shot of bicaridine or kelotane at random: an officer at 13 health with 85 brute got kelotane twice and bled out lying in the
 		// Brig's sleeper (w1c batch, run 11)
@@ -584,6 +597,10 @@
 	// Nor a boss fight: the hunt sees to its own hurts (cores, pens, the jaunter, backing off). Two hunters hurt beside the colossus dropped
 	// the fight to put a patch on, and it shot them as they turned away (Bot Shift, 2026-12-12).
 	if(istype(G, /datum/bot_goal/megafauna_hunt))
+		return FALSE
+	// Nor with a prisoner in tow, unless it's close to dropping: an officer on 43 health let go of a traitor, took hold again and let go again
+	// three times on the way to the Brig (Bot Shift fights_s2 run1, Vic Sorrento)
+	if(istype(G, /datum/bot_goal/brig_prisoner) && owner.pulling == G.target && owner.health > owner.maxHealth * 0.25)
 		return FALSE
 	// On Lavaland with nothing on it to treat with, Medbay is the trip up, and the mining duty sends a hurt miner on it (head_back_reason(),
 	// goals/mining.dm). A miner sick with a flesh-eating virus dropped the ore box it was taking up to the shuttle to see to itself, found

@@ -25,7 +25,7 @@
 /datum/bot_goal/acquire_item_type/proc/can_stand_at(datum/bot_brain/bot, atom/source)
 	if(bot.give_up_rests && world.time < LAZYACCESS(bot.give_up_rests, "[type] [REF(source)]"))
 		return FALSE
-	if(bot.cut_off_from(get_turf(source), TRUE))
+	if(!past_doors && bot.cut_off_from(get_turf(source), TRUE))
 		return FALSE
 	// Hurt past half on Lavaland, nothing out of a ruin or out on the open ground: what lives there finishes off whoever comes in for it. A
 	// miner at 23 health went into the winter biodome for a bruise pack it had seen there, and an undead eskimo killed her in two seconds (Bot
@@ -136,25 +136,9 @@
 /// For an everyday fetch (`lawful`): the nearest one this bot can simply walk up to - loose, or in a locker it may
 /// open. The nearest as the crow flies is as often as not on somebody else's desk, behind a door this bot has no
 /// business opening.
-/datum/bot_goal/acquire_item_type/proc/nearest_lawful_source(datum/bot_brain/bot)
-	var/list/found = list() //source -> how far off
-	var/obj/item/card/id/card = bot.route_card()
-	for(var/obj/item/I as anything in bot_instances_of(item_type))
-		if(QDELETED(I) || !isturf(I.loc) || I.anchored || I.z != bot.owner.z || bot.on_a_shuttle_without_me(I) || !bot.knows_of(I) || !will_do(I) || !can_stand_at(bot, I))
-			continue
-		found[I] = get_dist(bot.owner, I) + foreign_room_penalty(card, I)
-	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet))
-		if(QDELETED(C) || !isturf(C.loc) || C.z != bot.owner.z || bot.on_a_shuttle_without_me(C))
-			continue
-		if(C.secure && C.locked && !C.allowed(bot.owner))
-			continue
-		if(!known_inside(bot, C) || !can_stand_at(bot, C))
-			continue
-		found[C] = get_dist(bot.owner, C) + 3 + foreign_room_penalty(card, C) //a loose one is less bother than rummaging
-	var/list/vendors = bot.vendors_selling(item_type) //or buy one (bot_knowledge.dm)
-	for(var/obj/machinery/vending/V as anything in vendors)
-		if(can_stand_at(bot, V))
-			found[V] = vendors[V] + foreign_room_penalty(card, V)
+/// `quietly`: only having a look, so nobody's asked on the radio.
+/datum/bot_goal/acquire_item_type/proc/nearest_lawful_source(datum/bot_brain/bot, quietly = FALSE)
+	var/list/found = known_sources(bot)
 	var/tries = 0
 	var/known = length(found)
 	while(length(found) && tries++ < lawful_tries)
@@ -173,10 +157,34 @@
 			if(get_turf(A) == searched)
 				same_tile += A
 		found -= same_tile
+	if(quietly)
+		return null
 	// Which it was: nothing known of at all, or known and behind somebody else's door
 	bot_log(bot, "knows of no [item_type] to get, lawfully (bot_knowledge.dm) - [known ? "[known] known of, and no way to the nearest [min(tries, lawful_tries)] places by its own doors" : "none known of"]")
 	bot.ask_where(item_type) //"anyone seen one?" (bot_knowledge.dm)
 	return null
+
+/// Every place it knows of that it could get one from, whether or not there's a way there -> how far off
+/datum/bot_goal/acquire_item_type/proc/known_sources(datum/bot_brain/bot)
+	var/list/found = list()
+	var/obj/item/card/id/card = bot.route_card()
+	for(var/obj/item/I as anything in bot_instances_of(item_type))
+		if(QDELETED(I) || !isturf(I.loc) || I.anchored || I.z != bot.owner.z || bot.on_a_shuttle_without_me(I) || !bot.knows_of(I) || !will_do(I) || !can_stand_at(bot, I))
+			continue
+		found[I] = get_dist(bot.owner, I) + foreign_room_penalty(card, I)
+	for(var/obj/structure/closet/C as anything in bot_instances_of(/obj/structure/closet))
+		if(QDELETED(C) || !isturf(C.loc) || C.z != bot.owner.z || bot.on_a_shuttle_without_me(C))
+			continue
+		if(C.secure && C.locked && !C.allowed(bot.owner))
+			continue
+		if(!known_inside(bot, C) || !can_stand_at(bot, C))
+			continue
+		found[C] = get_dist(bot.owner, C) + 3 + foreign_room_penalty(card, C) //a loose one is less bother than rummaging
+	var/list/vendors = bot.vendors_selling(item_type) //or buy one (bot_knowledge.dm)
+	for(var/obj/machinery/vending/V as anything in vendors)
+		if(can_stand_at(bot, V))
+			found[V] = vendors[V] + foreign_room_penalty(card, V)
+	return found
 
 /// How much further off a source counts when it's in a room none of whose own doors opens to the bot's card: those are tried after the
 /// rooms it may walk into, not first. The nearest stacks of metal to Cargo's autolathe lay in the AI satellite, Engineering, the bar and

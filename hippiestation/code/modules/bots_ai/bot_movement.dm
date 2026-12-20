@@ -1022,6 +1022,8 @@
 /// way somewhere. try_clear_obstruction() (bot_items.dm) waits on them for BOT_ESCORT_WAIT, a wait and not a failure to get past; after
 /// that they're in the way like anybody stood there. TRUE while it waits.
 /datum/bot_brain/proc/escort_waits_on(mob/living/person)
+	if(state == BOT_STATE_ARREST && (person == arrest_suspect || person.pulling == arrest_suspect))
+		return FALSE //somebody's holding them for it
 	if(!bot_escort_in_way(person, owner))
 		return FALSE
 	if(!escort_waiting_since || world.time - escort_seen_at > 3 SECONDS)

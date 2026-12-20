@@ -112,6 +112,9 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	if(!other.pursuing_kind)
 		company.face_atom(owner)
 	other.next_reaction_time = world.time + 30 SECONDS //it's in this, not answering stock replies to it
+	if(T.topic == "plan") //asking somebody along and strolling off before they've answered is no way to go about it
+		next_wander_time = max(next_wander_time, world.time + 12 SECONDS)
+		other.next_wander_time = max(other.next_wander_time, world.time + 10 SECONDS)
 	T.next_line()
 	return TRUE
 
@@ -187,12 +190,23 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 				add(2, pick("Don't really know them.", "Huh. I'll keep that in mind.", "Noted."))
 			return TRUE
 		if("plan")
-			add(1, pick("Bar after this?", "Fancy a drink later?", "Want to grab something to eat?", "Break soon? I'm starving."))
-			if(b.will_hang_out_with(a.owner))
-				add(2, pick("Sure, why not.", "Go on then.", "Yeah, I could do with a break.", "You're buying."), CALLBACK(src, PROC_REF(break_agreed)))
-				add(1, pick("Meet you there.", "Great.", "Nice."))
+			if(a.was_stood_up_by(b.owner) || a.promise_with(b.owner) || a.just_met_up() || b.just_met_up()) //bot_promises.dm
+				return FALSE
+			var/area/where = a.pick_hangout(b.owner)
+			if(!where || !a.can_get_into(where) || !b.can_get_into(where))
+				return FALSE
+			var/place = get_area_name(where, TRUE)
+			add(1, pick("[place] after this?", "Fancy a break later? [place]?", "[place] when you're done? I'm starving.", "Break soon? [place]?"))
+			if(b.will_hang_out_with(a.owner, TRUE))
+				add(2, pick("Sure, why not.", "Go on then.", "Yeah, I could do with a break.", "You're buying."), CALLBACK(src, PROC_REF(break_agreed), where))
+				add(1, pick("See you there.", "Great.", "Nice. First one's on me."))
+			else if(b.was_stood_up_by(a.owner))
+				add(2, pick("You never turned up last time.", "So you can leave me sat there again? No."))
+				add(1, pick("Ah. Yeah. Sorry about that.", "I got held up, alright?"), CALLBACK(src, PROC_REF(said_sorry_for_no_show)))
+				return TRUE
 			else
-				add(2, pick("Can't, too much on.", "Maybe later.", "Not today.", "I'm good, thanks."))
+				var/doing = b.busy_with()
+				add(2, doing ? "Can't, I'm [doing]." : pick("Can't, too much on.", "Maybe later.", "Not today.", "I'm good, thanks."))
 				add(1, pick("Fair enough.", "Suit yourself.", "Another time."))
 			return TRUE
 	return FALSE
@@ -209,9 +223,16 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 		a.last_joke_at = world.time
 
 /// The other one said yes to a break together.
-/datum/bot_thread/proc/break_agreed()
+/datum/bot_thread/proc/break_agreed(area/where)
 	if(a && b)
-		addtimer(CALLBACK(a, TYPE_PROC_REF(/datum/bot_brain, plan_a_break), WEAKREF(b.owner)), 8 SECONDS) //bot_hangouts.dm
+		a.plan_a_break(WEAKREF(b.owner), where) //bot_hangouts.dm
+
+/// Owned up to not turning up last time. It'll get another chance.
+/datum/bot_thread/proc/said_sorry_for_no_show()
+	if(a && b)
+		LAZYREMOVE(b.stood_up_by, a.owner.real_name)
+		b.feel(a.owner, 1)
+		bot_tally("apologies for standing somebody up")
 
 /// Gossip, with a question about it and the answer.
 /datum/bot_thread/proc/gossip_script(datum/bot_fact/F)
@@ -284,7 +305,9 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	var/datum/bot_brain/listener = speaker == a ? b : a
 	if(!speaker.pursuing_kind)
 		speaker.owner.face_atom(listener.owner)
-	if(!bot_say(speaker.owner, line)) //kept back (a line it's said lately, a calm one in a bad shift, a mime): the other would be answering nothing
+	// Walked apart since: the rest of "bar after this?" goes over the radio
+	var/apart = get_dist(speaker.owner, listener.owner) > BOT_THREAD_RANGE
+	if(!bot_say(speaker.owner, apart ? ";[listener.owner.first_name()], [line]" : line)) //kept back (a line it's said lately, a calm one in a bad shift, a mime): the other would be answering nothing
 		qdel(src)
 		return
 	bot_log(speaker, "said \"[line]\" to [listener.owner]")
@@ -301,7 +324,11 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 	for(var/datum/bot_brain/B in list(a, b))
 		if(QDELETED(B) || B.logged_off || QDELETED(B.owner) || B.owner.stat != CONSCIOUS || B.state == BOT_STATE_COMBAT || B.state == BOT_STATE_ARREST || B.gone_loud())
 			return FALSE
-	return get_dist(a.owner, b.owner) <= BOT_THREAD_RANGE && world.time < started_at + 2 MINUTES
+	if(world.time >= started_at + 2 MINUTES)
+		return FALSE
+	if(topic == "plan" && a.has_headset() && b.has_headset() && a.owner.z == b.owner.z)
+		return TRUE
+	return get_dist(a.owner, b.owner) <= BOT_THREAD_RANGE
 
 /// Which of the two answers somebody putting a word in: whoever told the news, else whoever's nearer them.
 /datum/bot_thread/proc/answerer_for(mob/living/talker)
@@ -334,8 +361,12 @@ GLOBAL_LIST_INIT(bot_thread_closers, list("Anyway.", "Anyway, back to it.", "Rig
 		return pick("Everyone's a critic.", "Tough crowd.", "You can do better then.")
 	if(T.topic == "complain" && bot_text_has_any(lower_msg, list("same", "agreed", "true", "facts", "yeah", "real")))
 		return pick("See? It's not just me.", "Right?", "Exactly.")
-	if(T.topic == "plan" && bot_text_has_any(lower_msg, list("can i come", "me too", "count me in", "i'll come", "ill come", "mind if i join")))
-		return pick("Sure, the more the merrier.", "Course. Bar, in a bit.", "Yeah, come along.")
+	if(T.topic == "plan" && bot_text_has_any(lower_msg, GLOB.bot_join_words))
+		. = let_join(talker) //bot_promises.dm: agreed, it's expecting them as well
+		if(.)
+			return
+		LAZYSET(wants_to_come, WEAKREF(talker), world.time + 2 MINUTES)
+		return pick("If we go, sure.", "Yeah, come along if we do.")
 	return null
 
 #undef BOT_THREAD_RANGE

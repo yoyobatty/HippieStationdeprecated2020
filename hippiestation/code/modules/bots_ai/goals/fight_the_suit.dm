@@ -94,7 +94,7 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 		return TRUE //one's on its way: not walking into it
 	if(dist >= BOT_CREW_GRENADE_NEAR && dist <= BOT_CREW_GRENADE_FAR && world.time >= next_bola_time)
 		var/obj/item/grenade/chem_grenade/G = bot_ready_bomb_grenade() //goals/sabotage_grenades.dm
-		if(G && has_clear_shot(suit) && !anybody_else_near(suit, BOT_CREW_GRENADE_CLEAR) && ready_in_hand(G))
+		if(G && has_clear_shot(suit, null, TRUE) && !anybody_else_near(suit, BOT_CREW_GRENADE_CLEAR) && ready_in_hand(G))
 			next_bola_time = world.time + BOT_CREW_GRENADE_GAP
 			owner.face_atom(suit)
 			owner.changeNext_move(CLICK_CD_RANGE)
@@ -119,7 +119,7 @@ GLOBAL_LIST_EMPTY(bot_nanosuits)
 			return TRUE
 	if(!suit.legcuffed && world.time >= next_bola_time && get_dist(owner, suit) <= BOT_CREW_BOLA_RANGE)
 		var/obj/item/restraints/legcuffs/bola/B = find_carried_tool(/obj/item/restraints/legcuffs/bola)
-		if(B && has_clear_shot(suit) && ready_in_hand(B)) //bot_fighting.dm
+		if(B && has_clear_shot(suit, null, TRUE) && ready_in_hand(B)) //bot_fighting.dm
 			next_bola_time = world.time + BOT_CREW_BOLA_GAP
 			owner.face_atom(suit)
 			owner.changeNext_move(CLICK_CD_RANGE)

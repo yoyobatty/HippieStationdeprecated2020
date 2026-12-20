@@ -6,7 +6,8 @@
 //    stand is. It takes a seat next to people it likes, or anybody, before an empty table.
 //  - At the bar with a bartender about, it asks for a drink out loud, the way a player would, and the bartender (bot or player) hears it.
 //  - Sitting there it talks more (handle_idle_chat()), and gets up when the break's over, or the moment something's wrong.
-//  - Friends plan one together (bot_threads.dm: "Bar after this?" "Go on then."), and a friend nearby may come along.
+//  - Friends plan one together (bot_threads.dm: "Bar after this?" "Go on then."), and a friend nearby may come along. Both hold to it
+//    (bot_promises.dm): they finish what they're on, go, and wait for each other.
 
 /// How long a break lasts once the bot has sat: 2-3 minutes, and up to three more for a bot that isn't keen (1 - diligence).
 #define BOT_BREAK_MIN (2 MINUTES)
@@ -28,9 +29,6 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 /datum/bot_brain
 	/// When its break's over (0 when it isn't on one)
 	var/break_until = 0
-	/// A break a friend asked it to: where, and until when it'll still go
-	var/area/break_planned_in
-	var/break_planned_until = 0
 
 /// Whether it's sat on a break and the break isn't over. Done, or got up for something, it says so (30% of the time) and the break's cleared.
 /datum/bot_brain/proc/on_break()
@@ -51,11 +49,13 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 		return FALSE
 	return TRUE
 
-/// Whether it'll go for a break with them now.
-/datum/bot_brain/proc/will_hang_out_with(mob/living/M)
-	if(!quiet_enough_for_a_break() || dislikes(M))
+/// Whether it'll go for a break with them now, or once it's done with what it's on (`later`).
+/datum/bot_brain/proc/will_hang_out_with(mob/living/M, later = FALSE)
+	if(!quiet_enough_for_a_break() || dislikes(M) || was_stood_up_by(M)) //bot_promises.dm
 		return FALSE
-	if(state == BOT_STATE_GOAL && current_goal && !current_goal.off_duty && !istype(current_goal, /datum/bot_goal/tag_along))
+	if(later && diligence >= 0.85 && !is_friend(M))
+		return FALSE
+	if(!later && state == BOT_STATE_GOAL && current_goal && !current_goal.off_duty && !istype(current_goal, /datum/bot_goal/tag_along))
 		return regard_of(M) >= 4 && diligence < 0.8 //a friend can talk it out of work, unless it's a keen one
 	return regard_of(M) >= 1.5 || sociability >= 0.55
 
@@ -74,6 +74,8 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 			continue
 		var/area/A = GLOB.teleportlocs[area_name]
 		var/turf/spot = locate(/turf/open) in A
+		if(gym_run && !gym_run.in_arena(spot)) //the arena next door's bar
+			continue
 		if(!spot || spot.z != here.z || (locate(/obj/structure/chair) in A) == null)
 			continue
 		var/score = -get_dist(here, spot) / 10
@@ -132,21 +134,17 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 	bot_log(src, "taking a break in [get_area_name(where, TRUE)][with ? " with [with]" : ""]")
 	return TRUE
 
-/// The other half of "Bar after this?" (bot_threads.dm): it goes, and tells its friend where.
-/datum/bot_brain/proc/plan_a_break(datum/weakref/friend_ref)
+/// The other half of "Bar after this?" (bot_threads.dm): the two of them have said they'll be there, and each goes when it's free.
+/datum/bot_brain/proc/plan_a_break(datum/weakref/friend_ref, area/where)
 	var/mob/living/carbon/human/friend = friend_ref?.resolve()
 	if(!friend?.bot_brain || QDELETED(owner) || owner.stat != CONSCIOUS)
 		return
-	var/area/where = pick_hangout(friend)
+	where ||= pick_hangout(friend)
 	if(!where)
 		return
-	friend.bot_brain.break_planned_in = where
-	friend.bot_brain.break_planned_until = world.time + 4 MINUTES
-	if(state == BOT_STATE_GOAL && current_goal && !current_goal.off_duty && !istype(current_goal, /datum/bot_goal/tag_along))
-		break_planned_in = where //after this
-		break_planned_until = world.time + 4 MINUTES
-		return
-	go_on_break(where, friend)
+	agree_to_meet(friend, where, 0, TRUE) //bot_promises.dm
+	friend.bot_brain.agree_to_meet(owner, where)
+	bot_tally("meetings agreed")
 
 // ---------------------------------------------------------------------------------------------
 // The duty
@@ -161,11 +159,6 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 /datum/bot_duty/take_a_break/try_start(datum/bot_brain/bot)
 	if(bot.gym_run || !bot.quiet_enough_for_a_break())
 		return FALSE
-	// A break somebody asked it on
-	if(bot.break_planned_in && world.time < bot.break_planned_until)
-		var/area/A = bot.break_planned_in
-		bot.break_planned_in = null
-		return bot.go_on_break(A)
 	// Its own: the keen less often, the sociable and anyone out for a social more
 	var/chance = 25 + 40 * (1 - bot.diligence) + 20 * bot.sociability + (bot.pursuit == BOT_PURSUIT_SOCIAL ? 30 : 0)
 	if(bot.is_security_job() || (bot.work_role() in GLOB.command_positions))
@@ -193,22 +186,13 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 		if(other)
 			if(other.will_hang_out_with(owner))
 				addtimer(CALLBACK(other, TYPE_PROC_REF(/datum/bot_brain, say_after_typing), pick("Sure.", "Go on then.", "Yeah, alright.")), 1)
-				other.break_planned_in = G.hangout
-				other.break_planned_until = world.time + 3 MINUTES
-				addtimer(CALLBACK(other, TYPE_PROC_REF(/datum/bot_brain, join_break)), rand(3 SECONDS, 8 SECONDS))
+				var/datum/bot_promise/P = agree_to_meet(H, G.hangout, 0, TRUE) //bot_promises.dm
+				P.set_off = TRUE
+				other.agree_to_meet(owner, G.hangout, rand(3 SECONDS, 8 SECONDS))
+				bot_tally("meetings agreed")
 			else
 				addtimer(CALLBACK(other, TYPE_PROC_REF(/datum/bot_brain, say_after_typing), pick("Can't, sorry.", "Maybe later.", "Busy.")), 1)
 		return
-
-/// Asked along on a break just now: off it goes, if it's free.
-/datum/bot_brain/proc/join_break()
-	if(!break_planned_in || world.time > break_planned_until || QDELETED(owner) || owner.stat != CONSCIOUS)
-		return
-	if(state != BOT_STATE_WANDER || current_goal)
-		return //after what it's doing: the duty picks it up
-	var/area/A = break_planned_in
-	break_planned_in = null
-	go_on_break(A)
 
 // ---------------------------------------------------------------------------------------------
 // The break
@@ -251,13 +235,14 @@ GLOBAL_LIST_INIT(bot_hangout_words, list("Bar", "Cafeteria", "Dormitories", "Lou
 	bot.hangout_until = bot.break_until
 	bot.next_chat_time = min(bot.next_chat_time, world.time + rand(10 SECONDS, 30 SECONDS))
 	bot.telemetry_event("sit", list("on" = "[G.seat]", "break" = TRUE))
+	bot.arrived_at_meeting(G.hangout) //bot_promises.dm
 	addtimer(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, order_at_the_bar)), rand(5 SECONDS, 15 SECONDS))
 	return GOAL_STEP_SUCCESS
 
 /// At the bar with somebody behind it: a drink, asked for out loud, the way a player orders. The bartender hears it as an order
 /// (goals/orders.dm) whether it's a bot or a person.
 /datum/bot_brain/proc/order_at_the_bar(certain = FALSE)
-	if(QDELETED(owner) || owner.stat != CONSCIOUS || (!certain && !on_break()))
+	if(QDELETED(owner) || owner.stat != CONSCIOUS || (!certain && (!on_break() || world.time < drink_bought_until)))
 		return FALSE
 	if(!certain && (!findtext(bot_area_kind_name(get_area(owner)), "Bar") || !prob(40 + 40 * sociability)))
 		return FALSE

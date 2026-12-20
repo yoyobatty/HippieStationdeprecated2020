@@ -28,3 +28,9 @@
 			current.verbs += /mob/living/proc/guardian_comm
 			current.verbs += /mob/living/proc/guardian_recall
 			current.verbs += /mob/living/proc/guardian_reset
+
+/// Somebody who was gibbed has no body left to look through at the end of the round
+/datum/mind/find_syndicate_uplink()
+	if(!current)
+		return null
+	return ..()

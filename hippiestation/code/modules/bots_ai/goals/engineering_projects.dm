@@ -175,7 +175,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 			continue //live wires bare-handed, or a panel its ID won't unlock: not this engineer's
 		if(in_bad_air(A) && !is_eva_ready())
 			continue //the hull first, and the air back: a room with none isn't one to rebuild an APC in
-		found[A] = get_dist(owner, A)
+		found[A] = get_dist(owner, A) - bot_power_rank(A.area) * 40 //Medbay before the library, unless the library's a lot nearer (foundation/spare_cell.dm)
 	if(!length(found))
 		return null
 	var/tries = 0
@@ -291,6 +291,7 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 /datum/bot_step/get_apc_supplies
 	/// What it has gone for already, and how many times: a part wanted three times is fetched three times.
 	var/list/tried
+	var/robbed_a_room = FALSE
 
 /datum/bot_step/get_apc_supplies/execute(datum/bot_brain/bot)
 	var/obj/machinery/power/apc/A = bot.current_goal?.target
@@ -302,6 +303,11 @@ GLOBAL_LIST_EMPTY(bot_apc_alarms)
 			continue
 		var/obj/item/wanted = path
 		if(LAZYACCESS(tried, path) >= bot_fetch_tries(path, needs[path]))
+			// The vendor it walked to was out of cells. There may be a room that can spare one (foundation/spare_cell.dm).
+			var/obj/machinery/power/apc/other = (path == /obj/item/stock_parts/cell && !robbed_a_room && bot.find_carried_tool(/obj/item/crowbar)) ? bot.apc_to_take_a_cell_from(A) : null
+			robbed_a_room = TRUE
+			if(other && bot.suspend_goal_for(new /datum/bot_goal/take_spare_cell(other, A)))
+				return GOAL_STEP_PENDING
 			bot_log(bot, "none to be had of [initial(wanted.name)] for [A]")
 			return GOAL_STEP_FAIL
 		LAZYSET(tried, path, LAZYACCESS(tried, path) + 1)

@@ -16,6 +16,15 @@ whole area is the user's: a bot does what a player does with the same tools, at 
   radio and waits. An everyday errand or a stroll that finds a door shut to it goes another way and, after a failure, leaves that room
   alone for two minutes. A traitor's emag goes through a door its ID doesn't open, never a bolted one (`swipe_door()`, the airlock
   `CanAStarPass()`): on a bolted airlock the card leaves it shut, bolted and dead for good, and an emagged airlock never opens again.
+- **Another way.** When a job runs out of ways to do it because there's no way there, or the tool it needs isn't to be had, the bot looks
+  for another way before it gives up (`foundation/another_way.dm`). For a way that's shut it asks to be let in, through up to three doors,
+  or gets a card from the HoP when it's covering that job. For a missing tool it takes a stand-in (a kitchen knife for a scalpel), makes one
+  from metal, prints one, borrows one off somebody close by, or asks to be let in to where one is. The quickest goes first. With nothing
+  left it puts the job aside and goes back once its card opens the doors or it has the tool. Jobs opt in with `let_in_for`: unloading
+  crates, mopping, clearing bad air and APC cells so far. Any job that sends for a tool gets the tool half. `tools/bot_gym/another_way.py`
+  lists every case in a shift batch. A borrowed tool is a loan and goes back (`bot_loans.dm`), and a player stood close by is asked for one
+  too. An APC with no cell and none to be had gets one out of a room that matters less, with nobody in it (`foundation/spare_cell.dm`,
+  `bot_power_rank()`): Medbay off the library, never the Brig. The engineer says so on the radio, and the library is then next in line.
 - **Shut in.** A bot that can't walk out (`is_shut_in()`, `maybe_ask_to_be_let_out()`) presses a shutter's button in reach, asks on the
   radio for a door somebody else's ID opens (`let_out`: whoever answers opens it and only then says it's open), goes for a crowbar
   behind a firelock, and behind a dead door (emagged, or bolted with no power) says so for Engineering, one voice a door every ten
@@ -68,7 +77,7 @@ whole area is the user's: a bot does what a player does with the same tools, at 
 | `bot_reflexes.dm` | Resisting, grudges and what handling does to a bot, knocked-out items |
 | `bot_pursuits.dm` | What a bot is after for a while (job, power, upkeep, explore, social, careful); tidying litter |
 | `bot_memory.dm` / `bot_knowledge.dm` | Facts it saw or was told / where it knows things are |
-| `foundation/` | `clear_way` (shove, pull or climb past a movable), `slips`, `skill` (apex or not), `human_limits` (reaction times), `movables`, `meta_book` |
+| `foundation/` | `clear_way` (shove, pull or climb past a movable), `another_way` (another way to get it done), `slips`, `skill` (apex or not), `human_limits` (reaction times), `movables`, `meta_book` |
 | `goals/gear_up_eva`, `refill_internals`, `tank_dispenser` | Space kit and the oxygen tank |
 | `goals/self_heal` | Bandages, the sleeper, mutadone, blink-off-the-hull |
 | `goals/respond_to_fire`, `respond_to_contamination`, `rad_storm` | The responses to a fire, a bad atmosphere and a radiation storm |
@@ -134,6 +143,7 @@ Run any with `NOCOMPILE=1 tools/bot_gym/run_bot_gym.sh "<filter>" <runs>` after 
   kit taken off a piece at a time, the extinguisher's safety and spray a beat apart, a monkey that comes loose on a haul and is gone back for,
   and (on the station's own map, `MAP=hippiestation`) a geneticist taking a monkey out of the pen.
 - `scenarios_doors.dm`, `scenarios_breach.dm`, `scenarios_clear_way.dm`: doors, forcing things, shoving and climbing.
+- `scenarios_crew_improvise.dm`: another way when there's no way there or no tool (filter `improvise:`, then `holdout:`).
 - `scenarios_mule_traffic.dm` (`"mule: a MULE|mule: a traitor|mule: a bot stood"`): walked behind, stepped aside for in a hall with doorways
   and in a one-wide hall (back to the gap), smashed by a traitor in a hurry, a bot stood in its route.
 - `scenarios_mule_traffic.dm` also: a MULE followed down a long hall for well over the wait's 8 s (`"followed to the end"`).

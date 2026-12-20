@@ -674,6 +674,10 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	return (istype(G) && length(G.dishes)) ? GOAL_STEP_SUCCESS : GOAL_STEP_FAIL
 
 /// At the counter: each dish set down on the table.
+/datum/bot_goal/cook_dish
+	/// What it's set down on the counter. A dish leaves `dishes` as it's served, and an order that's to be brought over is one of these.
+	var/list/served_out
+
 /datum/bot_step/paced/serve_dishes
 	max_clicks = 12
 	var/served = 0
@@ -694,6 +698,7 @@ GLOBAL_LIST_INIT(bot_cook_menu, init_bot_cook_menu())
 	if(bot.use_tool_on(dish, G.counter) && !bot.is_carried(dish))
 		served++
 		bot.dishes_served++
+		LAZYADD(G.served_out, dish)
 	return TRUE
 
 /// The next dish to put out: one in its hands, then one in its bag, then one it set down for a moment within reach. The hands come first,

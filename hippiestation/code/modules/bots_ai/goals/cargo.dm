@@ -555,14 +555,20 @@ GLOBAL_VAR_INIT(bot_cargo_eva_asked_at, -INFINITY)
 
 /datum/bot_goal/unload_crate/get_strategies(datum/bot_brain/bot)
 	. = list()
+	if(bot.no_way_to(target))
+		bot.last_no_path_ref = null //that was the last time it went for this one (unload/is_feasible(), below)
 	// A crate being pulled gets left behind when somebody squeezes past in the dock airlock (they end up stood where
 	// it was about to go). Each try starts from wherever the crate is now: go back, take hold of it again, carry on.
 	for(var/attempt in 1 to 3)
-		var/datum/bot_strategy/cargo/S = new
+		var/datum/bot_strategy/cargo/unload/S = new
 		var/datum/bot_step/move_to/to_bay = new
 		to_bay.step_target = drop_spot
 		S.steps = list(new /datum/bot_step/kit_up_for_air(), new /datum/bot_step/move_to(), new /datum/bot_step/grab_crate(), to_bay, new /datum/bot_step/let_go_of_crate())
 		. += S
+
+/// Another go is for a crate that got left behind. With no way to it the first time, the next ones were only the same walk again.
+/datum/bot_strategy/cargo/unload/is_feasible(datum/bot_brain/bot)
+	return ..() && !bot.no_way_to(bot.current_goal.target)
 
 /// In the bay: off the strays list, on the list of what came in (to go back when empty), and the next look of the round.
 /datum/bot_goal/unload_crate/on_success(datum/bot_brain/bot)

@@ -275,6 +275,8 @@ GLOBAL_LIST_INIT(bot_you_words, list("you", "ya", "u", "your", "you're", "youre"
 	// bot_asks.dm: somebody it's arresting talking back, and somebody pointing Security at somebody.
 	if(istype(crewmate) && bot_heard_plea(crewmate, lower_msg))
 		return
+	if(istype(crewmate) && inquiry_heard(crewmate, lower_msg, radio_freq)) //bot_accusations.dm: a yes or no to the officer, or a word for somebody
+		return
 	heard_claim_about(talker, lower_msg) //bot_memory.dm: "Morgan's a traitor", taken for what it's worth
 	if(bot_heard_accusation(talker, lower_msg, radio_freq))
 		return
@@ -288,6 +290,9 @@ GLOBAL_LIST_INIT(bot_you_words, list("you", "ya", "u", "your", "you're", "youre"
 	if(world.time < access_asked_until && access_asker?.resolve() == talker && bot_is_answer_about_access(lower_msg))
 		access_asked_until = 0
 		consider_access_request(talker, lower_msg, radio_freq)
+		return
+	// About a meeting, a favour or something lent between the two of them (bot_promises.dm)
+	if(promise_heard(talker, lower_msg, radio_freq, named))
 		return
 	// A player's "on it" to a call: theirs, and whoever had it stands down (bot_claims.dm).
 	if(bot_heard_claim(talker, lower_msg, radio_freq))
@@ -929,12 +934,27 @@ GLOBAL_LIST_INIT(bot_made_way_lines, list("Oh, sorry.", "Sorry.", "My bad.", "Go
 	var/obj/item/I = find_carried_tool(item_type)
 	if(!I || HAS_TRAIT(I, TRAIT_NODROP) || (I in owner.get_equipped_items()))
 		return pick("Sorry, haven't got one.", "Nope, sorry.", "Try the tool storage.")
-	if(state == BOT_STATE_GOAL || !owner.Adjacent(asker))
+	if(state == BOT_STATE_GOAL)
 		return pick("I need mine, sorry.", "Using it right now.", "Come back in a bit.")
+	// What came of the last thing it lent them (bot_loans.dm)
+	var/never_back = LAZYACCESS(kept_from_me, asker.real_name)
+	if(never_back)
+		bot_tally("loans refused over the last one")
+		return pick("You've still got my [never_back].", "Like my [never_back]? No.", "After what happened to my [never_back]? No chance.")
+	if(dislikes(asker))
+		return no_line()
+	var/still_out = lent_out_to(asker)
+	if(still_out)
+		return pick("You've still got my [still_out]. That first.", "Bring my [still_out] back first.")
+	if(!owner.Adjacent(asker)) //bot_loans.dm: takes it over to them, if it's free
+		return bring_loan(asker, I) ? pick("Yeah, hang on.", "Got one here. Coming.") : pick("Yeah, come and get it.", "I've got one. Come over here.")
 	if(!ready_in_hand(I))
 		return "Can't get at it, sorry."
 	owner.dropItemToGround(I)
-	return pick("Here, take it.", "There you go.", "All yours.")
+	if(!is_type_in_typecache(I, GLOB.bot_lendable))
+		return pick("Here, take it.", "There you go.", "All yours.")
+	lend_out(I, asker)
+	return pick("Here. Bring it back, yeah?", "There you go. I want that back.", "Sure, just bring it back when you're done.")
 
 // ---------------------------------------------------------------------------------------------
 // What it's doing, and which way things are

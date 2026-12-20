@@ -140,6 +140,7 @@ GLOBAL_LIST_INIT(bot_style_kits, list(
 	if(playstyle == BOT_STYLE_HUNTER || playstyle == BOT_STYLE_PARANOID || hardened)
 		bot_log(src, "saw [H] with [thing] in [where] - saying so on the radio")
 		bot_say(owner, ";Heads up, [who]'s walking about with \a [thing] in [where].")
+		bot_officers_hear_of(src, H) //bot_accusations.dm
 		return
 	for(var/mob/living/carbon/human/other in view(5, owner))
 		if(other != owner && other != H && other.stat == CONSCIOUS)
@@ -182,6 +183,9 @@ GLOBAL_LIST_INIT(bot_style_kits, list(
 		return
 	if(LAZYACCESS(contraband_rests, WEAKREF(I)) > world.time)
 		return //tried, and couldn't get it or keep it: an emag seen through the Brig's glass was gone for every five seconds
+	for(var/mob/living/carbon/human/H in view(1, I))
+		if(H != owner && H.stat == CONSCIOUS && is_friend(H))
+			return //a friend's stood over it, getting it out of the locker they'd hidden it in (bot_accusations.dm)
 	if(!hand_free_for_pickup())
 		return //both hands full: 22 of 29 that went for it and didn't get it
 	assign_goal(new /datum/bot_goal/pocket_contraband(I))
@@ -427,9 +431,10 @@ GLOBAL_LIST_EMPTY(bot_bodies_reported)
 
 /// Keeps them on the floor with a shove whenever they get up, and tells Security where they are.
 /datum/bot_step/paced/hold_down
-	max_clicks = 60
 	var/ends_at = 0
 	var/next_call = 0
+	/// The last thing lying by them it tried to pick up
+	var/obj/item/tried_for
 
 /datum/bot_step/paced/hold_down/start(datum/bot_brain/bot)
 	ends_at = world.time + BOT_HOLD_TIME
@@ -439,7 +444,9 @@ GLOBAL_LIST_EMPTY(bot_bodies_reported)
 /datum/bot_step/paced/hold_down/do_click(datum/bot_brain/bot)
 	var/datum/bot_goal/hold_for_security/G = bot.current_goal
 	var/mob/living/carbon/human/C = G?.captive
-	if(QDELETED(C) || C.stat == DEAD || world.time > ends_at || C.pulledby)
+	if(!QDELETED(C) && cell_shut && C.stat != DEAD) //foundation/makeshift_cell.dm
+		return guard_cell(bot, C)
+	if(QDELETED(C) || C.stat == DEAD || world.time > ends_at || (C.pulledby && C.pulledby != bot.owner))
 		return FALSE
 	if(!bot.owner.Adjacent(C))
 		if(get_dist(bot.owner, C) > 3)
@@ -449,12 +456,30 @@ GLOBAL_LIST_EMPTY(bot_bodies_reported)
 		wait_for = 8
 		return TRUE
 	bot.stop_pursuit()
+	if(hand_over_to_officer(bot, C)) //foundation/makeshift_cell.dm
+		return FALSE
 	if(!C.handcuffed)
 		var/obj/item/restraints/handcuffs/cuffs = bot.find_restraints()
 		if(cuffs)
 			bot_log(bot, "cuffing [C] for Security")
 			bot.use_item_on(cuffs, C)
 			wait_for = 10
+			return TRUE
+		var/obj/item/dropped = bot.skill_at_least(0.35) && bot.is_subdued(C) && bot.weapon_left_by(C) //foundation/loose_weapons.dm
+		if(dropped && bot.owner.pulling != C && tried_for != dropped && get_dist(bot.owner, dropped) <= 2)
+			wait_for = 2
+			if(!bot.owner.Adjacent(dropped))
+				if((bot.pursuing_kind != "follow" || bot.pursue_target != dropped) && !bot.pursue(dropped, "follow", force = TRUE))
+					tried_for = dropped
+				return TRUE
+			bot.stop_pursuit()
+			tried_for = dropped
+			if(bot.try_pickup_target(dropped))
+				bot_log(bot, "picked up [dropped] before [C] gets to it")
+				bot_tally("took a weapon away from somebody on the floor")
+			wait_for = 3
+			return TRUE
+		if(make_do_without_cuffs(bot, C))
 			return TRUE
 		if(!bot.is_subdued(C))
 			bot.shove_back(C)

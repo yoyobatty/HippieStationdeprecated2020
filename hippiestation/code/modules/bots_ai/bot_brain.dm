@@ -707,6 +707,8 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	// A gun and them only a melee weapon: out of their reach, and the gun (apex/combat.dm)
 	if(try_kite(attacker))
 		return
+	if(contest_weapon(attacker)) //foundation/loose_weapons.dm
+		return
 	reach_for_weapon() //bot_fighting.dm
 	if(owner.Adjacent(attacker))
 		stop_pursuit()
@@ -715,6 +717,8 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	else if(!try_suit_jump(attacker) && !try_attack_from_range(attacker))
 		// apex/combat.dm: the gun recharging, across their line rather than at them. Or it's between shots (foundation/gunfight.dm fires
 		// them between decisions): it holds where it is with the gun on them, not walks up to them because this one look came mid-shot.
+		if(find_a_lane(attacker, "combat")) //foundation/lanes.dm: somebody in the way of the shot
+			return
 		if(!(find_usable_gun() && has_clear_shot(attacker) && (try_strafe(attacker) || world.time < next_taser_time)))
 			owner.a_intent = INTENT_HARM
 			// In sight and no way to them (behind glass, in a room its card doesn't open): a while of trying, then it lets them be and
@@ -1182,6 +1186,12 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 				owner.buckled.unbuckle_mob(owner, force = TRUE)
 			return
 
+	// Somebody's expecting it: a meeting, a favour it put off, something to give back (bot_promises.dm)
+	if(mind_promises())
+		if(owner.buckled && state == BOT_STATE_GOAL)
+			owner.buckled.unbuckle_mob(owner, force = TRUE)
+		return
+
 	// The day job of everyone whose work isn't one of the rounds above (bot_duties.dm). Not on a break (bot_hangouts.dm): the rounds above
 	// still get it up for what can't wait.
 	if(!on_break() && run_duties(BOT_DUTY_WORK))
@@ -1224,9 +1234,6 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	// Friends and the people it can't stand (bot_social.dm): off with a friend who's going somewhere, or away from somebody.
 	if(mind_the_company())
 		return
-	// A favour it said it'd do after what it was doing (bot_favours.dm)
-	if(do_favour_later())
-		return
 	// Its player's shift ends early (bot_comings.dm)
 	if(mind_leaving())
 		return
@@ -1251,7 +1258,7 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 		// Nor anything lying by a boss on its feet: a hunter that had run went back for its PDA beside the hierophant (mfboss3 run12, Dana Petrov)
 		if(goal && isturf(goal.loc) && boss_near(goal, 9))
 			goal = null
-		if(goal && !kept_out_of(goal)) //a locker in the room it was just let out of: shut in again for a rummage
+		if(goal && goal != stashed_in?.resolve() && !kept_out_of(goal)) //what it's hidden (bot_accusations.dm), or a locker in the room it was just let out of: shut in again for a rummage
 			next_wander_time = world.time + BOT_STROLL_SPACING
 			bot_log(src, "going for [goal] @ [bot_coord(get_turf(goal))] ([get_area_name(goal)])")
 			pursue(goal, istype(goal, /obj/structure/closet) ? "locker" : "item")
@@ -2009,6 +2016,8 @@ GLOBAL_LIST_EMPTY(bot_keyword_areas)
 	// punches - the witness hook files the actual "Assaulting an Officer" charge a tick
 	// later and begin_arrest() upgrades to it. Animals, and other security (not a crime
 	// this module judges), still get ordinary combat below.
+	if(is_security_job())
+		shout_for_colleagues(user, what_done) //foundation/officer_down.dm
 	if(is_security_job() && ishuman(user) && !(user.mind?.assigned_role in GLOB.security_positions))
 		if(bot_note_fought_uncuffing(user)) //goals/released_prisoner.dm: the cuffs stay on next time
 			bot_log(src, "[user] went for me the moment the cuffs came off")

@@ -78,7 +78,7 @@
 	if(world.time < next_slip_trap || !uses_slips() || !bot_slips_on_peel(foe) || owner.incapacitated() || bot_holds_gun(foe))
 		return FALSE
 	var/dist = get_dist(owner, foe)
-	if(dist < 2 || dist > 4 || !has_clear_shot(foe))
+	if(dist < 2 || dist > 4 || !has_clear_shot(foe, null, TRUE))
 		return FALSE
 	// On the tile in front of itself, the one they have to cross to reach it. Thrown on the tile in front of them from three tiles off, it
 	// was on its way as they stepped on to that tile: it hit them and fell behind, and they came on and beat the bot (5 of the night's 21

@@ -787,7 +787,7 @@
 /// by temper). TRUE if it threw.
 /datum/bot_brain/proc/try_throw_at(mob/living/target)
 	var/obj/item/I = owner.get_active_held_item()
-	if(!I || I.throwforce < 10 || HAS_TRAIT(I, TRAIT_NODROP) || !prob(20 + temper * 30) || !has_clear_shot(target))
+	if(!I || I.throwforce < 10 || HAS_TRAIT(I, TRAIT_NODROP) || !prob(20 + temper * 30) || !has_clear_shot(target, null, TRUE))
 		return FALSE
 	if(is_apex() && I.force >= BOT_COMBAT_WEAPON_FORCE && I.force >= I.throwforce)
 		return FALSE //apex/combat.dm: a good weapon hits harder in the hand, and thrown it's in their hands

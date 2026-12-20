@@ -37,6 +37,13 @@ next maintainer; the ones who did the work are in the commit messages. Everythin
   fighter, guns at a player's pace, using the room (fuel tanks, doorways), hunting somebody lost, withdrawing from a fight it would lose.
   `goals/robust.dm` is the robust player's traitor play (nanosuit, hit list or rampage, truces); `apex/` is the top skill's: the kill
   planner's opening strike, the director's hints, and what Security and the crew do about it.
+- **Officers work as a pair** (`foundation/lanes.dm`). A shot waits for a clear lane, or the officer walks to where there is one. One cuffs
+  and the others stand where the suspect would run. Short of handcuffs it's cable, or a locker shut on them (`foundation/makeshift_cell.dm`).
+- **Calls that name a place** send officers there, not to the caller. An apex traitor with an officer stood by its mark can call in a fight
+  at the far end of the station (`foundation/false_lead.dm`). Two calls from one voice with nothing there and Security stops listening to it
+  for 15 minutes. An officer who's losing shouts on Security's channel and up to three come (`foundation/officer_down.dm`); so can a player.
+- **A weapon on the floor** is gone for when it's nearer to the bot than to the other one, and picked up after an arrest
+  (`foundation/loose_weapons.dm`). Crew who won't fight may drag a casualty clear (`foundation/drag_clear.dm`).
 
 ## Files
 
@@ -46,6 +53,12 @@ next maintainer; the ones who did the work are in the commit messages. Everythin
 | `bot_fighting.dm` | `handle_combat()`'s toolkit: weapon choice, disarms, shooting, throwing, reloading, bomb carriers |
 | `foundation/tactics.dm` | What a room offers against somebody: the fuel-tank shot, doorways, barricades |
 | `foundation/hunt.dm` | Looking for somebody lost; where a killer goes without having seen its mark; cutting a runner off |
+| `foundation/lanes.dm` | The tiles a bolt crosses, a clear lane for it, covering a colleague's arrest |
+| `foundation/makeshift_cell.dm` | Holding somebody with no handcuffs: cable, a locked or welded locker |
+| `foundation/false_lead.dm` | Calls that name a place, false alarms, and a traitor's lie on the radio |
+| `foundation/officer_down.dm` | An officer who's losing shouts for the others |
+| `foundation/loose_weapons.dm` | A weapon lying loose in a fight and after an arrest |
+| `foundation/drag_clear.dm` | Dragging a casualty out from beside a fight |
 | `foundation/gunfight.dm` | Shots at a player's pace, firing from the dark |
 | `foundation/threat_read.dm` | Seeing a threat coming: a tank by a gunfight, a plasma canister, a gun with nothing to answer it |
 | `foundation/tactical_map.dm` | The station as rooms and the links between them, dead ends and chokepoints |

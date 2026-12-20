@@ -429,14 +429,13 @@
 	to_chat(H, "<span class='warning'><b>You crumple in agony as your flesh wildly morphs into new forms!</b></span>")
 	H.visible_message("<b>[H]</b> falls to the ground and screams as [H.p_their()] skin bubbles and froths!") //'froths' sounds painful when used with SKIN.
 	H.Paralyze(60)
-	addtimer(CALLBACK(src, PROC_REF(mutate), H), 30)
+	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(mutation_toxin_mutate), H, race, mutationtext), 30) // hippie -- the last of a dose is gone before this runs
 	return
 
-/datum/reagent/mutationtoxin/proc/mutate(mob/living/carbon/human/H)
+/proc/mutation_toxin_mutate(mob/living/carbon/human/H, datum/species/mutation, mutationtext) // hippie -- was a proc on the reagent
 	if(QDELETED(H))
 		return
 	var/current_species = H.dna.species.type
-	var/datum/species/mutation = race
 	if(mutation && mutation != current_species)
 		to_chat(H, mutationtext)
 		H.set_species(mutation)

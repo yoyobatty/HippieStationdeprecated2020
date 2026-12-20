@@ -135,7 +135,7 @@
 	var/turf/to_turf = get_turf(A)
 	if(!from || !to_turf)
 		return FALSE
-	for(var/turf/T in getline(from, to_turf))
+	for(var/turf/T as anything in bot_bolt_tiles(from, to_turf)) //foundation/lanes.dm
 		if(T == from || T == to_turf)
 			continue
 		if(T.density)

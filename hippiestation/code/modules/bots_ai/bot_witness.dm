@@ -329,6 +329,9 @@ GLOBAL_LIST_INIT(bot_trespass_lines, list(
 	if(bot_suit_to_fight(assailant) && takes_on_suits(assailant))
 		take_on_the_suit(assailant)
 		return
+	// Somebody else on the floor by it, and the two of them busy with each other (foundation/drag_clear.dm)
+	if(nerve >= 0.35 && (courage < 0.65 || bot_fighters_against(assailant)) && try_drag_clear(assailant, victim))
+		return
 	if(courage >= 0.65 && bot_fighters_against(assailant) < BOT_DOGPILE_LIMIT)
 		step_in_against(assailant)
 	else if(courage < 0.3 && get_dist(owner, assailant) <= 5)

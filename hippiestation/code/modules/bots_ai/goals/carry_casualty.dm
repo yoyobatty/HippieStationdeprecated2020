@@ -87,6 +87,10 @@ GLOBAL_LIST_EMPTY(bot_stranded_asked)
 	exclusive = TRUE //one to a casualty
 	doing = "getting somebody to Medbay"
 	var/turf/drop_spot
+	/// The sleeper they're being put in, if there's one it can get to.
+	var/obj/machinery/sleeper/sleeper
+	/// They were on their feet when it got to them.
+	var/found_up = FALSE
 
 /datum/bot_goal/carry_casualty/New(mob/living/carbon/human/H, turf/spot)
 	. = ..()
@@ -98,31 +102,128 @@ GLOBAL_LIST_EMPTY(bot_stranded_asked)
 	if(QDELETED(H) || H.stat == DEAD || H.stat == CONSCIOUS || !isturf(H.loc) || !drop_spot)
 		target = null
 
+/// Straight into a sleeper when there's one this bot can walk to, and otherwise set down in Medbay for the doctors.
 /datum/bot_goal/carry_casualty/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/escort/S = new(drop_spot)
 	var/datum/bot_step/move_to/to_medbay = new
 	to_medbay.step_target = drop_spot
 	// To them, hold of them (the medipen first if it has one, as grab_patient does), to Medbay's door, and set down
-	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/grab_patient(), to_medbay, new /datum/bot_step/set_casualty_down())
-	return list(S)
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/still_down(), new /datum/bot_step/grab_patient(), to_medbay, new /datum/bot_step/set_casualty_down())
+	. = list(S)
+	var/obj/machinery/sleeper/bed = bot.open_sleeper_for(target)
+	if(!bed)
+		return
+	sleeper = bed
+	var/datum/bot_strategy/escort/into_sleeper/first = new(bed)
+	var/datum/bot_step/move_to/to_bed = new
+	to_bed.step_target = bed
+	first.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/still_down(), new /datum/bot_step/grab_patient(), to_bed, new /datum/bot_step/load_patient(bed))
+	return list(first, S)
+
+/// Taken to a sleeper rather than left at Medbay's door.
+/datum/bot_strategy/escort/into_sleeper
+
+/// A sleeper that works, with nobody in it, that this bot can get somebody into: one in Medbay its own card opens the way to, or one out in a
+/// hallway. Null if there isn't one.
+/datum/bot_brain/proc/open_sleeper_for(mob/living/carbon/human/H)
+	var/obj/machinery/sleeper/S = find_reachable_healing_machine(H, TRUE) //goals/treat_patient.dm
+	return istype(S) ? S : null
+
+/// Somebody who's come round since isn't hauled off. A cook and a bartender each dragged a botanist out of Hydroponics who'd fainted, got up
+/// and gone back to the trays by the time they got there (Bot Shift cp2 run3, Sam Delacroix).
+/datum/bot_step/still_down/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/carry_casualty/G = bot.current_goal
+	var/mob/living/carbon/human/H = G?.target
+	if(!istype(H) || !istype(G))
+		return GOAL_STEP_FAIL
+	if(H.stat != CONSCIOUS || bot_down_and_hurt(H))
+		return GOAL_STEP_SUCCESS
+	GLOB.bot_stranded_casualties -= WEAKREF(H)
+	if(!G.found_up)
+		G.found_up = TRUE
+		bot_log(bot, "[H] is back on their feet - not carrying them anywhere")
+		bot_tally("casualties up again by the time help came")
+		if(!bot.gym_scripted)
+			bot_say(bot.owner, pick("Oh. You're up.", "They said you'd collapsed.", "You alright? Get that looked at."))
+	return GOAL_STEP_FAIL
+
+/datum/bot_goal/carry_casualty/on_success(datum/bot_brain/bot)
+	var/mob/living/carbon/human/H = target
+	if(!istype(H) || !sleeper || H.loc != sleeper)
+		return
+	GLOB.bot_stranded_casualties -= WEAKREF(H)
+	bot_log(bot, "got [H] into [sleeper] in [get_area_name(sleeper, TRUE)]")
+	bot_tally("casualties put in a sleeper by the crew")
+	bot.tell_medbay_about(H, pick("[H.first_name()]'s in the sleeper in [get_area_name(sleeper, TRUE)], can a doctor look at them?", "Put [H.first_name()] in a sleeper in [get_area_name(sleeper, TRUE)]. They need a doctor."))
+	if(H.stat != DEAD)
+		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, run_sleeper_for), sleeper, H)) //bot_claims.dm
 
 /datum/bot_goal/carry_casualty/on_give_up(datum/bot_brain/bot)
 	bot.owner.stop_pulling()
 
-/// At Medbay's door: let go of them, and a word to the doctors.
-/datum/bot_step/set_casualty_down/execute(datum/bot_brain/bot)
+/// In Medbay with them: let go of them, and a word to the doctors. Jean Kovac was let go of one step short, on the maintenance side of Medbay's
+/// door, because whoever's pulled is always a tile behind. The doctors never saw them and they bled out there with the door shut (batch
+/// n1214d run 9), so it walks on in until they're through it too.
+/datum/bot_step/set_casualty_down
+	parent_type = /datum/bot_step/paced
+	max_clicks = 6
+
+/datum/bot_step/set_casualty_down/start(datum/bot_brain/bot)
 	var/mob/living/carbon/human/H = bot.current_goal?.target
 	if(QDELETED(H))
+		return FALSE
+	return bot.owner.pulling == H || bot.owner.Adjacent(H) //otherwise it lost them on the way
+
+/datum/bot_step/set_casualty_down/do_click(datum/bot_brain/bot)
+	var/mob/living/carbon/human/H = bot.current_goal?.target
+	if(QDELETED(H) || bot.owner.pulling != H || bot_in_medbay(H) || bot.gym_medbay_spot == get_turf(H))
+		return FALSE
+	var/area/medbay = get_area(bot.owner)
+	if(!istype(medbay, /area/medical) && !bot.gym_medbay_spot)
+		return FALSE
+	var/turf/next
+	for(var/turf/open/T in orange(1, bot.owner))
+		if(T.loc != medbay || is_blocked_turf(T, TRUE) || (locate(/obj/machinery/door) in T) || get_dist(T, H) < 2 || !bot.owner.Adjacent(T))
+			continue
+		next = T
+		break
+	if(!next)
+		return FALSE
+	bot.owner.Move(next, get_dir(bot.owner, next))
+	wait_for = 4
+	clicks++
+	return get_turf(bot.owner) == next
+
+/datum/bot_step/set_casualty_down/finish(datum/bot_brain/bot)
+	var/mob/living/carbon/human/H = bot.current_goal?.target
+	if(QDELETED(H) || (bot.owner.pulling != H && !bot.owner.Adjacent(H)))
 		return GOAL_STEP_FAIL
-	if(bot.owner.pulling != H && !bot.owner.Adjacent(H))
-		return GOAL_STEP_FAIL //lost them on the way
 	bot.owner.stop_pulling()
 	GLOB.bot_stranded_casualties -= WEAKREF(H)
-	bot_log(bot, "brought [H] out to Medbay for the doctors")
+	bot_log(bot, "brought [H] out to Medbay for the doctors ([get_area_name(H, TRUE)])")
 	bot_tally("casualties brought to Medbay")
-	if(H.stat != DEAD && !bot.gym_scripted)
-		bot.say_after_typing(";Medbay, I've brought [H.first_name()] to your door. [pick("They're in a bad way.", "They need a doctor now.", "Somebody see to them.")]")
+	if(H.stat != DEAD)
+		bot.tell_medbay_about(H, "Medbay, I've brought [H.first_name()] to your door. [pick("They're in a bad way.", "They need a doctor now.", "Somebody see to them.")]")
 	return GOAL_STEP_SUCCESS
+
+/// Says on the radio where it's left a casualty, and a doctor who heard it comes. "They need a doctor now" used to be read as a call from
+/// whoever said it, and the doctor who couldn't get to them before went on leaving them be for two minutes.
+/datum/bot_brain/proc/tell_medbay_about(mob/living/carbon/human/H, line)
+	if(gym_scripted)
+		return
+	var/said_at = world.time
+	bot_say(owner, ";[line]")
+	bot_radio_then(owner, said_at, CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(bot_casualty_handed_over), WEAKREF(H))) //bot_radio.dm
+
+/// The line about a casualty got out: no doctor counts them as out of reach any more, and one's called to them.
+/proc/bot_casualty_handed_over(datum/weakref/W)
+	var/mob/living/carbon/human/H = W?.resolve()
+	if(!istype(H) || H.stat == DEAD)
+		return
+	for(var/datum/bot_brain/B as anything in GLOB.bot_brains)
+		if(LAZYACCESS(B.unreachable_patients, H) && B.is_medical_job())
+			LAZYREMOVE(B.unreachable_patients, H)
+	bot_ask_medical_for(W, FREQ_COMMON)
 
 // ---------------------------------------------------------------------------------------------
 // "Help", from somebody down

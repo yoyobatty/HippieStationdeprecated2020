@@ -159,7 +159,7 @@ GLOBAL_LIST_INIT(bot_pie_heads, list("Captain", "Head of Personnel", "Head of Se
 		fetch.lawful = TRUE
 		return bot.suspend_goal_for(fetch) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
 	var/dist = get_dist(H, mark)
-	if(dist > BOT_PIE_RANGE || !(mark in view(7, H)) || !bot.has_clear_shot(mark))
+	if(dist > BOT_PIE_RANGE || !(mark in view(7, H)) || !bot.has_clear_shot(mark, null, TRUE))
 		if(++step.actions > 60)
 			return GOAL_STEP_FAIL
 		return step.follow(bot, mark) //gives up after three looks with no way to them

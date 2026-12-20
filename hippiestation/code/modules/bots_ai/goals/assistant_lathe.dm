@@ -319,6 +319,8 @@ GLOBAL_LIST_EMPTY(bot_lathe_asks)
 	doing = "taking something over to somebody"
 	var/obj/item/thing
 	var/datum/weakref/who_ref
+	/// When it first found no way to them
+	var/cut_off_at = 0
 
 /datum/bot_goal/deliver_item/New(obj/item/I, mob/living/carbon/human/who)
 	. = ..()
@@ -329,6 +331,19 @@ GLOBAL_LIST_EMPTY(bot_lathe_asks)
 /datum/bot_goal/deliver_item/resolve_target(datum/bot_brain/bot)
 	var/mob/living/carbon/human/who = who_ref?.resolve()
 	target = (QDELETED(thing) || QDELETED(who) || who.stat == DEAD) ? null : who
+
+/// No way to them. They're told, and where it is.
+/datum/bot_goal/deliver_item/on_give_up(datum/bot_brain/bot)
+	. = ..()
+	var/mob/living/carbon/human/who = who_ref?.resolve()
+	if(QDELETED(who) || who.stat != CONSCIOUS || QDELETED(thing))
+		return
+	if(bot.leave_order_out(thing, who)) //bot_loans.dm: food goes on the counter for them
+		return
+	who.bot_brain?.order_off(bot.owner, "they couldn't get to me")
+	if(bot.has_headset())
+		bot.say_after_typing(";Can't get to you, [who.first_name()]. Your [thing.name]'s with me in [get_area_name(bot.owner, TRUE)].")
+	bot_tally("deliveries that couldn't get there")
 
 /datum/bot_goal/deliver_item/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/case_work/S = new
@@ -347,7 +362,19 @@ GLOBAL_LIST_EMPTY(bot_lathe_asks)
 	if(!H.Adjacent(who))
 		if(++step.actions > 120)
 			return GOAL_STEP_FAIL
-		return step.follow(bot, who) //gives up after three looks with no way to them
+		var/went = step.follow(bot, who) //gives up after three looks with no way to them
+		if(went != GOAL_STEP_FAIL)
+			return went
+		// They're in maintenance or a room its ID doesn't open. People don't stay put, and three looks was three seconds:
+		// 9 of 18 orders were called off that way in six shifts.
+		if(!cut_off_at)
+			cut_off_at = world.time
+			if(who.client && bot.has_headset())
+				bot.say_after_typing(";I've got your [thing.name], [who.first_name()], but I can't get in where you are.")
+		if(world.time > cut_off_at + 45 SECONDS)
+			return GOAL_STEP_FAIL
+		step.no_way = 0
+		return step.again(bot, 5 SECONDS)
 	bot.stop_pursuit()
 	if(!bot.ready_in_hand(thing))
 		return GOAL_STEP_FAIL
@@ -366,6 +393,8 @@ GLOBAL_LIST_EMPTY(bot_lathe_asks)
 	bot_log(bot, "DELIVERY: took [thing] over to [who] in [get_area_name(who, TRUE)]")
 	bot.telemetry_event("deliver_item", list("item" = "[thing]", "area" = get_area_name(who, TRUE)))
 	bot_tally("things delivered by hand")
+	bot_set_aside(thing, who)
+	who.bot_brain?.order_ready(H, thing) //bot_loans.dm: busy just now, it has it once it's free
 	// A bot that asked for food gets on with eating it (goals/eat_and_drink.dm)
 	if(istype(thing, /obj/item/reagent_containers/food/snacks) && who.bot_brain && who.bot_brain.state == BOT_STATE_WANDER && !who.bot_brain.current_goal)
 		var/datum/bot_goal/have_meal/M = new

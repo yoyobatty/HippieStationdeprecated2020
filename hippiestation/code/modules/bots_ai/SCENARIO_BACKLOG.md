@@ -174,3 +174,28 @@ back, as it should. The suspect is shut in out of sight now, and all three pass.
 - guarding what the kill planner goes for (the toxins lab while a bomb's made, the crowd rooms)
 - lockdowns and the AI bolting a killer in
 - vigilantes ambushing together rather than one at a time
+
+## 8. A station full of regulars (crew night, 2026-12-20)
+**Code:** `foundation/another_way.dm` (another way to do a job), `foundation/spare_cell.dm`, `bot_loans.dm`, `bot_promises.dm`, `bot_accusations.dm`,
+`goals/walk_in_clinic.dm`, `goals/hallway_stall.dm`, `foundation/lanes.dm`, `loose_weapons.dm`, `false_lead.dm`, `officer_down.dm`, `drag_clear.dm`.
+The user's test for it: "That's clever. I wouldn't have thought of doing that myself."
+
+| Group of scenarios | File | What it covers |
+|---|---|---|
+| `improvise:` | `gym/scenarios_crew_improvise.dm` | being let in, a card from the HoP, making, printing or borrowing a tool, stand-ins in surgery |
+| `project:` | `gym/scenarios_crew_projects.dm` | a doctor puts a sleeper up where people get hurt, an Assistant sells what people asked for |
+| `crew fights:` | `gym/scenarios_crew_fights.dm` | no shots through people, loose guns, arrests with no cuffs, a traitor's false call |
+| `crew social:` | `gym/scenarios_crew_social.dm` | meetings, lends, orders, accusations and grudges, with a player in most of them |
+| `together:` | `gym/scenarios_crew_together.dm` | what those do to each other, the spare cell, two locked doors in a row |
+| `holdout:`, `crew holdout:` | in those files | written after the work and kept back |
+
+The combined challenge (Medbay's power, a fight, the engineer hurt, the spares gone) runs in a Bot Shift with `crew-challenge=hard`, or `hard-help`
+for somebody leaving a cell about. `tools/bot_gym/crew_challenge.py` reads it.
+
+**Still to cover:**
+- a person in any of it: every player line so far is a stand-in saying the exact words
+- going back to a job that was put aside, which has only happened in the gym
+- pulling somebody clear of a fight, which has never happened in a shift
+- the Chemist's spare pills left beside a sleeper a doctor has put up
+- officers answering a shout by two different doors
+- moving the work to the bot (the patient, the machine) when the bot can't get to the work

@@ -16,6 +16,19 @@ Read this first if a bot says something odd, repeats itself, won't answer, or st
   answer it says so, or asks what they meant.
 - **Talking to each other.** Two bots with a minute to spare make small talk, or a short conversation (a joke, a grumble, shop talk,
   gossip, "bar after this?"). A person can put a word in.
+- **Promises.** A meeting, a favour, something lent or borrowed and an order of food are each held on to (`bot_promises.dm`): with whom,
+  where, by when, and what came of it. A bot finishes what it's on first, goes, waits about two minutes, asks on the radio where they
+  are, waits longer if it's told why, and gives up if they never show. Whoever never came is refused next time until they say sorry. A
+  player can ask along ("Sam, fancy a drink in the bar?"), move it ("make it the library instead"), join in ("mind if I join you?") or
+  call it off ("can't make it, sorry").
+- **Lending.** Somebody short of a tool asks the radio, somebody who can spare one lends it, and it goes back (`bot_loans.dm`). A careless
+  borrower has to be asked. One that keeps it isn't lent anything again. An offer made to a bot that's busy is held for three minutes.
+- **Food orders.** The cook brings a dish over to whoever radioed for it. If there's no way in to them it goes back on the kitchen counter,
+  the cook says so on the radio, and it's kept for them for six minutes. Whoever ordered it asks after it if it's late.
+- **Accusations.** "Max is a traitor!" sends one officer to ask Max for a look in the bag (`bot_accusations.dm`). Whoever saw something
+  speaks up, a friend stood by Max warns them, and Max might hide the emag in a locker first. The officer counts people who'd know, not
+  how often it's been said. A clean bag costs the accuser their word the next time. Two people who saw the killing is enough for the brig
+  without anything in the bag. An officer who's told by a crewmate goes and asks as well.
 - **Calls and favours.** "Medic to the bar", "janitor, spill in the hallway", "can somebody let me out": whoever's trade it is takes it and
   comes. Bots call for each other the same way.
 - **Departments helping each other.** Anybody short of something that comes in a crate asks Cargo, Cargo orders it and sends it by MULE
@@ -41,6 +54,9 @@ Read this first if a bot says something odd, repeats itself, won't answer, or st
 | `bot_conversation.dm` | Moods, reactions to announcements, insults and arguments, "who's the Captain", status and roll-call answers |
 | `bot_asks.dm` | Job titles called as names, "wait", what a prisoner is in for, the HoP's access requests, pleas when arrested, accusations |
 | `bot_favours.dm` | Favours: show me the way, bring me, wait here, call Security, go away |
+| `bot_promises.dm` | Promises: what was agreed with whom and what came of it; meetings from start to finish; a favour seen through |
+| `bot_loans.dm` | Things lent and given back; food orders from the ordering side |
+| `bot_accusations.dm` | An accusation looked into: the officer, the accused, the witnesses, and whose word counts after |
 | `bot_banter.dm` | Jokes, flirting, arguing, favourites, who it likes |
 | `bot_talk_more.dm` | Answers to what the user said that got nothing: truce, healing, "give me back my PDA", explosions heard, a hole in the hull |
 | `bot_threads.dm` | Conversations between two bots (a script worked out at the start, said a line at a time) |

@@ -479,7 +479,7 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 	// rest of the shift with no ID, trying for an R&D console it had no way into 13 times (Bot Shift fin1205c run1, Devon Whitfield).
 	if(bot_card_spoken_for(I, owner))
 		return FALSE
-	if(bot_served_at_bar(I))
+	if(bot_served_at_bar(I) || bot_set_aside_for_another(I, owner)) //bot_loans.dm
 		return FALSE
 	return would_take_on_a_stroll(I)
 
@@ -630,6 +630,8 @@ GLOBAL_LIST_INIT(bot_useful_items, typecacheof(list(
 		bot_log_verbose(src, "try_pickup_target: moved out of reach of [I] before picking it up")
 		return FALSE
 	if(wait_for_grip() && (QDELETED(I) || QDELETED(owner) || on_another(I) || get_dist(owner, get_turf(I)) > 1)) //down: up first
+		return FALSE
+	if(GLOB.bot_stall_goods[I] && !pays_at_stall(I, wanted)) //goals/hallway_stall.dm
 		return FALSE
 	owner.face_atom(get_turf(I)) //a player's click always turns them toward what they click
 	var/held_before = held_item_count()
@@ -2441,6 +2443,9 @@ GLOBAL_LIST_INIT(bot_single_copy_tools, list(
 	var/datum/bot_goal/parked = suspended_goal
 	if(assign_goal(sub_goal))
 		bot_log(src, "need something for [suspended_name] - going to fetch it")
+		return TRUE
+	// None to be had: some other way of coming by one, with the goal still parked (foundation/another_way.dm)
+	if(!current_goal && state == BOT_STATE_WANDER && suspended_goal == parked && another_way_to_item(sub_goal, parked))
 		return TRUE
 
 	// Couldn't even find something to go after - put things back exactly as they were.

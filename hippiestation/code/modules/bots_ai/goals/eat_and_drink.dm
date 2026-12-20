@@ -109,7 +109,7 @@ GLOBAL_LIST_INIT(bot_ethereal_food, typecacheof(list(
 
 /datum/bot_brain/proc/carried_food()
 	for(var/obj/item/reagent_containers/food/snacks/F in owner.GetAllContents())
-		if(is_edible_now(F))
+		if(is_edible_now(F) && !bot_set_aside_for_another(F, owner)) //a cook with a meal to take to somebody had it itself on the way
 			return F
 	return null
 
@@ -118,7 +118,7 @@ GLOBAL_LIST_INIT(bot_ethereal_food, typecacheof(list(
 	var/obj/item/best
 	var/best_dist
 	for(var/obj/item/reagent_containers/food/snacks/F as anything in bot_instances_of(/obj/item/reagent_containers/food/snacks))
-		if(!isturf(F.loc) || F.z != owner.z || !is_edible_now(F) || !(locate(/obj/structure/table) in F.loc))
+		if(!isturf(F.loc) || F.z != owner.z || !is_edible_now(F) || !(locate(/obj/structure/table) in F.loc) || bot_set_aside_for_another(F, owner))
 			continue
 		var/dist = get_dist(owner, F)
 		if(dist > BOT_MEAL_REACH || (best && dist >= best_dist) || LAZYACCESS(kitchen_blocked, F.loc) > world.time)
@@ -235,6 +235,9 @@ GLOBAL_LIST_INIT(bot_ethereal_food, typecacheof(list(
 	var/obj/structure/table/T = find_serving_table()
 	if(!T || get_dist(owner, T) < 30)
 		return FALSE
+	// Security won't stop to eat with a nanosuit loose, and the plate sat there going cold
+	if(is_security_job() && suit_at_large())
+		return FALSE
 	return call_for(/datum/bot_request_kind/food_order, pick("Kitchen, could you send something to eat over to [get_area_name(owner, TRUE)]?", "Cook, any chance of a meal brought up to [get_area_name(owner, TRUE)]? I can't get away.", "Kitchen, I'm starving in [get_area_name(owner, TRUE)]. Anything going?"))
 
 /// Somebody at work a long way from the bar, with a bartender on shift: a drink asked for over the radio, to be brought over, a third of
@@ -270,8 +273,8 @@ GLOBAL_LIST_INIT(bot_ethereal_food, typecacheof(list(
 	var/mouth_stays_covered = FALSE
 
 /datum/bot_goal/have_meal/resolve_target(datum/bot_brain/bot)
-	if(given && !QDELETED(given) && isturf(given.loc) && get_dist(bot.owner, given) <= 2)
-		target = given //brought over to it (goals/assistant_lathe.dm deliver_item)
+	if(given && !QDELETED(given) && isturf(given.loc) && (get_dist(bot.owner, given) <= 2 || bot.can_walk_lawfully_to(given)))
+		target = given //brought over to it (goals/assistant_lathe.dm deliver_item), or left for it on the counter (bot_loans.dm)
 		return
 	food = bot.carried_food()
 	if(food)
@@ -477,12 +480,19 @@ GLOBAL_LIST_INIT(bot_ethereal_food, typecacheof(list(
 			bot_log(bot, "don't feel like any more junk food - something proper next time")
 		return FALSE //wouldn't go down (too full, sick of junk food, or something over the mouth)
 	bites++
+	// The last bite takes the food with it. The minute's clear-out (forget_deleted()) used to drop the meal here as "what it was after is gone",
+	// eaten and never counted.
+	if(QDELETED(food) && istype(bot.current_goal, /datum/bot_goal/have_meal))
+		bot.current_goal.target = null
 	wait_for = rand(6, 14) //chewing
 	return TRUE
 
 /datum/bot_step/paced/eat_food/finish(datum/bot_brain/bot)
 	if(bites)
 		bot.meals_eaten++
+		var/datum/bot_goal/have_meal/meal = bot.current_goal
+		if(istype(meal) && meal.given)
+			bot.had_its_order() //bot_loans.dm
 		// What it ate takes a few minutes to count (15 nutrition a unit, 0.4u a tick): not straight back for another.
 		bot.meal_retry_time = world.time + (bot.is_hungry() ? 45 SECONDS : 2 MINUTES)
 	// What's left of it goes back in a pocket for later rather than being carried about in the hand.
