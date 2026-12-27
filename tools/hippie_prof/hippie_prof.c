@@ -13,14 +13,14 @@
  * the next hooked frame below it returns, which puts it back, or the next server tick, which starts it from 0.
  *
  * Where exec_proc, server_tick, send_maps and the string, misc and proc tables are in byondcore.dll comes from byond-tracy
- * (BSD, (c) 2022 anon; ParadiseSS13 fork's offsets/windows.h) for 516.1666; for 516.1688 and 516.1689 they were found from
- * 1666's by matching code (tools/hippie_prof/find_offsets.py). An unknown build is refused, not guessed at.
+ * (BSD, (c) 2022 anon; ParadiseSS13 fork's offsets/windows.h) for 516.1666; for 516.1688, 516.1689 and 516.1694 they were found
+ * by matching code with a known build's (tools/hippie_prof/find_offsets.py). An unknown build is refused, not guessed at.
  *
  * The last ~16 s of whole stacks are kept as well (the 32 frames nearest the top of each), so a spike can be put down to
  * what called what, not just the proc it ended in: stacks <ms> [count].
  *
  * Exports (call_ext string procs): start, stop, dump [clear], recent <ms>, stacks <ms> [count], status, blackbox [dir] (the crash
- * black box), census [top] and refs <ref> [max] (BYOND's own object tables, 516.1689 only), each in its section. Results are JSON.
+ * black box), census [top] and refs <ref> [max] (BYOND's own object tables, 516.1689 and 516.1694), each in its section. Results are JSON.
  * Build: tools/hippie_prof/build.bat (32-bit, like BYOND).
  */
 #define WIN32_LEAN_AND_MEAN
@@ -65,6 +65,7 @@ static const struct build_offsets known_builds[] = {
 	{1666, 0x0042CA18, 0x0042CA1C, 0x0042CA2C, 0x0042CA30, 0x0042CA3C, 0x0042CA40, 0x001C002C, 0x0013D6D0, 0x002287E0, 0x001DA860, 0x00050606},
 	{1688, 0x00430BF0, 0x00430BF4, 0x00430C00, 0x00430C04, 0x00430C10, 0x00430C14, 0x001C002C, 0x0013E750, 0x00229950, 0x001DB7B0, 0x00050606},
 	{1689, 0x00431BF0, 0x00431BF4, 0x00431C00, 0x00431C04, 0x00431C10, 0x00431C14, 0x001C002C, 0x0013E9F0, 0x00229CA0, 0x001DBA90, 0x00050606},
+	{1694, 0x00431C30, 0x00431C34, 0x00431C40, 0x00431C44, 0x00431C50, 0x00431C54, 0x001C002C, 0x0013F060, 0x0022A2D0, 0x001DC160, 0x00050606},
 };
 
 /* what BYOND has, once found */
@@ -1060,6 +1061,7 @@ EXPORT const char *blackbox(int n, char **v) {
 struct census_build { int build; unsigned datums, objs, mobs, lists, areas, images, clients, types, globals, global_count; };
 static const struct census_build census_builds[] = {
 	{1689, 0x431BB0, 0x431BA0, 0x431B98, 0x431CB4, 0x431BA8, 0x431B64, 0x4304C4, 0x431BC8, 0x431C9C, 0x431CA4},
+	{1694, 0x431BF0, 0x431BE0, 0x431BD8, 0x431CF0, 0x431BE8, 0x431BA4, 0x430504, 0x431C08, 0x431CDC, 0x431CE4}, /* same layouts: census_check passed, 2026-12-26 */
 };
 #define TYPE_RECORD 0x98
 enum { KIND_DATUM, KIND_OBJ, KIND_MOB, KIND_AREA, KIND_IMAGE, KINDS_WITH_VARS };

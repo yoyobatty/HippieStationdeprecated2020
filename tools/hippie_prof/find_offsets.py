@@ -1,7 +1,9 @@
-"""Find byondcore.dll addresses for a BYOND build from a build whose addresses are known (byond-tracy's table, 516.1666).
+"""Find byondcore.dll addresses for a BYOND build from a build whose addresses are known (a row in hippie_prof.c's tables).
 
-Usage: python find_offsets.py <known build's byondcore.dll (516.1666)> <new build's byondcore.dll>
-Prints a row for known_builds[] in hippie_prof.c. Check each function by more than its first bytes: exec_proc in 1688 and 1689
+Usage: python find_offsets.py <known build's byondcore.dll> <new build's byondcore.dll>
+Prints a row for known_builds[] in hippie_prof.c, and one for census_builds[] when the known build has one. The nearest known build
+matches best. Give it the known build twice first: it has to print that build's own rows. The census rows are only where the tables
+are, not how their records look: run census_check/census_check.py on the new build before keeping one. Check each function by more than its first bytes: exec_proc in 1688 and 1689
 matched 10 places on its prologue and was told apart by its unusually large stack frame (sub esp, 0x918; 0x968 in 1666). When no
 length of prologue matches just once, the candidates are listed with their stack frames, and the one nearest the known build's
 frame is taken if it's the only one within 0x100 of it.
@@ -10,18 +12,24 @@ Functions: the known build's first bytes, with call/jump targets and relocated a
 build. Globals: every place the known build's code names the global's address (from its relocation table), the same code
 found in the new build, and the address it names there read off.
 """
+import os
 import re
 import struct
 import sys
 from collections import Counter
 
 OLD_DLL, NEW_DLL = sys.argv[1], sys.argv[2]
-# byond-tracy's offsets for 516.1666: strings, strings_len, miscs, miscs_len, procdefs, procdefs_len, procdef, exec_proc,
-# server_tick, send_maps, prologue
-OLD = dict(strings=0x0042CA18, strings_len=0x0042CA1C, miscs=0x0042CA2C, miscs_len=0x0042CA30, procdefs=0x0042CA3C,
-           procdefs_len=0x0042CA40, exec_proc=0x0013D6D0, server_tick=0x002287E0, send_maps=0x001DA860)
 FUNCS = ['exec_proc', 'server_tick', 'send_maps']
 GLOBALS = ['strings', 'strings_len', 'miscs', 'miscs_len', 'procdefs', 'procdefs_len']
+CENSUS = ['datums', 'objs', 'mobs', 'lists', 'areas', 'images', 'clients', 'types', 'globals', 'global_count']
+
+
+def known_rows(table):
+    """{build: [its other columns]} of one of hippie_prof.c's tables"""
+    source = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hippie_prof.c'), encoding='utf-8').read()
+    body = re.search(re.escape(table) + r'\[\] = \{(.*?)\n\};', source, re.DOTALL).group(1)
+    rows = [[int(v, 0) for v in row.split(',')] for row in re.findall(r'\{([^}]*)\}', body)]
+    return {row[0]: row[1:] for row in rows}
 
 
 class PE:
@@ -52,6 +60,11 @@ class PE:
                 if ent >> 12 == 3:
                     self.relocs.add(page + (ent & 0xFFF))
             p += size
+
+    def build(self):
+        """1694 for 5.0.516.1694, from the version resource"""
+        at = self.b.index(struct.pack('<I', 0xFEEF04BD))
+        return struct.unpack_from('<I', self.b, at + 12)[0] & 0xFFFF
 
     def rva2off(self, rva):
         for name, va, vsize, rptr, rsize in self.secs:
@@ -143,7 +156,13 @@ def find_global(old, new, rva):
 
 
 old, new = PE(OLD_DLL), PE(NEW_DLL)
-print(f'old base {old.base:#x}, {len(old.relocs)} relocs; new base {new.base:#x}, {len(new.relocs)} relocs')
+known, census = known_rows('known_builds'), known_rows('census_builds')
+if old.build() not in known:
+    sys.exit(f'{OLD_DLL} is build {old.build()}: known_builds[] only has {sorted(known)}')
+OLD = dict(zip(GLOBALS + ['procdef_desc'] + FUNCS + ['prologues'], known[old.build()]))
+if old.build() in census:
+    OLD.update(zip(CENSUS, census[old.build()]))
+print(f'{old.build()} -> {new.build()}: old base {old.base:#x}, {len(old.relocs)} relocs; new base {new.base:#x}, {len(new.relocs)} relocs')
 found = {}
 for f in FUNCS:
     rva, length, nwild = find_func(old, new, OLD[f])
@@ -152,10 +171,17 @@ for f in FUNCS:
     if rva:
         print('   old start', old.b[old.rva2off(OLD[f]):old.rva2off(OLD[f]) + 12].hex(' '))
         print('   new start', new.b[new.rva2off(rva):new.rva2off(rva) + 12].hex(' '))
-for g in GLOBALS:
+for g in GLOBALS + [g for g in CENSUS if g in OLD]:
     votes, nsites = find_global(old, new, OLD[g])
     best = votes.most_common(3)
     found[g] = best[0][0] if best else None
     print(f'{g:13} old {OLD[g]:#010x} -> votes {[(hex(v), n) for v, n in best]} from {nsites} code sites')
-print('table: {' + ', '.join(f'0x{found[k]:08X}' if found.get(k) is not None else 'None' for k in GLOBALS) + ', 0x001C002C, ' +
-      ', '.join(f'0x{found[k]:08X}' if found.get(k) else 'None' for k in FUNCS) + ', 0x00050606}')
+
+
+def row(names, digits):
+    return ', '.join(f'0x{found[k]:0{digits}X}' if found.get(k) else 'None' for k in names)
+
+
+print(f"known_builds: {{{new.build()}, {row(GLOBALS, 8)}, 0x{OLD['procdef_desc']:08X}, {row(FUNCS, 8)}, 0x{OLD['prologues']:08X}}},")
+if 'datums' in OLD:
+    print(f'census_builds: {{{new.build()}, {row(CENSUS, 6)}}},')

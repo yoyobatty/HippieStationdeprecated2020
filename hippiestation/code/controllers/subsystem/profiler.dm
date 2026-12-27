@@ -4,7 +4,7 @@
 // First choice: hippie_prof.dll (tools/hippie_prof), our own. A hook on byondcore's exec_proc keeps a shadow stack of proc ids
 // and a thread of its own samples it every millisecond: +3 ns a proc call (516.1688, 117 -> 120 ns), on all round, every proc
 // counted; and it keeps the last ~65 s of samples, so a freeze is put down to the proc that held the server. It knows the BYOND
-// builds whose insides it has the addresses for (516.1666, 516.1688, 516.1689) and refuses any other.
+// builds whose insides it has the addresses for (516.1666, 516.1688, 516.1689, 516.1694) and refuses any other.
 // -params "prof-lib=<path to a .dll>" loads another build of it (one being tried out while running servers have hippie_prof.dll open).
 //
 // Otherwise BYOND's own, world.Profile, which adds ~255 ns to every proc call while it's on (a call 110 -> 365 ns; loops
@@ -43,7 +43,7 @@ GLOBAL_PROTECT(hippie_blackbox)
 		return list("armed" = 0, "stack" = "off: [E.name]")
 	return islist(answer) ? answer : list("armed" = 0, "stack" = "off: no answer")
 
-/// How many things there are of each type, read from BYOND's own tables by hippie_prof.dll (2026-12-02; BYOND 516.1689 only):
+/// How many things there are of each type, read from BYOND's own tables by hippie_prof.dll (2026-12-02; BYOND 516.1689 and 516.1694):
 /// list("ms", "datum", "obj", "mob", "list", "list_elements", "image", "area", "client", "types" = list(list("/path", count, the newest one's ef), ...)),
 /// the top `top` types; list("error" = ...) on another build. About 1 ms with 300,000 datums: a for(var/datum/D) loop takes seconds.
 /proc/hippie_census(top = 100)
@@ -75,7 +75,7 @@ GLOBAL_PROTECT(hippie_blackbox)
 		. += list(list(best, was[best] || 0, grown[best]))
 		grown -= best
 
-/// Everything that holds `thing`, read from BYOND's own tables by hippie_prof.dll (2026-12-02; BYOND 516.1689 only): vars of datums,
+/// Everything that holds `thing`, read from BYOND's own tables by hippie_prof.dll (2026-12-02; BYOND 516.1689 and 516.1694): vars of datums,
 /// objs, mobs, areas and images, list elements, keys and values, globals. A list holding it is followed one step ("held_by"); a list nothing
 /// holds is held by a proc's locals (a sleeping proc, the proc that made it), walk(), or BYOND itself. ~7 ms with 300,000 datums.
 /// list("ms", "hits" = list(list("how" = "var", "by" = "\[0x...\]", "type", "var"), list("how" = "element", "by", "index",
