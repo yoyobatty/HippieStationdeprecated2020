@@ -2311,6 +2311,9 @@ def waste_bank(m, groups, tops, roots, notes):
 # vents and scrubbers the air pass had to leave out (no pipe could reach them): written beside the map as
 # <name>.air.json for the gate (station/v6_gate.py "vents all piped": none)
 LEFT_OUT = {}
+SCRUB_MIN = 12      # a sealed room this big gets a scrubber of its own when it has none
+MAINT_AIR = os.environ.get("GEN_MAINT_AIR", "0") != "0"   # 1: maintenance keeps its vents and scrubbers (before 2026-12-07)
+CARD_V = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
 def air(m, log):
@@ -2324,7 +2327,10 @@ def air(m, log):
             # the chamber's scrubbers feed it (Engineering review 5: stripping them left the loop with no way out)
             if "/visible" in o.path or t.apath.startswith("/area/engine/supermatter"):
                 continue
-            if "vent_pump" in o.path or "vent_scrubber" in o.path:
+            if ("vent_pump" in o.path or "vent_scrubber" in o.path) and (MAINT_AIR or not t.apath.startswith(
+                    "/area/maintenance") or t.apath.startswith("/area/maintenance/disposal")):
+                # (the user 2026-12-07, rmd session f1_c80_s1: "maintenance also normally doesn't get vents and
+                # scrubbers"; the incinerator and disposal rooms keep theirs) a maint vent is taken up with its pipe
                 vents[cls].append((x, y))
             t.objs.remove(o)
     unreached = {}
@@ -2333,25 +2339,55 @@ def air(m, log):
     # must refill (Security review 4: eleven sealed rooms had none)
     have = set(vents["supply"])
     every = set(vents["supply"]) | set(vents["scrubbers"])
-    added = 0
+    added = added_s = 0
     for g in regions(m):
         t0 = m.get(*next(iter(g)))
+        # a gas chamber is all gas or vacuum floor (engine/n2, engine/vacuum...) and a slime pen small and of reinforced
+        # floor (Meta 2 of 9 pens with a vent, Delta 0 of 7); a bigger room of reinforced floor is still a room (crew
+        # 80 seed 1's experimentation lab had no vent, 2026-12-06)
         if len(g) < 3 or t0.apath.startswith(("/area/maintenance", "/area/hallway", "/area/space", "/area/solar",
                                                "/area/shuttle", "/area/engine/supermatter", "/area/science/mixing/chamber",
                                                "/area/science/server", "/area/ai_monitored/turret_protected/ai",
-                                               "/area/science/mixing")) \
-                or t0.tpath.startswith("/turf/open/floor/engine") or any(p in have for p in g):
+                                               "/area/science/mixing", "/area/science/test_area")) or 2 * sum(
+                    1 for p in g if m.get(*p).tpath.startswith("/turf/open/floor/engine/")
+                    and not m.get(*p).tpath.startswith("/turf/open/floor/engine/cult")) > len(g) or (
+                    len(g) < SCRUB_MIN and 2 * sum(1 for p in g if m.get(*p).tpath.startswith("/turf/open/floor/engine")) > len(g)):
             continue
-        free = [p for p in g if not kit.dense(m.get(*p).objs) and not atmos.atoms(m.get(*p)) and not m.get(*p).objs
-                and p not in every]
-        if free:
-            cx_ = sum(p[0] for p in g) / len(g)
-            cy_ = sum(p[1] for p in g) / len(g)
+        # floor decals don't take a tile (the rooms' copied human floors carry them, 2026-12-06); a vent or scrubber
+        # of any layer already in the room counts (a copied cooling loop's siphon got a supply vent beside it), and
+        # none goes beside one
+        ventish = {p for p in g if any("vent_pump" in o.path or "vent_scrubber" in o.path for o in m.get(*p).objs)}
+        near_v = lambda p: any((p[0] + dx, p[1] + dy) in ventish for dx, dy in CARD_V)  # noqa: E731
+        free = [p for p in g if not kit.dense(m.get(*p).objs) and not atmos.atoms(m.get(*p)) and not [
+            o for o in m.get(*p).objs if not o.path.startswith(("/obj/effect/turf_decal", "/obj/effect/decal"))]
+                and p not in every and not near_v(p)]
+        cx_ = sum(p[0] for p in g) / len(g)
+        cy_ = sum(p[1] for p in g) / len(g)
+        v = next((p for p in sorted(g) if p in have or (p in ventish and any(
+            "vent_pump" in o.path for o in m.get(*p).objs))), None)
+        if v is None and free:
             v = min(free, key=lambda p: ((p[0] - cx_) ** 2 + (p[1] - cy_) ** 2, p))
             vents["supply"].append(v)
+            every.add(v)
+            ventish.add(v)
             added += 1
-    if added:
-        log("air: %d sealed rooms given their own vent" % added)
+        # and a scrubber 2-3 tiles off its vent: Meta has one in 118 of its 136 rooms of 12+ tiles, crew 80 seed 1
+        # had 16 of 110 (only the copied stock rooms brought theirs), so smoke and bad air never cleared
+        if v is not None and len(g) >= SCRUB_MIN and not any(
+                "vent_scrubber" in o.path for p in g for o in m.get(*p).objs) and not any(p in vents["scrubbers"] for p in g):
+            opts = [p for p in free if p not in every and not near_v(p)]
+            if not opts and os.environ.get("FN_KIT2", "0") != "0":
+                # no bare tile: one with loose items or wall pieces on it, never a dense piece or other pipework (t6
+                # crew 80 seed 1's explab had no bare tile when the air went in and kept no scrubber, 2026-12-06)
+                opts = [p for p in g if not kit.dense(m.get(*p).objs) and not atmos.atoms(m.get(*p))
+                        and p not in every and not near_v(p)]
+            if opts:
+                s_ = min(opts, key=lambda p: (abs(math.hypot(p[0] - v[0], p[1] - v[1]) - 2.5), p))
+                vents["scrubbers"].append(s_)
+                every.add(s_)
+                added_s += 1
+    if added or added_s:
+        log("air: %d sealed rooms given their own vent, %d their own scrubber" % (added, added_s))
     # a vent never shares a tile with the room's own pipework, a connector or a console (Engineering review 5: vents
     # on the connector row): it moves to the nearest free floor of its room
     moved = 0
@@ -2529,7 +2565,7 @@ def disposal_exit(m, near):
     beyond and space past that, the nearest such run to `near`. Returns (outlet tile, throw dir) or None."""
     best = None
     for (x, y, z), t in m.tiles.items():
-        if not is_floor(t) or not t.apath.startswith("/area/maintenance") or kit.dense(t.objs):
+        if not is_floor(t) or not t.apath.startswith("/area/maintenance") or kit.dense(t.objs)                 or t.has("/obj/machinery/door"):
             continue
         for d in CARD:
             drv, wall, sp = nb((x, y), d), nb(nb((x, y), d), d), nb(nb(nb((x, y), d), d), d)
@@ -2625,7 +2661,10 @@ def bins(m, log):
                 used_w.add(nb((x, y), d if d in CARD else 2))
     for g in regions(m):
         t0 = m.get(*next(iter(g)))
+        # not the toxins test range: an asteroid off the station, no disposal line reaches it (the hub builds' bin
+        # there had no trunk, boot check 2026-12-05; no stock map has one)
         if len(g) < 20 or t0.apath in ABANDONED or t0.apath == "/area/library/lounge" or not t0.apath.startswith(BIN_AREAS) \
+                or t0.apath.startswith("/area/science/test_area") \
                 or any(m.get(*q).has("/obj/machinery/disposal") for q in g):
             continue
         # cable and pipe lie under the floor: stock bins stand on them (Meta 4/3, Delta 7/12, Hippie 3/2 of ~60), never
@@ -2672,13 +2711,13 @@ def disposals(m, log):
         return
     root, throw = ex
     drv, wall = nb(root, throw), nb(nb(root, throw), throw)
-    for p in (root, drv):
-        t = m.get(*p)
-        t.area = dmm.Atom("/area/maintenance/disposal")
+    # the exit stays in the maint area it stands in, whose APC powers the mass driver: as an area of its own made
+    # after the power pass it had no APC, and its driver never threw (crew 40 seed 2, 2026-12-05)
+    area = m.get(*root).apath
     m.get(*drv).objs.append(dmm.Atom("/obj/machinery/mass_driver", [("dir", str(throw)), ("id", '"trashdriver"')]))
     m.set(wall[0], wall[1], dmm.Tile([dmm.Atom("/obj/machinery/door/poddoor", [("id", '"trashdriver"'),
                                                                                ("name", '"Disposal Exit Vent"')])],
-                                     dmm.Atom("/turf/open/floor/plating"), dmm.Atom("/area/maintenance/disposal")))
+                                     dmm.Atom("/turf/open/floor/plating"), dmm.Atom(area)))
     # the driver's button on a side wall of the outlet tile
     for s in CARD:
         if s in (throw, OPP[throw]) or not m.get(*nb(root, s)).tpath.startswith("/turf/closed"):

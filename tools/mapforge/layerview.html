@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<!-- The layer viewer page (tools/mapforge/layerview.py copies it next to each map's data.js and layer PNGs). -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>layer view</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14161b; color: #d8dbe2; font: 13px "Segoe UI", Arial, sans-serif; }
+  #side { position: absolute; left: 0; top: 0; bottom: 0; width: 310px; overflow-y: auto; background: #1c1f26;
+          border-right: 1px solid #2c303a; padding: 10px 12px; box-sizing: border-box; }
+  #view { position: absolute; left: 310px; top: 0; right: 0; bottom: 0; overflow: hidden; cursor: grab; }
+  #view.drag { cursor: grabbing; }
+  #stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  #stage img { position: absolute; left: 0; top: 0; user-select: none; -webkit-user-drag: none; pointer-events: none; }
+  #stage img.px { image-rendering: pixelated; }
+  #hl { position: absolute; border: 2px solid #ff0; box-sizing: border-box; pointer-events: none; display: none; }
+  h1 { font-size: 15px; margin: 0 0 2px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #8b92a3; margin: 14px 0 4px; }
+  .sub { color: #8b92a3; font-size: 11px; }
+  .row { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+  .row label { flex: 1; cursor: pointer; }
+  .row input[type=range] { width: 70px; }
+  #info { position: absolute; right: 8px; bottom: 8px; max-width: 560px; background: rgba(20,22,27,.92);
+          border: 1px solid #2c303a; padding: 6px 8px; font: 12px Consolas, monospace; white-space: pre-wrap; pointer-events: none; }
+  #faults div { cursor: pointer; padding: 1px 2px; font-size: 12px; }
+  #faults div:hover { background: #2a2e38; }
+  .kind { font-weight: 600; margin-top: 6px; }
+  button { background: #2a2e38; color: #d8dbe2; border: 1px solid #3a3f4c; border-radius: 3px; padding: 2px 8px; cursor: pointer; }
+  #chart rect.cur { fill: #ffd34d; }
+  #passes div { font-size: 11px; cursor: pointer; padding: 0 2px; display: flex; gap: 4px; }
+  #passes div.cur { background: #3a3220; }
+  #passes span.n { color: #8b92a3; width: 52px; text-align: right; }
+  #passes span.bad { color: #ff7070; }
+  #passes span.good { color: #70e070; }
+</style>
+</head>
+<body>
+<div id="side">
+  <h1 id="title"></h1>
+  <div class="sub" id="meta"></div>
+  <h2>Layers</h2>
+  <div id="layers"></div>
+  <div id="tl" style="display:none">
+    <h2>Pass timeline</h2>
+    <div class="row"><input type="checkbox" id="tlon"><label for="tlon">show the map after pass:</label></div>
+    <div class="row"><button id="prev">&lt;</button><input type="range" id="frame" min="0" value="0" style="flex:1">
+      <button id="next">&gt;</button></div>
+    <div id="flabel" class="sub"></div>
+    <div class="row"><input type="checkbox" id="chg" checked><label for="chg">tiles this pass changed</label></div>
+    <div class="row"><input type="checkbox" id="ffl" checked><label for="ffl">faults after this pass</label></div>
+    <div class="row"><span class="sub">chart:</span><select id="metric"></select></div>
+    <svg id="chart" width="286" height="70"></svg>
+    <div id="passes"></div>
+  </div>
+  <h2>Faults</h2>
+  <div id="faults"></div>
+</div>
+<div id="view"><div id="stage"><div id="hl"></div></div><div id="info"></div></div>
+<script src="data.js"></script>
+<script>
+(function () {
+  const D = window.LV, UNIT = 16;
+  const view = document.getElementById('view'), stage = document.getElementById('stage');
+  const info = document.getElementById('info'), hl = document.getElementById('hl');
+  let zoom = 1, ox = 0, oy = 0;
+  document.getElementById('title').textContent = D.name;
+  document.getElementById('meta').textContent = D.map + '  ' + D.w + 'x' + D.h + '  made ' + D.made;
+  stage.style.width = D.w * UNIT + 'px'; stage.style.height = D.h * UNIT + 'px';
+  function apply() { stage.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + zoom + ')'; }
+  function fit() {
+    const r = view.getBoundingClientRect();
+    zoom = Math.min(r.width / (D.w * UNIT), r.height / (D.h * UNIT)) * 0.98;
+    ox = (r.width - D.w * UNIT * zoom) / 2; oy = (r.height - D.h * UNIT * zoom) / 2; apply();
+  }
+  // ---- layers
+  const imgs = {}, box = document.getElementById('layers');
+  let group = null;
+  function mkimg(src, px, w, h) {
+    const im = document.createElement('img'); im.src = src; if (px) im.className = 'px';
+    im.style.width = (w || D.w) * UNIT + 'px'; im.style.height = (h || D.h) * UNIT + 'px';
+    if (h && h !== D.h) im.style.top = (D.h - h) * UNIT + 'px';
+    stage.insertBefore(im, hl); return im;
+  }
+  D.layers.forEach(function (L) {
+    if (L.group !== group) { group = L.group; const g = document.createElement('div'); g.className = 'sub'; g.textContent = group; box.appendChild(g); }
+    const im = mkimg(L.src, L.pixelated); im.style.opacity = L.opacity; im.style.display = L.on ? '' : 'none';
+    imgs[L.key] = im;
+    const row = document.createElement('div'); row.className = 'row';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = L.on; cb.id = 'l_' + L.key;
+    cb.onchange = function () { im.style.display = cb.checked ? '' : 'none'; };
+    const lb = document.createElement('label'); lb.htmlFor = cb.id; lb.textContent = L.title;
+    const op = document.createElement('input'); op.type = 'range'; op.min = 0; op.max = 100; op.value = L.opacity * 100;
+    op.oninput = function () { im.style.opacity = op.value / 100; };
+    row.appendChild(cb); row.appendChild(lb); row.appendChild(op); box.appendChild(row);
+  });
+  // ---- pan and zoom
+  let drag = null;
+  view.addEventListener('mousedown', function (e) { drag = [e.clientX, e.clientY, ox, oy]; view.classList.add('drag'); });
+  window.addEventListener('mouseup', function () { drag = null; view.classList.remove('drag'); });
+  window.addEventListener('mousemove', function (e) {
+    if (drag) { ox = drag[2] + e.clientX - drag[0]; oy = drag[3] + e.clientY - drag[1]; apply(); }
+    hover(e);
+  });
+  view.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    const r = view.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const f = Math.exp(-e.deltaY * 0.0015), nz = Math.min(8, Math.max(0.05, zoom * f));
+    ox = mx - (mx - ox) * nz / zoom; oy = my - (my - oy) * nz / zoom; zoom = nz; apply();
+  }, { passive: false });
+  function tileAt(e) {
+    const r = view.getBoundingClientRect();
+    const sx = (e.clientX - r.left - ox) / zoom / UNIT, sy = (e.clientY - r.top - oy) / zoom / UNIT;
+    const col = Math.floor(sx), row = Math.floor(sy);
+    if (col < 0 || row < 0 || col >= D.w || row >= D.h) return null;
+    return [col, row];
+  }
+  function hover(e) {
+    if (e.target !== view && !view.contains(e.target)) return;
+    const t = tileAt(e);
+    if (!t) { info.style.display = 'none'; return; }
+    const x = t[0] + 1, y = D.h - t[1], b = D.bodies[D.grid[t[1]][t[0]]];
+    let s = 'x ' + x + '  y ' + y;
+    if (b) {
+      s += '\narea  ' + b[0] + '\nturf  ' + b[1];
+      b[2].forEach(function (o) { s += '\n  ' + o; });
+    }
+    const here = D.faults.filter(function (f) { return f.x === x && f.y === y; });
+    here.forEach(function (f) { s += '\nFAULT ' + f.kind + ': ' + f.text; });
+    if (tlOn()) s += '\n(contents are the final map\'s)';
+    info.textContent = s; info.style.display = '';
+  }
+  function goto(x, y) {
+    const r = view.getBoundingClientRect();
+    zoom = Math.max(zoom, 2.5);
+    ox = r.width / 2 - ((x - 0.5) * UNIT) * zoom; oy = r.height / 2 - ((D.h - y + 0.5) * UNIT) * zoom; apply();
+    hl.style.left = (x - 1) * UNIT - 4 + 'px'; hl.style.top = (D.h - y) * UNIT - 4 + 'px';
+    hl.style.width = hl.style.height = UNIT + 8 + 'px'; hl.style.display = '';
+  }
+  // ---- faults list
+  const fbox = document.getElementById('faults'), kinds = {};
+  D.faults.forEach(function (f) { (kinds[f.kind] = kinds[f.kind] || []).push(f); });
+  if (!D.faults.length) fbox.textContent = 'none';
+  Object.keys(kinds).sort().forEach(function (k) {
+    const h = document.createElement('div'); h.className = 'kind'; h.textContent = k + ' (' + kinds[k].length + ')';
+    const list = document.createElement('div'); list.style.display = 'none';
+    h.onclick = function () { list.style.display = list.style.display ? '' : 'none'; };
+    kinds[k].forEach(function (f) {
+      const d = document.createElement('div'); d.textContent = f.x + ',' + f.y + '  ' + f.text;
+      d.onclick = function () { goto(f.x, f.y); }; list.appendChild(d);
+    });
+    fbox.appendChild(h); fbox.appendChild(list);
+  });
+  // ---- timeline
+  const F = D.frames || [];
+  let fimg = null, cimg = null, xim = null;
+  function tlOn() { return F.length && document.getElementById('tlon').checked; }
+  if (F.length) {
+    document.getElementById('tl').style.display = '';
+    const sl = document.getElementById('frame'); sl.max = F.length - 1; sl.value = F.length - 1;
+    const metrics = {};
+    F.forEach(function (f) { Object.keys(f.counts).forEach(function (k) { metrics[k] = 1; }); });
+    metrics.changed = 1;
+    const sel = document.getElementById('metric');
+    Object.keys(metrics).forEach(function (k) { const o = document.createElement('option'); o.value = o.textContent = k; sel.appendChild(o); });
+    const pbox = document.getElementById('passes');
+    function val(f, k) { return k === 'changed' ? Math.max(0, f.changed) : (f.counts[k] || 0); }
+    function chart() {
+      const k = sel.value, svg = document.getElementById('chart'), mx = Math.max(1, Math.max.apply(null, F.map(function (f) { return val(f, k); })));
+      const bw = 286 / F.length; let s = '';
+      F.forEach(function (f, i) {
+        const h = 60 * val(f, k) / mx;
+        s += '<rect x="' + (i * bw + 1) + '" y="' + (64 - h) + '" width="' + Math.max(1, bw - 2) + '" height="' + h +
+             '" fill="#6c8cff"' + (i == sl.value ? ' class="cur"' : '') + '><title>' + f.label + ': ' + val(f, k) + '</title></rect>';
+      });
+      svg.innerHTML = s;
+      pbox.innerHTML = '';
+      F.forEach(function (f, i) {
+        const d = document.createElement('div'); if (i == sl.value) d.className = 'cur';
+        const prev = i ? val(F[i - 1], k) : val(f, k), v = val(f, k), dv = v - prev;
+        d.innerHTML = '<span class="n">' + v + '</span><span class="' + (k !== 'changed' && dv > 0 ? 'bad' : (dv < 0 ? 'good' : '')) +
+          '" style="width:34px">' + (i && dv ? (dv > 0 ? '+' : '') + dv : '') + '</span><span>' + i + ' ' + f.label + '</span>';
+        d.onclick = function () { sl.value = i; show(); }; pbox.appendChild(d);
+      });
+    }
+    function show() {
+      const f = F[sl.value], on = tlOn();
+      document.getElementById('flabel').textContent = 'pass ' + f.i + ': ' + f.label + '  (' + f.w + 'x' + f.h + ', ' +
+        (f.changed < 0 ? 'size changed' : f.changed + ' tiles changed') + ')';
+      if (fimg) { fimg.remove(); cimg.remove(); xim.remove(); fimg = cimg = xim = null; }
+      if (on) {
+        fimg = mkimg(f.plan, true, f.w, f.h); cimg = mkimg(f.changes, true, f.w, f.h); xim = mkimg(f.faults, true, f.w, f.h);
+        cimg.style.display = document.getElementById('chg').checked ? '' : 'none';
+        xim.style.display = document.getElementById('ffl').checked ? '' : 'none';
+      }
+      chart();
+    }
+    sl.oninput = show; sel.onchange = chart;
+    ['tlon', 'chg', 'ffl'].forEach(function (id) { document.getElementById(id).onchange = show; });
+    document.getElementById('prev').onclick = function () { sl.value = Math.max(0, sl.value - 1); show(); };
+    document.getElementById('next').onclick = function () { sl.value = Math.min(F.length - 1, +sl.value + 1); show(); };
+    window.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowLeft') document.getElementById('prev').click();
+      if (e.key === 'ArrowRight') document.getElementById('next').click();
+    });
+    show();
+  }
+  window.addEventListener('resize', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

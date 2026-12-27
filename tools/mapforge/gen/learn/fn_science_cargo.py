@@ -29,7 +29,7 @@ on a door front):
 import os
 import random
 import sys
-from collections import Counter
+from collections import Counter, deque
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -89,6 +89,50 @@ def _wall(t):
 
 def _dense(t):
     return t is not None and any(FN.is_dense(o) for o in t.objs)
+
+
+# what a portable machine may stand over: cables, hidden pipes, disposal pipes and floor markings (the mixing lab of
+# replay r10 of t6 crew 100 seed 7 had a cable or a scrubber pipe under every wall tile, and fix_mixing found no spot:
+# no portable scrubber, no freezer, T7; 2026-12-06)
+UNDER_FLOOR = ("/obj/structure/cable", "/obj/structure/disposalpipe", "/obj/effect/turf_decal", "/obj/effect/decal")
+# wall mounts nobody works at, which hang over the tile's wall side, and landmarks (an APC, alarms and cabinets stay clear)
+OVERHEAD = ("/obj/machinery/light", "/obj/machinery/camera", "/obj/structure/sign", "/obj/effect/landmark")
+
+
+def _squeeze_tiles(m, F):
+    """Tiles of F in a neck: the room 3 tiles wide or less across them (along x or along y), where a piece would
+    leave one tile to walk through. Empty while FN_KIT2 is off. Replay r10's freezer, its port and the tank dispenser
+    filled the 3-wide neck between the mixing lab's two halves (2026-12-06)."""
+    if os.environ.get("FN_KIT2", "0") == "0":
+        return set()
+    out = set()
+    for q in F:
+        for dx, dy in ((1, 0), (0, 1)):
+            n = 1
+            for sgn in (1, -1):
+                k = 1
+                while (q[0] + sgn * k * dx, q[1] + sgn * k * dy) in F and k < 4:
+                    k += 1
+                n += k - 1
+            if n <= 3:
+                out.add(q)
+                break
+    return out
+
+
+def _under_only(t):
+    return t is not None and os.environ.get("FN_KIT2", "0") != "0" and all(
+        o.path.startswith(UNDER_FLOOR + OVERHEAD) or (o.path.startswith("/obj/machinery/atmospherics/pipe") and "/hidden" in o.path)
+        for o in t.objs)
+
+
+def _hull_window(t):
+    """A window tile of the hull (a window spawner, or a grille under a window): the burn chamber's hull column may
+    stand on it as on wall, the stamp puts Box's own column there (t6 crew 80 seed 1's mixing lab had its hull side
+    glazed and took no chamber, 2026-12-06)."""
+    return t is not None and not _door(t) and any(o.path.startswith(("/obj/effect/spawner/structure/window",
+                                                                    "/obj/structure/window", "/obj/structure/grille"))
+                                                 for o in t.objs)
 
 
 def _opaque(t):
@@ -487,6 +531,13 @@ def prune_stubs(m, tiles, log=None):
                 a.path = a.path.replace("/manifold4w/", "/simple/").replace("/manifold/", "/simple/")
                 a.vars = [(k, v) for k, v in a.vars if k != "dir"] + [("dir", str(MASK_DIR[keep]))]
                 n += 1
+            elif "/manifold4w/" in a.path and bin(keep).count("1") == 3:
+                # a four-way that lost one side: the three-way manifold, its dir the side it lacks (tg
+                # pipe/manifold SetInitDirections); left as it was, the kill room's supply four-way had an open end
+                # (boot check, crew 80 seed 1, 2026-12-05)
+                a.path = a.path.replace("/manifold4w/", "/manifold/")
+                a.vars = [(k, v) for k, v in a.vars if k != "dir"] + [("dir", str(15 & ~keep))]
+                n += 1
     return n
 
 
@@ -834,6 +885,47 @@ def fix_explab(m, E, log):
     return 0
 
 
+def fix_explab_blast(m, E, log):
+    """E4 (FN_KIT3): blast doors over the explab's airlocks and their button on a wall beside the console, when the
+    room has none (stock 7 of 7 close the test chamber off: Meta's "telelab", Delta's "experimentor", 1-5 each). Ours
+    keeps the experimentor in the one room (t7 crew 80: a 7x4 explab with two airlocks and no blast door), so the room
+    is what shuts. Returns the number of pieces added."""
+    if os.environ.get("FN_KIT3", "0") == "0" or E is None or not E["exp"]:
+        return 0
+    F = E["F"]
+    doors = doors_of(m, F)
+    if any(o.path.startswith("/obj/machinery/door/poddoor") for p in F | doors for o in m.get(*p).objs):
+        return 0
+    locks = sorted(d for d in doors if m.get(*d).has("/obj/machinery/door/airlock"))
+    if not locks:
+        return 0
+    for d in locks:
+        m.get(*d).objs.append(dmm.Atom("/obj/machinery/door/poddoor/preopen", [("id", '"explab"'),
+                                                                              ("name", '"test chamber blast door"')]))
+    near = (E["con"] or E["exp"])[0]
+    fronts = {(d[0] + dx, d[1] + dy) for d in doors for dx, dy in N4}
+    best = None
+    for p in F:
+        t = m.get(*p)
+        for s, v in DIRV.items():
+            w = (p[0] + v[0], p[1] + v[1])
+            if not _wall(m.get(*w)) or p in fronts:
+                continue
+            if any(CO.mounted(o) and CO.mount_side(o) == s for o in t.objs):
+                continue
+            k = (abs(p[0] - near[0]) + abs(p[1] - near[1]), p, s)
+            if best is None or k < best:
+                best = k
+    if best is not None:
+        _, p, s = best
+        v = DIRV[s]
+        m.get(*p).objs.append(dmm.Atom("/obj/machinery/button/door", [
+            ("id", '"explab"'), ("name", '"Test Chamber Blast Doors"'), ("pixel_x", str(v[0] * 24)),
+            ("pixel_y", str(v[1] * 24)), ("req_access_txt", '"47"')]))
+    log("explab: blast doors over %d airlock(s)%s" % (len(locks), (", button at %d,%d" % best[1]) if best else ""))
+    return len(locks) + (1 if best else 0)
+
+
 def _sees_tile(m, a, b):
     """oview(3) from the experimentor: a line with nothing opaque between."""
     return any(not any(_opaque(m.get(*q)) for q in ln) for ln in (_line(a, b), _line(b, a)))
@@ -897,7 +989,8 @@ def _fits(m, mixing, side, w):
             return None
         if u == 0:
             o = m.get(q[0] + out[0], q[1] + out[1])
-            if not _wall(tq) or o is None or not (o.tpath.startswith("/turf/open/space") or (abs(v) == 2 and _wall(o))):
+            if not (_wall(tq) or _hull_window(tq)) or o is None or not (
+                    o.tpath.startswith("/turf/open/space") or (abs(v) == 2 and _wall(o))):
                 return None
             continue
         if t.tpath.startswith("/turf/open"):
@@ -908,6 +1001,165 @@ def _fits(m, mixing, side, w):
         lost += sum(1 for o_ in tq.objs if not o_.path.startswith(("/obj/structure/cable", "/obj/machinery/atmospherics/pipe",
                                                                      "/obj/effect")))
     return lost
+
+
+def _fits_out(m, mixing, side, w, s):
+    """FN_KIT3: Box's block with its hull column s tiles out past the lab's hull wall w (the station grows into the
+    space there): the cells past the old hull on bare space, the old hull's cells on its wall or window, the rest as
+    _fits. t7 crew 80's mixing lab was 7 tiles deep against the block's 8, so no site fit and toxins had no chamber
+    (2026-12-06). Returns the objects lost or None."""
+    k = HULL_K[side]
+    out = DIRV[side]
+    w2 = (w[0] + s * out[0], w[1] + s * out[1])
+    lost = 0
+    for (u, v), t in _box_block().items():
+        q = _block_pos(w2, k, u, v)
+        tq = m.get(*q)
+        if tq is None or _door(tq):
+            return None
+        if u < s:
+            if not tq.tpath.startswith("/turf/open/space") or any(
+                    not o_.path.startswith("/obj/structure/lattice") for o_ in tq.objs):
+                return None
+            if u == 0:
+                o = m.get(q[0] + out[0], q[1] + out[1])
+                if o is None or not o.tpath.startswith("/turf/open/space"):
+                    return None
+            continue
+        if u == s:
+            if not (_wall(tq) or _hull_window(tq)):
+                return None
+            continue
+        if t.tpath.startswith("/turf/open"):
+            # the lab's floor, or a wall inside the lab (every floor beside it the lab's: t7 crew 80's lab was a room
+            # and two nooks split by plain walls)
+            inner = _wall(tq) and all(
+                (n in mixing) for n in ((q[0] + dx, q[1] + dy) for dx, dy in N4)
+                if m.get(*n) is not None and m.get(*n).tpath.startswith("/turf/open")
+                and not m.get(*n).tpath.startswith("/turf/open/space"))
+            if q not in mixing and not inner:
+                return None
+        elif not (q in mixing or _wall(tq)):
+            return None
+        lost += sum(1 for o_ in tq.objs if not o_.path.startswith(("/obj/structure/cable", "/obj/machinery/atmospherics/pipe",
+                                                                     "/obj/effect")))
+    return lost
+
+
+def plan_burn_chamber_out(m, mixing):
+    """[(objects lost, side, hull column tile)] for _fits_out, 1 then 2 tiles out, fewest lost first."""
+    out = []
+    for s in (1, 2):
+        seen_ = set()
+        for (x, y) in sorted(mixing):
+            for side, v in DIRV.items():
+                w = (x + v[0], y + v[1])
+                if (side, w) in seen_:
+                    continue
+                seen_.add((side, w))
+                tw, ts = m.get(*w), m.get(w[0] + v[0], w[1] + v[1])
+                if tw is None or ts is None or not (_wall(tw) or _hull_window(tw)) or not ts.tpath.startswith("/turf/open/space"):
+                    continue
+                lost = _fits_out(m, mixing, side, w, s)
+                if lost is not None:
+                    out.append((s, lost, side, (w[0] + s * v[0], w[1] + s * v[1])))
+        if out:
+            break
+    return [(lost, side, w2) for s, lost, side, w2 in sorted(out)]
+
+
+WALKWAY = ("/area/maintenance", "/area/hallway")
+
+
+def _walkway(t):
+    """Open floor of a maintenance run or a hall, no door on it."""
+    return t is not None and t.tpath.startswith("/turf/open") and not t.tpath.startswith("/turf/open/space") and         (t.apath or "").startswith(WALKWAY) and not _door(t)
+
+
+def _fits_thru(m, mixing, side, w):
+    """FN_KIT3: Box's block with its hull column on hull wall w, 2 tiles past the lab's own wall, over the 1-wide
+    walkway that runs between them (t7 crew 120's mixing lab: wall x130, a maint run x131, the hull x132; no hull site
+    and no room past the hull either, 2026-12-06). The block's first two columns may take that walkway's floor and
+    walls; place_burn_chamber then checks the walkway's ends still join. Returns the objects lost or None."""
+    k = HULL_K[side]
+    out = DIRV[side]
+    lost = 0
+    took = 0
+    for (u, v), t in _box_block().items():
+        q = _block_pos(w, k, u, v)
+        tq = m.get(*q)
+        if tq is None or _door(tq):
+            return None
+        if u == 0:
+            o = m.get(q[0] + out[0], q[1] + out[1])
+            if not (_wall(tq) or _hull_window(tq)) or o is None or not (
+                    o.tpath.startswith("/turf/open/space") or (abs(v) == 2 and _wall(o))):
+                return None
+            continue
+        if u in (1, 2) and (_walkway(tq) or _wall(tq) or q in mixing):
+            took += _walkway(tq)
+            lost += sum(1 for o_ in tq.objs if not o_.path.startswith(("/obj/structure/cable", "/obj/machinery/atmospherics/pipe",
+                                                                         "/obj/effect")))
+            continue
+        if u in (1, 2):
+            return None
+        if t.tpath.startswith("/turf/open"):
+            if q not in mixing:
+                return None
+        elif not (q in mixing or _wall(tq)):
+            return None
+        lost += sum(1 for o_ in tq.objs if not o_.path.startswith(("/obj/structure/cable", "/obj/machinery/atmospherics/pipe",
+                                                                     "/obj/effect")))
+    return lost if took else None
+
+
+def plan_burn_chamber_thru(m, mixing):
+    """[(objects lost, side, hull tile)] for _fits_thru: lab wall, one walkway tile, hull, then space."""
+    out = []
+    seen_ = set()
+    for (x, y) in sorted(mixing):
+        for side, v in DIRV.items():
+            h = (x + 3 * v[0], y + 3 * v[1])
+            if (side, h) in seen_:
+                continue
+            seen_.add((side, h))
+            t1, t2, th, ts = (m.get(x + i * v[0], y + i * v[1]) for i in (1, 2, 3, 4))
+            if not (_wall(t1) and _walkway(t2) and th is not None and (_wall(th) or _hull_window(th)) and ts is not None
+                    and ts.tpath.startswith("/turf/open/space")):
+                continue
+            lost = _fits_thru(m, mixing, side, h)
+            if lost is not None:
+                out.append((lost, side, h))
+    out.sort()
+    return out
+
+
+def _walk_joined(m, old, limit=6000):
+    """The walkway tiles the block took ({pos: old Tile}): each open walkway tile beside them, outside the block, still
+    reaches a hall through maintenance and halls alone (a dead-end run is fine, the stock maps have them; a run cut
+    off from every hall is not: t7 crew 120's site left 81 tiles of starboard maint reached only through science's
+    rooms, 2026-12-06)."""
+    def walk(q):
+        t = m.get(*q)
+        return _walkway(t) and not t.has("/obj/structure/window") and not t.has("/obj/structure/grille") and             not t.has("/obj/effect/spawner/structure/window") or (
+                t is not None and (t.apath or "").startswith(WALKWAY) and _door(t))
+    took = [q for q, t in old.items() if _walkway(t)]
+    ends = sorted({n for q in took for n in ((q[0] + dx, q[1] + dy) for dx, dy in N4) if n not in old and walk(n)})
+    for e in ends:
+        seen, todo, hall = {e}, deque([e]), False
+        while todo and len(seen) < limit:
+            q = todo.popleft()
+            if (m.get(*q).apath or "").startswith("/area/hallway"):
+                hall = True
+                break
+            for dx, dy in N4:
+                n = (q[0] + dx, q[1] + dy)
+                if n not in seen and n not in old and walk(n):
+                    seen.add(n)
+                    todo.append(n)
+        if not hall:
+            return False
+    return True
 
 
 def plan_burn_chamber(m, mixing=None):
@@ -923,7 +1175,7 @@ def plan_burn_chamber(m, mixing=None):
                 continue
             seen_.add((side, w))
             tw, ts = m.get(*w), m.get(w[0] + v[0], w[1] + v[1])
-            if not _wall(tw) or tw is None or ts is None or not ts.tpath.startswith("/turf/open/space"):
+            if not (_wall(tw) or _hull_window(tw)) or tw is None or ts is None or not ts.tpath.startswith("/turf/open/space"):
                 continue
             lost = _fits(m, mixing, side, w)
             if lost is not None:
@@ -957,6 +1209,24 @@ def stamp_burn_chamber(m, side, w, log=print):
     return old
 
 
+def _doors_cut(m, old):
+    """An airlock beside the stamped block (not in it) left without open floor on both sides of one axis: the block
+    took what the door led to (replay r7 of t6 crew 100 seed 7: a maint door's far side went under the chamber's
+    wall, doorfix walled the door and its 15-tile maint run became a dead end). Returns those doors."""
+    def open_(q):
+        t = m.get(*q)
+        return t is not None and t.tpath.startswith("/turf/open") and not t.tpath.startswith("/turf/open/space")
+    near = {(q[0] + dx, q[1] + dy) for q in old for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - set(old)
+    out = []
+    for d in sorted(near):
+        t = m.get(*d)
+        if t is None or not t.has("/obj/machinery/door/airlock"):
+            continue
+        if not any(open_((d[0] + dx, d[1] + dy)) and open_((d[0] - dx, d[1] - dy)) for dx, dy in ((1, 0), (0, 1))):
+            out.append(d)
+    return out
+
+
 def place_burn_chamber(m, log=print):
     """The generator's step (spec "Generator changes"): Box's burn chamber on a hull wall of the mixing lab, the spot
     that loses the fewest pieces and keeps the lab's floor, nook and ports reached from its doors. Run it after
@@ -966,15 +1236,37 @@ def place_burn_chamber(m, log=print):
     mixing = floor_of(m, MIXING, exact=True).get(MIXING, set())
     if not mixing or floor_of(m, CHAMBER, exact=True):
         return 0
-    for lost, side, w in plan_burn_chamber(m, mixing):
+    sites = list(plan_burn_chamber(m, mixing))
+    # sites that cut no door first; one that takes what a door led to only when nothing else fits (its door walled:
+    # replay r7 of t6 crew 100 seed 7 had only such a site)
+    tries = [s_ + (False,) for s_ in sites] + [s_ + (True,) for s_ in sites]
+    if os.environ.get("FN_KIT3", "0") != "0":
+        # then out past the hull (a lab too shallow for the block)
+        out_ = plan_burn_chamber_out(m, mixing)
+        tries += [s_ + (False,) for s_ in out_] + [s_ + (True,) for s_ in out_]
+        # then over a hull walkway between lab and hull, when its two ends still join (_walk_joined)
+        thru_ = plan_burn_chamber_thru(m, mixing)
+        tries += [s_ + (False,) for s_ in thru_] + [s_ + (True,) for s_ in thru_]
+    for lost, side, w, cut_ok in tries:
         old = stamp_burn_chamber(m, side, w)
         k = HULL_K[side]
         F = floor_of(m, MIXING, exact=True).get(MIXING, set()) | floor_of(m, CHAMBER, exact=True).get(CHAMBER, set())
         doors = {d for d in doors_of(m, F) if d not in old}
         seen1, free1, _ = reach(m, F, doors)
         want = [_block_pos(w, k, u, v) for u, v in PORTS_UV + NOOK_UV]
-        ok = doors and all(q in seen1 for q in want)
+        cut = _doors_cut(m, old)
+        ok = doors and all(q in seen1 for q in want) and (cut_ok or not cut)
+        if ok and os.environ.get("FN_KIT3", "0") != "0" and not _walk_joined(m, old):
+            ok = False
         if ok:
+            for d in cut:
+                # the door led into what the block took: walled now (doorfix would wall it later anyway); its maint
+                # run is left a dead end: walling the run back made 10 tiles of solid wall filler, a hard gate check
+                td = m.get(*d)
+                td.turf = dmm.Atom("/turf/closed/wall")
+                td.objs = [o for o in td.objs if o.path.startswith(("/obj/structure/cable", "/obj/structure/disposalpipe",
+                                                                     "/obj/machinery/atmospherics/pipe"))]
+                log("toxins: the door at %d,%d led under the burn chamber: walled" % d)
             log("toxins: Box's burn chamber on the hull at %d,%d (space to the %s), %d pieces replaced"
                 % (w[0], w[1], DIRNAME[side], lost))
             return 1
@@ -1331,6 +1623,16 @@ def fix_cargo(m, r, log):
             if _place_on_wall(m, F, dmm.Atom("/obj/machinery/vending/wardrobe/cargo_wardrobe"), log):
                 n += 1
                 break
+    # the office's autolathe (stock 8 of 8, fncheck C8): no exemplar the mapper copied had one on t6 and replay r12
+    if os.environ.get("FN_KIT3", "0") != "0" and not any(
+            o.path.startswith("/obj/machinery/autolathe") for F in A.values() for p in F for o in m.get(*p).objs):
+        for a in ("/area/quartermaster/office", "/area/quartermaster/storage"):
+            if a not in A:
+                continue
+            F = pieces(A[a])[0]
+            if _place_on_wall(m, F, dmm.Atom("/obj/machinery/autolathe"), log):
+                n += 1
+                break
     return n
 
 
@@ -1339,7 +1641,9 @@ def _place_on_wall(m, F, atom, log):
     before = _state(m, F, doors)
     fronts = {(d[0] + dx, d[1] + dy) for d in doors for dx, dy in N4}
     far = lambda q: -min((abs(q[0] - d[0]) + abs(q[1] - d[1]) for d in doors), default=0)  # noqa: E731
-    cands = sorted((q for q in F if q not in fronts and not _dense(m.get(*q)) and not m.get(*q).objs
+    sq = _squeeze_tiles(m, F)
+    cands = sorted((q for q in F if q not in fronts and q not in sq and not _dense(m.get(*q))
+                    and (not m.get(*q).objs or _under_only(m.get(*q)))
                     and any(_wall(m.get(q[0] + dx, q[1] + dy)) for dx, dy in N4)), key=lambda q: (far(q), q))
     for q in cands:
         m.get(*q).objs.append(atom)
@@ -1355,9 +1659,15 @@ def fix_mixing(m, log):
     scrubber (exact type) in the lab, and a freezer on a port (Box: freezer and heater on connectors; stock 7 of 8),
     here the freezer joined head to head with its connector against a wall."""
     F0 = floor_of(m, MIXING, exact=True).get(MIXING, set())
-    if not F0 or not floor_of(m, CHAMBER, exact=True):
+    if not F0 or (not floor_of(m, CHAMBER, exact=True) and os.environ.get("FN_KIT3", "0") == "0"):
         return 0                # no chamber, no bomb: the kit would only crowd a lab already half the stock size (f22)
-    F = pieces(F0)[0]
+        # (FN_KIT3: the lab is 105+ tiles under FN_KIT2's PIECE_MIN, and the kit is gas work without a chamber too:
+        # replay r12's lab missed the hull, got no chamber and so no pump, scrubber or freezer, T4 T7)
+    # (FN_KIT3) every piece of the lab, the biggest first: t9 crew 100's burn chamber stood in the middle of the lab and
+    # parted it into two halves joined by a door; the bigger half had no spot for the freezer or the tank dispenser
+    # and the other had three, so neither went in (T4, T5: stock 7 and 8 of 8, 2026-12-06)
+    Fs = pieces(F0) if os.environ.get("FN_KIT3", "0") != "0" else pieces(F0)[:1]
+    F = Fs[0]
     n = 0
     have = Counter()
     for p in F0:
@@ -1369,23 +1679,35 @@ def fix_mixing(m, log):
             elif o.path.startswith("/obj/machinery/atmospherics/components/unary/thermomachine"):
                 have["freezer"] += 1
     for key, path in (("pump", "/obj/machinery/portable_atmospherics/pump"), ("scrubber", "/obj/machinery/portable_atmospherics/scrubber")):
-        if not have[key] and _place_on_wall(m, F, dmm.Atom(path), log):
+        if not have[key] and any(_place_on_wall(m, F_, dmm.Atom(path), log) for F_ in Fs):
             n += 1
-    if not have["freezer"]:
+    # the tank dispenser (stock 8 of 8, fncheck T5): nothing placed one
+    if os.environ.get("FN_KIT2", "0") != "0" and not any(
+            o.path.startswith("/obj/structure/tank_dispenser") for t in m.tiles.values()
+            if (t.apath or "").startswith("/area/science") for o in t.objs):
+        if any(_place_on_wall(m, F_, dmm.Atom("/obj/structure/tank_dispenser"), log) for F_ in Fs):
+            n += 1
+    done = False
+    for F in (Fs if not have["freezer"] else ()):
+        if done:
+            break
         doors = doors_of(m, F)
         before = _state(m, F, doors)
         fronts = {(d[0] + dx, d[1] + dy) for d in doors for dx, dy in N4}
-        done = False
+        sq = _squeeze_tiles(m, F)
         for p in sorted(F):
             if done:
                 break
-            if p in fronts or _dense(m.get(*p)) or AT.atoms(m.get(*p)) or m.get(*p).objs:
+            if p in sq:
+                continue
+            # (no pipe under it: AT.atoms; cables and floor markings may stay, _under_only)
+            if p in fronts or _dense(m.get(*p)) or AT.atoms(m.get(*p)) or (m.get(*p).objs and not _under_only(m.get(*p))):
                 continue
             for s_, v in DIRV.items():
                 if not _wall(m.get(p[0] - v[0], p[1] - v[1])):
                     continue
                 q = (p[0] + v[0], p[1] + v[1])
-                if q not in F or q in fronts or _dense(m.get(*q)) or AT.atoms(m.get(*q)):
+                if q not in F or q in fronts or q in sq or _dense(m.get(*q)) or AT.atoms(m.get(*q)):
                     continue
                 fr = dmm.Atom("/obj/machinery/atmospherics/components/unary/thermomachine/freezer", [("dir", str(s_))])
                 m.get(*p).objs.append(fr)
@@ -1401,11 +1723,145 @@ def fix_mixing(m, log):
     return n
 
 
+MECHBAY, ROBOTICS = "/area/science/robotics/mechbay", "/area/science/robotics/lab"
+
+
+def fix_mechbay(m, log):
+    """S3: a door through the wall the mech bay shares with robotics (stock 8 of 8), when mapper.py's PARENT placement
+    fell back to a hall slot beside it: the plain wall tile between the two floors, nothing hung on it, its ends wall, off both rooms'
+    door fronts, nearest the middle of the shared run."""
+    import fn_medical as FM
+    import fn_security_command as FS
+    if _joined(m, MECHBAY, ROBOTICS, kinds=("door",)):
+        return 0
+    mb = floor_of(m, MECHBAY, exact=True).get(MECHBAY, set())
+    rl = floor_of(m, ROBOTICS, exact=True).get(ROBOTICS, set())
+    if not mb or not rl:
+        return 0
+    doors = {(x, y) for (x, y, z), t in m.tiles.items() if z == 1 and _door(t)}
+    fronts = {(d[0] + dx, d[1] + dy) for d in doors for dx, dy in N4}
+    runs = []
+    for p in mb:
+        for dx, dy in N4:
+            w, q = (p[0] + dx, p[1] + dy), (p[0] + 2 * dx, p[1] + 2 * dy)
+            if q not in rl or p in fronts or q in fronts or FS._hung_on(m, w) or _dense(m.get(*p)) or _dense(m.get(*q)):
+                continue
+            runs.append((p, q, w))
+    if not runs:
+        log("fn_science_cargo: S3 the mech bay shares no plain wall with robotics")
+        return 0
+    cx = sum(r_[2][0] for r_ in runs) / float(len(runs))
+    cy = sum(r_[2][1] for r_ in runs) / float(len(runs))
+    for p, q, w in sorted(runs, key=lambda r_: (abs(r_[2][0] - cx) + abs(r_[2][1] - cy), r_[2])):
+        got = FM._cut_door(m, p, q, "/obj/machinery/door/airlock/research", "Mech Bay", "29", MECHBAY)
+        if got:
+            log("fn_science_cargo: S3 door mech bay <-> robotics at %d,%d" % got)
+            return 1
+    return 0
+
+
+SERVER = "/area/science/server"
+THERMO = "/obj/machinery/atmospherics/components/unary/thermomachine"
+# the server room's cold loop as Meta, Delta and Hippie pipe it: the freezer into a manifold, a vent on one side of
+# it and a siphon on the other ((x, y) along a, b; each piece's dir by the frame's own side)
+COLD = {(0, 1): (THERMO + "/freezer/on", "a"), (1, 1): ("/obj/machinery/atmospherics/pipe/manifold/general/visible", "a"),
+        (1, 2): ("/obj/machinery/atmospherics/components/unary/vent_pump/on", "-b"),
+        (1, 0): ("/obj/machinery/atmospherics/components/unary/vent_pump/siphon/on", "b")}
+
+
+def _walked(m, room, starts):
+    seen = {p for p in starts if p in room and not _dense(m.get(*p))}
+    q = list(seen)
+    while q:
+        p = q.pop()
+        for dx, dy in N4:
+            n_ = (p[0] + dx, p[1] + dy)
+            if n_ in room and n_ not in seen and not _dense(m.get(*n_)):
+                seen.add(n_)
+                q.append(n_)
+    return seen
+
+
+def fix_server_cold(m, log):
+    """S7: the server room's freezer loop (stock 8 of 8 keep the servers cold) on floor of the room: the freezer off
+    the door fronts with a walked tile beside it, nothing else of the room cut off, no station pipe on the loop's
+    layer under it."""
+    srv = floor_of(m, SERVER).get(SERVER, set())
+    if not srv or any(m.get(*p).has(THERMO) for p in srv):
+        return 0
+    doors = {(p[0] + dx, p[1] + dy) for p in srv for dx, dy in N4 if _door(m.get(p[0] + dx, p[1] + dy))}
+    fronts = {(d[0] + dx, d[1] + dy) for d in doors for dx, dy in N4} & srv
+    before = _walked(m, srv, fronts)
+    cands = []
+    for a in N4:
+        for b in ((a[1], a[0]), (-a[1], -a[0])):
+            for o in sorted(srv):
+                at = {k: (o[0] + k[0] * a[0] + k[1] * b[0], o[1] + k[0] * a[1] + k[1] * b[1]) for k in COLD}
+                if not all(p in srv for p in at.values()) or at[(0, 1)] in fronts:
+                    continue
+                if any(x.path.startswith("/obj/machinery/atmospherics") and "/layer" not in x.path
+                       for p in at.values() for x in m.get(*p).objs) or _dense(m.get(*at[(0, 1)])):
+                    continue
+                fz = at[(0, 1)]
+                walls = sum(1 for dx, dy in N4 if _wall(m.get(fz[0] + dx, fz[1] + dy)))
+                if walls:
+                    cands.append((-walls, sum(1 for p in at.values() if _dense(m.get(*p))), fz, at, a, b))
+    cands.sort(key=lambda c: c[:3])
+    for _, _, fz, at, a, b in cands:
+        vec = {"a": a, "b": b, "-b": (-b[0], -b[1])}
+        added = []
+        for k, (path, side) in COLD.items():
+            d = VDIR[vec[side]]
+            o = dmm.Atom(path, [("dir", str(d))] if d != 2 else [])
+            m.get(*at[k]).objs.append(o)
+            added.append((at[k], o))
+        after = _walked(m, srv, fronts)
+        if not (before - {fz}) - after and any((fz[0] + dx, fz[1] + dy) in after for dx, dy in N4):
+            break
+        for p, o in added:
+            m.get(*p).objs.remove(o)
+    else:
+        log("fn_science_cargo: S7 no spot for the server room's freezer loop (%d tried)" % len(cands))
+        return 0
+    log("fn_science_cargo: S7 server room freezer loop at %d,%d" % fz)
+    return 1
+
+
+def fix_desks(m, seed, log):
+    """S1, S2 (FN_KIT3): R&D's and robotics' desks onto a hall or the department's lobby through desks.py's counter
+    code at chance 1, when the room has none that serves one (t7 crew 80: neither had a desk, 2026-12-06)."""
+    if os.environ.get("FN_KIT3", "0") == "0":
+        return 0
+    import desks as D
+    rc = research_is_corridor(m)
+    want = []
+    for a in ("/area/science/lab", "/area/science/robotics/lab"):
+        if not floor_of(m, a, exact=True).get(a):
+            continue
+        ds = _desks_of(m, a)
+        if not any(d[1].startswith("/area/hallway") or d[1] == "/area/science"
+                   or (d[1] == "/area/science/research" and rc) for d in ds):
+            want.append(a)
+    if not want:
+        return 0
+    old = D.COUNTERS
+    try:
+        D.COUNTERS = [tuple(c[:3]) + (1.0,) + tuple(c[4:]) for c in old if c[0] in want]
+        made = D.fix(m, seed, log, force=tuple(want))
+    finally:
+        D.COUNTERS = old
+    return made
+
+
 def fix(m, seed=1, log=print):
     r = random.Random("fn_science_cargo|%s" % seed)
     n = 0
+    n += fix_desks(m, seed, log)
+    n += fix_mechbay(m, log)
+    n += fix_server_cold(m, log)
     n += fix_xeno(m, xeno_layout(m), r, log)
     n += fix_explab(m, explab_layout(m), log)
+    n += fix_explab_blast(m, explab_layout(m), log)
     # the burn chamber is the generator's (place_burn_chamber before the networks): stamped after them it would have
     # no APC and cut the station's pipes under the mixing lab
     n += fix_mixing(m, log)

@@ -285,6 +285,9 @@ python tools/mapforge/gen/build.py --set --sheet           # the regression set 
 - `gen/blocks.py` (S1 + S2): the hub block plan.
   - Halls: the command core inside a 3-wide hall loop, and 4 spokes.
   - Corners: departments whose radial band reaches 0.2 or less wrap the loop's corners as L blocks.
+    `_corner_pick` gives each corner the department whose radial band fits it, but first the permutation that
+    loses the fewest must rooms to its corners' size (`_corner_short`, from compose's trial compositions; crew 40
+    n19 put service in a corner 15 wide and lost the theatre and janitor's closet).
   - Spokes: the rest line both sides of the spokes, nearest first; arrivals, escape and the AI sit past the spoke
     tips.
   - Test range: a 5x5 at 0.86-0.98 of the radius, as on Meta, Delta, Omega, Hippie and Box.
@@ -309,6 +312,218 @@ python tools/mapforge/gen/build.py --set --sheet           # the regression set 
   - Corridors: the department's own corridor area; a piece over 120 tiles becomes walled maint pockets.
   - Atmos: its gas chambers.
   - Doors: a second door for one-door rooms down to the human 40%, and a door cut between atmos and engineering.
+
+### Seeing a build and its passes (2026-12-05)
+
+Findings and the night's fixes: `studies/night_2026_12_05.md`; the research behind them:
+`studies/generator_research_2026_12_05.md`.
+
+```
+python tools/mapforge/layerview.py <map.dmm> [--snaps data/mapforge/snaps/<build>]   # layer view, pass timeline
+GEN_SNAP=data/mapforge/snaps GEN_REUSE=1 python tools/mapforge/gen/build.py --crew 100 --seed 7 --stage full
+python tools/mapforge/gen/popgate.py data/mapforge/gen_night/n2/gen_hub_c*_s?.json  # the gate over a set of builds
+python tools/mapforge/gen/blockexp.py --set '{"runw": [0.45, 0.0]}'                 # block-stage shape, seconds
+python tools/mapforge/gen/learn/patterns.py <map.dmm> --list                          # unseen 2x2/3x3 patterns
+python tools/mapforge/gen/learn/fixtures.py <map.dmm> --regions                       # firedoor regions, no boot
+bash data/mapforge/gen_night/night_builds.sh <tag>                                    # the 4 bar seeds, then popgate
+```
+
+- `layerview.py`: a page per build in `data/previews/mapforge/layerview/<build>/` with switchable layers (sprites,
+  pipes, cables, plan, areas, doors, vents and alarms, APCs, disposals, fixtures, steps from the halls, open maint /
+  7+ wide halls / dead ends, faults) and hover info. Serve the folder with
+  `python -m http.server 8765 --bind 127.0.0.1 --directory data/previews/mapforge/layerview`.
+  - `--snaps`: the pass timeline, the map after each pass of the kept round, the tiles each pass changed and the
+    faults after it.
+- `GEN_SNAP=<dir>`: build.py writes the map after every pass of every round, and `kept.txt` (the round kept).
+  `GEN_REUSE=1` builds from the saved `<name>.layout.json` instead of searching the block plan again.
+- `gen/popgate.py`: per build must / shape / band / pair counts, PASS at must 0 and soft (shape + band + pair) 7 or
+  less (the median human map's count); then each check that fails on 2+ builds and over 1 in 5 of them (the
+  generator's bias, not noise).
+- `gen/blockexp.py`: rebuilds saved block plans with changed params and prints open maint, the maint width mix and
+  7+ wide halls. The later passes change these little, so a block-stage fix mostly holds; confirm with a full build.
+- `gen/learn/patterns.py`: tile patterns no human map has, per 1000 station tiles (humans 4.6 to 140, median 13).
+- `gen/learn/fixtures.py`: `fire_regions` counts what tg's firedoor test counts (regions firedoors close, and which
+  have a fire alarm) from the map file; it matches the boot on f53 exactly. `fire_alarms` hangs one in each region of
+  6+ tiles without one; the gate's "fire alarms" check allows stock Hippie's 35% without.
+- Zone check (`run_zone_check.sh`, `zone_check.dm`): also runs tg's map tests `firedoor regions` and `powernets`
+  (tg master b40eae95, rewritten for the 2020 code), and keeps the compile line in its output. A vent counts as off
+  a network only when its line has no pipe and no other machine.
+
+Late passes added that night (all in build.py's full stage, after the last furnishing):
+
+```
+python tools/mapforge/gen/landmarks.py <map.dmm> [--place --crew 80 --seed 1 --out <new.dmm>]  # start points
+python tools/mapforge/gen/navbeacons.py <map.dmm> [--place --out <new.dmm>]                    # bot beacons
+```
+
+- `gen/landmarks.py`: job starts, AI, cyborg, observer, blob/xeno/event/carp spawns (the room copier drops them).
+- `gen/navbeacons.py`: MULE delivery stops, a home stop under each mulebot, a patrol loop over the halls (no leg
+  over 110 steps, tg's patrol path stops at 120). A department with an access number gets a stock delivery chute
+  first: a wall tile of the department turned into flaps + a windoor with the beacon on it (the MULE drives in; 2020
+  tg never pushes a closed crate off the beacon, so the crate stays where the beacon is). `_chute` wants the wall
+  one thick, hall or maint outside that a cargo-access MULE reaches (`_mule_reach`), the inside tile walked to
+  already and bare, nothing hung on that wall, the stop's own rooms (`_owner`) and no hazard room (`NO_CHUTE`).
+  Else a hidden beacon beside the department's door nearest its first requests console, then near a crowded door,
+  then the nearest hall tile a MULE reaches.
+- `walls._cams_off`: `join_corners` moves a security camera off the tile it walls (cameras aren't mounts to
+  `mounts.side`).
+- `floorplan.plan`: in a narrow block the corridor goes to the side when no strip is deep enough for a cell room.
+- `audit.recycler_first`: the slime consoles' monkey recycler moved to a tile of its room that loads before every
+  console (rows load from the top; the console links only recyclers that already exist).
+- `compose.ANCHORS["cargo"]` includes the QM's office: narrow cargo slots left it out (the slot search now tries
+  other depths and widths until it fits). `compose._anchors(dept)` adds every must room of the department's
+  program (security's offices and armory, service's theatre and janitor's closet), and `fit()` tries depths 44 and
+  52 for them too.
+- `floorplan.cap_rooms` never turns a must room that is the only one of its kind into another kind (crew 40 n18:
+  Science's server room became a storeroom).
+- `walkfix.fix(late=True)` keeps the operating table and linked machines in place (moving the table cut its computer
+  link); a machine that moves whole (`function.MOVE_WHOLE`, not `TIED`, not in `LINKS`) may move, and with no free
+  spot it is put back, never deleted (`walkfix._late_movable`; the captain's office plugged by its ID console and
+  suit storage, crew 40 n17). Portable pumps, scrubbers and canisters move like loose things, unless on a connector
+  port (a toxins canister on a door front, crew 40 n20).
+- `walkfix.portable_joins` (each walk fix round): loose portables never part a room (stock Meta none, Hippie one
+  2-tile nook). The way between the room's pieces over the fewest of them is found and those set aside in the same
+  room, where the room comes out in no more pieces (wall-mount tiles allowed). `walkfix.reach` walks every door
+  whatever its access, so a split room looks reached: crew 100 n20's toxins mixing half by the experimentation lab
+  opened only through the RD's door, and the scientist shut in there ran no experiment.
+- `settle.cut_off` refuses a move that leaves floor unreached or the room in more pieces (`settle._pieces`); the
+  `density` and `airy` passes use it (crew 40 n20: a counter moved across the kitchen, 0 dishes all shift).
+- `doorfix`: a double wall is opened behind a door only into the door's own room, or maint into maint (crew 80 n20:
+  a maint hatch opened through into the RD's office, "function: secure rooms").
+- `audit.mech_links`: each mech bay console 2 tiles in line from a recharge port (2020 tg links nothing else).
+- `walkfix.fix` runs a second time after the last furnishing pass; `walkfix.reach` walks from the largest piece of
+  the halls, so a walled-off piece of hall counts as cut off; `walkfix._splits(m, tile)` says whether a dense thing
+  there would part a walk (the disposal exit and `_move_dense` avoid such tiles).
+- `walkfix.stub_doors`: a 1-wide dead end past 5 tiles gets an airlock at its tip, or is walled back to 5.
+- `walls.hollow_mass`: a block of plain wall whose middle is solid 3x3 (stock at most 12 such cells) becomes a
+  closet: floor, the area beside it (maint, else the room), a door from `_closet_door` (maint: "Maintenance"
+  access 12; a room: its own airlock type and access, named "<room> Storage"), a small light, loot in maint ones.
+  Never by the AI, telecomms, armory, supermatter, brig, prison, a shuttle or space (`HOLLOW_NOT`), nor in r-wall.
+- `compose.reach_doors(m, log, maint_only=True)`, after hollow_mass: a room the halls reach only through maint
+  (and that no stock map reaches so, `floorplan.maint_only_ok`) gets a door from its pocket to floor reached
+  without maint.
+- `doordb.style(m, seed, log, only={(x, y)})`: the airlocks the late passes added get type, access and name; the
+  rest keep theirs (a full restyle turned a plain closet door into an external "Supply Dock Airlock").
+- Window spawners are effects, so `kit.dense` misses them: `landmarks._free` and `navbeacons._clear/_mule_reach`
+  skip `/obj/effect/spawner/structure` (n8 had 8-13 spawns a build on window tiles, a cargo technician's start
+  among them).
+- The department corridors' areas (`rooms.CORRIDOR_AREA`) are tg parents; four had no name and showed as "Space"
+  (the engineering, service, command and chapel corridors): named in
+  `hippiestation/code/game/area/Space_Station_13_areas.dm`.
+- `zone_check.dm` says where the mining shuttle docked (its roundstart template; a dock with no shuttle is an
+  airlock onto space).
+- The telecomms server room keeps one door, from its control room, as on stock Hippie and Meta: it is in
+  `compose.ONE_DOOR_ROOMS` (`second_doors` had given it a no-access maintenance door onto fore maint), and
+  `walkfix.fix` and `compose.reach_doors` never cut into `/area/tcommsat` (`walkfix.SEALED`, which also holds the
+  AI satellite for the walk fix). Its 80 K air let out tripped the Fore Primary Hallway's fire alarm at 252 K; the
+  firelocks shut cargo and medical in and the MULE found no route (Bot Shift n8, n9). The game log now says what
+  air tripped a fire alarm ("tripped by the air").
+- `compose.BEHIND` (room -> host): the server room is composed onto its control room's wall, its one door into it
+  (`Comp.host_walls`, `attach(walls=...)`); the host is placed whatever the program drew, and placed again
+  elsewhere (up to 4 tries, `Comp.snapshot/restore`) when nothing fits behind it; when the server fits nowhere with
+  the host standing, the host gives way and comes back after it. `compose()` picks among its stem variants by the
+  must rooms kept first, then rooms behind their host, then floor. Before, its door opened into the
+  AI's corridor on every build (crew 40 n17: the 80 K air reached the Starboard Primary Hallway once a bot bolted
+  the MiniSat door open).
+- Reach (`forge/function.py`): a piece is reached from a tile beside it that someone walks to (`reached`: from a
+  primary hall or any airlock), or from a diagonal one when the corner between lets a hand across (tg's
+  ClickCross: only tables, racks, morgue trays and sandbags; a hydroponics tray stops a hand). `review()` reports
+  "hand"; `fix()` turns the piece, moves what stands on its side to a wall spot (`SHIFT_ASIDE`; closets carry their
+  contents; a droppable thing is dropped when there's no spot) or moves the piece whole (`MOVE_WHOLE`); a droppable
+  piece nobody can reach and nothing frees is taken out. Droppable (`droppable` in `fix()`): `DROP_ASIDE`, a
+  CondiMaster outside the kitchen, a tray while its room keeps more than 8. `audit.reach_pieces`, after `strip_density_hints`, runs it once more after the late
+  passes. Gate check "function: in reach" (`audit.out_of_reach`, `REACH_SPARE` 2): more than 2 such pieces outside
+  maint fail the build (stock Meta 1, Hippie 0 outside its maint bar).
+- `essentials.apply` never takes gas chamber floors or airless floor for a room's work piece (an atmos suit
+  storage in the air tank, 3 of 4 n17 builds). To fit a work piece it may take out tables, racks, chairs and filing
+  cabinets (`OPT_FURNITURE`), never machines or closets (crew 40 n20: no R&D server in a 3 x 3 server room).
+- `net._engine` takes the best engine site that leaves the arrivals dock room (`net.arrivals_fits`, a dry run of
+  `to_dmm.side_dock` on a shadow map; `ENGINE_ARR_TRIES` 60): crew 40 n20's supermatter annex took the arrivals
+  shuttle's only hull stretch ("function: docks on the map").
+- `doordb.style`: a door from the halls or maint into a room every stock map locks (`doordb.LOCKED`: telecomms,
+  the AI's, heads' offices, bridge, armory, warden, RD server, teleporter, tech storage, supermatter, gateway)
+  keeps that room's learned access (`doordb.locked_access`) when the style picked has none. The late styling also
+  takes any airlock still bare (no name, no access). `locked_access` leaves out a room's doors within itself: tech
+  storage's are its secure storage's "19;23" (heads and tech storage both), and its maint doors took that, so no
+  engineer reached the insulated gloves (crew 100 n20); now "23;30".
+- `fn_engineering` tech fix: a tech storage piece that is neither the store (its biggest piece) nor its secure room
+  is the store's too: its airlocks onto the engineering hall, engineering, the break room, the halls, maint or
+  the store become Tech Storage doors, access 23, never one into the secure room. Crew 100 n23's third piece held
+  the store's table with the insulated gloves behind 19;23 doors only (stock: one store at 23, one secure room
+  at 19;23). `audit.job_reach` can't see this: it judges tech storage by its learned room door, the secure one.
+- Gate check "function: secure rooms" (`audit.open_secure`, kind hard): a `LOCKED` room somebody with only an
+  assistant's access walks into from the primary halls fails the build. Stock Meta: none; stock Hippie: its bridge
+  meeting room's maintenance door.
+- Pass timeline tip: a pass that pads and crops the map (`net.outside`) shifts coordinates between frames, so follow
+  a thing by what it touches, not by tile: `snap_doors.py <frames dir> <area>` lists the doors into an area
+  frame by frame (it found the server room's maint door at frame 02, `second_doors`).
+- `audit.coldroom_door` (after `recycler_first`): a kitchen cold room door onto anything but the kitchen or maint
+  moves to the cold room's wall with the kitchen, or is walled up when the kitchen already has one; a kitchen door
+  boxed in by furniture is cleared on its kitchen side first. Undone if it would leave cold room tiles unreached.
+  The 193 K cold room opened onto the service corridor and tripped the kitchen's and hydroponics' alarms (n9).
+- `landmarks._free` skips tiles with a mob on them (a MULE, a pet).
+- `net.tune_smes` (end of `net.power`): the charged main SMES output `OUT_PER_APC` (3 kW) for each APC on the
+  main grid, raised evenly up to tg's 200 kW each. tg's default is 50 kW an SMES, so supply was 50 kW times
+  whatever the layout got: 230 kW against ~335 kW of load on crew 80 n9, where the telecomms APC drained with mains
+  on. The boot check now prints each APC's draw and the grid's load and excess.
+- `audit.coldroom_air` (after `coldroom_door`): at most `COLD_SHARE` (0.2) of the cold room's and kitchen's floor
+  stays cold-room floor (157 mol at 193 K a tile), on the tiles farthest from the cold room's doors; the rest becomes
+  plain freezer floor (same icon, room air). Mixed through the open door, the two rooms then stay at 265 K or more,
+  over the fire alarm's 260 K cold trip. A cold room as big as its kitchen tripped the Kitchen alarm 20-80 s into
+  the n11 shifts and its firelocks shut the botanist out of the bay. Meta: 24 cold tiles beside 54 of kitchen.
+- `audit.coldroom_alarm` (after `coldroom_air`): a fire alarm outside the cold room within 2 tiles (king's moves)
+  of a cold room door moves to the nearest free wall face of its own firedoor region `COLD_ALARM_GAP` (3) or more
+  tiles off, else to a face holding only a sign (the sign taken down). An alarm reads its own tile's air, and the
+  cold room's spills over that tile each time the door opens: the Kitchen alarm 1 tile from the door tripped at
+  254-255 K in the crew 100 and crew 40 n22 shifts. Stock Meta: 3 tiles.
+- `cable_nets.py <map.dmm>`: the cable nets of a finished map as the game links its smart cables (same-layer
+  neighbours link, except an SMES's tile and its own terminal's), with each net's SMES, charging SMES and APCs, and
+  SPLIT where an SMES/terminal pair parts two nets that both hold APCs. Gate check "function: one grid"
+  (`audit.grid_split`, kind hard): 3 or more APCs on a net apart from the main grid fail the build. The grid router
+  (`net.power` `cost_grid`) never steps between an SMES and its own terminal: crew 120 n11's grid crossed a
+  maintenance SMES that way, and 39 APCs (medical, science, dorms) ran on one solar SMES at 50 kW.
+  An SMES terminal an earlier pass wired (the solar rooms') is not a grid target.
+- `audit.alarm_types`: a plain air alarm in the telecomms or RD server room, the cold room, the supermatter or the
+  burn chamber becomes stock's type there (`airalarm/server`, `/kitchen_cold_room`, `/engine`, `/mixingchamber`).
+  A plain one calls the server room's 80 K air danger and bots open doors to "clean" it.
+- `audit.space_pockets`: space turf shut in by walls inside a room's own area becomes the room's floor (every n11
+  build: a 2-tile nook in the MiniSat storage behind a bare airlock). `POCKET_OK` areas keep theirs, as stock does.
+- `audit.cycle_docks`: each arrival, escape and mining dock door becomes stock's cycling pair (inner door two tiles
+  in, walled vestibule, cyclelink helpers); wall mounts beside it move along the hull. The arrivals shuttle leaves
+  when empty, so a lone door then opens onto space. The log says why a door stays single.
+- `net.crop` keeps each docking port's whole rect on the map (the shuttle lands on it; a west-facing escape port at
+  the station's west end had its 18-deep rect cut 4 tiles off, and the emergency shuttle never docked: 307 runtimes
+  in `ripple_area`, crew 80 n12). Gate check "function: docks on the map" (`audit.dock_off_map`, kind hard).
+  "function: one grid" and this one weigh as ESSENTIAL in the build's try choice.
+- `fixtures.fire_alarms`: a firedoor region with no free wall face takes a face held only by a sign (logged).
+  `audit.sign_twins` (late): the same sign on a touching tile goes (stock Meta, Delta, Hippie: none; builds had 1-4);
+  the sign scatter (`to_dmm` signs) skips a sign already hanging within 3 tiles.
+- Work kit (`essentials.WORK_KIT`): the R&D server (research points come only from a server; 16 of 53 night builds had
+  none) and the lab's 50 metal and 50 glass (the lathe's first sheets; stock 4 of 4) joined it. `essentials.apply(m,
+  work_only=True)` runs again after the late passes, and wall pieces (APC, lights, alarms, screens) no longer block
+  the floor under them. Gate check "function: work kit" (`audit.work_kit_missing`, kind hard, ESSENTIAL): each
+  WORK_KIT piece of each room type on the map.
+- `audit.turret_panels` (last late pass, after the nav beacons): one turret panel per area with turrets, as stock Hippie
+  and Meta. The MiniSat rooms come from stock Hippie with their wall panels but not its hallway area, so "Chamber
+  Hallway Turret Control" named an area the map lacks: a boot runtime ("Bad control_area path", a stack_trace the boot
+  check's count missed) on every crew 80 and 100 build since n5. Panels for areas with no turrets and second panels
+  come off; an area with turrets and none (the AI upload, every build) gets one by its door, outside it when a wall
+  face is free, with stock's name and access. Gate check "function: turret panels" (`audit.turret_panels_bad`, ESSENTIAL).
+- Delivery chutes hold the crate on the beacon tile (2020 tg's MULE never steps a crate off), and crates are dense
+  even open, so a crate left there stops the next MULE to that beacon ("Unable to reach destination"). The bot crew's
+  cargo carries a crate round by hand while the drop is taken (`bot_collabs.dm bot_delivery_drop_taken()`).
+- After the turret pass, three more and a last `mounts.fix` (Bot Shift n16, 2026-12-05):
+  `audit.fix_foreign_vars` renames or drops later tg's vars on copied rooms (poddoor `id_tag` is 2020's `id`; turret
+  panel `check_synth`; a `req_access` list naming an access number this code lacks), gate "function: map vars";
+  `audit.unweld_aimless` makes a welded emitter whose beam meets no reflector, field generator or crystal a loose
+  spare (crew 120: one in engineering storage aimed through a rack at a fuel tank; an engineer firing the engine's
+  emitters set it off), gate "function: emitters aimed"; `audit.strip_density_hints` takes off the `density = 1` that
+  `forge/alias.py` adds to imported types as a hint (holopads, wall screens and buttons blocked their tiles, "open"
+  shutters blocked doorways), gate "function: density as coded". All three ESSENTIAL; stock Hippie and Meta pass each.
+- `mounts.side`: the game hangs an APC by its dir alone (apc.dm New() resets the pixel offset from it), so a plain
+  APC's side is its dir (default south), not its offset; `mounts.fix` rehangs it on the side its offset meant when
+  that is a wall. APCs on a table tile count too. The renders (dmm-tools) draw by the offset, so only the game showed
+  these over the floor.
 
 ### Learned departments and the function pass (`gen/learn/`, 2026-11-25..27)
 

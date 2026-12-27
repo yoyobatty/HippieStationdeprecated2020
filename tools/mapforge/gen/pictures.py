@@ -5,6 +5,9 @@ one exists (run_zone_check.sh writes data/mapforge/light_<name>.txt).
     python tools/mapforge/gen/pictures.py gen_c80_s1            # data/mapforge/gen_c80_s1.dmm
     python tools/mapforge/gen/pictures.py gen_c80_s1 --full-scale 0.3 --no-light
     python tools/mapforge/gen/pictures.py gen_c80_s1 --grid 40      # the station cut in 40-tile squares, for an audit
+    python tools/mapforge/gen/pictures.py gen_c80_s1 --only telecomms   # some close-ups only (no full map, no nets)
+    python tools/mapforge/gen/pictures.py gen_c80_s1 --full-only --full-scale 1   # the whole map alone, the game's 32 px a
+                                                                                    # tile, as full_1x.png (full.png kept)
 
 Writes data/previews/mapforge/<name>/: full.png, nets.png, and one png per close-up, plus sheet.png with the close-ups
 side by side. Renders go through forge/render.py (SpacemanDMM's dmm-tools, "pretty" mode).
@@ -38,7 +41,14 @@ SHOTS = (
                            "/area/crew_quarters/heads/hos")), 2),
     ("service", ("dept", ("/area/crew_quarters/bar", "/area/crew_quarters/kitchen", "/area/hydroponics",
                           "/area/crew_quarters/theatre", "/area/janitor")), 2),
+    # the telecomms server room and its control room, named: the server's one door opens into the control room
+    # (compose.BEHIND; before 2026-12-05 it opened onto the AI's corridor)
+    ("telecomms", ("dept", ("/area/tcommsat",)), 3),
+    # the Auxiliary Tool Storage: the station's free metal, glass and rods (essentials.WORK_KIT, 2026-12-05)
+    ("tool_storage", ("dept", ("/area/storage/tools",)), 3),
+    ("security_office", ("dept", ("/area/security/main",)), 3),
 )
+LABELLED = ("telecomms",)   # close-ups with each room's area name written on it
 MAX_SIDE = 70           # a close-up box is cut to this many tiles a side round its middle
 
 
@@ -155,16 +165,39 @@ def main(argv=None):
     ap.add_argument("--no-light", action="store_true")
     ap.add_argument("--grid", type=int, default=0, help="only cut the station into squares of this many tiles")
     ap.add_argument("--path", help="a .dmm anywhere (the name is then only the output folder)")
+    ap.add_argument("--only", nargs="+", help="only these close-ups (SHOTS names); no full map, nets or sheet")
+    ap.add_argument("--full-only", action="store_true",
+                    help="only the whole map, at --full-scale, as full_<scale>x.png beside full.png (a big render to look "
+                         "over closely: 1 is the game's own 32 px a tile)")
     a = ap.parse_args(argv)
     path = a.path or os.path.join(ROOT, "data", "mapforge", a.name + ".dmm")
     out = os.path.join(OUT, a.name)
     os.makedirs(out, exist_ok=True)
+    if a.full_only:
+        full = render.render(path, os.path.join(out, "full_%gx.png" % a.full_scale), scale=a.full_scale)
+        print("full", full, flush=True)
+        return [full]
     m = dmm.read(path)
     if a.grid:
         return grid(m, path, out, a.grid, a.shot_scale)
     light = os.path.join(ROOT, "data", "mapforge", "light_%s.txt" % a.name)
     light = light if (os.path.exists(light) and not a.no_light) else None
     made = []
+    if a.only:
+        for name, how, margin in SHOTS:
+            if name not in a.only:
+                continue
+            tiles = find(m, how)
+            if not tiles:
+                print("%s: not on the map" % name)
+                continue
+            reg = box(m, tiles, margin)
+            png = render.render(path, os.path.join(out, name + ".png"), region=reg, scale=a.shot_scale, light=light)
+            if name in LABELLED:
+                _label(m, png, reg, a.shot_scale)
+            made.append(png)
+            print(name, png, flush=True)
+        return made
     full = render.render(path, os.path.join(out, "full.png"), scale=a.full_scale)
     made.append(full)
     print("full", full, flush=True)
@@ -187,6 +220,8 @@ def main(argv=None):
         png = os.path.join(out, name + ".png")
         try:
             render.render(path, png, region=reg, scale=a.shot_scale, light=light)
+            if name in LABELLED:
+                _label(m, png, reg, a.shot_scale)
         except Exception as e:                      # noqa: BLE001 - one failed close-up doesn't stop the rest
             print("%s: render failed: %s" % (name, str(e)[:300]))
             continue

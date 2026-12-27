@@ -183,6 +183,10 @@ def classify(area, tiles, kit):
         return "cmo"
     if area.startswith("/area/security/checkpoint"):
         return "checkpoint"
+    if os.environ.get("FN_KIT3", "0") != "0" and area.startswith("/area/medical/sleeper") and (k("sleeper") or k("stasis")):
+        # (FN_KIT3) the treatment center with its sleepers is treatment even with an operating table copied in (t6 and
+        # t7 crew 80 seed 1: "no sleepers or stasis beds" beside 3 sleepers and 4 stasis beds)
+        return "treatment"
     if k("optable") and not area.startswith("/area/medical/morgue"):
         return "surgery"
     if k("cryo"):
@@ -937,16 +941,30 @@ def _furnish_morgue(m, room, fronts, want_n=8):
     """Morgue trays on the walls, each facing out with its front tile kept free (the tray slides out onto it)."""
     _base(m, room)
     keep = set()
+    if os.environ.get("FN_KIT2", "0") != "0":
+        # the trays already there keep their fronts: a new tray stood on one, and function.py then took both out
+        # (t6 crew 100 seed 7: 8 trays placed, 3 left, 2026-12-06)
+        for p in room:
+            for o in m.get(*p).objs:
+                if o.path.startswith("/obj/structure/bodycontainer/morgue"):
+                    v_ = DIRV.get(o.num("dir", 4), DIRV[4])
+                    keep.add((p[0] + v_[0], p[1] + v_[1]))
     n = 0
     for _ in range(want_n + 4):
         if n >= want_n:
             break
         best = None
-        for p in sorted(room):
+        # FN_KIT2: trays facing east first (a west wall behind them: the icon is drawn facing east), then any way
+        # their tray slides out onto free floor, as Meta's and Delta's do
+        east_first = os.environ.get("FN_KIT2", "0") != "0"
+        cand = sorted(room)
+        if east_first:
+            cand = sorted(room, key=lambda q: (8 not in _walls(m, q), q))
+        for p in cand:
             t = m.get(*p)
             if not _free(t) or p in fronts or p in keep:
                 continue
-            for d in _walls(m, p):
+            for d in sorted(_walls(m, p), key=lambda d_: d_ != 8) if east_first else _walls(m, p):
                 out = OPP[d]
                 f = (p[0] + DIRV[out][0], p[1] + DIRV[out][1])
                 if f not in room or not _free(m.get(*f)) or f in keep:
@@ -1065,9 +1083,20 @@ def fix_surgery(m, D, r, log):
     return 1
 
 
+TRAY = "/obj/structure/bodycontainer/morgue"
+
+
+def _tray_only(t):
+    """Room floor whose only dense thing is a morgue tray (FN_KIT2: the exit may take its tile, the trays go back on
+    after)."""
+    return _room_floor(t) and any(o.path.startswith(TRAY) for o in t.objs) and \
+        all(o.path.startswith(TRAY) or not FN.is_dense(o) for o in t.objs)
+
+
 def fix_morgue_exit(m, D, log):
     n = 0
     hung = _hung(m)
+    kit2 = os.environ.get("FN_KIT2", "0") != "0"
     for P in D.of("morgue"):
         if any(D.name(s) in ("MAINT", "HALL", "CHAPEL") for s, _, _ in D.links[P["i"]]):
             continue
@@ -1078,14 +1107,23 @@ def fix_morgue_exit(m, D, log):
                 for dx, dy in N4:
                     w, q = (p[0] + dx, p[1] + dy), (p[0] + 2 * dx, p[1] + 2 * dy)
                     tq = m.get(*q)
-                    if w in hung or not _free(tq) or _outside(tq.apath) != want or not _free(m.get(*p)):
+                    tp = m.get(*p)
+                    if w in hung or not _free(tq) or _outside(tq.apath) != want or not (
+                            _free(tp) or (kit2 and _tray_only(tp))):
                         continue
                     runs.append((p, q))
             fronts = D.fronts()
+            # a free tile before one a tray stands on
+            runs.sort(key=lambda r_: not _free(m.get(*r_[0])))
             for p, q in runs:
                 if p in fronts or q in fronts:
                     continue
                 w = _cut_door(m, p, q, path, name, "6", P["area"])
+                if w and kit2:
+                    tp = m.get(*p)
+                    if any(o.path.startswith(TRAY) for o in tp.objs):
+                        tp.objs = [o for o in tp.objs if not o.path.startswith(TRAY)]
+                        log("  fn_medical: a morgue tray at %d,%d taken off the exit's front" % p)
                 if w:
                     log("  fn_medical: morgue door to %s at %d,%d" % (want.lower(), *w))
                     n += 1
@@ -1095,8 +1133,18 @@ def fix_morgue_exit(m, D, log):
     return n
 
 
-def _cryo_block(m, room, fronts):
-    """Where the cryo bay fits (forge/function.py CRYO: Meta's bay, from the wall out), or None."""
+# a shallower bay for a room 4 deep (t3's cryo room was 7 x 4 and Meta's bay needs 5 rows with its front): freezer
+# and the two oxygen ports against the wall, the pipe row, the two cells facing it, their front open
+CRYO3 = {
+    (0, 0): [("freezer", "U")], (1, 0): [("connector", "U"), ("o2", None)], (2, 0): [("connector", "U"), ("o2", None)],
+    (0, 1): [("simple", "DR")], (1, 1): [("manifold4w", None)], (2, 1): [("manifold", "R")],
+    (1, 2): [("cell", "D")], (2, 2): [("cell", "D")],
+}
+CRYO_PATHS = dict(FN.CRYO_PATHS, manifold4w="/obj/machinery/atmospherics/pipe/manifold4w/general/visible")
+
+
+def _cryo_block(m, room, fronts, depth=4):
+    """Where the cryo bay fits (forge/function.py CRYO: Meta's bay, from the wall out; depth 3: CRYO3), or None."""
     best = None
     for wall in DIRV:
         up = OPP[wall]
@@ -1108,14 +1156,15 @@ def _cryo_block(m, room, fronts):
             for c0 in sorted(room):
                 tiles = {}
                 for col in range(3):
-                    for row in range(4):
+                    for row in range(depth):
                         tiles[(col, row)] = (c0[0] + DIRV[right][0] * col + DIRV[up][0] * row,
                                              c0[1] + DIRV[right][1] * col + DIRV[up][1] * row)
                 if not all(p in room for p in tiles.values()):
                     continue
                 if not all(_wallish(m.get(tiles[(c, 0)][0] + DIRV[wall][0], tiles[(c, 0)][1] + DIRV[wall][1])) for c in range(3)):
                     continue
-                front = [(tiles[(c, 3)][0] + DIRV[up][0], tiles[(c, 3)][1] + DIRV[up][1]) for c in (1, 2)]
+                front = [(tiles[(c, depth - 1)][0] + DIRV[up][0], tiles[(c, depth - 1)][1] + DIRV[up][1])
+                         for c in (1, 2)]
                 if not all(q in room and _room_floor(m.get(*q)) for q in front):
                     continue
                 if any(p in fronts for p in tiles.values()):
@@ -1138,12 +1187,20 @@ def fix_cryo(m, D, log):
         return 0
     rooms = sorted(D.of("cryo"), key=lambda P: -len(P["tiles"])) + sorted(D.of("treatment"), key=lambda P: -len(P["tiles"]))
     fronts = D.fronts()
-    for P in rooms:
+    if os.environ.get("FN_KIT2", "0") != "0":
+        # the cryo room at either depth before the treatment room: depth 4 tried in every room first put t6 crew 80
+        # seed 1's bay in the sleeper room (a 3-deep bay fitted the cryo room) and medbay had no treatment room left
+        # (stock 7 of 7 keep sleepers and cryo in separate rooms, 2026-12-06)
+        order = [(P, d) for P in rooms for d in (4, 3)]
+    else:
+        order = [(P, 4) for P in rooms] + [(P, 3) for P in rooms]
+    for P, depth in order:
         room = P["tiles"]
-        b = _cryo_block(m, room, fronts)
+        b = _cryo_block(m, room, fronts, depth)
         if b is None:
             continue
         _, tiles, rel, front = b
+        spec_of = FN.CRYO if depth == 4 else CRYO3
         _base(m, room)
         snap = {p: list(m.get(*p).objs) for p in room}
         lost, units = [], []
@@ -1161,7 +1218,7 @@ def fix_cryo(m, D, log):
             lost += mov + items
             units.append((dense, [o for o in mov if not FN.is_dense(o)] + items))
         for k, p in tiles.items():
-            for kind, spec in FN.CRYO.get(k, []):
+            for kind, spec in spec_of.get(k, []):
                 vs = []
                 if kind in ("freezer", "connector", "cell", "manifold"):
                     d = rel[spec]
@@ -1173,7 +1230,7 @@ def fix_cryo(m, D, log):
                         vs = [("dir", "4")]
                 if kind == "connector":
                     vs.append(("name", '"Connector Port (Air Supply)"'))
-                m.get(*p).objs.append(dmm.Atom(FN.CRYO_PATHS[kind], vs))
+                m.get(*p).objs.append(dmm.Atom(CRYO_PATHS[kind], vs))
         if not _ok(m, room, set(front) | (fronts & room)):
             for p, objs in snap.items():
                 m.get(*p).objs = objs
@@ -1322,8 +1379,119 @@ def fix_medvend(m, D, log):
     return 0
 
 
+# FN_KIT3: the rooms a morgue with no way out but through medbay may trade places with, first choice first (t8,
+# 2026-12-06: the planner puts the morgue on the department's outer wall, and on crew 80 and 100 that wall was the hull)
+MORGUE_SWAP = ("storage", "other", "lobby", "cmo", "surgery")
+BAGS = ("/obj/item/storage/box/bodybags", "/obj/item/bodybag", "/obj/item/clothing/under/burial",
+        "/obj/item/reagent_containers/food/snacks/grown/poppy")
+
+
+def _exit_ways(m, P, hung):
+    """The places outside medbay (MAINT, HALL) a door cut from piece P could open onto (fix_morgue_exit's test)."""
+    ways = set()
+    for p in P["tiles"]:
+        for dx, dy in N4:
+            w, q = (p[0] + dx, p[1] + dy), (p[0] + 2 * dx, p[1] + 2 * dy)
+            tq, tp = m.get(*q), m.get(*p)
+            if w in hung or not _free(tq) or not (_free(tp) or _tray_only(tp)):
+                continue
+            if _outside(tq.apath) in ("MAINT", "HALL"):
+                ways.add(_outside(tq.apath))
+    return ways
+
+
+def fix_morgue_home(m, D, log):
+    """A morgue with no door to maintenance, a hall or the chapel that can't be given one (its walls meet only medbay
+    and space) trades places with a medical room that can: storage or a spare room first, then the CMO's office, then
+    the operating room (the CMO's office only where the morgue's room can have its window onto medbay); 0.75-2 times
+    the morgue's floor, staff only, with a door onto the walkway (the operating room
+    may open off treatment). The trays and bodybags go into that room, its furniture (or a fresh operating room) into
+    the morgue's, the doors take their rooms' names, then the morgue's door out. FN_KIT3."""
+    if os.environ.get("FN_KIT3", "0") == "0":
+        return 0
+    out_ = ("MAINT", "HALL", "CHAPEL")
+    morg = D.of("morgue")
+    if not morg or any(D.name(s) in out_ for P in morg for s, _, _ in D.links[P["i"]]):
+        return 0
+    P = max(morg, key=lambda P: (P["kit"]["morgue"] or 0, len(P["tiles"])))
+    hung = _hung(m)
+    pub = D.reach(set())
+    count = Counter(Q["type"] for Q in D.pieces)
+    cands = []
+    for H in D.pieces:
+        t, n = H["type"], len(H["tiles"])
+        if t not in MORGUE_SWAP or H["i"] in pub or H["i"] == P["i"] or (t == "lobby" and count["lobby"] < 2):
+            continue
+        if not max(20, 0.75 * len(P["tiles"])) <= n <= 2 * len(P["tiles"]):
+            continue
+        if t != "surgery" and not any(D.name(s) in WALKWAY and k == "door" for s, k, _ in D.links[H["i"]]):
+            continue
+        if not _exit_ways(m, H, hung) and not any(D.name(s) in out_ for s, _, _ in D.links[H["i"]]):
+            continue
+        # the CMO keeps a window onto medbay (stock 8/8): the morgue's room must have a wall it can glaze (crew 80's
+        # met medbay only at its door)
+        if t == "cmo" and not _wall_runs(m, D, P, WALKWAY + ("treatment",), hung, allow_hung=True, by_door=True):
+            continue
+        cands.append((MORGUE_SWAP.index(t), abs(n - len(P["tiles"])), min(H["tiles"]), H))
+    if not cands:
+        log("  fn_medical: the morgue has no way out but medbay and no room to trade places with")
+        return 0
+    H = min(cands, key=lambda c: c[:3])[3]
+    fronts = D.fronts()
+    t, area = H["type"], H["area"]
+    floor = Counter(m.get(*q).tpath for q in H["tiles"]).most_common(1)[0][0]
+    bags = [o for o in _clear(m, P["tiles"]) if o.path.startswith(BAGS) and not CO.mounted(o)]
+    bags = bags or [dmm.Atom("/obj/item/storage/box/bodybags")]
+    # what stood on each tile goes together (a medkit stays on its table)
+    piles = [[o for o in m.get(*q).objs if not (o.path.startswith(KEEP) or CO.mounted(o))] for q in sorted(H["tiles"])]
+    piles = [g for g in piles if g]
+    _clear(m, H["tiles"])
+    _retype(m, H["tiles"], P["area"])
+    _retype(m, P["tiles"], area)
+    if floor.startswith("/turf/open/floor") and area not in TURF_OF:
+        for q in P["tiles"]:
+            if m.get(*q).tpath.startswith("/turf/open/floor/plasteel"):
+                m.get(*q).turf = dmm.Atom(floor)
+    trays = _furnish_morgue(m, H["tiles"], fronts, 10)
+    if not _place(m, H["tiles"], fronts, [dmm.Atom("/obj/structure/table")] + bags, want=lambda p: len(_walls(m, p)) >= 1):
+        q = next((q for q in sorted(H["tiles"]) if _bare(m.get(*q)) and q not in fronts), None)
+        if q:
+            m.get(*q).objs.extend(bags)
+    if t == "surgery":
+        what = "a fresh operating room, table %s" % (_furnish_surgery(m, P["tiles"], fronts, random.Random("morgue_home")),)
+    else:
+        left = 0
+        for g in sorted(piles, key=lambda g: not any(FN.is_dense(o) for o in g)):
+            g = sorted(g, key=lambda o: not FN.is_dense(o))
+            if not _place(m, P["tiles"], fronts, g, want=(lambda p: len(_walls(m, p)) >= 1) if FN.is_dense(g[0]) else None):
+                left += 1
+        what = "its %d piles%s" % (len(piles) - left, (" (%d didn't fit)" % left) if left else "")
+    log("  fn_medical: the morgue at %d,%d (%d tiles) had no way out but medbay: traded places with the %s at %d,%d "
+        "(%d tiles), %d trays there, %s in the morgue's room" % (min(P["tiles"]) + (len(P["tiles"]), t) + min(H["tiles"])
+                                                                + (len(H["tiles"]), trays, what)))
+    D2 = Dept(m)
+    for w, (o, a, b) in D2.doors.items():
+        names = {D2.name(a), D2.name(b)}
+        if names & set(out_):
+            continue
+        if "morgue" in names:
+            _set_door(o, *DOOR_OF["morgue"])
+        elif t in names and t in DOOR_OF:
+            _set_door(o, *DOOR_OF[t])
+    return 1 + fix_morgue_exit(m, D2, log)
+
+
 def fix_morgue(m, D, log):
     n = 0
+    kit2 = os.environ.get("FN_KIT2", "0") != "0"
+    if kit2:
+        # the way out first, then the trays round its front: trays added first lined the one wall with maint behind
+        # it and the exit found no free tile (t6 crew 80 seed 1, 2026-12-06)
+        n += fix_morgue_exit(m, D, log)
+        D = Dept(m)
+        # FN_KIT3: no way out to cut (its walls meet only medbay and space): it trades places with a room that has one
+        n += fix_morgue_home(m, D, log)
+        D = Dept(m)
     fronts = D.fronts()
     for P in D.of("morgue"):
         have = P["kit"]["morgue"] or 0
@@ -1333,7 +1501,8 @@ def fix_morgue(m, D, log):
                 log("  fn_medical: %d morgue trays added (%d -> %d)" % (got, have, have + got))
                 n += 1
     D = Dept(m)
-    n += fix_morgue_exit(m, D, log)
+    if not kit2:
+        n += fix_morgue_exit(m, D, log)
     D = Dept(m)
     # the morgue is staff only: its doors from the walkway or the hall want morgue access
     for w, (o, a, b) in D.doors.items():
@@ -1455,11 +1624,57 @@ def fix_cloning(m, D, log):
     return n
 
 
+VIRO_SUIT = "/obj/structure/closet/l3closet/virology"
+
+
+def _viro_airlock(m, D, log):
+    """FN_KIT2: the small virology room the outer door opens into (mapper.airlock_rooms' 3 x 2) furnished as stock's
+    airlock: two biosuit closets and a shower on its side tiles, the walk from door to door kept free. Returns how
+    many were made."""
+    n = 0
+    vir = {P["i"] for P in D.pieces if P["area"].startswith("/area/medical/virology")}
+    for w, (o, a, b) in list(D.doors.items()):
+        ins = [s for s in (a, b) if s[0] == "P" and s[1] in vir]
+        outs = [s for s in (a, b) if not (s[0] == "P" and s[1] in vir)]
+        if not ins or not outs:
+            continue
+        P = D.pieces[ins[0][1]]
+        if P["type"] in ("viro_airlock", "viro_lab") or not 4 <= len(P["tiles"]) <= 8:
+            continue
+        # the walk: each door of the room and the tile before it inside
+        walk = {q for q in P["tiles"] for dx, dy in N4 if (q[0] + dx, q[1] + dy) in D.doors}
+        if len(walk) < 2:
+            continue
+        side = [q for q in sorted(P["tiles"]) if q not in walk]
+        for q in P["tiles"]:
+            t = m.get(*q)
+            t.objs = [x for x in t.objs if not FN.is_dense(x) or x.path.startswith(UNDER)]
+        put = []
+        for q, path in zip(side, (VIRO_SUIT, VIRO_SUIT, "/obj/machinery/shower")):
+            vs = []
+            if path.endswith("shower"):
+                # the shower hangs on the wall behind its tile, facing out (its dir the way it sprays)
+                for d_ in (8, 4, 1, 2):
+                    v_ = DIRV[d_]
+                    if _wallish(m.get(q[0] + v_[0], q[1] + v_[1])):
+                        vs = [("dir", str(OPP[d_]))]
+                        break
+            m.get(*q).objs.append(dmm.Atom(path, vs))
+            put.append(path.split("/")[-1])
+        log("  fn_medical: virology airlock at %d,%d: %s" % (min(P["tiles"]) + (", ".join(put),)))
+        n += 1
+    return n
+
+
 def fix_virology(m, D, log):
     n = 0
+    if os.environ.get("FN_KIT2", "0") != "0":
+        n += _viro_airlock(m, D, log)
+        if n:
+            D = Dept(m)
     vir = [P for P in D.pieces if P["type"].startswith("viro")]
     if not vir:
-        return 0
+        return n
     vset = {P["i"] for P in vir}
     for w, (o, a, b) in D.doors.items():
         ins = [s for s in (a, b) if s[0] == "P" and s[1] in vset]
@@ -1532,9 +1747,39 @@ def fix_posts(m, D, log):
     return n
 
 
+def _patient_maint(m, D, log):
+    """(FN_KIT3) a patient room's door onto maintenance (stock 0 of 10 patient rooms have one: patients leave through
+    medbay) walled up when the room keeps a door into the department and every piece reached before still is. t8 crew
+    80 seed 1's 6-tile room A had one, and with two door fronts its patient locker didn't fit (2026-12-06)."""
+    n = 0
+    for w, (o, a, b) in list(D.doors.items()):
+        if sorted((D.name(a), D.name(b))) != ["MAINT", "patient_room"]:
+            continue
+        room = a if D.name(a) == "patient_room" else b
+        if not any(w2 != w and room in (a2, b2) and "MAINT" not in (D.name(a2), D.name(b2))
+                   for w2, (o2, a2, b2) in D.doors.items()):
+            continue
+        before = len(D.reach(None))
+        t = m.get(*w)
+        snap = (t.turf, list(t.objs))
+        t.turf = dmm.Atom("/turf/closed/wall")
+        t.objs = [x for x in t.objs if x.path.startswith(UNDER)]
+        D2 = Dept(m)
+        if len(D2.reach(None)) < before:
+            t.turf, t.objs = snap
+            continue
+        log("  fn_medical: patient room door onto maintenance at %d,%d walled up" % w)
+        n += 1
+        D = D2
+    return n
+
+
 def fix_small(m, D, log):
     """Patient lockers; seats where the public waits; emergency shower on the walkway."""
     n = 0
+    if os.environ.get("FN_KIT3", "0") != "0":
+        n += _patient_maint(m, D, log)
+        D = Dept(m)
     fronts = D.fronts()
     for P in D.of("patient_room"):
         if not P["kit"]["glass_cab"]:
@@ -1595,6 +1840,41 @@ def fix_names(m, D, log):
     return n
 
 
+def fix_optable_comp(m, D, log):
+    """FN_KIT3: an operating table with no operating computer beside it (the check's med.surgery, stock 8/8) gets one on
+    a free side, facing the table; one that no side takes goes. t7 crew 80's treatment room kept an optable copied from
+    a human room, with the computer left behind (2026-12-06)."""
+    if os.environ.get("FN_KIT3", "0") == "0":
+        return 0
+    n = 0
+    fronts = D.fronts()
+    for p in _tiles_with(m, set(D.pid), "/obj/structure/table/optable"):
+        if any(m.get(p[0] + dx, p[1] + dy) is not None and m.get(p[0] + dx, p[1] + dy).has("/obj/machinery/computer/operating")
+               for dx, dy in N4):
+            continue
+        room = D.pieces[D.pid[p]]["tiles"]
+        _base(m, room)
+        comp = None
+        for d in sorted(DIRV, key=lambda d: (d != 2, d)):
+            v = DIRV[d]
+            c = (p[0] + v[0], p[1] + v[1])
+            if c in room and _free(m.get(*c)) and c not in fronts:
+                face = OPP[d]
+                o = dmm.Atom("/obj/machinery/computer/operating", [("dir", str(face))] if face != 2 else [])
+                m.get(*c).objs.append(o)
+                if _ok(m, room, fronts & room):
+                    comp = c
+                    break
+                m.get(*c).objs.remove(o)
+        if comp is not None:
+            log("  fn_medical: operating computer at %d,%d by the operating table at %d,%d" % (comp + p))
+        else:
+            m.get(*p).objs = [o for o in m.get(*p).objs if not o.path.startswith("/obj/structure/table/optable")]
+            log("  fn_medical: the operating table at %d,%d with no side for its computer taken out" % p)
+        n += 1
+    return n
+
+
 def fix(m, seed=1, log=print):
     r = random.Random("fn_medical|%s" % seed)
     _BASE.clear()
@@ -1602,7 +1882,7 @@ def fix(m, seed=1, log=print):
     for step in (lambda D: fix_surgery(m, D, r, log), lambda D: fix_cryo(m, D, log), lambda D: fix_chemistry(m, D, log),
                  lambda D: fix_medvend(m, D, log), lambda D: fix_morgue(m, D, log), lambda D: fix_genetics(m, D, log),
                  lambda D: fix_cloning(m, D, log), lambda D: fix_virology(m, D, log), lambda D: fix_posts(m, D, log),
-                 lambda D: fix_small(m, D, log), lambda D: fix_names(m, D, log)):
+                 lambda D: fix_small(m, D, log), lambda D: fix_names(m, D, log), lambda D: fix_optable_comp(m, D, log)):
         D = Dept(m)
         if not D.pieces:
             return 0

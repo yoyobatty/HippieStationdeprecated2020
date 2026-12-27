@@ -41,15 +41,42 @@ def rot_xy(x, y, k):
     return x, y
 
 
+# FN_KIT2: more pieces whose facing matters turn with a copied room though the human map gave them no dir var, each
+# from its own default (the game's: a morgue tray faces EAST, a windoor subtype faces the way its name says, the rest
+# SOUTH). Before it a copied morgue's trays all faced east whatever the turn and the mend took the ones facing a wall
+# (replay r9 of t6 crew 100 seed 7: 5 trays -> 2, 2026-12-06).
+DIRECTIONAL2 = ("/obj/structure/toilet", "/obj/machinery/shower", "/obj/machinery/power/emitter", "/obj/machinery/conveyor",
+                "/obj/structure/bodycontainer", "/obj/machinery/door/window", "/obj/machinery/sleeper",
+                "/obj/machinery/dna_scannernew", "/obj/machinery/atmospherics/components/unary/cryo_cell")
+DEFAULT_DIR = {"/obj/structure/bodycontainer/morgue": 4}
+_WORD_DIR = (("north", 1), ("south", 2), ("east", 4), ("west", 8))
+
+
+def default_dir(path):
+    """The dir a type has with no dir var (FN_KIT2 types only; 2 for the rest)."""
+    for p, d in DEFAULT_DIR.items():
+        if path == p or path.startswith(p + "/"):
+            return d
+    if path.startswith("/obj/machinery/door/window/"):
+        leaf = path.rsplit("/", 1)[-1]
+        for w, d in _WORD_DIR:
+            if leaf.startswith(w):
+                return d
+    return 2
+
+
 def rot_atom(text, k):
     if k == 0:
         return text
+    import os
+    kit2 = os.environ.get("FN_KIT2", "0") != "0"
     a = dmm.Atom.parse(text)
     d = a.get("dir")
     vs = [(n, v) for n, v in a.vars if n not in ("dir", "pixel_x", "pixel_y")]
-    if d is not None or a.path.startswith(DIRECTIONAL):
-        nd = rot_dir(int(d) if d is not None and d.lstrip("-").isdigit() else 2, k)
-        if nd != 2:
+    if d is not None or a.path.startswith(DIRECTIONAL) or (kit2 and a.path.startswith(DIRECTIONAL2)):
+        d0 = default_dir(a.path) if kit2 else 2
+        nd = rot_dir(int(d) if d is not None and d.lstrip("-").isdigit() else d0, k)
+        if nd != d0:
             vs.append(("dir", str(nd)))
     px, py = a.num("pixel_x"), a.num("pixel_y")
     if px or py:

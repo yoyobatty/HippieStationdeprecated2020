@@ -127,7 +127,7 @@ def fix(m, log=print):
                             continue
                         m.get(*q).objs.append(o)
                         seen1, free1, _ = ST._reach(m, F, doors)
-                        if (free1 - seen1) - (free0 - seen0):
+                        if ST.cut_off(free0, seen0, free1, seen1):
                             m.get(*q).objs.remove(o)
                             continue
                         spot = q

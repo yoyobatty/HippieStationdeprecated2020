@@ -13,6 +13,7 @@ data/previews/mapforge/gen/<name>.png (departments coloured, walls dark, doors y
 import argparse
 import json
 import os
+import re
 import sys
 import time
 
@@ -37,6 +38,10 @@ NETWORKS = os.environ.get("GEN_NET", "1") != "0"
 # the room stage: departments composed bottom-up (gen/compose.py), or GEN_ROOMS=topdown for the old packing into
 # pre-made blocks (gen/rooms.py)
 BOTTOM_UP = os.environ.get("GEN_ROOMS", "bottomup") != "topdown"
+
+
+# the user's hand-fix rules from the rmd session (gen/tidy.py); GEN_TIDY=0 builds without them
+TIDY = os.environ.get("GEN_TIDY", "1") != "0"
 
 
 def _layout(*a, **k):
@@ -75,6 +80,9 @@ def measure(m, name):
     f.update(G.flat_skeleton(G.SK.measure(sm)))
     f.update(G.flat_shares(G.DS.measure(sm)))
     f.update(G.flat_adj(G.DA.measure(sm), P))
+    mc = re.search(r"_c(\d+)_", name or "")
+    if mc and "station.floor_vs_crew" not in f:      # no job start points yet at the block stage: the program's crew
+        f["station.floor_vs_crew"] = G.floor_resid(len(sm.station_tiles()), int(mc.group(1)))
     checks = G.band_checks(f, "blocks")
     if BOTTOM_UP:
         import net as NT_
@@ -113,6 +121,13 @@ def nudge(params, checks, prog=None):
                     want = prog["budgets"][d] / float(prog["floor"])
                     q["qmul"][d] = max(0.5, min(2.0, q["qmul"].get(d, 1.0) * (want / c["value"]) ** 0.8))
     for c in checks:
+        if not c["ok"] and c["name"] == "open maint":
+            # open fields of maint: 3-wide outer runs and big junk pockets make them (2026-12-05)
+            rw = list(q.get("runw", BL.DEFAULT_PARAMS["runw"]))
+            rw[1] = max(0.0, rw[1] - 0.1)
+            q["runw"] = tuple(rw)
+            q["pockets"] = max(0.2, q.get("pockets", 0.7) * 0.8)
+    for c in checks:
         if c["ok"] or c["kind"] != "band":
             continue
         k, v = c["name"], c["value"]
@@ -120,8 +135,8 @@ def nudge(params, checks, prog=None):
         high = v > hi
         if k == "skel.fill":                            # the outpost sets the box: nearer when fill runs low
             q["outpost"] = max(1.0, min(2.2, q["outpost"] * (1.05 if high else 0.95)))
-        elif k == "skel.aspect":
-            q["spread"] *= 1.0
+        elif k == "skel.aspect":                        # the test site squares the box with this margin (compose)
+            q["aspect_margin"] = min(0.09, q.get("aspect_margin", 0.01) + 0.02)
         elif k in ("skel.spoke_reach", "skel.spoke_len", "skel.spine"):
             q["depth"] = max(0.6, min(1.8, q["depth"] * (1.1 if high else 0.92)))
             if k == "skel.spoke_reach":                 # the outpost widens the radius reach is measured by
@@ -131,7 +146,10 @@ def nudge(params, checks, prog=None):
         elif k == "share.maint":
             pass                                         # qmul["maint"] above
         elif k in ("share.arrivals", "share.escape"):
-            q["lobby"] *= 0.8 if high else 1.25
+            q["lobby"] = max(0.5, min(2.0, q["lobby"] * (0.8 if high else 1.25)))
+        elif k == "station.floor_vs_crew":             # every block shallower and smaller: the station's size
+            q["depth"] = max(0.6, min(1.8, q["depth"] * (0.9 if high else 1.1)))
+            q["qmul"] = {d_: max(0.5, min(2.0, v_ * (0.9 if high else 1.1))) for d_, v_ in q["qmul"].items()}
         elif k.startswith("space.hall_w"):
             n = int(k[len("space.hall_w"):])
             if n in (3, 4, 5):
@@ -291,23 +309,45 @@ def search(prog, params, tries, name, P, radial, room, rband, log, quiet):
 ROOM_ROUNDS = 4
 
 
-REUSE_ROUNDS = 2      # room rounds when the block plan is reused
+REUSE_ROUNDS = int(os.environ.get("GEN_REUSE_ROUNDS", "2"))   # room rounds when the block plan is reused (1: the
+# kept plan's room stage once, a ~4-minute check of a room-stage change)
 # a station without these doesn't run: a round missing one loses to any round that has it (two rounds tied on 17
 # failures kept the one with no engine, 2026-11-25)
 ESSENTIAL = ("engine placed", "docks", "grid reach", "atmos works", "walkable rooms", "solar arrays", "floor reached",
              "function: rooms", "function: doors", "function: big machines", "function: public rooms",
-             "function: wall joins", "function: wall mounts")
+             "function: wall joins", "function: wall mounts", "function: one grid", "function: docks on the map",
+             "function: work kit", "function: turret panels",
+             "function: map vars", "function: emitters aimed", "function: density as coded")
 
 
 def _weight(fails):
     return sum(10 if c["name"] in ESSENTIAL else 1 for c in fails)
 
 
-def _save_layout(name, params, sub, asg):
-    """The block plan a seed's search settled on (params, sub-seed, the slot assignment), for GEN_REUSE=1 rebuilds:
-    a change to the room stage is then judged on the same station in minutes, not after a 20-minute search."""
+def _fn_count(m):
+    """FN_KIT3: the department checks' problems on a built round (gen/learn/fn_*.check: brig cells, toxins' burn
+    chamber, the HoP's desk on the hall, ...), the same count complaints.py gives."""
+    import contextlib
+    import io
+    n = 0
+    for nm in ("fn_security_command", "fn_service", "fn_medical", "fn_science_cargo", "fn_engineering"):
+        mod = __import__(nm)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                n += len(mod.check(m))
+        except Exception as e:  # a check that breaks must not cost a 15-minute build; it shows in the log
+            print("  fn count: %s.check failed: %r" % (nm, e))
+    return n
+
+
+def _save_layout(name, params, sub, asg, salt=None):
+    """The block plan a seed's search settled on (params, sub-seed, the slot assignment, the room salt), for GEN_REUSE=1
+    rebuilds: a change to the room stage is then judged on the same station in minutes, not after a 20-minute search.
+    Written for each new search and again at the end for the round the build kept: crew 80 n17 kept round 1, and the
+    saved plan was round 3's, so a GEN_REUSE rebuild judged another station than the one booted."""
     cmap, smap, lob, ai = asg
-    d = dict(params=params, sub=sub, cmap=cmap, smap={"%s|%s" % k: v for k, v in smap.items()}, lob=lob, ai=ai)
+    d = dict(params=params, sub=sub, cmap=cmap, smap={"%s|%s" % k: v for k, v in smap.items()}, lob=lob, ai=ai,
+             salt=salt)
     json.dump(d, open(os.path.join(OUT, name + ".layout.json"), "w"), default=str)
 
 
@@ -321,7 +361,7 @@ def _load_layout(name):
         a, b = k.split("|")
         smap[(int(a), int(b))] = v
     ai = tuple(d["ai"]) if isinstance(d["ai"], list) else d["ai"]
-    return d["params"], d["sub"], (d["cmap"], smap, d["lob"], ai)
+    return d["params"], d["sub"], (d["cmap"], smap, d["lob"], ai), d.get("salt")
 
 
 # medical before the alarms and networks (its cryo bay and moved morgue want their fixtures and power); the rest
@@ -347,12 +387,21 @@ def _fn_passes(m, seed, log, names):
             log("%s FAILED: %s" % (nm, traceback.format_exc()[-800:].replace(chr(10), " | ")))
 
 
+_SNAP = {}
+
+
 def _trace(m, label, log):
-    """GEN_TRACE_DOORS=1: the dead airlocks (gen/doorfix.py) after each late pass, to find the pass that makes them."""
+    """After a pass of the full stage. GEN_TRACE_DOORS=1: the dead airlocks (gen/doorfix.py), to find the pass that
+    makes them. GEN_SNAP=<dir>: the map as it stands, <dir>/<build>/r<round>/<NN>_<label>.dmm, for the layer viewer's
+    pass timeline (tools/mapforge/layerview.py --snaps), which shows what each pass changed and what it broke."""
     if os.environ.get("GEN_TRACE_DOORS"):
         import doorfix
         d = doorfix.dead(m)
         log.append("trace %-14s dead doors %d %s" % (label, len(d), " ".join("%d,%d" % (x, y) for x, y, _ in d[:12])))
+    if _SNAP.get("dir"):
+        _SNAP["n"] += 1
+        os.makedirs(_SNAP["dir"], exist_ok=True)
+        dmm.write(m, os.path.join(_SNAP["dir"], "%02d_%s.dmm" % (_SNAP["n"], label)))
 
 
 def build(seed, crew, shape="hub", tries=24, quiet=False, stage="blocks"):
@@ -371,15 +420,23 @@ def build(seed, crew, shape="hub", tries=24, quiet=False, stage="blocks"):
     path = os.path.join(OUT, name + ".dmm")
     rounds = ROOM_ROUNDS if stage in ("rooms", "full") else 1
     kept = None
+    kept_w = None
     best = None
+    if os.environ.get("GEN_SNAP"):
+        import shutil
+        shutil.rmtree(os.path.join(os.environ["GEN_SNAP"], name), ignore_errors=True)   # this build's frames only
     reuse = _load_layout(name) if os.environ.get("GEN_REUSE") else None
+    salt = None
     if reuse is not None:
-        params, sub, asg = reuse
+        params, sub, asg, salt = reuse
         rounds = min(rounds, REUSE_ROUNDS)
+    kept_plan = None
     for rnd in range(rounds):
         if reuse is not None and rnd == 0:
             # the block plan this seed settled on before (GEN_REUSE=1): no search, the room stage again
             m, L = _layout(prog, params, sub, P, radial, room, rband, force=asg)
+            if salt is not None:
+                L.info["room_salt"] = salt
             best = (m, L, [], [], 0, sub)
             block_fail = False
         elif best is None or block_fail:
@@ -388,11 +445,21 @@ def build(seed, crew, shape="hub", tries=24, quiet=False, stage="blocks"):
             m, L, fails, checks, f, sub = best
             asg = (dict(L.cmap), {k: list(v) for k, v in L.smap.items()}, list(L.lob), L.ai_at)
             _save_layout(name, params, sub, asg)
+            if BOTTOM_UP and stage in ("rooms", "full"):
+                import compose as CP_
+                if CP_.MAPPER_LATE:
+                    # the search sized the slots with floorplan's quick plans: the kept layout again, its
+                    # departments drawn by gen/learn/mapper.py (GEN_DEPTS=mapper)
+                    m, L = _layout(prog, params, sub, P, radial, room, rband, force=asg)
         else:
             # the block plan passed: rebuild it as it was and furnish again with another room seed
             m, L = _layout(prog, params, sub, P, radial, room, rband, force=asg)
             L.info["room_salt"] = rnd
+        plan = (params, sub, asg, L.info.get("room_salt"))     # this round's plan, saved at the end if it is kept
         rooms_log = []
+        if os.environ.get("GEN_SNAP"):
+            _SNAP.update(dir=os.path.join(os.environ["GEN_SNAP"], name, "r%d" % rnd), n=0)
+            _trace(m, "blocks", rooms_log)
         if stage in ("rooms", "full"):
             if BOTTOM_UP:
                 import compose as CP
@@ -400,6 +467,7 @@ def build(seed, crew, shape="hub", tries=24, quiet=False, stage="blocks"):
             else:
                 import rooms as RM
                 RM.furnish(L, m, log=rooms_log.append)
+            _trace(m, "rooms", rooms_log)
             if stage == "full":
                 import dress as DR
                 import connect as CN
@@ -407,10 +475,12 @@ def build(seed, crew, shape="hub", tries=24, quiet=False, stage="blocks"):
                 if NETWORKS:
                     NT.REPORT.clear()
                     NT.engine(m, L, rooms_log.append)
+                    _trace(m, "engine", rooms_log)
                     NT.outside(m, L, rooms_log.append)
+                    _trace(m, "outside", rooms_log)
                     import voids as VD
                     VD.fill(m, seed, rooms_log.append)         # walled-in space made vacant rooms
-                _trace(m, "engine+outside", rooms_log)
+                _trace(m, "voids", rooms_log)
                 keep = {}
                 if getattr(L, "learned_tiles", None):
                     dx, dy = L.offset[0] - L.learned_off[0], L.offset[1] - L.learned_off[1]
@@ -432,37 +502,57 @@ def build(seed, crew, shape="hub", tries=24, quiet=False, stage="blocks"):
                 if NETWORKS:
                     import walls as WLL
                     WLL.absorb_gaps(m, rooms_log.append)       # sealed 1-wide gaps taken into the rooms beside them
+                    _trace(m, "absorb_gaps", rooms_log)
                     WLL.merge_doubles(m, rooms_log.append)     # one wall where two stood (gen/walls.py)
+                    _trace(m, "merge_doubles", rooms_log)
                     sys.path.insert(0, os.path.join(HERE, "learn"))
                     import audit as AU
                     AU.seat_big(m, rooms_log.append)           # the gravity generator's 3x3 first, before doors come
+                    _trace(m, "seat_big", rooms_log)
                     import doorcount as DCN
                     DCN.fix(m, rooms_log.append)               # each room's door count in its type's stock range
-                    _trace(m, "merge_doubles", rooms_log)
+                    _trace(m, "doorcount", rooms_log)
                 if NETWORKS:
                     import walkfix as WF
                     import doorfix as DF
                     DF.fix(m, rooms_log.append)                # no airlock into a wall or a blocked front
+                    _trace(m, "doorfix", rooms_log)
                     NT.REPORT["cut_off"] = WF.fix(m, rooms_log.append)
+                    WF.stub_doors(m, rooms_log.append)        # no 1-wide dead end over 5 tiles (stock longest)
                     _trace(m, "walkfix", rooms_log)
                     # walls that meet only at a corner joined (medbay's wall to surgery stepped a row, f21)
                     WLL.join_corners(m, rooms_log.append)
+                    _trace(m, "join_corners", rooms_log)
                     # every area that takes power has its APC before the grid is laid (crew 100 seed 7's starboard
                     # maint had lost its own by here: nine maint doors without power, 2026-11-26)
                     sys.path.insert(0, os.path.join(HERE, "learn"))
                     import settle as STL
                     STL.settle(m, rooms_log.append)            # pieces where the stock maps put them (placestudy)
+                    _trace(m, "settle", rooms_log)
                     import density as DNS
                     DNS.fix(m, rooms_log.append)               # each room's free floor in its type's stock band
+                    _trace(m, "density", rooms_log)
                     import airy as AIRY
                     AIRY.fix(m, rooms_log.append)              # no 1-tile squeezes where stock rooms keep walkways open
+                    _trace(m, "airy", rooms_log)
                     AU.pair_up(m, rooms_log.append)            # the experimentor's console within its 3 tiles
                     import desks as DSK
                     DSK.fix(m, seed, rooms_log.append)         # counters: kitchen hatch, chemistry/R&D/cargo desks (f21: 7)
+                    _trace(m, "desks", rooms_log)
                     # each department's functional patterns from the stock maps (tools/mapforge/studies/dept_specs/:
                     # cells with timers, Brig Control's desk, the serving hatch, the produce fridge, an operating room,
                     # the cryo bay, ...), before the alarms and the networks
                     _fn_passes(m, seed, rooms_log.append, FN_EARLY)
+                    _trace(m, "fn_early", rooms_log)
+                    if os.environ.get("FN_KIT2", "0") != "0":
+                        # toxins' burn chamber (Box's block on the mixing lab's hull), before the APC sweep and the
+                        # networks as its docstring asks: no build called it, and no generated station had a chamber
+                        # (fncheck T1, 2026-12-06)
+                        import fn_science_cargo as FSC
+                        FSC.place_burn_chamber(m, rooms_log.append)
+                        # Atmospherics' disposal bin before the pipes are laid (fn_engineering only counts it)
+                        import fn_engineering as FEN
+                        FEN.place_atmos_bin(m, rooms_log.append)
                     NT.dedupe_apcs(m, rooms_log.append)       # one an area (the security corridor had two)
                     n_apc = 0
                     for a_ in sorted({t.apath for t in m.tiles.values() if t.apath and not t.apath.startswith(
@@ -474,6 +564,7 @@ def build(seed, crew, shape="hub", tries=24, quiet=False, stage="blocks"):
                     FXT.fix(m, seed, rooms_log.append)         # fire/air alarms, switches, extinguishers at stock rates
                     # (after the APCs: hung first, they took a small store's only free wall face and its door had no
                     # power, f17)
+                    _trace(m, "apcs+fixtures", rooms_log)
                     NT.networks(m, rooms_log.append)
                     _trace(m, "networks", rooms_log)
                     WLL.seal_hull(m, rooms_log.append)        # no station floor left open to space
@@ -481,30 +572,113 @@ def build(seed, crew, shape="hub", tries=24, quiet=False, stage="blocks"):
                     WLL.hull_corners(m, rooms_log.append)     # no hull corner left open (walls meeting diagonally)
                     _trace(m, "seal_hull", rooms_log)
                     DF.fix(m, rooms_log.append)                # again: the seal can wall in a door that opened on space
+                    _trace(m, "doorfix2", rooms_log)
                     sys.path.insert(0, os.path.join(HERE, "learn"))
+                    if os.environ.get("FN_KIT2", "0") != "0":
+                        import audit as AU
+                        AU.door_owner(m, rooms_log.append)     # a door between two rooms in one of them, not the hall's
                     import doordb as DD
                     DD.style(m, seed, rooms_log.append)        # learned airlock types, access and names
+                    # the doors styled by now: the late passes' new ones are styled at the end (the late walk fix left
+                    # a plain door with no access into the captain's office, crew 120 seed 4 n8, 2026-12-05)
+                    locks0 = {k for k, t_ in m.tiles.items() if t_.has("/obj/machinery/door/airlock")}
                     DF.door_areas(m, rooms_log.append)        # no airlock in space's unpowered area
+                    _trace(m, "door_style", rooms_log)
                     import audit as AU
                     lt_ = set()
                     if getattr(L, "learned_tiles", None):
                         dx_, dy_ = L.offset[0] - L.learned_off[0], L.offset[1] - L.learned_off[1]
                         lt_ = {(x + dx_, y + dy_) for (x, y) in L.learned_tiles}
                     AU.trim(m, lt_, rooms_log.append)          # no more lockers than a human map's room type has
+                    _trace(m, "trim", rooms_log)
                     AU.mend(m, rooms_log.append)               # consoles off walls, machines where one can stand
                     AU.seat_big(m, rooms_log.append)           # last: the mend moved a table into the 3x3 (f17)
+                    _trace(m, "mend", rooms_log)
                     # after the networks: xenobiology's kill room loses the supply vent the air pass gave it
                     _fn_passes(m, seed, rooms_log.append, FN_LATE)
+                    _trace(m, "fn_late", rooms_log)
+                    if os.environ.get("FN_KIT2", "0") != "0":
+                        # medbay's door names once more: the door restyle after fn_medical named the cryo room's
+                        # doors "Medbay Storage" again (t6 crew 80 seed 1, 3 doors, 2026-12-06)
+                        import fn_medical as FMD
+                        FMD.fix_names(m, FMD.Dept(m), rooms_log.append)
                     WLL.join_corners(m, rooms_log.append)      # the late passes' walls joined too
                     WLL.clear_stray_glass(m, rooms_log.append)  # panes left of wall lines that went (to space)
+                    _trace(m, "join_corners2", rooms_log)
+                    import tidy as TDY
+                    if TIDY:
+                        TDY.fire(m, rooms_log.append)          # no firelocks or fire alarms in maint (the user's rmd edits)
+                    import fixtures as FXT
+                    FXT.fire_alarms(m, seed, rooms_log.append)  # tg's firedoor_regions: an alarm where firedoors close
+                    _trace(m, "fire_alarms", rooms_log)
                     import mounts as MNT
                     MNT.fix(m, rooms_log.append)               # APCs, alarms, lights, signs on a wall that's there
+                    _trace(m, "mounts", rooms_log)
                     import doordb as DDB
                     n_ = DDB.open_jobs(m, rooms_log.append)    # the late passes' areas: each piece reached by its jobs
                     rooms_log.append("doors: %d more doors opened for a department's own jobs after the late passes" % n_)
+                    _trace(m, "open_jobs", rooms_log)
                     MNT.bot_decals(m, rooms_log.append)
                     WLL.hull_corners(m, rooms_log.append)
+                    # again: the passes after the first walk fix stand closets, tables and machines in door fronts and
+                    # gaps (2026-12-05: 44-128 floor tiles unreached on the four night builds, surgery's 29 behind crates)
+                    WF.fix(m, rooms_log.append, late=True)
                     AU.seat_big(m, rooms_log.append)           # a late pass may stand a piece on the 3x3 (f30)
+                    AU.mech_links(m, rooms_log.append)        # consoles 2 tiles in line from their port (boot f3)
+                    AU.recycler_first(m, rooms_log.append)    # the slime consoles' recycler loads first (boot n5)
+                    AU.coldroom_door(m, rooms_log.append)     # the cold room opens into the kitchen (shift n9: 193 K)
+                    AU.coldroom_air(m, rooms_log.append)      # its cold air no colder than the kitchen takes (shift n11)
+                    AU.coldroom_alarm(m, rooms_log.append)    # no fire alarm by its door (crew 100 n20: 254 K)
+                    AU.alarm_types(m, rooms_log.append)       # stock air alarm types for odd-air rooms (shift n11)
+                    AU.space_pockets(m, rooms_log.append)     # no space shut in a room (the MiniSat storage nook, n11)
+                    AU.cycle_docks(m, rooms_log.append)       # dock airlocks in cycling pairs (arrivals vented, n11)
+                    AU.sign_twins(m, rooms_log.append)        # no sign beside its twin (stock: none; n14: 1-4 a map)
+                    import essentials as ES_
+                    ES_.apply(m, rooms_log.append, work_only=True)  # each room's work piece again (n14: no R&D server,
+                    # no HoP locker after the late passes)
+                    import compose as CP_
+                    WLL.hollow_mass(m, rooms_log.append)       # solid wall filler made closets (n8: 22 and 17)
+                    CP_.reach_doors(m, rooms_log.append, maint_only=True)   # no room maint-only unless stock's
+                    # (crew 40 n7: a garden behind the janitor's closet)
+                    # and any airlock still bare (no name, no access): the first styling skips a door whose sides
+                    # weren't floor then (crew 100 n10: a plain airlock from the central hall into the Captain's Quarters)
+                    new_ = {(k[0], k[1]) for k, t_ in m.tiles.items()
+                            if t_.has("/obj/machinery/door/airlock") and (k not in locks0 or any(
+                                o.path.startswith("/obj/machinery/door/airlock") and not o.vars for o in t_.objs))}
+                    if new_:
+                        DD.style(m, seed, rooms_log.append, only=new_)    # every late door: type, access, name
+                    import landmarks as LMK
+                    _, lm_lacks = LMK.place(m, crew, seed, rooms_log.append)  # job starts, AI, event spawns (the
+                    NT.REPORT["landmarks"] = LMK.missing(m)                    # room copier drops them, 2026-12-05)
+                    import navbeacons as NBC
+                    NBC.place(m, rooms_log.append)             # MULE stops, mulebot homes, the halls' patrol loop
+                    AU.door_areas(m, rooms_log.append)         # a door between one room's floor is that room's (n26:
+                    # 25-27 a build in the department's area: a slime in the pen door was "loose", shift night25 c40)
+                    AU.turret_panels(m, rooms_log.append)      # one turret panel per turret area (the MiniSat's stock
+                    # hallway panel: a boot runtime on crew 80 and 100 since n5; the uploads had none)
+                    AU.fix_foreign_vars(m, rooms_log.append)   # later tg's vars off copied rooms (boot runtimes, c120)
+                    AU.unweld_aimless(m, rooms_log.append)     # welded emitters aim at the engine only (n16: a fuel tank)
+                    AU.strip_density_hints(m, rooms_log.append)   # alias.py's density hints never written out (n16)
+                    AU.open_pockets(m, rooms_log.append)      # an aisle shut by one machine: lifted and set down again
+                    # (crew 80 seed 1 mapper t2: 8 telecomms machines behind a processor, 2026-12-06)
+                    if os.environ.get("FN_KIT2", "0") != "0":
+                        AU.door_owner(m, rooms_log.append)     # again for the late passes' doors
+                        AU.door_pockets(m, rooms_log.append)  # no door onto a tile or two fenced off by furniture
+                    WLL.door_flanks(m, rooms_log.append)      # FN_KIT3: an airlock with open floor on all four sides
+                    # gets walls beside it, or goes if it parts nothing (t7 crew 80: 3 such, stock maps 0, 2026-12-06)
+                    AU.show_atmos_pipes(m, rooms_log.append)  # FN_KIT3: supply and scrubbers shown in Atmospherics
+                    AU.reach_pieces(m, rooms_log.append)      # pieces a hand reaches, after the late passes (n17)
+                    if os.environ.get("FN_KIT2", "0") != "0":
+                        # corners once more: space_pockets made a 2-tile nook floor after join_corners2 and left two
+                        # walls touching only at a corner, a must fail that cost the best round (t6 crew 80 seed 1
+                        # round 0, 2026-12-06)
+                        WLL.join_corners(m, rooms_log.append)
+                    if TIDY:
+                        TDY.apply(m, rooms_log.append)         # the user's hand-fix rules (gen/tidy.py, 2026-12-07)
+                    MNT.fix(m, rooms_log.append)               # wall mounts once more, an APC by its dir as the game does
+                    _trace(m, "final", rooms_log)
+                    fr_ = FXT.fire_regions(m)
+                    NT.REPORT["fire_regions"] = (len(fr_), sum(1 for r_ in fr_ if not r_[2]))
                     au_ = AU.audit(m)
                     rooms_log.append("audit: %s" % AU.summary(au_))
                     import placestudy as PSY
@@ -533,11 +707,29 @@ def build(seed, crew, shape="hub", tries=24, quiet=False, stage="blocks"):
             if not quiet:
                 print("  %s rooms round %d: %d fails %s" % (name, rnd, len(fails), ", ".join(c["name"] for c in fails)))
         block_fail = any(c["name"].startswith(G.BLOCK_PREFIX) or c["kind"] == "pair" for c in fails)
-        if kept is None or _weight(fails) < _weight(kept[2]):
+        w_ = _weight(fails)
+        if stage == "full" and os.environ.get("FN_KIT3", "0") != "0":
+            # FN_KIT3: the department checks weigh in at a tenth of a gate fail each, so of two rounds with the same
+            # gate fails the one whose rooms do their jobs is kept (t7 crew 120 kept round 0, no burn chamber in
+            # toxins, over round 2, which had one but 9 gate fails to 3: this weight keeps that pick, 2026-12-06)
+            nfn_ = _fn_count(m)
+            w_ += 0.1 * nfn_
+            if not quiet:
+                print("  %s rooms round %d: %d department problems, weight %.1f" % (name, rnd, nfn_, w_))
+        if kept is None or w_ < kept_w:
             kept = (m, L, fails, checks, sub, rooms_log)
+            kept_w = w_
+            kept_plan = plan
+            if os.environ.get("GEN_SNAP"):
+                os.makedirs(os.path.join(os.environ["GEN_SNAP"], name), exist_ok=True)
+                with open(os.path.join(os.environ["GEN_SNAP"], name, "kept.txt"), "w") as f_:
+                    f_.write("r%d\n" % rnd)
         if not fails:
             break
         params = nudge(params, checks, prog)
+    _SNAP.clear()
+    if kept_plan is not None:
+        _save_layout(name, *kept_plan)
     m, L, fails, checks, sub, rooms_log = kept
     dmm.write(m, path)
     rep = dict(name=name, program=dict(prog, budgets={k: round(v) for k, v in prog["budgets"].items()}),

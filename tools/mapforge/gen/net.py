@@ -10,6 +10,7 @@ coordinates found instead of fixed:
 The v6 passes (station/v6_station.py) are used read-only; where one needs a place (the SMES row, the gas chambers'
 side), this module works it out from the map and hands it over.
 """
+import math
 import os
 import sys
 
@@ -179,9 +180,19 @@ def pad(m, n, L=None):
 
 
 def crop(m, margin=MARGIN, L=None):
-    """Back to `margin` tiles of space round everything that is not bare space."""
+    """Back to `margin` tiles of space round everything that is not bare space, a docking port's whole rect included
+    (the shuttle lands on it: crew 80 n12's escape port faced west at the station's west end, its 18-deep rect ran 4
+    tiles off the map, and the emergency shuttle never docked, 307 runtimes in ripple_area, 2026-12-05)."""
+    import to_dmm as T
     used = [(x, y) for (x, y, z), t in m.tiles.items() if not (t.tpath.startswith(SPACE) and not t.objs
                                                                and t.apath in ("/area/space", ""))]
+    for (x, y, z), t in list(m.tiles.items()):
+        for o in t.objs:
+            if o.path == "/obj/docking_port/stationary" and o.get("dir"):
+                xa, ya, xb, yb = T.port_rect((x, y), int(o.get("dir")), int(o.get("width") or 1),
+                                             int(o.get("dwidth") or 0), int(o.get("height") or 1),
+                                             int(o.get("dheight") or 0))
+                used += [(xa, ya), (xb, yb)]
     x0, y0 = min(p[0] for p in used) - margin, min(p[1] for p in used) - margin
     x1, y1 = max(p[0] for p in used) + margin, max(p[1] for p in used) + margin
     tiles = {}
@@ -235,6 +246,7 @@ CTRL_W = 4
 # storage and a store there (the user 2026-11-26: "it's still a little bit of a pointless hallway, many departments
 # and areas of a map feel like they contribute to the structure of the space station itself"): Engine Monitoring,
 # secure storage behind blast doors, the engine's gas store
+ENGINE_ARR_TRIES = 60   # engine sites tried, best first, for one that leaves the arrivals dock free
 ROOM_D = 3      # 3 deep: 5 needed a wider reserve than the layout search takes well (f33, f34)
 
 
@@ -277,7 +289,7 @@ def _engine(m, L=None, log=print, walk=1, rd=0):
             t = m.get(*w)
             if t is not None and t.tpath.startswith("/turf/closed") and not t.objs:
                 walls.add((w, (-dx, -dy)))
-    best = None
+    cands = []
     tried = set()
     for (w, out) in sorted(walls):
         for k in range(4):
@@ -343,8 +355,24 @@ def _engine(m, L=None, log=print, walk=1, rd=0):
                         if t1 is not None and t1.tpath.startswith(SPACE) and t2 is not None and not t2.tpath.startswith(SPACE):
                             sliver += 1
                 sc = (sliver, round(grow, 2), near)
-                if best is None or sc < best[0]:
-                    best = (sc, k, o, at, doors)
+                cands.append((sc, k, o, at, doors))
+    # the best site that leaves the arrivals shuttle room to dock (crew 40 seed 2 n20: the annex stood in the space
+    # beside the arrivals hall and the round lost on "docks"); the best site when none does, or arrivals never fit
+    cands.sort(key=lambda c: c[0])
+    best = cands[0] if cands else None
+    if len(cands) > 1 and arrivals_fits(m):
+        for c in cands[:ENGINE_ARR_TRIES]:
+            s_ = _Shadow(m, {})
+            for uv in room_uv + back_uv + coil_uv:
+                t_ = s_.get(*c[3][uv])
+                if t_ is not None:
+                    t_.turf, t_.objs = dmm.Atom("/turf/closed/wall/r_wall"), []
+            if arrivals_fits(s_):
+                if c is not best:
+                    log("engine: site %d of %d by score, the ones before it left the arrivals shuttle no room" % (
+                        cands.index(c) + 1, len(cands)))
+                best = c
+                break
     REPORT["engine"] = False
     if best is None:
         log("engine: NO SITE against engineering's outer wall")
@@ -447,6 +475,21 @@ def ensure_apc(m, area, log=print):
                     faces.append(((p[0] - cx) ** 2 + (p[1] - cy) ** 2, p, d))
         if faces:
             break
+    if not faces and KIT3_EXIT:
+        # every edge tile already holds a mount: r19 crew 100 seed 7 round 2's captain's bedroom (12 tiles, an AI
+        # display, two light switches, two intercoms, a light ... on every one) got no APC, so its lights and both
+        # its doors were dead ("function: doors"). A wall side of such a tile that nothing hangs on yet will do
+        import mounts as MNT
+        for p in tiles:
+            t = m.get(*p)
+            if t.has("/obj/machinery/door") or any(o.path.startswith(("/obj/structure/window", "/obj/structure/grille"))
+                                                   for o in t.objs):
+                continue
+            taken = {MNT.side(o) for o in t.objs}
+            for d, (dx, dy) in ((1, (0, 1)), (2, (0, -1)), (4, (1, 0)), (8, (-1, 0))):
+                w = m.get(p[0] + dx, p[1] + dy)
+                if d not in taken and w is not None and w.tpath.startswith("/turf/closed") and not w.has("/obj/machinery/door"):
+                    faces.append(((p[0] - cx) ** 2 + (p[1] - cy) ** 2, p, d))
     if not faces:
         return False
     _, p, d = min(faces)
@@ -784,6 +827,26 @@ def strip_fits(m):
         return supply_dock(_Shadow(m2, dict(m2.snap)), _tiles_of(m2, bay, exact=True), "Supply Dock Airlock",
                            "Cargo Bay", set()) is not None
     return bool(bay_to_hull(m2, box, lambda s_: None, accept=ok))
+
+
+def arrivals_fits(m):
+    """True when the arrivals shuttle docks side-on on the arrivals hall's hull as the map stands, False when it doesn't,
+    None with no arrivals hall. A dry run of docks()' arrivals part: m is not changed. The block search asks it, as it
+    asks strip_fits for the cargo bay: crew 40 seed 2 n20's round with the fewest fails lost on "docks" (no hull wall
+    of the arrivals hall had room for the shuttle) and a round with 9 fails was kept."""
+    import to_dmm as T
+    entry = _tiles_of(m, "/area/hallway/secondary/entry")
+    if not entry:
+        return None
+    pid, w, dw, h, extra = T.PORTS["arrivals"]
+    for dp, sdv, _, _ in _hull_cands(m, entry):
+        s = _Shadow(m, {})
+        t = s.get(*dp)
+        t.turf = dmm.Atom("/turf/open/floor/plating")
+        t.objs = [dmm.Atom("/obj/machinery/door/airlock/external", [("name", '"Arrival Airlock"')])]
+        if T.side_dock(s, dp, sdv, pid, w, dw, h, extra):
+            return True
+    return False
 
 
 def supply_dock(m, box, door_name, port_name, claimed):
@@ -1339,26 +1402,83 @@ def power(m, log=print):
     fence |= solar_net | {nb(q, d) for q in solar_net for d in CARD}
     fence -= set(machines)
     fence -= smes
-    fence -= set(other_term)
+    # an SMES terminal an earlier pass wired (the solar rooms': the array charges that SMES) stays off the grid; the
+    # grid used to reach it only across the step from its SMES, which the game never links (see own_term below)
+    grid_term = [q for q in other_term if not any(kit.is_cable(o) for o in m.get(*q).objs)]
+    fence -= set(grid_term)
     engine_out_[0] = emit_join
 
+    # never a step between an SMES and its own terminal: the game's cables don't link those two tiles (cable.dm
+    # connect_wire), and crew 120 n11's grid crossed a maintenance SMES that way: medical, science and the dorms, 35
+    # APCs, ran on one solar SMES at 50 kW (tools/mapforge/cable_nets.py, 2026-12-05)
+    own_term = set()
+    for (x_, y_, z_), t_ in m.tiles.items():
+        if z_ == 1 and t_.has("/obj/machinery/power/smes"):
+            for d_ in CARD:
+                q_ = nb((x_, y_), d_)
+                tq_ = m.get(*q_)
+                if tq_ is not None and any(o.path.startswith("/obj/machinery/power/terminal") and o.num("dir", 2) == OPP[d_]
+                                           for o in tq_.objs):
+                    own_term |= {((x_, y_), q_), (q_, (x_, y_))}
+
     def cost_grid(q, p, d):
-        return None if q in fence else cost(q, p, d)
+        return None if q in fence or (p, q) in own_term else cost(q, p, d)
     targets = [a for a in apcs if a not in sat_apcs and a not in on_emit] + \
-        [p for p in machines if p not in sat_smes] + list(other_term) + ([emit_join] if emit_join else [])
+        [p for p in machines if p not in sat_smes] + list(grid_term) + ([emit_join] if emit_join else [])
     # one grid: from the first main SMES, the others among its targets (a tree per SMES made three separate nets on
     # crew 80 seed 1, 2026-11-25)
     ss = sorted(smes)
     mask, left = V6.forest(m, ss[:1], ss[1:] + targets, cost_grid)
     for p in mask:
         m.get(*p).objs.append(dmm.Atom(kit.CABLE))
+    tune_smes(m, smes, len([a for a in apcs if a not in sat_apcs]), log)
     log("power: %d main SMES, %d APCs; grid %d cable tiles (emitters joined at %s); input net %d layer-1 tiles to the "
         "collector ring at %s; AI sat net %d tiles, %d APCs%s%s%s" % (
             len(smes), len(apcs), len(mask), "%d,%d" % emit_join if emit_join else "-", len(inmask),
             "%d,%d" % coll_join if coll_join else "-", len(satmask), len(sat_apcs),
             (", UNREACHED %d: %s" % (len(left), " ".join("%d,%d" % p for p in sorted(left)[:8]))) if left else "",
-            ", COLLECTORS NOT JOINED" if inleft else "", (", SAT UNREACHED %d" % len(satleft)) if satleft else ""))
+            ", COLLECTORS NOT JOINED" if inleft else "", (", %d sat APCs on the main grid instead (the satellite's rooms aren't one piece)" % len(satleft)) if satleft else ""))
     return left
+
+
+# The grid's supply at roundstart. Every SMES outputs tg's 50 kW, so the supply was 50 kW times however many charged
+# ones the layout got: crew 80 seed 1 had 230 kW on n9 against a load near 335 kW, and the telecomms server room's
+# APC lost a third of its cell in the boot check's 90 s with mains on (n11's layout had an SMES room more: 430 kW, its
+# cells charging). The charged main SMES share OUT_PER_APC for each APC on the main grid (2026-12-05).
+OUT_PER_APC = 3000      # W; measured loads 90 s into a round, n11 boots: see the night report
+OUT_MAX = 200000        # tg's output_level_max
+
+
+def _smes_charge(o):
+    v = o.get("charge")
+    if v:
+        try:
+            return float(v.strip('"'))
+        except ValueError:
+            return 0.0
+    return 1.5e6 if o.path.startswith("/obj/machinery/power/smes/engineering") else 0.0
+
+
+def tune_smes(m, smes, n_apc, log=print):
+    """Raise the charged main SMES' output_level (evenly, in 5 kW steps, at most tg's 200 kW) until they give
+    OUT_PER_APC for each of the grid's `n_apc` APCs. Returns the grid's roundstart output in W."""
+    units = []
+    for p in sorted(smes):
+        o = next((o for o in m.get(*p).objs if o.path.startswith("/obj/machinery/power/smes")), None)
+        if o is not None and _smes_charge(o) > 0:
+            units.append(o)
+    have = sum(float((o.get("output_level") or "50000").strip('"')) for o in units)
+    want = OUT_PER_APC * n_apc
+    if not units or have >= want:
+        log("power: %d charged main SMES give %d kW for %d grid APCs (want %d kW)" % (
+            len(units), have / 1000, n_apc, want / 1000))
+        return have
+    each = min(OUT_MAX, int(math.ceil(want / float(len(units)) / 5000.0)) * 5000)
+    for o in units:
+        o.vars = [(k, v) for k, v in o.vars if k != "output_level"] + [("output_level", str(each))]
+    log("power: %d charged main SMES set to %d kW each: %d kW for %d grid APCs (was %d kW)" % (
+        len(units), each / 1000, each * len(units) / 1000, n_apc, have / 1000))
+    return each * len(units)
 
 
 # ------------------------------------------------------------------------------------------------ air
@@ -1488,20 +1608,62 @@ def disposal_exit(m, near):
     """v6_station.disposal_exit, kept BIN_CLEAR from every bin: v6's tree never branches off its first three trunk
     tiles, so a bin that close to the exit became the whole tree (crew 80 seed 1, 2026-11-25: 1 bin of 57 reached)."""
     import v6_station as V6
+    nb = V6.nb
+    bins = [(x, y) for (x, y, z), t in m.tiles.items() if t.has("/obj/machinery/disposal/bin")]
+    best = _exit_search(m, near, bins, False)
+    if KIT3_EXIT and (best is None or _cheb(best[1], near) > OUTLET_MAX):
+        # the maint dressing (polish, before the networks) took every spot near the atmos waste outlet: r16 crew 40
+        # seed 2 had a closet on one 30 tiles off and a rack on one 27 off, and its outlet went 61 tiles away (stock
+        # max 36, the gate's "disposals outlet"). Again with that dressing cleared from the chosen spot
+        alt = _exit_search(m, near, bins, True)
+        if alt is not None and (best is None or _cheb(alt[1], near) < _cheb(best[1], near)):
+            best = alt
+            for q in (alt[1], nb(alt[1], alt[2])):
+                t = m.get(*q)
+                if any(o.path.startswith(MAINT_JUNK) for o in t.objs):
+                    t.objs = [o for o in t.objs if not o.path.startswith(MAINT_JUNK + ("/obj/item", "/obj/effect/spawner"))]
+    return (best[1], best[2]) if best else None
+
+
+KIT3_EXIT = os.environ.get("FN_KIT3", "0") != "0"
+OUTLET_MAX = 36     # the disposals outlet this far (the larger of dx, dy) from the atmos waste outlet at most: stock max
+# maint dressing (station/to_dmm.py MAINT_DENSE): cleared from the disposals exit's two tiles when no clear spot is near
+MAINT_JUNK = ("/obj/structure/rack", "/obj/structure/closet", "/obj/structure/table",
+              "/obj/structure/reagent_dispensers/watertank", "/obj/structure/reagent_dispensers/fueltank",
+              "/obj/machinery/space_heater", "/obj/structure/girder")
+
+
+def _cheb(p, q):
+    return max(abs(p[0] - q[0]), abs(p[1] - q[1]))
+
+
+def _exit_search(m, near, bins, junk_ok):
+    """disposal_exit's search: (key, (x, y), dir) or None. junk_ok: maint dressing on the outlet and driver tiles
+    doesn't block them."""
+    import v6_station as V6
     from forge import kit
     from forge.kit import CARD, OPP
     nb, is_floor, solid = V6.nb, V6.is_floor, V6.solid
-    bins = [(x, y) for (x, y, z), t in m.tiles.items() if t.has("/obj/machinery/disposal/bin")]
+    import walkfix as WF
+
+    def dense(objs):
+        return kit.dense([o for o in objs if not (junk_ok and o.path.startswith(MAINT_JUNK))])
     best = None
     for (x, y, z), t in m.tiles.items():
-        if not is_floor(t) or not t.apath.startswith("/area/maintenance") or kit.dense(t.objs):
+        # (not on a door: crew 40 seed 2 put the outlet, trunk and button on a maintenance airlock, 2026-12-05)
+        if not is_floor(t) or not t.apath.startswith("/area/maintenance") or dense(t.objs) \
+                or t.has("/obj/machinery/door"):
+            continue
+        # nor in a 1-wide corridor: the outlet is dense, and crew 40 seed 2's sealed the 25 tiles of maint past it
+        # (2026-12-05)
+        if WF._splits(m, (x, y)):
             continue
         if any(abs(x - b[0]) + abs(y - b[1]) < BIN_CLEAR for b in bins):
             continue
         for d in CARD:
             drv, wall, sp = nb((x, y), d), nb(nb((x, y), d), d), nb(nb(nb((x, y), d), d), d)
             td, tw, ts = m.get(*drv), m.get(*wall), m.get(*sp)
-            if not (is_floor(td) and td.apath.startswith("/area/maintenance") and not kit.dense(td.objs)
+            if not (is_floor(td) and td.apath.startswith("/area/maintenance") and not dense(td.objs)
                     and not td.has("/obj/machinery/door") and tw is not None and tw.tpath.startswith("/turf/closed")
                     and ts is not None and ts.tpath.startswith(SPACE)):
                 continue
@@ -1515,10 +1677,12 @@ def disposal_exit(m, near):
                 q = nb(q, d)
             if not clear:
                 continue
-            k = (abs(x - near[0]) + abs(y - near[1]), x, y, d)
+            # under KIT3 the gate's own distance (the larger of dx, dy) first: by Manhattan alone t8 crew 80's
+            # outlet went 46 tiles off (stock max 36) past clear spots at 36 (2026-12-06)
+            k = ((_cheb((x, y), near),) if KIT3_EXIT else ()) + (abs(x - near[0]) + abs(y - near[1]), x, y, d)
             if best is None or k < best[0]:
                 best = (k, (x, y), d)
-    return (best[1], best[2]) if best else None
+    return best
 
 
 def networks(m, log=print):
@@ -1559,4 +1723,14 @@ def net_checks():
              detail="areas under 60%% walkable from the halls after gen/walkfix.py (at most 4; the accepted v6 build 0, "
                     "Meta 4, Hippie 5): %s"
              % ", ".join(r.get("cut_off", ["?"])[:6])),
-    ]
+    ] + ([dict(kind="hard", name="fire alarms", ok=r["fire_regions"][1] <= FIRE_FREE * r["fire_regions"][0],
+               value=r["fire_regions"][1],
+               detail="%d of %d firedoor regions without a fire alarm (tg's firedoor_regions test; stock Hippie "
+                      "47 of 136)" % (r["fire_regions"][1], r["fire_regions"][0]))] if "fire_regions" in r else []) \
+        + ([dict(kind="hard", name="start points", ok=not r["landmarks"], value=len(r["landmarks"]),
+                 detail="every job, the AI, observers and the event lists have their landmarks (gen/landmarks.py)%s"
+                 % ((": none for " + ", ".join(r["landmarks"][:8])) if r["landmarks"] else ""))]
+           if "landmarks" in r else [])
+
+
+FIRE_FREE = 0.35    # stock Hippie's share of firedoor regions without a fire alarm (gen/learn/fixtures.py fire_regions)

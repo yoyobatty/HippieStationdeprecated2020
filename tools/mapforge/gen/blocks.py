@@ -104,7 +104,11 @@ class Noise:
 DEFAULT_PARAMS = dict(spread=1.0, reach=1.0, hall_dw=0, ring_p=0.35, radial_shift={}, lobby=1.0, lobe=0.5,
                       depth=1.0, qmul={}, outpost=1.3, sw=(0.5, 0.3, 0.2), lw=(2, 1), tails=1.0, pockets=0.45,
                       spoke_ws=(3, 3, 4, 5),
-                      runw=(0.45, 0.25))
+                      # outer maint runs 2 wide at 0.45, never 3 wide, else 1: at (0.45, 0.25) every build failed
+                      # "open maint" (0.18-0.24 of the maint floor in open 3x3 fields, stock max 0.146; its maint 3
+                      # wide on 0.26-0.39 of the floor, stock 0.16-0.20, 1 wide on 0.08-0.19, stock 0.11-0.37):
+                      # the gaps between departments give the 3-wide maint the stock maps have (2026-12-05)
+                      runw=(0.45, 0.0))
 # the toxins test range: a 5x5 floor out in space past science (/area/science/test_area). On Meta, Delta, Omega,
 # Hippie and Box it is 12-25 tiles at 0.86-0.98 of the station radius: often the station's farthest floor, so it
 # sets the radius every radial place is measured against.
@@ -353,7 +357,10 @@ class Layout:
             if not band:
                 continue
             lo, hi = band
-            v = math.hypot(x - cx, y - cy) / R
+            # less the build's own correction: gen/build.nudge moves radial_shift[d] toward the band's middle by
+            # what the built place missed it (it was never read, so the same misses came back every try:
+            # radial.security under its band on 2 of 4 n2 builds, 2026-12-05)
+            v = math.hypot(x - cx, y - cy) / R - max(-0.25, min(0.25, self.q.get("radial_shift", {}).get(d, 0.0)))
             miss += max(0.0, lo - v, v - hi) / max(0.05, hi - lo)
         return miss
 
@@ -477,7 +484,8 @@ class Layout:
         """Which inner department takes which loop corner, decided once the spoke blocks stand: the station's
         centroid is then known, and the departments humans put nearest the centre (service 0.20, civic 0.24 ...)
         take the corners nearest it. Every permutation that keeps the slot neighbours' musts (atmos beside
-        engineering) is scored by its predicted radial misses."""
+        engineering) is scored by its predicted radial misses; with `_corner_short` (compose.BU) the must-have
+        rooms a corner can't hold come first, radial misses next."""
         import itertools
         cells = list(self.own)
         cx = sum(c[0] for c in cells) / float(len(cells))
@@ -492,7 +500,7 @@ class Layout:
         corners = [cn for cn, d in self.cmap.items() if d]
         ds = [self.cmap[cn] for cn in corners]
         must = any(set(p) == {"atmos", "engineering"} for p in self._neighbours(self.cmap, self.smap))
-        best = None
+        cands = []
         for perm in itertools.permutations(ds):
             cmap = dict(self.cmap)
             cmap.update(zip(corners, perm))
@@ -504,10 +512,23 @@ class Layout:
                 lo, hi = self.rband.get(d, (0.0, 1.0))
                 mid = 0.5 * (lo + hi)
                 miss += max(0.0, lo - v, v - hi) / max(0.05, hi - lo) + 0.2 * abs(v - mid)
-            if best is None or miss < best[0]:
-                best = (miss, cmap)
+            cands.append((miss, cmap))
+        # fewest radial misses first (a stable sort keeps the first of equals, as before); the first permutation
+        # that loses no must-have room is the best of those, so the search stops there
+        cands.sort(key=lambda t: t[0])
+        best = None
+        for miss, cmap in cands:
+            sh = self._corner_short(cmap)
+            if best is None or (sh, miss) < best[:2]:
+                best = (sh, miss, cmap)
+            if sh == 0:
+                break
         if best:
-            self.cmap = best[1]
+            self.cmap = best[2]
+
+    def _corner_short(self, cmap):
+        """Must-have rooms the corner departments of cmap would lose to their corners' size: none known here."""
+        return 0
 
     def place(self):
         b = self.p["budgets"]
@@ -666,9 +687,16 @@ class Layout:
         # two tiers: 7 wide (human w6-8 7.5% of hall floor), then the wide hall (w9+ 12%), near square
         t1w = 6
         # the 9+ part is the smaller share: halls 7+ wide stay under the look maps' 0.195 of hall floor
-        t1 = max(3, min(5, int(round(b * 0.7 / t1w))))
-        wide = max(9, min(10, int(round(math.sqrt(b * 0.3 * 1.2)))))
-        deep = max(3, int(round(b * 0.3 / wide)))
+        # (tier 1 up to 10 deep and the wide tier from 0.18 of the budget: at 5 and 0.3, crew 100-120 builds had
+        # 0.22-0.24 of their hall floor 7+ wide, the arrivals and escape lobbies 90-130 tiles of it, 2026-12-05)
+        t1 = max(3, min(10, int(round(b * 0.82 / t1w))))
+        # the wide tier takes what tier 1 leaves of the budget: past tier 1's 10 rows the rest was dropped, so the
+        # escape lobby stayed 90-100 tiles at any crew (share.escape under its band on 3 of 4 builds) and the nudge
+        # grew "lobby" to 2.44 for nothing (2026-12-05). Escape only, at most 0.25 of its budget: the rest of both
+        # lobbies (0.4 of the budget) put 0.21-0.26 of the hall floor 7+ wide on crew 80-120 (blockexp, n2 plans)
+        rest = max(b * 0.18, min(b * 0.25, b - t1 * t1w)) if kind == "escape" else b * 0.18
+        wide = max(9, min(10, int(round(math.sqrt(rest * 1.2)))))
+        deep = max(3, int(round(rest / wide)))
         dx, dy = e["d"]
         ex, ey = e["end"]
         px, py = -dy, dx

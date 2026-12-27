@@ -78,6 +78,12 @@ def _xf_mask(k, m):
 
 def _xf_atom(k, text):
     a = dmm.Atom.parse(text)
+    if k >= 4 and a.get("dir") is None and os.environ.get("FN_KIT2", "0") != "0":
+        # a piece facing east or west with no dir var (a morgue tray, an eastleft windoor) mirrors too: the swap
+        # below reads the dir var only
+        d0 = FU.default_dir(a.path)
+        if d0 in (4, 8):
+            a = dmm.Atom(a.path, list(a.vars) + [("dir", str(d0))])
     if k >= 4:
         vs = []
         for n, v in a.vars:

@@ -2851,6 +2851,11 @@ def hall_signs(m, zone, rnd):
             path = chooser(p, d)
             if path is None:
                 continue
+            # not the same sign again within 3 tiles: the door step's department sign had a twin hung beside it
+            # (crew 80 n13, two engineering signs on one 2-tile wall, 2026-12-05)
+            if any(o.path == path for dx in range(-3, 4) for dy in range(-3, 4)
+                   if t((p[0] + dx, p[1] + dy)) is not None for o in t((p[0] + dx, p[1] + dy)).objs):
+                continue
             hang(p, d, path)
             placed.append(p)
             n[key] = n.get(key, 0) + 1

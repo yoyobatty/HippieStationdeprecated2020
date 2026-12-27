@@ -140,6 +140,11 @@ def fix(m, log=print):
         carved = False
         for ax in ((1, 0), (0, 1), (-1, 0), (0, -1)):
             a, w, b = m.get(x - ax[0], y - ax[1]), m.get(x + ax[0], y + ax[1]), m.get(x + 2 * ax[0], y + 2 * ax[1])
+            # the opened wall may only join the door to its own room, or maint to maint: crew 80 seed 1 n20's maint
+            # hatch at a hall corner opened through into the RD's office, which the hall then reached over maint floor
+            # with no door between (gate "function: secure rooms")
+            if b is not None and b.apath != t.apath and not ("/maintenance" in b.apath and "/maintenance" in t.apath):
+                continue
             if _open(a) and w is not None and w.tpath.startswith("/turf/closed/wall") and not w.objs                     and _open(b) and not b.apath.startswith(("/area/space", "/area/solar", "/area/engine/supermatter"))                     and not t.apath.startswith("/area/engine/supermatter"):
                 floor = b.tpath if b.apath == t.apath else a.tpath
                 m.set(x + ax[0], y + ax[1], dmm.Tile([], dmm.Atom(floor), b.area if b.apath == t.apath else t.area))

@@ -32,6 +32,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "studies"))
+sys.path.insert(0, os.path.join(HERE, "learn"))
 sys.path.append(os.path.join(HERE, "..", "station"))  # last: station/ has its own program.py
 import corpus_common as CC  # noqa: E402
 import skeleton_types as SK  # noqa: E402
@@ -48,7 +49,7 @@ SKEL_KEYS = ("hall_share", "loops", "core", "core_dist", "spokes", "spoke_len", 
 SHARE_GROUPS = DS.GROUPS
 MUST_P, NEVER_P = 0.80, 0.05
 RULED = ("vents apart", "pipes stay seen", "hull corners", "apc areas", "vents off terminals", "corridors clear")
-BLOCK_PREFIX = ("skel.", "share.", "radial.", "adj.")
+BLOCK_PREFIX = ("skel.", "share.", "radial.", "adj.", "station.")
 
 
 # ------------------------------------------------------------------------------------------------ features
@@ -69,7 +70,26 @@ def flat_skeleton(v):
 def flat_shares(v):
     if not v:
         return {}
-    return {"share." + g: v["share"].get(g, 0.0) for g in SHARE_GROUPS}
+    d = {"share." + g: v["share"].get(g, 0.0) for g in SHARE_GROUPS}
+    # station size for its crew (maps with 20+ job slots): the shares are relative, so without it the layout search
+    # grew a crew-40 station to 2.3x its program floor (2026-12-05)
+    if v.get("crew", 0) >= 20:
+        d["station.floor_vs_crew"] = floor_resid(v["floor"], v["crew"])
+    return d
+
+
+_FIT = None
+
+
+def floor_resid(floor, crew):
+    """log(floor / (a crew^b)): the station floor against dept_scaling's human fit (228 crew^0.81), the measure
+    program.py draws a seed's floor in. Floor per job slot falls with crew on the human maps (fixed rooms, the
+    engine, the AI), so a flat per-slot band failed small crews that sit inside the human spread."""
+    global _FIT
+    if _FIT is None:
+        _FIT = json.load(open(os.path.join(CC.OUT, "dept_scaling_targets.json")))["station"]["floor_vs_crew"]
+    a, b = _FIT[0], _FIT[1]
+    return math.log(max(1.0, floor) / (a * float(crew) ** b))
 
 
 def flat_space(v):
@@ -354,6 +374,22 @@ def hard_checks(sm, path=None, gen=True):
         out.append(dict(kind="hard", name="known paths", ok=not unknown, value=len(unknown),
                         detail="%d paths this codebase doesn't declare%s" % (
                             len(unknown), (": " + ", ".join(unknown[:4])) if unknown else "")))
+        # the user's hand-fix rules from the rmd session (gen/learn/rulecheck.py, gen/tidy.py, 2026-12-07); the bar is
+        # the stock maps' count where the user's rule allows it (Meta/Delta/Hippie), else none
+        import rulecheck as RC_
+        h = RC_.check(m)
+        for rule, most, why in (("maint_floor", 250, "maint floor not plating (stock Meta 109, Hippie 201)"),
+                                ("maint_vent", 0, "vents and scrubbers in maintenance (the user: none)"),
+                                ("maint_fire", 2, "firelocks and fire alarms in maintenance (the user: none)"),
+                                ("maint_room2", 5, "maint rooms with side-by-side doors onto one place (stock 0-5)"),
+                                ("alarm_dupe", 4, "second air alarms in one small room (stock 2-4)"),
+                                ("mount_dir", 3, "alarms not facing out of their wall (stock Meta 2, Hippie 3)"),
+                                ("switch_far", 11, "light switches 4+ tiles from their room's doors (stock 4-11)"),
+                                ("hang_float", 2, "sinks, mirrors, showers... with no wall behind them (stock 12-35, "
+                                                  "mostly desk-less buttons and open showers; tidy.hang leaves 0)")):
+            n = len(h[rule])
+            out.append(dict(kind="ruled", name="rule " + rule, ok=n <= most, value=n,
+                            detail="%d %s, at most %d" % (n, why, most)))
     return out
 
 

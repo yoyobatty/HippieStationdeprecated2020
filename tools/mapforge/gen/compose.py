@@ -43,8 +43,17 @@ HALLISH = ("hall", "arrivals", "escape")
 DEPTS = ("command",) + BL.RING
 ONE_DOOR = 0.39          # the human median share of rooms with one way in (space_sizes.py; band 0.335-0.448)
 PIECE_TILES = 16        # a floorplan piece (cell, pen, cabin) at most this many tiles: second_doors leaves it be
+# the telecomms server room too: its one door is from its control room on the stock maps, and its air is 80 K; a second
+# door from fore maint let it out, the Fore Primary Hallway's fire alarm tripped and its firelocks shut cargo and
+# medical in for the rest of the Bot Shift (crew 80 n8, n9; second_doors, found with the pass timeline, 2026-12-05)
 ONE_DOOR_ROOMS = ("/area/crew_quarters/heads/chief", "/area/ai_monitored/nuke_storage",
-                  "/area/ai_monitored/security/armory", "/area/storage/tech/secure")
+                  "/area/ai_monitored/security/armory", "/area/storage/tech/secure", "/area/tcommsat/server")
+# a room that opens only into its host room, as on the stock maps: the telecomms server room's one door is from its
+# control room (Hippie, Box, Pubby). Composed onto the AI corridor like any room, its door opened into the AI's
+# turret-protected corridor and it shared no wall with the control room on all 4 n17 builds; on crew 40 its 80 K air
+# reached the Starboard Primary Hallway (227 K, fire alarm, firelocks) once a bot bolted the MiniSat Antechamber door
+# open, and the QM was shut out of the Bot Shift (2026-12-05)
+BEHIND = {"/area/tcommsat/server": "/area/tcommsat/computer"}
 DMAX = 60
 
 
@@ -239,15 +248,35 @@ class Comp:
     def near_door(self, w):
         return any((w[0] + dx, w[1] + dy) in self.doors or (w[0] + dx, w[1] + dy) in self.front for dx, dy in N8)
 
-    def attach(self, ents, pub, avoid=None):
+    def host_walls(self, host):
+        """Wall cells of the placed room `host` that a room behind it (BEHIND) may take its door on, as wall_list
+        entries (0, w, u): a straight run of the host's ring with the host's floor on one side and a free cell on the
+        other, u pointing from the host into the new room."""
+        W, occ = self.W, self.occ
+        out = []
+        for w in sorted(host["R"]):
+            if w in self.doors or self.near_door(w):
+                continue
+            for u in N4:
+                f = (w[0] - u[0], w[1] - u[1])
+                b = (w[0] + u[0], w[1] + u[1])
+                if f not in host["F"] or not self.inb(b) or b[1] < 1 or occ[b[1] * W + b[0]]:
+                    continue
+                if (w[0] + u[1], w[1] + u[0]) in host["R"] and (w[0] - u[1], w[1] - u[0]) in host["R"]:
+                    out.append((0, w, u))
+        return out
+
+    def attach(self, ents, pub, avoid=None, walls=None, tries=3):
         """The best placement of one of the copies `ents` (tried in order) with a door cell of its own wall on the
-        corridor's wall: among the corridor walls nearest the front that take it, the tightest fit."""
+        corridor's wall: among the corridor walls nearest the front that take it, the tightest fit. walls: other
+        wall cells to take the door on (host_walls)."""
         W, H, occ = self.W, self.H, self.occ
-        walls = [(dd, w, u) for dd, w, u in self.wall_list if (dd <= self.maxd or occ[w[1] * W + w[0]] == 5) and occ[w[1] * W + w[0]] in (4, 5)
-                 and not self.near_door(w)]
+        if walls is None:
+            walls = [(dd, w, u) for dd, w, u in self.wall_list if (dd <= self.maxd or occ[w[1] * W + w[0]] == 5) and occ[w[1] * W + w[0]] in (4, 5)
+                     and not self.near_door(w)]
         if not walls:
             return None
-        for e in ents[:3]:
+        for e in ents[:tries]:
             try:
                 src = RM.source(e)
             except Exception:           # noqa: BLE001 - a copy that won't load is skipped
@@ -315,6 +344,15 @@ class Comp:
             if best is not None:
                 return best[2:]
         return None
+
+    def snapshot(self):
+        return (bytes(self.occ), set(self.floor), set(self.ring), set(self.doors), list(self.rooms))
+
+    def restore(self, snap):
+        occ, fl, ring, doors, rooms = snap
+        self.occ = bytearray(occ)
+        self.floor, self.ring, self.doors = set(fl), set(ring), set(doors)
+        self.rooms[:] = rooms
 
     def put(self, got, area):
         e, src, k, o, off, F, R, inner, w = got
@@ -420,6 +458,23 @@ def room_items(dept, target, r):
     return want + [(2, a, s) for _, a, s in second]
 
 
+_MUSTS = None
+
+
+def _musts():
+    """The rooms the gate's 'function: rooms' check wants (audit.function_checks): must-have types less the ones no
+    department plan builds, but the AI core, its upload and telecomms' server always (the upload holds the law
+    console every stock station has)."""
+    global _MUSTS
+    if _MUSTS is None:
+        import audit as AU
+        import floorplan as FP
+        _MUSTS = {a for a in AU.must_have() if not any(w in a for w in FP.NOT_MUST)
+                  or a in ("/area/tcommsat/server", "/area/ai_monitored/turret_protected/ai",
+                           "/area/ai_monitored/turret_protected/ai_upload")}
+    return _MUSTS
+
+
 CORR_SHARE = 0.18          # the corridor's share of a composed department's floor, for the room budget
 
 
@@ -448,8 +503,15 @@ def compose(dept, target, W, key, Dmax=DMAX, stem=None, halls=()):
         xs = [c[0] for c in C.cells]
         ys = [c[1] for c in C.cells]
         box = (max(xs) - min(xs) + 1) * (max(ys) - min(ys) + 1)
-        # floor, less a share of the box it takes: a long one-sided department fills its box half as well (skel.fill)
-        sc = (min(fl, target * 1.05) - BOX_W * box, -len(C.cells))
+        # the must-have rooms first, then a room that opens only into its host doing so (BEHIND), then floor, less a
+        # share of the box it takes: a long one-sided department fills its box half as well (skel.fill). On floor
+        # alone a stem without the AI core won over one with it (narrow AI frames: all three must rooms in 96 of 180
+        # test compositions with the server behind its control room, 114 without; 2026-12-05)
+        areas = [rm["area"] for rm in C.rooms]
+        musts = sum(1 for a in _musts() if a in areas)
+        behind = sum(1 for rm in C.rooms if rm["area"] in BEHIND and any(
+            h["area"] == BEHIND[rm["area"]] and rm["door"] in h["R"] for h in C.rooms))
+        sc = (musts, behind, min(fl, target * 1.05) - BOX_W * box, -len(C.cells))
         if best is None or sc > best[0]:
             best = (sc, C)
     return best[1]
@@ -474,12 +536,43 @@ def _compose_at(dept, target, W, Dmax, cw, sx, halls, r):
     target_n = RM.room_count(dept, target / 0.8)
     used = 0
     have = set()
-    for pass_, area, size in room_items(dept, target, r):
+    items = room_items(dept, target, r)
+    # must-have rooms (the function check's list) first, never cut under their smallest stock copy, the budget or
+    # not: crew 40 seed 2's AI was given 88 tiles and its core and telecomms server (44 and 40 at the least) never
+    # fit after the upload and the computer room; the AI had nowhere to start (2026-12-05)
+    musts = _musts()
+    items = sorted(items, key=lambda it: (it[0], it[1] not in musts))
+    # a room that opens only into its host (BEHIND) comes right after the host in the first pass, and the host is
+    # placed whatever the program drew for it (telecomms' control room is on 24 families of 32), a must when its guest is
+    hosts = set()
+    for g_, h_ in BEHIND.items():
+        gi = next((i for i, it in enumerate(items) if it[0] == 1 and it[1] == g_), None)
+        sz_ = next((s_ for _, a_, s_ in RM.program_types().get(dept, []) if a_ == h_), None)
+        if gi is None or sz_ is None:
+            continue
+        hi = next((i for i, it in enumerate(items) if it[0] == 1 and it[1] == h_), None)
+        hit = items.pop(hi) if hi is not None else (1, h_, sz_)
+        items.insert(next(i for i, it in enumerate(items) if it[0] == 1 and it[1] == g_), hit)
+        if g_ in musts:
+            hosts.add(h_)
+    # the first pass's wanted sizes scaled to the room budget when they add up past it: crew 40 seed 2's service
+    # budget went to the kitchen and bar at their full sizes (64, 113) and theatre, hydroponics and janitor, rooms
+    # every station has, were never placed (function: rooms, 7 of 24 build rounds, 2026-12-05)
+    first = sum(size for p_, a_, size in items if p_ == 1 and a_ in lib)
+    scale = min(1.0, budget / float(first)) if first else 1.0
+    host_try = {}       # host area -> (its copies, public, the state before it was put)
+    for pass_, area, size in items:
         if area not in lib:
             continue
+        must = pass_ == 1 and (area in musts or area in hosts) and area not in have
+        least = min(e["tiles"] for e in lib[area])
+        if pass_ == 1:
+            size = max(least, size * scale) if must else max(9, size * scale)
         if pass_ == 2 and (area in have or (used >= budget * 0.97 and len(C.rooms) >= target_n)):
             continue
         left = budget - used
+        if must:
+            left = max(left, least * 1.05)
         if pass_ == 2 and len(C.rooms) < target_n:
             left = max(left, 30)
         if left < 8:
@@ -490,9 +583,63 @@ def _compose_at(dept, target, W, Dmax, cw, sx, halls, r):
             continue
         want = min(size, left) if pass_ == 1 else min(e["tiles"] for e in ents)
         ents.sort(key=lambda e: RM._rank(e, want))
-        got = C.attach(ents, any(x in area for x in RM.PUBLIC))
+        got = None
+        hr_ = next((rm for rm in C.rooms if rm["area"] == BEHIND[area]), None) if area in BEHIND else None
+        if hr_ is not None:
+            # its door on its host's wall: the copies that fit there, any of them (the host may stand with one side
+            # free)
+            got = C.attach(ents, False, walls=C.host_walls(hr_), tries=len(ents))
+            if got is None and BEHIND[area] in host_try and C.rooms[-1] is hr_:
+                # no room behind the host where it stands: the host again elsewhere (never on a spot tried), up to 4
+                # times; else back where it was first put
+                h_ents, h_pub, h_snap = host_try[BEHIND[area]]
+                first, avoid_ = C.snapshot(), set()
+                used -= len(hr_["F"])
+                for _ in range(4):
+                    avoid_ |= hr_["F"]
+                    C.restore(h_snap)
+                    g2 = C.attach(h_ents, h_pub, avoid=avoid_)
+                    if g2 is None:
+                        break
+                    C.put(g2, BEHIND[area])
+                    hr_ = C.rooms[-1]
+                    got = C.attach(ents, False, walls=C.host_walls(hr_), tries=len(ents))
+                    if got is not None:
+                        break
+                if got is None:
+                    C.restore(first)
+                    hr_ = C.rooms[-1]
+                used += len(hr_["F"])
+            if got is None:
+                C.behind_miss = getattr(C, "behind_miss", 0) + 1
+        if got is None:
+            got = C.attach(ents, any(x in area for x in RM.PUBLIC))
+        if got is None and hr_ is not None and BEHIND[area] in host_try and C.rooms[-1] is hr_:
+            # no room for it anywhere with its host standing: the host gives way and comes back after it where it fits.
+            # The must room first (with the control room placed first, the server room was left out of 36 test
+            # compositions in 132 that kept the AI core, 18 without the rule)
+            h_ents, h_pub, h_snap = host_try[BEHIND[area]]
+            keep = C.snapshot()
+            C.restore(h_snap)
+            got = C.attach(ents, any(x in area for x in RM.PUBLIC))
+            if got is None:
+                C.restore(keep)
+                continue
+            used -= len(hr_["F"])
+            C.put(got, area)
+            used += len(C.rooms[-1]["F"])
+            have.add(area)
+            g3 = C.attach(h_ents, h_pub)
+            if g3 is not None:
+                C.put(g3, BEHIND[area])
+                used += len(C.rooms[-1]["F"])
+            else:
+                have.discard(BEHIND[area])
+            continue
         if got is None:
             continue
+        if area in BEHIND.values() and area not in have:
+            host_try[area] = (ents, any(x in area for x in RM.PUBLIC), C.snapshot())
         C.put(got, area)
         used += len(C.rooms[-1]["F"])
         have.add(area)
@@ -515,7 +662,9 @@ def _more_copies(C, dept, target, lib, budget):
     """A department its types can't fill once each (crew 120: command 216-302 of 522, and fit() widened security to
     124 chasing floor it could never get) takes second copies, most common types first, each never within 3 tiles of
     one of its own type (two side by side read as one oversized room), until 90% of the room budget."""
-    types = [t for t in RM.program_types().get(dept, []) if t[1] != RM.CORRIDOR_AREA.get(dept) and t[1] in lib]
+    # (not a room that opens only into its host: a second one would open onto the corridor)
+    types = [t for t in RM.program_types().get(dept, []) if t[1] != RM.CORRIDOR_AREA.get(dept) and t[1] in lib
+             and t[1] not in BEHIND]
     for _ in range(16):
         used = sum(len(rm["F"]) for rm in C.rooms)
         left = budget - used
@@ -548,8 +697,8 @@ def _small_rooms(C, dept, target, lib):
     if not band or not C.rooms:
         return
     hi = band[1]
-    types = sorted([t for t in RM.program_types().get(dept, []) if t[1] != RM.CORRIDOR_AREA.get(dept)],
-                   key=lambda t: t[2])
+    types = sorted([t for t in RM.program_types().get(dept, []) if t[1] != RM.CORRIDOR_AREA.get(dept)
+                    and t[1] not in BEHIND], key=lambda t: t[2])
     for _ in range(12):
         sizes = sorted(len(rm["F"]) for rm in C.rooms)
         if sizes[len(sizes) // 2] <= hi * 0.95 or sum(sizes) + len(C.corr) * 0.5 > 1.2 * target:
@@ -630,12 +779,18 @@ def get(dept, target, W, salt, Dmax=DMAX, stem=None, halls=()):
     hall once placed ("F" the front, ("F", lo, hi) part of it, "L" x = 0, "R" x = W - 1)."""
     tb = int(round(math.log(max(20.0, target)) / math.log(1.04)))
     halls = tuple(h if isinstance(h, tuple) else (h,) for h in halls)
-    key = (dept, tb, int(W), salt, Dmax, stem, halls)
+    key = (dept, tb, int(W), salt, Dmax, stem, halls, MAPPER and (_FORCED or not MAPPER_LATE))
     if key not in _CACHE and LEARNED and dept not in COMPOSED:
         import learn.floorplan as FP
         if len(_CACHE) > 3000:
             _CACHE.clear()
-        _CACHE[key] = FP.plan(dept, 1.04 ** tb, int(W), Dmax, "%s|%d|%d|%s|%s" % (salt, tb, W, Dmax, stem), stem=stem)
+        salt_ = "%s|%d|%d|%s|%s" % (salt, tb, W, Dmax, stem)
+        if MAPPER and dept in MAPPER_DEPTS and (_FORCED or not MAPPER_LATE):
+            import learn.mapper as MP
+            # the station's salt alone: the mapper keys its own cache on the frame it really uses
+            _CACHE[key] = MP.plan(dept, 1.04 ** tb, int(W), Dmax, salt, stem=stem)
+        else:
+            _CACHE[key] = FP.plan(dept, 1.04 ** tb, int(W), Dmax, salt_, stem=stem)
     if key not in _CACHE or _CACHE[key] is None:
         if len(_CACHE) > 3000:
             _CACHE.clear()
@@ -649,8 +804,19 @@ STAMP_DEPTS = os.environ.get("GEN_DEPTS", "learned") == "stamp"
 # departments laid out by the learned floorplanner (gen/learn/floorplan.py; the user's pick 2026-11-25, "learn from
 # examples"); GEN_DEPTS=compose keeps the stock-copy composition. Atmos (the v6 blueprint the atmos passes need) and
 # the AI satellite stay composed; engineering is learned since roomdb learns SMES rooms (SMES and terminals).
-LEARNED = os.environ.get("GEN_DEPTS", "learned") == "learned"
+LEARNED = os.environ.get("GEN_DEPTS", "learned") in ("learned", "mapper")
 COMPOSED = ("atmos", "ai")
+# departments drawn the way a mapper draws them (gen/learn/mapper.py: a lobby at the front door, the department's own
+# hall, human rooms packed along it with their furniture where it stood; the user 2026-12-06, "rebuild it so it fixes
+# what doesn't match"): GEN_DEPTS=mapper, for the departments GEN_MAPPER lists (default: all it knows)
+MAPPER = os.environ.get("GEN_DEPTS", "learned") == "mapper"
+# every search try draws its departments with the mapper (its plans are cached on the frame they use: 16 min a crew 80
+# build). GEN_MAPPER_LATE=1 sizes the slots with floorplan's quick plans and draws only the kept layout with the
+# mapper (build.py lays it out again forced): 11 min, but the mapper's departments then don't fit the skeleton the
+# search judged, crew 80 seed 1 2026-12-06: 14 gate fails (a hall arm 64 tiles, band 19.5) against 2 drawn every try.
+MAPPER_LATE = MAPPER and os.environ.get("GEN_MAPPER_LATE", "0") != "0"
+_FORCED = False             # set by layout() while it lays out a forced (kept) assignment
+MAPPER_DEPTS = tuple(os.environ.get("GEN_MAPPER", "medical,science,security,cargo,service,command,civic,dorms").split(","))
 DEPTH = 1.4         # a spoke department may run this many times its slot's depth before it is widened instead
 DEPTH_CAP = 10 ** 6
 WIDEN = 2           # widenings at most (1.44x): every cell of width lengthens the spoke walk
@@ -668,7 +834,7 @@ def learned_w(target, Dm, dept=None):
     return w
 
 
-def fit(dept, target, W, h, salt, stem=None, halls=()):
+def fit(dept, target, W, h, salt, stem=None, halls=(), more=True):
     """A composition near its slot's depth h: at most DEPTH x h deep, widened 20% at a time while it holds under 90%
     of its floor. (Deeper before wider, 1.8 h, was tried on crew 80 seed 4: the spoke walk passed but radial places,
     maint and fill failed, 6 checks against 2.)"""
@@ -698,7 +864,7 @@ def fit(dept, target, W, h, salt, stem=None, halls=()):
         if learned and W > learned_w(target, Dm, dept):
             break
     C = best[1]
-    anchors = ANCHORS.get(dept, ())
+    anchors = _anchors(dept)
 
     def got(C_):
         return sum(1 for a in anchors if any(rm["area"] == a for rm in C_.rooms))
@@ -709,8 +875,15 @@ def fit(dept, target, W, h, salt, stem=None, halls=()):
         # the rooms the department works from: other depths and a wider frame until stock copies of them fit, the
         # one nearest the slot's depth first; else the one with the most of them
         best_a = (got(C), C)
-        for Dm2 in sorted(ANCHOR_DEPTHS, key=lambda d: (abs(d - Dm), d)):
-            for W2 in (W0, int(W0 * 1.2) + 1):
+        widths = (W0, int(W0 * 1.2) + 1)
+        if more and learned and os.environ.get("FN_KIT3", "0") != "0":
+            # (FN_KIT3) wider still, to the department's usual widest: crew 40 seed 2's security got a 13 to 14 tile
+            # slot, so the retry went to 16 wide at most, and every 16-wide plan lost the prison or the brig (both
+            # 110 tiles at least) in all 4 rounds of t7 and t8; at 20 wide the plans keep both, 16 of 16 (2026-12-06)
+            cap_ = learned_w(target, max(ANCHOR_DEPTHS_MORE), dept)
+            widths = tuple(dict.fromkeys(widths + tuple(min(cap_, int(W0 * f) + 1) for f in (1.44, 1.73))))
+        for Dm2 in sorted(ANCHOR_DEPTHS + ANCHOR_DEPTHS_MORE, key=lambda d: (abs(d - Dm), d)):
+            for W2 in widths:
                 if (Dm2, W2) == (Dm, W0):
                     continue
                 C2 = get(dept, target, W2, salt, Dmax=Dm2, stem=stem, halls=halls)
@@ -728,7 +901,23 @@ def fit(dept, target, W, h, salt, stem=None, halls=()):
 # nothing for cargo to work from, 2026-11-25).
 # The mining dock (23 of 32 families) likewise: crew 80 seed 1 came out with a bay and no mining room, so no dock for
 # the mining shuttle.
-ANCHORS = {"cargo": ("/area/quartermaster/storage", "/area/quartermaster/miningdock")}
+# The QM's office (a must room: the gate's "function: rooms") was left over when a narrow slot's strips filled: placed
+# last (it sorts behind), it was out of 34 plans in 36 at 14 wide and 19 of 36 at 20 x 20 (crew 40 seed 2 n4, n5,
+# 2026-12-05).
+ANCHORS = {"cargo": ("/area/quartermaster/storage", "/area/quartermaster/miningdock", "/area/quartermaster/qm")}
+# ... and every department's must-have rooms (the gate's "function: rooms"): the slot search took plans without them.
+# Crew 40 seed 2 n19: security 13 wide had its brig and prison but no main office, warden, armory or HoS office, and a
+# 15 x 20 service slot no theatre or janitor, in every round (2026-12-05)
+ANCHOR_DEPTHS_MORE = (44, 52)
+
+
+def _anchors(dept):
+    import rooms as RM_
+    mine = {a for _, a, _ in RM_.program_types().get(dept, [])}
+    return tuple(ANCHORS.get(dept, ())) + tuple(sorted(a for a in _musts() if a in mine and a != RM_.CORRIDOR_AREA.get(dept)
+                                                       and a not in ANCHORS.get(dept, ())))
+
+
 AI_ANCHORS = ("/area/tcommsat/server", "/area/ai_monitored/turret_protected/ai")
 AI_FLOOR = 260      # core 60, upload 34, telecomms 60 + 30, the interior and their walls (rooms.program_types)
 ANCHOR_DEPTHS = (20, 24, 28, 32, 36)
@@ -833,7 +1022,9 @@ class BU(BL.Layout):
             asp = min(w, h) / max(w, h)
             fill = FLOOR_OF_OWN * len(cells) / float(w * h)
             # out of the gate's bands, in band widths: skel.aspect 0.762.., skel.fill 0.234.. (the gate's numbers)
-            miss = max(0.0, ASPECT_LO + 0.01 - asp) / 0.2 + max(0.0, FILL_LO + 0.01 - fill) / 0.12
+            # the margin grows each round the full build's skel.aspect still fails (build.py: the later passes widen
+            # the box a little; crew 120 and 40 n10 came out 0.760 and 0.758 with 0.01)
+            miss = max(0.0, ASPECT_LO + self.q.get("aspect_margin", 0.01) - asp) / 0.2                 + max(0.0, FILL_LO + 0.01 - fill) / 0.12
             sc = miss + 0.05 * (w * h / area0) + 0.03 * (1.0 - (ux * sx + uy * sy) / sn)
             if best is None or sc < best[0]:
                 best = (sc, px, py)
@@ -897,12 +1088,24 @@ class BU(BL.Layout):
                 cross = (lambda kk: (e["hi"] + 1) if kk > 0 else (e["lo"] - 1))(k)
                 nvec = ((k, 0) if e["side"] in ("N", "S") else (0, k))
                 placed = False
+                a0_ = a
                 while a < self.R * 1.3:
                     fr = Frame(self._spoke_cell(e, a, cross), e["d"], nvec)
                     if self._fits([fr(c) for c in C.cells], d):
                         placed = True
                         break
                     a += 1
+                if not placed and os.environ.get("FN_KIT3", "0") != "0":
+                    # (FN_KIT3) the wider frame fit()'s must-room retry found has no room on the spoke: the narrow one
+                    C2 = fit(d, self.target(d), ln, h, self.salt, halls=("F",), more=False)
+                    if C2 is not C:
+                        C, a = C2, a0_
+                        while a < self.R * 1.3:
+                            fr = Frame(self._spoke_cell(e, a, cross), e["d"], nvec)
+                            if self._fits([fr(c) for c in C.cells], d):
+                                placed = True
+                                break
+                            a += 1
                 if not placed:
                     continue
                 self._put(d, C, fr)
@@ -953,6 +1156,14 @@ class BU(BL.Layout):
         return None
 
     def _corner(self, cn, d, area, by_side):
+        got = self._corner_try(cn, d, by_side)
+        if got:
+            self._put(d, *got)
+
+    def _corner_try(self, cn, d, by_side):
+        """(Comp, Frame) for department d in loop corner cn, or None: the corner's frame, shrunk until it fits; when
+        that loses must-have rooms, the wider or deeper frame that fits and keeps the most of them. Puts nothing
+        (`_corner_pick` asks it of every corner; compositions are cached, so the one put costs nothing again)."""
         lx0, ly0, lx1, ly1 = self.loop_box
         sy = 1 if cn[0] == "N" else -1
         sx = 1 if cn[1] == "E" else -1
@@ -961,16 +1172,63 @@ class BU(BL.Layout):
         y0 = ly1 + 1 if sy > 0 else ly0 - 1
         edge = lx1 if sx > 0 else lx0
         front = abs(edge - x0) + 1
-        W = front + 10
-        Dm = self._deep.get(cn, 20) - 2
+        W0 = front + 10
+        D0 = self._deep.get(cn, 20) - 2
+        fr = Frame((x0, y0), (sx, 0), (0, sy))
+        anchors = _anchors(d)
+
+        def comp(W, Dm):
+            return get(d, self.target(d), W, self.salt + "|" + cn, Dmax=Dm, stem=(1, front - 4),
+                       halls=(("F", 0, front - 1), "L"))
+
+        def fits(C_):
+            return self._fits([fr(c) for c in C_.cells], d)
+
+        def has(C_):
+            return sum(1 for a_ in anchors if any(rm["area"] == a_ for rm in C_.rooms))
+
+        base = None
+        W, Dm = W0, D0
         for tries in range(5):
-            C = get(d, self.target(d), W, self.salt + "|" + cn, Dmax=Dm, stem=(1, front - 4), halls=(("F", 0, front - 1), "L"))
-            fr = Frame((x0, y0), (sx, 0), (0, sy))
-            if self._fits([fr(c) for c in C.cells], d):
-                self._put(d, C, fr)
-                return
+            C = comp(W, Dm)
+            if fits(C):
+                base = C
+                break
             Dm -= 2
             W -= 2
+        if anchors and (base is None or has(base) < len(anchors)):
+            # its must-have rooms don't fit the shrunk frame: wider or deeper, where the corner has the room (crew
+            # 40 seed 2 n19: service in a 15 x 20 corner, 4 rooms of its program, no theatre or janitor)
+            best = (has(base) if base is not None else -1, base)
+            for dw, dd in ((6, 0), (0, 6), (6, 6), (12, 6), (6, 12), (-2, 6), (-4, 10)):
+                C2 = comp(W0 + dw, D0 + dd)
+                if has(C2) > best[0] and fits(C2):
+                    best = (has(C2), C2)
+                    if best[0] == len(anchors):
+                        break
+            base = best[1]
+        return (base, fr) if base is not None else None
+
+    def _corner_short(self, cmap):
+        """Must-have rooms the corner departments of cmap lose to their corners' size (blocks.Layout._corner_pick
+        puts this before radial misses). Crew 40 seed 2 n19: the radial pick gave service a corner 15 wide past
+        science's block (no theatre or janitor) and civic, 68 floor wanted, one 26 wide."""
+        by_side = {e["side"]: e for e in self.spoke_list}
+        memo = self._short_memo
+        n = 0
+        for cn, d in cmap.items():
+            if not d or not _anchors(d):
+                continue
+            if (cn, d) not in memo:
+                got = self._corner_try(cn, d, by_side)
+                memo[(cn, d)] = len(_anchors(d)) + 1 if got is None else \
+                    sum(1 for a_ in _anchors(d) if not any(rm["area"] == a_ for rm in got[0].rooms))
+            n += memo[(cn, d)]
+        return n
+
+    def _corner_pick(self, quota):
+        self._short_memo = {}       # (corner, dept) -> must-have rooms lost, for this skeleton's corners only
+        BL.Layout._corner_pick(self, quota)
 
     def _ai_target(self):
         """The AI block's floor: its target, never under what its core, upload and telecomms take (the search's
@@ -1387,6 +1645,15 @@ PANE = "/obj/effect/spawner/structure/window/reinforced"
 
 def layout(prog, params, sub, P, radial, room_size, rband=None, force=None):
     """blocks.layout with composed departments (same slot search, same candidates)."""
+    global _FORCED
+    _FORCED = force is not None
+    try:
+        return _layout(prog, params, sub, P, radial, room_size, rband, force)
+    finally:
+        _FORCED = False
+
+
+def _layout(prog, params, sub, P, radial, room_size, rband=None, force=None):
     import copy
     L = BU(prog, params, sub, P, radial, room_size, rband)
     L.core()
@@ -1566,6 +1833,10 @@ def finish(L, m, log=print):
             FP.trim(m, C, S)
             n_ += FP.furnish(m, C, S, log)
         log("compose: %d learned departments furnished (%d tiles)" % (len(L.learned), n_))
+        if MAPPER:
+            import learn.mapper as MP
+            log("compose: mapper plans: %d asked, %d from cache, %.0f s drawing" % (
+                MP.STATS["calls"], MP.STATS["hits"], MP.STATS["secs"]))
         # their rooms' floor, for build.py to restore after the station's dressing passes (habits, details,
         # fixtures and the room kit are for copied rooms; a learned room has its learned furnishing)
         tiles = set()
@@ -1574,8 +1845,15 @@ def finish(L, m, log=print):
                 tiles |= {(fr(c)[0] + ox, fr(c)[1] + oy) for c in rm["F"]}
         L.learned_tiles, L.learned_off = tiles, tuple(L.offset)
     for d, (C, fr) in sorted(L.placed.items()):
-        log("compose: %-12s %2d rooms, corridor %d, floor %d of %d wanted, W %d, voids %d" % (
-            d, len(C.rooms), len(C.corr), len(C.corr) + len(C.floor), L.target(d), C.W, len(C.voids)))
+        # the must-have rooms (the gate's "function: rooms") this department came out without, and the frame it had:
+        # crew 40 seed 2 lost its morgue, xenobiology and prison in all 4 rounds of t7 (2026-12-06)
+        mine_ = {a for _, a, _ in RM.program_types().get(d, [])} & _musts()
+        lost_ = sorted(mine_ - {rm["area"] for rm in C.rooms} - {getattr(C, "corr_area", None), RM.CORRIDOR_AREA.get(d)})
+        log("compose: %-12s %2d rooms, corridor %d, floor %d of %d wanted, W %d, voids %d%s" % (
+            d, len(C.rooms), len(C.corr), len(C.corr) + len(C.floor), L.target(d), C.W, len(C.voids),
+            ", must rooms left out: %s (frame %d x %s, plan left %s)" % (
+                ", ".join(a.rsplit("/", 1)[-1] for a in lost_), C.W, getattr(C, "Dmax", "?"),
+                ",".join(a.rsplit("/", 1)[-1] for a, _ in getattr(C, "left", [])) or "none") if lost_ else ""))
     if L.info.get("missing_depts"):
         log("compose: NOT PLACED %s" % L.info["missing_depts"])
     reach_doors(m, log)
@@ -1597,7 +1875,7 @@ def _door_ok(m, sm, w, dx, dy, doors, hungw, plain=True):
     return not any((w[0] + ex, w[1] + ey) in doors for ex, ey in N8)
 
 
-def reach_doors(m, log=print):
+def reach_doors(m, log=print, maint_only=False):
     """Room pieces no walk reaches (a stock copy's side room whose own door was on a wall the copy didn't keep): a
     door through one plain wall to floor of the same department reached without maint, or to a hall. Never maint:
     connect.py's rescue would give them a maint door and the gate's "ways in" would name them. Gas chambers and the
@@ -1618,15 +1896,48 @@ def reach_doors(m, log=print):
         un = [p for p in walkable if p not in allr and sm.cls[p] == "F" and sm.group.get(p) not in (None, "maint", "hall")
               and "test_area" not in sm.area.get(p, "")
               and not (sm.m.get(p[0], p[1], 1).tpath or "").startswith("/turf/open/floor/engine")]
+        pockets = []
+        if maint_only:
+            # late: rooms the halls reach only through maint that no stock map reaches so (a garden whose one door
+            # opened into the janitor's closet, which opens only onto maint: crew 40 seed 2 n7 "ways in", 2026-12-05).
+            # The door may go from any room of the pocket (the closet beside the garden: the bar's counter lined the
+            # garden's own wall).
+            import floorplan as FP_
+            ok_ = FP_.maint_only_ok()
+            S_ = {p for p in walkable if p in allr and p not in nomaint
+                  and sm.group.get(p) not in (None, "maint", "hall", "solar") and "test_area" not in sm.area.get(p, "")}
+            left_ = set(S_)
+            while left_:
+                a_ = left_.pop()
+                comp_, st_ = {a_}, [a_]
+                while st_:
+                    c_ = st_.pop()
+                    for dx, dy in N4:
+                        n_ = (c_[0] + dx, c_[1] + dy)
+                        if n_ in left_:
+                            left_.discard(n_)
+                            comp_.add(n_)
+                            st_.append(n_)
+                if any(sm.cls.get(c_) == "F" and sm.area.get(c_) not in ok_ for c_ in comp_):
+                    pockets.append(sorted(c_ for c_ in comp_ if sm.cls.get(c_) == "F"))
+            un = []
         done = 0
         seen = set()
+        jobs_ = []
         for p0 in sorted(un):
             rid = sm.region.get(p0)
             if rid is None or rid in seen:
                 continue
             seen.add(rid)
+            jobs_.append((rid, sm.regions[rid].tiles))
+        jobs_ += [(None, pk) for pk in pockets]
+        # telecomms keeps its own ways in (walkfix.SEALED: the server room's 80 K air). The satellite does get one: left
+        # out, its storage was reached only through maint (gate "ways in", crew 40 and 120 n10)
+        jobs_ = [(r_, t_) for r_, t_ in jobs_ if not any((sm.area.get(c_) or "").startswith("/area/tcommsat")
+                                                         for c_ in t_)]
+        for rid, tiles_ in jobs_:
             best = None
-            for p in sm.regions[rid].tiles:
+            for p in tiles_:
                 for dx, dy in N4:
                     w = (p[0] + dx, p[1] + dy)
                     for thick in (1, 2):        # one wall, or two (the copy's wall and the corridor's): door + step
@@ -1652,7 +1963,14 @@ def reach_doors(m, log=print):
                             best = (sc, w, w2, sm.area.get(p))
             if best:
                 t = m.get(best[1][0], best[1][1], 1)
-                t.objs = [dmm.Atom(BL.DOOR)]
+                if maint_only:
+                    # after the power pass: the door takes the room's area, which has its APC
+                    t.objs = [o for o in t.objs if o.path.startswith(("/obj/structure/cable",
+                                                                       "/obj/machinery/atmospherics/pipe"))]
+                    t.objs.insert(0, dmm.Atom(BL.DOOR))
+                    t.area = dmm.Atom(best[3])
+                else:
+                    t.objs = [dmm.Atom(BL.DOOR)]
                 t.turf = dmm.Atom(BL.TURF_FLOOR)
                 if best[2]:
                     t2 = m.get(best[2][0], best[2][1], 1)
@@ -1661,7 +1979,7 @@ def reach_doors(m, log=print):
                     t2.area = dmm.Atom(best[3])
                 doors.add(best[1])
                 done += 1
-            elif len(sm.regions[rid].tiles) < 4:
+            elif rid is not None and len(sm.regions[rid].tiles) < 4:
                 # a closet of 1-3 tiles with no wall to its own department: wall, as connect walls corridor scraps
                 for p in sm.regions[rid].tiles:
                     t = m.get(p[0], p[1], 1)
@@ -1671,5 +1989,6 @@ def reach_doors(m, log=print):
         made += done
         if not done:
             break
-    log("compose: %d doors into room pieces no walk reached, %d closet tiles walled" % (made, walled))
+    log("compose: %d doors into room pieces no walk reached%s, %d closet tiles walled"
+        % (made, " or reached only through maint" if maint_only else "", walled))
     return made

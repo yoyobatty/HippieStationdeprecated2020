@@ -97,6 +97,7 @@ def _shift(m, w, hung, along, doors):
     tile of its own area whose wall has nothing hung on it and isn't a door. True if w is left bare."""
     moves = []
     taken = set()
+    face_only = os.environ.get("FN_KIT3", "0") != "0"
     for p, o in hung.get(w, []):
         v = (w[0] - p[0], w[1] - p[1])
         ok = None
@@ -104,14 +105,20 @@ def _shift(m, w, hung, along, doors):
             q = (p[0] + k * along[0], p[1] + k * along[1])
             wq = (q[0] + v[0], q[1] + v[1])
             tq, twq = m.get(*q), m.get(*wq)
-            if tq is None or twq is None or tq.apath != m.get(*p).apath or not _floor(tq) or wq in hung or wq in taken                     or not twq.tpath.startswith(WALL) or wq in doors or q in doors                     or any(CO.mounted(x) and SIDE_V.get(CO.mount_side(x)) == v for x in tq.objs):
+            if face_only:
+                # (FN_KIT3) a wall has two faces: only a mount on this face takes it (the HoP's public wall had a
+                # camera on each face and a light switch, and no counter went in: fn_security_command C3, r12)
+                busy = any((wq[0] - p2[0], wq[1] - p2[1]) == v for p2, o2 in hung.get(wq, ())) or (wq, v) in taken
+            else:
+                busy = wq in hung or wq in taken
+            if tq is None or twq is None or tq.apath != m.get(*p).apath or not _floor(tq) or busy                     or not twq.tpath.startswith(WALL) or wq in doors or q in doors                     or any(CO.mounted(x) and SIDE_V.get(CO.mount_side(x)) == v for x in tq.objs):
                 continue
             ok = (q, wq)
             break
         if ok is None:
             return False
         moves.append((p, o, ok[0], ok[1]))
-        taken.add(ok[1])
+        taken.add((ok[1], v) if face_only else ok[1])
     for p, o, q, wq in moves:
         m.get(*p).objs = [x for x in m.get(*p).objs if x is not o]
         m.get(*q).objs.append(o)
@@ -214,13 +221,112 @@ def counter_objs(style, step, name, acc, r):
     return objs
 
 
-def fix(m, seed=1, log=print):
+def _rehang_forced(m, w, step, oa, force, by_area, hung, doors):
+    """(FN_KIT3) a forced owner's counter tile w whose face holds one movable mount (fn_security_command._clear_face:
+    an air alarm, a light switch...) with nowhere along the wall to go: the mount hangs on another free wall face of
+    the room. t8 crew 120 seed 4's HoP office had one wall tile onto the public hall clear of its door, and its air
+    alarm hung there, so no desk and no queue (fn_security_command C3, stock 7/7, 2026-12-06)."""
+    if os.environ.get("FN_KIT3", "0") == "0" or oa not in force:
+        return False
+    import fn_security_command as FSC
+    stand = (w[0] + step[0], w[1] + step[1])
+    if any(q != stand for q, _ in hung.get(w, ())):
+        return False                    # something hangs on the wall's other face too
+    if not FSC._clear_face(m, stand, w, by_area[oa], avoid=doors):
+        return False
+    hung.clear()
+    hung.update(_hung(m))
+    return True
+
+
+# (FN_KIT3) owners whose desk every stock map has: they may move their door to make room for it
+DOOR_SHIFT = ("/area/security/warden", "/area/crew_quarters/heads/hop", "/area/medical/chemistry", "/area/science/lab")
+
+
+def _shift_door(m, by_area, oa, faces, hung, doors):
+    """(FN_KIT3) no wall tile between the owner and a place it faces is clear of every door: move one door between
+    them one tile along its wall (same two places, its fronts cleared), and see whether a counter spot opens. t9 crew 80
+    seed 1 and crew 100 seed 7: Brig Control met the security hall along a 3-tile wall with its door in the middle, so
+    no desk (fn_security_command S3, stock 7/7, 2026-12-06). Returns (want, spots) with the door moved, or None and
+    nothing changed."""
+    F = by_area[oa]
+    for want in faces:
+        for d in sorted(doors):
+            td = m.get(*d)
+            if td is None or not td.has("/obj/machinery/door/airlock"):
+                continue
+            for dx, dy in N4:
+                pin, pout = (d[0] - dx, d[1] - dy), (d[0] + dx, d[1] + dy)
+                tin, tout = m.get(*pin), m.get(*pout)
+                if pin not in F or not _floor(tout) or not _matches(tout.apath, want, oa):
+                    continue
+                along = (dy, dx)
+                for k in (1, -1):
+                    d2 = (d[0] + k * along[0], d[1] + k * along[1])
+                    t2 = m.get(*d2)
+                    if t2 is None or not t2.tpath.startswith(WALL) or any(not o.path.startswith(UNDER) for o in t2.objs):
+                        continue
+                    if not _wallish(m.get(d2[0] + k * along[0], d2[1] + k * along[1])):
+                        continue
+                    p2, q2 = (d2[0] - dx, d2[1] - dy), (d2[0] + dx, d2[1] + dy)
+                    tp2, tq2 = m.get(*p2), m.get(*q2)
+                    if p2 not in F or not _floor(tq2) or not _matches(tq2.apath, want, oa):
+                        continue
+                    # never two doors side by side (a hall tile both open onto is fine: t9 crew 80's Brig Control door
+                    # moved beside the perma brig's)
+                    if any((d2[0] + ex, d2[1] + ey) in doors for ex, ey in N4 if (d2[0] + ex, d2[1] + ey) != d):
+                        continue
+                    block = [(r, o) for r in (p2, q2) for o in m.get(*r).objs if FN.is_dense(o)]
+                    moved = _clear(m, block) if block else []
+                    if moved is None:
+                        continue
+                    # the tiles a poster or sign on the new door's wall may move to along it (_shift), and hung
+                    near = {(r[0] + j * along[0], r[1] + j * along[1]) for r in (p2, q2) for j in range(-2, 3)}
+                    snap = [(t, t.turf, t.area, list(t.objs)) for t in [td, t2] + [m.get(*r) for r in sorted(near)
+                                                                                    if m.get(*r) is not None]]
+                    hung0 = {w_: list(v_) for w_, v_ in hung.items()}
+                    keep_d = [o for o in td.objs if o.path.startswith(UNDER)]
+                    door_objs = [o for o in td.objs if not o.path.startswith(UNDER)]
+                    td.turf, t2.turf = t2.turf, td.turf
+                    td.area, t2.area = t2.area, td.area
+                    td.objs, t2.objs = keep_d, t2.objs + door_objs
+                    doors.discard(d)
+                    doors.add(d2)
+
+                    def undo(d=d, d2=d2, snap=snap, moved=moved, hung0=hung0):
+                        doors.discard(d2)
+                        doors.add(d)
+                        for t, tu, ar, ob in snap:
+                            t.turf, t.area, t.objs = tu, ar, list(ob)
+                        hung.clear()
+                        hung.update(hung0)
+                        for p_, spot_, carry_ in reversed(moved):
+                            ts_ = m.get(*spot_)
+                            ts_.objs = [i for i in ts_.objs if not any(i is c for c in carry_)]
+                            m.get(*p_).objs.extend(carry_)
+                    # what hung on the new door's wall moves along it (onto the old door's tile, now wall, if need be)
+                    sp = spots(m, F, oa, want, hung, doors) if d2 not in hung or _shift(m, d2, hung, along, doors) \
+                        else []
+                    if sp:
+                        return want, sp, "%s door %d,%d moved to %d,%d" % (oa.split("/")[-1], d[0], d[1], d2[0], d2[1]), undo
+                    undo()
+    return None
+
+
+def fix(m, seed=1, log=print, force=()):
+    """force: owners that get a counter onto `faces` even when a desk of theirs stands elsewhere (fn_security_command
+    C3: the HoP's copied desk looked onto the command corridor, not the public hall)."""
     r = random.Random("desks|%s" % seed)
     by_area = {}
     for (x, y, z), t in m.tiles.items():
         if z == 1 and _floor(t):
             by_area.setdefault(t.apath, set()).add((x, y))
     doors = {(x, y) for (x, y, z), t in m.tiles.items() if z == 1 and t.has("/obj/machinery/door")}
+    if os.environ.get("FN_KIT3", "0") != "0":
+        # a hall's firedoor stands open: it doesn't keep a counter off the wall beside it (t7 crew 80: the one hall
+        # firedoor by R&D's south wall left R&D no desk, stock 8/8 have one, 2026-12-06)
+        doors = {p for p in doors if any(o.path.startswith("/obj/machinery/door") and not o.path.startswith(
+            "/obj/machinery/door/firedoor") for o in m.get(*p).objs)}
     hung = _hung(m)
     made = []
     done_owner = set()
@@ -236,7 +342,7 @@ def fix(m, seed=1, log=print):
             have = any(m.get(w[0] + dx, w[1] + dy) is not None and m.get(w[0] + dx, w[1] + dy).has("/obj/structure/table")
                        and m.get(w[0] + dx, w[1] + dy).has("/obj/machinery/door/window") and m.get(w[0] + dx, w[1] + dy).apath == oa
                        for w in by_area[oa] for dx, dy in N4)
-            if have and style != "hatch":
+            if have and style != "hatch" and oa not in force:
                 continue                # its desk is already there (a learned room's own)
             got = None
             for want in faces:
@@ -244,6 +350,12 @@ def fix(m, seed=1, log=print):
                 if sp:
                     got = (want, sp)
                     break
+            undo = None
+            if not got and os.environ.get("FN_KIT3", "0") != "0" and oa in DOOR_SHIFT:
+                got = _shift_door(m, by_area, oa, faces, hung, doors)
+                if got:
+                    shifted, undo = got[2], got[3]
+                    got = got[:2]
             if not got:
                 continue
             want, sp = got
@@ -261,9 +373,20 @@ def fix(m, seed=1, log=print):
                     continue
                 block = [(p_, o_) for p_, o_ in block if any(o_ is x for x in m.get(*p_).objs)]
                 moved = _clear(m, block) if block else []
+                carried = []
+                if moved is None and oa in force and block and all(
+                        o_.path.startswith("/obj/structure/table") and m.get(*p_).apath == oa for p_, o_ in block):
+                    # (forced) the owner's own table behind the new counter goes, its papers and stamps onto the
+                    # counter: the clerk stands where it stood (the HoP's office of r12 had no other spot for it)
+                    for p_, o_ in block:
+                        tp_ = m.get(*p_)
+                        carried += [x for x in tp_.objs if x.path.startswith("/obj/item")]
+                        tp_.objs = [x for x in tp_.objs if x is not o_ and not x.path.startswith("/obj/item")]
+                    moved = []
                 if moved is None:
                     continue            # a piece in the way with nowhere else in its room to go
-                if w in hung and not _shift(m, w, hung, along, doors):
+                if w in hung and not _shift(m, w, hung, along, doors) and not _rehang_forced(m, w, step, oa, force, by_area,
+                                                                                    hung, doors):
                     for p_, spot_, carry_ in reversed(moved):
                         ts_ = m.get(*spot_)
                         ts_.objs = [i for i in ts_.objs if not any(i is c for c in carry_)]
@@ -273,9 +396,14 @@ def fix(m, seed=1, log=print):
                 t = m.get(*w)
                 t.turf = dmm.Atom(inner.tpath)
                 t.area = dmm.Atom(oa)
-                t.objs = [o for o in t.objs if o.path.startswith(UNDER)] + counter_objs(style, step, name, acc, r)
+                t.objs = [o for o in t.objs if o.path.startswith(UNDER)] + counter_objs(style, step, name, acc, r) + carried
                 doors.add(w)
                 placed.append(w)
+            if undo is not None:
+                if placed:
+                    log("desks: %s for its desk" % shifted)
+                else:
+                    undo()          # no counter after all: the door goes back
             if placed:
                 done_owner.add((oa, faces))
                 made.append("%s->%s x%d" % (oa.split("/")[-1], want.split("/")[-1] if want != HALL else "hall", len(placed)))

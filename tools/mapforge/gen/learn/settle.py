@@ -75,6 +75,30 @@ def _reach(m, F, doors):
     return seen, free, fronts
 
 
+def _pieces(seen):
+    """How many separate pieces the reached floor falls in."""
+    left, n = set(seen), 0
+    while left:
+        n += 1
+        st = [left.pop()]
+        while st:
+            p = st.pop()
+            for dx, dy in N4:
+                q = (p[0] + dx, p[1] + dy)
+                if q in left:
+                    left.discard(q)
+                    st.append(q)
+    return n
+
+
+def cut_off(free0, seen0, free1, seen1):
+    """A move's reach test (settle, density, airy): a free tile newly cut off from the doors, or the room's reached floor
+    in more pieces than before. Crew 40 seed 2 n20: airy stood the kitchen's deep fryer on the one tile joining its
+    front door's tile to the rest; each half was still reached, from the front door and from the cold room's door, but
+    the Cook (no maint access) never got past the door and put out no food all shift."""
+    return bool((free1 - seen1) - (free0 - seen0)) or _pieces(seen1) > _pieces(seen0)
+
+
 def settle(m, log=print):
     reserve(m)
     ST_ = PS.study()
@@ -240,7 +264,7 @@ def _spot(m, F, doors, p, o, band=None, depth=None):
             m.get(*q).objs.remove(o)
             # no free tile left unreached that was reached before (a looser test cut 11% of rooms against 5%), and no
             # piece boxed in that was reached (settle's moves boxed three of f19's bridge consoles into corners)
-            if (free1 - seen1) - (free0 - seen0):
+            if cut_off(free0, seen0, free1, seen1):
                 continue
             if any(not any((u[0] + dx, u[1] + dy) in seen1 for dx, dy in N4) for u in used0 if u != q):
                 continue

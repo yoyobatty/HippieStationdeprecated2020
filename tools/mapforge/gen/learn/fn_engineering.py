@@ -485,8 +485,13 @@ def check(m):
                 out.append((locks[0][0][0], locks[0][0][1], "ce_office: %d airlocks onto the station (stock 6/7: 1; Delta's "
                                                             "second is the CE's own quarters)" % (len(locks) - len(own))))
         glass = _glass_of(m, F, lambda t: group(t.apath) == "engineering" and t.apath != CE)
+        # the CE's quarters (a piece of the office with the bed, Delta's kind) look onto nothing: the office does
+        # (replay r12 of t6 crew 100 seed 7: the office has its window, its bedroom behind a door was counted too)
+        quarters = os.environ.get("FN_KIT3", "0") != "0" and len(list(D.piece(CE))) > 1 and any(
+            has(m.get(*p), "/obj/structure/bed") for p in F)
         if not glass:
-            out.append((min(F)[0], min(F)[1], "ce_office: no window onto the department (stock 7/7)"))
+            if not quarters:
+                out.append((min(F)[0], min(F)[1], "ce_office: no window onto the department (stock 7/7)"))
         elif not any(has(m.get(*w), "/obj/machinery/door/poddoor") for w in glass):
             out.append((glass[0][0], glass[0][1], "ce_office: windows without privacy shutters (stock 5/7)"))
     # checkpoint
@@ -597,7 +602,11 @@ def _secure_pieces(m, tech, strict=True):
         if F is main:
             continue
         locks = [q for d, p, q in doors_of(m, F) if airlock(m.get(*d))]
-        if strict and locks and all(q in main for q in locks):
+        if strict and locks and all(q in main for q in locks) and (
+                len(F) <= 12 or os.environ.get("FN_KIT3", "0") == "0"):
+            # FN_KIT3: 12 tiles at most, as the loose rule: t7 crew 80's 26-tile annex of the store opened only into
+            # it once the real secure room's second door was walled, and _fix_tech put the AI, command and RnD boards
+            # in it behind the store's access 23 door (2026-12-06)
             out.append(F)
         elif not strict and len(F) <= 12 and any(q in main for q in locks):
             out.append(F)
@@ -1031,6 +1040,30 @@ def _wall_door_spot(m, F, want, hung, avoid=(), blocked=False):
     return out
 
 
+def _wall_window_spot(m, F, want, hung):
+    """FN_KIT3: [(wall tile, inside tile, outside tile)] where a window can go: a plain wall with nothing hung on it
+    between open floor of F and open floor want() accepts, furniture or not on either side, in a wall line (solid
+    either side along it). _wall_door_spot asks a door's room on both sides and no door within 2, and found no spot
+    for t7 crew 120's CE office, whose wall onto the break room had a table or a machine along most of it (2026-12-06)."""
+    out = []
+    for p in sorted(F):
+        if not floor(m.get(*p)):
+            continue
+        for dx, dy in N4:
+            w = (p[0] + dx, p[1] + dy)
+            q = (w[0] + dx, w[1] + dy)
+            if not _wall_ok(m, w, hung):
+                continue
+            tq = m.get(*q)
+            if not floor(tq) or not want(tq):
+                continue
+            along = (dy, dx)
+            if all(CO.solid(m.get(w[0] + s * along[0], w[1] + s * along[1])) and not is_door(
+                    m.get(w[0] + s * along[0], w[1] + s * along[1])) for s in (1, -1)):
+                out.append((w, p, q))
+    return out
+
+
 def _reach_ok(m, before, tiles):
     """Every tile of `tiles` reached from the halls before is still reached."""
     after = reached_from_halls(m)
@@ -1178,7 +1211,11 @@ def _fix_ce(m, D, note):
         # second door from the office into the gravity generator's room)
         locks = [(d, p, q) for d, p, q in doors_of(m, F) if airlock(m.get(*d))]
         if len(locks) > 1:
-            floorish = lambda q: m.get(*q) is not None and (m.get(*q).apath in (CORR, BREAK, "/area/engine/engineering")
+            # FN_KIT3: a door into the CE's own office counts as onto the floor, so the bedroom piece keeps that one and
+            # its maint door goes (t7 crew 100: bedroom 75-80 with a maint door at 78,106, the office past a glass
+            # airlock at 81,107: 2 airlocks onto the station, stock 6/7 have 1; 2026-12-06)
+            own_ = (CE,) if os.environ.get("FN_KIT3", "0") != "0" else ()
+            floorish = lambda q: m.get(*q) is not None and (m.get(*q).apath in (CORR, BREAK, "/area/engine/engineering") + own_
                                                            or hall(m.get(*q)))
             keep = sorted(locks, key=lambda x: (not floorish(x[2]), x[0]))[0]
             for d, p, q in locks:
@@ -1204,6 +1241,8 @@ def _fix_ce(m, D, note):
         if not glass:
             # a window onto the department's floor (break room, corridor, main room): two tiles if they fit
             cands = _wall_door_spot(m, F, lambda t: group(t.apath) == "engineering" and t.apath != CE, hung)
+            if not cands and os.environ.get("FN_KIT3", "0") != "0":
+                cands = _wall_window_spot(m, F, lambda t: group(t.apath) == "engineering" and t.apath != CE, hung)
             pref = {BREAK: 0, CORR: 1, "/area/engine/engineering": 2}
             cands.sort(key=lambda c: (pref.get(m.get(*c[2]).apath, 3), c[0]))
             made = []
@@ -1333,6 +1372,37 @@ def _fix_tech(m, D, note):
                     note("tech %s: the suit storage unit out of secure tech storage%s" % (
                         p, (" to %s" % (dest,)) if dest else " (engineering storage has its own)"))
                     n += 1
+    # tech storage's other pieces are the store's too: stock tech storage is one store and one secure room (Meta,
+    # Box, Hippie), the store open to access 23. Crew 100 n23's third piece held the store's table with the
+    # insulated gloves behind 19;23 doors only (the secure room's style, from maint and a "Gravity Generator" door
+    # off the engineering hall), and its engineers gave up on gloves for 20 minutes. Their airlocks onto the
+    # engineering hall, engineering, the break room, the halls, maint and the store become Tech Storage doors with
+    # access 23; never a door into the secure room or another department's room
+    sec_tiles = set().union(*secure) if secure else set()
+    for a_, Fo in tech:
+        if Fo is F or any(Fo is Fs for Fs in secure):
+            continue
+        for d, p, q in doors_of(m, Fo):
+            al = airlock(m.get(*d))
+            tq = m.get(*q)
+            if al is None or tq is None or q in sec_tiles or not floor(tq):
+                continue
+            qa = tq.apath
+            if not (qa in (CORR, "/area/engine/engineering", BREAK, TECH) or qa.startswith(("/area/hallway",
+                                                                                          "/area/maintenance"))):
+                continue
+            maint = "/maintenance" in al.path
+            name = "Tech Storage Maintenance" if maint else "Tech Storage"
+            if (al.get("name") or "").strip('"') == name and access(al) == {"23"}:
+                continue
+            set_var(al, "name", '"%s"' % name)
+            set_access(al, req="23")
+            if not maint and "/engineering" not in al.path:
+                t_ = m.get(*d)
+                na = dmm.Atom("/obj/machinery/door/airlock/engineering", al.vars)
+                t_.objs = [o if o is not al else na for o in t_.objs]
+            note("tech %s: a door of tech storage's piece at %s is %s, access 23" % (d, min(Fo), name))
+            n += 1
     n += _boards(m, F, TECH_BOARDS, note, "tech storage")
     for Fs in _secure_pieces(m, Dept(m).piece(TECH))[1]:
         n += _boards(m, Fs, SECURE_BOARDS, note, "secure tech storage")
@@ -1344,7 +1414,13 @@ def _movable(m, p):
     not a disposal bin on its trunk."""
     import settle as SL
     t = m.get(*p)
-    return not any(o.path.startswith(SL.FIXED + ("/obj/machinery/disposal",)) for o in t.objs if FN.is_dense(o))
+    # (FN_KIT3) a portable scrubber, pump or canister with no connector port under it is wheeled about by hand: t8
+    # crew 120 seed 4's break room had one on the only tile where its hall airlock fits (fn_engineering foyer, stock
+    # 6/7, 2026-12-06)
+    loose = os.environ.get("FN_KIT3", "0") != "0" and not t.has(
+        "/obj/machinery/atmospherics/components/unary/portables_connector")
+    return not any(o.path.startswith(SL.FIXED + ("/obj/machinery/disposal",)) and not (
+        loose and o.path.startswith("/obj/machinery/portable_atmospherics")) for o in t.objs if FN.is_dense(o))
 
 
 def _unbox(m, F, skip_doors, note, what):
@@ -1547,6 +1623,26 @@ def _fix_atmos(m, D, r, note):
     return n
 
 
+def place_atmos_bin(m, log=print):
+    """Atmospherics' disposal bin (stock 7/7: 1+), by its front. Called before the networks pass (gen/build.py,
+    FN_KIT2) so the disposals pipe reaches it: fix() runs after the pipes and only counts it (t3 and t6 builds and
+    n29: 0 bins on every build, 2026-12-06). Returns the tile or None."""
+    D = Dept(m)
+    if not D.atmos:
+        return None
+    alltiles = set().union(*[Fa for a, Fa in D.atmos])
+    if any(o.path.startswith("/obj/machinery/disposal/bin") for p in alltiles for o in m.get(*p).objs):
+        return None
+    main = _atmos_main(D)
+    F = main[1]
+    fronts = [p for d, p, q in doors_of(m, F) if airlock(m.get(*d)) and (hall(m.get(*q)) or group(
+        getattr(m.get(*q), "apath", "")) == "engineering")]
+    ref = fronts[0] if fronts else min(F)
+    q = _place(m, F, ref, [dmm.Atom("/obj/machinery/disposal/bin")])
+    log("atmos: disposal bin %s" % ("at %d,%d" % q if q else "found no spot"))
+    return q
+
+
 def _fix_terminals(m, note):
     n = 0
     for x, y, why in orphan_terminals(m):
@@ -1701,6 +1797,28 @@ def _fix_grav(m, D, note):
             break
         note("grav: a radiation closet in the gravity generator's room at %s" % (spot,))
         n += 1
+    if os.environ.get("FN_KIT3", "0") != "0" and len(have) + n < 2:
+        # a full generator room (replay r12 of t6 crew 100 seed 7: 5 x 5 round its 3x3, the SMES, a PACMAN): the
+        # closets by an outer door on the department's side instead, as count_near (and the check) take them
+        for d, p, q in outer:
+            if len(have) + n >= 2:
+                break
+            area = m.get(*q).apath if m.get(*q) else ""
+            if not area.startswith("/area/engine") or area.startswith(GRAV):
+                continue
+            Fq = next((F for a, F in D.piece(area) if q in F), None)
+            if not Fq:
+                continue
+            while len(have) + n < 2:
+                near_ = bfs(m, [q], GRAV_NEAR // 2, keep=Fq)
+                spot = _place(m, Fq, q, [dmm.Atom(RAD)])
+                if spot is None:
+                    break
+                if spot not in near_:
+                    m.get(*spot).objs = [o for o in m.get(*spot).objs if o.path != RAD]
+                    break
+                note("grav: a radiation closet by the gravity generator's door %s at %s" % (d, spot))
+                n += 1
     if not _signed(m, list(suite) + [d for d, p, q in outer]):
         n += _rad_signs(m, [(d, q, p) for d, p, q in outer][:1], note, "the gravity generator")
     return n

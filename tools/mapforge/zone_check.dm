@@ -43,7 +43,9 @@
 				vents++
 				var/obj/machinery/atmospherics/components/unary/U = A
 				var/datum/pipeline/P = U.parents[1]
-				if(!P || length(P.members) < 3)
+				// alone on its pipeline: no pipe and no other machine. Under 3 pipes flagged the atmos tank outlets (one pipe
+				// to a pump or a canister port) and the kill room's siphon joined head to head with its freezer (2026-12-05)
+				if(!P || length(P.members) + length(P.other_atmosmch) < 2)
 					vents_dead++
 					if(length(dead_where) < 10)
 						dead_where += "[A.x],[A.y]"
@@ -105,8 +107,8 @@
 			var/smes = 0
 			for(var/obj/machinery/power/smes/S in PN.nodes)
 				smes++
-			net = "[length(PN.nodes)] nodes, [smes] SMES, avail [round(PN.avail)]"
-		mf_log("[label] [A.name]: APC [apc ? "[apc.x],[apc.y] mains [apc.main_status] cell [apc.cell ? round(apc.cell.percent()) : -1]% equip [apc.equipment] light [apc.lighting] env [apc.environ]" : "NONE"]; powernet [net]; lights [lights_on]/[lights]; air [floors] tiles, [low] under 90 kPa, [high] over 115, [round(tmin - T0C)]..[round(tmax - T0C)] C")
+			net = "[length(PN.nodes)] nodes, [smes] SMES, avail [round(PN.avail)] load [round(PN.viewload)] excess [round(PN.netexcess)]" // load: is the grid short (a drained APC with mains on, 2026-12-05)
+		mf_log("[label] [A.name]: APC [apc ? "[apc.x],[apc.y] mains [apc.main_status] cell [apc.cell ? round(apc.cell.percent()) : -1]% uses [round(apc.lastused_total)] W equip [apc.equipment] light [apc.lighting] env [apc.environ]" : "NONE"]; powernet [net]; lights [lights_on]/[lights]; air [floors] tiles, [low] under 90 kPa, [high] over 115, [round(tmin - T0C)]..[round(tmax - T0C)] C")
 
 /proc/mf_run()
 	UNTIL(SSticker.initialized)
@@ -121,6 +123,7 @@
 	mf_report("start")
 	sleep(text2num(world.params["mapforge-wait"] || "90") SECONDS)
 	mf_report("later")
+	mf_tg_checks("later")
 	mf_docks()
 	// the real lighting, for the renderer to shade pictures with (lighting_bench.dm's snapshot: each lit tile's corners)
 	var/lname = world.params["mapforge-name"]
@@ -138,5 +141,106 @@
 			mf_log("dock [id]: NO PORT")
 			continue
 		var/obj/docking_port/mobile/M = (id == "emergency_home") ? SSshuttle.emergency : (id == "arrivals_stationary" ? SSshuttle.arrivals : null)
+		if(id == "mining_home") // its roundstart_template: did it come in and dock here (a dock with no shuttle is an airlock onto space, n8 2026-12-05)
+			M = SSshuttle.getShuttle("mining")
+			if(M)
+				var/obj/docking_port/stationary/at = M.get_docked()
+				mf_log("mining shuttle at [M.x],[M.y],[M.z], docked at [at ? at.id : "nothing"]")
 		var/status = M ? M.canDock(S) : "-"
 		mf_log("dock [id] at [S.x],[S.y] dir [S.dir] [S.width]x[S.height]: shuttle [M ? M.name : "none"] canDock [status == SHUTTLE_CAN_DOCK ? "yes" : status] docked here [M && M.get_docked() == S ? "yes" : "no"]")
+
+
+// tg's map tests, rewritten for this 2020 code (tg master b40eae95, code/modules/unit_tests/firedoor_regions.dm and
+// cable_powernets.dm): every region closed in by firedoors and shut doors has a fire alarm in it, and no station
+// powernet is left without machines, without cables, or without power.
+/proc/mf_tg_checks(label)
+	var/list/turfs = mf_zone_turfs()
+	var/list/inzone = list()
+	for(var/turf/T in turfs)
+		inzone[T] = TRUE
+	var/list/seen = list()
+	var/regions = 0
+	var/bad = 0
+	var/list/bad_where = list()
+	for(var/turf/T in turfs)
+		if(!(locate(/obj/machinery/door/firedoor) in T))
+			continue
+		for(var/d in GLOB.cardinals)
+			var/turf/open/N = get_step(T, d)
+			if(!istype(N) || isspaceturf(N) || seen[N] || !inzone[N])
+				continue
+			if(!(N.loc.type in GLOB.the_station_areas))
+				continue
+			if(locate(/obj/machinery/door/firedoor) in N)
+				continue
+			if(N.density || mf_blocked(N))
+				continue
+			var/list/region = mf_region(N, inzone)
+			for(var/turf/R in region)
+				seen[R] = TRUE
+			regions++
+			var/alarm = FALSE
+			for(var/turf/R in region)
+				if(locate(/obj/machinery/firealarm) in R)
+					alarm = TRUE
+					break
+			if(!alarm)
+				bad++
+				if(length(bad_where) < 12)
+					bad_where += "[N.x],[N.y] [length(region)] tiles [N.loc.name]"
+	mf_log("[label] firedoor regions: [regions] regions, [bad] without a fire alarm [jointext(bad_where, " | ")]")
+	var/nets = 0
+	var/no_nodes = 0
+	var/no_cables = 0
+	var/no_power = 0
+	var/list/net_where = list()
+	for(var/datum/powernet/PN in SSmachines.powernets)
+		var/atom/first = length(PN.cables) ? PN.cables[1] : (length(PN.nodes) ? PN.nodes[1] : null)
+		if(!first || !inzone[get_turf(first)])
+			continue
+		var/area/A = get_area(first)
+		if(!A || !(A.type in GLOB.the_station_areas) || !A.requires_power)
+			continue
+		nets++
+		var/why
+		if(!length(PN.nodes))
+			no_nodes++
+			why = "no machines"
+		else if(!length(PN.cables))
+			no_cables++
+			why = "no cables"
+		else if(!PN.avail && !(locate(/obj/machinery/power/terminal) in PN.nodes))
+			no_power++
+			why = "no power"
+		if(why && length(net_where) < 12)
+			net_where += "[first.x],[first.y] [why] ([length(PN.cables)] cables, [length(PN.nodes)] machines, [A.name])"
+	mf_log("[label] powernets: [nets] station nets, [no_nodes] without machines, [no_cables] without cables, [no_power] without power [jointext(net_where, " | ")]")
+
+// a start tile tg's test skips: something dense on it (a window, a machine)
+/proc/mf_blocked(turf/T)
+	for(var/atom/movable/AM in T)
+		if(AM.density && !ismob(AM))
+			return TRUE
+	return FALSE
+
+// the turfs air joins to start (cardinal steps that share air: shut doors and windows stop it), not through a
+// firedoor's turf: tg's detect_room with the firedoor skip
+/proc/mf_region(turf/open/start, list/inzone)
+	var/list/found = list()
+	found[start] = TRUE
+	var/list/queue = list(start)
+	var/i = 1
+	while(i <= length(queue) && length(queue) < 6000)
+		var/turf/open/T = queue[i]
+		i++
+		for(var/d in GLOB.cardinals)
+			var/turf/open/N = get_step(T, d)
+			if(!istype(N) || isspaceturf(N) || found[N] || !inzone[N])
+				continue
+			if(locate(/obj/machinery/door/firedoor) in N)
+				continue
+			if(!CANATMOSPASS(T, N))
+				continue
+			found[N] = TRUE
+			queue += N
+	return queue

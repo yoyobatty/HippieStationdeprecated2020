@@ -608,6 +608,15 @@ def _wall(t):
                 for o in t.objs)
 
 
+def _window_tile(t):
+    """FN_KIT3: a window tile of a wall run (open turf, window pieces and what runs under them, nothing else)."""
+    if os.environ.get("FN_KIT3", "0") == "0" or t is None or not t.tpath.startswith("/turf/open"):
+        return False
+    win = ("/obj/effect/spawner/structure/window", "/obj/structure/window", "/obj/structure/grille")
+    return any(o.path.startswith(win) for o in t.objs) and all(o.path.startswith(win + (
+        "/obj/structure/cable", "/obj/machinery/atmospherics/pipe", "/obj/structure/disposalpipe")) for o in t.objs)
+
+
 def _free(m, p):
     t = m.get(*p)
     return _floor(t) and not CO.solid(t) and not any(FN.is_dense(o) for o in t.objs) and not t.has("/obj/machinery/door")
@@ -653,7 +662,10 @@ def fix_fridge(m, c, log):
             w = (p[0] + dx, p[1] + dy)
             q = (w[0] + dx, w[1] + dy)
             tw = m.get(*w)
-            if not _wall(tw) or w in c.doors or q not in c.walk or q in fronts or not _free(m, q) \
+            # (FN_KIT3: a window of hydroponics' wall takes the fridge too, as a wall does: t7 crew 80's hydroponics
+            # had trays along its whole corridor wall but two windows, and the Cook had 30+ steps to its fridge)
+            win = _window_tile(tw)
+            if not (_wall(tw) or win) or w in c.doors or q not in c.walk or q in fronts or not _free(m, q) \
                     or _leans_unmounted(m, w):
                 continue
             along = (dy, dx)
@@ -671,6 +683,7 @@ def fix_fridge(m, c, log):
             else:
                 continue
             score += 3 * len(_hung_on(m, w)) + 0.01 * (abs(w[0] - center(hyd)[0]) + abs(w[1] - center(hyd)[1]))
+            score += 2 if win else 0
             cands.append((score, w, p, q, along))
     import desks as DK
     for _, w, p, q, along in sorted(cands):
@@ -703,9 +716,19 @@ def fix_fridge(m, c, log):
     t = m.get(*w)
     # the fridge stands on the wall turf, area hydroponics (powered by its APC), as on the stock maps
     t.area = dmm.Atom(HYDRO)
+    if _window_tile(t):
+        t.objs = [o for o in t.objs if o.path.startswith(("/obj/structure/cable", "/obj/machinery/atmospherics/pipe",
+                                                          "/obj/structure/disposalpipe"))]
     t.objs.append(dmm.Atom(FRIDGE))
     log("fn_service: produce smartfridge set into the wall at %d,%d (hydroponics %d,%d / %s %d,%d)" % (
         w[0], w[1], p[0], p[1], c.area[q], q[0], q[1]))
+    if os.environ.get("FN_KIT3", "0") != "0":
+        # the one the Cook can't reach goes: the Botanist would fill whichever is nearer (stock maps have one)
+        for f in produce_fridges(c):
+            if f != w and fridge_ok(c, f, trays, kreach):
+                tf = m.get(*f)
+                tf.objs = [o for o in tf.objs if o.path != FRIDGE]
+                log("fn_service: the produce smartfridge at %d,%d the Cook can't reach taken out" % f)
     return 1
 
 
@@ -763,6 +786,17 @@ def _cut_counters(m, c, owner_fam, wants, style, acc, name, n_range, seed, log):
                     continue
                 block = [(p_, o_) for p_, o_ in block if any(o_ is x for x in m.get(*p_).objs)]
                 moved = DK._clear(m, block) if block else []
+                carried = []
+                inside = (w[0] + step[0], w[1] + step[1])
+                if moved is None and KIT3 and block and w not in hung and all(
+                        p_ == inside and o_.path.startswith("/obj/structure/table") for p_, o_ in block):
+                    # (FN_KIT3) the owner's own table behind the new counter goes and what lay on it moves onto the
+                    # counter, as desks.fix does for the HoP: t8 crew 40 seed 2's kitchen had a table or the
+                    # condimaster behind every wall tile onto the dining room, and no counter (2026-12-06)
+                    tp_ = m.get(*inside)
+                    carried = [x for x in tp_.objs if x.path.startswith("/obj/item")]
+                    tp_.objs = [x for x in tp_.objs if not any(x is o_ for _, o_ in block) and not x.path.startswith("/obj/item")]
+                    moved = []
                 if moved is None:
                     continue
                 if w in hung and not DK._shift(m, w, hung, along, doors):
@@ -775,7 +809,8 @@ def _cut_counters(m, c, owner_fam, wants, style, acc, name, n_range, seed, log):
                 t = m.get(*w)
                 t.turf = dmm.Atom(inner.tpath)
                 t.area = dmm.Atom(oa)
-                t.objs = [o for o in t.objs if o.path.startswith(DK.UNDER)] + DK.counter_objs(style, step, name, acc, r)
+                t.objs = [o for o in t.objs if o.path.startswith(DK.UNDER)] + DK.counter_objs(style, step, name, acc, r) + \
+                    carried
                 doors.add(w)
                 placed.append(w)
             if placed:
@@ -825,6 +860,126 @@ def fix_access(m, c, log):
     return n
 
 
+KIT3 = os.environ.get("FN_KIT3", "0") != "0"
+
+
+def fix_bar_storage(m, c, log):
+    """FN_KIT3: the bar's back room (a piece of the bar behind an airlock of its own, with no open way in from
+    anywhere else) takes the bar's access on that airlock, "Bar Storage" 25 as on Meta and Delta. t8 crew 120 seed 4's
+    Bar Storage door had no access, so the back room was public floor and the dispensers stood where patrons walk
+    (2026-12-06)."""
+    if not KIT3:
+        return 0
+    pcs = _pieces(c, "bar")
+    if len(pcs) < 2:
+        return 0
+    main = max(pcs, key=lambda t: (sum(1 for p in t[0] if p in c.public), len(t[0])))
+    n = 0
+    for comp, ds in pcs:
+        if comp is main[0] or len(comp) < 4:
+            continue
+        inner = [d for d in ds if d in main[1] and not _access(c.doors[d])]
+        # its other open airlocks: onto a hall or maint they are the bar staff's back way in and lock the same (t8
+        # crew 40 seed 2's Bar Storage had a public "Bar" door onto the hall); into another room, it is a way through
+        outer = [d for d in ds if d not in main[1] and not _access(c.doors[d])]
+        if not inner or any(not all(c.area.get(q, "").startswith(("/area/hallway", "/area/maintenance")) for q in (
+                (d[0] + dx, d[1] + dy) for dx, dy in N4) if q in c.walk and q not in comp) for d in outer):
+            continue
+        before = {q for q in c.public if q not in comp and q not in c.doors}
+        olds = [(c.doors[d], list(c.doors[d].vars)) for d in inner + outer]
+        for d in inner:
+            o = c.doors[d]
+            o.vars = [(k, v) for k, v in o.vars if k not in ("req_access_txt", "req_one_access_txt", "name")] + \
+                [("name", '"Bar Storage"'), ("req_access_txt", '"25"')]
+        for d in outer:
+            o = c.doors[d]
+            o.vars = [(k, v) for k, v in o.vars if k not in ("req_access_txt", "req_one_access_txt")] + \
+                [("req_access_txt", '"25"')]
+        c2 = Ctx(m)
+        if before - c2.public:
+            for o, v in olds:
+                o.vars = v
+            continue
+        c = c2
+        n += len(inner) + len(outer)
+        log("fn_service: Bar Storage door%s %s given access 25 (the bar's back room, %d tiles, was public)" % (
+            "s" if len(inner + outer) > 1 else "", ", ".join("%d,%d" % d for d in inner + outer), len(comp)))
+    return n
+
+
+GLASS_PANE = ("/obj/effect/spawner/structure/window", "/obj/structure/window", "/obj/structure/grille")
+
+
+def _bar_counter(c):
+    """A table tile of the bar with staff floor on one side and the patrons' floor on another."""
+    staff = {q for q in c.tiles.get("bar", ()) if q not in c.public}
+    for q in c.alltiles.get("bar", ()):
+        if not c.m.get(*q).has("/obj/structure/table"):
+            continue
+        nb = [(q[0] + dx, q[1] + dy) for dx, dy in N4]
+        if any(x in staff and not any(FN.is_dense(o) for o in c.m.get(*x).objs) for x in nb) \
+                and any(x in c.public for x in nb):
+            return q
+    return None
+
+
+def fix_bar_hatch(m, c, log):
+    """FN_KIT3: a bar with a staff-only back room and no counter (fix_bar found no band to build one) gets a serving
+    hatch: a window between the back room and the patrons' floor becomes a reinforced table with the "Bar Door"
+    windoor (25;28), the way Meta's kitchen counter is a table under a windoor. t8 crew 120 seed 4's bar was two
+    3-wide strips full of poker tables, and nothing stood between the bartender and the patrons (2026-12-06)."""
+    if not KIT3 or not c.tiles.get("bar") or _bar_counter(c):
+        return 0
+    bar = set(c.tiles["bar"])
+    for comp, ds in _pieces(c, "bar"):
+        if len(comp) < 4 or any(q in c.public for q in comp):
+            continue
+        cands = []
+        for a in sorted(comp):
+            if any(FN.is_dense(o) for o in m.get(*a).objs):
+                continue
+            for dx, dy in N4:
+                w = (a[0] + dx, a[1] + dy)
+                b = (a[0] + 2 * dx, a[1] + 2 * dy)
+                t = m.get(*w)
+                if t is None or not any(o.path.startswith(GLASS_PANE) for o in t.objs) or t.has("/obj/machinery/door"):
+                    continue
+                if b not in bar or not (b in c.public or any(x in c.public for x in ((b[0] + ex, b[1] + ey) for ex, ey in N4))):
+                    continue
+                dense = [o for o in m.get(*b).objs if FN.is_dense(o)]
+                if any(not o.path.startswith(PATRON_VEND) for o in dense):
+                    continue
+                cands.append((len(dense), w, a, (dx, dy)))
+        if not cands:
+            continue
+        cands.sort()
+        for k, w, a, v in cands:
+            b = (a[0] + 2 * v[0], a[1] + 2 * v[1])
+            moved = [o for o in m.get(*b).objs if FN.is_dense(o)]
+            for o in moved:
+                m.get(*b).objs.remove(o)
+            if all(_place_kit(m, Ctx(m), "bar", o.path, log, atom=o, avoid={b}) for o in moved):
+                break
+            for o in moved:       # put back what moved and what didn't
+                for q in c.tiles["bar"]:
+                    if o in m.get(*q).objs:
+                        m.get(*q).objs.remove(o)
+                m.get(*b).objs.append(o)
+        else:
+            continue
+        t, ta = m.get(*w), m.get(*a)
+        t.objs = [o for o in t.objs if not o.path.startswith(GLASS_PANE)]
+        t.turf = ta.turf.copy() if hasattr(ta.turf, "copy") else dmm.Atom(ta.tpath)
+        t.area = ta.area
+        back = (-v[0], -v[1])          # from the hatch to the back room: the windoor on the staff side's edge
+        t.objs += [dmm.Atom("/obj/structure/table/reinforced"),
+                   dmm.Atom("/obj/machinery/door/window/%sright" % DIRN[back],
+                            [("name", '"Bar Door"'), ("req_one_access_txt", '"25;28"')])]
+        log("fn_service: serving hatch from the bar's back room at %d,%d (the bar had no counter)" % w)
+        return 1
+    return 0
+
+
 def fix_crematorium(m, c, log):
     crem = _all(c, "/obj/structure/bodycontainer/crematorium")
     n = 0
@@ -862,17 +1017,29 @@ def fix_crematorium(m, c, log):
     return n
 
 
-def _place_kit(m, c, f, path, log, vars=None):
+def _place_kit(m, c, f, path, log, vars=None, staff=False, atom=None, avoid=()):
     """A machine or structure on a free floor tile of the family against a wall, off door fronts, that keeps the
-    room's free floor joined (gen/learn/settle._spot)."""
+    room's free floor joined (gen/learn/settle._spot). `staff`: only on floor the public doesn't reach (the bar's
+    dispensers behind its counter: crew 80 seed 1's beer dispenser stood on the patrons' side, 2026-12-06)."""
     import placestudy as PS
     import settle as ST
     tiles = c.tiles.get(f)
     if not tiles:
         return 0
-    o = dmm.Atom(path, vars or [])
-    for area in sorted({c.area[p] for p in tiles}, key=lambda a: -sum(1 for p in tiles if c.area[p] == a)):
-        F = next((F_ for a_, F_ in PS.pieces_of(m) if a_ == area), None)
+    o = atom or dmm.Atom(path, vars or [])
+    areas = sorted({c.area[p] for p in tiles}, key=lambda a: -sum(1 for p in tiles if c.area[p] == a))
+    if KIT2:
+        # every floor piece of the area, biggest first (the first piece found was any of them: t6 crew 80 seed 1's
+        # bar kept its Booze-O-Mat on the patrons' side with a staff-only Bar Storage behind, 2026-12-06)
+        pcs = PS.pieces_of(m)
+        order = [(a, F_) for a in areas for F_ in sorted((F_ for a_, F_ in pcs if a_ == a), key=lambda s: -len(s))]
+    else:
+        order = [(a, next((F_ for a_, F_ in PS.pieces_of(m) if a_ == a), None)) for a in areas]
+    for area, F in order:
+        if F and staff:
+            F = [p for p in F if p not in c.public and not any((p[0] + dx, p[1] + dy) in c.public for dx, dy in N4)]
+        if F and avoid:
+            F = [p for p in F if p not in avoid]
         if not F:
             continue
         doors = {(q[0] + dx, q[1] + dy) for q in F for dx, dy in N4 if PS._door(m.get(q[0] + dx, q[1] + dy))}
@@ -881,11 +1048,59 @@ def _place_kit(m, c, f, path, log, vars=None):
         spot = ST._spot(m, F, doors, start, o)
         m.get(*start).objs = [x for x in m.get(*start).objs if x is not o]   # _spot puts it back where it was
         if spot is None:
+            spot = _furniture_spot(m, F, doors)
+        if spot is None:
             continue
         m.get(*spot).objs.append(o)
         log("fn_service: %s added in %s at %d,%d" % (path.split("/")[-1], area, spot[0], spot[1]))
         return 1
     return 0
+
+
+def _furniture_spot(m, F, doors):
+    """The work piece before the room's optional furniture (essentials.apply does the same): a table, rack or chair
+    against a wall, off door fronts, with no machine or locker on its tile, gives its tile up and its load goes too
+    (crew 80 seed 1's mapper kitchen had counters on every wall tile and no room for the meat spike, 2026-12-06)."""
+    import essentials as ES
+    fronts = {(d[0] + dx, d[1] + dy) for d in doors for dx, dy in N4}
+    opt = []
+    for p in sorted(F):
+        if p in fronts or p in doors:
+            continue
+        walls = sum(1 for dx, dy in N4 if CO.solid(m.get(p[0] + dx, p[1] + dy)))
+        objs = m.get(*p).objs
+        if walls < 1 or not any(o.path.startswith(ES.OPT_FURNITURE) for o in objs):
+            continue
+        if any(o.path.startswith(("/obj/machinery", "/obj/structure/closet")) and not CO.mounted(o) for o in objs):
+            continue
+        opt.append((-walls, p))
+    if not opt:
+        return None
+    p = sorted(opt)[0][1]
+    t = m.get(*p)
+    t.objs = [o for o in t.objs if not o.path.startswith(ES.OPT_FURNITURE + ("/obj/item",))]
+    return p
+
+
+KIT2 = os.environ.get("FN_KIT2", "0") != "0"   # _place_kit tries every piece of an area; fix_hydro_trays
+TRAY = "/obj/machinery/hydroponics/constructable"
+HYDRO_TRAYS = 8      # r_hydro_kit's least (stock 14-16 trays in 67-80 tiles)
+
+
+def fix_hydro_trays(m, c, log):
+    """Hydroponics up to HYDRO_TRAYS trays, against the walls of its biggest piece: a hydroponics no human one fitted
+    (a 56-tile bare room the synth furnished) had 2 trays and 5 sinks (t6 crew 80 seed 1, 2026-12-06)."""
+    if not KIT2 or not c.tiles.get("hydro"):
+        return 0
+    n = 0
+    # off the produce fridge's front (the Botanist loads it from hydroponics floor)
+    avoid = {(f[0] + dx, f[1] + dy) for f in produce_fridges(c) for dx, dy in N4}
+    while len(workplace_trays(c)) < HYDRO_TRAYS:
+        if not _place_kit(m, c, "hydro", TRAY, log, avoid=avoid):
+            break
+        n += 1
+        c = Ctx(m)
+    return n
 
 
 KIT_FIX = [("janitor", "/obj/machinery/vending/wardrobe/jani_wardrobe", ("/obj/machinery/vending/wardrobe/jani_wardrobe",)),
@@ -894,7 +1109,48 @@ KIT_FIX = [("janitor", "/obj/machinery/vending/wardrobe/jani_wardrobe", ("/obj/m
            ("hydro", "/obj/machinery/seed_extractor", ("/obj/machinery/seed_extractor",)),
            ("hydro", "/obj/machinery/vending/hydroseeds", ("/obj/machinery/vending/hydroseeds",)),
            ("hydro", "/obj/machinery/vending/hydronutrients", ("/obj/machinery/vending/hydronutrients",)),
+           ("hydro", "/obj/machinery/biogenerator", ("/obj/machinery/biogenerator",)),
+           ("hydro", "/obj/machinery/plantgenes", ("/obj/machinery/plantgenes",)),
            ("hydro", "/obj/structure/reagent_dispensers/watertank/high", ("/obj/structure/reagent_dispensers/watertank", "/obj/structure/sink"))]
+
+
+# the work kits r_bar_kit and r_kitchen_kit ask for, by the rooms they may stand in (first that takes it): the
+# bartender pours from the soda and booze dispensers (goals/bartender.dm), the cook's meat comes off the gibber and
+# spike and keeps in the meat freezer, the cold room's when there is one (stock 8 of 8; crew 80 seed 1's mapper build
+# had a bar copied from a room without dispensers and a kitchen and cold room without the meat kit, 2026-12-06)
+KIT_FIX_ANY = [(("bar",), "/obj/machinery/chem_dispenser/drinks", True),
+               (("bar",), "/obj/machinery/chem_dispenser/drinks/beer", True),
+               (("coldroom", "kitchen"), "/obj/machinery/gibber", False),
+               (("coldroom", "kitchen"), "/obj/structure/kitchenspike", False),
+               (("coldroom", "kitchen"), "/obj/structure/closet/secure_closet/freezer/meat", False)]
+
+
+def fix_kitchen_sink(m, c, log):
+    """FN_KIT3: a kitchen (and its cold room) with no kitchen sink gets one hung on a free wall of the kitchen, the
+    north wall first as Meta and Hippie hang it (stock 8 of 8 kitchens have one; t8 crew 100 seed 7's had none,
+    2026-12-06)."""
+    if not KIT3 or not c.tiles.get("kitchen"):
+        return 0
+    if c.has("kitchen", "/obj/structure/sink/kitchen") or c.has("coldroom", "/obj/structure/sink/kitchen"):
+        return 0
+    fronts = _fronts(c)
+    cands = []
+    for p in sorted(c.tiles["kitchen"]):
+        t = m.get(*p)
+        if p in fronts or p in c.doors or any(FN.is_dense(o) or CO.mounted(o) or o.path.startswith("/obj/structure/sink")
+                                              for o in t.objs):
+            continue
+        for v in N4:
+            tw = m.get(p[0] + v[0], p[1] + v[1])
+            if tw is None or not tw.tpath.startswith("/turf/closed/wall") or tw.has("/obj/machinery/door"):
+                continue
+            cands.append((v != (0, 1), p in c.public, p, v))
+    if not cands:
+        return 0
+    _, _, p, v = sorted(cands)[0]
+    m.get(*p).objs.append(dmm.Atom("/obj/structure/sink/kitchen", [("dir", str(FACE[v])), SINK_OFF[v]]))
+    log("fn_service: kitchen sink hung at %d,%d (the kitchen had none)" % p)
+    return 1
 
 
 def fix_kit(m, c, log):
@@ -903,7 +1159,101 @@ def fix_kit(m, c, log):
         if c.tiles.get(f) and not any(c.has(f, h) for h in have) and not (f == "kitchen" and c.has("coldroom", have[0])):
             n += _place_kit(m, c, f, path, log)
             c = Ctx(m)
+    for fams, path, exact in KIT_FIX_ANY:
+        if not any(c.tiles.get(f) for f in fams) or any(c.has(f, path, exact=exact) for f in fams):
+            continue
+        for f in fams:
+            got = (f == "bar" and _place_kit(m, c, f, path, log, staff=True)) or _place_kit(m, c, f, path, log)
+            c = Ctx(m)
+            if got:
+                n += got
+                break
     return n
+
+
+def fix_bar_serve(m, c, log):
+    """A Booze-O-Mat or drink dispenser the copy left on the patrons' side moves behind the counter when the bar has
+    a staff side with room for it (r_bar_side)."""
+    n = 0
+    for x, y, _ in list(r_bar_side(c)):
+        p = (x, y)
+        for o in [o for o in m.get(*p).objs if o.isa(BAR_SERVE[0]) or o.isa(BAR_SERVE[1])]:
+            m.get(*p).objs.remove(o)
+            if KIT3 and _staff_has(c, o.path, p):
+                log("fn_service: second %s at %d,%d taken out (the staff side has one)" % (o.path.split("/")[-1], p[0], p[1]))
+                n += 1
+            elif KIT3 and o.isa(BAR_SERVE[1]) and _on_staff_table(m, c, o, log):
+                log("fn_service: %s moved onto a table behind the bar from %d,%d" % (o.path.split("/")[-1], p[0], p[1]))
+                n += 1
+            elif _place_kit(m, c, "bar", o.path, log, staff=True, atom=o):
+                log("fn_service: %s moved behind the bar's counter from %d,%d" % (o.path.split("/")[-1], p[0], p[1]))
+                n += 1
+            elif KIT2 and _swap_patron(m, c, p, o, log):
+                n += 1
+            else:
+                m.get(*p).objs.append(o)
+            c = Ctx(m)
+    return n
+
+
+def _staff_has(c, path, p):
+    """FN_KIT3: the bar's staff side already holds a `path` (exact), off tile p: t8 crew 80 seed 1's bar had its
+    booze dispenser in Bar Storage and a second one by the patrons' door (2026-12-06)."""
+    for q in c.tiles.get("bar", ()):
+        if q == p or q in c.public or any((q[0] + dx, q[1] + dy) in c.public for dx, dy in N4):
+            continue
+        if any(o.path == path for o in c.m.get(*q).objs):
+            return True
+    return False
+
+
+def _on_staff_table(m, c, o, log):
+    """FN_KIT3: drink dispenser o onto a table of the bar's staff side (against a wall first), as the stock bars stand them
+    (fix_bar's back row does the same): t8 crew 120 seed 4's Bar Storage had no free floor left for the booze
+    dispenser, which stayed where the patrons walk, beside a table holding only the shaker (2026-12-06). What lay on
+    the table moves to another staff table when there is one."""
+    fronts = _fronts(c)
+    tabs = []
+    for q in sorted(c.tiles.get("bar", ())):
+        t = m.get(*q)
+        if q in c.public or q in fronts or any((q[0] + dx, q[1] + dy) in c.public for dx, dy in N4):
+            continue
+        if not t.has("/obj/structure/table") or any(x.path.startswith(("/obj/machinery", "/obj/structure/closet"))
+                                                    and not x.path.startswith(UNDER + ("/obj/machinery/atmospherics",))
+                                                    and not CO.mounted(x) for x in t.objs):
+            continue
+        # a table is in the way already: one against a wall first, any other next
+        tabs.append((-sum(1 for dx, dy in N4 if CO.solid(m.get(q[0] + dx, q[1] + dy))), q))
+    if not tabs:
+        return False
+    tabs = [q for _, q in sorted(tabs)]
+    q = tabs[0]
+    t = m.get(*q)
+    items = [x for x in t.objs if x.path.startswith("/obj/item")]
+    if items and len(tabs) > 1:
+        t.objs = [x for x in t.objs if x not in items]
+        m.get(*tabs[1]).objs.extend(items)
+    t.objs.append(o)
+    return True
+
+
+def _swap_patron(m, c, p, o, log):
+    """The serving machine o (off tile p) takes the place of a patrons' vendor (cola, snacks, cigarettes) standing on
+    the bar's staff side, which goes to p: t6 crew 80 seed 1's full Bar Storage had a cola machine and no free tile for
+    the Booze-O-Mat (2026-12-06)."""
+    for q in sorted(c.tiles.get("bar", ())):
+        if q in c.public or any((q[0] + dx, q[1] + dy) in c.public for dx, dy in N4):
+            continue
+        t = m.get(*q)
+        v = next((x for x in t.objs if x.path.startswith(PATRON_VEND)), None)
+        if v is None:
+            continue
+        t.objs = [x for x in t.objs if x is not v] + [o]
+        m.get(*p).objs.append(v)
+        log("fn_service: %s swapped with the %s on the bar's staff side at %d,%d" % (
+            o.path.split("/")[-1], v.path.replace("/random", "").split("/")[-1], q[0], q[1]))
+        return True
+    return False
 
 
 def _staff_reach(c):
@@ -1292,6 +1642,77 @@ def fix_restroom(m, c, log):
     return 1
 
 
+# what the human dorm halls keep along their walls (Meta, Box, Hippie: wardrobes, personal lockers, a laundry corner)
+DORM_KIT = (("/obj/structure/closet/wardrobe/pjs", None), ("/obj/structure/closet/secure_closet/personal", None),
+            ("/obj/machinery/washing_machine", None), ("/obj/structure/closet/wardrobe/pjs", None),
+            ("/obj/structure/closet/secure_closet/personal", None), ("/obj/machinery/washing_machine", None),
+            ("/obj/structure/table", "/obj/item/clothing/under/suit_jacket/really_black"))
+DORM_BARE = 0.08    # a dorms hall with less of its floor furnished than this gets DORM_KIT (human median 0.22)
+
+
+def _squeezes(m, F):
+    """Tiles of F where a dense piece would leave a free neighbour one tile wide (a piece or wall straight across it)."""
+    def free(q):
+        t = m.get(*q)
+        return q in F and t is not None and not any(FN.is_dense(o) for o in t.objs)
+    out = set()
+    for q in F:
+        for dx, dy in N4:
+            r = (q[0] + dx, q[1] + dy)
+            if free(r) and not free((r[0] + dx, r[1] + dy)):
+                out.add(q)
+                break
+    return out
+
+
+def _wall_spot_wide(m, F, doors, o):
+    """o put on a free tile of F against a wall, off door fronts, not where it leaves a 1-wide squeeze, that keeps
+    every reached tile reached (settle's reach test over the whole room); the tile, or None (nothing placed)."""
+    import placestudy as PS
+    import settle as ST
+    seen0, free0, fronts = ST._reach(m, F, doors)
+    sq = _squeezes(m, F)
+    for q in sorted(F):
+        if q in fronts or q in sq or not ST._free_tile(m.get(*q), q):
+            continue
+        if not any(PS._solid(m.get(q[0] + dx, q[1] + dy)) and (q[0] + dx, q[1] + dy) not in doors for dx, dy in N4):
+            continue
+        m.get(*q).objs.append(o)
+        seen1, free1, _ = ST._reach(m, F, doors)
+        if ST.cut_off(free0, seen0, free1, seen1):
+            m.get(*q).objs.remove(o)
+            continue
+        return q
+    return None
+
+
+def fix_dorm_hall(m, c, log):
+    """The dorms' hall left bare by the cabin carving (floorplan.carve takes the human room's furniture with the
+    cells it carves: t6 crew 100 seed 7's 56-tile dorms hall held nothing, human dorm halls 0.06-0.58 furnished):
+    DORM_KIT along its walls. Only with FN_KIT2."""
+    if not KIT2:
+        return 0
+    import placestudy as PS
+    n = 0
+    for area, F in PS.pieces_of(m):
+        if not area.startswith("/area/crew_quarters/dorms") or len(F) < 20:
+            continue
+        held = sum(1 for p in F if any(FN.is_dense(o) for o in m.get(*p).objs))
+        if held >= DORM_BARE * len(F):
+            continue
+        doors = {(q[0] + dx, q[1] + dy) for q in F for dx, dy in N4 if PS._door(m.get(q[0] + dx, q[1] + dy))}
+        for path, item in DORM_KIT:
+            atom = dmm.Atom(path)
+            spot = _wall_spot_wide(m, F, doors, atom)
+            if spot is None:
+                continue
+            if item:
+                m.get(*spot).objs.append(dmm.Atom(item))
+            log("fn_service: %s added in the dorms hall at %d,%d" % (path.split("/")[-1], spot[0], spot[1]))
+            n += 1
+    return n
+
+
 def fix(m, seed=1, log=print):
     """Fix what a finished layout can: see the module docstring. Returns the number of changes."""
     n = 0
@@ -1310,6 +1731,8 @@ def fix(m, seed=1, log=print):
     c = Ctx(m)
     n += fix_coldroom(m, c, log)
     c = Ctx(m)
+    n += fix_bar_storage(m, c, log)
+    c = Ctx(m)
     n += fix_bar(m, c, log)
     c = Ctx(m)
     n += fix_kitchen_counts(m, c, log)
@@ -1317,6 +1740,16 @@ def fix(m, seed=1, log=print):
     n += fix_crematorium(m, c, log)
     c = Ctx(m)
     n += fix_kit(m, c, log)
+    c = Ctx(m)
+    n += fix_kitchen_sink(m, c, log)
+    c = Ctx(m)
+    n += fix_hydro_trays(m, c, log)
+    c = Ctx(m)
+    n += fix_bar_serve(m, c, log)
+    c = Ctx(m)
+    n += fix_bar_hatch(m, c, log)
+    c = Ctx(m)
+    n += fix_dorm_hall(m, c, log)
     return n
 
 

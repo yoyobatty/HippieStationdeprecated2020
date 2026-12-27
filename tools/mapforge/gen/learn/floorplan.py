@@ -169,17 +169,17 @@ def _fit_band(dept, prog, target, r):
             k = 1 + (k - 1) * 0.7
             grown = grow(k)
         prog = grown
+    cl = set(_closets(dept))
     if band and med() > band[1]:
         # still over: the rooms over the band's middle come down toward it, the biggest (a working hall) kept
         mid = (band[0] + band[1]) / 2.0
         k = max(0.55, mid / float(med()))
         big = max(sz for _, sz in prog)
-        prog = [(a, max(9.0, sz * k) if mid < sz < big else sz) for a, sz in prog]
+        prog = [(a, max(9.0, sz * k, 0.0 if a in cl else room_floor(a)) if mid < sz < big else sz) for a, sz in prog]
     # a working room never under the size its work takes on the human maps (work_size): a 12-tile nanite lab held a
     # programmer and no chamber, a 15-tile mech bay no recharge port (crew 100 seed 7, 2026-11-26; the user: "focus on
-    # function")
-    cl = set(_closets(dept))
-    prog = [(a, sz if a in cl else max(sz, float(work_size(a)))) for a, sz in prog]
+    # function"); nor under room_floor, the size a human room of its type can be drawn at
+    prog = [(a, sz if a in cl else max(sz, float(work_size(a)), room_floor(a))) for a, sz in prog]
     return prog
 
 
@@ -209,6 +209,38 @@ def work_size(area):
     if RM.look_max(area):
         w = min(w, RM.look_max(area) * 0.85)
     return min(w, BIG)
+
+
+# a room is drawn at least this share of its type's smallest human main room. The size draw (SIZE_LO), SIZE_SCALE and
+# the band's shrink (0.55) together took rooms to 0.28 of their type's median: a 12-tile PI office against the human
+# 35, a 9-tile security office against 68, a 16-tile science lab against 32. No human room of the type fits that
+# small (mapper.py draws an exemplar within SIZE_SPREAD of the program's size), so the mapper drew a bare rectangle
+# the synth furnished thinly (45 types drawn bare over 3 seeds of every department, drawn.py, 2026-12-06)
+FLOOR_SHARE = float(os.environ.get("PLAN_FLOOR", "0.75"))   # with MAPPER_RECT 12 and MAPPER_CORE: bare
+# rooms 16% -> 12%, roomstats out-of-band values 28 -> 25 (3 seeds, all departments, 2026-12-06)
+_MAIN_Q = None
+
+
+def room_floor(area):
+    """The least floor a room of the type is drawn with: FLOOR_SHARE of its smallest human main room, under the type's
+    caps (BIG, look_max); 0 for pieces types (their size counts their cells) and unknown types. (The lower quartile
+    instead took science's rooms out of the human band, median 30 against 18, roomstats.py 3 seeds, 2026-12-06.)"""
+    global _MAIN_Q
+    if FLOOR_SHARE <= 0 or area in pieces():
+        return 0.0
+    if _MAIN_Q is None:
+        import roomdb
+        from collections import defaultdict
+        ms = defaultdict(list)
+        for r in roomdb.rooms():
+            if r.get("main"):
+                ms[r["area"]].append(r["tiles"])
+        _MAIN_Q = {a: min(v) for a, v in ms.items()}
+    w = _MAIN_Q.get(area, 0) * FLOOR_SHARE
+    import rooms as RM
+    if RM.look_max(area):
+        w = min(w, RM.look_max(area) * 0.85)
+    return float(min(w, BIG))
 
 
 CHECKPOINT = {"medical": "/area/security/checkpoint/medical", "engineering": "/area/security/checkpoint/engineering",
@@ -333,6 +365,7 @@ def _hub_box(size, W, sx, cw):
 # floor reaches 0.81-1.12 (2026-11-26)
 # Not engineering: its block is as wide as the engine behind it whatever its program, so deeper only added floor
 # (share.engineering 0.113 against the band's 0.104 and a median room of 34.5-39 against 33.75, f40 and f41).
+SIDE_STEM = True    # the stem to a side when no strip is deep enough for a cell room (plan(), 2026-12-05)
 DEEPEN = ("cargo", "medical", "security", "science", "service", "civic", "command", "dorms")
 
 
@@ -368,6 +401,18 @@ def plan(dept, target, W, Dmax, salt, stem=None, _drop=(), _shrink=(), _deep=0):
         sx = 1
     if W - 1 - (sx + cw) < MIN_ROOM + 1 and sx + cw < W - 1:
         sx = W - 1 - cw
+    # a room with a row of cells (brig, prison, virology, surgery) needs a strip as deep as its row and a room before
+    # it: in a narrow block a middle stem left two strips 3-4 deep and none had cells (crew 40 seed 2: security 13
+    # wide, medical 16; its rooms came out whole and the station's small-room quantiles too big, 2026-12-05). The stem
+    # goes to the side that leaves one strip deep enough.
+    need_ = max([_need(a) for a, _ in prog] + [0]) if SIDE_STEM else 0
+    if need_:
+        def deepest(s_):
+            return max(s_ - 2, W - 2 - s_ - cw)
+        if deepest(sx) < need_:
+            opts_ = [s_ for s_ in (lo, hi) if deepest(s_) >= need_]
+            if opts_:
+                sx = min(opts_, key=lambda s_: (abs(s_ - sx), s_))
     # the room the department is built round (HUB): out of the strips' program, across the block's far end
     hub = max((it for it in prog if it[0] == HUB.get(dept)), key=lambda it: it[1], default=None)
     hub_rows = 0
@@ -1219,7 +1264,12 @@ def cap_rooms(P, r, dept):
                 if best is None or key > best[1]:
                     best = (k, key)
         def retype():
-            # no cut leaves a part the right size (a 7-tile cap in a 4-wide room): the room becomes a type it fits
+            # no cut leaves a part the right size (a 7-tile cap in a 4-wide room): the room becomes a type it fits.
+            # Never the department's only room of a must-have type: oversized beats missing (crew 40 seed 2 n18:
+            # Science's one RD server room became a third storeroom, and the build failed "function: rooms")
+            if rm["area"] in _must() and not any(q is not rm and q["area"] == rm["area"] for q in P.rooms):
+                rm["piece_cap_skip"] = True
+                return
             import rooms as RM
             alt = _filler(dept, P, len(F))
             if not alt or (_cap(alt) or 10 ** 6) < len(F):
@@ -1727,6 +1777,10 @@ def _carve_row(P, rm, n, size, glass, used_sides):
         x0, y0, x1, y1 = _max_rect(F)
         if (x1 - x0 + 1) * (y1 - y0 + 1) < 0.55 * len(F):
             return 0
+        # a second row keeps off the walk row in front of the first row's doors (its pen doors' fronts ruled out
+        # both side rows: xenobiology kept 4 of the human 10 pens, 2026-12-06)
+        x0, y0 = x0 + ("W" in used_sides), y0 + ("S" in used_sides)
+        x1, y1 = x1 - ("E" in used_sides), y1 - ("N" in used_sides)
         door = rm.get("door")
         # the back side: the one farthest from the room's door
         sides = {"N": abs((y1 + 1) - door[1]) if door else 0, "S": abs((y0 - 1) - door[1]) if door else 0,
@@ -1963,14 +2017,21 @@ def furnish(m, P, S, log=print):
                  if m.get(p[0] + dx, p[1] + dy) is not None and m.get(p[0] + dx, p[1] + dy).has("/obj/machinery/door")}
         solid = lambda p: CO.solid(m.get(*p)) and p not in doors  # noqa: E731
         kind_ = rm.get("furnish_as") or rm["area"]
-        out, rep = synth.furnish(floor, solid, doors, set(), kind_, seed=rm["id"] + 1,
-                                 back=bool(rm.get("back") or rm.get("piece")), budget=budgets.setdefault(kind_, {}),
-                                 station=STATION)
-        for p, atoms in out.items():
-            t = m.get(*p)
-            if t is not None:
-                t.objs.extend(dmm.Atom.parse(a) for a in atoms)
-                n += 1
+        # a room drawn as a human room (gen/learn/mapper.py) gets that room's furniture where it stood
+        exact_n = -1
+        if (rm.get("exact") or {}).get("rec"):
+            import mapper as MP_
+            exact_n = MP_.furnish_exact(m, rm, S, doors, budgets.setdefault(kind_, {}), STATION)
+            n += max(0, exact_n)
+        if exact_n <= 0:
+            out, rep = synth.furnish(floor, solid, doors, set(), kind_, seed=rm["id"] + 1,
+                                     back=bool(rm.get("back") or rm.get("piece")),
+                                     budget=budgets.setdefault(kind_, {}), station=STATION)
+            for p, atoms in out.items():
+                t = m.get(*p)
+                if t is not None:
+                    t.objs.extend(dmm.Atom.parse(a) for a in atoms)
+                    n += 1
         # the game's own partner and use rules (forge/function.py: consoles by their machines, chairs at something,
         # pieces on a wall they can hang on), door fronts kept clear
         from forge import function as FN

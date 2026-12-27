@@ -122,28 +122,56 @@ def pockets(m):
 
 
 def _cut(cells, r):
-    """Guillotine cuts across the longer side until each piece is at most ROOM_MAX: [(cells of a room)], walls."""
-    pieces, walls = [set(cells)], set()
-    for _ in range(40):
-        big = [p for p in pieces if len(p) > ROOM_MAX]
+    """Guillotine cuts across the longer side until each piece is at most ROOM_MAX: [(cells of a room)], walls. A
+    piece no cut can split (too thin, or every cut leaves a side under ROOM_MIN) stays whole and the others go on
+    being cut: the first such piece ended all cutting, and crew 40 seed 2 kept a 10x17 room of 170 tiles, 120 of
+    them open maint (2026-12-05)."""
+    pieces, walls, stuck = [set(cells)], set(), []
+    for _ in range(80):
+        big = [p for p in pieces if len(p) > ROOM_MAX and not any(p is q for q in stuck)]
         if not big:
             break
         p = max(big, key=len)
-        xs, ys = [c[0] for c in p], [c[1] for c in p]
-        ax = 0 if (max(xs) - min(xs)) >= (max(ys) - min(ys)) else 1
-        lo, hi = (min(xs), max(xs)) if ax == 0 else (min(ys), max(ys))
-        if hi - lo < 2 * 3:
-            break
-        k = r.randint(lo + 3, hi - 3)
-        line = {c for c in p if c[ax] == k}
-        a = {c for c in p if c[ax] < k}
-        b = {c for c in p if c[ax] > k}
-        if len(a) < ROOM_MIN or len(b) < ROOM_MIN:
-            break
-        pieces.remove(p)
-        pieces += [a, b]
-        walls |= line
+        done = False
+        for ax in sorted((0, 1), key=lambda a_: -(max(c[a_] for c in p) - min(c[a_] for c in p))):
+            lo, hi = min(c[ax] for c in p), max(c[ax] for c in p)
+            if hi - lo < 2 * 3:
+                continue
+            ks = list(range(lo + 3, hi - 2))
+            r.shuffle(ks)
+            # the cut nearest the middle of a few random ones: rooms of like size
+            for k in sorted(ks[:6], key=lambda k_: abs(k_ - (lo + hi) / 2.0)):
+                a = {c for c in p if c[ax] < k}
+                b = {c for c in p if c[ax] > k}
+                if len(a) < ROOM_MIN or len(b) < ROOM_MIN or not _one(a) or not _one(b):
+                    continue
+                pieces.remove(p)
+                pieces += [a, b]
+                walls |= {c for c in p if c[ax] == k}
+                done = True
+                break
+            if done:
+                break
+        if not done:
+            stuck.append(p)
     return pieces, walls
+
+
+def _one(cells):
+    """The cells are one 4-connected piece."""
+    cells = set(cells)
+    if not cells:
+        return False
+    s0 = next(iter(cells))
+    seen, q = {s0}, [s0]
+    while q:
+        c = q.pop()
+        for dx, dy in N4:
+            n = (c[0] + dx, c[1] + dy)
+            if n in cells and n not in seen:
+                seen.add(n)
+                q.append(n)
+    return len(seen) == len(cells)
 
 
 def fill(m, seed=1, log=print):
@@ -281,7 +309,77 @@ def fill(m, seed=1, log=print):
             made += 1
         pockets_ += 1
     log("voids: %d enclosed pockets of space made into %d rooms" % (pockets_, made))
+    slits(m, log)
     return made
+
+
+SLIT_W = 3          # a space channel this wide or narrower, walled by station on both sides ...
+SLIT_MIN = 8        # ... of this many tiles or more, is closed up
+SLIT_CLEAR = 8      # never within this many tiles of a docking port (shuttles dock in such notches)
+
+
+def _station(t):
+    """Station wall or floor (the hull's windows and walls are often in /area/space)."""
+    return t is not None and not t.tpath.startswith("/turf/open/space")
+
+
+def slits(m, log=print):
+    """Narrow channels of open space that run into the station between two of its walls (crew 80 seed 1's mapper
+    build: a 2-wide slit 30 tiles deep between two maint blocks, hull windows down both sides; the slots' unused depth
+    left as space). Pockets fill() makes rooms of are enclosed; these open onto space at one end. Each tile of such a
+    channel becomes wall of the area beside it. Lattice, catwalks, solars and anything else in space keep theirs, and
+    so does the space near a docking port. Returns how many tiles were closed."""
+    W, H = m.maxx, m.maxy
+    ports = [(x, y) for (x, y, z), t in m.tiles.items() if z == 1 and t.has("/obj/docking_port")]
+
+    def run(p, d):
+        n, q = 0, p
+        while _space(m.get(*q)):
+            n += 1
+            q = (q[0] + d[0], q[1] + d[1])
+            if n > SLIT_W:
+                return n, False
+        return n, _station(m.get(*q))
+    cand = set()
+    for (x, y, z), t in m.tiles.items():
+        if z != 1 or not _space(t):
+            continue
+        for a, b in (((1, 0), (-1, 0)), ((0, 1), (0, -1))):
+            n1, e1 = run((x, y), a)
+            n2, e2 = run((x, y), b)
+            if e1 and e2 and n1 + n2 - 1 <= SLIT_W:
+                cand.add((x, y))
+                break
+    closed, chans = 0, 0
+    while cand:
+        s0 = cand.pop()
+        comp, q = {s0}, [s0]
+        while q:
+            p = q.pop()
+            for dx, dy in N4:
+                n_ = (p[0] + dx, p[1] + dy)
+                if n_ in cand:
+                    cand.discard(n_)
+                    comp.add(n_)
+                    q.append(n_)
+        if len(comp) < SLIT_MIN:
+            continue
+        if any(abs(p[0] - d[0]) + abs(p[1] - d[1]) <= SLIT_CLEAR for p in comp for d in ports):
+            continue
+        for p in comp:
+            nb = [m.get(p[0] + dx, p[1] + dy) for dx, dy in N4]
+            areas = [t.area for t in nb if _station(t) and not t.apath.startswith("/area/space")] or                 [t.area for t in nb if _station(t)]
+            if not areas:
+                continue
+            area = max(areas, key=lambda a: sum(1 for b in areas if b.path == a.path))
+            rw = any(t is not None and t.tpath.startswith("/turf/closed/wall/r_wall") for t in nb)
+            t = m.get(*p)
+            t.turf = dmm.Atom("/turf/closed/wall/r_wall" if rw else "/turf/closed/wall")
+            t.area = area
+            closed += 1
+        chans += 1
+    log("voids: %d narrow channels of space into the station closed (%d tiles)" % (chans, closed))
+    return closed
 
 
 if __name__ == "__main__":

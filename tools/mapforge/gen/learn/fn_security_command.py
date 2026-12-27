@@ -23,6 +23,10 @@ fix(m, seed=1, log=print) -> int, what a finished layout allows without moving w
   fix_gear       S3b: the warden's locker, prisoner management, camera and records consoles in Brig Control; a small
                  Brig Control's officers' lockers go to the Security Office.
   fix_lawyer     S15: the doors on the lawyer's way take ACCESS_SEC_DOORS (63) as the stock brig front door does.
+  fix_perma      S16: the prisoners' common room (the prison wing's biggest room) gets what it lacks of the stock
+                 kit: the garden (trays in a row on a wall, the seed extractor at its end, a table of gardening tools),
+                 the sustenance vendor, the arcade, a shower and a washing machine. The user 2026-12-06: "the garden in
+                 security is supposed to be a fun area for prisoners in perma brig".
 Never a dense piece on a door's front, never a piece boxed in, every room piece kept reached.
 
     python tools/mapforge/gen/learn/fn_security_command.py <in.dmm> <out.dmm>      # check before, fix, check after
@@ -295,6 +299,12 @@ def piece_doors(m, piece):
 
 # ---------------------------------------------------------------- the brig's cells
 
+# what may stand in a cell (FN_KIT3): its bed, its locker, a toilet or sink; doors, windows and pipes are left alone
+CELL_KEEP = ("/obj/structure/bed", "/obj/structure/closet", "/obj/structure/toilet", "/obj/structure/sink",
+             "/obj/machinery/door", "/obj/structure/window", "/obj/structure/grille", "/obj/effect",
+             "/obj/machinery/atmospherics")
+
+
 def cells(m):
     """[dict] one a door timer: id, pos, linked cell windoors, interior tiles (from the windoor's dir, as the bots
     read it), a brig locker, a bed, a flasher in it."""
@@ -401,6 +411,22 @@ def kit(m, F=None):
 
 def has(c, prefix, exact=False):
     return sum(n for p, n in c.items() if (p == prefix if exact else p == prefix or p.startswith(prefix + "/")))
+
+
+# S16 the prison wing ("perma"): what every stock wing holds for its prisoners, 8 stock maps (Hippie, Meta, Box,
+# Delta, Pubby, Donut, Endo, MetaLake; spec "Prison wing: perma cells, garden, kitchen, showers"):
+# (name, path prefix, the stock least, the path fix_perma adds). Trays 4-10, every other piece 1-2; Delta alone has no
+# washing machine.
+PERMA_KIT = (("garden trays", "/obj/machinery/hydroponics", 4, "/obj/machinery/hydroponics/constructable"),
+             ("seed extractor", "/obj/machinery/seed_extractor", 1, "/obj/machinery/seed_extractor"),
+             ("sustenance vendor", "/obj/machinery/vending/sustenance", 1, "/obj/machinery/vending/sustenance"),
+             ("arcade", "/obj/machinery/computer/arcade", 1, "/obj/machinery/computer/arcade"),
+             ("shower", "/obj/machinery/shower", 1, "/obj/machinery/shower"),
+             ("washing machine", "/obj/machinery/washing_machine", 1, "/obj/machinery/washing_machine"))
+# the gardening tools on a table by the trays (stock 8/8: a cultivator, a plant analyzer, a bucket, 3-7 seed packs)
+PERMA_TOOLS = ("/obj/item/cultivator", "/obj/item/plant_analyzer", "/obj/item/reagent_containers/glass/bucket",
+               "/obj/item/seeds/potato", "/obj/item/seeds/carrot", "/obj/item/seeds/ambrosia")
+PERMA_ROOM = 50         # the wing's biggest room, its common room: stock 52-99 tiles
 
 
 # ---------------------------------------------------------------- the station's routes
@@ -640,6 +666,20 @@ def check(m, M=None):
     if not any(o.path.startswith("/obj/docking_port/stationary") and (o.get("id") or "").strip('"') == "laborcamp_home"
                for t in m.tiles.values() for o in t.objs):
         bad("labor" if present["labor"] else "brig", "S13 no labor shuttle dock (laborcamp_home: stock 7/7)")
+    # S16 the prison wing: the prisoners' common room, its garden, food, games, shower and laundry (stock 8/8)
+    if present["prison"]:
+        kp = K["prison"]
+        miss = ["%s (%d of %d)" % (name, has(kp, pre), least) for name, pre, least, _ in PERMA_KIT
+                if has(kp, pre) < least]
+        miss += [p.split("/")[-1] for p in PERMA_TOOLS[:3] if not has(kp, p)]
+        if not has(kp, "/obj/item/seeds"):
+            miss.append("seed packs")
+        if miss:
+            bad("prison", "S16 the prison wing has no %s (stock 8/8 wings: the prisoners' garden, sustenance vendor, "
+                          "arcade, shower; a washing machine 7/8)" % ", ".join(miss))
+        big = max([len(pc) for a, v in F.items() if role_of(a) == "prison" for pc in pieces(v)] or [0])
+        if big < PERMA_ROOM:
+            bad("prison", "S16b the prison wing's common room is %d tiles (stock 52-99)" % big)
     # C1 the bridge
     if present["bridge"] and not any(RL["bridge"].get(r) == "airlock" for r in ("hall", "cmd_corr")):
         bad("bridge", "C1 the bridge has no door onto a hall or the command hall (stock 7/7)")
@@ -776,13 +816,25 @@ def fix(m, seed=1, log=print):
     r = random.Random("fn_security_command|%s" % seed)
     n = 0
     n += fix_cells(m, r, log)
+    n += fix_cell_lockers(m, log)
     n += fix_doors(m, log)
     n += fix_add_doors(m, log)
+    if os.environ.get("FN_KIT3", "0") != "0":
+        # once more: a door fix_doors kept as a room's only way in may go now that fix_add_doors gave the room its
+        # proper door (t7: the HoS office onto maint on 3 of 3 maps, then given its door onto Security, 2026-12-06)
+        n += fix_doors(m, log)
     n += fix_desks(m, seed, log)
     n += fix_front_desk(m, r, log)
     n += fix_hop_queue(m, log)
     n += fix_gear(m, r, log)
+    if os.environ.get("FN_KIT3", "0") != "0":
+        # once more: fix_gear moves the officers' lockers out of Brig Control, and the wall they stood on may take the
+        # desk now (t9 crew 120 seed 4: no desk at fix_desks, a 2-tile desk onto the brig after, S3 stock 7/7, 2026-12-06)
+        k_ = fix_desks(m, seed, log)
+        if k_:
+            n += k_ + fix_hop_queue(m, log)
     n += fix_lawyer(m, log)
+    n += fix_perma(m, r, log)
     log("fn_security_command: %d changes" % n)
     return n
 
@@ -798,11 +850,14 @@ def _mount(o, side):
     return o
 
 
-def _hung_on(m, w):
-    """Pieces hung on wall tile w (from any of its floor neighbours)."""
+def _hung_on(m, w, frm=None):
+    """Pieces hung on wall tile w (from any of its floor neighbours, or only the face toward floor tile `frm`: a wall
+    has a face on each side, and the cell's flasher inside left no wall for the timer outside, t3 2026-12-06)."""
     out = []
     for dx, dy in N4:
         p = (w[0] - dx, w[1] - dy)
+        if frm is not None and p != frm:
+            continue
         t = m.get(*p)
         if t is None:
             continue
@@ -810,6 +865,33 @@ def _hung_on(m, w):
             if CO.mounted(o) and DIRV.get(CO.mount_side(o)) == (dx, dy):
                 out.append((p, o))
     return out
+
+
+# wall pieces that can hang anywhere on the room's walls: one moves aside for a cell's door timer
+MOVABLE = ("/obj/item/radio/intercom", "/obj/machinery/newscaster", "/obj/machinery/firealarm",
+           "/obj/structure/extinguisher_cabinet", "/obj/structure/sign", "/obj/machinery/light_switch",
+           "/obj/machinery/airalarm", "/obj/machinery/light", "/obj/structure/noticeboard")
+
+
+def _clear_face(m, stand, w, room, avoid=()):
+    """Move the one movable piece hung on wall w's face toward floor tile `stand` to the nearest free wall face of
+    `room` (t3's brig: intercom, fire alarm, APC and newscaster on every wall face beside the cell doors, 0 timers).
+    True when the face is free now."""
+    import mounts as MNT
+    hung = _hung_on(m, w, stand)
+    if not hung:
+        return True
+    if len(hung) > 1 or not hung[0][1].path.startswith(MOVABLE):
+        return False
+    _, o = hung[0]
+    got = _free_wall_spot(m, set(room) - {stand}, stand, avoid=set(avoid) | {w})
+    if got is None:
+        return False
+    q, side = got
+    m.get(*stand).objs.remove(o)
+    MNT.rehang(o, side)
+    m.get(*q).objs.append(o)
+    return True
 
 
 def _free_wall_spot(m, tiles, near, avoid=()):
@@ -824,7 +906,7 @@ def _free_wall_spot(m, tiles, near, avoid=()):
             tw = m.get(*w)
             if tw is None or not tw.tpath.startswith("/turf/closed/wall") or w in avoid:
                 continue
-            if _hung_on(m, w):
+            if _hung_on(m, w, p):
                 continue
             d = abs(p[0] - near[0]) + abs(p[1] - near[1])
             if best is None or (d, p) < best[:2]:
@@ -929,7 +1011,7 @@ def fix_cells(m, r, log):
             w = (door[0] + along[0] * s, door[1] + along[1] * s)
             stand = (far_pos[0] + along[0] * s, far_pos[1] + along[1] * s)
             tw, ts = m.get(*w), m.get(*stand)
-            if tw is None or not tw.tpath.startswith("/turf/closed/wall") or not _floor(ts) or _hung_on(m, w):
+            if tw is None or not tw.tpath.startswith("/turf/closed/wall") or not _floor(ts) or _hung_on(m, w, stand):
                 continue
             tspot = stand
             break
@@ -941,6 +1023,16 @@ def fix_cells(m, r, log):
             lobby = next((x for x in pieces({q for q in floors(m).get(far_area, ())}) if far_pos in x), {far_pos})
             cand = {q for q in near if q in lobby}
             got = _free_wall_spot(m, cand, far_pos, avoid={door})
+            if got is None:
+                # a wall beside the door whose face holds one piece that can hang elsewhere in the room
+                for s in (1, -1, 2, -2):
+                    w = (door[0] + along[0] * s, door[1] + along[1] * s)
+                    stand = (far_pos[0] + along[0] * s, far_pos[1] + along[1] * s)
+                    tw, ts = m.get(*w), m.get(*stand)
+                    if tw is not None and tw.tpath.startswith("/turf/closed/wall") and _floor(ts) and                             stand in lobby and _clear_face(m, stand, w, lobby, avoid={door}):
+                        got = (stand, VDIR[v])
+                        log("fn_security_command: cell at %d,%d: a wall piece moved aside for its timer" % door)
+                        break
             if got is None:
                 log("fn_security_command: cell at %d,%d: no bare wall near its door for a timer" % door)
                 continue
@@ -965,6 +1057,11 @@ def fix_cells(m, r, log):
                 tq.objs = [o for o in tq.objs if not (o.path.startswith("/obj/structure/table") or
                                                       (o.path.startswith("/obj/item") and not CO.mounted(o)))]
             tq.objs = [o for o in tq.objs if not o.path.startswith(("/obj/structure/chair", "/obj/machinery/computer"))]
+            if os.environ.get("FN_KIT3", "0") != "0":
+                # any other floor-standing piece a carved room left (t7 crew 80: Cell 3 cut from a suit nook kept two
+                # suit storage units and an oxygen dispenser, so its locker found no tile, 2026-12-06)
+                tq.objs = [o for o in tq.objs if CO.mounted(o) or not FN.is_dense(o)
+                           or o.path.startswith(CELL_KEEP)]
         spot = _free_wall_spot(m, inner, (door[0] + 3 * v[0], door[1] + 3 * v[1]))
         if spot:
             m.get(*spot[0]).objs.append(_mount(dmm.Atom("/obj/machinery/flasher", [("id", cid)]), spot[1]))
@@ -998,6 +1095,31 @@ def fix_cells(m, r, log):
     if made:
         _tidy_brig_lockers(m, log)
     return made
+
+
+def fix_cell_lockers(m, log):
+    """FN_KIT3: a timed cell with no brig locker (S1b, stock 7/7 cells have bed, locker and flasher) sheds the dense
+    pieces a carved room left in it (CELL_KEEP stays) and gets its locker with the cell's id. t7 crew 80's Cell 3 was
+    cut from a suit nook before FN_KIT3 and kept two suit storage units and an oxygen dispenser (2026-12-06)."""
+    if os.environ.get("FN_KIT3", "0") == "0":
+        return 0
+    n = 0
+    for c in cells(m):
+        if c["locker"] or not c["doors"] or len(c["interior"]) < 2:
+            continue
+        inner = set(c["interior"])
+        shed = []
+        for q in inner:
+            tq = m.get(*q)
+            gone = [o for o in tq.objs if not CO.mounted(o) and FN.is_dense(o) and not o.path.startswith(CELL_KEEP)]
+            tq.objs = [o for o in tq.objs if o not in gone]
+            shed += [o.path.rsplit("/", 1)[-1] for o in gone]
+        o = _place_piece(m, inner, list(c["doors"]), "/obj/structure/closet/secure_closet/brig", [("id", c["id"])])
+        if o is not None:
+            n += 1
+            log("fn_security_command: %s gets its brig locker%s" % (c["id"], (" (%s taken out)" % ", ".join(shed))
+                                                                    if shed else ""))
+    return n
 
 
 def _tidy_brig_lockers(m, log):
@@ -1040,6 +1162,12 @@ def _all_reached(m, areas):
     # then "kept" as the only way in, f39: /area/crew_quarters/heads/hos, education and processing failed "ways in")
     seen = _reach_any(m, halls, maint=False)
     F = floors(m)
+    if os.environ.get("FN_KIT3", "0") != "0" and any(a.startswith("/area/maintenance") for a in areas):
+        # FN_KIT3: the maint side is reached over maint (with maint=False it never was, so every room <-> maint door
+        # was "kept as the only way in": the HoS office's on 3 of 3 t7 maps, 2026-12-06)
+        seen_m = _reach_any(m, halls, maint=True)
+        return all(any(p in (seen_m if a.startswith("/area/maintenance") else seen) for p in pc)
+                   for a in areas if F.get(a) for pc in pieces(F[a]) if len(pc) >= 2)
     # every piece of each area (an L-shaped vault is two pieces joined by its doors): one reached tile each
     return all(any(p in seen for p in pc) for a in areas if F.get(a) for pc in pieces(F[a]) if len(pc) >= 2)
 
@@ -1090,7 +1218,14 @@ ADD = (("hop", "hall", "C3b"), ("courtroom", "hall", "S8"), ("detective", "hall"
        ("detective", "maint", "S9"), ("lawoffice", "maint", "S14"), ("main", "maint", "H1"), ("labor", "maint", "H1"),
        ("courtroom", "maint", "H1"), ("range", "maint", "H1"), ("captain", "maint", "H1"), ("gateway", "maint", "H1"),
        ("eva", "maint", "H1"), ("teleporter", "maint", "H1"), ("bridge", "maint", "H1"))
+if os.environ.get("FN_KIT2", "0") != "0":
+    # the captain's office opens off the bridge (stock 6/6): where the two share a plain wall and no door joins them
+    ADD = (("captain", "bridge", "C2"),) + ADD
 MAINT_MIN = {"security": 3, "command": 1}
+
+
+# wall mounts that can give way to a door when the wall has no other free tile: decor, nothing a job needs
+DECOR = ("/obj/machinery/newscaster", "/obj/structure/sign", "/obj/structure/painting", "/obj/structure/noticeboard")
 
 
 def _target_ok(area, toward):
@@ -1101,9 +1236,12 @@ def _target_ok(area, toward):
     return role_of(area) == toward
 
 
-def _door_spots(m, tiles, toward, doors):
+def _door_spots(m, tiles, toward, doors, loose=False):
     """[(wall tile, room tile, far tile)] straight plain wall (or a window run's tile) between the room and the
-    target, both sides free floor, no door within 2, nothing hung on either face."""
+    target, both sides free floor, no door within 2, nothing hung on either face. loose: the room tile may hold one
+    piece that can move elsewhere in the room (desks._clear; the HoP's hall wall lined with its tables and consoles)."""
+    import settle as ST
+    kit3 = os.environ.get("FN_KIT3", "0") != "0"
     out = []
     for p in tiles:
         for dx, dy in N4:
@@ -1118,12 +1256,39 @@ def _door_spots(m, tiles, toward, doors):
             along = (dy, dx)
             if not all(_wallish(m.get(w[0] + s * along[0], w[1] + s * along[1])) for s in (1, -1)):
                 continue
-            if any(abs(w[0] - d[0]) + abs(w[1] - d[1]) <= 2 for d in doors):
+            # (FN_KIT3: a desk, a windoor on a table, keeps one wall tile to a new door, not two: t7 crew 80's
+            # 4-wide HoP office had its desk mid-wall and no hall door could fit, 2026-12-06)
+            if any(abs(w[0] - d[0]) + abs(w[1] - d[1]) <= (1 if kit3 and m.get(*d).has("/obj/structure/table") else 2)
+                   for d in doors):
                 continue
-            if any(FN.is_dense(o) for o in m.get(*p).objs) or any(FN.is_dense(o) for o in tq.objs):
+            dense = [o for o in m.get(*p).objs if FN.is_dense(o)]
+            if any(FN.is_dense(o) for o in tq.objs):
+                continue
+            if dense and not (loose and len(dense) == 1 and not dense[0].path.startswith(ST.FIXED)):
                 continue
             out.append((w, p, q))
     return out
+
+
+def _fold_table(m, p, tiles, rule, log):
+    """FN_KIT3: a table standing where a door must go in a room with nowhere to move it (t7 crew 80's 25-tile law
+    office, its only maint wall: 2026-12-06) goes when the room keeps two other tables; what lay on it moves to the
+    nearest of them."""
+    t = m.get(*p)
+    dense = [o for o in t.objs if FN.is_dense(o)]
+    if len(dense) != 1 or not dense[0].path.startswith("/obj/structure/table"):
+        return False
+    others = sorted((abs(q[0] - p[0]) + abs(q[1] - p[1]), q) for q in tiles
+                    if q != p and m.get(*q).has("/obj/structure/table"))
+    if len(others) < 2:
+        return False
+    q = others[0][1]
+    items = [o for o in t.objs if o.path.startswith("/obj/item") and not CO.mounted(o)]
+    t.objs = [o for o in t.objs if o is not dense[0] and not any(o is i for i in items)]
+    m.get(*q).objs.extend(items)
+    log("fn_security_command: %s took the table at %d,%d out for the door (its %d items to %d,%d)" % (
+        rule, p[0], p[1], len(items), q[0], q[1]))
+    return True
 
 
 def fix_add_doors(m, log):
@@ -1146,7 +1311,11 @@ def fix_add_doors(m, log):
             continue
         g = group_of(areas[0])
         if toward == "maint":
-            if back[g] >= MAINT_MIN.get(g, 0) or RL[role].get("maint") == "airlock":
+            # (FN_KIT3: a room with no way out but through its own department gets its maint door even when the
+            # department has its share; t7 crew 80's law office opened only into Security, 2026-12-06)
+            shut_in = os.environ.get("FN_KIT3", "0") != "0" and not any(
+                RL[role].get(x) in ("airlock", "windoor") for x in ("hall", "maint"))
+            if (back[g] >= MAINT_MIN.get(g, 0) and not shut_in) or RL[role].get("maint") == "airlock":
                 continue
         elif RL[role].get(toward) == "airlock":
             continue
@@ -1154,6 +1323,8 @@ def fix_add_doors(m, log):
             continue
         tiles = [p for a in areas for p in F[a]]
         sp = _door_spots(m, tiles, toward, doors)
+        if not sp and os.environ.get("FN_KIT2", "0") != "0":
+            sp = _door_spots(m, tiles, toward, doors, loose=True)
         if not sp:
             continue
         cx = sum(p[0] for p in tiles) / float(len(tiles))
@@ -1165,8 +1336,31 @@ def fix_add_doors(m, log):
         dset = {(x, y) for (x, y, z), t in m.tiles.items() if z == 1 and t.has("/obj/machinery/door")}
         got = None
         for w, p, q in sp:
+            block = [(p, o) for o in m.get(*p).objs if FN.is_dense(o)]
             if w in hung and not D._shift(m, w, hung, ((w[1] - p[1]) and 1 or 0, (w[0] - p[0]) and 1 or 0), dset):
-                continue
+                # (FN_KIT3: one movable piece on the room's face hangs on another wall of the room instead: t7 crew
+                # 80's HoP office had its air alarm on the only wall a hall door fits, 2026-12-06)
+                if os.environ.get("FN_KIT3", "0") != "0" and all(q_ == p for q_, o in hung[w]) and \
+                        _clear_face(m, p, w, tiles, avoid=doors):
+                    log("fn_security_command: %s hung %s elsewhere in the room for the door" % (
+                        rule, hung.pop(w)[0][1].path.split("/")[-1]))
+                # a wall lined with mounts (the HoP's hall wall, crew 100 t6): decor gives way to the door
+                elif os.environ.get("FN_KIT2", "0") == "0" or not all(o.path.startswith(DECOR) for q_, o in hung[w]):
+                    continue
+                else:
+                    for q_, o in hung.pop(w):
+                        m.get(*q_).objs = [x for x in m.get(*q_).objs if x is not o]
+                        log("fn_security_command: %s dropped %s at %d,%d for the door" % (
+                            rule, o.path.split("/")[-1], q_[0], q_[1]))
+            if block:
+                mv = D._clear(m, block)
+                if not mv and os.environ.get("FN_KIT3", "0") != "0" and _fold_table(m, p, tiles, rule, log):
+                    mv = [(p, p, [])]
+                if not mv:
+                    continue
+                if mv[0][0] != mv[0][1]:
+                    log("fn_security_command: %s moved %s %d,%d -> %d,%d for the door" % (
+                        rule, block[0][1].path.split("/")[-1], p[0], p[1], mv[0][1][0], mv[0][1][1]))
             got = (w, p, q)
             break
         if got is None:
@@ -1209,7 +1403,9 @@ def fix_desks(m, seed, log):
     old = D.COUNTERS
     try:
         D.COUNTERS = [tuple(c[:3]) + (1.0,) + tuple(c[4:]) for c in old if c[0] in want]
-        made = D.fix(m, seed, log)
+        # (FN_KIT3: the HoP's desk onto the public hall even when a copied desk of the room's looks elsewhere)
+        force = ("/area/crew_quarters/heads/hop",) if os.environ.get("FN_KIT3", "0") != "0" else ()
+        made = D.fix(m, seed, log, force=force)
     finally:
         D.COUNTERS = old
     return made
@@ -1245,6 +1441,43 @@ def fix_front_desk(m, r, log):
         t.objs = [o for o in t.objs if o.path.startswith(D.UNDER)] + D.counter_objs("secure", step, "Security Desk", "63", r)
         log("fn_security_command: S7b security front desk at %d,%d" % w)
         return 1
+    if os.environ.get("FN_KIT2", "0") != "0":
+        return _desk_from_door(m, r, log, J)
+    return 0
+
+
+def _desk_from_door(m, r, log, J):
+    """S7b on mapper plans: the security hall meets the public hall through a row of 3+ airlocks across its whole
+    end, so no plain wall is left for the counter. The end airlock becomes the counter (Meta: the front doors with
+    the desk beside them)."""
+    import desks as D
+    for owner in ("/area/security", "/area/security/brig"):
+        fs = {p for k, p, a, b in J if k == "airlock" and owner in (a, b) and (is_hall(a) or is_hall(b))}
+        for p in sorted(fs):
+            for along in ((1, 0), (0, 1)):
+                if (p[0] - along[0], p[1] - along[1]) in fs:
+                    continue
+                row = [p]
+                while (row[-1][0] + along[0], row[-1][1] + along[1]) in fs:
+                    row.append((row[-1][0] + along[0], row[-1][1] + along[1]))
+                if len(row) < 3:
+                    continue
+                across = (along[1], along[0])
+                for w in (row[-1], row[0]):
+                    sides_ = [(s, m.get(w[0] + s[0], w[1] + s[1])) for s in (across, (-across[0], -across[1]))]
+                    inner = next(((s, t) for s, t in sides_ if t is not None and t.apath == owner and _floor(t)), None)
+                    outer = next(((s, t) for s, t in sides_ if t is not None and is_hall(t.apath) and _floor(t)), None)
+                    if inner is None or outer is None:
+                        continue
+                    if any(FN.is_dense(o) for o in inner[1].objs + outer[1].objs):
+                        continue
+                    t = m.get(*w)
+                    t.turf = dmm.Atom(inner[1].tpath)
+                    t.area = dmm.Atom(owner)
+                    t.objs = [o for o in t.objs if o.path.startswith(D.UNDER)] + \
+                        D.counter_objs("secure", inner[0], "Security Desk", "63", r)
+                    log("fn_security_command: S7b security front desk in the front door row at %d,%d" % w)
+                    return 1
     return 0
 
 
@@ -1361,6 +1594,23 @@ def fix_gear(m, r, log):
                 o.vars = [("dir", str(_face_into(m, at, pc)))]
                 made += 1
                 log("fn_security_command: S3b %s in Brig Control at %d,%d" % ((name,) + at))
+    # S6b (FN_KIT3): the SecTech vendor (cuffs, flashes, batons for the officers), in the office first, else Brig
+    # Control (t7 crew 80 had none in Security at all, stock 7/7, 2026-12-06)
+    K = kit(m, F)
+    if os.environ.get("FN_KIT3", "0") != "0" and not any(
+            has(K[x], "/obj/machinery/vending/security") for x in ("main", "warden", "brig", "sec_corr", "sec_other")):
+        for role in ("main", "warden"):
+            ra = [a for a in F if role_of(a) == role]
+            if not ra:
+                continue
+            pc = max(pieces(F[ra[0]]), key=len)
+            doors = [d for d, k, far in piece_doors(m, pc)]
+            o = _place_piece(m, pc, doors, "/obj/machinery/vending/security")
+            if o is not None:
+                at = next(p for p in pc if any(x is o for x in m.get(*p).objs))
+                made += 1
+                log("fn_security_command: S6b SecTech vendor in %s at %d,%d" % ((ra[0],) + at))
+                break
     return made
 
 
@@ -1390,6 +1640,107 @@ def fix_lawyer(m, log):
                 ("req_one_access_txt", '"%s"' % ";".join(vals + ["38" if r == "lawoffice" and ra == "38" else "63"]))]
             made += 1
             log("fn_security_command: S15 door at %d,%d opens for the lawyer too (%s)" % (p[0], p[1], ";".join(vals + ["63"])))
+    return made
+
+
+def _back_of(m, pc, doors):
+    """The floor tile of a room farthest (walking round dense pieces) from its doors, against a plain wall: where the
+    stock perma wings keep their garden (Box's along the back wall, Meta's and Delta's a room behind)."""
+    dist = {}
+    q = deque()
+    for d in doors:
+        for dx, dy in N4:
+            p = (d[0] + dx, d[1] + dy)
+            if p in pc and p not in dist:
+                dist[p] = 0
+                q.append(p)
+    while q:
+        p = q.popleft()
+        for dx, dy in N4:
+            n = (p[0] + dx, p[1] + dy)
+            if n in pc and n not in dist and not any(FN.is_dense(o) for o in m.get(*n).objs):
+                dist[n] = dist[p] + 1
+                q.append(n)
+    walled = [p for p in dist if any(_wallish(m.get(p[0] + dx, p[1] + dy)) and not _doorish(m.get(p[0] + dx, p[1] + dy))
+                                     for dx, dy in N4)]
+    return max(walled or list(dist) or sorted(pc), key=lambda p: (dist.get(p, 0), p))
+
+
+def fix_perma(m, r, log):
+    """S16: the stock perma kit in the prisoners' common room (the prison wing's biggest room), what it lacks of it:
+    the garden first (trays in a row from the wall farthest from the room's doors, the seed extractor at the row's
+    end, a table beside it with the gardening tools), then the sustenance vendor and the arcade side by side, a shower
+    facing away from its wall (stock 8/8: dir 4 on a west wall, 8 on an east one) and a washing machine by it. Each
+    piece goes only where every tile stays reached and no door front is blocked; one that fits nowhere is logged."""
+    F = floors(m)
+    rooms = [pc for a, v in F.items() if role_of(a) == "prison" for pc in pieces(v)]
+    if not rooms:
+        return 0
+    pc = max(rooms, key=lambda s: (len(s), min(s)))
+    doors = [d for d, k, far in piece_doors(m, pc)]
+    if not doors:
+        return 0
+    kp = kit(m, F)["prison"]
+    made = 0
+
+    def at(o):
+        return next(p for p in sorted(pc) if any(x is o for x in m.get(*p).objs))
+
+    def put(path, near=None, face=False):
+        o = _place_piece(m, pc, doors, path, near=near)
+        if o is None:
+            log("fn_security_command: S16 no room for a %s in the prison wing's common room (%d tiles)"
+                % (path.split("/")[-1], len(pc)))
+            return None
+        p = at(o)
+        if face:
+            o.vars = [("dir", str(_face_into(m, p, pc)))]
+        return p
+
+    # the garden: trays from the back wall (or the trays there already), the extractor at the row's end
+    trays = [p for p in sorted(pc) if m.get(*p).has("/obj/machinery/hydroponics")]
+    anchor = trays[0] if trays else _back_of(m, pc, doors)
+    garden = list(trays)
+    n_tray = n_ext = n_tool = 0
+    for _ in range(max(0, 4 - has(kp, "/obj/machinery/hydroponics"))):
+        p = put("/obj/machinery/hydroponics/constructable", near=anchor)
+        if p is None:
+            break
+        garden.append(p)
+        n_tray += 1
+    if not has(kp, "/obj/machinery/seed_extractor"):
+        p = put("/obj/machinery/seed_extractor", near=garden[-1] if garden else anchor)
+        if p is not None:
+            garden.append(p)
+            n_ext = 1
+    # the tools on a table within 3 tiles of the garden, else a new table by it
+    tools = [t for t in PERMA_TOOLS[:3] if not has(kp, t)] + (
+        list(PERMA_TOOLS[3:]) if not has(kp, "/obj/item/seeds") else [])
+    if tools and garden:
+        near_ = [p for p in sorted(pc) if m.get(*p).has("/obj/structure/table") and
+                 min(abs(p[0] - g[0]) + abs(p[1] - g[1]) for g in garden) <= 3]
+        tp = near_[0] if near_ else put("/obj/structure/table", near=garden[-1])
+        if tp is not None:
+            m.get(*tp).objs.extend(dmm.Atom(t) for t in tools)
+            n_tool = len(tools)
+    made += n_tray + n_ext + n_tool
+    if made:
+        log("fn_security_command: S16 the prisoners' garden: %d trays, %d extractor, %d tools added (common room %d "
+            "tiles, garden from %d,%d)" % (n_tray, n_ext, n_tool, len(pc), anchor[0], anchor[1]))
+    # food and games side by side, then the shower and the laundry
+    p0 = None
+    for path in ("/obj/machinery/vending/sustenance", "/obj/machinery/computer/arcade"):
+        if not has(kp, path):
+            p = put(path, near=p0)
+            if p is not None:
+                p0 = p
+                made += 1
+    ps = None
+    if not has(kp, "/obj/machinery/shower"):
+        ps = put("/obj/machinery/shower", face=True)
+        made += ps is not None
+    if not has(kp, "/obj/machinery/washing_machine"):
+        made += put("/obj/machinery/washing_machine", near=ps) is not None
     return made
 
 

@@ -338,6 +338,50 @@ def lookup(inner, outer):
     return Counter({(AIRLOCK, "", ""): 1})
 
 
+# rooms every stock map locks from the halls and maint (the medbay and the courtroom have open doors there, or none
+# onto a hall at all: left as they are)
+LOCKED = ("/area/tcommsat", "/area/ai_monitored", "/area/crew_quarters/heads", "/area/bridge", "/area/security/armory",
+          "/area/security/warden", "/area/science/server", "/area/teleporter", "/area/storage/tech",
+          "/area/engine/supermatter", "/area/gateway")
+
+
+def locked_access(inner, outer):
+    """(access var, value) of the most common learned door into inner that wants access, from the most specific list
+    that has one (this side, then any side), or None. For a door from the halls or maint into a room the public never
+    reaches: the telecomms server room's learned doors are half no-access hatches (from its control room, on the stock
+    maps), and a maintenance door into it from fore maint took one (crew 80 n10, 2026-12-05); the control room's door
+    from maint fitted none of its styles and came out a plain airlock (crew 120 n10)."""
+    M = model()
+    a_ = CORR_AS.get(inner, inner)
+
+    def outside(d, a, ok):
+        # a room's doors from any side, less those inside it: tech storage's 7 learned doors within itself are the
+        # secure storage's high-security "19;23" (heads and tech storage both), and its maint doors took that, so no
+        # engineer got into the half with the insulated gloves (crew 100 seed 7 n20 Bot Shift, Morgan Vance)
+        c = Counter(d.get((a, ok)) or {})
+        if ok == "*":
+            c.subtract(d.get((a, "same")) or {})
+        return +c
+
+    first = None
+    if sum(M["exact"][(a_, outer)].values()) >= 2:
+        first = M["exact"][(a_, outer)]
+    else:
+        for an in _ancestors(a_):
+            for ok in (outer, "*"):
+                c = outside(M["tree"], an, ok)
+                if sum(c.values()) >= 2:
+                    first = c
+                    break
+            if first is not None:
+                break
+    for c in [first, outside(M["exact"], a_, "*")] + [outside(M["tree"], an, "*") for an in _ancestors(a_)]:
+        acc = Counter({(k, v): n for (p, k, v), n in (c or {}).items() if k and v.strip('"').strip()})
+        if acc:
+            return acc.most_common(1)[0][0]
+    return None
+
+
 def public(area):
     area = CORR_AS.get(area, area)
     if area.startswith("/area/hallway"):
@@ -425,13 +469,16 @@ def _restyle(o):
     return o.path in (AIRLOCK, AIRLOCK + "/maintenance", AIRLOCK + "/glass") and o.get("name") is None
 
 
-def style(m, seed=1, log=print):
+def style(m, seed=1, log=print, only=None):
     """Restyle the generator's plain airlocks by the learned model, then open the public rooms' way in. Returns how
-    many were restyled."""
+    many were restyled. only: the (x, y) tiles to restyle, for doors a late pass added (a second full pass restyled
+    doors the first had left plain, a closet door came out an external airlock, 2026-12-05)."""
     size = Counter(t.apath for t in m.tiles.values() if t.tpath.startswith("/turf/open"))
     picks = {}
     n, kinds, odd = 0, Counter(), 0
     for (x, y, z), t in sorted(m.tiles.items()):
+        if only is not None and (x, y) not in only:
+            continue
         a = next((o for o in t.objs if o.path.startswith(AIRLOCK)), None)
         if a is None:
             continue
@@ -475,6 +522,9 @@ def style(m, seed=1, log=print):
                     picks[key] = st
                     break
         path, k, v = picks[key]
+        # no way in from the halls or maint without the access a room the stock maps always lock wants (locked_access)
+        if not k and ok in ("maint", "hall") and inner.startswith(LOCKED) and not public(inner):
+            k, v = locked_access(inner, ok) or ("", "")
         # a maintenance hatch only where maint is behind it; a room-to-room door never a maint hatch
         if ("/maintenance" in path) != (ok == "maint" or kind(inner) == "maint"):
             path = AIRLOCK + "/maintenance" if ok == "maint" or kind(inner) == "maint" else _room_path(inner, ok, pair)[0]

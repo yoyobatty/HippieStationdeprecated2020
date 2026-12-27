@@ -74,7 +74,7 @@ def pinches(m, F):
 def _reach_ok(m, F, doors, free0, seen0, used0):
     """No free tile newly cut off, no piece newly boxed in (settle's rules)."""
     seen1, free1, _ = ST._reach(m, F, doors)
-    if (free1 - seen1) - (free0 - seen0):
+    if ST.cut_off(free0, seen0, free1, seen1):
         return False
     for u in used0:
         if u in free1:

@@ -52,8 +52,49 @@ SIDE_USE = ("/obj/machinery/vending", "/obj/machinery/chem", "/obj/machinery/rnd
             "/obj/machinery/limbgrower", "/obj/machinery/harvester", "/obj/machinery/computer/cryopod", "/obj/structure/dresser",
             "/obj/machinery/photocopier", "/obj/structure/filingcabinet", "/obj/machinery/libraryscanner",
             "/obj/machinery/bookbinder", "/obj/machinery/smoke_machine", "/obj/machinery/oven", "/obj/machinery/griddle",
-            "/obj/machinery/telecomms", "/obj/machinery/mech_bay_recharge_port", "/obj/machinery/cell_charger")
+            "/obj/machinery/telecomms", "/obj/machinery/mech_bay_recharge_port", "/obj/machinery/cell_charger",
+            # clicked to switch the teleporter on (n17 crew 120's had a crate on its one free side)
+            "/obj/machinery/teleport/station")
 WALLISH = ("/obj/effect/spawner/structure/window", "/obj/structure/grille", "/obj/structure/window")
+# what a hand reaches across to a diagonal neighbour (code/_onclick/adjacent.dm ClickCross: a dense thing with LETPASSTHROW,
+# a table, rack, morgue tray or sandbags, doesn't stop it; a wall or any other dense thing does). Bot Shift n17 crew 120: a
+# hydroponics tray in a corner, the next tray on one side and the bay's crate on the other, was reached from the diagonal
+# tile only across those two, so no one could tend it (and its botanist left the whole bay for minutes at a time)
+REACH_OVER = ("/obj/structure/table", "/obj/structure/rack", "/obj/structure/tray", "/obj/structure/barricade/sandbags")
+# side-use storage, which stock rooms pile up (crates in a cargo bay, racks in a warehouse): any walkable tile about it does
+STORE_USE = ("/obj/structure/closet", "/obj/structure/table", "/obj/structure/rack", "/obj/structure/bookcase",
+             "/obj/structure/reagent_dispensers", "/obj/structure/dresser", "/obj/structure/filingcabinet")
+# what the reach fix may push off a boxed piece's side (loose, one tile, no pipe or cable to it) ...
+SHIFT_ASIDE = ("/obj/structure/closet", "/obj/structure/dresser", "/obj/structure/rack", "/obj/structure/reagent_dispensers",
+               "/obj/machinery/vending", "/obj/structure/displaycase", "/obj/machinery/food_cart", "/obj/machinery/icecream_vat",
+               "/obj/machinery/shieldwallgen", "/obj/structure/statue", "/obj/structure/filingcabinet", "/obj/structure/bookcase",
+               "/obj/machinery/telecomms", "/obj/machinery/hydroponics",
+               # standalone pieces used from any side (crew 40 n18: a weight machine boxed the prison's tray, the PDA
+               # painter the HoP's disposal bin)
+               "/obj/machinery/pdapainter", "/obj/structure/weightmachine", "/obj/structure/punching_bag",
+               # and hydroponics' own machines (crew 40 seed 2 n20: a seed extractor and a CondiMaster in front of the
+               # plant DNA manipulator and two trays, a double row with no aisle)
+               "/obj/machinery/seed_extractor", "/obj/machinery/biogenerator", "/obj/machinery/plantgenes",
+               "/obj/machinery/chem_master/condimaster")
+# ... and the boxed pieces it may move whole (nothing ties them to their tile: no pipe, partner or beam; telecomms machines
+# link by z level, code/game/machinery/telecomms/telecomunications.dm add_automatic_link)
+MOVE_WHOLE = ("/obj/machinery/hydroponics", "/obj/machinery/vending", "/obj/machinery/computer", "/obj/machinery/telecomms",
+              "/obj/machinery/photocopier", "/obj/structure/easel", "/obj/machinery/seed_extractor", "/obj/machinery/biogenerator",
+              "/obj/machinery/plantgenes", "/obj/machinery/rnd", "/obj/machinery/autolathe", "/obj/machinery/suit_storage_unit",
+              "/obj/machinery/recharge_station", "/obj/machinery/washing_machine", "/obj/machinery/limbgrower",
+              "/obj/machinery/cell_charger", "/obj/machinery/libraryscanner", "/obj/machinery/bookbinder",
+              "/obj/machinery/mecha_part_fabricator", "/obj/machinery/smoke_machine")
+# optional decor the reach fix may take away when it has nowhere to push it (crew 120 n17: the captain's disposal bin
+# between his cigarette machine and display case, in an office with no free wall tile)
+DROP_ASIDE = ("/obj/machinery/vending/cigarette", "/obj/machinery/vending/snack", "/obj/machinery/vending/cola",
+              "/obj/structure/dresser", "/obj/structure/statue", "/obj/machinery/shieldwallgen")
+# ... and, by where they stand (fix()'s droppable): a CondiMaster outside the kitchen and cold room (the kitchen keeps
+# the one the Cook uses, gen/learn/fn_service.py KITCHEN_COUNT), a tray while its room keeps more than TRAYS_KEPT
+# (fn_service's hydro_kit: 8+); a tray no hand reaches is one the Botanist gives up on
+TRAY = "/obj/machinery/hydroponics/constructable"
+TRAYS_KEPT = 8
+# consoles tied to a partner by where they stand (a port two tiles in line, an experimentor within 3)
+TIED = ("/obj/machinery/computer/mech_bay_power_console", "/obj/machinery/computer/rdconsole/experiment")
 # kitchen appliances drawn facing south: you stand in front of them, as at a real one (the user's ruling, 2026-11-18:
 # a microwave boxed in by the next table, a counter and a hatch could not be used). The stock maps leave the tile
 # below free for 47% of microwaves, a side for 45%; 8% have neither.
@@ -93,7 +134,9 @@ UNIQUE = ("/mob/living/simple_animal/pet", "/mob/living/simple_animal/sloth", "/
           "/obj/item/clothing/head/crown",
           "/obj/item/bedsheet/captain", "/obj/item/bedsheet/hos", "/obj/item/bedsheet/cmo", "/obj/item/bedsheet/rd",
           "/obj/item/bedsheet/ce", "/obj/item/bedsheet/qm", "/obj/item/bedsheet/hop", "/obj/item/toy/figure/captain",
-          "/obj/item/clothing/mask/gas/sechailer/swat", "/obj/item/radio/intercom/private")
+          "/obj/item/clothing/mask/gas/sechailer/swat", "/obj/item/radio/intercom/private",
+          # the named bots: two security stamps gave crew 80 seed 1 two Officer Beepskys (2026-12-05)
+          "/mob/living/simple_animal/bot/secbot/beepsky", "/mob/living/simple_animal/bot/secbot/pingsky")
 
 
 def objs(m, p):
@@ -127,6 +170,7 @@ class View:
     def __init__(self, m, zone=None):
         self.m = m
         self.zone = zone
+        self.reached = None     # reached(): the floor walked to from the halls; None counts every walkable tile
 
     def t(self, p):
         return self.m.get(p[0], p[1])
@@ -163,6 +207,53 @@ class View:
         """A tile a person can stand on to use something: walkable, not a doorway, nothing in the way."""
         return self.walk(p) and not self.door(p)
 
+    def walk_to(self, p):
+        """walk(), and walked to from the halls (when reached is known)."""
+        return self.walk(p) and (self.reached is None or p in self.reached)
+
+    def stand_to(self, p):
+        return self.walk_to(p) and not self.door(p)
+
+    def hand_passes(self, p):
+        """A hand reaches across this tile to the one diagonal from it (adjacent.dm ClickCross): open floor with nothing
+        dense on it but tables, racks and the like."""
+        t = self.t(p)
+        if t is None or not t.turf.path.startswith("/turf/open") or self.wallish(p):
+            return False
+        return not any(is_dense(o) and not o.path.startswith(REACH_OVER) for o in t.objs)
+
+
+def reach_ok(v, p, stand=False):
+    """Somebody can use the piece on p by hand (tg's turf/Adjacent, code/_onclick/adjacent.dm): from a tile beside it, or
+    from a diagonal one past a corner a hand gets across. stand: from a tile one can stand on (no doorway)."""
+    ok = v.stand_to if stand else v.walk_to
+    if any(ok(nb(p, d)) for d in D4):
+        return True
+    for dx in (-1, 1):
+        for dy in (-1, 1):
+            if ok((p[0] + dx, p[1] + dy)) and (v.hand_passes((p[0] + dx, p[1])) or v.hand_passes((p[0], p[1] + dy))):
+                return True
+    return False
+
+
+def reached(m, v=None):
+    """Floor walked to from a door or a primary hall (doors walked through, access aside): the tiles beside a piece count
+    for reach only if someone gets there (crew 40 n17: the captain's display case, locker and disposal stood beside floor
+    an ID console and the suit storage had cut off from the office's door). From every airlock, not the halls alone: a
+    room off the station's walk by design (Meta's telecomms satellite, maintenance nooks) still has its way in."""
+    v = v or View(m)
+    start = [(x, y) for (x, y, z), t in m.tiles.items() if z == 1 and v.walk((x, y)) and
+             (t.apath.startswith("/area/hallway/primary") or v.door((x, y)))]
+    seen, q = set(start), list(start)
+    while q:
+        p = q.pop()
+        for d in D4:
+            n = nb(p, d)
+            if n not in seen and v.walk(n):
+                seen.add(n)
+                q.append(n)
+    return seen
+
 
 def front_dir(o):
     return o.num("dir", 2) or 2
@@ -176,7 +267,7 @@ def front_ok(v, p, o):
         return True
     if v.wallish(f) or v.door(f):
         return False
-    return any(v.stand((p[0] + dx, p[1] + dy)) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy)
+    return reach_ok(v, p, stand=True)
 
 
 def chair_purpose(v, p, o):
@@ -233,6 +324,7 @@ def chair_purpose(v, p, o):
 def review(m, zone=None, maint_ok=True):
     """[(rule, tile, text)] for the station level."""
     v = View(m, zone)
+    v.reached = reached(m, v)
     out = []
     tiles = zone if zone is not None else [(x, y) for (x, y, z) in m.tiles if z == 1]
     by_path = defaultdict(list)
@@ -271,6 +363,8 @@ def review(m, zone=None, maint_ok=True):
             elif path.startswith(SIDE_USE) and is_dense(o):
                 if not any(v.walk((p[0] + dx, p[1] + dy)) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy):
                     out.append(("reach", p, "%s: no tile to stand at" % short(path)))
+                elif not path.startswith(STORE_USE) and not reach_ok(v, p):
+                    out.append(("hand", p, "%s: no hand reaches it (only across a corner that stops one)" % short(path)))
             # plants
             if path.startswith(PLANT) and not maint:
                 if not any(v.wallish(nb(p, d)) for d in D4):
@@ -324,9 +418,9 @@ def what(v, p):
 
 
 # ---------------------------------------------------------------------------------------------------- fixing
-def fix(m, zone, protect=(), log=None):
+def fix(m, zone, protect=(), log=None, reach_only=False):
     """Mend what review() finds, on the tiles in zone. protect: tiles never to put things on (doorways, mounts' tiles).
-    Returns notes."""
+    reach_only: only the used pieces no hand reaches (step 3c), for the build's last pass. Returns notes."""
     v = View(m, zone)
     zone = set(zone)
     protect = set(protect)
@@ -400,6 +494,154 @@ def fix(m, zone, protect=(), log=None):
     def drop(p, atom, why):
         objs(m, p).remove(atom)
         notes.append("removed %s at %d,%d (%s)" % (short(atom.path), p[0], p[1], why))
+
+    def droppable(p, o):
+        """A piece the reach fix may take out when it has nowhere to put it (DROP_ASIDE and the rules beside it)."""
+        if o.path.startswith(DROP_ASIDE):
+            return True
+        a = v.area(p)
+        if o.path.startswith("/obj/machinery/chem_master/condimaster"):
+            return not a.startswith(("/area/crew_quarters/kitchen", "/area/crew_quarters/cafeteria"))
+        if o.path.startswith(TRAY):
+            trays = sum(1 for q in room_of(p) for x in objs(m, q) if x.path.startswith(TRAY))
+            return trays > TRAYS_KEPT
+        return False
+
+    # 3c. used pieces no hand reaches (tg's Adjacent): a loose thing on one of its sides is pushed to a wall spot of its
+    # room, else the piece itself moves to one where a hand reaches it. (Stock maps: 0 such pieces; Bot Shift n17 crew 120's
+    # corner tray, its teleporter station and console, a telecomms machine behind three others.)
+    def boxed(p, o):
+        if not on_floor(o) or not is_dense(o) or o.path.startswith(STORE_USE):
+            return False
+        if o.path.startswith(FRONT_USE) and not o.path.startswith(NOT_FRONT):
+            return not front_ok(v, p, o)
+        return o.path.startswith(SIDE_USE) and not o.path.startswith(APPLIANCE_FRONT + APPLIANCE_SIDE) and \
+            not reach_ok(v, p)
+
+    def boxed_about(s):
+        return {(q, id(a)) for q in [(s[0] + dx, s[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+                for a in objs(m, q) if boxed(q, a)}
+
+    def wall_spots(room, avoid):
+        return [s for s in room if s not in avoid and free_for(s) and keeps_flow(s) and
+                any(v.wallish(nb(s, e)) for e in D4)]
+
+    def face_free(o, s):
+        if o.path.startswith(FRONT_USE) and not o.path.startswith(NOT_FRONT):
+            back = [e for e in D4 if v.wallish(nb(s, e))]
+            turn = [e for e in D4 if v.stand(nb(s, e))]
+            if turn:
+                e = max(turn, key=lambda e: (bool(back) and e == OPP[back[0]], e))
+                o.vars = [kv for kv in o.vars if kv[0] != "dir"] + ([("dir", str(e))] if e != 2 else [])
+
+    def clear_side(p, o):
+        for d in D4:
+            q = nb(p, d)
+            t = v.t(q)
+            if q not in zone or q in protect or t is None or not t.turf.path.startswith("/turf/open") or v.wallish(q) \
+                    or v.door(q) or t.has("/obj/machinery/atmospherics/components/unary/portables_connector"):
+                continue
+            dense = [a for a in t.objs if on_floor(a) and is_dense(a)]
+            if not dense or not all(a.path.startswith(SHIFT_ASIDE) for a in dense):
+                continue
+            # a closet's or rack's things go with it (a closet takes in what lies on its tile when the round starts)
+            carry = dense + ([a for a in t.objs if a.path.startswith("/obj/item")]
+                             if any(a.path.startswith(("/obj/structure/closet", "/obj/structure/rack")) for a in dense) else [])
+            for a in carry:
+                t.objs.remove(a)
+            # the freed tile is walked to if a tile beside it is
+            free_q = v.reached is not None and q not in v.reached and v.walk(q) and \
+                any(nb(q, e) in v.reached for e in D4)
+            if free_q:
+                v.reached.add(q)
+            if not v.walk_to(q) or not reach_ok(v, p):
+                t.objs.extend(carry)
+                if free_q:
+                    v.reached.discard(q)
+                continue
+            for s in sorted(wall_spots(room_of(q), {p, q}), key=lambda s: abs(s[0] - q[0]) + abs(s[1] - q[1])):
+                before = boxed_about(s)
+                objs(m, s).extend(carry)
+                was = v.reached is not None and s in v.reached
+                if was:
+                    v.reached.discard(s)
+                if reach_ok(v, p) and not (boxed_about(s) - before):
+                    notes.append("%s %d,%d -> %d,%d (off the side of %s at %d,%d: no hand reached it)" % (
+                        short(dense[0].path), q[0], q[1], s[0], s[1], short(o.path), p[0], p[1]))
+                    return True
+                for a in carry:
+                    objs(m, s).remove(a)
+                if was:
+                    v.reached.add(s)
+            if all(droppable(q, a) for a in dense):
+                notes.append("removed %s at %d,%d (beside %s at %d,%d, which no hand reached; no wall spot free)" % (
+                    short(dense[0].path), q[0], q[1], short(o.path), p[0], p[1]))
+                return True
+            t.objs.extend(carry)
+            if free_q:
+                v.reached.discard(q)
+        return False
+
+    def move_whole(p, o):
+        if not o.path.startswith(MOVE_WHOLE) or o.path.startswith(TIED) or \
+                any(o.path == pc or o.path.startswith(pc + "/") for pc, _ in LINKS):
+            return False
+        room = room_of(p)
+        vars0 = list(o.vars)
+        objs(m, p).remove(o)
+        for s in sorted(wall_spots(room, {p}), key=lambda s: abs(s[0] - p[0]) + abs(s[1] - p[1])):
+            if v.reached is not None and s not in v.reached:
+                continue
+            before = boxed_about(s)
+            objs(m, s).append(o)
+            if v.reached is not None:
+                v.reached.discard(s)
+            face_free(o, s)
+            if not boxed(s, o) and not (boxed_about(s) - before):
+                notes.append("%s %d,%d -> %d,%d (no hand reached it)" % (short(o.path), p[0], p[1], s[0], s[1]))
+                return True
+            objs(m, s).remove(o)
+            if v.reached is not None:
+                v.reached.add(s)
+            o.vars = list(vars0)
+        objs(m, p).append(o)
+        return False
+
+    def turn_in_place(p, o):
+        """A console that faces a wall or a machine turns to a tile someone stands on."""
+        if not (o.path.startswith(FRONT_USE) and not o.path.startswith(NOT_FRONT)):
+            return False
+        vars0 = list(o.vars)
+        face_free(o, p)
+        if not boxed(p, o):
+            notes.append("turned %s at %d,%d to face floor (no hand reached it)" % (short(o.path), p[0], p[1]))
+            return True
+        o.vars = vars0
+        return False
+
+    def reach_step():
+        v.reached = reached(m, v)
+        for p in sorted(zone):
+            for o in list(objs(m, p)):
+                if o not in objs(m, p) or not boxed(p, o):
+                    continue
+                if turn_in_place(p, o):
+                    continue
+                if clear_side(p, o) or move_whole(p, o):
+                    v.reached = reached(m, v)
+                    continue
+                if droppable(p, o):
+                    # a vending machine, dresser or statue nobody can reach is taken out, as a mapper would (crew 100
+                    # n18: a cigarette machine walled in by the locker room's washers and clothes vendor, no wall free)
+                    drop(p, o, "no hand reaches it, nowhere to move it")
+                    v.reached = reached(m, v)
+                    continue
+                notes.append("%s at %d,%d: no hand reaches it, nothing to move" % (short(o.path), p[0], p[1]))
+        v.reached = None
+
+    if reach_only:
+        reach_step()
+        return notes
 
     # 1. one of each unique thing
     seen = {}
@@ -581,6 +823,8 @@ def fix(m, zone, protect=(), log=None):
             else:
                 notes.append("%s at %d,%d: nowhere to stand at it, no place to move it" % (short(o.path), p[0], p[1]))
 
+    reach_step()
+
     # 4. plants: against a wall, out of anyone's way; else gone
     for p in sorted(zone):
         for o in list(objs(m, p)):
@@ -640,10 +884,20 @@ def fix(m, zone, protect=(), log=None):
     MORGUE = "/obj/structure/bodycontainer/morgue"
     trays = set()
     stuck = []
+    # FN_KIT2: a tray set facing another way keeps that way when its own front is free. The game slides it out
+    # toward its dir (bodycontainer/open: get_step(src, dir)) and stock does it (Meta 4 of 10, Delta 10 of 15 not
+    # east); stripping the dir took 5 of the 8 trays fn_medical put in on t6 crew 100 seed 7 (2026-12-06)
+    keep_dir = os.environ.get("FN_KIT2", "0") != "0"
     for p in sorted(zone):
         for o in list(objs(m, p)):
             if not o.path.startswith(MORGUE):
                 continue
+            d0 = o.num("dir", 4)
+            if keep_dir and d0 in (1, 2, 8):
+                f0 = nb(p, d0)
+                if v.stand(f0) and f0 not in trays and not find(m, f0, (MORGUE,)):
+                    trays.add(f0)
+                    continue
             o.vars = [kv for kv in o.vars if kv[0] != "dir"]
             e = nb(p, 4)
             if v.stand(e) and e not in trays and not find(m, e, (MORGUE,)):

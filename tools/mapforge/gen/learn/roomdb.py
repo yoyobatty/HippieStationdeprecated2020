@@ -13,6 +13,8 @@ room's lowest corner. A record keeps:
   motifs   furniture groups (8-connected furniture tiles, forge/corpus's clusters): cells [[dx, dy, [atoms], mask]],
            use [[dx, dy]] (open floor beside it, where a player stands to use it), at [x, y] its lowest corner
   mounts   wall pieces on the room's floor tiles: [[x, y, side, atom]] (APC, alarms, lights, signs, screens...)
+  ground   the floor's looks: [[turf atom, decal atoms...]], each distinct one once; gmap [i] per floor entry (the bar's
+           wood and checker, perma's grass; rooms painted one model turf came out plain plating, 2026-12-06)
 Loose items on bare floor are not kept: a generated room never inherits a stray crowbar.
 """
 import json
@@ -25,7 +27,7 @@ from forge import corpus as CO, dmm  # noqa: E402
 
 ROOT = CO.ROOT
 OUT = os.path.join(ROOT, "data", "mapforge", "learn", "rooms.json")
-VERSION = 3
+VERSION = 5
 def _lamp(o):
     return o.path.startswith("/obj/machinery/light") and not o.path.startswith("/obj/machinery/light_switch")
 
@@ -33,11 +35,15 @@ def _lamp(o):
 SKIP = ("/area/space", "/area/maintenance", "/area/hallway", "/area/solar", "/area/shuttle", "/area/lavaland",
         "/area/mine", "/area/ruin", "/area/centcom")
 MAX_MOTIF = 40
+DECAL = "/obj/effect/turf_decal"
 D4 = CO.D4
 
 
-def family(name):
-    """The map family a corpus map belongs to (MetaLake is Meta's)."""
+def map_family(name):
+    """The map family a corpus map belongs to (MetaLake is Meta's). (Named family() until 2026-12-06, when the
+    machine family() further down shadowed it: the rebuilt rooms.json had family None on every record, every room
+    type became a must-have (audit.must_have: 165 types) and the gate's "function: rooms" wanted 29 abandoned dens and
+    the like.)"""
     return {"MetaLake.dmm": "MetaStation.dmm"}.get(name, name)
 
 
@@ -91,8 +97,13 @@ def mine(path):
         x0, y0 = min(p[0] for p in room), min(p[1] for p in room)
         rel = lambda p: [p[0] - x0, p[1] - y0]  # noqa: E731
         floor, doors, windows, furn, mounts = [], [], set(), {}, []
+        ground, gidx, gmap = [], {}, []
         for p in sorted(room):
             tt = m.get(*p)
+            g = [tt.turf.text() if tt.turf else ""] + [o.text() for o in tt.objs if o.path.startswith(DECAL)]
+            gmap.append(gidx.setdefault("|".join(g), len(ground)))
+            if gmap[-1] == len(ground):
+                ground.append(g)
             wm = 0
             for d, (dx, dy) in D4.items():
                 n = (p[0] + dx, p[1] + dy)
@@ -143,8 +154,9 @@ def mine(path):
                     if n in room and n not in furn:
                         use.add((n[0] - mx, n[1] - my))
             motifs.append(dict(cells=cells, use=sorted(use), at=[mx - x0, my - y0]))
-        out.append(dict(map=name, family=family(name), area=area, at=[x0, y0], floor=floor, doors=doors,
-                        windows=sorted(windows), motifs=motifs, mounts=mounts, tiles=len(room)))
+        out.append(dict(map=name, family=map_family(name), area=area, at=[x0, y0], floor=floor, doors=doors,
+                        windows=sorted(windows), motifs=motifs, mounts=mounts, tiles=len(room), ground=ground,
+                        gmap=gmap))
     return out
 
 

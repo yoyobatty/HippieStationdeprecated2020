@@ -302,7 +302,12 @@ def _clear_for_wall(m, floors):
             continue
         if any(_door(m.get(p[0] + dx, p[1] + dy)) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
             continue
-        objs = [o for o in t.objs if not o.path.startswith(KEEP)]
+        _sys.path.insert(0, HERE)
+        import mounts as MN
+        hung = [o for o in t.objs if MN.side(o) is not None]
+        if hung and not _mounts_off(m, p, dry=True):
+            continue
+        objs = [o for o in t.objs if not o.path.startswith(KEEP) and o not in hung]
         dense = [o for o in objs if FN.is_dense(o)]
         if len(dense) != 1 or dense[0].path.startswith(ST.FIXED) or any(CO.mounted(o) for o in objs) \
                 or any(o.path.startswith(("/obj/structure/cable", "/obj/machinery/atmospherics", "/obj/structure/disposalpipe",
@@ -321,9 +326,312 @@ def _clear_for_wall(m, floors):
         if spot is None or spot == p:
             continue
         carry = [x for x in objs]
-        t.objs = [x for x in t.objs if x.path.startswith(KEEP)]
+        t.objs = [x for x in t.objs if x.path.startswith(KEEP) or x in hung]
         m.get(*spot).objs.extend(carry)
+        if hung:
+            _mounts_off(m, p)
         return p
+    return None
+
+
+def _mounts_off(m, p, dry=False):
+    """The wall mounts on floor tile p (not APCs: their cable knot stays), each hung instead on a floor tile of p's
+    area beside it, on the side facing p, for p to become wall: True when every one found a place (dry: only say
+    so). A sign or an alarm hung on the diagonal's floor tile kept two walls corner to corner (f53 snapshot build,
+    2026-12-05: 11 of 24 build rounds failed "function: wall joins")."""
+    sys.path.insert(0, HERE)
+    import mounts as MN
+    t = m.get(*p)
+    ms = [o for o in t.objs if MN.side(o) is not None]
+    if not ms or any(o.path.startswith(MN.APC) for o in ms):
+        return False
+    plan = []
+    used = set()
+    for o in ms:
+        spot = None
+        for s_, (dx, dy) in MN.D.items():
+            q = (p[0] - dx, p[1] - dy)
+            tq = m.get(*q)
+            if (q, s_) in used or not MN._floor(tq) or tq.apath != t.apath or tq.has("/obj/machinery/door")                     or MN._taken(m, q, s_, o):
+                continue
+            spot = (q, s_)
+            break
+        if spot is None:
+            return False
+        used.add(spot)
+        plan.append((o, spot))
+    if not dry:
+        for o, (q, s_) in plan:
+            t.objs = [a for a in t.objs if a is not o]
+            MN.rehang(o, s_)
+            m.get(*q).objs.append(o)
+    return True
+
+
+CAMERA = "/obj/machinery/camera"
+
+
+def _cams_off(m, p, dry=False):
+    """The security cameras on floor tile p, each moved for p to become wall: to the nearest floor tile of p's area
+    (4 steps at most) with a wall behind it the way the camera looks (its dir faces away from its wall) and no camera
+    yet. True when each found one (dry: only say so). A camera at a 1-wide hall's end kept two walls corner to corner
+    (crew 80 seed 1 round 0, 2026-12-05: mounts.side doesn't count cameras)."""
+    t = m.get(*p)
+    cams = [o for o in t.objs if o.path.startswith(CAMERA)]
+    if not cams:
+        return False
+    plan, taken = [], set()
+    for o in cams:
+        d = o.num("dir", 2) or 2
+        bx, by = {1: (0, -1), 2: (0, 1), 4: (-1, 0), 8: (1, 0)}[d]
+        seen, q, spot = {p}, [p], None
+        for _ in range(4):
+            nq = []
+            for a in q:
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    b = (a[0] + dx, a[1] + dy)
+                    tb = m.get(*b)
+                    if b in seen or not _floor(tb) or tb.apath != t.apath or _door(tb):
+                        continue
+                    seen.add(b)
+                    nq.append(b)
+                    back = m.get(b[0] + bx, b[1] + by)
+                    if spot is None and b not in taken and not tb.has(CAMERA) and back is not None                             and back.tpath.startswith("/turf/closed") and (b[0] + bx, b[1] + by) != p:
+                        spot = b
+            if spot:
+                break
+            q = nq
+        if spot is None:
+            return False
+        taken.add(spot)
+        plan.append((o, spot))
+    if not dry:
+        for o, b in plan:
+            t.objs = [a for a in t.objs if a is not o]
+            m.get(*b).objs.append(o)
+    return True
+
+
+def _open_corner(m, walls, floors):
+    """One of a corner join's two walls made floor: a plain wall (not reinforced, not glass), or the reinforced
+    filler between blocks, with nothing on it but pipes and cables, no space beside it and no other area's floor
+    beside it, taking the floor and area of the join's floor tile beside it. When that only moves the diagonal one
+    tile on (two maint runs in a knot), the new join's other wall opens too. Undone unless the map's corner joins
+    drop. True if done."""
+    def solid_joins():
+        return sum(1 for a_, b_, _ in corner_joins(m)
+                   if m.get(*a_).tpath.startswith("/turf/closed") and m.get(*b_).tpath.startswith("/turf/closed"))
+
+    def openable(w, src):
+        t = m.get(*w)
+        # a plain wall, or the reinforced filler between blocks (area space or maint, no department's own wall: r11
+        # of t6 crew 100 seed 7 had three maint runs meeting on the diagonal past such filler, 101,135 134,132
+        # 157,121)
+        filler = t is not None and t.tpath == "/turf/closed/wall/r_wall" and (t.apath or "").startswith(
+            ("/area/space", "/area/maintenance"))
+        if t is None or (t.tpath != "/turf/closed/wall" and not filler) or any(
+                not o.path.startswith(UNDER_WALL) for o in t.objs):
+            return False
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            q = m.get(w[0] + dx, w[1] + dy)
+            if q is None or q.tpath.startswith("/turf/open/space") or (q.apath or "").startswith("/area/space")                     and q.tpath.startswith("/turf/open"):
+                return False
+            # no hole into another room: the open floor beside is the source's own area (a door beside is fine)
+            if q.tpath.startswith("/turf/open") and q.apath != src.apath and not q.has("/obj/machinery/door"):
+                return False
+        return True
+
+    def make(w, src):
+        t = m.get(*w)
+        old = (t.turf, t.area)
+        t.turf = dmm.Atom(src.tpath)
+        t.area = dmm.Atom(src.apath)
+        return t, old
+
+    n0 = solid_joins()
+    kit2 = os.environ.get("FN_KIT2", "0") != "0"
+    for w in sorted(walls):
+        src = next((m.get(*f) for f in floors if abs(f[0] - w[0]) + abs(f[1] - w[1]) == 1), None)
+        if src is None or not openable(w, src):
+            continue
+        t, old = make(w, src)
+        if solid_joins() < n0:
+            return True
+        if kit2:
+            # the diagonal moved on: open the new join's wall beside w as well (one more tile)
+            for a_, b_, fl in corner_joins(m):
+                if w not in fl:
+                    continue
+                for w2 in (a_, b_):
+                    if abs(w2[0] - w[0]) + abs(w2[1] - w[1]) != 1 or not openable(w2, src):
+                        continue
+                    t2, old2 = make(w2, src)
+                    if solid_joins() < n0:
+                        return True
+                    t2.turf, t2.area = old2
+        t.turf, t.area = old
+    return False
+
+
+FLANK_DECOR = ("/obj/structure/sign", "/obj/structure/painting", "/obj/effect/decal")   # go with a flank tile walled
+# (a poster, dirt)
+
+
+def door_flanks(m, log=print):
+    """Airlocks standing in open floor (no wall, glass or door on any of their four sides; the stock maps have none,
+    Meta 0, Delta 0; t6 and r10-r12 1-4 a map): one with its own room on every side opens nothing and goes (its
+    firedoor stays); one between two rooms on one axis gets the other axis' two tiles walled, when they hold nothing
+    but floor markings, pipes and cables, are no other door's front, and both rooms stay in one piece. Replay r12 of
+    t6 crew 100 seed 7: the morgue had a door in its middle (78,130), the dorms one where its wall line steps (153,137),
+    arrivals and escape their inner dock door between hall floor (195,100, 141,17). FN_KIT3."""
+    if os.environ.get("FN_KIT3", "0") == "0":
+        return 0
+    N4_ = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    gone = walled = 0
+    for (x, y, z), t in sorted(m.tiles.items()):
+        if z != 1 or not t.has("/obj/machinery/door/airlock"):
+            continue
+        nb = {d: m.get(x + d[0], y + d[1]) for d in N4_}
+        floors = [d for d in N4_ if _floor(nb[d])]
+        if len(floors) == 3:
+            h = _half_flank(m, (x, y), t, nb, floors, log)
+            gone += h == "gone"
+            walled += h == "walled"
+            continue
+        if len(floors) != 4:
+            continue
+        areas = {d: q.apath for d, q in nb.items()}
+        # a dock's inner door (an external airlock with its pair a tile or two on): the passage runs toward the pair,
+        # its vestibule is the hall's own area, and it stays
+        pair = next((d for d in N4_ for k in (2, 3) if m.get(x + k * d[0], y + k * d[1]) is not None
+                     and m.get(x + k * d[0], y + k * d[1]).has("/obj/machinery/door/airlock/external")), None)
+        if t.has("/obj/machinery/door/airlock/external") and pair is not None:
+            ns, ew = pair[1] != 0, pair[0] != 0
+        elif len(set(areas.values()) | {t.apath}) == 1:
+            t.objs = [o for o in t.objs if not o.path.startswith(
+                ("/obj/machinery/door/airlock", "/obj/effect/mapping_helpers/airlock"))]
+            gone += 1
+            log("door_flanks: the airlock at %d,%d stood inside %s alone: taken out" % (x, y, t.apath))
+            continue
+        else:
+            ns = areas[(0, 1)] != areas[(0, -1)]
+            ew = areas[(1, 0)] != areas[(-1, 0)]
+        if ns == ew:
+            continue
+        flanks = [(x + 1, y), (x - 1, y)] if ns else [(x, y + 1), (x, y - 1)]
+        ok = True
+        for f in flanks:
+            tf = m.get(*f)
+            if any(not o.path.startswith(KEEP + UNDER_WALL + FLANK_DECOR) for o in tf.objs):
+                ok = False
+            elif any(m.get(f[0] + dx, f[1] + dy) is not None and m.get(f[0] + dx, f[1] + dy).has(
+                    "/obj/machinery/door/airlock") and (f[0] + dx, f[1] + dy) != (x, y) for dx, dy in N4_):
+                ok = False
+            else:
+                rest = _piece(m, f) - {f}
+                if len(rest) < 4 or not _joined(rest):
+                    ok = False
+        if not ok:
+            continue
+        olds = []
+        for f in flanks:
+            tf = m.get(*f)
+            v = (f[0] - x, f[1] - y)
+            beyond = m.get(f[0] + v[0], f[1] + v[1])
+            like = beyond.tpath if beyond is not None and beyond.tpath.startswith("/turf/closed/wall") else "/turf/closed/wall"
+            olds.append((tf, tf.turf, list(tf.objs)))
+            tf.turf = dmm.Atom(like)
+            tf.objs = [o for o in tf.objs if o.path.startswith(UNDER_WALL)]
+        # both rooms still in one piece each (the two tiles walled together may split one the single test missed)
+        if not all(_joined(_piece(m, (x + d[0], y + d[1]))) for d in N4_ if _floor(m.get(x + d[0], y + d[1]))):
+            for tf, turf, objs in olds:
+                tf.turf, tf.objs = turf, objs
+            continue
+        walled += 1
+        log("door_flanks: the airlock at %d,%d between %s and %s set in a wall line (%s walled)" % (
+            x, y, areas[(0, 1) if ns else (1, 0)], areas[(0, -1) if ns else (-1, 0)],
+            ", ".join("%d,%d" % f for f in flanks)))
+    log("door_flanks: %d airlocks in open floor taken out, %d set in a wall line" % (gone, walled))
+    return gone + walled
+
+
+def _linked(m, a, b, cap=3000):
+    """Floor tile b reached from a over floor (any area; doors, glass and walls stop it), nearest first."""
+    from collections import deque
+    seen, todo = {a}, deque([a])
+    while todo and len(seen) < cap:
+        q = todo.popleft()
+        if q == b:
+            return True
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (q[0] + dx, q[1] + dy)
+            if n not in seen and _floor(m.get(*n)):
+                seen.add(n)
+                todo.append(n)
+    return b in seen
+
+
+def _half_flank(m, p, t, nb, floors, log):
+    """door_flanks for an airlock with a wall, glass or a door on one side only (t8, 2026-12-06: a brig cell door on
+    crew 80 and one on crew 100 with floor beside it, a light or an APC hung there, so the cell stood open; a morgue
+    door and maint doors standing against one wall inside their own room). The flank across from the solid side is
+    walled when the door then parts two places and both stay in one piece, wall mounts on that tile moving onto the new
+    wall from the floor beside it; else an airlock (not a dock's) with its own area on every side that parts nothing
+    goes. Returns "walled", "gone" or None."""
+    import mounts as MNT
+    x, y = p
+    s = next(d for d in nb if d not in floors)
+    o = (-s[0], -s[1])
+    f = (x + o[0], y + o[1])
+    along = [(s[1], s[0]), (-s[1], -s[0])]           # the passage, across the wall line
+    p1, p2 = [(x + d[0], y + d[1]) for d in along]
+    tf = m.get(*f)
+    loose = KEEP + UNDER_WALL + FLANK_DECOR
+    mounts = [a for a in tf.objs if not a.path.startswith(loose) and MNT.side(a) is not None]
+    other = [a for a in tf.objs if not a.path.startswith(loose) and a not in mounts]
+    front = any(m.get(f[0] + dx, f[1] + dy) is not None and m.get(f[0] + dx, f[1] + dy).has("/obj/machinery/door/airlock")
+                and (f[0] + dx, f[1] + dy) != p for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    if not other and not front:
+        turf0, objs0 = tf.turf, list(tf.objs)
+        beyond = m.get(f[0] + o[0], f[1] + o[1])
+        like = beyond.tpath if beyond is not None and beyond.tpath.startswith("/turf/closed/wall") else "/turf/closed/wall"
+        tf.turf = dmm.Atom(like)
+        tf.objs = [a for a in tf.objs if a.path.startswith(UNDER_WALL)]
+        # the door now parts p1 from p2, and every floor tile beside the new wall still reaches one of them (nothing
+        # cut off behind it)
+        ok = not _linked(m, p1, p2) and all(
+            _linked(m, n, p1) or _linked(m, n, p2) for n in ((f[0] + dx, f[1] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+            if n != p and _floor(m.get(*n)))
+        placed = []
+        if ok:
+            for a in mounts:
+                spot = None
+                for d in along:
+                    q = (f[0] + d[0], f[1] + d[1])
+                    tq = m.get(*q)
+                    sd = {(0, 1): 2, (0, -1): 1, (1, 0): 8, (-1, 0): 4}[d]     # q's side that is the new wall
+                    if _floor(tq) and tq.apath == tf.apath and not MNT._taken(m, q, sd, a):
+                        spot = (q, sd)
+                        break
+                if spot is None:
+                    ok = False
+                    break
+                MNT.rehang(a, spot[1])
+                m.get(*spot[0]).objs.append(a)
+                placed.append((spot[0], a))
+        if ok:
+            log("door_flanks: the airlock at %d,%d had floor beside it at %d,%d: walled%s" % (
+                x, y, f[0], f[1], (", %s hung on the new wall" % ", ".join("APC" if a.path.startswith(MNT.APC) else a.path.rsplit("/", 1)[-1] for _, a in placed))
+                if placed else ""))
+            return "walled"
+        for q, a in placed:
+            m.get(*q).objs = [b for b in m.get(*q).objs if b is not a]
+        tf.turf, tf.objs = turf0, objs0
+    if not t.has("/obj/machinery/door/airlock/external") and len({nb[d].apath for d in floors} | {t.apath}) == 1             and _linked(m, p1, p2):
+        t.objs = [a for a in t.objs if not a.path.startswith(("/obj/machinery/door/airlock", "/obj/effect/mapping_helpers/airlock"))]
+        log("door_flanks: the airlock at %d,%d stood against one wall inside %s and parted nothing: taken out" % (
+            x, y, t.apath))
+        return "gone"
     return None
 
 
@@ -347,7 +655,17 @@ def join_corners(m, log=print):
                 # (pipes and cables run on under the new wall, as they do under any wall)
                 loose = t is not None and t.apath.startswith("/area/maintenance") and all(
                     o.path.startswith(KEEP + CLUTTER + UNDER_WALL) for o in t.objs)
-                if not _floor(t) or (any(not o.path.startswith(KEEP + UNDER_WALL) for o in t.objs) and not loose) or _sealed(t):
+                # or only wall mounts on it, which move to the tile beside (mounted)
+                sys.path.insert(0, HERE)
+                import mounts as MN
+                rest_objs = [o for o in t.objs if not o.path.startswith(KEEP + UNDER_WALL) and MN.side(o) is None
+                             and not o.path.startswith(CAMERA)]
+                hung = [o for o in t.objs if MN.side(o) is not None]
+                cams = [o for o in t.objs if o.path.startswith(CAMERA)]
+                mounted = bool(not rest_objs and (hung or cams) and (not hung or _mounts_off(m, p, dry=True))
+                               and (not cams or _cams_off(m, p, dry=True)))
+                if not _floor(t) or (any(not o.path.startswith(KEEP + UNDER_WALL) for o in t.objs) and not loose
+                                     and not mounted) or _sealed(t):
                     continue
                 if any(_door(m.get(p[0] + dx, p[1] + dy)) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                     continue
@@ -355,15 +673,22 @@ def join_corners(m, log=print):
                 rest = piece - {p}
                 if len(rest) < 6 or not _joined(rest):
                     continue
-                cands.append((-len(piece), p))
+                cands.append((int(mounted), -len(piece), p))
             if not cands:
                 # no bare tile: the piece standing on one of them moves elsewhere in its room (gen/learn/settle._spot:
                 # against a wall, reach kept), then that tile is walled (a chapel corner with a table on it, f31)
                 p = _clear_for_wall(m, floors)
                 if p is None:
+                    # neither floor can be walled (a corridor's bend, a door's front): the plain corner wall opens
+                    # into floor instead, kept when the map then has fewer corner joins (replay r7 of t6 crew 100
+                    # seed 7: two maint runs met only on the diagonal at 132,131 / 133,132, a must "wall joins" fail)
+                    if os.environ.get("FN_KIT2", "0") != "0" and _open_corner(m, (wa, wb), floors):
+                        made += 1
                     continue
-                cands = [(0, p)]
-            p = min(cands)[1]
+                cands = [(0, 0, p)]
+            p = min(cands)[-1]
+            _mounts_off(m, p)
+            _cams_off(m, p)
             t = m.get(*p)
             t.turf = dmm.Atom(ta.tpath if ta.tpath == tb.tpath else "/turf/closed/wall")
             t.objs = [o for o in t.objs if o.path.startswith(UNDER_WALL)]
@@ -775,3 +1100,149 @@ def blind_windows(m, near_cells):
                 m.set(w[0], w[1], dmm.Tile([], dmm.Atom("/turf/closed/wall"), t.area.copy()))
                 n += 1
     return n
+
+
+# areas no closet is cut beside: thick walls there are protection, not filler
+HOLLOW_NOT = ("/area/ai_monitored", "/area/tcommsat", "/area/security/armory", "/area/engine/supermatter",
+              "/area/security/prison", "/area/security/brig", "/area/shuttle", "/area/space", "/area/solar")
+
+
+def _closet_door(m, area, maint, z=1):
+    """The door of a closet cut into wall filler: a maint hatch off maintenance (stock: name "Maintenance", access
+    12); else the room's own airlock type and access, named "<its name> Storage" (the learned door model, asked about
+    a closet off the cargo bay, gave an external "Supply Dock Airlock")."""
+    if maint:
+        return dmm.Atom("/obj/machinery/door/airlock/maintenance", [("name", '"Maintenance"'), ("req_access_txt", '"12"')])
+    from collections import Counter
+    seen = Counter()
+    keep = {}
+    for (x, y, zz), t in m.tiles.items():
+        if zz != z:
+            continue
+        a = next((o for o in t.objs if o.path.startswith("/obj/machinery/door/airlock")), None)
+        if a is None or any(w in a.path for w in ("/external", "/shuttle", "/maintenance", "/hatch", "/vault")):
+            continue
+        if not any((m.get(x + dx, y + dy, z) is not None and m.get(x + dx, y + dy, z).apath == area
+                    and m.get(x + dx, y + dy, z).tpath.startswith("/turf/open"))
+                   for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            continue
+        key = (a.path, a.get("req_access_txt"), a.get("req_one_access_txt"), a.get("name"))
+        seen[key] += 1
+    if not seen:
+        return dmm.Atom("/obj/machinery/door/airlock", [("name", '"Storage Closet"')])
+    path, ra, ro, name = seen.most_common(1)[0][0]
+    nm = (name or '"Storage"').strip('"')
+    vs = [("name", '"%s"' % (nm if "Storage" in nm else nm + " Storage"))]
+    if ra:
+        vs.append(("req_access_txt", ra))
+    if ro:
+        vs.append(("req_one_access_txt", ro))
+    return dmm.Atom(path, vs)
+
+
+def _rwall_door_ok(m, sm, w, dx, dy, doors, hungw, z=1):
+    """compose._door_ok for a reinforced wall tile: bare, walls on both sides along it, no door within one tile."""
+    if sm.cls.get(w) != "W" or w in sm.glass or w in hungw:
+        return False
+    t = m.get(w[0], w[1], z)
+    if t is None or t.objs or not (t.tpath or "").startswith("/turf/closed/wall"):
+        return False
+    if sm.cls.get((w[0] + dy, w[1] + dx)) != "W" or sm.cls.get((w[0] - dy, w[1] - dx)) != "W":
+        return False
+    return not any((w[0] + ex, w[1] + ey) in doors for ex in (-1, 0, 1) for ey in (-1, 0, 1))
+
+
+def hollow_mass(m, log=print, z=1):
+    """Solid wall filler hollowed into closets: each 4-connected piece of 2+ wall tiles whose whole 3x3 is plain wall
+    (the gate's "solid wall filler", stock max 12; crew 80 seed 1 n8 had 22: a 5x4 chunk left between the chapel and
+    crew quarters, crew 120 seed 4 had 17: a strip 3 thick between aft maint and medbay) becomes floor, with a door
+    through one wall to the floor beyond it: a maint hatch and some loot off maintenance, else a door off the room
+    (its area, styled later by doordb.style), and a small light. The ring of wall round it stays. Never out of
+    reinforced wall or beside the areas in HOLLOW_NOT. Returns the doors made."""
+    sys.path.insert(0, HERE)
+    from forge import parse
+    import compose as CP
+    sm = parse.SemanticMap(m, "gen", z)
+    W = {p for p, c in sm.cls.items() if c == "W" and p not in sm.glass
+         and not (m.get(p[0], p[1], z).tpath or "").startswith("/turf/closed/mineral")}
+    core = {p for p in W if all((p[0] + dx, p[1] + dy) in W for dx in (-1, 0, 1) for dy in (-1, 0, 1))}
+    doors = {p for p, c in sm.cls.items() if c == "D"}
+    hungw = set()
+    for (p, side), v in sm.hung.items():
+        dx, dy = {1: (0, 1), 2: (0, -1), 4: (1, 0), 8: (-1, 0)}.get(side, (0, 0))
+        hungw.add((p[0] + dx, p[1] + dy))
+    N4_ = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    made, tiles_n = 0, 0
+    left = set(core)
+    while left:
+        a = left.pop()
+        comp, st = {a}, [a]
+        while st:
+            c = st.pop()
+            for dx, dy in N4_:
+                n = (c[0] + dx, c[1] + dy)
+                if n in left:
+                    left.discard(n)
+                    comp.add(n)
+                    st.append(n)
+        if len(comp) < 2:
+            continue
+        ring = {(c[0] + dx, c[1] + dy) for c in comp for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 2)}
+        if any("r_wall" in (m.get(p[0], p[1], z).tpath or "") for p in comp):
+            continue            # reinforced filler is armour (the ring's reinforced walls stay as they are)
+        if any(sm.cls.get(p) in ("F", "D") and (sm.area.get(p) or "").startswith(HOLLOW_NOT) for p in ring):
+            continue            # (rooms round it: wall tiles often carry /area/space)
+        # a reinforced ring that only parts maint and halls guards nothing: a maint hatch may go through it (t6 crew
+        # 120 seed 4: two 8-tile plain cores ringed by reinforced wall between maint runs, 23 solid tiles against the
+        # stock 12, 2026-12-06)
+        open_ring = os.environ.get("FN_KIT2", "0") != "0" and all(
+            (sm.area.get(p) or "").startswith(("/area/maintenance", "/area/hallway"))
+            for p in ring if sm.cls.get(p) in ("F", "D"))
+        best = None
+        for c in sorted(comp):
+            for dx, dy in N4_:
+                w, q = (c[0] + dx, c[1] + dy), (c[0] + 2 * dx, c[1] + 2 * dy)
+                if w in comp or sm.cls.get(q) != "F":
+                    continue
+                if not CP._door_ok(m, sm, w, dx, dy, doors, hungw, plain=False) and not (
+                        open_ring and sm.group.get(q) == "maint" and _rwall_door_ok(m, sm, w, dx, dy, doors, hungw, z)):
+                    continue
+                tq = m.get(q[0], q[1], z)
+                if tq is None or not tq.tpath.startswith("/turf/open/floor") or any(
+                        o.path.startswith(("/obj/structure", "/obj/machinery")) and not o.path.startswith(
+                            ("/obj/structure/cable", "/obj/structure/disposalpipe", "/obj/machinery/atmospherics",
+                             "/obj/machinery/light", "/obj/machinery/navbeacon")) for o in tq.objs):
+                    continue        # the door's front free (a table there would shut it)
+                g = sm.group.get(q)
+                rank = 0 if g == "maint" else 2 if g == "hall" else 1
+                sc = (rank, w)
+                if best is None or sc < best[0]:
+                    best = (sc, c, w, q, g)
+        if best is None:
+            continue
+        _, c0, w, q, g = best
+        tq = m.get(q[0], q[1], z)
+        maint = g == "maint"
+        turf = "/turf/open/floor/plating" if maint else tq.tpath
+        for p in comp:
+            t = m.get(p[0], p[1], z)
+            t.turf = dmm.Atom(turf)
+            t.area = dmm.Atom(tq.apath)
+            t.objs = [o for o in t.objs if o.path.startswith(UNDER_WALL)]
+        tw = m.get(w[0], w[1], z)
+        tw.turf = dmm.Atom(turf)
+        tw.area = dmm.Atom(tq.apath)
+        tw.objs = [o for o in tw.objs if o.path.startswith(UNDER_WALL)]
+        tw.objs.insert(0, _closet_door(m, tq.apath, maint, z))
+        far = max(sorted(comp), key=lambda p: abs(p[0] - w[0]) + abs(p[1] - w[1]))
+        for s_, (dx, dy) in ((1, (0, 1)), (8, (-1, 0)), (4, (1, 0)), (2, (0, -1))):
+            if (far[0] + dx, far[1] + dy) not in comp and (far[0] + dx, far[1] + dy) != w:
+                m.get(far[0], far[1], z).objs.append(
+                    dmm.Atom("/obj/machinery/light/small", [("dir", str(s_))] if s_ != 2 else []))
+                break
+        if maint:
+            m.get(far[0], far[1], z).objs.append(dmm.Atom("/obj/effect/spawner/lootdrop/maintenance"))
+        made += 1
+        tiles_n += len(comp)
+    log("walls: %d closets hollowed out of solid wall (%d tiles)" % (made, tiles_n))
+    return made
