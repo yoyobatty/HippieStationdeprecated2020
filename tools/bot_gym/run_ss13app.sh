@@ -1,17 +1,19 @@
 #!/bin/bash
 # Bot Gym and Bot Shifts in our own engine (H:\SS13App, ss13_server) instead of BYOND. Same scenarios and results, no dm.exe needed: it
-# compiles the .dme by itself each time it starts (4 s).
+# compiles the .dme by itself (4 s), and only when something changed since the last run.
 # Usage:
 #   tools/bot_gym/run_ss13app.sh gym [name filter|all] [runs per scenario]
 #   tools/bot_gym/run_ss13app.sh shift [shifts] [minutes] [crew]
-# Measured 2026-12-17: the full gym on 8 servers 22 s (BYOND 54 s), a 40 minute shift with 30 bots 2:06 on average (BYOND 4:51).
+# Measured 2026-12-17: the full gym on 8 servers 21 s (BYOND 54 s), a 40 minute shift with 30 bots 1:46 on average (BYOND 4:51).
 #
 # It's for quick tries while you work. The game runs in BYOND, so run the last check before a commit with run_bot_gym.sh.
 # Doesn't work in there: hippie_prof.dll (profiles, census, crash log) and timewarp.dll. --fast does what timewarp does, so "Took 40m of
 # real time (1x)" in a shift's summary is the game's clock. The real time is what this script prints.
 #
 # Environment:
-#   SS13APP=path    another ss13_server.exe. The default is data/ss13app/ss13_server.exe, else the one in H:\SS13App's 32-bit release build
+#   SS13APP=path    another ss13_server.exe. The default is the 64-bit one in data/ss13app/x64, which has 64-bit copies of our DLLs next to it
+#                   (hippie_atmos64.dll and so on). If one of our DLLs got rebuilt after its copy, it takes the 32-bit data/ss13app/ss13_server.exe
+#                   For new copies: cargo build --release --target x86_64-pc-windows-msvc in tools/atmos_engine and the others
 #   JOBS=N          servers at a time (default 8 for the whole gym, 1 for a filter, 6 for shifts)
 #   OUT=dir         where the results go (default data/bot_gym_ss13app, data/logs/shift_ss13app)
 #   DME=file        another .dme
@@ -24,10 +26,16 @@ DME="${DME:-hippiestation.dme}"
 BASE_PORT="${BASE_PORT:-48300}"
 EXTRA="${EXTRA_PARAMS:+&$EXTRA_PARAMS}"
 if [ -z "${SS13APP:-}" ]; then
-	SS13APP=data/ss13app/ss13_server.exe
-	[ -f "$SS13APP" ] || SS13APP=/h/SS13App/build/ninja-x86-release/src/server/ss13_server.exe
+	SS13APP=data/ss13app/x64/ss13_server.exe
+	for lib in atmos dashboard lighting log map path; do
+		if [ ! -f "data/ss13app/x64/hippie_${lib}64.dll" ] || [ "hippie_$lib.dll" -nt "data/ss13app/x64/hippie_${lib}64.dll" ]; then
+			echo "The 64-bit hippie_$lib is missing or older than hippie_$lib.dll, taking the 32-bit engine"
+			SS13APP=data/ss13app/ss13_server.exe
+			break
+		fi
+	done
 fi
-if [ ! -f "$SS13APP" ]; then echo "No $SS13APP. Build it: python tools/build.py --config release --arch x86, in H:\\SS13App"; exit 1; fi
+if [ ! -f "$SS13APP" ]; then echo "No $SS13APP. Build it in H:\\SS13App with data/ss13app/fast_forward.patch on top: python tools/build.py --config release"; exit 1; fi
 if ! "$SS13APP" --help 2>&1 | grep -q -- "--fast"; then echo "$SS13APP has no --fast yet (data/ss13app/fast_forward.patch)"; exit 1; fi
 
 # dk.py only counts dd.exe and UCC.exe, so ask for the slots by hand and give them back at the end
@@ -38,8 +46,10 @@ take_slots() {
 }
 # serve <port> <log> <params>
 serve() {
-	timeout "${LIMIT:-1200}" "$SS13APP" --port "$1" --trusted --fast --times 10 "--params=$3$EXTRA" "$DME" > "$2" 2>&1
+	# The engine keeps the compiled game in its folder in LOCALAPPDATA, 50 MB for each version of the engine
+	LOCALAPPDATA="$KEEP" timeout "${LIMIT:-1200}" "$SS13APP" --port "$1" --trusted --fast --times 10 "--params=$3$EXTRA" "$DME" > "$2" 2>&1
 }
+KEEP="$(cygpath -w "$PWD/data/ss13app")"
 STARTED=$SECONDS
 
 if [ "$MODE" = "gym" ]; then

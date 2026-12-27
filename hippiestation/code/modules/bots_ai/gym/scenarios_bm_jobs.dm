@@ -1941,6 +1941,8 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 	var/next_blow = 0
 	var/hits = 0
 	var/last_health = 5000
+	/// How many shots were fired by the last look
+	var/shots_before = 0
 
 /datum/bot_scenario/mining/bolt_reach_diagonal/setup()
 	..()
@@ -1965,11 +1967,12 @@ GLOBAL_LIST_EMPTY(bot_trouble_drill)
 /datum/bot_scenario/mining/bolt_reach_diagonal/check()
 	if(bot_lost())
 		return BOT_GYM_FAIL
-	// A bolt every second and a half at most, and this looks once a second
+	// A bolt every second and a half at most, and this looks once a second. One fired since the last look can still be flying
 	if(beast.health < last_health)
 		hits++
 		last_health = beast.health
-	var/missed = shots() - hits
+	var/missed = shots_before - hits
+	shots_before = shots()
 	if(missed >= 1)
 		fail_reason = "[missed] shots fell short, [hits] hit, the miner [abs(bot.x - beast.x)] across and [abs(bot.y - beast.y)] up from it"
 		return BOT_GYM_FAIL

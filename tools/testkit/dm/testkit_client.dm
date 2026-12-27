@@ -61,4 +61,6 @@
 /datum/testkit/proc/cmd_client_info(list/a)
 	if(!viewer)
 		return null
-	return list("ckey" = viewer.ckey, "mob" = out(viewer.mob), "view" = viewer.view, "hwmode" = winget(viewer, null, "hwmode"))
+	// map_size: the map pane in pixels; map_drawn: the picture in it (smaller when letterboxed), for cropping a window grab
+	return list("ckey" = viewer.ckey, "mob" = out(viewer.mob), "view" = viewer.view, "hwmode" = winget(viewer, null, "hwmode"),
+		"map_size" = winget(viewer, "mapwindow.map", "size"), "map_drawn" = winget(viewer, "mapwindow.map", "view-size"))

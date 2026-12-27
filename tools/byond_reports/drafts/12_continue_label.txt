@@ -1,0 +1,57 @@
+Title: 516.1690: continue with a label doesn't compile on for and while loops
+Board: Bug Reports
+
+<b>BYOND Version:</b> 516.1690
+<b>Operating System:</b> Windows 11
+<b>Applies to:</b> Dream Maker
+
+<b>Descriptive Problem Summary:</b>
+Since 516.1690, "continue some_label" gives a compile error when the label is on a for or while loop:
+
+label.dm:7:error: continueouter: label must be associated with a loop
+
+The same code compiles and runs fine on 516.1689. I tried for(x in list), for(x in 1 to n), the three-part for, and while. They all fail, even with no second loop inside. A label on a do/while loop still works, and so does "break some_label" on every kind of loop.
+
+I'm guessing it came in with the 1690 fix for labels on while and do/while loops inside a for.
+
+I tried two SS13 codebases and neither one compiles on 1690. One gets 9 of these errors and the other gets 11.
+
+The error also prints "continueouter" without the space.
+
+<b>Numbered Steps to Reproduce Problem:</b>
+1. Compile the code below with 516.1690.
+
+<b>Code Snippet (if applicable) to Reproduce Problem:</b>
+<dm>
+/world/New()
+	..()
+	outer:
+		for(var/i in 1 to 3)
+			for(var/j in 1 to 3)
+				if(j == 2)
+					continue outer
+				world.log << "[i] [j]"
+	world.log << "done"
+	del(src)
+</dm>
+
+<b>Expected Results:</b>
+It compiles and prints 1 1, 2 1, 3 1, done. 516.1689 does this.
+
+<b>Actual Results:</b>
+The compile error above.
+
+<b>Does the problem occur:</b>
+Every time? Or how often? Every time.
+In other games? Yes, in both codebases I tried.
+In other user accounts? Not account related.
+On other computers? Not checked.
+
+<b>When does the problem NOT occur?</b>
+With a do/while loop, or with break instead of continue.
+
+<b>Did the problem NOT occur in any earlier versions? If so, what was the last version that worked?</b>
+516.1689 works.
+
+<b>Workarounds:</b>
+Put the label inside the loop, around its body, and use "break some_label".

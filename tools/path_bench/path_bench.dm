@@ -4,6 +4,7 @@
 //
 // Run:      tools/path_bench/run_path_bench.sh   (SEARCHES=600, SEED=1, LIB=hippie_path; builds its own copy)
 // Results:  data/path_bench/results.txt
+// Census:   EXTRA_PARAMS=census=1 adds, per kind, what is on the tiles DM was still asked about (path_bench_census_lines())
 
 /datum/controller/master/Initialize(delay, init_sss, tgs_prime)
 	if("path-bench" in world.params)
@@ -48,6 +49,7 @@
 				continue
 			var/list/totals = list("searches" = 0, "same" = 0, "different" = 0, "yielded" = 0, "moved" = 0, "found" = 0, "native us" = 0, "dm us" = 0, "opened" = 0)
 			var/list/timing = list("engine us" = 0, "tiles us" = 0, "rounds" = 0, "tiles" = 0, "blocked" = 0, "contents" = 0)
+			var/list/census = world.params["census"] ? list() : null // census=1: turf -> times DM was asked about it
 			var/list/samples = list()
 			for(var/i in 1 to count)
 				var/turf/start = pairs[i * 2 - 1]
@@ -60,6 +62,8 @@
 				var/list/hazard_list = GLOB.bot_hazard_turfs
 				var/list/this_timing = list("engine us" = 0, "tiles us" = 0, "rounds" = 0, "tiles" = 0, "blocked" = 0, "contents" = 0)
 				GLOB.path_engine_timing = this_timing
+				if(census)
+					this_timing["asked"] = census // filled by path_engine_rounds()
 				var/mark = TICK_USAGE_REAL
 				var/list/native = path_engine_search(walker, start, end, kind[3], 250, 0, kind[2], id, null, TRUE, FALSE)
 				var/native_us = TICK_DELTA_TO_MS(TICK_USAGE_REAL - mark) * 1000
@@ -79,7 +83,7 @@
 					totals["yielded"]++
 					continue
 				totals["native us"] += native_us
-				for(var/key in this_timing)
+				for(var/key in timing)
 					timing[key] += this_timing[key]
 				totals["dm us"] += dm_us
 				totals["opened"] += dm_opened
@@ -154,6 +158,8 @@
 			lines += "    engine [round(totals["native us"] / n, 0.1)] us a search, AStar() [round(totals["dm us"] / n, 0.1)] us: [round(totals["dm us"] / max(1, totals["native us"]), 0.01)]x; [round(totals["opened"] / n)] tiles opened a search"
 			lines += "    of the engine's: in the library [round(timing["engine us"] / n, 0.1)] us, telling it about tiles [round(timing["tiles us"] / n, 0.1)] us, [round(timing["rounds"] / n, 0.1)] rounds and [round(timing["tiles"] / n, 0.1)] tiles a search ([round(timing["tiles us"] / max(1, timing["tiles"]), 0.01)] us a tile)"
 			lines += "    tiles asked: [round(timing["blocked"] / max(1, timing["tiles"]) * 100)]% blocked outright, the rest [round(timing["contents"] / max(1, timing["tiles"] - timing["blocked"]), 0.1)] things on them on average"
+			if(census)
+				lines += path_bench_census_lines(census)
 			lines += samples
 	lines += path_engine_stats_lines()
 	fdel("data/path_bench/results.txt")
@@ -161,3 +167,97 @@
 	log_world("PATH BENCH: done")
 	Master.Shutdown()
 	qdel(world)
+
+/// census=1: why DM had to answer for the tiles it was asked about, weighted by how often. Each tile goes under the one thing on it that
+/// is hardest to keep in the station picture (a door before a table). "Bakeable" tiles hold only things whose answer to a bot hangs on
+/// their density and dir alone: the picture could keep their answer too if it heard every density change.
+/proc/path_bench_census_lines(list/census)
+	var/list/asks_by_cause = list()
+	var/list/tiles_by_cause = list()
+	var/list/things_by_cause = list()
+	var/total = 0
+	var/bakeable = 0
+	for(var/turf/T as anything in census)
+		var/asks = census[T]
+		total += asks
+		var/list/found = path_bench_tile_cause(T)
+		var/cause = found[1]
+		asks_by_cause[cause] += asks
+		tiles_by_cause[cause]++
+		things_by_cause[cause] += length(T.contents) * asks
+		if(found[2])
+			bakeable += asks
+	. = list("    census: DM asked [total] times about [length(census)] tiles; [round(bakeable / max(1, total) * 100)]% of the asks were tiles that only hold things answering by density and dir (bakeable)")
+	sortTim(asks_by_cause, /proc/cmp_numeric_dsc, TRUE)
+	for(var/cause in asks_by_cause)
+		. += "      [cause]: [asks_by_cause[cause]] asks ([round(asks_by_cause[cause] / max(1, total) * 100, 0.1)]%) over [tiles_by_cause[cause]] tiles, [round(things_by_cause[cause] / max(1, asks_by_cause[cause]), 0.1)] things on a tile"
+
+/// list(the cause the census files a tile under, whether the tile's answer hangs on density and dir alone)
+/proc/path_bench_tile_cause(turf/T)
+	if(T.density)
+		return list("solid turf (kept: first look or changed)", TRUE)
+	if(GLOB.bot_open_trapdoors[T] || GLOB.bot_field_turfs[T] || GLOB.bot_field_generator_turfs[T])
+		return list("field or trapdoor", FALSE)
+	if(GLOB.bot_hazard_turfs[T])
+		return list("hazard", FALSE)
+	if(istype(T, /turf/open/pool))
+		return list("pool", FALSE)
+	if(GLOB.path_engine_deadly_types[T.type])
+		return list("lava, chasm or transit", FALSE)
+	var/worst
+	var/worst_rank = 0
+	for(var/atom/movable/AM as anything in T)
+		var/cause
+		var/rank // higher is harder to keep: 1 answers by density and dir, 2 changes in ways nothing hears, 3 hangs on who asks
+		if(ismob(AM))
+			var/mob/M = AM
+			if(M.buckled)
+				cause = "somebody seated"
+			else if(istype(M, /mob/living/simple_animal/bot/mulebot))
+				cause = "MULE"
+			else
+				continue
+			rank = 3
+		else if(isobj(AM))
+			var/obj/O = AM
+			if(!O.density && !O.astar_always_asks && GLOB.station_picture_inert[O.type])
+				continue
+			rank = 1
+			if(istype(O, /obj/machinery/door/airlock))
+				cause = "airlock"
+				rank = 3
+			else if(istype(O, /obj/machinery/door/firedoor))
+				cause = "firelock"
+				rank = 3
+			else if(istype(O, /obj/machinery/door/window))
+				cause = "windoor"
+				rank = 3
+			else if(istype(O, /obj/machinery/door))
+				cause = "shutter or blast door"
+				rank = 3
+			else if(O.astar_always_asks)
+				cause = "[O.type] (always asks)"
+				rank = 3
+			else if(istype(O, /obj/structure/window))
+				cause = O.dir == FULLTILE_WINDOW_DIR ? "full window" : "directional window"
+			else if(istype(O, /obj/structure/grille))
+				cause = "grille"
+			else if(istype(O, /obj/structure/table) || istype(O, /obj/structure/rack))
+				cause = "table or rack"
+			else if(istype(O, /obj/structure/closet))
+				cause = "locker or crate"
+				rank = 2 // opens and shuts by setting density, and gets dragged about
+			else if(istype(O, /obj/machinery))
+				cause = O.density ? "dense machine" : "machine, not dense"
+			else if(istype(O, /obj/structure))
+				cause = O.density ? "dense structure" : "structure, not dense"
+			else
+				cause = O.density ? "other dense thing" : "other thing, not dense"
+		else
+			continue
+		if(rank > worst_rank)
+			worst_rank = rank
+			worst = cause
+	if(!worst)
+		return list(istype(T, /turf/open/space) ? "open space (kept: first look or changed)" : "open floor (kept: first look or changed)", TRUE)
+	return list(worst, worst_rank == 1)

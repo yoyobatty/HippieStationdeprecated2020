@@ -445,6 +445,10 @@ GLOBAL_LIST_INIT(path_engine_penalties, path_engine_penalty_types())
 			timing["tiles us"] += TICK_DELTA_TO_MS(TICK_USAGE_REAL - mark) * 1000
 			timing["rounds"]++
 			timing["tiles"] += length(out)
+			var/list/asked = timing["asked"] // tools/path_bench census=1: which tiles DM was asked about, how many times
+			if(asked)
+				for(var/turf/T as anything in out)
+					asked[T]++
 		if(yields)
 			CHECK_TICK
 	return status
