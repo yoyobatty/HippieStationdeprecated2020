@@ -141,8 +141,8 @@
 
 
 /obj/item/reagent_containers/food/snacks/customizable/Destroy()
-	for(. in ingredients)
-		qdel(.)
+	for(var/ingredient in ingredients) // hippie -- a named loop var: the rmd map editor can't parse "." as one
+		qdel(ingredient)
 	return ..()
 
 

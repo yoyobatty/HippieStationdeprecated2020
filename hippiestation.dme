@@ -4372,3 +4372,6 @@
 #include "interface\menu.dm"
 #include "interface\stylesheet.dm"
 // END_INCLUDE
+#ifdef __DEMIR_BAKE__
+#include "hippiestation\code\demir_profile.dm"
+#endif

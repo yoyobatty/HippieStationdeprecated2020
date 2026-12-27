@@ -233,6 +233,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/error_handler/error_handler.dm (world/Error() tells Bot Shift, a code sweep and the round's runtime ledger of each runtime)
 ## code/modules/food_and_drinks/drinks/drinks.dm !Should be modularized. Can be done easily.
 ## code/modules/food_and_drinks/drinks/drinks/drinkingglass.dm
+## code/modules/food_and_drinks/food/customizables.dm (Destroy loops with a named var, not ".": rmd's parser stops on it)
 ## code/modules/food_and_drinks/food/snacks_egg.dm (user, not usr: null when a bot does it)
 ## code/modules/food_and_drinks/food/snacks_meat.dm (a monkey cube asks the monkey cap before a monkey is made)
 ## code/modules/holodeck/computer.dm (floorcheck() keeps the holodeck's turfs in a list instead of reading the area every 2 s)
@@ -290,6 +291,7 @@ The best practice to have while coding is to keep everything modularized, or the
 ## code/modules/mob/living/silicon/pai/pai_shell.dm
 ## code/modules/mob/living/silicon/robot/robot.dm
 ## code/modules/mob/living/simple_animal/bot/bot.dm (scan() shuffles and checks only what's of the type it's after; an EMP'd bot destroyed before it comes back on stays off)
+## code/modules/mob/living/simple_animal/bot/construction.dm (honkbot ping callback with TYPE_PROC_REF, not a ".mob/..." path: rmd's parser stops on it)
 ## code/modules/mob/living/simple_animal/bot/ed209bot.dm (a target somebody else has cuffed isn't stunned again while they're led away)
 ## code/modules/mob/living/simple_animal/bot/medbot.dm
 ## code/modules/mob/living/simple_animal/bot/mulebot.dm (user, not usr: null when a bot does it)
