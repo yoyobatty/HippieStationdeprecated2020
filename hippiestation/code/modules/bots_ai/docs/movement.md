@@ -42,7 +42,9 @@ whole area is the user's: a bot does what a player does with the same tools, at 
   3-6 minutes, as a door it couldn't get past is. In real danger where it stands (bad air, fire, choking) it goes on through and takes the
   stun.
 - **Hands.** Every click comes a beat after the last (`human_pause()`, `hand_beat()`), a tool is drawn into the active hand before it is
-  used (`ready_in_hand()`), and between jobs what is in the hands goes back in the bag or on the belt (`tidy_hands()`). Something set
+  used (`ready_in_hand()`), and between jobs what is in the hands goes back in the bag or on the belt (`tidy_hands()`). What fits nowhere and
+  isn't worth carrying is left behind (`leaves_behind()`, `bot_human.dm`): a backpack water tank, and the RPED once it's in its own
+  department with no round on. Something set
   down "for a moment" is gone back for, unless it can't be reached. Something another person picks up during its reach, or takes out
   of its hand while it goes to put it on, is theirs: never taken out of their hands or put on from there (`on_another()`). Its own ID card, taken out of the PDA for a machine, is put back in the PDA
   (`card_back_in_pda()`), where a door reads it, not in the bag. A route search (`can_path_through_space()` and its like) only

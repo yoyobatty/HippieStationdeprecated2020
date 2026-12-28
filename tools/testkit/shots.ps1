@@ -1,7 +1,7 @@
 # Pictures of a DreamSeeker's game window by PrintWindow, one every EveryMs, until StopFile turns up: shots.ps1 <pid> <folder> <everyMs> <stopFile>
 # Used by tools/testkit/film_bot.py --gym. shot.ps1 starts a new PowerShell for each picture, about one a second at best, too slow
 # for a boss fight. This one stays up and writes frame_NNNNN.png plus times.txt (frame number and Unix ms) in the folder.
-param([int]$ClientPid, [string]$Folder, [int]$EveryMs, [string]$StopFile, [int]$MaxFrames = 20000)
+param([int]$ClientPid, [string]$Folder, [int]$EveryMs, [string]$StopFile, [int]$MaxFrames = 20000, [switch]$WholeWindow)
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System;
@@ -12,9 +12,13 @@ public class TkShots {
 	[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
 	[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
 	[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+	[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 	[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
 }
 "@
+# With the display scaled (125%), the window's size comes back too small and the right and bottom are cut off. Off by default: film_bot.py's
+# crops were measured on the cut picture.
+if ($WholeWindow) { [TkShots]::SetProcessDPIAware() | Out-Null }
 $p = Get-Process -Id $ClientPid -ErrorAction SilentlyContinue
 if (-not $p -or $p.MainWindowHandle -eq 0) { Write-Output "error: no window for pid $ClientPid"; exit 1 }
 $h = $p.MainWindowHandle

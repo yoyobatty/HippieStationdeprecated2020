@@ -172,7 +172,99 @@
 	if(!patient_needs_treatment(owner) || bot_shuttle_boarding()) //the shuttle's got a first aid kit: Medbay's a walk away from it
 		return FALSE
 	maybe_call_medic() //bot_requests.dm - and sets off for Medbay regardless: whichever of them gets there first
-	return assign_goal(new /datum/bot_goal/seek_medbay_healing())
+	return assign_goal(new /datum/bot_goal/seek_medbay_healing()) || try_wait_in_medbay()
+
+/// How hurt (health against max) somebody has to be to go and wait in Medbay with no sleeper free
+#define BOT_WAIT_IN_MEDBAY_HURT 0.5
+/// How long they wait there to be seen
+#define BOT_MEDBAY_WAIT (2 MINUTES)
+/// How long before they'd go and wait again, whether or not anybody came
+#define BOT_MEDBAY_WAIT_AGAIN (6 MINUTES)
+/// How long before it sets off again, having found no way there or been called away on it
+#define BOT_MEDBAY_NO_WAY_AGAIN (1 MINUTES)
+/// How often somebody waiting looks for a sleeper that's come free
+#define BOT_MEDBAY_WAIT_LOOK (15 SECONDS)
+
+/datum/bot_brain
+	/// When it would next go and wait in Medbay to be seen (try_wait_in_medbay())
+	var/next_medbay_wait = 0
+
+/// Badly hurt, nothing to treat it with and no sleeper it can get into: to Medbay on foot, to wait where the doctors are. It went back to
+/// work instead: 87 of the crew in 72 rampage shifts, 51 of them never seen to, and an engineer on 2 health filmed fetching a flash, a
+/// burger and a drink until it collapsed (tools/testkit/film_action.py, 2026-12-27). A doctor knows of anybody hurt in Medbay
+/// (knows_of_casualty()). The medics are there already.
+/datum/bot_brain/proc/try_wait_in_medbay()
+	if(world.time < next_medbay_wait || owner.health > owner.maxHealth * BOT_WAIT_IN_MEDBAY_HURT || is_medical_job() || gone_loud() || on_lavaland())
+		return FALSE
+	// The long rest only starts once it's there (wait_to_be_seen/hurt start()). Started on setting off, somebody called away on the way, or who
+	// gave up on it, went back to work for six minutes as if they'd been (batch run_suits, 2026-12-27).
+	next_medbay_wait = world.time + BOT_MEDBAY_NO_WAY_AGAIN
+	var/turf/spot = medbay_drop_spot() //goals/security_medevac.dm
+	if(spot && assign_goal(new /datum/bot_goal/see_a_doctor/hurt(spot)))
+		return TRUE
+	bot_log(src, "at [round(owner.health)] health, and [spot ? "couldn't set off to wait in Medbay at [bot_coord(spot)]" : "no way into Medbay to wait"]")
+	return FALSE
+
+/// Hurt rather than ill (goals/sabotage_virus.dm): waits to be patched up, or for a sleeper to come free.
+/datum/bot_goal/see_a_doctor/hurt
+	doing = "going to Medbay to get patched up"
+
+/datum/bot_goal/see_a_doctor/hurt/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target) || !bot.patient_needs_treatment(bot.owner))
+		target = null
+
+/// Off to Medbay from a fight, the blows on the way don't turn it round to it (bot_brain.dm)
+/datum/bot_goal/see_a_doctor/hurt/fights_it_itself(datum/bot_brain/bot, mob/living/user)
+	return target && bot.keeps_running_from(user)
+
+/datum/bot_goal/see_a_doctor/hurt/get_strategies(datum/bot_brain/bot)
+	var/datum/bot_strategy/case_work/S = new
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/wait_to_be_seen/hurt())
+	return list(S)
+
+/// A sleeper's come free, or there's still something the doctor left: straight on to it
+/datum/bot_goal/see_a_doctor/hurt/on_success(datum/bot_brain/bot)
+	bot.continue_self_heal_round()
+
+/datum/bot_step/paced/wait_to_be_seen/hurt
+	max_clicks = 80
+	var/next_look = 0
+
+/datum/bot_step/paced/wait_to_be_seen/hurt/start(datum/bot_brain/bot)
+	ends_at = world.time + BOT_MEDBAY_WAIT
+	bot.next_medbay_wait = world.time + BOT_MEDBAY_WAIT_AGAIN
+	next_look = world.time + BOT_MEDBAY_WAIT_LOOK
+	if(!bot.gym_scripted)
+		bot_say(bot.owner, pick("Can somebody patch me up?", "I need a doctor over here.", "Anybody in? I'm hurt pretty bad."))
+	bot_log(bot, "hurt, at [round(bot.owner.health)] health: here to be seen")
+	bot_tally("went to be seen, hurt")
+	// Over the radio as well, whatever it called for before it got here: in 18 of 22 waits nobody came, and none of them had said a word on
+	// the radio from there (batch run_engfix, 2026-12-27).
+	if(!bot.is_medical_job())
+		bot.next_call_time = 0
+		bot.call_for(/datum/bot_request_kind/medical, pick("I'm hurt and waiting in [get_area_name(bot.owner, TRUE)], can a doctor come?", "Medic to [get_area_name(bot.owner, TRUE)], please. I'm hurt pretty bad."))
+	return TRUE
+
+/// Stands about until it's been treated, a sleeper's free, or the wait's up.
+/datum/bot_step/paced/wait_to_be_seen/hurt/do_click(datum/bot_brain/bot)
+	if(world.time > ends_at || !bot.patient_needs_treatment(bot.owner) || bot_healing_in_blood(bot.owner))
+		return FALSE
+	if(world.time >= next_look)
+		next_look = world.time + BOT_MEDBAY_WAIT_LOOK
+		var/atom/M = bot.find_reachable_healing_machine(bot.owner, TRUE)
+		if(M && !(istype(M, /obj/machinery/sleeper) && !bot_sleeper_dose_for(M, bot.owner, outside = TRUE)))
+			bot_log(bot, "[M] has come free")
+			return FALSE
+	bot.hold_still_for(3 SECONDS)
+	bot.idle_fidget()
+	wait_for = 20
+	return TRUE
+
+#undef BOT_WAIT_IN_MEDBAY_HURT
+#undef BOT_MEDBAY_WAIT
+#undef BOT_MEDBAY_WAIT_AGAIN
+#undef BOT_MEDBAY_NO_WAY_AGAIN
+#undef BOT_MEDBAY_WAIT_LOOK
 
 /datum/bot_brain
 	/// When it got out of a sleeper that had nothing more for it, and a minute. It climbed straight back in otherwise.
@@ -200,6 +292,10 @@
 		return
 	target = bot.owner
 	machine_target = M
+
+/// Off to a sleeper from a fight, the blows on the way don't turn it round to it (bot_brain.dm)
+/datum/bot_goal/seek_medbay_healing/fights_it_itself(datum/bot_brain/bot, mob/living/user)
+	return target && bot.keeps_running_from(user)
 
 /datum/bot_goal/seek_medbay_healing/get_strategies(datum/bot_brain/bot)
 	return list(new /datum/bot_strategy/self_admit(machine_target))

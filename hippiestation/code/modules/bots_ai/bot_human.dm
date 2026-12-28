@@ -334,6 +334,14 @@
 	// the rest of the shift, a CMO's for a quarter of it (Bot Shift night8).
 	if(istype(I, /obj/item/reagent_containers/glass/bowl))
 		return TRUE
+	// A backpack water tank is worn or it's no use, and the back has the bag on it. The atmospherics lockers' firefighter tank went round in
+	// a hand from the first minute to the last (Bot Shift night_base: seven technicians, the thing held second longest in the batch).
+	if(istype(I, /obj/item/watertank))
+		return TRUE
+	// The RPED fits no bag. Between rounds it lies in the department, where the next one of its people to want it finds it (find_rped()).
+	// Kept for being a storage item, it was the thing held longest of all in the same batch, by ten bots for most of a shift each.
+	if(istype(I, /obj/item/storage/part_replacer))
+		return !length(upgrade_round) && I.w_class > WEIGHT_CLASS_NORMAL && (is_science_job() ? in_science(owner) : is_my_department(get_area(owner)))
 	if(worth_going_back_for(I) || bot_keeps_in_hand(I) || traitor_keeps_hold_of(I) || istype(I, /obj/item/storage) || I.reagents?.total_volume)
 		return FALSE
 	// Nor what came out of a necropolis chest. A miner set the champion's hardsuit it had just taken out of one down on the floor, the bag being

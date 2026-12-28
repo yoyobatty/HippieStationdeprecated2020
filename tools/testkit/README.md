@@ -39,6 +39,12 @@ That gives 57 `ss_*` tools.
 - `dm/testkit_ui.dm`: `ui_data`/`ui_act` through a stub tgui, `verb`, `admin`, the `perf` commands, `fuzz_ui`, `fuzz_use` and
   `stall`.
 - `dm/testkit_client.dm`: the real-client lane. Preferences are never saved, because the client can log in as your own key.
+- `film_bot.py`: films one bot, a gym scenario or a boss hunt with the real client. `film_strip.py` makes readable strips of it.
+- `film_action.py`: films a whole Bot Shift's trouble. The camera cuts to whichever traitor is fighting (`--watch fights`), to
+  whoever is down (`casualties`) or to the engine once it's been sabotaged (`engine`), and every crew death on camera gets a
+  strip of the ten seconds before it. `--dmb` films another build, for before and after. A film shows what bots do wrong, not
+  how often: count it in a batch's logs before calling it the cause (an officer stood by at two killings on the first film,
+  and at 4 to 24 of 327 in the batches).
 - `ui_scan.py`: reads every type's `ui_act()` actions, param keys and tested strings from the DM source, for `fuzz_ui`.
 
 ## Traps

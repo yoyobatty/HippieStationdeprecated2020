@@ -15,7 +15,7 @@
 //
 // Entry points: /datum/bot_duty/supermatter (a Station Engineer or the Chief Engineer, every 10-25 s while idle, on a level with a crystal and no
 // particle accelerator) assigns /datum/bot_goal/setup_supermatter for whatever next_sm_job() says is first on the guide's list;
-// /datum/bot_duty/crystal_emergency (urgent, interrupts) does the same for a crystal in trouble (the emitters off, the chamber purged). on_success
+// /datum/bot_duty/crystal_emergency (urgent, interrupts) does the same for a crystal in trouble (the emitters off, the loop back on). on_success
 // chains the next job at once (continue_supermatter_round()). A part that can't be done rests that engineer 1-2 minutes, and longer each time it fails (on_give_up()).
 
 /// How far from the crystal its pipes and machinery go. Atmospherics next door stays out of it.
@@ -30,10 +30,10 @@
 #define BOT_SM_HAUL_REACH 45
 /// How far off a failing crystal an engineer is still called from, not one out exploring a ruin 180 tiles away.
 #define BOT_SM_EMERGENCY_REACH 60
-/// How long after the chamber is cycled it isn't cycled again.
-#define BOT_SM_PURGE_REST (90 SECONDS)
-/// The gas round a failing crystal that's worth purging: it takes damage over ~313 K, and a purge that cold would do nothing.
-#define BOT_SM_PURGE_FROM_K 500
+/// The air alarm modes that shut the vents: panic siphon, cycle, off and siphon (AALARM_MODE_*, undef'd at the end of airalarm.dm)
+#define BOT_SM_VENTS_SHUT list(3, 4, 5, 7)
+/// The radiation armour from which a hardsuit will do for saving the crystal
+#define BOT_SM_HARDSUIT_RADS 75
 /// How much further than the crystal's own reach a tank dispenser is looked for.
 #define BOT_SM_DISPENSER_EXTRA 10
 /// The crystal's power from which it counts as lit, the emitters' work (it sits at 1 to 10 from roundstart).
@@ -95,7 +95,7 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 	// In trouble, not only failing: the loop switched off is the first anybody knows of it, and its pumps are the part in the radiation that
 	// matters most (fin1205c run10: three of four engineers set off for the emitters, which weren't even firing, and the pumps waited for
 	// whoever was left).
-	return !is_failed_engine_part(A) && !taken_by_another(A) && (!bot_in_crystal_rads(A) || bot_rad_suited(owner) || (sm_crystal_in_trouble(station_crystal()) && find_rad_suit()))
+	return !is_failed_engine_part(A) && !taken_by_another(A) && (!bot_in_crystal_rads(A) || bot_rad_suited(owner) || goes_in_hardsuit(A) || (sm_crystal_in_trouble(station_crystal()) && find_rad_suit()))
 
 /// The station's crystal losing integrity, as the supermatter monitor shows it.
 /datum/bot_brain/proc/sm_crystal_failing()
@@ -188,6 +188,8 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 /// Whether the chamber's vents and scrubbers are as step 3 wants them, going by what its air alarm shows.
 /datum/bot_brain/proc/sm_chamber_air_set(obj/machinery/power/supermatter_crystal/S)
 	var/area/chamber = get_area(S)
+	if(sm_vents_shut_off(S))
+		return FALSE
 	for(var/id_tag in chamber.air_scrub_names)
 		var/list/scrubber = chamber.air_scrub_info[id_tag]
 		if(!scrubber || scrubber["scrubbing"] || !scrubber["widenet"])
@@ -297,27 +299,34 @@ GLOBAL_LIST_INIT(bot_sm_loop_pumps, list(
 	var/total = air?.total_moles()
 	return total >= BOT_SM_COOLANT_MIN_MOLES && air.moles[/datum/gas/nitrogen] / total < BOT_SM_COOLANT_LOW
 
-/// When somebody last set the chamber's air alarm cycling for a failing crystal.
-GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
+/datum/bot_brain
+	/// Until when its hardsuit will do in the crystal's radiation (goes_in_hardsuit(), bot_rad_suited())
+	var/hardsuit_in_rads_until = 0
 
-/// The gas round the crystal, as hot as its air alarm reads it.
-/datum/bot_brain/proc/sm_chamber_temperature(obj/machinery/power/supermatter_crystal/S)
-	var/turf/T = get_turf(S)
-	var/datum/gas_mixture/air = T?.return_air()
-	return air ? air.return_temperature() : 0
+/// A hardsuit that keeps out most of a dose: the engineering one's 75 armour, not the atmospheric one's 25.
+/proc/bot_rad_hardsuit(obj/item/clothing/suit/space/hardsuit/suit)
+	return istype(suit) && suit.armor.getRating("rad") >= BOT_SM_HARDSUIT_RADS
 
-/// A failing crystal in its own hot gas (the user's ruling, 2026-11-07: build the purge): the chamber's air alarm to "Cycle - Siphons air
-/// before replacing", the hot gas out and the loop's cold gas in after it. The crystal takes damage while the gas round it is over
-/// ~313 K and mends under it; in next to no gas it only wears by its power, which falls with the emitters off. Engineers put a sabotaged
-/// loop back within seconds and switched the emitters off, and the crystal still went: its chamber was at 4,800 K and stayed hot.
-/datum/bot_brain/proc/sm_chamber_to_purge(obj/machinery/power/supermatter_crystal/S)
-	if(!sm_crystal_failing() || world.time < GLOB.bot_sm_purged_at + BOT_SM_PURGE_REST || sm_chamber_temperature(S) < BOT_SM_PURGE_FROM_K)
-		return null
+/// Whether it goes in to a crystal in trouble in the hardsuit it has on, not a radiation suit: this part's in bad air, or it has got nowhere
+/// with the part already. Only one of the two suits goes on at a time. In a radiation suit its routes keep out of rooms it's had to
+/// leave for want of air (path_crosses_bad_air()), in a hardsuit out of the radiation. Batch run_engfix, 2026-12-27: 26 of the engineers' 44
+/// give-ups on the crystal were "no path" in a radiation suit just put on, 3 were in a hardsuit. In run14 one changed suits again and again
+/// with the loop off until the crystal exploded.
+/datum/bot_brain/proc/goes_in_hardsuit(atom/part)
+	return part && bot_rad_hardsuit(owner.wear_suit) && (in_bad_air(part) || LAZYACCESS(sm_part_fails, REF(part))) && sm_crystal_in_trouble(station_crystal()) && is_eva_ready()
+
+/// The chamber's vents shut off at its air alarm: a siphon or a cycle, a saboteur's or a well-meaning engineer's. Engineers used to set
+/// "Cycle - Siphons air before replacing" themselves for a failing crystal, to get the hot gas out (the user's ruling, 2026-11-07), and it
+/// did the opposite: the scrubbers stop at 50 atmospheres, which gas at 10,000 K is at once, so the cycle never ended and the vents stayed
+/// shut with the loop's cold nitrogen piling up behind them. No crystal that got to its emergency point was ever saved (0 of 17).
+/// The same 20 seconds without pumps, everything put back after it: 16% integrity and falling at four minutes with the cycle, 69% and
+/// levelling off without (MetaStation, the engineers taken out of it, 2026-12-27). The user's ruling since, 2026-12-27: keep the purge out.
+/datum/bot_brain/proc/sm_vents_shut_off(obj/machinery/power/supermatter_crystal/S)
 	var/area/chamber = get_area(S)
 	for(var/obj/machinery/airalarm/A as anything in bot_instances_of(/obj/machinery/airalarm))
-		if(A.z == S.z && get_area(A) == chamber && A.mode != 4 && sm_part_free(A)) //AALARM_MODE_REPLACEMENT
-			return A
-	return null
+		if(A.z == S.z && get_area(A) == chamber && (A.mode in BOT_SM_VENTS_SHUT))
+			return TRUE
+	return FALSE
 
 /// The next job on the list, in the guide's order, or null if there's nothing left.
 /datum/bot_brain/proc/next_sm_job(obj/machinery/power/supermatter_crystal/S)
@@ -336,8 +345,7 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 	// what's taken the crystal sits in a vacuum, which wears it down lit or not. Delta lost half its integrity like that.
 	if(!sm_nitrogen_on_loop(S))
 		return null
-	// The purge after the loop's back: its scrubbers empty into the loop, and with the pumps off nothing moves.
-	. = sm_pump_to_set(S) || sm_bypass_to_shut(S) || sm_filter_to_set(S) || sm_chamber_to_purge(S) || sm_alarm_to_set(S)
+	. = sm_pump_to_set(S) || sm_bypass_to_shut(S) || sm_filter_to_set(S) || sm_alarm_to_set(S)
 	if(.)
 		return
 	if(sm_collector_to_load(S))
@@ -547,17 +555,10 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 	if(istype(A, /obj/machinery/airalarm))
 		var/obj/machinery/airalarm/alarm = A
 		var/area/chamber = get_area(alarm)
-		var/obj/machinery/power/supermatter_crystal/crystal = bot.station_crystal()
-		if(crystal && bot.sm_chamber_to_purge(crystal) == alarm)
-			bot.telemetry_ui_action(alarm, "cycle - siphons air before replacing")
-			alarm.mode = 4 //AALARM_MODE_REPLACEMENT: everything out, then it refills and goes back to scrubbing by itself
+		if(alarm.mode in BOT_SM_VENTS_SHUT)
+			alarm.mode = 1 //AALARM_MODE_SCRUBBING
 			alarm.apply_mode(bot.owner)
-			GLOB.bot_sm_purged_at = world.time
-			bot_log(bot, "set [alarm] cycling: the crystal's in [round(bot.sm_chamber_temperature(crystal))] K gas")
-			bot_tally("crystal chamber purged")
-			if(!bot.gym_scripted)
-				bot_say(bot.owner, ":e Purging the chamber, the crystal's cooking in its own gas.")
-			return GOAL_STEP_SUCCESS
+			bot_log(bot, "opened the vents in [chamber] again")
 		bot.telemetry_ui_action(alarm, "siphon the chamber, vent limits off")
 		for(var/id_tag in chamber.air_scrub_names)
 			alarm.send_signal(id_tag, list("scrubbing" = 0), bot.owner)
@@ -627,8 +628,8 @@ GLOBAL_VAR_INIT(bot_sm_purged_at, 0)
 #undef BOT_SM_RETRY_MAX
 #undef BOT_SM_RETRY_STEPS
 #undef BOT_SM_EMERGENCY_REACH
-#undef BOT_SM_PURGE_REST
-#undef BOT_SM_PURGE_FROM_K
+#undef BOT_SM_VENTS_SHUT
+#undef BOT_SM_HARDSUIT_RADS
 #undef BOT_SM_DISPENSER_EXTRA
 #undef BOT_SM_LIT_POWER
 #undef BOT_SM_LOOP_PUMPS_NEEDED

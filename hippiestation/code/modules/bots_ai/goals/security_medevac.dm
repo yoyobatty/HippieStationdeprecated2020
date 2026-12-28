@@ -32,6 +32,9 @@
 /// A bit of floor in Medbay's lobby, or failing that its central room, to leave somebody for a doctor: by doors this bot's ID opens.
 /// The nearest first: none of the maps here has a lobby area, and the near side of Medbay Central is where its public entrance is,
 /// where the far side is behind doors only Medical opens (picked at random, three tries out of four found no way there).
+/// The nearest it can get to, by one flood of everywhere its doors let it walk. The four nearest as the crow flies were tried instead, and
+/// were behind Medbay's own doors: an engineer stood at 40 places about Hippie Station was found a spot from 8, where 36 had a way in (Box 25
+/// of 36, Meta 30 of 37; 2026-12-27).
 /datum/bot_brain/proc/medbay_drop_spot()
 	if(gym_medbay_spot)
 		return gym_medbay_spot
@@ -43,6 +46,15 @@
 		for(var/turf/open/floor/T in A)
 			if(T.z == owner.z && !is_blocked_turf(T, TRUE) && !(locate(/obj/machinery/door) in T))
 				spots[T] = get_dist(owner, T)
+		if(!length(spots))
+			continue
+		var/tailgating = pathing_no_tailgating
+		pathing_no_tailgating = !is_shut_in() //as can_walk_lawfully_to() has it
+		var/region = bot_flood_reachable(owner, get_turf(owner), /turf/proc/bot_reachable_strict, route_card(), !can_path_through_space())
+		pathing_no_tailgating = tailgating
+		for(var/turf/T as anything in spots)
+			if(path_region_has(region, T) == 0) //a flood too big to keep, or gone stale, rules nothing out
+				spots -= T
 		for(var/tries in 1 to 4)
 			var/turf/nearest
 			for(var/turf/T as anything in spots)

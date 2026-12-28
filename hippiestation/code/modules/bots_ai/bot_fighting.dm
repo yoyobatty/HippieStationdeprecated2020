@@ -13,6 +13,8 @@
 
 /// Force at which something in somebody's hand is a reason to run from them.
 #define BOT_FIGHT_DANGEROUS_FORCE 15
+/// Somebody it's running from this near at the end of the run is still after it.
+#define BOT_CHASER_CLOSE 7
 /// How far from a live tank bomb (a transfer valve) and from a live grenade is out of what it'll blow (bot_blast_radius())
 #define BOT_TANK_BOMB_RADIUS 22
 #define BOT_GRENADE_RADIUS 7
@@ -815,6 +817,8 @@
 /// Running from a beast of Lavaland, its blows on the way are what the run is getting away from, not a fight to turn and take: a miner off
 /// over the open ground from two goliaths turned to fight at the first blow, a tile out of its pocket, and they beat it down there (gym)
 /datum/bot_goal/run_from/fights_it_itself(datum/bot_brain/bot, mob/living/user)
+	if(target && bot.keeps_running_from(user)) //bot_brain.dm
+		return TRUE
 	var/atom/foe = foe_ref?.resolve()
 	// A boss the same. A miner running from the blood-drunk miner turned and swung its pickaxe at it at the first bolt, a tenth of a second
 	// into the run, and was cut down (Bot Shift night9 run1, Kit Brannigan).
@@ -952,6 +956,12 @@
 	var/mob/living/simple_animal/hostile/megafauna/boss = foe_ref?.resolve()
 	if(istype(boss) && bot.boss_after_me() == boss && !istype(bot.suspended_goal, /datum/bot_goal/megafauna_hunt))
 		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, run_from), boss, "the [boss.name]'s still after me"), TRUE)
+		return
+	// Somebody it ran from a fight with, come after it: on again, not a stop for them to catch up at (keeps_running_from(), bot_brain.dm). A
+	// run is some eleven tiles, and it turned to fight at the end of it with them a step behind (gym night1227, chased).
+	var/mob/living/carbon/human/chaser = foe_ref?.resolve()
+	if(istype(chaser) && chaser.stat == CONSCIOUS && bot.ran_from?.resolve() == chaser && world.time < bot.next_run_for_it && get_dist(bot.owner, chaser) <= BOT_CHASER_CLOSE)
+		bot.continue_goal_chain(CALLBACK(bot, TYPE_PROC_REF(/datum/bot_brain, run_from), chaser, "[chaser]'s still after me"), TRUE)
 
 /datum/bot_goal/run_from/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/run_from/S = new
@@ -1183,6 +1193,7 @@ GLOBAL_LIST_EMPTY(bot_bomber_warned)
 	return assign_goal(new /datum/bot_goal/run_from(foe))
 
 #undef BOT_FIGHT_DANGEROUS_FORCE
+#undef BOT_CHASER_CLOSE
 #undef BOT_TANK_BOMB_RADIUS
 #undef BOT_GRENADE_RADIUS
 #undef BOT_KEEP_CLEAR_FUSE_WAIT

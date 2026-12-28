@@ -34,6 +34,8 @@
 #define BOT_TRAITOR_PARK_STEPS 5
 /// How long a steal objective is left after what it took turned out to be the wrong one of them (a tank that isn't full of plasma).
 #define BOT_TRAITOR_WRONG_ITEM_PARK (5 MINUTES)
+/// How long it leaves a theft it knows of none to take for
+#define BOT_TRAITOR_NONE_KNOWN_PARK (30 SECONDS)
 /// The most witnesses it will put up with for a try, however many tries have come to nothing (witnesses_it_can_stand()), and how many more
 /// with no shuttle called: a round runs out and so does its patience.
 #define BOT_TRAITOR_MAX_WITNESSES 3
@@ -134,7 +136,12 @@
 		var/datum/bot_goal/traitor_steal/loose = new(S)
 		loose.resolve_target(src)
 		if(!loose.target)
-			return plasma_fill_goal(S) || steal_from_carrier(S) || loose //nothing lying about: a plasma tank to fill (goals/anomalies.dm), or somebody who has it on them
+			var/other_way = plasma_fill_goal(S) || steal_from_carrier(S) //nothing lying about: a plasma tank to fill (goals/anomalies.dm), or somebody who has it on them
+			// None it knows of: looked for again in half a minute. Gone loud it asks every three seconds, and two traitors shut in the Brig
+			// looked through every such item on the station 824 times in one shift (Bot Shift night_base run7).
+			if(!other_way)
+				LAZYSET(objectives_parked, O, world.time + BOT_TRAITOR_NONE_KNOWN_PARK)
+			return other_way
 		return loose
 	if(istype(O, /datum/objective/assassinate) || istype(O, /datum/objective/maroon))
 		if(plays_robust())
@@ -975,6 +982,7 @@ GLOBAL_LIST_INIT(bot_steal_carriers, list(
 #undef BOT_STALK_TIME
 #undef BOT_TRAITOR_PARK_STEPS
 #undef BOT_TRAITOR_WRONG_ITEM_PARK
+#undef BOT_TRAITOR_NONE_KNOWN_PARK
 #undef BOT_TRAITOR_MAX_WITNESSES
 #undef BOT_TRAITOR_WITNESSES_NO_SHUTTLE
 #undef BOT_STALK_LOOK_GAP

@@ -12,6 +12,9 @@ Reviewed 2026-12-01 (bm5, branch `bm5/medical`). Plain English first, the code n
   in crit calls them in for Medical, as they do the dead (`call_in_downed()`, `bot_playstyles.dm`).
 - **Anybody badly hurt mid-job** (under half health, by `patient_needs_treatment()`) breaks the job off to see to itself (`mind_injuries()`,
   `goals/self_heal.dm`): the wander loop's own look only comes between jobs.
+  With nothing to treat itself with and no sleeper or cryo tube it can get into, it walks to Medbay and waits up to two minutes for a
+  doctor or a free sleeper (`try_wait_in_medbay()`), then not again for six minutes from when it got there. It radios for a
+  doctor on arrival. The medics themselves don't.
 - **The Chemist** makes the medicine for Medbay's smart fridge, what a doctor or a crew member asked for, a few things for itself (heals,
   and by playstyle knockouts, lethals and grenades), and whatever Botany or a saboteur's plan calls for. A doctor only does that when there is no chemist aboard.
 - **A chemist works the way a player does:** an empty beaker (from its bag, a box on the table, the techfab, or a dirty one rinsed out at the

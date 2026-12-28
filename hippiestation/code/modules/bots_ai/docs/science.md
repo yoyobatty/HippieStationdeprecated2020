@@ -78,7 +78,8 @@ first, a lazy one says "come and do it yourself" and lets the asker in.
 - **Bench** (`rnd_bench.dm`): shut an open panel, sync the console, stock the lathe, print an RPED, collect prints, plan a round of
   up to 8 machines, print what it needs, fit nearest first. Each machine is `take_rped`, `move_to`, then three clicks
   (screwdriver, RPED, screwdriver). The RPED is one per department at a time (`department_rped_in_use()`), carried in a hand, and
-  left on the table at the end.
+  left on the table at the end, or wherever in the department its holder is once there's no round on (`leaves_behind()`). What's in the
+  other hand and has no room in the bag goes down before the round, not the RPED at each machine.
 - **Experimentor** (`experimentor.dm`): `carry_subject` takes up to 3 different parts lying within 8 tiles of each other (the first
   goes in the bag), the paced step loads each, runs up to 3 of the 6 tests, ejects it, loads the next; then the machine is left alone
   for 6 minutes. A strange object only ever has the "discover" test.

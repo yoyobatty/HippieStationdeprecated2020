@@ -174,9 +174,12 @@ GLOBAL_VAR_INIT(bot_hazards_refresh_at, 0)
 
 /// Dressed for radiation: the radiation suit. Not the engineering hardsuit: its armour takes three quarters of a dose off its wearer, but
 /// what they've got on comes out contaminated all the same. Engineers going back in to reload the collectors at 1500 power carried it out
-/// on their suits, and Medbay, treating them, was where Box's crew died of radiation, 4 to 15 a shift.
+/// on their suits, and Medbay, treating them, was where Box's crew died of radiation, 4 to 15 a shift. Only to save a crystal in bad air
+/// does it do (goes_in_hardsuit(), goals/setup_supermatter.dm).
 /proc/bot_rad_suited(mob/living/carbon/human/H)
-	return istype(H.wear_suit, /obj/item/clothing/suit/radiation)
+	if(istype(H.wear_suit, /obj/item/clothing/suit/radiation))
+		return TRUE
+	return H.bot_brain && world.time < H.bot_brain.hardsuit_in_rads_until && bot_rad_hardsuit(H.wear_suit)
 
 /// Whether the station's crystal is running hard enough to have radiation round it that the routes keep out of.
 /proc/bot_crystal_rads_out()

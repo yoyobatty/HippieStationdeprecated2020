@@ -35,7 +35,7 @@ rulings (`project_bot_playstyles.md`).
 | --- | --- |
 | `engineering_projects.dm` | The upkeep duties: APCs, wrecked machines, pipes, floors, cameras, door and firelock frames, telecomms, fire alarms, the wiring walk |
 | `setup_tesla_engine.dm` | The tesla engine's checklist (accelerator, emitters, coils, rods, field generators, SMES), and the stray singularity generator |
-| `setup_supermatter.dm` | Starting the supermatter in the guide's order, and answering a crystal in trouble (emitters off, chamber purged) |
+| `setup_supermatter.dm` | Starting the supermatter in the guide's order, and answering a crystal in trouble (emitters off, the loop back on, the vents open) |
 | `setup_atmospherics.dm` | The Atmospherics pumps kept in the state the air loop wants |
 | `atmos_reair.dm` | Bringing a canister of air to a room whose hole has just been shut |
 | `repair_damage.dm` | Windows, walls (and reinforcing them), the way in behind a door, the blue alert, the gravity generator |
@@ -85,9 +85,11 @@ in a live round).
 
 - **Start the supermatter** (`setup_supermatter`): `next_sm_job()` gives the first of: emitters off for a crystal in trouble;
   a nitrogen canister wrenched on its port (dragged there if it must); the loop's pumps on and turned up; the bypasses shut; the
-  filters up; the chamber purged (a failing crystal in its own hot gas); the chamber's air alarm set; each collector given a plasma
+  filters up; the chamber's air alarm set, its vents opened again if a siphon or a cycle has shut them (never a purge: it kept the cold gas out); each collector given a plasma
   tank and switched on; and last the emitters, which `engine_room_ready()` won't let anybody fire until the rest is done. Steps:
   walk to it, stand clear of an emitter's muzzle, do the one thing (`sm_work`), then the next job at once.
+  For a crystal in trouble with the part in bad air, an engineer goes in in the engineering hardsuit they have on (`goes_in_hardsuit()`),
+  not a radiation suit, which has no path through a room without air.
 - **Start the tesla**: remove the stray singularity generator (behind a poddoor, by its button), SMES to full, assemble the
   accelerator part by part with the real tools, emitters, coils and rods wrenched (a rod shoved on to lattice is dragged back to
   the floor), field generators, then the accelerator once `containment_steady()` has held for 20 s; the shutters last.
@@ -98,6 +100,10 @@ in a live round).
   `bot_hazards.dm`): about to step on to one from outside it, a bot waits at the edge for a shot to go by and crosses behind it
   (`beam_wait()`, 12 s at most), and the way out of a tesla's reach never ends on a beam (`bot_way_out_of_zap()`). 131 beams were taken
   in the 60 shifts of watch1-5, two a shift, most on the tiles in front of Hippie Station's two south emitters.
+- **Floors**: tiles it can walk to lawfully, else metal to make them from. With neither, floors rest (`none_to_be_had()`,
+  `floor_work_blocked_until`) rather than the next tile of the same hole being tried.
+- **Windows**: walked to and put in from the side `window_side()` picks: not space, and not a pocket the window would shut the bot
+  up in. With no such side, or no way to it, the window's left.
 - **APC, machine, floor, door and the like**: read the thing's state before every click and do what a player does next
   (`apc_next_action()`, `machine_next_action()`, ...), so a job picks up wherever somebody left off. A click that isn't taking
   (the same one four times) is left.
@@ -119,7 +125,7 @@ Defines at the top of each file (all `#undef`'d at the bottom): the timings, ran
 | `BOT_SM_REACH`, `BOT_SM_EMITTERS_NEEDED`, `BOT_SM_COLLECTORS_NEEDED`, `BOT_SM_CANISTERS_WANTED` | `setup_supermatter.dm` | How far from the crystal its parts are, and how many are wanted |
 | `BOT_EMITTER_SIDESTEP_MAX` | `setup_tesla_engine.dm` | The longest walk from an emitter's muzzle round to its side (6 steps) |
 | `BOT_SM_RETRY_MIN/MAX/STEPS` | `setup_supermatter.dm` | The wait after a give-up on a part (1-2 minutes, times the number of give-ups, up to four) |
-| `BOT_SM_EMERGENCY_REACH`, `BOT_SM_PURGE_REST`, `BOT_SM_PURGE_FROM_K` | `setup_supermatter.dm` | How far a failing crystal calls an engineer, and when the chamber is cycled |
+| `BOT_SM_EMERGENCY_REACH` | `setup_supermatter.dm` | How far a failing crystal calls an engineer |
 | `BOT_CAGE_PATIENCE` | `code/__DEFINES/~hippie_defines/bots_ai.dm` | How long the accelerator waits for a loose coil or rod (5 minutes) |
 | `BOT_APC_NOTICE_MIN/MAX`, `BOT_WRECK_NOTICE_MIN/MAX`, `BOT_CABLE_NOTICE_DELAY_*` | `engineering_projects.dm`, `repair_cables.dm` | How long before the engineers hear of a break they can't see |
 | `BOT_REAIR_WINDOW/BELOW/UP_TO` | `atmos_reair.dm` | A hole shut within 10 minutes, a room under 80 kPa is aired to 95 |

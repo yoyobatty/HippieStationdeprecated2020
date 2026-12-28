@@ -1324,14 +1324,20 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 	if(was_tile)
 		bot_note_bad_floor(was_here, was_tile)
 
-/// Whether it knows of a stack of this lying on the floor it could go and take.
+/// Whether it knows of a stack of this lying on the floor it could go and take, by doors its own ID opens.
 /datum/bot_brain/proc/loose_stack_known(path)
+	var/looks = 0
 	for(var/obj/item/stack/S as anything in bot_instances_of(path))
 		if(QDELETED(S) || !isturf(S.loc) || S.z != owner.z || !knows_of(S))
 			continue
 		if(gym_run && get_area(S) != get_area(owner))
 			continue
-		return TRUE
+		// One it can get to. The one stack three engineers knew of was behind a door none of them opens, so metal was never thought of, and
+		// they gave up on 50 floors between them (Bot Shift night_base run6). The nearest few: each look is a route search.
+		if(++looks > 3)
+			break
+		if(can_walk_lawfully_to(S))
+			return TRUE
 	return FALSE
 
 /datum/bot_brain
@@ -1447,20 +1453,29 @@ GLOBAL_LIST_EMPTY(bot_bad_floors)
 			bot.make_from_metal(/obj/item/stack/tile/plasteel) //a sheet of metal makes tiles in the stack's menu (goals/repair_hull.dm)
 		if(!bot.carried_stack(/obj/item/stack/tile/plasteel, 1))
 			// Tiles if it knows of a stack lying about, else a sheet of metal (which makes four, and is the commonest thing in Engineering)
-			needs += bot.loose_stack_known(/obj/item/stack/tile/plasteel) ? /obj/item/stack/tile/plasteel : /obj/item/stack/sheet/metal
+			// that it hasn't been after already: tiles it couldn't get are no reason not to make some.
+			needs += (!(/obj/item/stack/tile/plasteel in tried) && bot.loose_stack_known(/obj/item/stack/tile/plasteel)) ? /obj/item/stack/tile/plasteel : /obj/item/stack/sheet/metal
 	for(var/path in needs)
 		var/obj/item/wanted = path
 		if(LAZYFIND(tried, path))
-			bot_log(bot, "none to be had of [initial(wanted.name)] for the floor at [bot_coord(F)]")
-			bot.floor_work_blocked_until = world.time + BOT_FLOOR_REST
-			return GOAL_STEP_FAIL
+			return none_to_be_had(bot, wanted)
 		LAZYADD(tried, path)
 		var/datum/bot_goal/acquire_item_type/get = new
 		get.item_type = path
 		get.lawful = TRUE
 		get.doing = "getting [initial(wanted.name)] for a floor"
-		return bot.suspend_goal_for(get) ? GOAL_STEP_PENDING : GOAL_STEP_FAIL
+		if(bot.suspend_goal_for(get))
+			return GOAL_STEP_PENDING
+		// Knows of none at all: metal next if that was tiles. With neither, every other floor would end the same way, so they all wait: it
+		// gave up on the next tile of the same hole seconds later, 53 times in one shift's loops (Bot Shift night_base run6).
+		return path == /obj/item/stack/tile/plasteel ? execute(bot) : none_to_be_had(bot, wanted)
 	return GOAL_STEP_SUCCESS
+
+/// No floors for a while: what they take isn't to be had.
+/datum/bot_step/get_floor_tiles/proc/none_to_be_had(datum/bot_brain/bot, obj/item/wanted)
+	bot_log(bot, "none to be had of [initial(wanted.name)] for the floor at [bot_coord(bot.current_goal?.target)]")
+	bot.floor_work_blocked_until = world.time + BOT_FLOOR_REST
+	return GOAL_STEP_FAIL
 
 /// A damaged tile prised up, damaged plating welded smooth, a tile laid: whatever the floor wants next.
 /datum/bot_step/paced/fix_floor

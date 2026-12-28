@@ -93,7 +93,9 @@ log stands still for 8 s or more for 28.7% of the time, the bots of batch bm5_ev
   five minutes; not a mask, a belt or gloves for a slot already filled (`kit_slot_taken()`), and a desk lamp or a flare isn't a flashlight
   (`GLOB.bot_kinds_in_name_only`, `bot_knowledge.dm`). Shoes (`own_upkeep.dm`): only for a body that can wear them (`can_wear_shoes()`).
 - **Rounds** (`job_round`): every 5-15 min (diligence) a walk past two or three of what matters in the department.
-- **Hopping** (`bot_hopping.dm`): a role-hopper covers a job nobody's on, after asking the HoP by leaving its ID at the door.
+- **Hopping** (`bot_hopping.dm`): a role-hopper covers a job nobody's on, after asking the HoP by leaving its ID at the door. With no HoP
+  to ask, only a job its own card gets it to the workplace for (`card_opens_post()`, `GLOB.bot_cover_post_access`): the kitchen, the bar,
+  Hydroponics, Chemistry, Cargo.
 
 ## Main goals, strategy and steps
 

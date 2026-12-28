@@ -234,6 +234,10 @@
 /datum/bot_step/suit_up_for_rads/execute(datum/bot_brain/bot)
 	if(bot_rad_suited(bot.owner))
 		return GOAL_STEP_SUCCESS
+	if(bot.goes_in_hardsuit(bot.current_goal?.target)) //goals/setup_supermatter.dm
+		bot.hardsuit_in_rads_until = world.time + 2 MINUTES
+		bot_log(bot, "going in among the crystal's radiation in [bot.owner.wear_suit]: there's no air in there for a radiation suit")
+		return GOAL_STEP_SUCCESS
 	var/obj/item/clothing/suit/radiation/R = locate() in bot.owner.GetAllContents()
 	if(R)
 		if(!bot.wear(R, ITEM_SLOT_OCLOTHING))

@@ -5,8 +5,8 @@
 // keep what they don't want found, and a lazy officer doesn't look there), at the window with it, and gone. Security sees the
 // smashing like anybody's (bot_witness.dm) and goes after them again.
 //
-// Entry points: do_time() (handle_wander(), bot_brain.dm: a bot in a cell with a sentence running), escape_minded() and the
-//   break_out goal.
+// Entry points: do_time() (handle_wander(), bot_brain.dm: a bot in a cell with a sentence running), leave_idle_cell() (left in one with
+//   none), escape_minded() and the break_out goals.
 
 /datum/bot_brain
 	var/next_cell_word = 0
@@ -68,6 +68,39 @@
 					return W
 	return null
 
+/// Out of the cell with nobody watching: the card at its door if it has one on it, else a window with whatever it's got. TRUE if it's at it.
+/datum/bot_brain/proc/try_cell_escape(obj/machinery/door_timer/T)
+	if(bot_officer_watching(owner))
+		return FALSE
+	var/obj/machinery/door/window/brigdoor/door = locate() in T.targets
+	if(door?.density && !(door.obj_flags & EMAGGED) && door.hasPower() && find_carried_tool(/obj/item/card/emag) && assign_goal(new /datum/bot_goal/break_out/card(door)))
+		bot_log(src, "trying [door] with the card")
+		bot_tally("escape attempts")
+		return TRUE
+	var/obj/structure/window/W = bot_cell_window(T)
+	var/obj/item/tool = W && escape_tool()
+	if(tool && assign_goal(new /datum/bot_goal/break_out(W, tool)))
+		bot_log(src, "trying [W] with [tool]")
+		bot_tally("escape attempts")
+		return TRUE
+	return FALSE
+
+/// Shut in a cell with no sentence running and nobody booking it: the sort that tries the cell tries it. An officer was killed between the
+/// cuffs coming off and the timer; the prisoner, a traitor known to everybody (so no calling to be let out, call_for()), picked its
+/// cryptographic sequencer up off the cell floor and stood on one tile for the last eight minutes of the shift (Bot Shift night_base run7,
+/// Reese Tanaka). TRUE if it's at it.
+/datum/bot_brain/proc/leave_idle_cell()
+	if(world.time < next_idle_cell_look || !escape_minded())
+		return FALSE
+	next_idle_cell_look = world.time + 5 SECONDS
+	if(owner.handcuffed || is_security_job() || (work_role() in GLOB.command_positions) || !is_shut_in())
+		return FALSE
+	var/obj/machinery/door_timer/T = cell_timer_at(get_turf(owner))
+	if(!T || T.timing || brigged_by_another(owner) || bot_being_seen_out(owner))
+		return FALSE
+	next_idle_cell_look = world.time + rand(20 SECONDS, 40 SECONDS)
+	return try_cell_escape(T)
+
 /// Locked in: TRUE, it's doing its time (handle_wander(), bot_brain.dm).
 /datum/bot_brain/proc/do_time()
 	var/obj/machinery/door_timer/T = my_cell_timer()
@@ -83,13 +116,8 @@
 	was_doing_time = TRUE
 	if(escape_minded() && world.time >= next_escape_try)
 		next_escape_try = world.time + rand(90 SECONDS, 180 SECONDS)
-		if(!bot_officer_watching(owner))
-			var/obj/structure/window/W = bot_cell_window(T)
-			var/obj/item/tool = W && escape_tool()
-			if(tool && assign_goal(new /datum/bot_goal/break_out(W, tool)))
-				bot_log(src, "trying [W] with [tool]")
-				bot_tally("escape attempts")
-				return TRUE
+		if(try_cell_escape(T))
+			return TRUE
 	if(world.time >= next_cell_word && prob(25))
 		next_cell_word = world.time + rand(1 MINUTES, 3 MINUTES)
 		var/minutes = max(1, round((T.timer_duration - (world.time - T.activation_time)) / (1 MINUTES)))
@@ -114,6 +142,8 @@
 
 /datum/bot_brain
 	var/next_cell_pace = 0
+	/// When it next looks whether it's been left in a cell (leave_idle_cell())
+	var/next_idle_cell_look = 0
 	/// In a running cell at its last look (do_time()): the look after the sentence ends goes to its things first
 	var/was_doing_time = FALSE
 
@@ -132,11 +162,21 @@
 
 /datum/bot_goal/break_out/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/break_out/S = new
-	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/break_out())
+	S.steps = list(new /datum/bot_step/move_to(), new /datum/bot_step/paced/break_out(), new /datum/bot_step/move_to/out_of_cell(get_turf(target)))
 	return list(S)
 
 /datum/bot_strategy/break_out/is_feasible(datum/bot_brain/bot)
 	return bot.current_goal?.target && !QDELETED(bot.current_goal.target)
+
+/// Out by what it's opened. Without it, it stood in the cell with the door open: it's still doing its time as long as it's in there (do_time()),
+/// and with no timer running it went on thinking itself shut in.
+/datum/bot_step/move_to/out_of_cell/New(turf/T)
+	. = ..()
+	step_target = T
+
+/datum/bot_step/move_to/out_of_cell/execute(datum/bot_brain/bot)
+	bot.shut_in_checked_at = -1000 //it isn't any more
+	return ..()
 
 /// At the window with it until it goes, or somebody's watching.
 /datum/bot_step/paced/break_out
@@ -173,3 +213,37 @@
 		bot_tally("broke out")
 		return GOAL_STEP_SUCCESS
 	return GOAL_STEP_FAIL
+
+/// The cell door, with a cryptographic sequencer (swipe_door(), bot_doors.dm): it sparks, opens and stays open.
+/datum/bot_goal/break_out/card
+	doing = "trying the cell door"
+	breaks_in = TRUE
+
+/datum/bot_goal/break_out/card/New(obj/machinery/door/window/brigdoor/door)
+	. = ..()
+	target = door
+
+/datum/bot_goal/break_out/card/resolve_target(datum/bot_brain/bot)
+	if(QDELETED(target))
+		target = null
+
+/datum/bot_goal/break_out/card/get_strategies(datum/bot_brain/bot)
+	var/obj/machinery/door/window/brigdoor/door = target
+	var/datum/bot_step/move_to/to_door = new
+	to_door.step_target = get_step(door, door.dir) //the cell's side of it: the door's own tile is outside (bot_get_cell_interior())
+	var/datum/bot_strategy/break_out/S = new
+	S.steps = list(to_door, new /datum/bot_step/swipe_cell_door(), new /datum/bot_step/move_to/out_of_cell(get_turf(door)))
+	return list(S)
+
+/datum/bot_step/swipe_cell_door/execute(datum/bot_brain/bot)
+	var/obj/machinery/door/window/brigdoor/door = bot.current_goal?.target
+	if(!istype(door) || !bot.owner.Adjacent(door))
+		return GOAL_STEP_FAIL
+	if(bot_officer_watching(bot.owner))
+		bot_log(bot, "somebody's watching: left the cell door alone")
+		return GOAL_STEP_FAIL
+	if(!bot.swipe_door(door) || !(door.obj_flags & EMAGGED))
+		return GOAL_STEP_FAIL
+	bot_log(bot, "broke out of the cell")
+	bot_tally("broke out")
+	return GOAL_STEP_SUCCESS

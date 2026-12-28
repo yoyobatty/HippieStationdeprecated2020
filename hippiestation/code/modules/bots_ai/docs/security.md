@@ -11,7 +11,9 @@ next maintainer; the ones who did the work are in the commit messages. Everythin
   Space Law (`bot_law.dm`) and put on the real security records, so the sec HUDs show it.
 - **An arrest follows the Guide to Security.** A small charge: hail, cuff, and stun only if they run. A big one: stun first. Somebody
   dangerous (a nanosuit, an armed man) is not walked up to: the officer calls it in, waits for others, shoots from range and falls back
-  when hurt (`goals/security_tactics.dm`, `goals/security_armed.dm`, `foundation/gunfight.dm`). Somebody wanted for something small
+  when hurt (`goals/security_tactics.dm`, `goals/security_armed.dm`, `foundation/gunfight.dm`). Anybody losing a fight runs, and keeps
+  running when hit on the way (`try_run_for_it()`, `keeps_running_from()` in `bot_brain.dm`): it turns to fight only when it's on its feet
+  and hasn't left its tile for 2 s (knocked down isn't cornered), and at the end of a run it goes on while the attacker is within 7 tiles. Somebody wanted for something small
   behind a door the officer's ID doesn't open isn't broken in on: the officer asks the AI on the radio and stands at the door, trying it
   every few seconds (`minor_arrest_at_door()`, `minor_door_wait_until`), till they come out or the lost-sight timeout gives them up.
   With the armory open to Security, an officer waits at an armory door its ID doesn't open only while someone who can open it is
@@ -23,8 +25,9 @@ next maintainer; the ones who did the work are in the commit messages. Everythin
   Space Law's 5 / 10 / 15 minutes or capital. A capital prisoner is held for the Captain's (or acting captain's) word: the Prison Wing
   or a lethal injection. A full brig puts a prisoner in a line; a small charge waits, then is let off with a warning. Somebody
   down or bleeding goes to Medbay, or is kept at the Brig's front door for a doctor if dangerous.
-- **In a cell, a prisoner sits it out** (`goals/prisoner.dm`): a word now and then, a pace round the cell. Hotheads and traitors try the
-  window when no officer is looking. A rowdy prisoner is flashed from the cell's timer, batoned, recuffed and buckled to the bed
+- **In a cell, a prisoner sits it out** (`goals/prisoner.dm`): a word now and then, a pace round the cell. Hotheads and traitors try to
+  get out when no officer is looking (`try_cell_escape()`): an emag at the door if they still have one, else the window. In a cell
+  whose timer nobody started (the officer was killed first) they try that too (`leave_idle_cell()`), and anybody in one paces it. A rowdy prisoner is flashed from the cell's timer, batoned, recuffed and buckled to the bed
   (`goals/brig_order.dm`). Let out, they collect their things from the locker (`goals/released_prisoner.dm`). A raider caught and
   processed into a cell is a raider no more (`bot_note_uncuffed_in_cell()` clears `broke_in_until`): shut in somewhere after, it asks
   to be let out like anybody, not off to hack the door it never came through (Bot Shift watch6 run12; `watch found: arrested on a raid`).

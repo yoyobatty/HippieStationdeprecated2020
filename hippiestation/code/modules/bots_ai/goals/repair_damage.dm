@@ -15,6 +15,8 @@
 #define BOT_ALERT_MAJOR_CRIMES 2
 /// How long a window, wall or hole it couldn't get at, or had no materials for, is let be.
 #define BOT_REPAIR_REST (5 MINUTES)
+/// How far window_side() looks round each side of a window. A side with this much floor to walk isn't somewhere to be shut in.
+#define BOT_WINDOW_SIDE_TILES 60
 /// How long a wall that wouldn't take reinforcing is let be.
 #define BOT_REINFORCE_REST (10 MINUTES)
 /// How far round a lost wall a hole in the hull still holds the wall back (the bomb's crater is across the way to it).
@@ -85,7 +87,8 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 			if(!nearest || wrecks[wreck] < wrecks[nearest])
 				nearest = wreck
 		wrecks -= nearest
-		if(can_walk_lawfully_to(nearest.where))
+		var/turf/side = window_side(nearest.where)
+		if(side && can_walk_lawfully_to(side))
 			return nearest
 		LAZYSET(wrecks_blocked, nearest, world.time + BOT_REPAIR_REST)
 	return null
@@ -109,6 +112,8 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	exclusive = TRUE
 	doing = "fixing a window somebody put in"
 	var/datum/bot_wreck/wreck
+	/// The side it's put in from (window_side()), settled as the bot sets off
+	var/turf/side
 
 /datum/bot_goal/repair_window/New(datum/bot_wreck/W)
 	. = ..()
@@ -120,7 +125,7 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 
 /datum/bot_goal/repair_window/get_strategies(datum/bot_brain/bot)
 	var/datum/bot_strategy/repair_window/S = new
-	S.steps = list(new /datum/bot_step/get_window_materials(), new /datum/bot_step/move_to(), new /datum/bot_step/paced/rebuild_window())
+	S.steps = list(new /datum/bot_step/get_window_materials(), new /datum/bot_step/move_to/window_spot(), new /datum/bot_step/paced/rebuild_window())
 	return list(S)
 
 /datum/bot_goal/repair_window/on_give_up(datum/bot_brain/bot)
@@ -207,7 +212,7 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	// Glazed from the space side, the window shuts it out there. An engineer went out through the gap for a rod lying in space, put the
 	// window back from outside and ran his tank dry against it (Bot Shift n1214b run4, Sam Delacroix).
 	var/turf/here = get_turf(H)
-	var/turf/inside = window_inside(T)
+	var/turf/inside = G.side
 	if(here != T && isspaceturf(here) && inside)
 		if(grille && !grille.broken)
 			bot_log(bot, "I'd shut myself out on this side of [T] - leaving it")
@@ -221,7 +226,14 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 		return TRUE
 	if(!grille)
 		var/obj/item/stack/rods/rods = bot.carried_stack(/obj/item/stack/rods, 2)
-		if(get_turf(H) != T || !rods || !bot.ready_in_hand(rods))
+		if(!rods)
+			return FALSE
+		if(here != T) //the rods are made up into a grille underfoot
+			if(!step_to(H, T))
+				return FALSE
+			wait_for = 5
+			return TRUE
+		if(!bot.ready_in_hand(rods))
 			return FALSE
 		bot.human_pause(rods)
 		usr = H //the stack's menu goes by whoever clicked it
@@ -256,15 +268,61 @@ GLOBAL_LIST_EMPTY(bot_wrecks)
 	bot.use_tool_on(glass, grille) //grille/attackby(): a 2 second do_after
 	return TRUE
 
-/// The station side of a window's tile: a floor beside it that isn't space, the one with the most air.
-/datum/bot_step/paced/rebuild_window/proc/window_inside(turf/T)
+/// The side to put a window in from: a floor beside it that isn't space, the one with the most air. Not one the window would shut the bot up
+/// in: a Chief Engineer spacewalked to a gap in the Chapel, stepped in by it, and glazed it from a single tile behind a door their card doesn't
+/// open. Their tank ran out there (Bot Shift night_after run2, Micah Pemberton). Null when there's no such side, and the window's left.
+/datum/bot_brain/proc/window_side(turf/T)
+	var/list/here = tiles_without(get_turf(owner), T)
 	var/turf/open/best
 	for(var/turf/open/next_to in get_adjacent_open_turfs(T))
-		if(isspaceturf(next_to))
+		if(isspaceturf(next_to) || (best && next_to.air?.return_pressure() <= best.air?.return_pressure()))
 			continue
-		if(!best || next_to.air?.return_pressure() > best.air?.return_pressure())
-			best = next_to
+		if(!here[next_to])
+			var/list/there = tiles_without(next_to, T)
+			if(length(there) < BOT_WINDOW_SIDE_TILES && length(there) < length(here))
+				continue
+		best = next_to
 	return best
+
+/// The tiles this bot can get to from `start` with `shut` closed to it, up to BOT_WINDOW_SIDE_TILES of them.
+/datum/bot_brain/proc/tiles_without(turf/start, turf/shut)
+	var/list/seen = list()
+	seen[start] = TRUE
+	var/list/queue = list(start)
+	var/obj/item/card/id/id_card = route_card()
+	var/simulated_only = !can_path_through_space()
+	var/was = pathing_no_tailgating
+	var/was_measuring = measuring_shut_in
+	pathing_no_tailgating = TRUE
+	measuring_shut_in = TRUE
+	var/at = 1
+	while(at <= length(queue) && length(queue) < BOT_WINDOW_SIDE_TILES)
+		var/turf/from = queue[at++]
+		for(var/d in GLOB.cardinals)
+			var/turf/next = get_step(from, d)
+			if(!next || next == shut || seen[next] || !from.bot_reachable_strict(owner, next, id_card, simulated_only))
+				continue
+			seen[next] = TRUE
+			queue += next
+	pathing_no_tailgating = was
+	measuring_shut_in = was_measuring
+	return seen
+
+/// To the side it's put in from, not to the window. That was walked to by the nearest way: 13 of 16 repairs in a batch went out through External
+/// Access to the space side of a whole grille, where glazing it would shut the bot out, and were given up there (Bot Shift night_base). With the
+/// grille gone the walk went through the gap, to whichever tile beside it came first.
+/datum/bot_step/move_to/window_spot/execute(datum/bot_brain/bot)
+	var/datum/bot_goal/repair_window/G = bot.current_goal
+	var/turf/T = G?.wreck?.where
+	if(!T)
+		return GOAL_STEP_FAIL
+	if(!G.side)
+		G.side = bot.window_side(T)
+	if(!G.side)
+		bot_log(bot, "no side of [T] to put the glass in from without shutting myself in - leaving it")
+		return GOAL_STEP_FAIL
+	step_target = G.side
+	return ..()
 
 /datum/bot_step/paced/rebuild_window/finish(datum/bot_brain/bot)
 	var/datum/bot_goal/repair_window/G = bot.current_goal
@@ -937,6 +995,7 @@ GLOBAL_LIST_EMPTY(bot_reinforcing)
 	bot_say(bot.owner, ";Blue alert. All crew report anything suspicious to security.")
 	return GOAL_STEP_SUCCESS
 
+#undef BOT_WINDOW_SIDE_TILES
 #undef BOT_ALERT_MAJOR_CRIMES
 
 // ---------------------------------------------------------------------------------------------

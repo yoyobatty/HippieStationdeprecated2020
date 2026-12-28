@@ -24,6 +24,15 @@ GLOBAL_LIST_INIT(bot_cover_jobs, list(
 	"Cargo Technician" = list("Cargo Technician", "Quartermaster"),
 ))
 
+/// The ones done at a post behind a door, and what opens it. The rest are done anywhere on the station: a patient in the hall, a floor to mop.
+GLOBAL_LIST_INIT(bot_cover_post_access, list(
+	"Chemist" = ACCESS_CHEMISTRY,
+	"Botanist" = ACCESS_HYDROPONICS,
+	"Cook" = ACCESS_KITCHEN,
+	"Bartender" = ACCESS_BAR,
+	"Cargo Technician" = ACCESS_CARGO,
+))
+
 /// Jobs that run something the whole station leans on: the last one doing it stays put, or it's only moved the hole.
 GLOBAL_LIST_INIT(bot_posts_to_keep, list("Medical Doctor", "Chemist", "Station Engineer", "Atmospheric Technician", "Scientist", "Roboticist"))
 
@@ -75,13 +84,21 @@ GLOBAL_VAR(bot_power_out_drill)
 /datum/bot_brain/proc/may_take_on(job)
 	return job != "Station Engineer" || (competence >= BOT_HOP_COMPETENCE && bot_power_failing())
 
-/// The first job with nobody else on it. Null if that's the one this bot's already doing.
-/datum/bot_brain/proc/short_handed_job()
+/// Whether its own card gets it to where the job's done (GLOB.bot_cover_post_access).
+/datum/bot_brain/proc/card_opens_post(job)
+	var/post = GLOB.bot_cover_post_access[job]
+	if(!post)
+		return TRUE
+	var/obj/item/card/id/card = route_card()
+	return card && (post in card.access)
+
+/// The first job with nobody else on it. Null if that's the one this bot's already doing. `own_card`: only what its own card will do for.
+/datum/bot_brain/proc/short_handed_job(own_card = FALSE)
 	var/mine = work_role()
 	if((mine in GLOB.bot_posts_to_keep) && !bot_on_duty(list(mine), owner))
 		return null
 	for(var/job in GLOB.bot_cover_jobs)
-		if(!may_take_on(job))
+		if(!may_take_on(job) || (own_card && !card_opens_post(job)))
 			continue
 		if(!bot_on_duty(GLOB.bot_cover_jobs[job], owner))
 			return job == work_role() ? null : job
@@ -200,14 +217,21 @@ GLOBAL_VAR(bot_power_out_drill)
 		return FALSE
 	if(!bot.gym_run && world.time < SSticker.round_start_time + 5 MINUTES)
 		return FALSE //give the place time to fill up and see who's here
-	var/job = bot.short_handed_job()
+	// With nobody to change the card, only what the one it has will do for. Two assistants took up cooking on theirs with the Head of
+	// Personnel gone, and set off for a kitchen that doesn't open for them every few minutes for the rest of the shift (Bot Shift night_base
+	// run8, Blake Ferreira; run9, Sage Whitlock).
+	var/hop = bot_find_hop(bot.owner)
+	var/job = bot.short_handed_job(!hop)
 	if(!job)
 		return FALSE
 	bot.next_hop_time = world.time + BOT_HOP_REST
 	bot.applying_for = job
 	var/datum/bot_goal/job_transfer/ask = new(job)
-	if(bot_find_hop(bot.owner) && bot.assign_goal(ask))
+	if(hop && bot.assign_goal(ask))
 		return TRUE
+	if(!bot.card_opens_post(job)) //couldn't set off to ask for it: next time
+		bot.applying_for = null
+		return FALSE
 	bot_say(bot.owner, ";Nobody on [job], so I'm covering it.")
 	bot.take_up_job(job)
 	return TRUE

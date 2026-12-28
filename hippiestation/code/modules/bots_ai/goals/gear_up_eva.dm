@@ -693,6 +693,8 @@ GLOBAL_LIST_INIT(bot_eva_loadouts, list(
 		var/obj/item/I = SSU.vars[slot]
 		if(!I)
 			continue
+		if(istype(I, /obj/item/watertank) && bot.owner.back) //worn on the back or carried in a hand all shift (leaves_behind(), bot_human.dm)
+			continue
 		bot.human_pause(SSU)
 		if(QDELETED(SSU) || !bot.owner.Adjacent(SSU))
 			break //the pause sleeps - still at the unit?

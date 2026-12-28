@@ -804,6 +804,9 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 		return FALSE
 	next_run_for_it = world.time + 30 SECONDS
 	var/mob/living/from = attacker
+	ran_from = WEAKREF(from)
+	ran_tile = get_turf(owner)
+	ran_tile_at = world.time
 	state_before_combat = null //whatever it was doing can wait, and mustn't take the goal slot back from this
 	drop_goals("running for it")
 	disengage_combat("running for it")
@@ -814,6 +817,36 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	if(!(hurt && !bot_shuttle_boarding() && assign_goal(new /datum/bot_goal/seek_medbay_healing())) && state == BOT_STATE_WANDER)
 		assign_goal(new /datum/bot_goal/run_from(from))
 	return TRUE //either way the fight's over: handle_combat() has no attacker to go on with
+
+/// A run from a fight is given up as cornered when it's been hit and hasn't left its tile for this long.
+#define BOT_CORNERED_AFTER (2 SECONDS)
+
+/// Whether a blow from `user` leaves this bot running: they're who it ran from (try_run_for_it()), and it's still covering ground. The first
+/// blow on the way used to turn it round to fight, with another 30 seconds before it could run again: 37% of 1370 runs in 72 rampage shifts
+/// were back in the fight within half a second, and a doctor on 2 health swung empty-handed at a traitor until it was dead (filmed
+/// 2026-12-27). Cornered, it's a fight after all.
+/datum/bot_brain/proc/keeps_running_from(mob/living/user)
+	if(!ran_from || ran_from.resolve() != user || world.time >= next_run_for_it)
+		return FALSE
+	var/turf/here = get_turf(owner)
+	// On the floor isn't cornered: half of those taken for it had been kicked or shoved down, and got up swinging (batch run_after, 2026-12-27)
+	if(here != ran_tile || owner.incapacitated() || !(owner.mobility_flags & MOBILITY_STAND))
+		ran_tile = here
+		ran_tile_at = world.time
+		return TRUE
+	if(world.time < ran_tile_at + BOT_CORNERED_AFTER)
+		return TRUE
+	bot_log(src, "nowhere to run from [user]")
+	ran_from = null
+	return FALSE
+
+#undef BOT_CORNERED_AFTER
+
+/datum/bot_brain
+	/// Who it last ran from a fight with, the tile it was on at their last blow, and since when (keeps_running_from()).
+	var/datum/weakref/ran_from
+	var/turf/ran_tile
+	var/ran_tile_at = 0
 
 /// Chase something, re-pathing only once it's moved off where the current path leads (same as arrests,
 /// goals/security_patrol.dm) - this used to run a fresh pathfind every second of every fight.
@@ -961,6 +994,9 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 		return
 	// In a cell for a while: doing its time, or trying the window (goals/prisoner.dm).
 	if(do_time())
+		return
+	// In one with no sentence running, and nobody coming back to it (goals/prisoner.dm)
+	if(leave_idle_cell())
 		return
 
 	// Just out of a cloning pod, a sleeper, a locker: what can't wait is looked at now. Its looks while inside were all turned down
@@ -1654,11 +1690,15 @@ GLOBAL_VAR_INIT(bot_tick_guard_off, world.params["bot-tick-guard"] == "off")
 	// swapped places with the janitor in there, and the janitor walked off without its things. And not into an empty one either: a
 	// Warden sat down in the Holding Cell for 37 s, a stroll's whole stop (batch bm5_ev1 run12, "cell" in oddities.py), and nobody
 	// strolls into a cell with nobody in it to look at.
+	// Shut in one with no sentence running, its own is the only floor it has: every tile was turned down, and a prisoner whose officer had
+	// been killed stood on one for eight minutes (Bot Shift night_base run7, Reese Tanaka; run5, Quinn Larsen, nearly five).
+	var/turf/standing_on = get_turf(owner)
 	var/obj/machinery/door_timer/cell = cell_timer_at(T)
-	if(cell && cell != my_cell_timer()) //goals/prisoner.dm: the cell it's serving in, not one it walked into for work
+	var/own_cell = shut_in_here && standing_on && (cell ? cell == cell_timer_at(standing_on) : (bot_in_holding_cell(T) && bot_in_holding_cell(standing_on)))
+	if(cell && !own_cell && cell != my_cell_timer()) //goals/prisoner.dm: the cell it's serving in, not one it walked into for work
 		return FALSE
 	// Nor into an empty cell, the holding cell, or the armory behind its shutters (goals/security_patrol.dm bot_security_no_stroll())
-	if(bot_security_no_stroll(T))
+	if(!own_cell && bot_security_no_stroll(T))
 		return FALSE
 	for(var/obj/structure/S in T)
 		// Nor behind plastic flaps: not dense, but nobody gets through them standing up (plasticflaps CanPass()). The kitchen cold room's

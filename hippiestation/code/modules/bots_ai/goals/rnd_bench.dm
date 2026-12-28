@@ -925,8 +925,18 @@ GLOBAL_LIST_EMPTY(bot_material_asked)
 				if(other == rped || (other.item_flags & ABSTRACT))
 					continue
 				bot.hand_beat()
-				if(!QDELETED(other) && (other in bot.owner.held_items))
-					bot.put_away(other)
+				if(QDELETED(other) || !(other in bot.owner.held_items) || bot.put_away(other))
+					continue
+				// No room for it: down it goes, to be come back for after the round, and the RPED stays in hand. Left where it was, the RPED
+				// went down twice a machine instead, 121 times in a batch, and 8 of the 15 machines given up on were given up with it out of
+				// reach (Bot Shift night_base). Not a weapon, a screwdriver, or the tank it's breathing from.
+				if(istype(other, /obj/item/screwdriver) || bot_keeps_in_hand(other) || bot.breathing_from(other))
+					continue
+				if(bot.leaves_behind(other))
+					bot_log(bot, "no room for [other] - leaving it here")
+					bot.owner.dropItemToGround(other)
+				else
+					bot.set_down(other)
 		return GOAL_STEP_SUCCESS
 	var/datum/bot_goal/acquire_item_type/fetch = new()
 	fetch.item_type = /obj/item/screwdriver

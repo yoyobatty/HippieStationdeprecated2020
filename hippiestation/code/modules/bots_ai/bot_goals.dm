@@ -204,6 +204,8 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 /datum/bot_step/move_to
 	waits_on_walk = TRUE
 	var/atom/step_target
+	/// Set off again once already, after something on the way ended the walk (goal_watchdog's stall, below)
+	var/set_off_again = FALSE
 
 /datum/bot_step/move_to/execute(datum/bot_brain/bot)
 	// Each shielded airlock strip burns ~6 units of welding fuel, and route planning refuses
@@ -1026,6 +1028,15 @@ GLOBAL_LIST_EMPTY(bot_work_claims)
 	// The walk it tried can drop the goal. A miner fighting a legion on its way to the shuttle had it go, and this read a goal that was gone
 	// (Bot Shift n1213d run4, Blake Ferreira).
 	if(!current_goal)
+		return
+	// Something it stopped for on the way ended the walk: a dropped RPED or its ID card picked back up. The walk's still to be done, so it sets
+	// off again, once. The whole job was given up for it, the sleeper it was off to upgrade a few tiles further on (Bot Shift night_base run4,
+	// Drew Halvorsen; and now and then the gym's engineer whose ID falls at the APC).
+	var/datum/bot_step/move_to/walk = step
+	if(istype(walk) && !walk.set_off_again && !pursuing_kind)
+		walk.set_off_again = TRUE
+		bot_log(src, "stopped on the way to [walk.step_target || current_goal.target] - setting off again")
+		run_current_step()
 		return
 	bot_log(src, "[current_goal.type] has stalled with nothing walking it - counting that step as failed")
 	stop_pursuit()
