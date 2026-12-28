@@ -92,7 +92,8 @@ def walk_checks(sm):
                     "".join(" %d,%d len %d;" % (t[0][0], t[0][1], t[1]) for t in r["stub_tips"][:3]))))
     # furniture across a corridor: the stock maps block maint pockets with junk (Hippie 112 tiles, Meta 43), the user
     # rules it out (2026-11-22, a vending machine across the way to the SW solars): never more than accepted
-    bl, bl_acc = walk.blocked(sm), len(walk.blocked(parse.load(ACCEPTED)))
+    # none allowed when the accepted map isn't on this disk (data/ is git-ignored)
+    bl, bl_acc = walk.blocked(sm), len(walk.blocked(parse.load(ACCEPTED))) if os.path.exists(ACCEPTED) else 0
     out.append(("corridors clear", len(bl) <= bl_acc, "%d maint/hall tiles cut off by furniture (accepted %d)%s" % (
         len(bl), bl_acc, (" e.g. %d,%d" % bl[0]) if bl else "")))
     vt = sorted((x, y) for (x, y, z), t in sm.m.tiles.items() if z == sm.z and t.has("/obj/machinery/power/terminal")

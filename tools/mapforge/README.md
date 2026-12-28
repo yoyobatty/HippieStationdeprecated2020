@@ -301,6 +301,8 @@ python tools/mapforge/gen/build.py --set --sheet           # the regression set 
   - `--stage rooms` furnishes the plan (S3) and gates the bands, pairs and M2's hard checks.
   - `GEN_OUT=<dir>` writes a trial build elsewhere.
   - A batch runs `tools/gpu_share.py wait` before each seed, so a Last Light timed run goes first.
+- `gen/solve_layout.py` (trial, `GEN_LAYOUT=solver`): department placement by a constraint solver in place of `blocks.py`'s
+  slots. Parked 2026-12-27; results, faults found and what to do next in `studies/solver_trial_2026_12_27.md`.
 - `gen/stamps.py`: the stock-room library over all 38 maps (`data/mapforge/gen/stamps.json`).
   - A room is copyable when every path resolves here: as it is; renamed (other codebases' air alarm, holopad,
     plants...); dropped (mapping helpers, nav landmarks, loose items a later codebase added); or as its nearest

@@ -451,7 +451,7 @@ def room_items(dept, target, r):
     for fam, area, size in types.get(dept, []):
         if area == corr_area:
             continue
-        p = fam / 32.0
+        p = fam / float(RM.families())
         if p >= 0.5 or r.random() < p:
             want.append((1, area, size))
     second = sorted([t for t in types.get(dept, []) if t[1] != corr_area], key=lambda t: t[2])

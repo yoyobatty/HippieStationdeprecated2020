@@ -36,7 +36,9 @@ from forge import parse  # noqa: E402
 STATS = ("tiles", "fill", "corners", "doors", "furn", "dense", "decal", "trim", "items", "grime", "pieces", "glass",
          "lights", "turfs", "turf_top")
 # the stock maps the user named as the look to match (2026-11-22: "meta/delta/omega/hippie")
-REFS = ("MetaStation", "DeltaStation", "citadel:OmegaStation", "HippieStation")
+# a map from another codebase only when its clone is here (data/mapforge/corpus is git-ignored)
+REFS = tuple(n for n in ("MetaStation", "DeltaStation", "citadel:OmegaStation", "HippieStation")
+             if ":" not in n or n in parse.corpus_maps())
 SHORT = {"MetaStation": "Meta", "DeltaStation": "Delta", "citadel:OmegaStation": "Omega", "HippieStation": "Hippie"}
 DIRS8 = [(dx, dy) for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 2) if (dx, dy) != (0, 0)]
 

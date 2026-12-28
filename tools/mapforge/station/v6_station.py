@@ -1066,8 +1066,11 @@ def glaze(m, log):
     # the cap is the stock maximum, or the accepted build's own glass where that was higher (the gate's rule: no
     # worse than accepted; capping those rooms at the stock maximum cost v6 18 inner panes, 0.136 against 0.146)
     from forge import parse as _parse
+    # (no accepted build on this disk, data/ is git-ignored: the stock maps alone set the caps)
     from station.v6_gate import ACCEPTED
-    acc_glass = {r.area: r.stats["glass"] for r in RS.rooms(_parse.load(ACCEPTED))}
+    sm_a = _parse.load(ACCEPTED) if os.path.exists(ACCEPTED) else None
+    acc_rooms = RS.rooms(sm_a) if sm_a else []
+    acc_glass = {r.area: r.stats["glass"] for r in acc_rooms}
     for a, ws in walls_of.items():
         glass_of[a] = sum(1 for q in ws if is_window(m.get(*q)))
         kind_ = RS.type_of(a)
@@ -1092,12 +1095,11 @@ def glaze(m, log):
     # (judged on the accepted build: one piece fewer would put it under its band; at this point of the build no
     # room has its fixtures yet)
     poor = set()
-    for r in RS.rooms(_parse.load(ACCEPTED)):
+    for r in acc_rooms:
         kind_ = RS.type_of(r.area)
         peers = RS.peers(kind_) if kind_ else []
         if len(peers) >= 3:
             pc, fc = r.stats["pieces"], 0
-            sm_a = _parse.load(ACCEPTED)
             fc = sum(1 for p in r.tiles for s_, (dx, dy) in _parse.SIDE.items() if sm_a.cls.get((p[0] + dx, p[1] + dy)) == "W")
             if (pc * fc - 1) / float(max(1, fc)) < min(p.stats["pieces"] for p in peers):
                 poor.add(r.area)
@@ -2975,7 +2977,7 @@ def bin_swap(m, log):
                 used_w.add(nb((x, y), d if d in CARD else 2))
     import random
     from station import v6_gate
-    base_rooms = v6_gate._base()["rooms"]
+    base_rooms = v6_gate._base()["rooms"] if os.path.exists(v6_gate.ACCEPTED) else {}
     n = 0
     for g in regions(m):
         a = m.get(*next(iter(g))).apath

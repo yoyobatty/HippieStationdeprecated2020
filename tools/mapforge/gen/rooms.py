@@ -34,7 +34,7 @@ from forge import dmm, room_stamp  # noqa: E402
 
 N4 = ((1, 0), (-1, 0), (0, 1), (0, -1))
 N8 = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
-MIN_FAM = 8
+MIN_FAM = 8 / 32.0      # share of the map families that must have a room type (8 of the full corpus' 32)
 SKIP = ("/area/security/checkpoint", "/area/science/test_area", "/area/construction/mining/aux_base",
         "/area/engine/supermatter",
         "/area/science/mixing/chamber", "/area/solar", "/area/maintenance", "/area/hallway")
@@ -44,16 +44,23 @@ PUBLIC = ("lobby", "bar", "kitchen", "chapel/main", "library", "hydroponics", "s
 _TYPES = None
 
 
+def families():
+    """Map families in the corpus on this disk: 32 with every codebase cloned, 9 with this repo's maps alone."""
+    return len(set(f for _, f in CC.maps()))
+
+
 def program_types():
-    """{group: [(families, area, median size)]} for room types 8+ families have, most common first."""
+    """{group: [(families, area, median size)]} for room types a quarter of the families have (3 at least), most
+    common first."""
     global _TYPES
     if _TYPES is None:
         import json
         d = json.load(open(os.path.join(CC.OUT, "stamp_supply_targets.json")))
         lib = STP.library()
         out = {}
+        least = max(3, int(round(MIN_FAM * families())))
         for a, t in d["types"].items():
-            if t["families"] < MIN_FAM or a.startswith(SKIP) or a not in lib:
+            if t["families"] < least or a.startswith(SKIP) or a not in lib:
                 continue
             out.setdefault(t["group"], []).append((t["families"], a, t["size"][1]))
         for g in out:
@@ -243,7 +250,7 @@ def furnish(L, m, log=print):
         for fam, area, size in types.get(dept, []):
             if area == CORRIDOR_AREA.get(dept):
                 continue
-            p = fam / 32.0
+            p = fam / float(families())
             if p >= 0.5 or r.random() < p:
                 want.append((fam, area, size))
         rooms = []

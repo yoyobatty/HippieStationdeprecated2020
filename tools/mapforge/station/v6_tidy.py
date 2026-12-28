@@ -54,6 +54,8 @@ def accepted_areas():
     gate's ablation 2026-11-22: tidying them dropped lights and pieces below their stock band in 12 rooms)."""
     from forge import dmm
     from station.v6_gate import ACCEPTED
+    if not os.path.exists(ACCEPTED):
+        return set()       # data/ is git-ignored: no accepted build here, so no room is exempt
     m = dmm.read(ACCEPTED)
     return {t.apath for t in m.tiles.values()} - {a for a in (t.apath for t in m.tiles.values())
                                                      if a.startswith(("/area/hallway", "/area/maintenance"))}
@@ -69,6 +71,9 @@ def accepted_fault_tiles():
     if not _ACC_FAULTS:
         from forge import dmm
         from station.v6_gate import ACCEPTED
+        if not os.path.exists(ACCEPTED):
+            _ACC_FAULTS.append(set())
+            return _ACC_FAULTS[0]
         ma = dmm.read(ACCEPTED)
         out = set()
         for (x, y, z), t in ma.tiles.items():

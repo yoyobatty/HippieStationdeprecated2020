@@ -42,9 +42,15 @@ BOTTOM_UP = os.environ.get("GEN_ROOMS", "bottomup") != "topdown"
 
 # the user's hand-fix rules from the rmd session (gen/tidy.py); GEN_TIDY=0 builds without them
 TIDY = os.environ.get("GEN_TIDY", "1") != "0"
+# GEN_LAYOUT=solver: departments placed all at once by a constraint solver (gen/solve_layout.py, needs ortools)
+SOLVER = os.environ.get("GEN_LAYOUT", "") == "solver"
 
 
 def _layout(*a, **k):
+    if SOLVER:
+        import solve_layout as SL
+        k.pop("force", None)        # the solver keeps its own solution for a sub-seed
+        return SL.layout(*a, **k)
     if BOTTOM_UP:
         import compose as CP
         return CP.layout(*a, **k)
@@ -282,6 +288,11 @@ def repair(best, prog, P, radial, room, rband, name, log, quiet, evals=80):
 def search(prog, params, tries, name, P, radial, room, rband, log, quiet):
     """S1 + S2: tries layouts (the draws change every NUDGES tries, nudged numbers between), keeps the plan with the
     fewest block-stage failures, then repairs it. Returns (best, params)."""
+    if SOLVER:
+        import solve_layout as SL
+        n = int(os.environ.get("GEN_SOLVE_PLANS", "3"))
+        return SL.search(prog, params, n, name, P, radial, room, rband, log, quiet,
+                         start=sum(1 for e in log if str(e["try_"]).startswith("solver")))
     best = None
     for i in range(tries):
         sub = i // NUDGES
@@ -306,7 +317,7 @@ def search(prog, params, tries, name, P, radial, room, rband, log, quiet):
     return best, dict(best[1].q)
 
 
-ROOM_ROUNDS = 4
+ROOM_ROUNDS = int(os.environ.get("GEN_ROUNDS", "4"))
 
 
 REUSE_ROUNDS = int(os.environ.get("GEN_REUSE_ROUNDS", "2"))   # room rounds when the block plan is reused (1: the
